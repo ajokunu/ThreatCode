@@ -1,0 +1,754 @@
+"""IAM policy documents as immutable, typed values.
+
+``parse_policy`` turns a policy as it appears in infrastructure code (a JSON
+string, a mapping already loaded from JSON or YAML, one statement, or a list of
+statements) into a :class:`Policy`. Nothing here decides what a policy allows;
+that is ``threatcode.iam.evaluate``.
+
+Three things a caller can rely on:
+
+- A policy that cannot be read is never mistaken for one that allows nothing.
+  ``parse_policy`` raises :class:`PolicyParseError`; ``load_policy`` returns an
+  :class:`OpaquePolicy` instead, which the evaluator treats as "may allow and
+  may deny anything". A :class:`Policy` with no statements allows nothing.
+- Text that is not known statically stays visible. Every action, resource,
+  principal and condition value is a :class:`PolicyValue`: a sequence of
+  :class:`Known` and :class:`Unresolved` segments. A reference resolver builds
+  these for values such as CloudFormation ``Fn::Sub`` and ``Fn::Join`` results
+  and passes them in wherever a string is accepted.
+- Input size is capped (``MAX_*`` below), and no step recurses to a depth the
+  input controls.
+
+Element names (``Statement``, ``Effect`` and so on) and ``Allow``/``Deny`` are
+matched exactly as AWS documents them. A document that spells them differently
+is rejected rather than guessed at.
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import Enum
+from typing import TypeAlias
+
+from threatcode.exceptions import ThreatCodeError
+
+# Largest policy accepted as a JSON string, in characters. The largest policy
+# AWS stores is a 32 KiB KMS key policy.
+MAX_DOCUMENT_CHARS = 262_144
+# Most statements one policy may hold.
+MAX_STATEMENTS = 1_000
+# Most action, resource, principal and condition values one policy may hold.
+MAX_VALUES = 10_000
+# Largest action, ARN or other value, as PolicyValue.size. IAM caps an ARN at
+# 2048 characters.
+MAX_PATTERN_LENGTH = 2_048
+
+VERSION_2012 = "2012-10-17"
+VERSION_2008 = "2008-10-17"
+
+_VERSIONS = frozenset({VERSION_2012, VERSION_2008})
+_DOCUMENT_KEYS = frozenset({"Version", "Id", "Statement"})
+_STATEMENT_KEYS = frozenset(
+    {
+        "Sid",
+        "Effect",
+        "Principal",
+        "NotPrincipal",
+        "Action",
+        "NotAction",
+        "Resource",
+        "NotResource",
+        "Condition",
+    }
+)
+
+
+class PolicyParseError(ThreatCodeError):
+    """Raised when input cannot be read as an IAM policy.
+
+    This is the only exception ``parse_policy`` raises.
+    """
+
+
+class PolicyLimitError(PolicyParseError):
+    """Raised when a policy is larger than one of the ``MAX_*`` caps."""
+
+
+@dataclass(frozen=True)
+class Known:
+    """A run of text that is known."""
+
+    text: str
+
+
+@dataclass(frozen=True)
+class Unresolved:
+    """A run of text that is not known statically.
+
+    ``ref`` names what the text stands for, for example a template parameter,
+    an attribute of another resource, or a policy variable. Two segments with
+    the same non-empty ``ref`` hold the same text, so a pattern and a target
+    that both carry it can be matched exactly even though the text itself is
+    unknown. An empty ``ref`` is anonymous and equals nothing, not even itself.
+
+    ``colons`` is the number of colons in the text when that is known: 0 for a
+    region, an account id or a resource name, 5 (or more) for a whole ARN. The
+    ARN matcher needs it to tell which ARN segment a later wildcard is in, and
+    a segment without colons can be matched by a wildcard that stops at one.
+    None means the count is not known.
+    """
+
+    ref: str = ""
+    colons: int | None = None
+
+
+Segment: TypeAlias = Known | Unresolved
+
+
+@dataclass(frozen=True)
+class PolicyValue:
+    """One string of a policy: known, unresolved, or a mix of both.
+
+    The segments are kept in a canonical form (no empty and no adjacent
+    ``Known`` segments), so equal text gives equal values however it was built.
+    Whether the known text is a wildcard pattern or literal text depends on
+    where the value is used: an ``Action`` or ``Resource`` entry is a pattern,
+    a request ARN is literal.
+    """
+
+    segments: tuple[Segment, ...] = ()
+
+    def __post_init__(self) -> None:
+        merged: list[Segment] = []
+        pending: list[str] = []
+        for segment in self.segments:
+            if isinstance(segment, Known):
+                pending.append(segment.text)
+                continue
+            text = "".join(pending)
+            pending.clear()
+            if text:
+                merged.append(Known(text))
+            merged.append(segment)
+        text = "".join(pending)
+        if text:
+            merged.append(Known(text))
+        object.__setattr__(self, "segments", tuple(merged))
+
+    @classmethod
+    def known(cls, text: str) -> PolicyValue:
+        """A value whose whole text is known."""
+        return cls((Known(text),))
+
+    @classmethod
+    def unresolved(cls, ref: str = "") -> PolicyValue:
+        """A value of which nothing is known."""
+        return cls((Unresolved(ref),))
+
+    @classmethod
+    def of(cls, *parts: str | Segment) -> PolicyValue:
+        """A value from parts in order; a plain string is known text."""
+        return cls(tuple(Known(part) if isinstance(part, str) else part for part in parts))
+
+    @classmethod
+    def wrap(cls, value: PolicyValue | str) -> PolicyValue:
+        """``value`` itself, or a plain string as a fully known value."""
+        return value if isinstance(value, PolicyValue) else cls.known(value)
+
+    @property
+    def text(self) -> str | None:
+        """The whole text when all of it is known, otherwise None."""
+        if not self.segments:
+            return ""
+        first = self.segments[0]
+        if len(self.segments) == 1 and isinstance(first, Known):
+            return first.text
+        return None
+
+    @property
+    def is_known(self) -> bool:
+        """True when the whole text is known."""
+        return self.text is not None
+
+    @property
+    def is_unresolved(self) -> bool:
+        """True when no part of the text is known."""
+        return bool(self.segments) and not any(isinstance(s, Known) for s in self.segments)
+
+    @property
+    def size(self) -> int:
+        """Known characters plus unresolved segments; what the length cap counts."""
+        return sum(len(s.text) if isinstance(s, Known) else 1 for s in self.segments)
+
+    def __str__(self) -> str:
+        return "".join(
+            s.text if isinstance(s, Known) else f"<{s.ref or 'unresolved'}>" for s in self.segments
+        )
+
+
+class Effect(str, Enum):
+    ALLOW = "Allow"
+    DENY = "Deny"
+
+
+class PrincipalKind(str, Enum):
+    AWS = "AWS"
+    SERVICE = "Service"
+    FEDERATED = "Federated"
+    CANONICAL_USER = "CanonicalUser"
+    # The whole Principal element is an unresolved value
+    UNRESOLVED = "unresolved"
+
+
+_PRINCIPAL_KINDS: dict[str, PrincipalKind] = {
+    kind.value: kind for kind in PrincipalKind if kind is not PrincipalKind.UNRESOLVED
+}
+
+
+@dataclass(frozen=True)
+class Principal:
+    """One entry of a ``Principal`` or ``NotPrincipal`` element.
+
+    ``"Principal": "*"`` is stored as kind ``AWS`` with value ``*``, which AWS
+    documents as equivalent.
+    """
+
+    kind: PrincipalKind
+    value: PolicyValue
+
+    @property
+    def is_anyone(self) -> bool:
+        """True for the wildcard principal, which matches every caller."""
+        return self.kind is PrincipalKind.AWS and self.value.text == "*"
+
+
+_SET_QUALIFIERS = ("forallvalues:", "foranyvalue:")
+_IF_EXISTS = "ifexists"
+# Operators that are true when the key is absent because they require a non-match
+_NEGATED_OPERATORS = frozenset(
+    {
+        "stringnotequals",
+        "stringnotequalsignorecase",
+        "stringnotlike",
+        "numericnotequals",
+        "datenotequals",
+        "notipaddress",
+        "arnnotequals",
+        "arnnotlike",
+    }
+)
+# Operators that pin a key to chosen values
+_PINNING_OPERATORS = frozenset(
+    {"stringequals", "stringequalsignorecase", "stringlike", "arnequals", "arnlike"}
+)
+# Of those, the ones whose values are wildcard patterns (ArnEquals behaves as ArnLike)
+_PATTERN_OPERATORS = frozenset({"stringlike", "arnequals", "arnlike"})
+
+
+@dataclass(frozen=True)
+class ConditionClause:
+    """One ``operator: {key: values}`` entry of a ``Condition`` block.
+
+    Conditions are classified, never evaluated: the evaluator has no request
+    context to evaluate them against. ``operator`` and ``key`` are kept as
+    written; the properties compare them case-insensitively.
+    """
+
+    operator: str
+    key: str
+    values: tuple[PolicyValue, ...]
+
+    def _parts(self) -> tuple[str, str, bool]:
+        name = self.operator.strip().lower()
+        qualifier = ""
+        for prefix in _SET_QUALIFIERS:
+            if name.startswith(prefix):
+                qualifier = prefix[:-1]
+                name = name[len(prefix) :]
+                break
+        if_exists = name.endswith(_IF_EXISTS)
+        if if_exists:
+            name = name[: -len(_IF_EXISTS)]
+        return qualifier, name, if_exists
+
+    @property
+    def qualifier(self) -> str:
+        """``forallvalues``, ``foranyvalue`` or an empty string."""
+        return self._parts()[0]
+
+    @property
+    def base_operator(self) -> str:
+        """The operator in lower case without set qualifier and ``IfExists``."""
+        return self._parts()[1]
+
+    @property
+    def if_exists(self) -> bool:
+        """True for an ``...IfExists`` operator."""
+        return self._parts()[2]
+
+    @property
+    def holds_when_key_absent(self) -> bool:
+        """True when a request that lacks the key satisfies this clause.
+
+        That is the case for ``...IfExists``, for ``ForAllValues`` (an empty set
+        passes), for negated operators such as ``StringNotLike``, and for
+        ``Null`` tested against ``true``. Such a clause does not prove that the
+        key was checked, so it is no guard against a request that omits it.
+        """
+        qualifier, base, if_exists = self._parts()
+        if if_exists:
+            return True
+        if qualifier == "foranyvalue":
+            return False
+        if qualifier == "forallvalues" or base in _NEGATED_OPERATORS:
+            return True
+        if base == "null":
+            return bool(self.values) and all((v.text or "").lower() == "true" for v in self.values)
+        return False
+
+    def restricts(self, key: str) -> bool:
+        """True when this clause limits requests to chosen values of ``key``.
+
+        The clause must compare ``key`` with an equality or pattern operator,
+        must fail when the key is absent, and must not accept every value.
+        """
+        if self.key.lower() != key.lower() or self.holds_when_key_absent or not self.values:
+            return False
+        base = self.base_operator
+        if base not in _PINNING_OPERATORS:
+            return False
+        return not (base in _PATTERN_OPERATORS and any(v.text == "*" for v in self.values))
+
+
+@dataclass(frozen=True)
+class Statement:
+    """One policy statement.
+
+    ``resources`` and ``principals`` are None when the element is absent, which
+    is normal for a trust policy (no ``Resource``) and for an identity policy
+    (no ``Principal``). ``not_action``, ``not_resource`` and ``not_principal``
+    say that the values came from the ``Not...`` form of the element.
+    ``condition_unresolved`` is True when all or part of the ``Condition`` block
+    is an unresolved value, so the statement may carry conditions that are not
+    listed in ``conditions``.
+    """
+
+    effect: Effect
+    actions: tuple[PolicyValue, ...]
+    not_action: bool = False
+    resources: tuple[PolicyValue, ...] | None = None
+    not_resource: bool = False
+    principals: tuple[Principal, ...] | None = None
+    not_principal: bool = False
+    conditions: tuple[ConditionClause, ...] = ()
+    condition_unresolved: bool = False
+    sid: str | None = None
+
+    @property
+    def unconditional(self) -> bool:
+        """True when the statement applies whatever the request context is."""
+        return not self.conditions and not self.condition_unresolved
+
+
+@dataclass(frozen=True)
+class Policy:
+    """A parsed policy document.
+
+    ``version`` is None when the document has no ``Version`` element; AWS then
+    applies the 2008-10-17 rules, under which ``${...}`` is literal text.
+    ``source`` is a caller-chosen label used when a decision cites a statement.
+    """
+
+    statements: tuple[Statement, ...]
+    version: str | None = None
+    source: str = ""
+
+
+@dataclass(frozen=True)
+class OpaquePolicy:
+    """A policy that exists but could not be parsed or evaluated.
+
+    The evaluator assumes it may allow anything and may deny anything, so it
+    adds reach of ``unknown`` certainty and keeps every other grant out of the
+    ``definite`` set.
+    """
+
+    reason: str
+    source: str = ""
+
+
+PolicyDocument: TypeAlias = Policy | OpaquePolicy
+
+
+def parse_policy(document: object, *, source: str = "") -> Policy:
+    """Parse an IAM policy.
+
+    ``document`` is a JSON string, a mapping with a ``Statement`` element, a
+    single statement mapping (one with ``Effect``), or a list of statements.
+    ``Statement``, ``Action``, ``Resource`` and the other list-valued elements
+    accept one value or a list. Wherever a string is expected a
+    :class:`PolicyValue` is accepted too; given in place of a list it stands
+    for an unresolved string or list of strings.
+
+    YAML loaders turn an unquoted ``2012-10-17`` into a date and digits into an
+    integer; a date is accepted for ``Version`` and an integer for an account
+    id, a ``Sid`` and a condition value.
+
+    Under ``Version`` 2012-10-17 each ``${...}`` policy variable in a resource
+    or condition value becomes an :class:`Unresolved` segment whose ``ref`` is
+    the variable as written. ``${$}`` becomes a literal dollar sign; ``${*}``
+    and ``${?}`` stay unresolved because a pattern cannot express a literal
+    wildcard character. Under 2008-10-17, or with no ``Version``, the text is
+    kept literally. A bare statement or list has no ``Version``; wrap it in a
+    document to choose one.
+
+    Raises:
+        PolicyParseError: if the input is not valid JSON, is not shaped like a
+            policy, uses an element the IAM grammar does not have, or leaves
+            ``Version``, ``Effect`` or a statement itself unresolved.
+        PolicyLimitError: if it exceeds one of the ``MAX_*`` caps.
+    """
+    data = _decode(document)
+    version: str | None = None
+    raw_statements: object = data
+    if isinstance(data, Mapping):
+        if "Statement" in data:
+            _only_keys(data, _DOCUMENT_KEYS, "policy document")
+            version = _version(data.get("Version"))
+            raw_statements = data["Statement"]
+        elif "Effect" not in data:
+            raise PolicyParseError(
+                "mapping is neither a policy document (no Statement) nor a statement (no Effect)"
+            )
+
+    items: list[object]
+    if isinstance(raw_statements, Mapping):
+        items = [raw_statements]
+    elif isinstance(raw_statements, (list, tuple)):
+        items = list(raw_statements)
+    else:
+        raise PolicyParseError(
+            f"Statement is {_describe(raw_statements)}, expected a statement or a list"
+        )
+    if len(items) > MAX_STATEMENTS:
+        raise PolicyLimitError(f"policy has {len(items)} statements, the cap is {MAX_STATEMENTS}")
+
+    counter = _ValueCounter()
+    expand = version == VERSION_2012
+    statements = tuple(_statement(item, index, expand, counter) for index, item in enumerate(items))
+    return Policy(statements=statements, version=version, source=source)
+
+
+def load_policy(document: object, *, source: str = "") -> PolicyDocument:
+    """Parse a policy, returning an :class:`OpaquePolicy` where parsing fails.
+
+    Use this when the result goes straight to the evaluator: a policy that
+    cannot be read then counts as "may allow and may deny anything" instead of
+    being dropped.
+    """
+    try:
+        return parse_policy(document, source=source)
+    except PolicyParseError as error:
+        return OpaquePolicy(reason=str(error), source=source)
+
+
+class _ValueCounter:
+    """Counts values across one document against ``MAX_VALUES``."""
+
+    __slots__ = ("total",)
+
+    def __init__(self) -> None:
+        self.total = 0
+
+    def add(self, count: int) -> None:
+        self.total += count
+        if self.total > MAX_VALUES:
+            raise PolicyLimitError(f"policy holds more than {MAX_VALUES} values")
+
+
+def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise PolicyParseError(f"element {key!r} appears more than once")
+        result[key] = value
+    return result
+
+
+def _decode(document: object) -> object:
+    data = document
+    if isinstance(document, str):
+        if len(document) > MAX_DOCUMENT_CHARS:
+            raise PolicyLimitError(
+                f"policy text is {len(document)} characters, the cap is {MAX_DOCUMENT_CHARS}"
+            )
+        try:
+            data = json.loads(document, object_pairs_hook=_reject_duplicate_keys)
+        except (ValueError, RecursionError) as error:
+            raise PolicyParseError(f"policy is not valid JSON: {error}") from error
+    if isinstance(data, PolicyValue):
+        raise PolicyParseError("policy document is an unresolved value")
+    if isinstance(data, (Mapping, list, tuple)):
+        return data
+    raise PolicyParseError(
+        f"policy is {_describe(data)}, expected a document, a statement or a list of statements"
+    )
+
+
+def _describe(raw: object) -> str:
+    return "null" if raw is None else f"a {type(raw).__name__}"
+
+
+def _only_keys(mapping: Mapping[object, object], allowed: frozenset[str], where: str) -> None:
+    for key in mapping:
+        if key not in allowed:
+            raise PolicyParseError(f"{where} has an element the IAM grammar does not: {key!r}")
+
+
+def _version(raw: object) -> str | None:
+    if raw is None:
+        return None
+    text: str | None
+    if isinstance(raw, datetime.datetime):
+        text = raw.date().isoformat()
+    elif isinstance(raw, datetime.date):
+        text = raw.isoformat()
+    elif isinstance(raw, str):
+        text = raw
+    elif isinstance(raw, PolicyValue):
+        text = raw.text
+    else:
+        raise PolicyParseError(f"Version is {_describe(raw)}, expected a date string")
+    if text is None:
+        raise PolicyParseError("Version is an unresolved value")
+    if text not in _VERSIONS:
+        raise PolicyParseError(f"Version {text!r} is not a policy language version")
+    return text
+
+
+def _statement(raw: object, index: int, expand: bool, counter: _ValueCounter) -> Statement:
+    where = f"statement {index}"
+    if not isinstance(raw, Mapping):
+        raise PolicyParseError(f"{where} is {_describe(raw)}, expected a mapping")
+    _only_keys(raw, _STATEMENT_KEYS, where)
+
+    action = _either(raw, "Action", "NotAction", where)
+    if action is None:
+        raise PolicyParseError(f"{where} has neither Action nor NotAction")
+    resource = _either(raw, "Resource", "NotResource", where)
+    principal = _either(raw, "Principal", "NotPrincipal", where)
+    conditions, condition_unresolved = _conditions(
+        raw.get("Condition"), f"{where} Condition", expand, counter
+    )
+    return Statement(
+        effect=_effect(raw.get("Effect"), where),
+        actions=_strings(action[0], f"{where} {action[1]}", False, counter),
+        not_action=action[1] == "NotAction",
+        resources=(
+            None
+            if resource is None
+            else _strings(resource[0], f"{where} {resource[1]}", expand, counter)
+        ),
+        not_resource=resource is not None and resource[1] == "NotResource",
+        principals=(
+            None
+            if principal is None
+            else _principals(principal[0], f"{where} {principal[1]}", counter)
+        ),
+        not_principal=principal is not None and principal[1] == "NotPrincipal",
+        conditions=conditions,
+        condition_unresolved=condition_unresolved,
+        sid=_sid(raw.get("Sid"), where),
+    )
+
+
+def _either(
+    raw: Mapping[object, object], positive: str, negative: str, where: str
+) -> tuple[object, str] | None:
+    """The value and name of whichever of two exclusive elements is present."""
+    if positive in raw and negative in raw:
+        raise PolicyParseError(f"{where} has both {positive} and {negative}")
+    for name in (positive, negative):
+        if name in raw:
+            return raw[name], name
+    return None
+
+
+def _effect(raw: object, where: str) -> Effect:
+    text = raw.text if isinstance(raw, PolicyValue) else raw
+    if text == Effect.ALLOW.value:
+        return Effect.ALLOW
+    if text == Effect.DENY.value:
+        return Effect.DENY
+    if isinstance(raw, PolicyValue) and text is None:
+        raise PolicyParseError(f"{where} Effect is an unresolved value")
+    raise PolicyParseError(f"{where} Effect must be Allow or Deny")
+
+
+def _sid(raw: object, where: str) -> str | None:
+    if raw is None:
+        return None
+    if isinstance(raw, PolicyValue):
+        return raw.text
+    if isinstance(raw, str):
+        return raw
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return _integer(raw, f"{where} Sid")
+    raise PolicyParseError(f"{where} Sid is {_describe(raw)}, expected a string")
+
+
+def _integer(raw: int, where: str) -> str:
+    # str() of a huge int is refused by Python 3.11+ and is no account id anyway
+    if raw.bit_length() > 128:
+        raise PolicyParseError(f"{where} holds an integer too large to be a value")
+    return str(raw)
+
+
+def _items(raw: object, where: str, counter: _ValueCounter, *, allow_empty: bool) -> list[object]:
+    items = list(raw) if isinstance(raw, (list, tuple)) else [raw]
+    if not items and not allow_empty:
+        raise PolicyParseError(f"{where} is an empty list")
+    counter.add(max(1, len(items)))
+    return items
+
+
+def _capped(value: PolicyValue, where: str) -> PolicyValue:
+    if value.size > MAX_PATTERN_LENGTH:
+        raise PolicyLimitError(
+            f"{where} holds a value of size {value.size}, the cap is {MAX_PATTERN_LENGTH}"
+        )
+    return value
+
+
+def _strings(
+    raw: object, where: str, expand: bool, counter: _ValueCounter
+) -> tuple[PolicyValue, ...]:
+    """Action or resource values: strings only."""
+    values: list[PolicyValue] = []
+    for item in _items(raw, where, counter, allow_empty=False):
+        if isinstance(item, PolicyValue):
+            value = item
+        elif isinstance(item, str):
+            value = PolicyValue.known(item)
+        else:
+            raise PolicyParseError(f"{where} holds {_describe(item)}, expected a string")
+        value = _capped(value, where)
+        values.append(_expand_variables(value) if expand else value)
+    return tuple(values)
+
+
+def _principals(raw: object, where: str, counter: _ValueCounter) -> tuple[Principal, ...]:
+    if isinstance(raw, PolicyValue):
+        if raw.text is None:
+            counter.add(1)
+            return (Principal(PrincipalKind.UNRESOLVED, _capped(raw, where)),)
+        raw = raw.text
+    if isinstance(raw, str):
+        if raw != "*":
+            raise PolicyParseError(f'{where} is a string other than "*"; name a principal type')
+        counter.add(1)
+        return (Principal(PrincipalKind.AWS, PolicyValue.known("*")),)
+    if not isinstance(raw, Mapping):
+        raise PolicyParseError(f'{where} is {_describe(raw)}, expected "*" or a mapping')
+    if not raw:
+        raise PolicyParseError(f"{where} is an empty mapping")
+
+    principals: list[Principal] = []
+    for key, entries in raw.items():
+        kind = _PRINCIPAL_KINDS.get(key) if isinstance(key, str) else None
+        if kind is None:
+            raise PolicyParseError(f"{where} has an unknown principal type: {key!r}")
+        for item in _items(entries, f"{where}.{key}", counter, allow_empty=False):
+            if isinstance(item, PolicyValue):
+                value = item
+            elif isinstance(item, str):
+                value = PolicyValue.known(item)
+            elif isinstance(item, int) and not isinstance(item, bool):
+                value = PolicyValue.known(_integer(item, f"{where}.{key}"))
+            else:
+                raise PolicyParseError(
+                    f"{where}.{key} holds {_describe(item)}, expected a string or an account id"
+                )
+            principals.append(Principal(kind, _capped(value, f"{where}.{key}")))
+    return tuple(principals)
+
+
+def _conditions(
+    raw: object, where: str, expand: bool, counter: _ValueCounter
+) -> tuple[tuple[ConditionClause, ...], bool]:
+    if raw is None:
+        return (), False
+    if isinstance(raw, PolicyValue):
+        return (), True
+    if not isinstance(raw, Mapping):
+        raise PolicyParseError(f"{where} is {_describe(raw)}, expected a mapping")
+
+    clauses: list[ConditionClause] = []
+    unresolved = False
+    for operator, keys in raw.items():
+        if not isinstance(operator, str):
+            raise PolicyParseError(f"{where} has an operator that is not a string: {operator!r}")
+        if isinstance(keys, PolicyValue):
+            unresolved = True
+            continue
+        if not isinstance(keys, Mapping):
+            raise PolicyParseError(f"{where}.{operator} is {_describe(keys)}, expected a mapping")
+        for key, entries in keys.items():
+            if not isinstance(key, str):
+                raise PolicyParseError(f"{where}.{operator} has a key that is not a string")
+            spot = f"{where}.{operator}.{key}"
+            values = tuple(
+                _condition_value(item, spot, expand)
+                for item in _items(entries, spot, counter, allow_empty=True)
+            )
+            clauses.append(ConditionClause(operator=operator, key=key, values=values))
+    return tuple(clauses), unresolved
+
+
+def _condition_value(raw: object, where: str, expand: bool) -> PolicyValue:
+    """A condition value: a string, or the number, Boolean or date YAML and JSON allow."""
+    if isinstance(raw, PolicyValue):
+        value = raw
+    elif isinstance(raw, str):
+        value = PolicyValue.known(raw)
+    elif isinstance(raw, bool):
+        value = PolicyValue.known("true" if raw else "false")
+    elif isinstance(raw, int):
+        value = PolicyValue.known(_integer(raw, where))
+    elif isinstance(raw, float):
+        value = PolicyValue.known(repr(raw))
+    elif isinstance(raw, datetime.date):
+        value = PolicyValue.known(raw.isoformat())
+    else:
+        raise PolicyParseError(f"{where} holds {_describe(raw)}, expected a scalar")
+    value = _capped(value, where)
+    return _expand_variables(value) if expand else value
+
+
+def _expand_variables(value: PolicyValue) -> PolicyValue:
+    """Replace each ``${...}`` in the known text with an unresolved segment."""
+    parts: list[Segment] = []
+    for segment in value.segments:
+        if isinstance(segment, Unresolved):
+            parts.append(segment)
+            continue
+        text = segment.text
+        start = 0
+        while True:
+            opening = text.find("${", start)
+            if opening < 0:
+                parts.append(Known(text[start:]))
+                break
+            parts.append(Known(text[start:opening]))
+            closing = text.find("}", opening + 2)
+            if closing < 0:
+                # No closing brace: nothing after this point can be trusted as literal
+                parts.append(Unresolved(text[opening:]))
+                break
+            variable = text[opening : closing + 1]
+            parts.append(Known("$") if variable == "${$}" else Unresolved(variable))
+            start = closing + 1
+    return PolicyValue(tuple(parts))
