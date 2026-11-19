@@ -2,9 +2,12 @@
 
 ``plans/agentcore-attack-paths.md`` lists six defects found while planning the AgentCore
 work ("Existing defects found during exploration"). Each test here asserts what ThreatCode
-should do, so it fails today, and carries a strict xfail naming the defect and the plan
-step that fixes it. When that step lands the test passes, strict xfail reports the
-unexpected pass as a failure, and the step removes the marker.
+should do. Until its defect is fixed a test fails, and carries a strict xfail naming the
+defect and the plan step that fixes it. When that step lands the test passes, strict xfail
+reports the unexpected pass as a failure, and the step removes the marker.
+
+Plan step 1 fixed defects 1, 3, 4 and 5; their tests carry no marker any more and stay
+as regression tests. Defects 2 and 6 are open.
 
 Every xfail is limited to ``AssertionError``. A test whose own setup is wrong (a missing
 fixture, a control finding that stopped firing, a typo) raises something else and fails
@@ -78,12 +81,6 @@ def _fired(report: dict[str, Any]) -> set[tuple[str, str]]:
 # -- Defect 1: CloudFormation short-form intrinsic tags --------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="defect 1: CloudFormation short-form intrinsic tags are rejected as invalid YAML; "
-    "fixed in plan step 1",
-)
 def test_cfn_short_form_template_scans_like_its_long_form_twin(tmp_path: Path) -> None:
     """!Ref, !GetAtt, !Sub, !If, !Join, !Select and !GetAZs parse to their long forms."""
     long_report = _scan_report_or_fail(DEFECTS / "cfn_intrinsics_long.yml", tmp_path)
@@ -227,12 +224,6 @@ def test_guard_org_restricted_wildcard_principal_does_not_fire(tmp_path: Path) -
 # -- Defect 3: Terraform state files ----------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="defect 3: a Terraform state file is taken for a plan, yields zero resources and "
-    "scans clean; fixed in plan step 1",
-)
 def test_terraform_state_file_is_rejected_as_unsupported() -> None:
     """The state holds a public bucket and a public database, so a clean scan is wrong."""
     result = _invoke("scan", str(DEFECTS / "terraform_state.json"), "--no-llm")
@@ -250,12 +241,6 @@ def _fs_misconfig(target: Path) -> Result:
     return _invoke("fs", str(target), "--scanners", "misconfig", "--no-llm")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="defect 4: threatcode fs skips an IaC file whose analysis raises, logging only at "
-    "debug level, so the file looks clean; fixed in plan step 1",
-)
 def test_fs_names_iac_file_it_cannot_analyze() -> None:
     """A real input: a recognized CloudFormation template whose graph cannot be built.
 
@@ -271,12 +256,6 @@ def test_fs_names_iac_file_it_cannot_analyze() -> None:
     assert "list_properties.yml" in result.output
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="defect 4: threatcode fs skips an IaC file whose analysis raises, logging only at "
-    "debug level, so the file looks clean; fixed in plan step 1",
-)
 def test_fs_names_iac_file_when_analysis_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -313,18 +292,10 @@ def _cell_count(row: str) -> int:
 @pytest.mark.parametrize(
     "fixture",
     [
-        # Passes today: no table in the current report holds a resource name, so a pipe
-        # alone cannot add a cell. It guards the day a table does.
+        # No table in the current report holds a resource name, so a pipe alone could
+        # never add a cell. It guards the day a table does.
         "markdown_pipe_name.mcp.json",
-        pytest.param(
-            "markdown_newline_name.mcp.json",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="defect 5: the Markdown formatter does not escape newlines, so a "
-                "resource name starts new lines and forges table rows; fixed in plan step 1",
-            ),
-        ),
+        "markdown_newline_name.mcp.json",
     ],
 )
 def test_markdown_report_keeps_hostile_resource_name_in_one_place(
@@ -349,24 +320,12 @@ def test_markdown_report_keeps_hostile_resource_name_in_one_place(
     assert {_cell_count(row) for row in rows} == {2}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="defect 5: escape_md leaves a pipe unescaped, so a value can add table cells; "
-    "fixed in plan step 1",
-)
 def test_escape_md_neutralizes_pipes() -> None:
     escaped = escape_md("alpha|omega")
 
     assert re.search(r"(?<!\\)\|", escaped) is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="defect 5: escape_md leaves line breaks in place, so a value can start new "
-    "Markdown lines; fixed in plan step 1",
-)
 @pytest.mark.parametrize("line_break", ["\n", "\r\n", "\r"], ids=["lf", "crlf", "cr"])
 def test_escape_md_neutralizes_line_breaks(line_break: str) -> None:
     escaped = escape_md(f"alpha{line_break}omega")

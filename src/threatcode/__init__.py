@@ -39,13 +39,15 @@ def _run_pipeline(
     from threatcode.engine.hybrid import HybridEngine
     from threatcode.ir.graph import InfraGraph
     from threatcode.models.threat import Severity
-    from threatcode.parsers import detect_and_parse
+    from threatcode.parsers import detect_and_parse, require_resources
 
     cfg_path = Path(config_path) if config_path else None
     config = load_config(cfg_path)
     config.no_llm = no_llm
 
     parsed = detect_and_parse(input_path)
+    # A recognized file with nothing in it is an error, not a clean scan
+    require_resources(parsed, input_path)
     graph = InfraGraph.from_parsed(parsed)
 
     extra = [Path(p) for p in (extra_rule_paths or [])]

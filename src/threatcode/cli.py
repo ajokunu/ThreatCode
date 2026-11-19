@@ -107,7 +107,7 @@ def scan(
     from threatcode.engine.hybrid import HybridEngine
     from threatcode.ir.graph import InfraGraph
     from threatcode.models.threat import Severity
-    from threatcode.parsers import detect_and_parse
+    from threatcode.parsers import detect_and_parse, require_resources
 
     scanner_list = [s.strip() for s in scanners.split(",") if s.strip()]
     valid_scanners = {"misconfig", "secret", "vuln", "license"}
@@ -136,6 +136,8 @@ def scan(
 
         try:
             parsed = detect_and_parse(input_file)
+            # A recognized file with nothing in it is an error, not a clean scan
+            require_resources(parsed, input_file)
         except Exception as e:
             click.echo(f"Error parsing input file: {type(e).__name__}: {e}", err=True)
             sys.exit(1)
@@ -672,6 +674,9 @@ def fs_cmd(
             f"[misconfig] {result['misconfig'].get('total_threats', 0)} threats",
             err=True,
         )
+        unanalyzed = _unanalyzed_files_line(result)
+        if unanalyzed:
+            click.echo(unanalyzed, err=True)
     if "license" in result:
         click.echo(
             f"[license] {result['license'].get('total_issues', 0)} license issues",
@@ -798,6 +803,9 @@ def repo_cmd(
             f"[misconfig] {result['misconfig'].get('total_threats', 0)} threats",
             err=True,
         )
+        unanalyzed = _unanalyzed_files_line(result)
+        if unanalyzed:
+            click.echo(unanalyzed, err=True)
     if "license" in result:
         click.echo(
             f"[license] {result['license'].get('total_issues', 0)} license issues",
@@ -815,6 +823,44 @@ def repo_cmd(
 
     if result.get("has_issues"):
         sys.exit(1)
+
+
+# How many unanalyzed files the stderr summary names before it says "and N more"
+_MAX_NAMED_UNANALYZED = 10
+
+
+def _unanalyzed_files_line(result: dict[str, Any]) -> str | None:
+    """One line naming the IaC files a directory scan could not analyze, or None.
+
+    The misconfig scanner lists them, with the error for each, under
+    ``misconfig.failed_files`` in the result.
+    """
+    misconfig = result.get("misconfig")
+    failed = misconfig.get("failed_files") if isinstance(misconfig, dict) else None
+    if not failed:
+        return None
+
+    target = str(result.get("target", ""))
+    names = [_display_path(str(entry.get("source_file", "")), target) for entry in failed]
+    listing = ", ".join(names[:_MAX_NAMED_UNANALYZED])
+    if len(names) > _MAX_NAMED_UNANALYZED:
+        listing += f" and {len(names) - _MAX_NAMED_UNANALYZED} more"
+    noun = "file" if len(names) == 1 else "files"
+    return (
+        f"[misconfig] {len(names)} IaC {noun} could not be analyzed: {listing} "
+        "(see failed_files in the output)"
+    )
+
+
+def _display_path(source_file: str, target: str) -> str:
+    """A file's path below the scanned directory, or its name, safe to print on one line."""
+    try:
+        shown = str(Path(source_file).relative_to(target))
+    except ValueError:
+        # A repository scan reports the URL as its target, not the directory it cloned to
+        shown = Path(source_file).name
+    # A file name can hold line breaks and control characters
+    return "".join(ch if ch.isprintable() else "?" for ch in shown)
 
 
 def _apply_ignore_to_result(result: dict[str, Any], ignore_ids: frozenset[str]) -> None:

@@ -87,8 +87,11 @@ Parsers are registered with a priority value. Lower priority = tried first.
 | Priority | Parser | Detection |
 |----------|--------|-----------|
 | 5 | LockfileParser | Filename matches known lockfile names |
+| 8 | HelmParser | `Chart.yaml` with `apiVersion` and `name` or `version` |
+| 9 | TerraformStateParser | Terraform state (`format_version` + `values` without `planned_values`, or `version` + `serial` + `lineage`); refused with a message, state is not supported yet |
 | 10 | TerraformPlanParser | JSON with `planned_values` or `format_version` |
-| 20 | CloudFormationParser | YAML/JSON with `AWSTemplateFormatVersion` or `Resources` + descriptor |
+| 15 | MCPConfigParser | JSON with `mcpServers`, or `servers` in `mcp.json` |
+| 20 | CloudFormationParser | YAML/JSON with `AWSTemplateFormatVersion`, `Resources` + descriptor, or a `Resources` map whose entries all have CloudFormation resource types |
 | 22 | KubernetesParser | YAML with `apiVersion` AND `kind` |
 | 25 | DockerfileParser | Filename `Dockerfile`, `Dockerfile.*`, `*.dockerfile` |
 | 30 | TerraformHCLParser | `.tf` extension |
@@ -244,7 +247,7 @@ ExtractedImage (temp filesystem)
 ## Security Architecture
 
 - **No `eval()` anywhere** — rule conditions use explicit Python comparison functions
-- **YAML `safe_load` only** — no arbitrary Python object deserialization
+- **Safe YAML loaders only** - `yaml.safe_load` for rules and config, a `SafeLoader` subclass with an allowlist of CloudFormation short-form tags for scanned input; no arbitrary Python object deserialization
 - **Sandboxed rule loading** — symlinks blocked, 1 MB size limit, 1000 rule cap
 - **SSRF protection** - all HTTP calls (LLM, registry) validate resolved IPs against private/loopback ranges (the `ollama` and `local` LLM providers can opt in to local addresses with `llm.allow_local_network`)
 - **Redaction pipeline** — sensitive values stripped before LLM calls; reversible mapping maintained

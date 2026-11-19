@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from threatcode.exceptions import ParseError, UnsupportedFormatError
+from threatcode.parsers.loading import load_yaml_documents, node_budget, to_plain_tree
 
 logger = logging.getLogger(__name__)
 
@@ -80,41 +82,36 @@ def detect_and_parse(path: str | Path) -> ParsedOutput:
     content = path.read_text(encoding="utf-8")
 
     # Pre-parse structured data if possible
-    parsed_data: Any = None
-    if path.suffix == ".json":
-        try:
-            parsed_data = json.loads(content)
-        except json.JSONDecodeError as e:
-            parsed_data = _parse_jsonc_mcp_config(path, content)
-            if parsed_data is None:
-                raise UnsupportedFormatError(f"Invalid JSON: {e}") from e
-    elif path.suffix in (".yml", ".yaml"):
-        import yaml
-
-        try:
-            # Kubernetes manifests routinely hold several documents separated by ---.
-            # One document stays a plain value; several become a list of documents.
-            docs = [d for d in yaml.safe_load_all(content) if d is not None]
-        except yaml.YAMLError as e:
-            raise UnsupportedFormatError(f"Invalid YAML: {e}") from e
-        parsed_data = docs[0] if len(docs) == 1 else (docs or None)
+    parsed_data = _load_structured(path, content)
 
     # Check registered parsers in priority order
+    failures: list[str] = []
     for entry in _REGISTRY:
         if entry.extensions and path.suffix not in entry.extensions:
             continue
         try:
-            if entry.detector(path, content, parsed_data):
-                parser = entry.factory()
-                if hasattr(parser, "parse_file") and parsed_data is None:
-                    return parser.parse_file(path)  # type: ignore[no-any-return]
-                data = parsed_data if parsed_data is not None else content
-                return parser.parse(data, source_path=str(path))
+            if not entry.detector(path, content, parsed_data):
+                continue
+        except Exception as exc:
+            logger.debug("Detector '%s' failed for %s: %s", entry.name, path.name, exc)
+            continue
+        try:
+            parser = entry.factory()
+            if hasattr(parser, "parse_file") and parsed_data is None:
+                return parser.parse_file(path)  # type: ignore[no-any-return]
+            data = parsed_data if parsed_data is not None else content
+            return parser.parse(data, source_path=str(path))
         except (ParseError, UnsupportedFormatError):
             raise
         except Exception as exc:
+            # Another parser may still claim the file; if none does, this is the error
             logger.debug("Parser '%s' failed for %s: %s", entry.name, path.name, exc)
-            continue
+            failures.append(f"{entry.name} ({type(exc).__name__}: {exc})")
+
+    if failures:
+        raise ParseError(
+            f"{path.name} was recognized but could not be parsed: {'; '.join(failures)}"
+        )
 
     raise UnsupportedFormatError(
         f"Cannot detect format for {path.name}. "
@@ -123,6 +120,94 @@ def detect_and_parse(path: str | Path) -> ParsedOutput:
         "MCP client configs (.mcp.json, .vscode/mcp.json, claude_desktop_config.json), "
         "lockfiles (package-lock.json, requirements.txt, mix.lock, pubspec.lock, conan.lock, etc.)"
     )
+
+
+def _load_structured(path: Path, content: str) -> Any:
+    """Load a JSON or YAML input as a plain tree; None for any other kind of file.
+
+    Whatever the loaders build is copied by ``to_plain_tree`` before a detector or a
+    parser sees it, under a node budget scaled to the size of the file.
+    """
+    data: Any
+    try:
+        if path.suffix == ".json":
+            data = _load_json(path, content)
+        elif path.suffix in (".yml", ".yaml"):
+            # Kubernetes manifests routinely hold several documents separated by ---.
+            # One document stays a plain value; several become a list of documents.
+            docs = load_yaml_documents(content)
+            data = docs[0] if len(docs) == 1 else (docs or None)
+        elif _is_terraform_state_name(path):
+            data = _load_json_or_none(content)
+        else:
+            return None
+        if data is None:
+            return None
+        return to_plain_tree(data, max_nodes=node_budget(len(content)))
+    except UnsupportedFormatError:
+        raise
+    except ParseError as e:
+        raise ParseError(f"Cannot analyze {path.name}: {e}") from e
+
+
+def _load_json(path: Path, content: str) -> Any:
+    try:
+        return json.loads(content)
+    except RecursionError as e:
+        raise ParseError("JSON input is nested too deeply to load") from e
+    except ValueError as e:
+        # json.JSONDecodeError, or an integer literal too long for Python to convert
+        data = _parse_jsonc_mcp_config(path, content)
+        if data is None:
+            raise UnsupportedFormatError(f"Invalid JSON: {e}") from e
+        return data
+
+
+def _is_terraform_state_name(path: Path) -> bool:
+    """True for terraform.tfstate, its backup and workspace state files.
+
+    They are JSON under another extension, loaded only so that the Terraform state
+    detector can name them; nothing else reads a file with these names.
+    """
+    return path.suffix == ".tfstate" or path.name.endswith(".tfstate.backup")
+
+
+def _load_json_or_none(content: str) -> Any:
+    try:
+        return json.loads(content)
+    except (ValueError, RecursionError):
+        return None
+
+
+def require_resources(parsed: ParsedOutput, path: str | Path) -> None:
+    """Raise ParseError when a recognized input holds no resources.
+
+    A scan of such an input has nothing to report, and "no threats" for a file that was
+    never analyzed reads like a clean result. A file scanned on its own is therefore an
+    error. ``threatcode fs`` does not call this: in a directory walk, files without
+    resources (a ``variables.tf``, an MCP config with no servers) are normal.
+    """
+    if parsed.resources:
+        return
+    label = _FORMAT_LABELS.get(parsed.format_type) or f"'{parsed.format_type}' input"
+    raise ParseError(
+        f"{Path(path).name} was recognized as {label} but holds no resources, so there "
+        "is nothing to analyze. A scan of it would look clean without having checked "
+        "anything."
+    )
+
+
+# How error messages name each built-in format (ParsedOutput.format_type)
+_FORMAT_LABELS: dict[str, str] = {
+    "terraform_plan": "a Terraform plan",
+    "terraform_hcl": "Terraform configuration",
+    "cloudformation": "a CloudFormation template",
+    "kubernetes": "a Kubernetes manifest",
+    "helm": "a Helm chart",
+    "dockerfile": "a Dockerfile",
+    "mcp_config": "an MCP client config",
+    "lockfile": "a lockfile",
+}
 
 
 def _parse_jsonc_mcp_config(path: Path, content: str) -> Any:
@@ -151,6 +236,12 @@ def _detect_terraform_plan(path: Path, content: str, data: Any) -> bool:
     )
 
 
+# A CloudFormation resource type: Org::Service::Resource, optionally a registry module
+# (Org::Service::Resource::MODULE), or a custom resource (Custom::Name).
+_CFN_TYPE_RE = re.compile(r"[A-Za-z0-9]+::[A-Za-z0-9]+::[A-Za-z0-9]+(::MODULE)?")
+_CFN_CUSTOM_TYPE_RE = re.compile(r"Custom::[A-Za-z0-9_@-]+")
+
+
 def _detect_cloudformation(path: Path, content: str, data: Any) -> bool:
     if not isinstance(data, dict):
         return False
@@ -161,7 +252,26 @@ def _detect_cloudformation(path: Path, content: str, data: Any) -> bool:
         k in data for k in ("Description", "Parameters", "Outputs", "Mappings", "Conditions")
     ):
         return True
-    return False
+    return _has_cloudformation_resources(data.get("Resources"))
+
+
+def _has_cloudformation_resources(resources: Any) -> bool:
+    """True when ``resources`` can only be the Resources section of a template.
+
+    ``cdk synth`` can print a template with no top-level key but Resources. It is still
+    a template when every entry is a mapping whose Type is a CloudFormation resource
+    type and at least one Type has the Org::Service::Resource shape. No other supported
+    format has a top-level Resources map of this kind.
+    """
+    if not isinstance(resources, dict) or not resources:
+        return False
+    types = [entry.get("Type") if isinstance(entry, dict) else None for entry in resources.values()]
+    if not all(
+        isinstance(t, str) and (_CFN_TYPE_RE.fullmatch(t) or _CFN_CUSTOM_TYPE_RE.fullmatch(t))
+        for t in types
+    ):
+        return False
+    return any(isinstance(t, str) and _CFN_TYPE_RE.fullmatch(t) for t in types)
 
 
 def _detect_terraform_hcl(path: Path, content: str, data: Any) -> bool:
@@ -185,6 +295,28 @@ def _factory_terraform_hcl() -> BaseParser:
 
     return TerraformHCLParser()
 
+
+def _detect_terraform_state(path: Path, content: str, data: Any) -> bool:
+    from threatcode.parsers.terraform_state import terraform_state_kind
+
+    return terraform_state_kind(data) is not None
+
+
+def _factory_terraform_state() -> BaseParser:
+    from threatcode.parsers.terraform_state import TerraformStateParser
+
+    return TerraformStateParser()
+
+
+# Checked before the plan detector, which would otherwise claim the output of
+# `terraform show -json` for a state by its format_version key
+register_parser(
+    name="terraform_state",
+    detector=_detect_terraform_state,
+    factory=_factory_terraform_state,
+    extensions=frozenset(),  # No extension filter: terraform.tfstate is not a .json name
+    priority=9,
+)
 
 register_parser(
     name="terraform_plan",

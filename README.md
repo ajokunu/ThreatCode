@@ -907,7 +907,7 @@ The generated SVG includes:
 ## Security Model
 
 - No `eval()`, `exec()`, `pickle`, `marshal`, or `compile()` anywhere in the codebase
-- All YAML loading uses `yaml.safe_load()` exclusively
+- All YAML loading uses PyYAML's safe loaders: `yaml.safe_load()` for rules and config, and for scanned input a `SafeLoader` subclass that adds only an allowlist of CloudFormation short-form tags such as `!Ref`
 - Rule files are sandboxed: blocked symlinks, 1 MB size limit, 100 rules/file, 1000 total rules
 - LLM output is parsed as JSON and never executed
 - SSRF protection: registry and LLM base URLs are validated against DNS resolution + ipaddress module (blocks loopback, private, link-local, multicast and reserved ranges; the `ollama` and `local` providers can opt in to loopback and private addresses with `llm.allow_local_network`)

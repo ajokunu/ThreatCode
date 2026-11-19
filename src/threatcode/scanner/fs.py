@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from threatcode.constants import LOCKFILE_NAMES
-from threatcode.exceptions import ThreatCodeError
+from threatcode.exceptions import ThreatCodeError, UnsupportedFormatError
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +43,9 @@ _MCP_CONFIG_DIRS: tuple[str, ...] = (".cursor", ".vscode")
 
 # Dockerfile name patterns
 _DOCKERFILE_NAMES: frozenset[str] = frozenset({"Dockerfile", "dockerfile"})
+
+# Longest error text kept for a file that could not be analyzed
+_MAX_ERROR_LENGTH = 500
 
 
 def _is_dockerfile(name: str) -> bool:
@@ -270,6 +273,7 @@ def _scan_misconfigs(
     engine = HybridEngine(config=config, extra_rule_paths=extra)
 
     all_threats: list[dict[str, Any]] = []
+    failed_files: list[dict[str, str]] = []
     total_resources = 0
 
     for iac_file in iac_files:
@@ -285,20 +289,43 @@ def _scan_misconfigs(
                 except ValueError:
                     pass
 
-            total_resources += report.scanned_resources
-            for t in report.threats:
-                d = t.to_dict()
-                d["source_file"] = str(iac_file)
-                all_threats.append(d)
-        except Exception as e:
+            threats = [t.to_dict() for t in report.threats]
+        except UnsupportedFormatError as e:
+            # Not an input ThreatCode reads. Every .json and .yml file in the tree is a
+            # candidate, and most of them are not IaC.
             logger.debug("Skipping %s for misconfig scan: %s", iac_file, e)
+            continue
+        except Exception as e:
+            # A file that was recognized, or could not even be read, and then failed. It
+            # was not analyzed, so it must not pass for a file without findings.
+            logger.info("Could not analyze %s: %s", iac_file, e)
+            failed_files.append({"source_file": str(iac_file), "error": _describe_error(e)})
+            continue
+
+        total_resources += report.scanned_resources
+        for d in threats:
+            d["source_file"] = str(iac_file)
+            all_threats.append(d)
+
+    # The directory walk has no fixed order; the list of failures does
+    failed_files.sort(key=lambda failure: failure["source_file"])
 
     return {
         "total_threats": len(all_threats),
         "resources_scanned": total_resources,
         "iac_files_scanned": len(iac_files),
+        "iac_files_failed": len(failed_files),
+        "failed_files": failed_files,
         "findings": all_threats,
     }
+
+
+def _describe_error(error: Exception) -> str:
+    """One line of bounded length that names an error: its type, then its message."""
+    text = " ".join(f"{type(error).__name__}: {error}".split())
+    if len(text) > _MAX_ERROR_LENGTH:
+        text = text[: _MAX_ERROR_LENGTH - 3] + "..."
+    return text
 
 
 def _scan_licenses(lockfiles: list[Path]) -> dict[str, Any]:

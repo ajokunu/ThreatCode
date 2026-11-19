@@ -12,7 +12,9 @@ The rule condition evaluator uses explicit Python comparison functions for every
 
 ### YAML `safe_load` Only
 
-All YAML parsing uses `yaml.safe_load()` exclusively — no arbitrary Python object deserialization.
+All YAML parsing uses PyYAML's safe loaders, so there is no arbitrary Python object deserialization.
+Rule and config files are read with `yaml.safe_load()`.
+Scanned input is read with a `SafeLoader` subclass that adds an exact allowlist of CloudFormation short-form tags such as `!Ref` and `!GetAtt`, and rejects every other tag.
 
 ### Rule File Sandboxing
 
@@ -106,6 +108,7 @@ Use explicit `--config` for full config control.
 ## Input Validation
 
 - IaC files larger than 50 MB are rejected
+- YAML and JSON input is copied into a plain tree before it is parsed, under a node budget (one value per input character, never fewer than 100,000) and a depth cap of 200 levels, so alias bombs, self-referential aliases and deeply nested input are rejected
 - LLM prompts are capped at 256 KB
 - LLM `max_tokens` is clamped to `[1, 8192]`
 - API timeouts enforced: 120 seconds
