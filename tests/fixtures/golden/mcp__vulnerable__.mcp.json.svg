@@ -1,0 +1,253 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 752" width="940" height="752" font-family="&quot;Inter&quot;, &quot;Segoe UI&quot;, system-ui, sans-serif">
+<defs><style>.node { cursor: pointer; }.node:hover rect, .node:hover ellipse, .node:hover polygon { stroke-width: 2.5; stroke: #475569; }.edge { cursor: pointer; }.edge:hover { stroke-width: 3 !important; opacity: 0.9; }.threat-row:hover rect { opacity: 0.8; }.tooltip { display: none; }.node:hover .tooltip, .edge:hover .tooltip { display: block; }.attack-path-marker { pointer-events: none; }</style><filter id="shadow" x="-4%" y="-4%" width="108%" height="116%"><feDropShadow dx="0" dy="1" stdDeviation="2" flood-opacity="0.08"/></filter><filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="940" height="752"><feGaussianBlur stdDeviation="2" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter><marker id="arrow-dependency" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker><marker id="arrow-containment" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#64748b"/></marker><marker id="arrow-network_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#3b82f6"/></marker><marker id="arrow-iam_binding" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="arrow-data_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#22c55e"/></marker><marker id="arrow-boundary" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#ef4444"/></marker><marker id="arrow-attack-path" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#dc2626"/></marker></defs>
+<rect x="0" y="0" width="940" height="752" fill="#ffffff"/>
+<rect x="0" y="0" width="940" height="44" fill="#1e293b" rx="0"/><text x="16" y="27" fill="#ffffff" font-size="14" font-weight="600">ThreatCode Threat Model</text><text x="924" y="27" fill="#94a3b8" font-size="11" text-anchor="end">5 resources · 8 threats · 2026-01-01T00:00:00</text>
+<g class="summary-bar">
+<rect x="0" y="44" width="940" height="32" fill="#f1f5f9"/>
+<line x1="0" y1="76" x2="940" y2="76" stroke="#e2e8f0" stroke-width="1"/>
+<rect x="16" y="54" width="81" height="18" rx="9" fill="#ef4444" opacity="0.15"/>
+<circle cx="26" cy="63" r="3" fill="#ef4444"/>
+<text x="33" y="67" fill="#ef4444" font-size="10" font-weight="600">1 Critical</text>
+<rect x="105" y="54" width="55" height="18" rx="9" fill="#f97316" opacity="0.15"/>
+<circle cx="115" cy="63" r="3" fill="#f97316"/>
+<text x="122" y="67" fill="#f97316" font-size="10" font-weight="600">4 High</text>
+<rect x="168" y="54" width="68" height="18" rx="9" fill="#eab308" opacity="0.15"/>
+<circle cx="178" cy="63" r="3" fill="#eab308"/>
+<text x="185" y="67" fill="#eab308" font-size="10" font-weight="600">2 Medium</text>
+<rect x="244" y="54" width="48" height="18" rx="9" fill="#3b82f6" opacity="0.15"/>
+<circle cx="254" cy="63" r="3" fill="#3b82f6"/>
+<text x="261" y="67" fill="#3b82f6" font-size="10" font-weight="600">1 Low</text>
+<text x="924" y="67" fill="#64748b" font-size="9" text-anchor="end">Total: 8 threats across 4 STRIDE categories</text>
+</g>
+<g class="zone-internet"><rect x="0" y="96" width="940" height="134" fill="#fef2f2" stroke="#fca5a5" stroke-width="1"/><text x="12" y="120" fill="#fca5a5" font-size="10" font-weight="600" letter-spacing="0.5">INTERNET</text></g>
+<g class="zone-private"><rect x="0" y="230" width="940" height="134" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/><text x="12" y="254" fill="#93c5fd" font-size="10" font-weight="600" letter-spacing="0.5">PRIVATE</text></g>
+<g class="node" data-id="mcp_server.inventory" filter="url(#shadow)">
+<rect x="116" y="136" width="160" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="196" y="157" fill="#94a3b8" font-size="8" text-anchor="middle">mcp_server</text>
+<text x="196" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">inventory</text>
+<title>mcp_server.inventory
+Zone: INTERNET | Category: compute
+
+2 threats:
+  HIGH - Remote MCP server over unencrypted HTTP (Info Disclosure)
+  LOW - Remote MCP server with no credentials configured (Spoofing)</title>
+<circle cx="266" cy="132" r="7" fill="#f97316"/><text x="266" y="136" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" data-id="mcp_server.weather" filter="url(#shadow)">
+<rect x="116" y="270" width="160" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="196" y="291" fill="#94a3b8" font-size="8" text-anchor="middle">mcp_server</text>
+<text x="196" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">weather</text>
+<title>mcp_server.weather
+Zone: PRIVATE | Category: compute
+
+2 threats:
+  CRITICAL - Literal credential in MCP server configuration (Info Disclosure)
+  MEDIUM - MCP server launched from an unpinned package or image (Tampering)</title>
+<circle cx="266" cy="266" r="7" fill="#ef4444"/><text x="266" y="270" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" data-id="mcp_server.home-files" filter="url(#shadow)">
+<rect x="312" y="270" width="160" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="392" y="291" fill="#94a3b8" font-size="8" text-anchor="middle">mcp_server</text>
+<text x="392" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">home-files</text>
+<title>mcp_server.home-files
+Zone: PRIVATE | Category: compute
+
+1 threats:
+  HIGH - Filesystem MCP server rooted at the whole disk or home directory (Elevation of Privilege)</title>
+<circle cx="462" cy="266" r="7" fill="#f97316"/><text x="462" y="270" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">1</text>
+</g>
+<g class="node" data-id="mcp_server.terminal" filter="url(#shadow)">
+<rect x="508" y="270" width="160" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="588" y="291" fill="#94a3b8" font-size="8" text-anchor="middle">mcp_server</text>
+<text x="588" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">terminal</text>
+<title>mcp_server.terminal
+Zone: PRIVATE | Category: compute
+
+1 threats:
+  HIGH - MCP server gives the agent shell command execution (Elevation of Privilege)</title>
+<circle cx="658" cy="266" r="7" fill="#f97316"/><text x="658" y="270" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">1</text>
+</g>
+<g class="node" data-id="mcp_server.builder" filter="url(#shadow)">
+<rect x="704" y="270" width="160" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="784" y="291" fill="#94a3b8" font-size="8" text-anchor="middle">mcp_server</text>
+<text x="784" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">builder</text>
+<title>mcp_server.builder
+Zone: PRIVATE | Category: compute
+
+2 threats:
+  HIGH - Containerized MCP server launched with host-level privileges (Elevation of Privilege)
+  MEDIUM - MCP server launched from an unpinned package or image (Tampering)</title>
+<circle cx="854" cy="266" r="7" fill="#f97316"/><text x="854" y="270" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+
+
+<g class="threat-table">
+<text x="16" y="382" fill="#1e293b" font-size="12" font-weight="600">Threat Findings</text>
+<rect x="16" y="392" width="908" height="28" rx="4" fill="#1e293b"/>
+<text x="24" y="410" fill="#ffffff" font-size="9" font-weight="600">Severity</text>
+<text x="90" y="410" fill="#ffffff" font-size="9" font-weight="600">Resource</text>
+<text x="233" y="410" fill="#ffffff" font-size="9" font-weight="600">Threat</text>
+<text x="403" y="410" fill="#ffffff" font-size="9" font-weight="600">Description</text>
+<text x="586" y="410" fill="#ffffff" font-size="9" font-weight="600">ATT&amp;CK Technique</text>
+<text x="742" y="410" fill="#ffffff" font-size="9" font-weight="600">STRIDE Category</text>
+<text x="874" y="410" fill="#ffffff" font-size="9" font-weight="600">Source</text>
+<g class="threat-row"><rect x="16" y="420" width="908" height="20" fill="#ffffff"/>
+<circle cx="28" cy="432" r="3" fill="#ef4444"/>
+<text x="36" y="434" fill="#ef4444" font-size="9" font-weight="600">CRITICAL</text>
+<text x="90" y="434" fill="#475569" font-size="9">mcp_server.weather</text>
+<text x="233" y="434" fill="#1e293b" font-size="9">Literal credential in MCP ...</text>
+<text x="403" y="434" fill="#64748b" font-size="8" class="threat-desc">An env variable, header or URL qu...</text>
+<text x="586" y="434" fill="#7c3aed" font-size="8" class="threat-mitre">T1552.001: Unsecured Creden...</text>
+<text x="742" y="434" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="874" y="434" fill="#94a3b8" font-size="9">rule</text>
+<title>Literal credential in MCP server configuration: An env variable, header or URL query parameter of this MCP server holds a literal credential instead of a reference such as ${API_KEY}, ${env:API_KEY} or ${input:api-key}. MCP config files such as .mcp.json and .vscode/mcp.json are meant to be committed and shared, so the credential ends up in version control and on every machine that clones the repository.
+
+Mitigation: Remove the value from the file and rotate the credential. Reference it from the environment instead (${VAR} in Claude Code, ${env:VAR} in Cursor and Windsurf) or use a VS Code input variable (${input:id}) so the client prompts for it and stores it securely.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="440" width="908" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="452" r="3" fill="#f97316"/>
+<text x="36" y="454" fill="#f97316" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="454" fill="#475569" font-size="9">mcp_server.home-files</text>
+<text x="233" y="454" fill="#1e293b" font-size="9">Filesystem MCP server root...</text>
+<text x="403" y="454" fill="#64748b" font-size="8" class="threat-desc">A filesystem server is given /, a...</text>
+<text x="586" y="454" fill="#7c3aed" font-size="8" class="threat-mitre">T1005: Data from Local System</text>
+<text x="742" y="454" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="874" y="454" fill="#94a3b8" font-size="9">rule</text>
+<title>Filesystem MCP server rooted at the whole disk or home directory: A filesystem server is given /, a home directory or a whole Windows drive as an allowed root. The agent can then read and change SSH keys, cloud credentials, browser profiles and every other project on the machine, and a prompt injection in any document it reads inherits that reach.
+
+Mitigation: Pass only the project directories the agent needs as allowed roots, and keep credential directories such as ~/.ssh and ~/.aws out of them.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="460" width="908" height="20" fill="#ffffff"/>
+<circle cx="28" cy="472" r="3" fill="#f97316"/>
+<text x="36" y="474" fill="#f97316" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="474" fill="#475569" font-size="9">mcp_server.terminal</text>
+<text x="233" y="474" fill="#1e293b" font-size="9">MCP server gives the agent...</text>
+<text x="403" y="474" fill="#64748b" font-size="8" class="threat-desc">The configured server exists to r...</text>
+<text x="586" y="474" fill="#7c3aed" font-size="8" class="threat-mitre">T1059: Command and Scriptin...</text>
+<text x="742" y="474" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="874" y="474" fill="#94a3b8" font-size="9">rule</text>
+<title>MCP server gives the agent shell command execution: The configured server exists to run shell or terminal commands for the agent, either a package known for this (such as @wonderwhy-er/desktop-commander, mcp-server-commands or mcp-shell-server) or an MCP package whose name marks it as a shell or terminal server. Any prompt injection that reaches the agent can then run arbitrary commands with the user&#x27;s privileges.
+
+Mitigation: Remove the server where a narrower tool would do. Otherwise run it in a container or sandbox without credentials, restrict it to an allowlist of commands, and require human approval for every call.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="480" width="908" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="492" r="3" fill="#f97316"/>
+<text x="36" y="494" fill="#f97316" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="494" fill="#475569" font-size="9">mcp_server.builder</text>
+<text x="233" y="494" fill="#1e293b" font-size="9">Containerized MCP server l...</text>
+<text x="403" y="494" fill="#64748b" font-size="8" class="threat-desc">The server runs through docker ru...</text>
+<text x="586" y="494" fill="#7c3aed" font-size="8" class="threat-mitre">T1611: Escape to Host</text>
+<text x="742" y="494" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="874" y="494" fill="#94a3b8" font-size="9">rule</text>
+<title>Containerized MCP server launched with host-level privileges: The server runs through docker run or podman run with --privileged, host networking or another host namespace, a dangerous added capability, an unconfined seccomp or AppArmor profile, or a bind mount of / or the container runtime socket. Each of these lets code in the container reach the host, which defeats the reason for containerizing the server.
+
+Mitigation: Drop --privileged and host namespaces, mount only the directories the server needs (read-only where possible), never mount the Docker socket, and add --cap-drop=ALL with only the capabilities the server requires.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="500" width="908" height="20" fill="#ffffff"/>
+<circle cx="28" cy="512" r="3" fill="#f97316"/>
+<text x="36" y="514" fill="#f97316" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="514" fill="#475569" font-size="9">mcp_server.inventory</text>
+<text x="233" y="514" fill="#1e293b" font-size="9">Remote MCP server over une...</text>
+<text x="403" y="514" fill="#64748b" font-size="8" class="threat-desc">The server URL uses http:// or ws...</text>
+<text x="586" y="514" fill="#7c3aed" font-size="8" class="threat-mitre">T1040: Network Sniffing, T1...</text>
+<text x="742" y="514" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="874" y="514" fill="#94a3b8" font-size="9">rule</text>
+<title>Remote MCP server over unencrypted HTTP: The server URL uses http:// or ws:// to a host that is not loopback. Tool calls, tool results and any credentials sent in headers cross the network in cleartext, where anyone on the path can read or modify them.
+
+Mitigation: Use an https:// (or wss://) URL. Reserve plain http for servers bound to localhost.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="520" width="908" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="532" r="3" fill="#eab308"/>
+<text x="36" y="534" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="534" fill="#475569" font-size="9">mcp_server.weather</text>
+<text x="233" y="534" fill="#1e293b" font-size="9">MCP server launched from a...</text>
+<text x="403" y="534" fill="#64748b" font-size="8" class="threat-desc">The server starts through npx, bu...</text>
+<text x="586" y="534" fill="#7c3aed" font-size="8" class="threat-mitre">T1195.002: Supply Chain Com...</text>
+<text x="742" y="534" fill="#64748b" font-size="9">Tampering</text>
+<text x="874" y="534" fill="#94a3b8" font-size="9">rule</text>
+<title>MCP server launched from an unpinned package or image: The server starts through npx, bunx, pnpm dlx, yarn dlx, uvx, docker or podman with a package or image that has no fixed version (no @version, ==version, image tag or digest, or a floating tag such as latest). Every launch can fetch new code, so a compromised release, a typosquatted or hallucinated package name, or a hijacked maintainer account runs on the developer&#x27;s machine with access to whatever the agent can reach.
+
+Mitigation: Pin an exact version (npx -y package@1.2.3, uvx package==1.2.3) or an image digest (image@sha256:...), and review changes before raising it.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="540" width="908" height="20" fill="#ffffff"/>
+<circle cx="28" cy="552" r="3" fill="#eab308"/>
+<text x="36" y="554" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="554" fill="#475569" font-size="9">mcp_server.builder</text>
+<text x="233" y="554" fill="#1e293b" font-size="9">MCP server launched from a...</text>
+<text x="403" y="554" fill="#64748b" font-size="8" class="threat-desc">The server starts through npx, bu...</text>
+<text x="586" y="554" fill="#7c3aed" font-size="8" class="threat-mitre">T1195.002: Supply Chain Com...</text>
+<text x="742" y="554" fill="#64748b" font-size="9">Tampering</text>
+<text x="874" y="554" fill="#94a3b8" font-size="9">rule</text>
+<title>MCP server launched from an unpinned package or image: The server starts through npx, bunx, pnpm dlx, yarn dlx, uvx, docker or podman with a package or image that has no fixed version (no @version, ==version, image tag or digest, or a floating tag such as latest). Every launch can fetch new code, so a compromised release, a typosquatted or hallucinated package name, or a hijacked maintainer account runs on the developer&#x27;s machine with access to whatever the agent can reach.
+
+Mitigation: Pin an exact version (npx -y package@1.2.3, uvx package==1.2.3) or an image digest (image@sha256:...), and review changes before raising it.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="560" width="908" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="572" r="3" fill="#3b82f6"/>
+<text x="36" y="574" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="574" fill="#475569" font-size="9">mcp_server.inventory</text>
+<text x="233" y="574" fill="#1e293b" font-size="9">Remote MCP server with no ...</text>
+<text x="403" y="574" fill="#64748b" font-size="8" class="threat-desc">The config points at a remote MCP...</text>
+<text x="586" y="574" fill="#7c3aed" font-size="8" class="threat-mitre">T1190: Exploit Public-Facin...</text>
+<text x="742" y="574" fill="#64748b" font-size="9">Spoofing</text>
+<text x="874" y="574" fill="#94a3b8" font-size="9">rule</text>
+<title>Remote MCP server with no credentials configured: The config points at a remote MCP server but sets no Authorization or API key header, no OAuth settings and no header helper. Clients that follow the MCP authorization spec discover OAuth at connect time, so the server may still require sign-in; the config alone cannot show that. If the server accepts anonymous calls, anyone who learns the URL can use its tools and data.
+
+Mitigation: Confirm the server requires authentication. Prefer servers that implement MCP OAuth authorization, or pass a credential through a header that references an environment or input variable.
+</title>
+</g>
+</g>
+<g class="legend">
+<rect x="0" y="592" width="940" height="140" fill="#f8fafc"/>
+<line x1="0" y1="592" x2="940" y2="592" stroke="#e2e8f0" stroke-width="1"/>
+<text x="24" y="612" fill="#1e293b" font-size="10" font-weight="600">Node Shapes</text>
+<rect x="24" y="623" width="18" height="12" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="48" y="633" fill="#64748b" font-size="9">Process (compute, serverless, container)</text>
+<rect x="24" y="646" width="18" height="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<ellipse cx="33" cy="646" rx="9" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<ellipse cx="33" cy="654" rx="9" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="48" y="653" fill="#64748b" font-size="9">Data Store (storage, database)</text>
+<polygon points="33.0,664.0 42.0,670.0 33.0,676.0 24.0,670.0" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="48" y="673" fill="#64748b" font-size="9">Data Flow (network, cdn, messaging)</text>
+<rect x="24" y="683" width="18" height="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<rect x="26" y="685" width="14" height="8" fill="none" stroke="#cbd5e1" stroke-width="0.8"/>
+<text x="48" y="693" fill="#64748b" font-size="9">External Entity (IAM)</text>
+<text x="244" y="612" fill="#1e293b" font-size="10" font-weight="600">Edge Types</text>
+<line x1="244" y1="630" x2="274" y2="630" stroke="#94a3b8" stroke-width="1"/>
+<polygon points="274,627.0 280,630.0 274,633.0" fill="#94a3b8"/>
+<text x="286" y="633" fill="#64748b" font-size="9">Dependency</text>
+<line x1="244" y1="646" x2="274" y2="646" stroke="#64748b" stroke-width="1.5"/>
+<polygon points="274,643.0 280,646.0 274,649.0" fill="#64748b"/>
+<text x="286" y="649" fill="#64748b" font-size="9">Containment</text>
+<line x1="244" y1="662" x2="274" y2="662" stroke="#3b82f6" stroke-width="1" stroke-dasharray="4,3"/>
+<polygon points="274,659.0 280,662.0 274,665.0" fill="#3b82f6"/>
+<text x="286" y="665" fill="#64748b" font-size="9">Network Flow</text>
+<line x1="244" y1="678" x2="274" y2="678" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2"/>
+<polygon points="274,675.0 280,678.0 274,681.0" fill="#f97316"/>
+<text x="286" y="681" fill="#64748b" font-size="9">IAM Binding</text>
+<line x1="244" y1="694" x2="274" y2="694" stroke="#22c55e" stroke-width="1.5"/>
+<polygon points="274,691.0 280,694.0 274,697.0" fill="#22c55e"/>
+<text x="286" y="697" fill="#64748b" font-size="9">Data Flow</text>
+<line x1="244" y1="710" x2="274" y2="710" stroke="#ef4444" stroke-width="2" filter="url(#glow)"/>
+<polygon points="274,707.0 280,710.0 274,713.0" fill="#ef4444"/>
+<text x="286" y="713" fill="#ef4444" font-size="9" font-weight="600">Trust Boundary Crossing</text>
+<text x="464" y="612" fill="#1e293b" font-size="10" font-weight="600">Severity Badges</text>
+<circle cx="470" cy="630" r="5" fill="#ef4444"/>
+<text x="480" y="633" fill="#64748b" font-size="9">Critical</text>
+<circle cx="470" cy="646" r="5" fill="#f97316"/>
+<text x="480" y="649" fill="#64748b" font-size="9">High</text>
+<circle cx="470" cy="662" r="5" fill="#eab308"/>
+<text x="480" y="665" fill="#64748b" font-size="9">Medium</text>
+<circle cx="470" cy="678" r="5" fill="#3b82f6"/>
+<text x="480" y="681" fill="#64748b" font-size="9">Low</text>
+<text x="464" y="700" fill="#94a3b8" font-size="8">Badge number = threat count on resource</text>
+<text x="924" y="724" fill="#cbd5e1" font-size="9" text-anchor="end">Generated by ThreatCode</text>
+</g>
+</svg>

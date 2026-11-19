@@ -1,0 +1,73 @@
+# Known-defect 1 fixture: the long-form twin of cfn_intrinsics_short.yml.
+# Every short-form tag there is spelled out here as Ref or Fn::<name>; nothing else differs.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Upload worker stack
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+
+Conditions:
+  IsProd:
+    Fn::Equals: [{Ref: Environment}, prod]
+
+Resources:
+  AppVpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.20.0.0/16
+
+  AppSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: {Ref: AppVpc}
+      CidrBlock: 10.20.1.0/24
+      AvailabilityZone:
+        Fn::Select: [0, {Fn::GetAZs: ""}]
+
+  UploadsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName:
+        Fn::Sub: "${AWS::StackName}-uploads-${Environment}"
+      AccessControl:
+        Fn::If: [IsProd, Private, PublicRead]
+
+  WorkerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: read-uploads
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource:
+                  Fn::Join: ["", [{Fn::GetAtt: [UploadsBucket, Arn]}, "/*"]]
+
+  WorkerFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: UploadsBucket
+    Properties:
+      Runtime: python3.12
+      Handler: index.handler
+      Role:
+        Fn::GetAtt: [WorkerRole, Arn]
+      Code:
+        ZipFile: "def handler(event, context): return None"
+      Environment:
+        Variables:
+          UPLOADS_URL:
+            Fn::Sub:
+              - "https://${Domain}/incoming"
+              - Domain:
+                  Fn::GetAtt: [UploadsBucket, DomainName]

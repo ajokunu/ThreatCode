@@ -1,0 +1,81 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "DOCKER_COPY_NO_CHOWN",
+              "name": "CopyWithoutChownFlag",
+              "shortDescription": {
+                "text": "COPY without --chown flag"
+              },
+              "fullDescription": {
+                "text": "A COPY instruction does not use the --chown flag. Files are copied with root ownership, which may be inappropriate."
+              },
+              "help": {
+                "text": "Use --chown=user:group with COPY to set proper file ownership.",
+                "markdown": "**Mitigation**: Use --chown=user:group with COPY to set proper file ownership."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1611"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "DOCKER_COPY_NO_CHOWN",
+          "ruleIndex": 0,
+          "level": "note",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] COPY without --chown flag\n\nA COPY instruction does not use the --chown flag. Files are copied with root ownership, which may be inappropriate.\n\nResource: dockerfile.copy.2 (dockerfile_copy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "dockerfile.copy.2",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "dockerfile.copy.2",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "dockerfile_copy"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

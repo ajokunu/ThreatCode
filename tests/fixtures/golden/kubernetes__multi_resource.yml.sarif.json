@@ -1,0 +1,1145 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "K8S_NO_PSA_LABELS",
+              "name": "NamespaceWithoutPodSecurityAdmissionLabels",
+              "shortDescription": {
+                "text": "Namespace without Pod Security Admission labels"
+              },
+              "fullDescription": {
+                "text": "The namespace does not have Pod Security Admission labels configured. Without PSA labels, pod security standards are not enforced."
+              },
+              "help": {
+                "text": "Add Pod Security Admission labels to enforce security standards.",
+                "markdown": "**Mitigation**: Add Pod Security Admission labels to enforce security standards."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1611"
+                ]
+              }
+            },
+            {
+              "id": "K8S_AUTOMOUNT_DEFAULT",
+              "name": "ServiceAccountTokenAutoMountedByDefault",
+              "shortDescription": {
+                "text": "Service account token auto-mounted by default"
+              },
+              "fullDescription": {
+                "text": "The service account has automountServiceAccountToken enabled. Compromised pods can use the token to access the Kubernetes API."
+              },
+              "help": {
+                "text": "Set automountServiceAccountToken to false on service accounts.",
+                "markdown": "**Mitigation**: Set automountServiceAccountToken to false on service accounts."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1528"
+                ]
+              }
+            },
+            {
+              "id": "K8S_CLUSTER_ADMIN_BINDING",
+              "name": "ClusterrolebindingToClusterAdmin",
+              "shortDescription": {
+                "text": "ClusterRoleBinding to cluster-admin"
+              },
+              "fullDescription": {
+                "text": "A ClusterRoleBinding grants cluster-admin privileges. This gives full control over all resources in the cluster."
+              },
+              "help": {
+                "text": "Use more restrictive roles with least-privilege principles.",
+                "markdown": "**Mitigation**: Use more restrictive roles with least-privilege principles."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1078"
+                ]
+              }
+            },
+            {
+              "id": "K8S_WILDCARD_RBAC_VERBS",
+              "name": "RbacRoleWithWildcardVerbs",
+              "shortDescription": {
+                "text": "RBAC role with wildcard verbs"
+              },
+              "fullDescription": {
+                "text": "An RBAC role grants wildcard (*) verbs, allowing all actions."
+              },
+              "help": {
+                "text": "Specify explicit verbs instead of wildcards.",
+                "markdown": "**Mitigation**: Specify explicit verbs instead of wildcards."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1078"
+                ]
+              }
+            },
+            {
+              "id": "K8S_WILDCARD_RBAC_RESOURCES",
+              "name": "RbacRoleWithWildcardResources",
+              "shortDescription": {
+                "text": "RBAC role with wildcard resources"
+              },
+              "fullDescription": {
+                "text": "An RBAC role grants access to wildcard (*) resources."
+              },
+              "help": {
+                "text": "Specify explicit resources instead of wildcards.",
+                "markdown": "**Mitigation**: Specify explicit resources instead of wildcards."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1078"
+                ]
+              }
+            },
+            {
+              "id": "K8S_DEFAULT_SERVICE_ACCOUNT",
+              "name": "PodUsesDefaultServiceAccount",
+              "shortDescription": {
+                "text": "Pod uses default service account"
+              },
+              "fullDescription": {
+                "text": "The pod uses the default service account. Default service accounts may have overly broad permissions in some cluster configurations."
+              },
+              "help": {
+                "text": "Create and use a dedicated service account with minimal permissions.",
+                "markdown": "**Mitigation**: Create and use a dedicated service account with minimal permissions."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1078"
+                ]
+              }
+            },
+            {
+              "id": "K8S_NO_SECURITY_CONTEXT_DEFAULTS",
+              "name": "PodWithoutPodLevelSecurityContext",
+              "shortDescription": {
+                "text": "Pod without pod-level security context"
+              },
+              "fullDescription": {
+                "text": "The pod spec does not define a pod-level securityContext. Container-level settings may be inconsistent or missing."
+              },
+              "help": {
+                "text": "Set a pod-level securityContext with runAsNonRoot and fsGroup.",
+                "markdown": "**Mitigation**: Set a pod-level securityContext with runAsNonRoot and fsGroup."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1611"
+                ]
+              }
+            },
+            {
+              "id": "K8S_NO_RESOURCE_LIMITS",
+              "name": "ContainerWithoutResourceLimits",
+              "shortDescription": {
+                "text": "Container without resource limits"
+              },
+              "fullDescription": {
+                "text": "No CPU or memory limits are set on the container. This can lead to resource exhaustion and denial of service."
+              },
+              "help": {
+                "text": "Set resource limits (cpu, memory) for all containers.",
+                "markdown": "**Mitigation**: Set resource limits (cpu, memory) for all containers."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/denial_of_service",
+                  "source/rule",
+                  "mitre/T1499"
+                ]
+              }
+            },
+            {
+              "id": "K8S_RUN_AS_ROOT",
+              "name": "ContainerMayRunAsRoot",
+              "shortDescription": {
+                "text": "Container may run as root"
+              },
+              "fullDescription": {
+                "text": "runAsNonRoot is not set to true, allowing the container to run as root."
+              },
+              "help": {
+                "text": "Set runAsNonRoot: true in the pod or container securityContext.",
+                "markdown": "**Mitigation**: Set runAsNonRoot: true in the pod or container securityContext."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1611"
+                ]
+              }
+            },
+            {
+              "id": "K8S_WRITABLE_ROOT_FS",
+              "name": "ContainerRootFilesystemIsWritable",
+              "shortDescription": {
+                "text": "Container root filesystem is writable"
+              },
+              "fullDescription": {
+                "text": "readOnlyRootFilesystem is not set to true, allowing writes to the container filesystem. This increases the attack surface."
+              },
+              "help": {
+                "text": "Set readOnlyRootFilesystem: true in securityContext. Use emptyDir volumes for writable paths.",
+                "markdown": "**Mitigation**: Set readOnlyRootFilesystem: true in securityContext. Use emptyDir volumes for writable paths."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule",
+                  "mitre/T1565.001"
+                ]
+              }
+            },
+            {
+              "id": "K8S_AUTOMOUNT_SA_TOKEN",
+              "name": "ServiceAccountTokenAutoMounted",
+              "shortDescription": {
+                "text": "Service account token auto-mounted"
+              },
+              "fullDescription": {
+                "text": "automountServiceAccountToken is not disabled. Compromised pods can use the token to access the Kubernetes API."
+              },
+              "help": {
+                "text": "Set automountServiceAccountToken: false unless API access is needed.",
+                "markdown": "**Mitigation**: Set automountServiceAccountToken: false unless API access is needed."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1528"
+                ]
+              }
+            },
+            {
+              "id": "K8S_LATEST_TAG",
+              "name": "ContainerImageUsesLatestTag",
+              "shortDescription": {
+                "text": "Container image uses latest tag"
+              },
+              "fullDescription": {
+                "text": "A container image uses the 'latest' tag or no tag. This makes deployments non-reproducible."
+              },
+              "help": {
+                "text": "Pin container images to specific version tags or SHA digests.",
+                "markdown": "**Mitigation**: Pin container images to specific version tags or SHA digests."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule",
+                  "mitre/T1195.002"
+                ]
+              }
+            },
+            {
+              "id": "K8S_CAPABILITIES_NOT_DROPPED",
+              "name": "ContainerCapabilitiesNotDropped",
+              "shortDescription": {
+                "text": "Container capabilities not dropped"
+              },
+              "fullDescription": {
+                "text": "The container does not drop ALL Linux capabilities. Unnecessary capabilities increase the attack surface."
+              },
+              "help": {
+                "text": "Add 'drop: [\"ALL\"]' to securityContext.capabilities and only add back specific required capabilities.",
+                "markdown": "**Mitigation**: Add 'drop: [\"ALL\"]' to securityContext.capabilities and only add back specific required capabilities."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1611"
+                ]
+              }
+            },
+            {
+              "id": "K8S_NO_SECURITY_CONTEXT",
+              "name": "ContainerMissingSecuritycontext",
+              "shortDescription": {
+                "text": "Container missing securityContext"
+              },
+              "fullDescription": {
+                "text": "No securityContext is configured for the container. Security defaults may be too permissive."
+              },
+              "help": {
+                "text": "Add a securityContext with restrictive settings.",
+                "markdown": "**Mitigation**: Add a securityContext with restrictive settings."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1611"
+                ]
+              }
+            },
+            {
+              "id": "K8S_ALLOW_PRIVILEGE_ESCALATION",
+              "name": "ContainerAllowsPrivilegeEscalation",
+              "shortDescription": {
+                "text": "Container allows privilege escalation"
+              },
+              "fullDescription": {
+                "text": "allowPrivilegeEscalation is not set to false. This allows processes to gain more privileges than the parent."
+              },
+              "help": {
+                "text": "Set allowPrivilegeEscalation: false in securityContext.",
+                "markdown": "**Mitigation**: Set allowPrivilegeEscalation: false in securityContext."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1068"
+                ]
+              }
+            },
+            {
+              "id": "K8S_NO_LIVENESS_PROBE",
+              "name": "ContainerMissingLivenessProbe",
+              "shortDescription": {
+                "text": "Container missing liveness probe"
+              },
+              "fullDescription": {
+                "text": "No livenessProbe configured. Kubernetes cannot detect deadlocked containers."
+              },
+              "help": {
+                "text": "Add a livenessProbe to detect and restart unhealthy containers.",
+                "markdown": "**Mitigation**: Add a livenessProbe to detect and restart unhealthy containers."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/denial_of_service",
+                  "source/rule",
+                  "mitre/T1499"
+                ]
+              }
+            },
+            {
+              "id": "K8S_NO_READINESS_PROBE",
+              "name": "ContainerMissingReadinessProbe",
+              "shortDescription": {
+                "text": "Container missing readiness probe"
+              },
+              "fullDescription": {
+                "text": "No readinessProbe configured. Traffic may be sent to containers that are not ready."
+              },
+              "help": {
+                "text": "Add a readinessProbe to prevent traffic to unready containers.",
+                "markdown": "**Mitigation**: Add a readinessProbe to prevent traffic to unready containers."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/denial_of_service",
+                  "source/rule",
+                  "mitre/T1499"
+                ]
+              }
+            },
+            {
+              "id": "K8S_EPHEMERAL_STORAGE_UNBOUNDED",
+              "name": "ContainerWithoutEphemeralStorageLimits",
+              "shortDescription": {
+                "text": "Container without ephemeral storage limits"
+              },
+              "fullDescription": {
+                "text": "No ephemeral storage limits are set on the container. A container can fill the node's disk, causing node failure."
+              },
+              "help": {
+                "text": "Set ephemeral-storage limits in container resource specifications.",
+                "markdown": "**Mitigation**: Set ephemeral-storage limits in container resource specifications."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/denial_of_service",
+                  "source/rule",
+                  "mitre/T1499"
+                ]
+              }
+            },
+            {
+              "id": "K8S_NO_NETWORK_POLICY",
+              "name": "NoNetworkpolicyDefined",
+              "shortDescription": {
+                "text": "No NetworkPolicy defined"
+              },
+              "fullDescription": {
+                "text": "No NetworkPolicy is present. All pod-to-pod traffic is allowed by default."
+              },
+              "help": {
+                "text": "Define NetworkPolicies to restrict pod-to-pod traffic.",
+                "markdown": "**Mitigation**: Define NetworkPolicies to restrict pod-to-pod traffic."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1040"
+                ]
+              }
+            },
+            {
+              "id": "K8S_DEFAULT_ALLOW_EGRESS",
+              "name": "DefaultAllowEgressPolicy",
+              "shortDescription": {
+                "text": "Default-allow egress policy"
+              },
+              "fullDescription": {
+                "text": "No NetworkPolicy restricts egress traffic. Pods can communicate with any external endpoint including command and control servers."
+              },
+              "help": {
+                "text": "Define egress NetworkPolicies to restrict outbound traffic.",
+                "markdown": "**Mitigation**: Define egress NetworkPolicies to restrict outbound traffic."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1048"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "K8S_NO_PSA_LABELS",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Namespace without Pod Security Admission labels\n\nThe namespace does not have Pod Security Admission labels configured. Without PSA labels, pod security standards are not enforced.\n\nResource: kubernetes_namespace.default.test-ns (kubernetes_namespace)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "kubernetes_namespace.default.test-ns",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "kubernetes_namespace.default.test-ns",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "kubernetes_namespace"
+          }
+        },
+        {
+          "ruleId": "K8S_AUTOMOUNT_DEFAULT",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Service account token auto-mounted by default\n\nThe service account has automountServiceAccountToken enabled. Compromised pods can use the token to access the Kubernetes API.\n\nResource: kubernetes_service_account.test-ns.test-sa (kubernetes_service_account)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "kubernetes_service_account.test-ns.test-sa",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "kubernetes_service_account.test-ns.test-sa",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "kubernetes_service_account"
+          }
+        },
+        {
+          "ruleId": "K8S_CLUSTER_ADMIN_BINDING",
+          "ruleIndex": 2,
+          "level": "error",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] ClusterRoleBinding to cluster-admin\n\nA ClusterRoleBinding grants cluster-admin privileges. This gives full control over all resources in the cluster.\n\nResource: kubernetes_cluster_role_binding.default.test-admin-binding (kubernetes_cluster_role_binding)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "kubernetes_cluster_role_binding.default.test-admin-binding",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "kubernetes_cluster_role_binding.default.test-admin-binding",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "critical",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "kubernetes_cluster_role_binding"
+          }
+        },
+        {
+          "ruleId": "K8S_WILDCARD_RBAC_VERBS",
+          "ruleIndex": 3,
+          "level": "error",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] RBAC role with wildcard verbs\n\nAn RBAC role grants wildcard (*) verbs, allowing all actions.\n\nResource: kubernetes_cluster_role.default.overly-permissive (kubernetes_cluster_role)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "kubernetes_cluster_role.default.overly-permissive",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "kubernetes_cluster_role.default.overly-permissive",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "kubernetes_cluster_role"
+          }
+        },
+        {
+          "ruleId": "K8S_WILDCARD_RBAC_RESOURCES",
+          "ruleIndex": 4,
+          "level": "error",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] RBAC role with wildcard resources\n\nAn RBAC role grants access to wildcard (*) resources.\n\nResource: kubernetes_cluster_role.default.overly-permissive (kubernetes_cluster_role)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "kubernetes_cluster_role.default.overly-permissive",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "kubernetes_cluster_role.default.overly-permissive",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "kubernetes_cluster_role"
+          }
+        },
+        {
+          "ruleId": "K8S_DEFAULT_SERVICE_ACCOUNT",
+          "ruleIndex": 5,
+          "level": "warning",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Pod uses default service account\n\nThe pod uses the default service account. Default service accounts may have overly broad permissions in some cluster configurations.\n\nResource: kubernetes_deployment.test-ns.test-app (kubernetes_deployment)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "kubernetes_deployment.test-ns.test-app",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "kubernetes_deployment.test-ns.test-app",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "kubernetes_deployment"
+          }
+        },
+        {
+          "ruleId": "K8S_NO_SECURITY_CONTEXT_DEFAULTS",
+          "ruleIndex": 6,
+          "level": "warning",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Pod without pod-level security context\n\nThe pod spec does not define a pod-level securityContext. Container-level settings may be inconsistent or missing.\n\nResource: kubernetes_deployment.test-ns.test-app (kubernetes_deployment)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "kubernetes_deployment.test-ns.test-app",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "kubernetes_deployment.test-ns.test-app",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "kubernetes_deployment"
+          }
+        },
+        {
+          "ruleId": "K8S_NO_RESOURCE_LIMITS",
+          "ruleIndex": 7,
+          "level": "warning",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] Container without resource limits\n\nNo CPU or memory limits are set on the container. This can lead to resource exhaustion and denial of service.\n\nResource: kubernetes_deployment.test-ns.test-app (kubernetes_deployment)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "kubernetes_deployment.test-ns.test-app",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "kubernetes_deployment.test-ns.test-app",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "kubernetes_deployment"
+          }
+        },
+        {
+          "ruleId": "K8S_RUN_AS_ROOT",
+          "ruleIndex": 8,
+          "level": "error",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Container may run as root\n\nrunAsNonRoot is not set to true, allowing the container to run as root.\n\nResource: kubernetes_deployment.test-ns.test-app (kubernetes_deployment)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "kubernetes_deployment.test-ns.test-app",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "kubernetes_deployment.test-ns.test-app",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "kubernetes_deployment"
+          }
+        },
+        {
+          "ruleId": "K8S_WRITABLE_ROOT_FS",
+          "ruleIndex": 9,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Container root filesystem is writable\n\nreadOnlyRootFilesystem is not set to true, allowing writes to the container filesystem. This increases the attack surface.\n\nResource: kubernetes_deployment.test-ns.test-app (kubernetes_deployment)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "kubernetes_deployment.test-ns.test-app",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "kubernetes_deployment.test-ns.test-app",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "kubernetes_deployment"
+          }
+        },
+        {
+          "ruleId": "K8S_AUTOMOUNT_SA_TOKEN",
+          "ruleIndex": 10,
+          "level": "warning",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Service account token auto-mounted\n\nautomountServiceAccountToken is not disabled. Compromised pods can use the token to access the Kubernetes API.\n\nResource: kubernetes_deployment.test-ns.test-app (kubernetes_deployment)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "kubernetes_deployment.test-ns.test-app",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "kubernetes_deployment.test-ns.test-app",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "kubernetes_deployment"
+          }
+        },
+        {
+          "ruleId": "K8S_LATEST_TAG",
+          "ruleIndex": 11,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Container image uses latest tag\n\nA container image uses the 'latest' tag or no tag. This makes deployments non-reproducible.\n\nResource: kubernetes_deployment.test-ns.test-app (kubernetes_deployment)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "kubernetes_deployment.test-ns.test-app",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "kubernetes_deployment.test-ns.test-app",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "kubernetes_deployment"
+          }
+        },
+        {
+          "ruleId": "K8S_CAPABILITIES_NOT_DROPPED",
+          "ruleIndex": 12,
+          "level": "warning",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Container capabilities not dropped\n\nThe container does not drop ALL Linux capabilities. Unnecessary capabilities increase the attack surface.\n\nResource: kubernetes_deployment.test-ns.test-app (kubernetes_deployment)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "kubernetes_deployment.test-ns.test-app",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "kubernetes_deployment.test-ns.test-app",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "kubernetes_deployment"
+          }
+        },
+        {
+          "ruleId": "K8S_NO_SECURITY_CONTEXT",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Container missing securityContext\n\nNo securityContext is configured for the container. Security defaults may be too permissive.\n\nResource: kubernetes_deployment.test-ns.test-app (kubernetes_deployment)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "kubernetes_deployment.test-ns.test-app",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "kubernetes_deployment.test-ns.test-app",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "kubernetes_deployment"
+          }
+        },
+        {
+          "ruleId": "K8S_ALLOW_PRIVILEGE_ESCALATION",
+          "ruleIndex": 14,
+          "level": "error",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Container allows privilege escalation\n\nallowPrivilegeEscalation is not set to false. This allows processes to gain more privileges than the parent.\n\nResource: kubernetes_deployment.test-ns.test-app (kubernetes_deployment)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "kubernetes_deployment.test-ns.test-app",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "kubernetes_deployment.test-ns.test-app",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "kubernetes_deployment"
+          }
+        },
+        {
+          "ruleId": "K8S_NO_LIVENESS_PROBE",
+          "ruleIndex": 15,
+          "level": "note",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] Container missing liveness probe\n\nNo livenessProbe configured. Kubernetes cannot detect deadlocked containers.\n\nResource: kubernetes_deployment.test-ns.test-app (kubernetes_deployment)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "kubernetes_deployment.test-ns.test-app",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "kubernetes_deployment.test-ns.test-app",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "kubernetes_deployment"
+          }
+        },
+        {
+          "ruleId": "K8S_NO_READINESS_PROBE",
+          "ruleIndex": 16,
+          "level": "note",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] Container missing readiness probe\n\nNo readinessProbe configured. Traffic may be sent to containers that are not ready.\n\nResource: kubernetes_deployment.test-ns.test-app (kubernetes_deployment)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "kubernetes_deployment.test-ns.test-app",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "kubernetes_deployment.test-ns.test-app",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "kubernetes_deployment"
+          }
+        },
+        {
+          "ruleId": "K8S_EPHEMERAL_STORAGE_UNBOUNDED",
+          "ruleIndex": 17,
+          "level": "warning",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] Container without ephemeral storage limits\n\nNo ephemeral storage limits are set on the container. A container can fill the node's disk, causing node failure.\n\nResource: kubernetes_deployment.test-ns.test-app (kubernetes_deployment)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "kubernetes_deployment.test-ns.test-app",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "kubernetes_deployment.test-ns.test-app",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "kubernetes_deployment"
+          }
+        },
+        {
+          "ruleId": "K8S_NO_NETWORK_POLICY",
+          "ruleIndex": 18,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] No NetworkPolicy defined\n\nNo NetworkPolicy is present. All pod-to-pod traffic is allowed by default.\n\nResource: kubernetes_network_policy.test-ns.allow-all (kubernetes_network_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "kubernetes_network_policy.test-ns.allow-all",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "kubernetes_network_policy.test-ns.allow-all",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "kubernetes_network_policy"
+          }
+        },
+        {
+          "ruleId": "K8S_DEFAULT_ALLOW_EGRESS",
+          "ruleIndex": 19,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Default-allow egress policy\n\nNo NetworkPolicy restricts egress traffic. Pods can communicate with any external endpoint including command and control servers.\n\nResource: kubernetes_network_policy.test-ns.allow-all (kubernetes_network_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "kubernetes_network_policy.test-ns.allow-all",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "kubernetes_network_policy.test-ns.allow-all",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "kubernetes_network_policy"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

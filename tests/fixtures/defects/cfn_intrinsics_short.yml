@@ -1,0 +1,69 @@
+# Known-defect 1 fixture: a CloudFormation template written with short-form intrinsic tags.
+# Its twin, cfn_intrinsics_long.yml, is the same template in long form; the two must scan
+# to the same resources and findings.
+# Tags used: !Ref, !GetAtt (string and list form), !Sub (string and list form), !If, !Join,
+# !Select and !GetAZs.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Upload worker stack
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+
+Conditions:
+  IsProd:
+    Fn::Equals: [!Ref Environment, prod]
+
+Resources:
+  AppVpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.20.0.0/16
+
+  AppSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref AppVpc
+      CidrBlock: 10.20.1.0/24
+      AvailabilityZone: !Select [0, !GetAZs ""]
+
+  UploadsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${AWS::StackName}-uploads-${Environment}"
+      AccessControl: !If [IsProd, Private, PublicRead]
+
+  WorkerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: read-uploads
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Join ["", [!GetAtt UploadsBucket.Arn, "/*"]]
+
+  WorkerFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: UploadsBucket
+    Properties:
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt [WorkerRole, Arn]
+      Code:
+        ZipFile: "def handler(event, context): return None"
+      Environment:
+        Variables:
+          UPLOADS_URL: !Sub
+            - "https://${Domain}/incoming"
+            - Domain: !GetAtt UploadsBucket.DomainName

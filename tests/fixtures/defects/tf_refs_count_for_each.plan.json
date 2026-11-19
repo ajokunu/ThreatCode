@@ -1,0 +1,225 @@
+{
+  "_provenance": "Hand-written minimal plan JSON for known-defect 6 (count and for_each instances). Not produced by Terraform. Step 4 of plans/agentcore-attack-paths.md replaces it with real terraform show -json output.",
+  "format_version": "1.2",
+  "terraform_version": "1.9.8",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_cloudwatch_log_group.service[\"api\"]",
+          "mode": "managed",
+          "type": "aws_cloudwatch_log_group",
+          "name": "service",
+          "index": "api",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "api",
+            "retention_in_days": 30
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_cloudwatch_log_group.service[\"worker\"]",
+          "mode": "managed",
+          "type": "aws_cloudwatch_log_group",
+          "name": "service",
+          "index": "worker",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "worker",
+            "retention_in_days": 30
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_elb.web",
+          "mode": "managed",
+          "type": "aws_elb",
+          "name": "web",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "web"
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_instance.web[0]",
+          "mode": "managed",
+          "type": "aws_instance",
+          "name": "web",
+          "index": 0,
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "ami": "ami-0abcdef1234567890",
+            "instance_type": "t3.micro"
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_instance.web[1]",
+          "mode": "managed",
+          "type": "aws_instance",
+          "name": "web",
+          "index": 1,
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "ami": "ami-0abcdef1234567890",
+            "instance_type": "t3.micro"
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_kms_key.logs",
+          "mode": "managed",
+          "type": "aws_kms_key",
+          "name": "logs",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "description": "log group key",
+            "enable_key_rotation": true
+          },
+          "sensitive_values": {}
+        },
+        {
+          "address": "aws_security_group.web",
+          "mode": "managed",
+          "type": "aws_security_group",
+          "name": "web",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "web"
+          },
+          "sensitive_values": {}
+        }
+      ]
+    }
+  },
+  "configuration": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_cloudwatch_log_group.service",
+          "mode": "managed",
+          "type": "aws_cloudwatch_log_group",
+          "name": "service",
+          "provider_config_key": "aws",
+          "expressions": {
+            "kms_key_id": {
+              "references": [
+                "aws_kms_key.logs.arn",
+                "aws_kms_key.logs"
+              ]
+            },
+            "name": {
+              "references": [
+                "each.key"
+              ]
+            },
+            "retention_in_days": {
+              "constant_value": 30
+            }
+          },
+          "schema_version": 0,
+          "for_each_expression": {
+            "references": [
+              "var.services"
+            ]
+          }
+        },
+        {
+          "address": "aws_elb.web",
+          "mode": "managed",
+          "type": "aws_elb",
+          "name": "web",
+          "provider_config_key": "aws",
+          "expressions": {
+            "instances": {
+              "references": [
+                "aws_instance.web"
+              ]
+            },
+            "name": {
+              "constant_value": "web"
+            },
+            "security_groups": {
+              "references": [
+                "aws_security_group.web.id",
+                "aws_security_group.web"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_instance.web",
+          "mode": "managed",
+          "type": "aws_instance",
+          "name": "web",
+          "provider_config_key": "aws",
+          "expressions": {
+            "ami": {
+              "constant_value": "ami-0abcdef1234567890"
+            },
+            "instance_type": {
+              "constant_value": "t3.micro"
+            },
+            "vpc_security_group_ids": {
+              "references": [
+                "aws_security_group.web.id",
+                "aws_security_group.web"
+              ]
+            }
+          },
+          "schema_version": 0,
+          "count_expression": {
+            "constant_value": 2
+          }
+        },
+        {
+          "address": "aws_kms_key.logs",
+          "mode": "managed",
+          "type": "aws_kms_key",
+          "name": "logs",
+          "provider_config_key": "aws",
+          "expressions": {
+            "description": {
+              "constant_value": "log group key"
+            },
+            "enable_key_rotation": {
+              "constant_value": true
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_security_group.web",
+          "mode": "managed",
+          "type": "aws_security_group",
+          "name": "web",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "web"
+            }
+          },
+          "schema_version": 0
+        }
+      ],
+      "variables": {
+        "services": {
+          "default": [
+            "api",
+            "worker"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,302 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 738" width="900" height="738" font-family="&quot;Inter&quot;, &quot;Segoe UI&quot;, system-ui, sans-serif">
+<defs><style>.node { cursor: pointer; }.node:hover rect, .node:hover ellipse, .node:hover polygon { stroke-width: 2.5; stroke: #475569; }.edge { cursor: pointer; }.edge:hover { stroke-width: 3 !important; opacity: 0.9; }.threat-row:hover rect { opacity: 0.8; }.tooltip { display: none; }.node:hover .tooltip, .edge:hover .tooltip { display: block; }.attack-path-marker { pointer-events: none; }</style><filter id="shadow" x="-4%" y="-4%" width="108%" height="116%"><feDropShadow dx="0" dy="1" stdDeviation="2" flood-opacity="0.08"/></filter><filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="900" height="738"><feGaussianBlur stdDeviation="2" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter><marker id="arrow-dependency" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker><marker id="arrow-containment" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#64748b"/></marker><marker id="arrow-network_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#3b82f6"/></marker><marker id="arrow-iam_binding" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="arrow-data_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#22c55e"/></marker><marker id="arrow-boundary" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#ef4444"/></marker><marker id="arrow-attack-path" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#dc2626"/></marker></defs>
+<rect x="0" y="0" width="900" height="738" fill="#ffffff"/>
+<rect x="0" y="0" width="900" height="44" fill="#1e293b" rx="0"/><text x="16" y="27" fill="#ffffff" font-size="14" font-weight="600">ThreatCode Threat Model</text><text x="884" y="27" fill="#94a3b8" font-size="11" text-anchor="end">1 resources · 14 threats · 2026-01-01T00:00:00</text>
+<g class="summary-bar">
+<rect x="0" y="44" width="900" height="32" fill="#f1f5f9"/>
+<line x1="0" y1="76" x2="900" y2="76" stroke="#e2e8f0" stroke-width="1"/>
+<rect x="16" y="54" width="81" height="18" rx="9" fill="#ef4444" opacity="0.15"/>
+<circle cx="26" cy="63" r="3" fill="#ef4444"/>
+<text x="33" y="67" fill="#ef4444" font-size="10" font-weight="600">1 Critical</text>
+<rect x="105" y="54" width="55" height="18" rx="9" fill="#f97316" opacity="0.15"/>
+<circle cx="115" cy="63" r="3" fill="#f97316"/>
+<text x="122" y="67" fill="#f97316" font-size="10" font-weight="600">3 High</text>
+<rect x="168" y="54" width="68" height="18" rx="9" fill="#eab308" opacity="0.15"/>
+<circle cx="178" cy="63" r="3" fill="#eab308"/>
+<text x="185" y="67" fill="#eab308" font-size="10" font-weight="600">8 Medium</text>
+<rect x="244" y="54" width="48" height="18" rx="9" fill="#3b82f6" opacity="0.15"/>
+<circle cx="254" cy="63" r="3" fill="#3b82f6"/>
+<text x="261" y="67" fill="#3b82f6" font-size="10" font-weight="600">2 Low</text>
+<text x="884" y="67" fill="#64748b" font-size="9" text-anchor="end">Total: 14 threats across 4 STRIDE categories</text>
+</g>
+<g class="zone-private"><rect x="0" y="96" width="900" height="134" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/><text x="12" y="120" fill="#93c5fd" font-size="10" font-weight="600" letter-spacing="0.5">PRIVATE</text></g>
+<g class="node" data-id="kubernetes_deployment.default.release-app" filter="url(#shadow)">
+<rect x="116" y="136" width="160" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="196" y="157" fill="#94a3b8" font-size="8" text-anchor="middle">kubernetes_deployment</text>
+<text x="196" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">release-app</text>
+<title>kubernetes_deployment.default.release-app
+Zone: PRIVATE | Category: container
+
+14 threats:
+  CRITICAL - Container running in privileged mode (Elevation of Privilege)
+  HIGH - Container may run as root (Elevation of Privilege)
+  HIGH - Pod uses host network namespace (Info Disclosure)
+  HIGH - Container allows privilege escalation (Elevation of Privilege)
+  MEDIUM - Pod uses default service account (Elevation of Privilege)
+  MEDIUM - Pod without pod-level security context (Elevation of Privilege)
+  MEDIUM - Container without seccomp profile (Elevation of Privilege)
+  MEDIUM - Container without resource limits (Denial of Service)
+  MEDIUM - Container root filesystem is writable (Tampering)
+  MEDIUM - Service account token auto-mounted (Elevation of Privilege)
+  MEDIUM - Container capabilities not dropped (Elevation of Privilege)
+  MEDIUM - Container without ephemeral storage limits (Denial of Service)
+  LOW - Container missing liveness probe (Denial of Service)
+  LOW - Container missing readiness probe (Denial of Service)</title>
+<circle cx="266" cy="132" r="7" fill="#ef4444"/><text x="266" y="136" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">14</text>
+</g>
+
+
+<g class="threat-table">
+<text x="16" y="248" fill="#1e293b" font-size="12" font-weight="600">Threat Findings</text>
+<rect x="16" y="258" width="868" height="28" rx="4" fill="#1e293b"/>
+<text x="24" y="276" fill="#ffffff" font-size="9" font-weight="600">Severity</text>
+<text x="90" y="276" fill="#ffffff" font-size="9" font-weight="600">Resource</text>
+<text x="225" y="276" fill="#ffffff" font-size="9" font-weight="600">Threat</text>
+<text x="384" y="276" fill="#ffffff" font-size="9" font-weight="600">Description</text>
+<text x="555" y="276" fill="#ffffff" font-size="9" font-weight="600">ATT&amp;CK Technique</text>
+<text x="702" y="276" fill="#ffffff" font-size="9" font-weight="600">STRIDE Category</text>
+<text x="834" y="276" fill="#ffffff" font-size="9" font-weight="600">Source</text>
+<g class="threat-row"><rect x="16" y="286" width="868" height="20" fill="#ffffff"/>
+<circle cx="28" cy="298" r="3" fill="#ef4444"/>
+<text x="36" y="300" fill="#ef4444" font-size="9" font-weight="600">CRITICAL</text>
+<text x="90" y="300" fill="#475569" font-size="9">kubernetes_deploymen...</text>
+<text x="225" y="300" fill="#1e293b" font-size="9">Container running in pri...</text>
+<text x="384" y="300" fill="#64748b" font-size="8" class="threat-desc">A container is configured with ...</text>
+<text x="555" y="300" fill="#7c3aed" font-size="8" class="threat-mitre">T1611: Escape to Host</text>
+<text x="702" y="300" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="834" y="300" fill="#94a3b8" font-size="9">rule</text>
+<title>Container running in privileged mode: A container is configured with privileged: true, giving it full access to the host. This effectively disables all container isolation.
+
+Mitigation: Remove privileged: true from the container securityContext. Use specific capabilities instead.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="306" width="868" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="318" r="3" fill="#f97316"/>
+<text x="36" y="320" fill="#f97316" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="320" fill="#475569" font-size="9">kubernetes_deploymen...</text>
+<text x="225" y="320" fill="#1e293b" font-size="9">Container may run as root</text>
+<text x="384" y="320" fill="#64748b" font-size="8" class="threat-desc">runAsNonRoot is not set to true...</text>
+<text x="555" y="320" fill="#7c3aed" font-size="8" class="threat-mitre">T1611: Escape to Host</text>
+<text x="702" y="320" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="834" y="320" fill="#94a3b8" font-size="9">rule</text>
+<title>Container may run as root: runAsNonRoot is not set to true, allowing the container to run as root.
+
+Mitigation: Set runAsNonRoot: true in the pod or container securityContext.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="326" width="868" height="20" fill="#ffffff"/>
+<circle cx="28" cy="338" r="3" fill="#f97316"/>
+<text x="36" y="340" fill="#f97316" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="340" fill="#475569" font-size="9">kubernetes_deploymen...</text>
+<text x="225" y="340" fill="#1e293b" font-size="9">Pod uses host network na...</text>
+<text x="384" y="340" fill="#64748b" font-size="8" class="threat-desc">hostNetwork: true gives the pod...</text>
+<text x="555" y="340" fill="#7c3aed" font-size="8" class="threat-mitre">T1040: Network Sniffing</text>
+<text x="702" y="340" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="834" y="340" fill="#94a3b8" font-size="9">rule</text>
+<title>Pod uses host network namespace: hostNetwork: true gives the pod access to the host&#x27;s network interfaces and can bypass network policies.
+
+Mitigation: Remove hostNetwork: true unless absolutely required.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="346" width="868" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="358" r="3" fill="#f97316"/>
+<text x="36" y="360" fill="#f97316" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="360" fill="#475569" font-size="9">kubernetes_deploymen...</text>
+<text x="225" y="360" fill="#1e293b" font-size="9">Container allows privile...</text>
+<text x="384" y="360" fill="#64748b" font-size="8" class="threat-desc">allowPrivilegeEscalation is not...</text>
+<text x="555" y="360" fill="#7c3aed" font-size="8" class="threat-mitre">T1068: Exploitation for P...</text>
+<text x="702" y="360" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="834" y="360" fill="#94a3b8" font-size="9">rule</text>
+<title>Container allows privilege escalation: allowPrivilegeEscalation is not set to false. This allows processes to gain more privileges than the parent.
+
+Mitigation: Set allowPrivilegeEscalation: false in securityContext.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="366" width="868" height="20" fill="#ffffff"/>
+<circle cx="28" cy="378" r="3" fill="#eab308"/>
+<text x="36" y="380" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="380" fill="#475569" font-size="9">kubernetes_deploymen...</text>
+<text x="225" y="380" fill="#1e293b" font-size="9">Pod uses default service...</text>
+<text x="384" y="380" fill="#64748b" font-size="8" class="threat-desc">The pod uses the default servic...</text>
+<text x="555" y="380" fill="#7c3aed" font-size="8" class="threat-mitre">T1078: Valid Accounts</text>
+<text x="702" y="380" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="834" y="380" fill="#94a3b8" font-size="9">rule</text>
+<title>Pod uses default service account: The pod uses the default service account. Default service accounts may have overly broad permissions in some cluster configurations.
+
+Mitigation: Create and use a dedicated service account with minimal permissions.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="386" width="868" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="398" r="3" fill="#eab308"/>
+<text x="36" y="400" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="400" fill="#475569" font-size="9">kubernetes_deploymen...</text>
+<text x="225" y="400" fill="#1e293b" font-size="9">Pod without pod-level se...</text>
+<text x="384" y="400" fill="#64748b" font-size="8" class="threat-desc">The pod spec does not define a ...</text>
+<text x="555" y="400" fill="#7c3aed" font-size="8" class="threat-mitre">T1611: Escape to Host</text>
+<text x="702" y="400" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="834" y="400" fill="#94a3b8" font-size="9">rule</text>
+<title>Pod without pod-level security context: The pod spec does not define a pod-level securityContext. Container-level settings may be inconsistent or missing.
+
+Mitigation: Set a pod-level securityContext with runAsNonRoot and fsGroup.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="406" width="868" height="20" fill="#ffffff"/>
+<circle cx="28" cy="418" r="3" fill="#eab308"/>
+<text x="36" y="420" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="420" fill="#475569" font-size="9">kubernetes_deploymen...</text>
+<text x="225" y="420" fill="#1e293b" font-size="9">Container without seccom...</text>
+<text x="384" y="420" fill="#64748b" font-size="8" class="threat-desc">No seccomp profile is configure...</text>
+<text x="555" y="420" fill="#7c3aed" font-size="8" class="threat-mitre">T1611: Escape to Host</text>
+<text x="702" y="420" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="834" y="420" fill="#94a3b8" font-size="9">rule</text>
+<title>Container without seccomp profile: No seccomp profile is configured for the pod or container. System calls are not restricted, expanding the attack surface.
+
+Mitigation: Set seccomp profile to RuntimeDefault or a custom profile.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="426" width="868" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="438" r="3" fill="#eab308"/>
+<text x="36" y="440" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="440" fill="#475569" font-size="9">kubernetes_deploymen...</text>
+<text x="225" y="440" fill="#1e293b" font-size="9">Container without resour...</text>
+<text x="384" y="440" fill="#64748b" font-size="8" class="threat-desc">No CPU or memory limits are set...</text>
+<text x="555" y="440" fill="#7c3aed" font-size="8" class="threat-mitre">T1499: Endpoint Denial of...</text>
+<text x="702" y="440" fill="#64748b" font-size="9">Denial of Service</text>
+<text x="834" y="440" fill="#94a3b8" font-size="9">rule</text>
+<title>Container without resource limits: No CPU or memory limits are set on the container. This can lead to resource exhaustion and denial of service.
+
+Mitigation: Set resource limits (cpu, memory) for all containers.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="446" width="868" height="20" fill="#ffffff"/>
+<circle cx="28" cy="458" r="3" fill="#eab308"/>
+<text x="36" y="460" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="460" fill="#475569" font-size="9">kubernetes_deploymen...</text>
+<text x="225" y="460" fill="#1e293b" font-size="9">Container root filesyste...</text>
+<text x="384" y="460" fill="#64748b" font-size="8" class="threat-desc">readOnlyRootFilesystem is not s...</text>
+<text x="555" y="460" fill="#7c3aed" font-size="8" class="threat-mitre">T1565.001: Data Manipulat...</text>
+<text x="702" y="460" fill="#64748b" font-size="9">Tampering</text>
+<text x="834" y="460" fill="#94a3b8" font-size="9">rule</text>
+<title>Container root filesystem is writable: readOnlyRootFilesystem is not set to true, allowing writes to the container filesystem. This increases the attack surface.
+
+Mitigation: Set readOnlyRootFilesystem: true in securityContext. Use emptyDir volumes for writable paths.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="466" width="868" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="478" r="3" fill="#eab308"/>
+<text x="36" y="480" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="480" fill="#475569" font-size="9">kubernetes_deploymen...</text>
+<text x="225" y="480" fill="#1e293b" font-size="9">Service account token au...</text>
+<text x="384" y="480" fill="#64748b" font-size="8" class="threat-desc">automountServiceAccountToken is...</text>
+<text x="555" y="480" fill="#7c3aed" font-size="8" class="threat-mitre">T1528: Steal Application ...</text>
+<text x="702" y="480" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="834" y="480" fill="#94a3b8" font-size="9">rule</text>
+<title>Service account token auto-mounted: automountServiceAccountToken is not disabled. Compromised pods can use the token to access the Kubernetes API.
+
+Mitigation: Set automountServiceAccountToken: false unless API access is needed.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="486" width="868" height="20" fill="#ffffff"/>
+<circle cx="28" cy="498" r="3" fill="#eab308"/>
+<text x="36" y="500" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="500" fill="#475569" font-size="9">kubernetes_deploymen...</text>
+<text x="225" y="500" fill="#1e293b" font-size="9">Container capabilities n...</text>
+<text x="384" y="500" fill="#64748b" font-size="8" class="threat-desc">The container does not drop ALL...</text>
+<text x="555" y="500" fill="#7c3aed" font-size="8" class="threat-mitre">T1611: Escape to Host</text>
+<text x="702" y="500" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="834" y="500" fill="#94a3b8" font-size="9">rule</text>
+<title>Container capabilities not dropped: The container does not drop ALL Linux capabilities. Unnecessary capabilities increase the attack surface.
+
+Mitigation: Add &#x27;drop: [&quot;ALL&quot;]&#x27; to securityContext.capabilities and only add back specific required capabilities.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="506" width="868" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="518" r="3" fill="#eab308"/>
+<text x="36" y="520" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="520" fill="#475569" font-size="9">kubernetes_deploymen...</text>
+<text x="225" y="520" fill="#1e293b" font-size="9">Container without epheme...</text>
+<text x="384" y="520" fill="#64748b" font-size="8" class="threat-desc">No ephemeral storage limits are...</text>
+<text x="555" y="520" fill="#7c3aed" font-size="8" class="threat-mitre">T1499: Endpoint Denial of...</text>
+<text x="702" y="520" fill="#64748b" font-size="9">Denial of Service</text>
+<text x="834" y="520" fill="#94a3b8" font-size="9">rule</text>
+<title>Container without ephemeral storage limits: No ephemeral storage limits are set on the container. A container can fill the node&#x27;s disk, causing node failure.
+
+Mitigation: Set ephemeral-storage limits in container resource specifications.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="526" width="868" height="20" fill="#ffffff"/>
+<circle cx="28" cy="538" r="3" fill="#3b82f6"/>
+<text x="36" y="540" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="540" fill="#475569" font-size="9">kubernetes_deploymen...</text>
+<text x="225" y="540" fill="#1e293b" font-size="9">Container missing livene...</text>
+<text x="384" y="540" fill="#64748b" font-size="8" class="threat-desc">No livenessProbe configured. Ku...</text>
+<text x="555" y="540" fill="#7c3aed" font-size="8" class="threat-mitre">T1499: Endpoint Denial of...</text>
+<text x="702" y="540" fill="#64748b" font-size="9">Denial of Service</text>
+<text x="834" y="540" fill="#94a3b8" font-size="9">rule</text>
+<title>Container missing liveness probe: No livenessProbe configured. Kubernetes cannot detect deadlocked containers.
+
+Mitigation: Add a livenessProbe to detect and restart unhealthy containers.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="546" width="868" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="558" r="3" fill="#3b82f6"/>
+<text x="36" y="560" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="560" fill="#475569" font-size="9">kubernetes_deploymen...</text>
+<text x="225" y="560" fill="#1e293b" font-size="9">Container missing readin...</text>
+<text x="384" y="560" fill="#64748b" font-size="8" class="threat-desc">No readinessProbe configured. T...</text>
+<text x="555" y="560" fill="#7c3aed" font-size="8" class="threat-mitre">T1499: Endpoint Denial of...</text>
+<text x="702" y="560" fill="#64748b" font-size="9">Denial of Service</text>
+<text x="834" y="560" fill="#94a3b8" font-size="9">rule</text>
+<title>Container missing readiness probe: No readinessProbe configured. Traffic may be sent to containers that are not ready.
+
+Mitigation: Add a readinessProbe to prevent traffic to unready containers.
+</title>
+</g>
+</g>
+<g class="legend">
+<rect x="0" y="578" width="900" height="140" fill="#f8fafc"/>
+<line x1="0" y1="578" x2="900" y2="578" stroke="#e2e8f0" stroke-width="1"/>
+<text x="24" y="598" fill="#1e293b" font-size="10" font-weight="600">Node Shapes</text>
+<rect x="24" y="609" width="18" height="12" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="48" y="619" fill="#64748b" font-size="9">Process (compute, serverless, container)</text>
+<rect x="24" y="632" width="18" height="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<ellipse cx="33" cy="632" rx="9" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<ellipse cx="33" cy="640" rx="9" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="48" y="639" fill="#64748b" font-size="9">Data Store (storage, database)</text>
+<polygon points="33.0,650.0 42.0,656.0 33.0,662.0 24.0,656.0" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="48" y="659" fill="#64748b" font-size="9">Data Flow (network, cdn, messaging)</text>
+<rect x="24" y="669" width="18" height="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<rect x="26" y="671" width="14" height="8" fill="none" stroke="#cbd5e1" stroke-width="0.8"/>
+<text x="48" y="679" fill="#64748b" font-size="9">External Entity (IAM)</text>
+<text x="244" y="598" fill="#1e293b" font-size="10" font-weight="600">Edge Types</text>
+<line x1="244" y1="616" x2="274" y2="616" stroke="#94a3b8" stroke-width="1"/>
+<polygon points="274,613.0 280,616.0 274,619.0" fill="#94a3b8"/>
+<text x="286" y="619" fill="#64748b" font-size="9">Dependency</text>
+<line x1="244" y1="632" x2="274" y2="632" stroke="#64748b" stroke-width="1.5"/>
+<polygon points="274,629.0 280,632.0 274,635.0" fill="#64748b"/>
+<text x="286" y="635" fill="#64748b" font-size="9">Containment</text>
+<line x1="244" y1="648" x2="274" y2="648" stroke="#3b82f6" stroke-width="1" stroke-dasharray="4,3"/>
+<polygon points="274,645.0 280,648.0 274,651.0" fill="#3b82f6"/>
+<text x="286" y="651" fill="#64748b" font-size="9">Network Flow</text>
+<line x1="244" y1="664" x2="274" y2="664" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2"/>
+<polygon points="274,661.0 280,664.0 274,667.0" fill="#f97316"/>
+<text x="286" y="667" fill="#64748b" font-size="9">IAM Binding</text>
+<line x1="244" y1="680" x2="274" y2="680" stroke="#22c55e" stroke-width="1.5"/>
+<polygon points="274,677.0 280,680.0 274,683.0" fill="#22c55e"/>
+<text x="286" y="683" fill="#64748b" font-size="9">Data Flow</text>
+<line x1="244" y1="696" x2="274" y2="696" stroke="#ef4444" stroke-width="2" filter="url(#glow)"/>
+<polygon points="274,693.0 280,696.0 274,699.0" fill="#ef4444"/>
+<text x="286" y="699" fill="#ef4444" font-size="9" font-weight="600">Trust Boundary Crossing</text>
+<text x="464" y="598" fill="#1e293b" font-size="10" font-weight="600">Severity Badges</text>
+<circle cx="470" cy="616" r="5" fill="#ef4444"/>
+<text x="480" y="619" fill="#64748b" font-size="9">Critical</text>
+<circle cx="470" cy="632" r="5" fill="#f97316"/>
+<text x="480" y="635" fill="#64748b" font-size="9">High</text>
+<circle cx="470" cy="648" r="5" fill="#eab308"/>
+<text x="480" y="651" fill="#64748b" font-size="9">Medium</text>
+<circle cx="470" cy="664" r="5" fill="#3b82f6"/>
+<text x="480" y="667" fill="#64748b" font-size="9">Low</text>
+<text x="464" y="686" fill="#94a3b8" font-size="8">Badge number = threat count on resource</text>
+<text x="884" y="710" fill="#cbd5e1" font-size="9" text-anchor="end">Generated by ThreatCode</text>
+</g>
+</svg>

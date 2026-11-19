@@ -1,0 +1,826 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1136 1762" width="1136" height="1762" font-family="&quot;Inter&quot;, &quot;Segoe UI&quot;, system-ui, sans-serif">
+<defs><style>.node { cursor: pointer; }.node:hover rect, .node:hover ellipse, .node:hover polygon { stroke-width: 2.5; stroke: #475569; }.edge { cursor: pointer; }.edge:hover { stroke-width: 3 !important; opacity: 0.9; }.threat-row:hover rect { opacity: 0.8; }.tooltip { display: none; }.node:hover .tooltip, .edge:hover .tooltip { display: block; }.attack-path-marker { pointer-events: none; }</style><filter id="shadow" x="-4%" y="-4%" width="108%" height="116%"><feDropShadow dx="0" dy="1" stdDeviation="2" flood-opacity="0.08"/></filter><filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="1136" height="1762"><feGaussianBlur stdDeviation="2" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter><marker id="arrow-dependency" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker><marker id="arrow-containment" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#64748b"/></marker><marker id="arrow-network_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#3b82f6"/></marker><marker id="arrow-iam_binding" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="arrow-data_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#22c55e"/></marker><marker id="arrow-boundary" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#ef4444"/></marker><marker id="arrow-attack-path" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#dc2626"/></marker></defs>
+<rect x="0" y="0" width="1136" height="1762" fill="#ffffff"/>
+<rect x="0" y="0" width="1136" height="44" fill="#1e293b" rx="0"/><text x="16" y="27" fill="#ffffff" font-size="14" font-weight="600">ThreatCode Threat Model</text><text x="1120" y="27" fill="#94a3b8" font-size="11" text-anchor="end">23 resources · 29 threats · 2026-01-01T00:00:00</text>
+<g class="summary-bar">
+<rect x="0" y="44" width="1136" height="32" fill="#f1f5f9"/>
+<line x1="0" y1="76" x2="1136" y2="76" stroke="#e2e8f0" stroke-width="1"/>
+<rect x="16" y="54" width="81" height="18" rx="9" fill="#ef4444" opacity="0.15"/>
+<circle cx="26" cy="63" r="3" fill="#ef4444"/>
+<text x="33" y="67" fill="#ef4444" font-size="10" font-weight="600">2 Critical</text>
+<rect x="105" y="54" width="55" height="18" rx="9" fill="#f97316" opacity="0.15"/>
+<circle cx="115" cy="63" r="3" fill="#f97316"/>
+<text x="122" y="67" fill="#f97316" font-size="10" font-weight="600">7 High</text>
+<rect x="168" y="54" width="74" height="18" rx="9" fill="#eab308" opacity="0.15"/>
+<circle cx="178" cy="63" r="3" fill="#eab308"/>
+<text x="185" y="67" fill="#eab308" font-size="10" font-weight="600">17 Medium</text>
+<rect x="250" y="54" width="48" height="18" rx="9" fill="#3b82f6" opacity="0.15"/>
+<circle cx="260" cy="63" r="3" fill="#3b82f6"/>
+<text x="268" y="67" fill="#3b82f6" font-size="10" font-weight="600">3 Low</text>
+<text x="1120" y="67" fill="#64748b" font-size="9" text-anchor="end">Total: 29 threats across 5 STRIDE categories</text>
+</g>
+<g class="zone-internet"><rect x="0" y="96" width="1136" height="134" fill="#fef2f2" stroke="#fca5a5" stroke-width="1"/><text x="12" y="120" fill="#fca5a5" font-size="10" font-weight="600" letter-spacing="0.5">INTERNET</text></g>
+<g class="zone-dmz"><rect x="0" y="230" width="1136" height="134" fill="#fff7ed" stroke="#fdba74" stroke-width="1"/><text x="12" y="254" fill="#fdba74" font-size="10" font-weight="600" letter-spacing="0.5">DMZ</text></g>
+<g class="zone-private"><rect x="0" y="364" width="1136" height="322" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/><text x="12" y="388" fill="#93c5fd" font-size="10" font-weight="600" letter-spacing="0.5">PRIVATE</text></g>
+<g class="zone-data"><rect x="0" y="686" width="1136" height="134" fill="#f0fdf4" stroke="#86efac" stroke-width="1"/><text x="12" y="710" fill="#86efac" font-size="10" font-weight="600" letter-spacing="0.5">DATA</text></g>
+<g class="zone-management"><rect x="0" y="820" width="1136" height="134" fill="#faf5ff" stroke="#c4b5fd" stroke-width="1"/><text x="12" y="844" fill="#c4b5fd" font-size="10" font-weight="600" letter-spacing="0.5">MANAGEMENT</text></g>
+<g class="edge-group">
+<path d="M176.0,317.2 L176.0,327.0 Q176.0,332.0 181.0,332.0 L181.0,332.0 Q186.0,332.0 186.0,337.0 L186.0,407.4" fill="none" stroke="#ef4444" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-boundary)" filter="url(#glow)" class="edge" data-type="containment" data-boundary="true"/>
+<title>Trust boundary crossing: dmz → private
+Data should be encrypted, authenticated, and validated</title>
+</g>
+<g class="edge-group">
+<path d="M392.0,324.0 L392.0,384.0 Q392.0,390.0 386.0,390.0 L232.0,390.0 Q226.0,390.0 226.0,396.0 L226.0,414.1" fill="none" stroke="#ef4444" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-boundary)" filter="url(#glow)" class="edge" data-type="containment" data-boundary="true"/>
+<title>Trust boundary crossing: dmz → private
+Data should be encrypted, authenticated, and validated</title>
+</g>
+<g class="edge-group">
+<path d="M312.0,431.0 L276.0,431.0" fill="none" stroke="#64748b" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#arrow-containment)" class="edge" data-type="containment" data-boundary="false"/>
+<title>Containment: aws_subnet.private_a → aws_vpc.ecommerce</title>
+</g>
+<g class="edge-group">
+<path d="M578.0,454.6 L578.0,469.0 Q578.0,475.0 572.0,475.0 L232.0,475.0 Q226.0,475.0 226.0,469.0 L226.0,447.9" fill="none" stroke="#64748b" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#arrow-containment)" class="edge" data-type="containment" data-boundary="false"/>
+<title>Containment: aws_subnet.private_b → aws_vpc.ecommerce</title>
+</g>
+<g class="edge-group">
+<path d="M196.0,190.0 L196.0,207.0 Q196.0,213.0 202.0,213.0 L288.0,213.0 Q294.0,213.0 294.0,219.0 L294.0,374.0 Q294.0,380.0 288.0,380.0 L212.0,380.0 Q206.0,380.0 206.0,386.0 L206.0,407.4" fill="none" stroke="#ef4444" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-boundary)" filter="url(#glow)" class="edge" data-type="containment" data-boundary="true"/>
+<title>Trust boundary crossing: internet → private
+Data should be encrypted, authenticated, and validated</title>
+</g>
+<g class="edge-group">
+<path d="M784.0,458.0 L784.0,462.0 Q784.0,466.0 780.0,466.0 L211.7,466.0 Q206.0,466.0 206.0,460.3 L206.0,454.6" fill="none" stroke="#64748b" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#arrow-containment)" class="edge" data-type="containment" data-boundary="false"/>
+<title>Containment: aws_security_group.alb_sg → aws_vpc.ecommerce</title>
+</g>
+<g class="edge-group">
+<path d="M960.0,451.2 L960.0,464.5 Q960.0,470.5 954.0,470.5 L192.0,470.5 Q186.0,470.5 186.0,464.5 L186.0,454.6" fill="none" stroke="#64748b" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#arrow-containment)" class="edge" data-type="containment" data-boundary="false"/>
+<title>Containment: aws_security_group.app_sg → aws_vpc.ecommerce</title>
+</g>
+<g class="edge-group">
+<path d="M196.0,498.0 L196.0,481.0 Q196.0,475.0 190.0,475.0 L172.0,475.0 Q166.0,475.0 166.0,469.0 L166.0,447.9" fill="none" stroke="#64748b" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#arrow-containment)" class="edge" data-type="containment" data-boundary="false"/>
+<title>Containment: aws_security_group.db_sg → aws_vpc.ecommerce</title>
+</g>
+<g class="edge-group">
+<path d="M598.0,320.6 L598.0,374.0 Q598.0,380.0 604.0,380.0 L788.0,380.0 Q794.0,380.0 794.0,386.0 L794.0,407.4" fill="none" stroke="#ef4444" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-boundary)" filter="url(#glow)" class="edge" data-type="dependency" data-boundary="true"/>
+<title>Trust boundary crossing: dmz → private
+Data should be encrypted, authenticated, and validated</title>
+</g>
+<g class="edge-group">
+<path d="M578.0,320.6 L578.0,326.3 Q578.0,332.0 572.3,332.0 L222.0,332.0 Q216.0,332.0 216.0,326.0 L216.0,317.2" fill="none" stroke="#64748b" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#arrow-containment)" class="edge" data-type="containment" data-boundary="false"/>
+<title>Containment: aws_lb.storefront → aws_subnet.public_a</title>
+</g>
+<g class="edge-group">
+<path d="M508.0,297.0 L472.0,297.0" fill="none" stroke="#64748b" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#arrow-containment)" class="edge" data-type="containment" data-boundary="false"/>
+<title>Containment: aws_lb.storefront → aws_subnet.public_b</title>
+</g>
+<g class="edge-group">
+<path d="M598.0,320.6 L598.0,374.0 Q598.0,380.0 604.0,380.0 L788.0,380.0 Q794.0,380.0 794.0,386.0 L794.0,407.4" fill="none" stroke="#ef4444" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-boundary)" class="edge" data-type="network_flow" data-boundary="true"/>
+<title>Trust boundary crossing: dmz → private
+Data should be encrypted, authenticated, and validated</title>
+</g>
+<g class="edge-group">
+<path d="M402.0,498.0 L402.0,490.0 Q402.0,484.0 408.0,484.0 L974.0,484.0 Q980.0,484.0 980.0,478.0 L980.0,458.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>Dependency: aws_instance.web_a → aws_security_group.app_sg</title>
+</g>
+<g class="edge-group">
+<path d="M382.0,498.0 L382.0,484.5 Q382.0,479.5 387.0,479.5 L387.0,479.5 Q392.0,479.5 392.0,474.5 L392.0,458.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>Dependency: aws_instance.web_a → aws_subnet.private_a</title>
+</g>
+<g class="edge-group">
+<path d="M382.0,498.0 L382.0,484.5 Q382.0,479.5 387.0,479.5 L387.0,479.5 Q392.0,479.5 392.0,474.5 L392.0,458.0" fill="none" stroke="#64748b" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#arrow-containment)" class="edge" data-type="containment" data-boundary="false"/>
+<title>Containment: aws_instance.web_a → aws_subnet.private_a</title>
+</g>
+<g class="edge-group">
+<path d="M402.0,498.0 L402.0,490.0 Q402.0,484.0 408.0,484.0 L974.0,484.0 Q980.0,484.0 980.0,478.0 L980.0,458.0" fill="none" stroke="#3b82f6" stroke-width="1" stroke-dasharray="4,3" stroke-linejoin="round" marker-end="url(#arrow-network_flow)" class="edge" data-type="network_flow" data-boundary="false"/>
+<title>Network Flow: aws_instance.web_a → aws_security_group.app_sg</title>
+</g>
+<g class="edge-group">
+<path d="M608.0,498.0 L608.0,481.0 Q608.0,475.0 614.0,475.0 L994.0,475.0 Q1000.0,475.0 1000.0,469.0 L1000.0,451.2" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>Dependency: aws_instance.web_b → aws_security_group.app_sg</title>
+</g>
+<g class="edge-group">
+<path d="M588.0,498.0 L588.0,484.5 Q588.0,479.5 593.0,479.5 L593.0,479.5 Q598.0,479.5 598.0,474.5 L598.0,454.6" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>Dependency: aws_instance.web_b → aws_subnet.private_b</title>
+</g>
+<g class="edge-group">
+<path d="M588.0,498.0 L588.0,484.5 Q588.0,479.5 593.0,479.5 L593.0,479.5 Q598.0,479.5 598.0,474.5 L598.0,454.6" fill="none" stroke="#64748b" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#arrow-containment)" class="edge" data-type="containment" data-boundary="false"/>
+<title>Containment: aws_instance.web_b → aws_subnet.private_b</title>
+</g>
+<g class="edge-group">
+<path d="M608.0,498.0 L608.0,481.0 Q608.0,475.0 614.0,475.0 L994.0,475.0 Q1000.0,475.0 1000.0,469.0 L1000.0,451.2" fill="none" stroke="#3b82f6" stroke-width="1" stroke-dasharray="4,3" stroke-linejoin="round" marker-end="url(#arrow-network_flow)" class="edge" data-type="network_flow" data-boundary="false"/>
+<title>Network Flow: aws_instance.web_b → aws_security_group.app_sg</title>
+</g>
+<g class="edge-group">
+<path d="M784.0,324.0 L784.0,336.0 Q784.0,342.0 778.0,342.0 L202.0,342.0 Q196.0,342.0 196.0,336.0 L196.0,324.0" fill="none" stroke="#64748b" stroke-width="1.5" stroke-linejoin="round" marker-end="url(#arrow-containment)" class="edge" data-type="containment" data-boundary="false"/>
+<title>Containment: aws_instance.bastion → aws_subnet.public_a</title>
+</g>
+<g class="edge-group">
+<path d="M784.0,552.0 L784.0,558.0 Q784.0,564.0 778.0,564.0 L212.0,564.0 Q206.0,564.0 206.0,558.0 L206.0,548.6" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>Dependency: aws_db_instance.orders → aws_security_group.db_sg</title>
+</g>
+<g class="edge-group">
+<path d="M784.0,552.0 L784.0,558.0 Q784.0,564.0 778.0,564.0 L212.0,564.0 Q206.0,564.0 206.0,558.0 L206.0,548.6" fill="none" stroke="#3b82f6" stroke-width="1" stroke-dasharray="4,3" stroke-linejoin="round" marker-end="url(#arrow-network_flow)" class="edge" data-type="network_flow" data-boundary="false"/>
+<title>Network Flow: aws_db_instance.orders → aws_security_group.db_sg</title>
+</g>
+<g class="edge-group">
+<path d="M980.0,552.0 L980.0,568.0 Q980.0,574.0 974.0,574.0 L192.0,574.0 Q186.0,574.0 186.0,568.0 L186.0,548.6" fill="none" stroke="#3b82f6" stroke-width="1" stroke-dasharray="4,3" stroke-linejoin="round" marker-end="url(#arrow-network_flow)" class="edge" data-type="network_flow" data-boundary="false"/>
+<title>Network Flow: aws_db_instance.sessions → aws_security_group.db_sg</title>
+</g>
+<g class="edge-group">
+<path d="M196.0,646.0 L196.0,663.0 Q196.0,669.0 202.0,669.0 L288.0,669.0 Q294.0,669.0 294.0,675.0 L294.0,797.0 Q294.0,803.0 288.0,803.0 L202.0,803.0 Q196.0,803.0 196.0,809.0 L196.0,860.0" fill="none" stroke="#ef4444" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-boundary)" filter="url(#glow)" class="edge" data-type="dependency" data-boundary="true"/>
+<title>Trust boundary crossing: private → management
+Data should be encrypted, authenticated, and validated</title>
+</g>
+<g class="node" data-id="aws_internet_gateway.main" filter="url(#shadow)">
+<polygon points="196.0,136.0 276.0,163.0 196.0,190.0 116.0,163.0" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="196" y="157" fill="#94a3b8" font-size="8" text-anchor="middle">aws_internet_gateway</text>
+<text x="196" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">main</text>
+<title>aws_internet_gateway.main
+Zone: INTERNET | Category: network
+
+1 threats:
+  HIGH - Trust boundary crossing: internet -&gt; private (Tampering)</title>
+<circle cx="266" cy="132" r="7" fill="#f97316"/><text x="266" y="136" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">1</text>
+</g>
+<g class="node" data-id="aws_subnet.public_a" filter="url(#shadow)">
+<polygon points="196.0,270.0 276.0,297.0 196.0,324.0 116.0,297.0" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="196" y="291" fill="#94a3b8" font-size="8" text-anchor="middle">aws_subnet</text>
+<text x="196" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">public_a</text>
+<title>aws_subnet.public_a
+Zone: DMZ | Category: network
+
+1 threats:
+  MEDIUM - Trust boundary crossing: dmz -&gt; private (Tampering)</title>
+<circle cx="266" cy="266" r="7" fill="#eab308"/><text x="266" y="270" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">1</text>
+</g>
+<g class="node" data-id="aws_subnet.public_b" filter="url(#shadow)">
+<polygon points="392.0,270.0 472.0,297.0 392.0,324.0 312.0,297.0" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="392" y="291" fill="#94a3b8" font-size="8" text-anchor="middle">aws_subnet</text>
+<text x="392" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">public_b</text>
+<title>aws_subnet.public_b
+Zone: DMZ | Category: network
+
+1 threats:
+  MEDIUM - Trust boundary crossing: dmz -&gt; private (Tampering)</title>
+<circle cx="462" cy="266" r="7" fill="#eab308"/><text x="462" y="270" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">1</text>
+</g>
+<g class="node" data-id="aws_lb.storefront" filter="url(#shadow)">
+<polygon points="588.0,270.0 668.0,297.0 588.0,324.0 508.0,297.0" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="588" y="291" fill="#94a3b8" font-size="8" text-anchor="middle">aws_lb</text>
+<text x="588" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">storefront</text>
+<title>aws_lb.storefront
+Zone: DMZ | Category: network
+
+3 threats:
+  MEDIUM - Load balancer without access logs (Repudiation)
+  MEDIUM - Trust boundary crossing: dmz -&gt; private (Tampering)
+  MEDIUM - Trust boundary crossing: dmz -&gt; private (Tampering)</title>
+<circle cx="658" cy="266" r="7" fill="#eab308"/><text x="658" y="270" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">3</text>
+</g>
+<g class="node" data-id="aws_instance.bastion" filter="url(#shadow)">
+<rect x="704" y="270" width="160" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="784" y="291" fill="#94a3b8" font-size="8" text-anchor="middle">aws_instance</text>
+<text x="784" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">bastion</text>
+<title>aws_instance.bastion
+Zone: DMZ | Category: compute
+
+3 threats:
+  HIGH - EC2 instance with public IP address (Info Disclosure)
+  MEDIUM - EC2 instance with unencrypted root volume (Info Disclosure)
+  LOW - EC2 instance without detailed monitoring (Repudiation)</title>
+<circle cx="854" cy="266" r="7" fill="#f97316"/><text x="854" y="270" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">3</text>
+</g>
+<g class="node" data-id="aws_cloudfront_distribution.storefront" filter="url(#shadow)">
+<polygon points="980.0,270.0 1060.0,297.0 980.0,324.0 900.0,297.0" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="980" y="291" fill="#94a3b8" font-size="8" text-anchor="middle">aws_cloudfront_di...</text>
+<text x="980" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">storefront</text>
+<title>aws_cloudfront_distribution.storefront
+Zone: DMZ | Category: cdn
+
+3 threats:
+  HIGH - CloudFront distribution without HTTPS (Info Disclosure)
+  MEDIUM - CloudFront without WAF (Tampering)
+  MEDIUM - CloudFront without access logging (Repudiation)</title>
+<circle cx="1050" cy="266" r="7" fill="#f97316"/><text x="1050" y="270" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">3</text>
+</g>
+<g class="node" data-id="aws_vpc.ecommerce" filter="url(#shadow)">
+<polygon points="196.0,404.0 276.0,431.0 196.0,458.0 116.0,431.0" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="196" y="425" fill="#94a3b8" font-size="8" text-anchor="middle">aws_vpc</text>
+<text x="196" y="441" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">ecommerce</text>
+<title>aws_vpc.ecommerce
+Zone: PRIVATE | Category: network
+
+1 threats:
+  MEDIUM - VPC without flow logs enabled (Repudiation)</title>
+<circle cx="266" cy="400" r="7" fill="#eab308"/><text x="266" y="404" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">1</text>
+</g>
+<g class="node" data-id="aws_subnet.private_a" filter="url(#shadow)">
+<polygon points="392.0,404.0 472.0,431.0 392.0,458.0 312.0,431.0" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="392" y="425" fill="#94a3b8" font-size="8" text-anchor="middle">aws_subnet</text>
+<text x="392" y="441" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">private_a</text>
+<title>aws_subnet.private_a
+Zone: PRIVATE | Category: network</title>
+</g>
+<g class="node" data-id="aws_subnet.private_b" filter="url(#shadow)">
+<polygon points="588.0,404.0 668.0,431.0 588.0,458.0 508.0,431.0" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="588" y="425" fill="#94a3b8" font-size="8" text-anchor="middle">aws_subnet</text>
+<text x="588" y="441" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">private_b</text>
+<title>aws_subnet.private_b
+Zone: PRIVATE | Category: network</title>
+</g>
+<g class="node" data-id="aws_security_group.alb_sg" filter="url(#shadow)">
+<polygon points="784.0,404.0 864.0,431.0 784.0,458.0 704.0,431.0" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="784" y="425" fill="#94a3b8" font-size="8" text-anchor="middle">aws_security_group</text>
+<text x="784" y="441" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">alb_sg</text>
+<title>aws_security_group.alb_sg
+Zone: PRIVATE | Category: network</title>
+</g>
+<g class="node" data-id="aws_security_group.app_sg" filter="url(#shadow)">
+<polygon points="980.0,404.0 1060.0,431.0 980.0,458.0 900.0,431.0" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="980" y="425" fill="#94a3b8" font-size="8" text-anchor="middle">aws_security_group</text>
+<text x="980" y="441" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">app_sg</text>
+<title>aws_security_group.app_sg
+Zone: PRIVATE | Category: network</title>
+</g>
+<g class="node" data-id="aws_security_group.db_sg" filter="url(#shadow)">
+<polygon points="196.0,498.0 276.0,525.0 196.0,552.0 116.0,525.0" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="196" y="519" fill="#94a3b8" font-size="8" text-anchor="middle">aws_security_group</text>
+<text x="196" y="535" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">db_sg</text>
+<title>aws_security_group.db_sg
+Zone: PRIVATE | Category: network</title>
+</g>
+<g class="node" data-id="aws_instance.web_a" filter="url(#shadow)">
+<rect x="312" y="498" width="160" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="392" y="519" fill="#94a3b8" font-size="8" text-anchor="middle">aws_instance</text>
+<text x="392" y="535" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">web_a</text>
+<title>aws_instance.web_a
+Zone: PRIVATE | Category: compute</title>
+</g>
+<g class="node" data-id="aws_instance.web_b" filter="url(#shadow)">
+<rect x="508" y="498" width="160" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="588" y="519" fill="#94a3b8" font-size="8" text-anchor="middle">aws_instance</text>
+<text x="588" y="535" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">web_b</text>
+<title>aws_instance.web_b
+Zone: PRIVATE | Category: compute
+
+2 threats:
+  MEDIUM - EC2 instance with unencrypted root volume (Info Disclosure)
+  LOW - EC2 instance without detailed monitoring (Repudiation)</title>
+<circle cx="658" cy="494" r="7" fill="#eab308"/><text x="658" y="498" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" data-id="aws_db_instance.orders" filter="url(#shadow)">
+<rect x="704" y="504" width="160" height="42" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="784" cy="504" rx="80.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="784" cy="546" rx="80.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="784" y="519" fill="#94a3b8" font-size="8" text-anchor="middle">aws_db_instance</text>
+<text x="784" y="535" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">orders</text>
+<title>aws_db_instance.orders
+Zone: PRIVATE | Category: database</title>
+</g>
+<g class="node" data-id="aws_db_instance.sessions" filter="url(#shadow)">
+<rect x="900" y="504" width="160" height="42" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="980" cy="504" rx="80.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="980" cy="546" rx="80.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="980" y="519" fill="#94a3b8" font-size="8" text-anchor="middle">aws_db_instance</text>
+<text x="980" y="535" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">sessions</text>
+<title>aws_db_instance.sessions
+Zone: PRIVATE | Category: database
+
+2 threats:
+  HIGH - RDS instance without encryption at rest (Info Disclosure)
+  MEDIUM - RDS instance without automated backups (Tampering)</title>
+<circle cx="1050" cy="494" r="7" fill="#f97316"/><text x="1050" y="498" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" data-id="aws_lambda_function.order_processor" filter="url(#shadow)">
+<rect x="116" y="592" width="160" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="196" y="613" fill="#94a3b8" font-size="8" text-anchor="middle">aws_lambda_function</text>
+<text x="196" y="629" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">order_processor</text>
+<title>aws_lambda_function.order_processor
+Zone: PRIVATE | Category: serverless
+
+4 threats:
+  HIGH - Lambda function with broad execution role (Elevation of Privilege)
+  MEDIUM - Lambda function not attached to VPC (Elevation of Privilege)
+  MEDIUM - Trust boundary crossing: private -&gt; management (Tampering)
+  LOW - Lambda function without dead letter queue (Denial of Service)</title>
+<circle cx="266" cy="588" r="7" fill="#f97316"/><text x="266" y="592" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">4</text>
+</g>
+<g class="node" data-id="aws_lambda_function.inventory_sync" filter="url(#shadow)">
+<rect x="312" y="592" width="160" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="392" y="613" fill="#94a3b8" font-size="8" text-anchor="middle">aws_lambda_function</text>
+<text x="392" y="629" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">inventory_sync</text>
+<title>aws_lambda_function.inventory_sync
+Zone: PRIVATE | Category: serverless</title>
+</g>
+<g class="node" data-id="aws_s3_bucket.product_images" filter="url(#shadow)">
+<rect x="116" y="732" width="160" height="42" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="196" cy="732" rx="80.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="196" cy="774" rx="80.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="196" y="747" fill="#94a3b8" font-size="8" text-anchor="middle">aws_s3_bucket</text>
+<text x="196" y="763" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">product_images</text>
+<title>aws_s3_bucket.product_images
+Zone: DATA | Category: storage
+
+4 threats:
+  CRITICAL - S3 bucket allows public access (Info Disclosure)
+  HIGH - S3 bucket without server-side encryption (Info Disclosure)
+  MEDIUM - S3 bucket without versioning (Tampering)
+  MEDIUM - S3 bucket without access logging (Repudiation)</title>
+<circle cx="266" cy="722" r="7" fill="#ef4444"/><text x="266" y="726" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">4</text>
+</g>
+<g class="node" data-id="aws_s3_bucket.order_invoices" filter="url(#shadow)">
+<rect x="312" y="732" width="160" height="42" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="392" cy="732" rx="80.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="392" cy="774" rx="80.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="392" y="747" fill="#94a3b8" font-size="8" text-anchor="middle">aws_s3_bucket</text>
+<text x="392" y="763" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">order_invoices</text>
+<title>aws_s3_bucket.order_invoices
+Zone: DATA | Category: storage</title>
+</g>
+<g class="node" data-id="aws_s3_bucket.app_logs" filter="url(#shadow)">
+<rect x="508" y="732" width="160" height="42" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="588" cy="732" rx="80.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="588" cy="774" rx="80.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="588" y="747" fill="#94a3b8" font-size="8" text-anchor="middle">aws_s3_bucket</text>
+<text x="588" y="763" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">app_logs</text>
+<title>aws_s3_bucket.app_logs
+Zone: DATA | Category: storage
+
+3 threats:
+  HIGH - S3 bucket without server-side encryption (Info Disclosure)
+  MEDIUM - S3 bucket without versioning (Tampering)
+  MEDIUM - S3 bucket without access logging (Repudiation)</title>
+<circle cx="658" cy="722" r="7" fill="#f97316"/><text x="658" y="726" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">3</text>
+</g>
+<g class="node" data-id="aws_iam_role.ec2_app_role" filter="url(#shadow)">
+<rect x="116" y="860" width="160" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="119" y="863" width="154" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="196" y="881" fill="#94a3b8" font-size="8" text-anchor="middle">aws_iam_role</text>
+<text x="196" y="897" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">ec2_app_role</text>
+<title>aws_iam_role.ec2_app_role
+Zone: MANAGEMENT | Category: iam</title>
+</g>
+<g class="node" data-id="aws_iam_policy.s3_full_access" filter="url(#shadow)">
+<rect x="312" y="860" width="160" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="315" y="863" width="154" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="392" y="881" fill="#94a3b8" font-size="8" text-anchor="middle">aws_iam_policy</text>
+<text x="392" y="897" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">s3_full_access</text>
+<title>aws_iam_policy.s3_full_access
+Zone: MANAGEMENT | Category: iam
+
+1 threats:
+  CRITICAL - IAM policy with wildcard actions (Elevation of Privilege)</title>
+<circle cx="462" cy="856" r="7" fill="#ef4444"/><text x="462" y="860" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">1</text>
+</g>
+<g class="edge-overlays">
+<g class="edge-label-group"><title>Trust boundary crossing: private → management
+Data should be encrypted, authenticated, and validated</title><rect class="edge-label-bg" x="227.4" y="795.0" width="127.2" height="16.0" rx="3" fill="#ffffff" stroke="#fca5a5" stroke-width="1"/><text x="291.0" y="806.2" fill="#dc2626" font-size="9" font-weight="600" text-anchor="middle" class="edge-label">PRIVATE → MANAGEMENT</text></g>
+<g class="edge-label-group"><title>Trust boundary crossing: internet → private
+Data should be encrypted, authenticated, and validated</title><rect class="edge-label-bg" x="237.9" y="238.0" width="112.1" height="16.0" rx="3" fill="#ffffff" stroke="#fca5a5" stroke-width="1"/><text x="294.0" y="249.2" fill="#dc2626" font-size="9" font-weight="600" text-anchor="middle" class="edge-label">INTERNET → PRIVATE</text></g>
+<g class="edge-label-group"><title>Trust boundary crossing: dmz → private
+Data should be encrypted, authenticated, and validated</title><rect class="edge-label-bg" x="637.7" y="372.0" width="85.9" height="16.0" rx="3" fill="#ffffff" stroke="#fca5a5" stroke-width="1"/><text x="680.6" y="383.2" fill="#dc2626" font-size="9" font-weight="600" text-anchor="middle" class="edge-label">DMZ → PRIVATE</text></g>
+<g class="edge-label-group"><title>Trust boundary crossing: dmz → private
+Data should be encrypted, authenticated, and validated</title><rect class="edge-label-bg" x="301.1" y="382.0" width="85.9" height="16.0" rx="3" fill="#ffffff" stroke="#fca5a5" stroke-width="1"/><text x="344.0" y="393.2" fill="#dc2626" font-size="9" font-weight="600" text-anchor="middle" class="edge-label">DMZ → PRIVATE</text></g>
+<g class="edge-label-group"><title>Trust boundary crossing: dmz → private
+Data should be encrypted, authenticated, and validated</title><rect class="edge-label-bg" x="143.1" y="349.2" width="85.9" height="16.0" rx="3" fill="#ffffff" stroke="#fca5a5" stroke-width="1"/><text x="186.0" y="360.4" fill="#dc2626" font-size="9" font-weight="600" text-anchor="middle" class="edge-label">DMZ → PRIVATE</text></g>
+</g>
+
+<g class="threat-table">
+<text x="16" y="972" fill="#1e293b" font-size="12" font-weight="600">Threat Findings</text>
+<rect x="16" y="982" width="1104" height="28" rx="4" fill="#1e293b"/>
+<text x="24" y="1000" fill="#ffffff" font-size="9" font-weight="600">Severity</text>
+<text x="90" y="1000" fill="#ffffff" font-size="9" font-weight="600">Resource</text>
+<text x="277" y="1000" fill="#ffffff" font-size="9" font-weight="600">Threat</text>
+<text x="497" y="1000" fill="#ffffff" font-size="9" font-weight="600">Description</text>
+<text x="734" y="1000" fill="#ffffff" font-size="9" font-weight="600">ATT&amp;CK Technique</text>
+<text x="938" y="1000" fill="#ffffff" font-size="9" font-weight="600">STRIDE Category</text>
+<text x="1070" y="1000" fill="#ffffff" font-size="9" font-weight="600">Source</text>
+<g class="threat-row"><rect x="16" y="1010" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="1022" r="3" fill="#ef4444"/>
+<text x="36" y="1024" fill="#ef4444" font-size="9" font-weight="600">CRITICAL</text>
+<text x="90" y="1024" fill="#475569" font-size="9">aws_s3_bucket.product_images</text>
+<text x="277" y="1024" fill="#1e293b" font-size="9">S3 bucket allows public access</text>
+<text x="497" y="1024" fill="#64748b" font-size="8" class="threat-desc">The S3 bucket ACL or policy allows public re...</text>
+<text x="734" y="1024" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage, T1190...</text>
+<text x="938" y="1024" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1070" y="1024" fill="#94a3b8" font-size="9">rule</text>
+<title>S3 bucket allows public access: The S3 bucket ACL or policy allows public read or write access. This can lead to data exposure or unauthorized data modification.
+
+Mitigation: Set ACL to &#x27;private&#x27; and use aws_s3_bucket_public_access_block to block all public access at the bucket level.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1030" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="1042" r="3" fill="#ef4444"/>
+<text x="36" y="1044" fill="#ef4444" font-size="9" font-weight="600">CRITICAL</text>
+<text x="90" y="1044" fill="#475569" font-size="9">aws_iam_policy.s3_full_access</text>
+<text x="277" y="1044" fill="#1e293b" font-size="9">IAM policy with wildcard actions</text>
+<text x="497" y="1044" fill="#64748b" font-size="8" class="threat-desc">The IAM policy grants wildcard (*) actions, ...</text>
+<text x="734" y="1044" fill="#7c3aed" font-size="8" class="threat-mitre">T1078.004: Valid Accounts: Cloud Acco...</text>
+<text x="938" y="1044" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="1070" y="1044" fill="#94a3b8" font-size="9">rule</text>
+<title>IAM policy with wildcard actions: The IAM policy grants wildcard (*) actions, providing unrestricted access to AWS services. This violates least privilege and could allow an attacker to escalate privileges across the account.
+
+Mitigation: Replace wildcard actions with specific, scoped actions following the principle of least privilege. Use AWS Access Analyzer to identify required permissions.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1050" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="1062" r="3" fill="#f97316"/>
+<text x="36" y="1064" fill="#f97316" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="1064" fill="#475569" font-size="9">aws_instance.bastion</text>
+<text x="277" y="1064" fill="#1e293b" font-size="9">EC2 instance with public IP address</text>
+<text x="497" y="1064" fill="#64748b" font-size="8" class="threat-desc">The EC2 instance is configured with a public...</text>
+<text x="734" y="1064" fill="#7c3aed" font-size="8" class="threat-mitre">T1190: Exploit Public-Facing Application</text>
+<text x="938" y="1064" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1070" y="1064" fill="#94a3b8" font-size="9">rule</text>
+<title>EC2 instance with public IP address: The EC2 instance is configured with a public IP address, directly exposing it to internet traffic. This increases the attack surface significantly.
+
+Mitigation: Remove public IP association and use a load balancer or bastion host for access. Place instances in private subnets.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1070" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="1082" r="3" fill="#f97316"/>
+<text x="36" y="1084" fill="#f97316" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="1084" fill="#475569" font-size="9">aws_db_instance.sessions</text>
+<text x="277" y="1084" fill="#1e293b" font-size="9">RDS instance without encryption at rest</text>
+<text x="497" y="1084" fill="#64748b" font-size="8" class="threat-desc">The RDS instance does not have storage encry...</text>
+<text x="734" y="1084" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="938" y="1084" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1070" y="1084" fill="#94a3b8" font-size="9">rule</text>
+<title>RDS instance without encryption at rest: The RDS instance does not have storage encryption enabled. Data stored in the database can be read if the underlying storage is compromised.
+
+Mitigation: Enable storage encryption using AWS KMS. Note: encryption must be enabled at creation time and cannot be added to existing instances without migration.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1090" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="1102" r="3" fill="#f97316"/>
+<text x="36" y="1104" fill="#f97316" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="1104" fill="#475569" font-size="9">aws_s3_bucket.product_images</text>
+<text x="277" y="1104" fill="#1e293b" font-size="9">S3 bucket without server-side encryp...</text>
+<text x="497" y="1104" fill="#64748b" font-size="8" class="threat-desc">The S3 bucket does not have server-side encr...</text>
+<text x="734" y="1104" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="938" y="1104" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1070" y="1104" fill="#94a3b8" font-size="9">rule</text>
+<title>S3 bucket without server-side encryption: The S3 bucket does not have server-side encryption configured. Data at rest may be accessible if storage media is compromised.
+
+Mitigation: Enable server-side encryption using AES-256 (SSE-S3) or AWS KMS (SSE-KMS) via aws_s3_bucket_server_side_encryption_configuration.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1110" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="1122" r="3" fill="#f97316"/>
+<text x="36" y="1124" fill="#f97316" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="1124" fill="#475569" font-size="9">aws_s3_bucket.app_logs</text>
+<text x="277" y="1124" fill="#1e293b" font-size="9">S3 bucket without server-side encryp...</text>
+<text x="497" y="1124" fill="#64748b" font-size="8" class="threat-desc">The S3 bucket does not have server-side encr...</text>
+<text x="734" y="1124" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="938" y="1124" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1070" y="1124" fill="#94a3b8" font-size="9">rule</text>
+<title>S3 bucket without server-side encryption: The S3 bucket does not have server-side encryption configured. Data at rest may be accessible if storage media is compromised.
+
+Mitigation: Enable server-side encryption using AES-256 (SSE-S3) or AWS KMS (SSE-KMS) via aws_s3_bucket_server_side_encryption_configuration.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1130" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="1142" r="3" fill="#f97316"/>
+<text x="36" y="1144" fill="#f97316" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="1144" fill="#475569" font-size="9">aws_cloudfront_distribution.st...</text>
+<text x="277" y="1144" fill="#1e293b" font-size="9">CloudFront distribution without HTTPS</text>
+<text x="497" y="1144" fill="#64748b" font-size="8" class="threat-desc">The CloudFront distribution does not enforce...</text>
+<text x="734" y="1144" fill="#7c3aed" font-size="8" class="threat-mitre">T1557: Adversary-in-the-Middle</text>
+<text x="938" y="1144" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1070" y="1144" fill="#94a3b8" font-size="9">rule</text>
+<title>CloudFront distribution without HTTPS: The CloudFront distribution does not enforce HTTPS.
+
+Mitigation: Set viewer_protocol_policy to redirect-to-https or https-only.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1150" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="1162" r="3" fill="#f97316"/>
+<text x="36" y="1164" fill="#f97316" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="1164" fill="#475569" font-size="9">aws_lambda_function.order_proc...</text>
+<text x="277" y="1164" fill="#1e293b" font-size="9">Lambda function with broad execution...</text>
+<text x="497" y="1164" fill="#64748b" font-size="8" class="threat-desc">The Lambda function&#x27;s execution role may hav...</text>
+<text x="734" y="1164" fill="#7c3aed" font-size="8" class="threat-mitre">T1078.004: Valid Accounts: Cloud Acco...</text>
+<text x="938" y="1164" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="1070" y="1164" fill="#94a3b8" font-size="9">rule</text>
+<title>Lambda function with broad execution role: The Lambda function&#x27;s execution role may have overly broad permissions, allowing it to access resources beyond its intended scope.
+
+Mitigation: Apply the principle of least privilege to the Lambda execution role. Use separate roles per function with only the permissions needed for that function&#x27;s purpose.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1170" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="1182" r="3" fill="#f97316"/>
+<text x="36" y="1184" fill="#f97316" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="1184" fill="#475569" font-size="9">aws_internet_gateway.main</text>
+<text x="277" y="1184" fill="#1e293b" font-size="9">Trust boundary crossing: internet -&gt;...</text>
+<text x="497" y="1184" fill="#64748b" font-size="8" class="threat-desc">Data flows from aws_internet_gateway.main (i...</text>
+<text x="734" y="1184" fill="#7c3aed" font-size="8" class="threat-mitre">T1040: Network Sniffing, T1557: Adver...</text>
+<text x="938" y="1184" fill="#64748b" font-size="9">Tampering</text>
+<text x="1070" y="1184" fill="#94a3b8" font-size="9">boundary</text>
+<title>Trust boundary crossing: internet -&gt; private: Data flows from aws_internet_gateway.main (internet zone) to aws_vpc.ecommerce (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.
+Mitigation: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1190" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="1202" r="3" fill="#eab308"/>
+<text x="36" y="1204" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1204" fill="#475569" font-size="9">aws_vpc.ecommerce</text>
+<text x="277" y="1204" fill="#1e293b" font-size="9">VPC without flow logs enabled</text>
+<text x="497" y="1204" fill="#64748b" font-size="8" class="threat-desc">The VPC does not have flow logs configured. ...</text>
+<text x="734" y="1204" fill="#7c3aed" font-size="8" class="threat-mitre">T1562.008: Impair Defenses: Disable o...</text>
+<text x="938" y="1204" fill="#64748b" font-size="9">Repudiation</text>
+<text x="1070" y="1204" fill="#94a3b8" font-size="9">rule</text>
+<title>VPC without flow logs enabled: The VPC does not have flow logs configured. Without flow logs, network traffic patterns cannot be analyzed for security incidents or anomalies.
+
+Mitigation: Enable VPC flow logs and direct them to CloudWatch Logs or S3 for analysis. Consider using a REJECT-only filter to reduce log volume while capturing blocked traffic.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1210" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="1222" r="3" fill="#eab308"/>
+<text x="36" y="1224" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1224" fill="#475569" font-size="9">aws_lb.storefront</text>
+<text x="277" y="1224" fill="#1e293b" font-size="9">Load balancer without access logs</text>
+<text x="497" y="1224" fill="#64748b" font-size="8" class="threat-desc">Access logging is not enabled for the load b...</text>
+<text x="734" y="1224" fill="#7c3aed" font-size="8" class="threat-mitre">T1562.008: Impair Defenses: Disable o...</text>
+<text x="938" y="1224" fill="#64748b" font-size="9">Repudiation</text>
+<text x="1070" y="1224" fill="#94a3b8" font-size="9">rule</text>
+<title>Load balancer without access logs: Access logging is not enabled for the load balancer.
+
+Mitigation: Enable access logging.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1230" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="1242" r="3" fill="#eab308"/>
+<text x="36" y="1244" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1244" fill="#475569" font-size="9">aws_instance.web_b</text>
+<text x="277" y="1244" fill="#1e293b" font-size="9">EC2 instance with unencrypted root v...</text>
+<text x="497" y="1244" fill="#64748b" font-size="8" class="threat-desc">The EC2 instance root block device is not en...</text>
+<text x="734" y="1244" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="938" y="1244" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1070" y="1244" fill="#94a3b8" font-size="9">rule</text>
+<title>EC2 instance with unencrypted root volume: The EC2 instance root block device is not encrypted. Data on the volume can be accessed if the underlying storage media is compromised.
+
+Mitigation: Enable EBS encryption on all volumes using AWS-managed or customer-managed KMS keys.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1250" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="1262" r="3" fill="#eab308"/>
+<text x="36" y="1264" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1264" fill="#475569" font-size="9">aws_instance.bastion</text>
+<text x="277" y="1264" fill="#1e293b" font-size="9">EC2 instance with unencrypted root v...</text>
+<text x="497" y="1264" fill="#64748b" font-size="8" class="threat-desc">The EC2 instance root block device is not en...</text>
+<text x="734" y="1264" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="938" y="1264" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1070" y="1264" fill="#94a3b8" font-size="9">rule</text>
+<title>EC2 instance with unencrypted root volume: The EC2 instance root block device is not encrypted. Data on the volume can be accessed if the underlying storage media is compromised.
+
+Mitigation: Enable EBS encryption on all volumes using AWS-managed or customer-managed KMS keys.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1270" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="1282" r="3" fill="#eab308"/>
+<text x="36" y="1284" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1284" fill="#475569" font-size="9">aws_db_instance.sessions</text>
+<text x="277" y="1284" fill="#1e293b" font-size="9">RDS instance without automated backups</text>
+<text x="497" y="1284" fill="#64748b" font-size="8" class="threat-desc">The RDS instance has backup retention set to...</text>
+<text x="734" y="1284" fill="#7c3aed" font-size="8" class="threat-mitre">T1485: Data Destruction</text>
+<text x="938" y="1284" fill="#64748b" font-size="9">Tampering</text>
+<text x="1070" y="1284" fill="#94a3b8" font-size="9">rule</text>
+<title>RDS instance without automated backups: The RDS instance has backup retention set to 0 or not configured. Without backups, data loss from deletion or corruption cannot be recovered.
+
+Mitigation: Set backup_retention_period to at least 7 days. Enable automated backups and consider cross-region backup replication.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1290" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="1302" r="3" fill="#eab308"/>
+<text x="36" y="1304" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1304" fill="#475569" font-size="9">aws_s3_bucket.product_images</text>
+<text x="277" y="1304" fill="#1e293b" font-size="9">S3 bucket without versioning</text>
+<text x="497" y="1304" fill="#64748b" font-size="8" class="threat-desc">The S3 bucket does not have versioning enabl...</text>
+<text x="734" y="1304" fill="#7c3aed" font-size="8" class="threat-mitre">T1485: Data Destruction</text>
+<text x="938" y="1304" fill="#64748b" font-size="9">Tampering</text>
+<text x="1070" y="1304" fill="#94a3b8" font-size="9">rule</text>
+<title>S3 bucket without versioning: The S3 bucket does not have versioning enabled. Without versioning, deleted or overwritten objects cannot be recovered, and tampering is harder to detect.
+
+Mitigation: Enable bucket versioning via aws_s3_bucket_versioning resource to protect against accidental deletion and enable audit trails.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1310" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="1322" r="3" fill="#eab308"/>
+<text x="36" y="1324" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1324" fill="#475569" font-size="9">aws_s3_bucket.product_images</text>
+<text x="277" y="1324" fill="#1e293b" font-size="9">S3 bucket without access logging</text>
+<text x="497" y="1324" fill="#64748b" font-size="8" class="threat-desc">The S3 bucket does not have access logging c...</text>
+<text x="734" y="1324" fill="#7c3aed" font-size="8" class="threat-mitre">T1562.008: Impair Defenses: Disable o...</text>
+<text x="938" y="1324" fill="#64748b" font-size="9">Repudiation</text>
+<text x="1070" y="1324" fill="#94a3b8" font-size="9">rule</text>
+<title>S3 bucket without access logging: The S3 bucket does not have access logging configured. Without logging, unauthorized access attempts cannot be detected and actions cannot be attributed to specific actors.
+
+Mitigation: Enable server access logging via aws_s3_bucket_logging resource, directing logs to a separate dedicated logging bucket.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1330" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="1342" r="3" fill="#eab308"/>
+<text x="36" y="1344" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1344" fill="#475569" font-size="9">aws_s3_bucket.app_logs</text>
+<text x="277" y="1344" fill="#1e293b" font-size="9">S3 bucket without versioning</text>
+<text x="497" y="1344" fill="#64748b" font-size="8" class="threat-desc">The S3 bucket does not have versioning enabl...</text>
+<text x="734" y="1344" fill="#7c3aed" font-size="8" class="threat-mitre">T1485: Data Destruction</text>
+<text x="938" y="1344" fill="#64748b" font-size="9">Tampering</text>
+<text x="1070" y="1344" fill="#94a3b8" font-size="9">rule</text>
+<title>S3 bucket without versioning: The S3 bucket does not have versioning enabled. Without versioning, deleted or overwritten objects cannot be recovered, and tampering is harder to detect.
+
+Mitigation: Enable bucket versioning via aws_s3_bucket_versioning resource to protect against accidental deletion and enable audit trails.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1350" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="1362" r="3" fill="#eab308"/>
+<text x="36" y="1364" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1364" fill="#475569" font-size="9">aws_s3_bucket.app_logs</text>
+<text x="277" y="1364" fill="#1e293b" font-size="9">S3 bucket without access logging</text>
+<text x="497" y="1364" fill="#64748b" font-size="8" class="threat-desc">The S3 bucket does not have access logging c...</text>
+<text x="734" y="1364" fill="#7c3aed" font-size="8" class="threat-mitre">T1562.008: Impair Defenses: Disable o...</text>
+<text x="938" y="1364" fill="#64748b" font-size="9">Repudiation</text>
+<text x="1070" y="1364" fill="#94a3b8" font-size="9">rule</text>
+<title>S3 bucket without access logging: The S3 bucket does not have access logging configured. Without logging, unauthorized access attempts cannot be detected and actions cannot be attributed to specific actors.
+
+Mitigation: Enable server access logging via aws_s3_bucket_logging resource, directing logs to a separate dedicated logging bucket.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1370" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="1382" r="3" fill="#eab308"/>
+<text x="36" y="1384" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1384" fill="#475569" font-size="9">aws_cloudfront_distribution.st...</text>
+<text x="277" y="1384" fill="#1e293b" font-size="9">CloudFront without WAF</text>
+<text x="497" y="1384" fill="#64748b" font-size="8" class="threat-desc">No WAF web ACL is associated with the CloudF...</text>
+<text x="734" y="1384" fill="#7c3aed" font-size="8" class="threat-mitre">T1190: Exploit Public-Facing Application</text>
+<text x="938" y="1384" fill="#64748b" font-size="9">Tampering</text>
+<text x="1070" y="1384" fill="#94a3b8" font-size="9">rule</text>
+<title>CloudFront without WAF: No WAF web ACL is associated with the CloudFront distribution.
+
+Mitigation: Associate a WAF web ACL with the distribution.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1390" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="1402" r="3" fill="#eab308"/>
+<text x="36" y="1404" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1404" fill="#475569" font-size="9">aws_cloudfront_distribution.st...</text>
+<text x="277" y="1404" fill="#1e293b" font-size="9">CloudFront without access logging</text>
+<text x="497" y="1404" fill="#64748b" font-size="8" class="threat-desc">Access logging is not enabled for the CloudF...</text>
+<text x="734" y="1404" fill="#7c3aed" font-size="8" class="threat-mitre">T1562.008: Impair Defenses: Disable o...</text>
+<text x="938" y="1404" fill="#64748b" font-size="9">Repudiation</text>
+<text x="1070" y="1404" fill="#94a3b8" font-size="9">rule</text>
+<title>CloudFront without access logging: Access logging is not enabled for the CloudFront distribution.
+
+Mitigation: Enable access logging.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1410" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="1422" r="3" fill="#eab308"/>
+<text x="36" y="1424" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1424" fill="#475569" font-size="9">aws_lambda_function.order_proc...</text>
+<text x="277" y="1424" fill="#1e293b" font-size="9">Lambda function not attached to VPC</text>
+<text x="497" y="1424" fill="#64748b" font-size="8" class="threat-desc">The Lambda function runs outside a VPC, mean...</text>
+<text x="734" y="1424" fill="#7c3aed" font-size="8" class="threat-mitre">T1190: Exploit Public-Facing Application</text>
+<text x="938" y="1424" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="1070" y="1424" fill="#94a3b8" font-size="9">rule</text>
+<title>Lambda function not attached to VPC: The Lambda function runs outside a VPC, meaning it has direct internet access and cannot leverage VPC security controls like security groups and NACLs.
+
+Mitigation: Attach the Lambda function to a VPC with appropriate security groups. Use VPC endpoints for AWS service access.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1430" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="1442" r="3" fill="#eab308"/>
+<text x="36" y="1444" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1444" fill="#475569" font-size="9">aws_subnet.public_a</text>
+<text x="277" y="1444" fill="#1e293b" font-size="9">Trust boundary crossing: dmz -&gt; private</text>
+<text x="497" y="1444" fill="#64748b" font-size="8" class="threat-desc">Data flows from aws_subnet.public_a (dmz zon...</text>
+<text x="734" y="1444" fill="#7c3aed" font-size="8" class="threat-mitre">T1040: Network Sniffing, T1557: Adver...</text>
+<text x="938" y="1444" fill="#64748b" font-size="9">Tampering</text>
+<text x="1070" y="1444" fill="#94a3b8" font-size="9">boundary</text>
+<title>Trust boundary crossing: dmz -&gt; private: Data flows from aws_subnet.public_a (dmz zone) to aws_vpc.ecommerce (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.
+Mitigation: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1450" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="1462" r="3" fill="#eab308"/>
+<text x="36" y="1464" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1464" fill="#475569" font-size="9">aws_subnet.public_b</text>
+<text x="277" y="1464" fill="#1e293b" font-size="9">Trust boundary crossing: dmz -&gt; private</text>
+<text x="497" y="1464" fill="#64748b" font-size="8" class="threat-desc">Data flows from aws_subnet.public_b (dmz zon...</text>
+<text x="734" y="1464" fill="#7c3aed" font-size="8" class="threat-mitre">T1040: Network Sniffing, T1557: Adver...</text>
+<text x="938" y="1464" fill="#64748b" font-size="9">Tampering</text>
+<text x="1070" y="1464" fill="#94a3b8" font-size="9">boundary</text>
+<title>Trust boundary crossing: dmz -&gt; private: Data flows from aws_subnet.public_b (dmz zone) to aws_vpc.ecommerce (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.
+Mitigation: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1470" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="1482" r="3" fill="#eab308"/>
+<text x="36" y="1484" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1484" fill="#475569" font-size="9">aws_lb.storefront</text>
+<text x="277" y="1484" fill="#1e293b" font-size="9">Trust boundary crossing: dmz -&gt; private</text>
+<text x="497" y="1484" fill="#64748b" font-size="8" class="threat-desc">Data flows from aws_lb.storefront (dmz zone)...</text>
+<text x="734" y="1484" fill="#7c3aed" font-size="8" class="threat-mitre">T1040: Network Sniffing, T1557: Adver...</text>
+<text x="938" y="1484" fill="#64748b" font-size="9">Tampering</text>
+<text x="1070" y="1484" fill="#94a3b8" font-size="9">boundary</text>
+<title>Trust boundary crossing: dmz -&gt; private: Data flows from aws_lb.storefront (dmz zone) to aws_security_group.alb_sg (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.
+Mitigation: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1490" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="1502" r="3" fill="#eab308"/>
+<text x="36" y="1504" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1504" fill="#475569" font-size="9">aws_lb.storefront</text>
+<text x="277" y="1504" fill="#1e293b" font-size="9">Trust boundary crossing: dmz -&gt; private</text>
+<text x="497" y="1504" fill="#64748b" font-size="8" class="threat-desc">Data flows from aws_lb.storefront (dmz zone)...</text>
+<text x="734" y="1504" fill="#7c3aed" font-size="8" class="threat-mitre">T1040: Network Sniffing, T1557: Adver...</text>
+<text x="938" y="1504" fill="#64748b" font-size="9">Tampering</text>
+<text x="1070" y="1504" fill="#94a3b8" font-size="9">boundary</text>
+<title>Trust boundary crossing: dmz -&gt; private: Data flows from aws_lb.storefront (dmz zone) to aws_security_group.alb_sg (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.
+Mitigation: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1510" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="1522" r="3" fill="#eab308"/>
+<text x="36" y="1524" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1524" fill="#475569" font-size="9">aws_lambda_function.order_proc...</text>
+<text x="277" y="1524" fill="#1e293b" font-size="9">Trust boundary crossing: private -&gt; ...</text>
+<text x="497" y="1524" fill="#64748b" font-size="8" class="threat-desc">Data flows from aws_lambda_function.order_pr...</text>
+<text x="734" y="1524" fill="#7c3aed" font-size="8" class="threat-mitre">T1040: Network Sniffing, T1557: Adver...</text>
+<text x="938" y="1524" fill="#64748b" font-size="9">Tampering</text>
+<text x="1070" y="1524" fill="#94a3b8" font-size="9">boundary</text>
+<title>Trust boundary crossing: private -&gt; management: Data flows from aws_lambda_function.order_processor (private zone) to aws_iam_role.ec2_app_role (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.
+Mitigation: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1530" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="1542" r="3" fill="#3b82f6"/>
+<text x="36" y="1544" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1544" fill="#475569" font-size="9">aws_instance.web_b</text>
+<text x="277" y="1544" fill="#1e293b" font-size="9">EC2 instance without detailed monito...</text>
+<text x="497" y="1544" fill="#64748b" font-size="8" class="threat-desc">The EC2 instance does not have detailed moni...</text>
+<text x="734" y="1544" fill="#7c3aed" font-size="8" class="threat-mitre">T1562.008: Impair Defenses: Disable o...</text>
+<text x="938" y="1544" fill="#64748b" font-size="9">Repudiation</text>
+<text x="1070" y="1544" fill="#94a3b8" font-size="9">rule</text>
+<title>EC2 instance without detailed monitoring: The EC2 instance does not have detailed monitoring enabled. Without monitoring, unauthorized access or resource abuse may go undetected and actions cannot be attributed.
+
+Mitigation: Enable detailed monitoring and configure CloudWatch alarms for suspicious activity patterns.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1550" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="1562" r="3" fill="#3b82f6"/>
+<text x="36" y="1564" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1564" fill="#475569" font-size="9">aws_instance.bastion</text>
+<text x="277" y="1564" fill="#1e293b" font-size="9">EC2 instance without detailed monito...</text>
+<text x="497" y="1564" fill="#64748b" font-size="8" class="threat-desc">The EC2 instance does not have detailed moni...</text>
+<text x="734" y="1564" fill="#7c3aed" font-size="8" class="threat-mitre">T1562.008: Impair Defenses: Disable o...</text>
+<text x="938" y="1564" fill="#64748b" font-size="9">Repudiation</text>
+<text x="1070" y="1564" fill="#94a3b8" font-size="9">rule</text>
+<title>EC2 instance without detailed monitoring: The EC2 instance does not have detailed monitoring enabled. Without monitoring, unauthorized access or resource abuse may go undetected and actions cannot be attributed.
+
+Mitigation: Enable detailed monitoring and configure CloudWatch alarms for suspicious activity patterns.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1570" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="1582" r="3" fill="#3b82f6"/>
+<text x="36" y="1584" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1584" fill="#475569" font-size="9">aws_lambda_function.order_proc...</text>
+<text x="277" y="1584" fill="#1e293b" font-size="9">Lambda function without dead letter ...</text>
+<text x="497" y="1584" fill="#64748b" font-size="8" class="threat-desc">The Lambda function does not have a dead let...</text>
+<text x="734" y="1584" fill="#7c3aed" font-size="8" class="threat-mitre">T1499: Endpoint Denial of Service</text>
+<text x="938" y="1584" fill="#64748b" font-size="9">Denial of Service</text>
+<text x="1070" y="1584" fill="#94a3b8" font-size="9">rule</text>
+<title>Lambda function without dead letter queue: The Lambda function does not have a dead letter queue configured. Failed invocations may be silently lost, affecting reliability and making it difficult to diagnose processing failures.
+
+Mitigation: Configure a dead letter queue (SQS or SNS) to capture failed invocations for retry or investigation.
+</title>
+</g>
+</g>
+<g class="legend">
+<rect x="0" y="1602" width="1136" height="140" fill="#f8fafc"/>
+<line x1="0" y1="1602" x2="1136" y2="1602" stroke="#e2e8f0" stroke-width="1"/>
+<text x="24" y="1622" fill="#1e293b" font-size="10" font-weight="600">Node Shapes</text>
+<rect x="24" y="1633" width="18" height="12" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="48" y="1643" fill="#64748b" font-size="9">Process (compute, serverless, container)</text>
+<rect x="24" y="1656" width="18" height="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<ellipse cx="33" cy="1656" rx="9" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<ellipse cx="33" cy="1664" rx="9" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="48" y="1663" fill="#64748b" font-size="9">Data Store (storage, database)</text>
+<polygon points="33.0,1674.0 42.0,1680.0 33.0,1686.0 24.0,1680.0" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="48" y="1683" fill="#64748b" font-size="9">Data Flow (network, cdn, messaging)</text>
+<rect x="24" y="1693" width="18" height="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<rect x="26" y="1695" width="14" height="8" fill="none" stroke="#cbd5e1" stroke-width="0.8"/>
+<text x="48" y="1703" fill="#64748b" font-size="9">External Entity (IAM)</text>
+<text x="244" y="1622" fill="#1e293b" font-size="10" font-weight="600">Edge Types</text>
+<line x1="244" y1="1640" x2="274" y2="1640" stroke="#94a3b8" stroke-width="1"/>
+<polygon points="274,1637.0 280,1640.0 274,1643.0" fill="#94a3b8"/>
+<text x="286" y="1643" fill="#64748b" font-size="9">Dependency</text>
+<line x1="244" y1="1656" x2="274" y2="1656" stroke="#64748b" stroke-width="1.5"/>
+<polygon points="274,1653.0 280,1656.0 274,1659.0" fill="#64748b"/>
+<text x="286" y="1659" fill="#64748b" font-size="9">Containment</text>
+<line x1="244" y1="1672" x2="274" y2="1672" stroke="#3b82f6" stroke-width="1" stroke-dasharray="4,3"/>
+<polygon points="274,1669.0 280,1672.0 274,1675.0" fill="#3b82f6"/>
+<text x="286" y="1675" fill="#64748b" font-size="9">Network Flow</text>
+<line x1="244" y1="1688" x2="274" y2="1688" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2"/>
+<polygon points="274,1685.0 280,1688.0 274,1691.0" fill="#f97316"/>
+<text x="286" y="1691" fill="#64748b" font-size="9">IAM Binding</text>
+<line x1="244" y1="1704" x2="274" y2="1704" stroke="#22c55e" stroke-width="1.5"/>
+<polygon points="274,1701.0 280,1704.0 274,1707.0" fill="#22c55e"/>
+<text x="286" y="1707" fill="#64748b" font-size="9">Data Flow</text>
+<line x1="244" y1="1720" x2="274" y2="1720" stroke="#ef4444" stroke-width="2" filter="url(#glow)"/>
+<polygon points="274,1717.0 280,1720.0 274,1723.0" fill="#ef4444"/>
+<text x="286" y="1723" fill="#ef4444" font-size="9" font-weight="600">Trust Boundary Crossing</text>
+<text x="464" y="1622" fill="#1e293b" font-size="10" font-weight="600">Severity Badges</text>
+<circle cx="470" cy="1640" r="5" fill="#ef4444"/>
+<text x="480" y="1643" fill="#64748b" font-size="9">Critical</text>
+<circle cx="470" cy="1656" r="5" fill="#f97316"/>
+<text x="480" y="1659" fill="#64748b" font-size="9">High</text>
+<circle cx="470" cy="1672" r="5" fill="#eab308"/>
+<text x="480" y="1675" fill="#64748b" font-size="9">Medium</text>
+<circle cx="470" cy="1688" r="5" fill="#3b82f6"/>
+<text x="480" y="1691" fill="#64748b" font-size="9">Low</text>
+<text x="464" y="1710" fill="#94a3b8" font-size="8">Badge number = threat count on resource</text>
+<text x="1120" y="1734" fill="#cbd5e1" font-size="9" text-anchor="end">Generated by ThreatCode</text>
+</g>
+</svg>

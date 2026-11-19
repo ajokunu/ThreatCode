@@ -1,0 +1,634 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "AZURE_VNET_NO_DDOS",
+              "name": "AzureVirtualNetworkWithoutDdosProtection",
+              "shortDescription": {
+                "text": "Azure virtual network without DDoS protection"
+              },
+              "fullDescription": {
+                "text": "The virtual network does not have DDoS protection enabled."
+              },
+              "help": {
+                "text": "Enable Azure DDoS Protection.",
+                "markdown": "**Mitigation**: Enable Azure DDoS Protection."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/denial_of_service",
+                  "source/rule",
+                  "mitre/T1499"
+                ]
+              }
+            },
+            {
+              "id": "MSSQL_NO_AUDITING",
+              "name": "SqlServerWithoutAuditing",
+              "shortDescription": {
+                "text": "SQL Server without auditing"
+              },
+              "fullDescription": {
+                "text": "The SQL Server does not have auditing enabled. Database operations cannot be tracked for compliance."
+              },
+              "help": {
+                "text": "Enable extended auditing policy on the SQL Server.",
+                "markdown": "**Mitigation**: Enable extended auditing policy on the SQL Server."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/repudiation",
+                  "source/rule",
+                  "mitre/T1562.008"
+                ]
+              }
+            },
+            {
+              "id": "MSSQL_NO_THREAT_DETECTION",
+              "name": "SqlServerWithoutThreatDetection",
+              "shortDescription": {
+                "text": "SQL Server without threat detection"
+              },
+              "fullDescription": {
+                "text": "Advanced Threat Protection is not enabled on the SQL Server. SQL injection and anomalous activities will not be detected."
+              },
+              "help": {
+                "text": "Enable Advanced Threat Protection for SQL Server.",
+                "markdown": "**Mitigation**: Enable Advanced Threat Protection for SQL Server."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule",
+                  "mitre/T1190"
+                ]
+              }
+            },
+            {
+              "id": "AZURE_STORAGE_NO_HTTPS",
+              "name": "AzureStorageAccountAllowsHttp",
+              "shortDescription": {
+                "text": "Azure storage account allows HTTP"
+              },
+              "fullDescription": {
+                "text": "The storage account allows non-HTTPS traffic."
+              },
+              "help": {
+                "text": "Set enable_https_traffic_only to true.",
+                "markdown": "**Mitigation**: Set enable_https_traffic_only to true."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "KEYVAULT_NO_DIAGNOSTICS",
+              "name": "KeyVaultWithoutDiagnosticSettings",
+              "shortDescription": {
+                "text": "Key Vault without diagnostic settings"
+              },
+              "fullDescription": {
+                "text": "The Key Vault does not have diagnostic settings enabled. Access to secrets and keys is not being audited."
+              },
+              "help": {
+                "text": "Enable diagnostic settings to log Key Vault operations.",
+                "markdown": "**Mitigation**: Enable diagnostic settings to log Key Vault operations."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/repudiation",
+                  "source/rule",
+                  "mitre/T1562.008"
+                ]
+              }
+            },
+            {
+              "id": "KEYVAULT_NO_SOFT_DELETE",
+              "name": "KeyVaultWithoutSoftDelete",
+              "shortDescription": {
+                "text": "Key Vault without soft delete"
+              },
+              "fullDescription": {
+                "text": "Soft delete is not enabled on the Key Vault. Deleted secrets, keys, and certificates cannot be recovered."
+              },
+              "help": {
+                "text": "Enable soft delete with a retention period of at least 7 days.",
+                "markdown": "**Mitigation**: Enable soft delete with a retention period of at least 7 days."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/denial_of_service",
+                  "source/rule",
+                  "mitre/T1485"
+                ]
+              }
+            },
+            {
+              "id": "KEYVAULT_NO_NETWORK_ACLS",
+              "name": "KeyVaultWithoutNetworkRestrictions",
+              "shortDescription": {
+                "text": "Key Vault without network restrictions"
+              },
+              "fullDescription": {
+                "text": "The Key Vault does not have network ACLs configured. It is accessible from all networks by default."
+              },
+              "help": {
+                "text": "Configure network ACLs to restrict Key Vault access to specific networks.",
+                "markdown": "**Mitigation**: Configure network ACLs to restrict Key Vault access to specific networks."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1530"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "AZURE_VNET_NO_DDOS",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] Azure virtual network without DDoS protection\n\nThe virtual network does not have DDoS protection enabled.\n\nResource: azurerm_virtual_network.main (azurerm_virtual_network)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "azurerm_virtual_network.main",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "azurerm_virtual_network.main",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "azurerm_virtual_network"
+          }
+        },
+        {
+          "ruleId": "MSSQL_NO_AUDITING",
+          "ruleIndex": 1,
+          "level": "error",
+          "message": {
+            "text": "[REPUDIATION] SQL Server without auditing\n\nThe SQL Server does not have auditing enabled. Database operations cannot be tracked for compliance.\n\nResource: azurerm_mssql_server.main (azurerm_mssql_server)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "azurerm_mssql_server.main",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "azurerm_mssql_server.main",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "azurerm_mssql_server"
+          }
+        },
+        {
+          "ruleId": "MSSQL_NO_THREAT_DETECTION",
+          "ruleIndex": 2,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] SQL Server without threat detection\n\nAdvanced Threat Protection is not enabled on the SQL Server. SQL injection and anomalous activities will not be detected.\n\nResource: azurerm_mssql_server.main (azurerm_mssql_server)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "azurerm_mssql_server.main",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "azurerm_mssql_server.main",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "azurerm_mssql_server"
+          }
+        },
+        {
+          "ruleId": "AZURE_STORAGE_NO_HTTPS",
+          "ruleIndex": 3,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Azure storage account allows HTTP\n\nThe storage account allows non-HTTPS traffic.\n\nResource: azurerm_storage_account.main (azurerm_storage_account)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "azurerm_storage_account.main",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "azurerm_storage_account.main",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "azurerm_storage_account"
+          }
+        },
+        {
+          "ruleId": "KEYVAULT_NO_DIAGNOSTICS",
+          "ruleIndex": 4,
+          "level": "warning",
+          "message": {
+            "text": "[REPUDIATION] Key Vault without diagnostic settings\n\nThe Key Vault does not have diagnostic settings enabled. Access to secrets and keys is not being audited.\n\nResource: azurerm_key_vault.main (azurerm_key_vault)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "azurerm_key_vault.main",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "azurerm_key_vault.main",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "azurerm_key_vault"
+          }
+        },
+        {
+          "ruleId": "KEYVAULT_NO_SOFT_DELETE",
+          "ruleIndex": 5,
+          "level": "error",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] Key Vault without soft delete\n\nSoft delete is not enabled on the Key Vault. Deleted secrets, keys, and certificates cannot be recovered.\n\nResource: azurerm_key_vault_access_policy.app_service (azurerm_key_vault_access_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "azurerm_key_vault_access_policy.app_service",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "azurerm_key_vault_access_policy.app_service",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "azurerm_key_vault_access_policy"
+          }
+        },
+        {
+          "ruleId": "KEYVAULT_NO_NETWORK_ACLS",
+          "ruleIndex": 6,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Key Vault without network restrictions\n\nThe Key Vault does not have network ACLs configured. It is accessible from all networks by default.\n\nResource: azurerm_key_vault_access_policy.app_service (azurerm_key_vault_access_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "azurerm_key_vault_access_policy.app_service",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "azurerm_key_vault_access_policy.app_service",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "azurerm_key_vault_access_policy"
+          }
+        },
+        {
+          "ruleId": "KEYVAULT_NO_DIAGNOSTICS",
+          "ruleIndex": 4,
+          "level": "warning",
+          "message": {
+            "text": "[REPUDIATION] Key Vault without diagnostic settings\n\nThe Key Vault does not have diagnostic settings enabled. Access to secrets and keys is not being audited.\n\nResource: azurerm_key_vault_access_policy.app_service (azurerm_key_vault_access_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "azurerm_key_vault_access_policy.app_service",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "azurerm_key_vault_access_policy.app_service",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "azurerm_key_vault_access_policy"
+          }
+        },
+        {
+          "ruleId": "KEYVAULT_NO_SOFT_DELETE",
+          "ruleIndex": 5,
+          "level": "error",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] Key Vault without soft delete\n\nSoft delete is not enabled on the Key Vault. Deleted secrets, keys, and certificates cannot be recovered.\n\nResource: azurerm_key_vault_access_policy.dba_team (azurerm_key_vault_access_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "azurerm_key_vault_access_policy.dba_team",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "azurerm_key_vault_access_policy.dba_team",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "azurerm_key_vault_access_policy"
+          }
+        },
+        {
+          "ruleId": "KEYVAULT_NO_NETWORK_ACLS",
+          "ruleIndex": 6,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Key Vault without network restrictions\n\nThe Key Vault does not have network ACLs configured. It is accessible from all networks by default.\n\nResource: azurerm_key_vault_access_policy.dba_team (azurerm_key_vault_access_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "azurerm_key_vault_access_policy.dba_team",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "azurerm_key_vault_access_policy.dba_team",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "azurerm_key_vault_access_policy"
+          }
+        },
+        {
+          "ruleId": "KEYVAULT_NO_DIAGNOSTICS",
+          "ruleIndex": 4,
+          "level": "warning",
+          "message": {
+            "text": "[REPUDIATION] Key Vault without diagnostic settings\n\nThe Key Vault does not have diagnostic settings enabled. Access to secrets and keys is not being audited.\n\nResource: azurerm_key_vault_access_policy.dba_team (azurerm_key_vault_access_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "azurerm_key_vault_access_policy.dba_team",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "azurerm_key_vault_access_policy.dba_team",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "azurerm_key_vault_access_policy"
+          }
+        },
+        {
+          "ruleId": "KEYVAULT_NO_SOFT_DELETE",
+          "ruleIndex": 5,
+          "level": "error",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] Key Vault without soft delete\n\nSoft delete is not enabled on the Key Vault. Deleted secrets, keys, and certificates cannot be recovered.\n\nResource: azurerm_key_vault_access_policy.terraform (azurerm_key_vault_access_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "azurerm_key_vault_access_policy.terraform",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "azurerm_key_vault_access_policy.terraform",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "azurerm_key_vault_access_policy"
+          }
+        },
+        {
+          "ruleId": "KEYVAULT_NO_NETWORK_ACLS",
+          "ruleIndex": 6,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Key Vault without network restrictions\n\nThe Key Vault does not have network ACLs configured. It is accessible from all networks by default.\n\nResource: azurerm_key_vault_access_policy.terraform (azurerm_key_vault_access_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "azurerm_key_vault_access_policy.terraform",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "azurerm_key_vault_access_policy.terraform",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "azurerm_key_vault_access_policy"
+          }
+        },
+        {
+          "ruleId": "KEYVAULT_NO_DIAGNOSTICS",
+          "ruleIndex": 4,
+          "level": "warning",
+          "message": {
+            "text": "[REPUDIATION] Key Vault without diagnostic settings\n\nThe Key Vault does not have diagnostic settings enabled. Access to secrets and keys is not being audited.\n\nResource: azurerm_key_vault_access_policy.terraform (azurerm_key_vault_access_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "azurerm_key_vault_access_policy.terraform",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "azurerm_key_vault_access_policy.terraform",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "azurerm_key_vault_access_policy"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

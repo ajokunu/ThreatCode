@@ -1,0 +1,154 @@
+{
+  "_provenance": "Hand-written minimal plan JSON for known-defect 6 (implicit references inside a module). Not produced by Terraform. Step 4 of plans/agentcore-attack-paths.md replaces it with real terraform show -json output.",
+  "format_version": "1.2",
+  "terraform_version": "1.9.8",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_s3_bucket.this",
+          "mode": "managed",
+          "type": "aws_s3_bucket",
+          "name": "this",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "bucket": "example-root-data"
+          },
+          "sensitive_values": {}
+        }
+      ],
+      "child_modules": [
+        {
+          "resources": [
+            {
+              "address": "module.storage.aws_s3_bucket.this",
+              "mode": "managed",
+              "type": "aws_s3_bucket",
+              "name": "this",
+              "provider_name": "registry.terraform.io/hashicorp/aws",
+              "schema_version": 0,
+              "values": {
+                "bucket": "example-module-data"
+              },
+              "sensitive_values": {}
+            },
+            {
+              "address": "module.storage.aws_s3_bucket_policy.this",
+              "mode": "managed",
+              "type": "aws_s3_bucket_policy",
+              "name": "this",
+              "provider_name": "registry.terraform.io/hashicorp/aws",
+              "schema_version": 0,
+              "values": {
+                "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\",\"Resource\":\"arn:aws:s3:::example-module-data/*\",\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"false\"}}}]}"
+              },
+              "sensitive_values": {}
+            },
+            {
+              "address": "module.storage.aws_s3_bucket_versioning.this",
+              "mode": "managed",
+              "type": "aws_s3_bucket_versioning",
+              "name": "this",
+              "provider_name": "registry.terraform.io/hashicorp/aws",
+              "schema_version": 0,
+              "values": {
+                "bucket": "example-module-data",
+                "versioning_configuration": [
+                  {
+                    "status": "Enabled"
+                  }
+                ]
+              },
+              "sensitive_values": {}
+            }
+          ],
+          "address": "module.storage"
+        }
+      ]
+    }
+  },
+  "configuration": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_s3_bucket.this",
+          "mode": "managed",
+          "type": "aws_s3_bucket",
+          "name": "this",
+          "provider_config_key": "aws",
+          "expressions": {
+            "bucket": {
+              "constant_value": "example-root-data"
+            }
+          },
+          "schema_version": 0
+        }
+      ],
+      "module_calls": {
+        "storage": {
+          "source": "./modules/storage",
+          "module": {
+            "resources": [
+              {
+                "address": "aws_s3_bucket.this",
+                "mode": "managed",
+                "type": "aws_s3_bucket",
+                "name": "this",
+                "provider_config_key": "aws",
+                "expressions": {
+                  "bucket": {
+                    "constant_value": "example-module-data"
+                  }
+                },
+                "schema_version": 0
+              },
+              {
+                "address": "aws_s3_bucket_policy.this",
+                "mode": "managed",
+                "type": "aws_s3_bucket_policy",
+                "name": "this",
+                "provider_config_key": "aws",
+                "expressions": {
+                  "bucket": {
+                    "references": [
+                      "aws_s3_bucket.this.id",
+                      "aws_s3_bucket.this"
+                    ]
+                  },
+                  "policy": {
+                    "constant_value": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\",\"Resource\":\"arn:aws:s3:::example-module-data/*\",\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"false\"}}}]}"
+                  }
+                },
+                "schema_version": 0
+              },
+              {
+                "address": "aws_s3_bucket_versioning.this",
+                "mode": "managed",
+                "type": "aws_s3_bucket_versioning",
+                "name": "this",
+                "provider_config_key": "aws",
+                "expressions": {
+                  "bucket": {
+                    "constant_value": "example-module-data"
+                  },
+                  "versioning_configuration": [
+                    {
+                      "status": {
+                        "constant_value": "Enabled"
+                      }
+                    }
+                  ]
+                },
+                "schema_version": 0,
+                "depends_on": [
+                  "aws_s3_bucket.this"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

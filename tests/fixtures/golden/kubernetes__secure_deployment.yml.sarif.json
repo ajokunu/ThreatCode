@@ -1,0 +1,137 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "K8S_DEFAULT_SERVICE_ACCOUNT",
+              "name": "PodUsesDefaultServiceAccount",
+              "shortDescription": {
+                "text": "Pod uses default service account"
+              },
+              "fullDescription": {
+                "text": "The pod uses the default service account. Default service accounts may have overly broad permissions in some cluster configurations."
+              },
+              "help": {
+                "text": "Create and use a dedicated service account with minimal permissions.",
+                "markdown": "**Mitigation**: Create and use a dedicated service account with minimal permissions."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1078"
+                ]
+              }
+            },
+            {
+              "id": "K8S_NO_SECCOMP_PROFILE",
+              "name": "ContainerWithoutSeccompProfile",
+              "shortDescription": {
+                "text": "Container without seccomp profile"
+              },
+              "fullDescription": {
+                "text": "No seccomp profile is configured for the pod or container. System calls are not restricted, expanding the attack surface."
+              },
+              "help": {
+                "text": "Set seccomp profile to RuntimeDefault or a custom profile.",
+                "markdown": "**Mitigation**: Set seccomp profile to RuntimeDefault or a custom profile."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1611"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "K8S_DEFAULT_SERVICE_ACCOUNT",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Pod uses default service account\n\nThe pod uses the default service account. Default service accounts may have overly broad permissions in some cluster configurations.\n\nResource: kubernetes_deployment.production.secure-app (kubernetes_deployment)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "kubernetes_deployment.production.secure-app",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "kubernetes_deployment.production.secure-app",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "kubernetes_deployment"
+          }
+        },
+        {
+          "ruleId": "K8S_NO_SECCOMP_PROFILE",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Container without seccomp profile\n\nNo seccomp profile is configured for the pod or container. System calls are not restricted, expanding the attack surface.\n\nResource: kubernetes_deployment.production.secure-app (kubernetes_deployment)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "kubernetes_deployment.production.secure-app",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "kubernetes_deployment.production.secure-app",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "kubernetes_deployment"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

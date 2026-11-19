@@ -1,0 +1,867 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "VPC_NO_FLOW_LOGS",
+              "name": "VpcWithoutFlowLogsEnabled",
+              "shortDescription": {
+                "text": "VPC without flow logs enabled"
+              },
+              "fullDescription": {
+                "text": "The VPC does not have flow logs configured. Without flow logs, network traffic patterns cannot be analyzed for security incidents or anomalies."
+              },
+              "help": {
+                "text": "Enable VPC flow logs and direct them to CloudWatch Logs or S3 for analysis. Consider using a REJECT-only filter to reduce log volume while capturing blocked traffic.",
+                "markdown": "**Mitigation**: Enable VPC flow logs and direct them to CloudWatch Logs or S3 for analysis. Consider using a REJECT-only filter to reduce log volume while capturing blocked traffic."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/repudiation",
+                  "source/rule",
+                  "mitre/T1562.008"
+                ]
+              }
+            },
+            {
+              "id": "EC2_PUBLIC_IP",
+              "name": "Ec2InstanceWithPublicIpAddress",
+              "shortDescription": {
+                "text": "EC2 instance with public IP address"
+              },
+              "fullDescription": {
+                "text": "The EC2 instance is configured with a public IP address, directly exposing it to internet traffic. This increases the attack surface significantly."
+              },
+              "help": {
+                "text": "Remove public IP association and use a load balancer or bastion host for access. Place instances in private subnets.",
+                "markdown": "**Mitigation**: Remove public IP association and use a load balancer or bastion host for access. Place instances in private subnets."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1190"
+                ]
+              }
+            },
+            {
+              "id": "EC2_NO_MONITORING",
+              "name": "Ec2InstanceWithoutDetailedMonitoring",
+              "shortDescription": {
+                "text": "EC2 instance without detailed monitoring"
+              },
+              "fullDescription": {
+                "text": "The EC2 instance does not have detailed monitoring enabled. Without monitoring, unauthorized access or resource abuse may go undetected and actions cannot be attributed."
+              },
+              "help": {
+                "text": "Enable detailed monitoring and configure CloudWatch alarms for suspicious activity patterns.",
+                "markdown": "**Mitigation**: Enable detailed monitoring and configure CloudWatch alarms for suspicious activity patterns."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/repudiation",
+                  "source/rule",
+                  "mitre/T1562.008"
+                ]
+              }
+            },
+            {
+              "id": "EC2_UNENCRYPTED_EBS",
+              "name": "Ec2InstanceWithUnencryptedRootVolume",
+              "shortDescription": {
+                "text": "EC2 instance with unencrypted root volume"
+              },
+              "fullDescription": {
+                "text": "The EC2 instance root block device is not encrypted. Data on the volume can be accessed if the underlying storage media is compromised."
+              },
+              "help": {
+                "text": "Enable EBS encryption on all volumes using AWS-managed or customer-managed KMS keys.",
+                "markdown": "**Mitigation**: Enable EBS encryption on all volumes using AWS-managed or customer-managed KMS keys."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1530"
+                ]
+              }
+            },
+            {
+              "id": "S3_NO_ENCRYPTION",
+              "name": "S3BucketWithoutServerSideEncryption",
+              "shortDescription": {
+                "text": "S3 bucket without server-side encryption"
+              },
+              "fullDescription": {
+                "text": "The S3 bucket does not have server-side encryption configured. Data at rest may be accessible if storage media is compromised."
+              },
+              "help": {
+                "text": "Enable server-side encryption using AES-256 (SSE-S3) or AWS KMS (SSE-KMS) via aws_s3_bucket_server_side_encryption_configuration.",
+                "markdown": "**Mitigation**: Enable server-side encryption using AES-256 (SSE-S3) or AWS KMS (SSE-KMS) via aws_s3_bucket_server_side_encryption_configuration."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1530"
+                ]
+              }
+            },
+            {
+              "id": "S3_NO_VERSIONING",
+              "name": "S3BucketWithoutVersioning",
+              "shortDescription": {
+                "text": "S3 bucket without versioning"
+              },
+              "fullDescription": {
+                "text": "The S3 bucket does not have versioning enabled. Without versioning, deleted or overwritten objects cannot be recovered, and tampering is harder to detect."
+              },
+              "help": {
+                "text": "Enable bucket versioning via aws_s3_bucket_versioning resource to protect against accidental deletion and enable audit trails.",
+                "markdown": "**Mitigation**: Enable bucket versioning via aws_s3_bucket_versioning resource to protect against accidental deletion and enable audit trails."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule",
+                  "mitre/T1485"
+                ]
+              }
+            },
+            {
+              "id": "S3_NO_LOGGING",
+              "name": "S3BucketWithoutAccessLogging",
+              "shortDescription": {
+                "text": "S3 bucket without access logging"
+              },
+              "fullDescription": {
+                "text": "The S3 bucket does not have access logging configured. Without logging, unauthorized access attempts cannot be detected and actions cannot be attributed to specific actors."
+              },
+              "help": {
+                "text": "Enable server access logging via aws_s3_bucket_logging resource, directing logs to a separate dedicated logging bucket.",
+                "markdown": "**Mitigation**: Enable server access logging via aws_s3_bucket_logging resource, directing logs to a separate dedicated logging bucket."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/repudiation",
+                  "source/rule",
+                  "mitre/T1562.008"
+                ]
+              }
+            },
+            {
+              "id": "c05e664aa8e5",
+              "name": "TrustBoundaryCrossing:Dmz>Private",
+              "shortDescription": {
+                "text": "Trust boundary crossing: dmz -> private"
+              },
+              "fullDescription": {
+                "text": "Data flows from aws_subnet.dmz_a (dmz zone) to aws_vpc.hub (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "c9c750df734b",
+              "name": "TrustBoundaryCrossing:Dmz>Private",
+              "shortDescription": {
+                "text": "Trust boundary crossing: dmz -> private"
+              },
+              "fullDescription": {
+                "text": "Data flows from aws_subnet.dmz_b (dmz zone) to aws_vpc.hub (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "085093d437fe",
+              "name": "TrustBoundaryCrossing:Internet>Private",
+              "shortDescription": {
+                "text": "Trust boundary crossing: internet -> private"
+              },
+              "fullDescription": {
+                "text": "Data flows from aws_internet_gateway.hub (internet zone) to aws_vpc.hub (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "VPC_NO_FLOW_LOGS",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "[REPUDIATION] VPC without flow logs enabled\n\nThe VPC does not have flow logs configured. Without flow logs, network traffic patterns cannot be analyzed for security incidents or anomalies.\n\nResource: aws_vpc.hub (aws_vpc)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_vpc.hub",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_vpc.hub",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_vpc"
+          }
+        },
+        {
+          "ruleId": "EC2_PUBLIC_IP",
+          "ruleIndex": 1,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] EC2 instance with public IP address\n\nThe EC2 instance is configured with a public IP address, directly exposing it to internet traffic. This increases the attack surface significantly.\n\nResource: aws_instance.vpn_concentrator (aws_instance)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_instance.vpn_concentrator",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_instance.vpn_concentrator",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_instance"
+          }
+        },
+        {
+          "ruleId": "EC2_NO_MONITORING",
+          "ruleIndex": 2,
+          "level": "note",
+          "message": {
+            "text": "[REPUDIATION] EC2 instance without detailed monitoring\n\nThe EC2 instance does not have detailed monitoring enabled. Without monitoring, unauthorized access or resource abuse may go undetected and actions cannot be attributed.\n\nResource: aws_instance.vpn_concentrator (aws_instance)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_instance.vpn_concentrator",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_instance.vpn_concentrator",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_instance"
+          }
+        },
+        {
+          "ruleId": "EC2_UNENCRYPTED_EBS",
+          "ruleIndex": 3,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] EC2 instance with unencrypted root volume\n\nThe EC2 instance root block device is not encrypted. Data on the volume can be accessed if the underlying storage media is compromised.\n\nResource: aws_instance.vpn_concentrator (aws_instance)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_instance.vpn_concentrator",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_instance.vpn_concentrator",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_instance"
+          }
+        },
+        {
+          "ruleId": "S3_NO_ENCRYPTION",
+          "ruleIndex": 4,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] S3 bucket without server-side encryption\n\nThe S3 bucket does not have server-side encryption configured. Data at rest may be accessible if storage media is compromised.\n\nResource: aws_s3_bucket.vpn_logs (aws_s3_bucket)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_s3_bucket.vpn_logs",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_s3_bucket.vpn_logs",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket"
+          }
+        },
+        {
+          "ruleId": "S3_NO_VERSIONING",
+          "ruleIndex": 5,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] S3 bucket without versioning\n\nThe S3 bucket does not have versioning enabled. Without versioning, deleted or overwritten objects cannot be recovered, and tampering is harder to detect.\n\nResource: aws_s3_bucket.vpn_logs (aws_s3_bucket)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_s3_bucket.vpn_logs",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_s3_bucket.vpn_logs",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket"
+          }
+        },
+        {
+          "ruleId": "S3_NO_LOGGING",
+          "ruleIndex": 6,
+          "level": "warning",
+          "message": {
+            "text": "[REPUDIATION] S3 bucket without access logging\n\nThe S3 bucket does not have access logging configured. Without logging, unauthorized access attempts cannot be detected and actions cannot be attributed to specific actors.\n\nResource: aws_s3_bucket.vpn_logs (aws_s3_bucket)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_s3_bucket.vpn_logs",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_s3_bucket.vpn_logs",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket"
+          }
+        },
+        {
+          "ruleId": "S3_NO_ENCRYPTION",
+          "ruleIndex": 4,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] S3 bucket without server-side encryption\n\nThe S3 bucket does not have server-side encryption configured. Data at rest may be accessible if storage media is compromised.\n\nResource: aws_s3_bucket_versioning.vpn_logs (aws_s3_bucket_versioning)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_s3_bucket_versioning.vpn_logs",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_s3_bucket_versioning.vpn_logs",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket_versioning"
+          }
+        },
+        {
+          "ruleId": "S3_NO_VERSIONING",
+          "ruleIndex": 5,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] S3 bucket without versioning\n\nThe S3 bucket does not have versioning enabled. Without versioning, deleted or overwritten objects cannot be recovered, and tampering is harder to detect.\n\nResource: aws_s3_bucket_versioning.vpn_logs (aws_s3_bucket_versioning)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_s3_bucket_versioning.vpn_logs",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_s3_bucket_versioning.vpn_logs",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket_versioning"
+          }
+        },
+        {
+          "ruleId": "S3_NO_LOGGING",
+          "ruleIndex": 6,
+          "level": "warning",
+          "message": {
+            "text": "[REPUDIATION] S3 bucket without access logging\n\nThe S3 bucket does not have access logging configured. Without logging, unauthorized access attempts cannot be detected and actions cannot be attributed to specific actors.\n\nResource: aws_s3_bucket_versioning.vpn_logs (aws_s3_bucket_versioning)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_s3_bucket_versioning.vpn_logs",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_s3_bucket_versioning.vpn_logs",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket_versioning"
+          }
+        },
+        {
+          "ruleId": "S3_NO_ENCRYPTION",
+          "ruleIndex": 4,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] S3 bucket without server-side encryption\n\nThe S3 bucket does not have server-side encryption configured. Data at rest may be accessible if storage media is compromised.\n\nResource: aws_s3_bucket_lifecycle_configuration.vpn_logs (aws_s3_bucket_lifecycle_configuration)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_s3_bucket_lifecycle_configuration.vpn_logs",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_s3_bucket_lifecycle_configuration.vpn_logs",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket_lifecycle_configuration"
+          }
+        },
+        {
+          "ruleId": "S3_NO_VERSIONING",
+          "ruleIndex": 5,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] S3 bucket without versioning\n\nThe S3 bucket does not have versioning enabled. Without versioning, deleted or overwritten objects cannot be recovered, and tampering is harder to detect.\n\nResource: aws_s3_bucket_lifecycle_configuration.vpn_logs (aws_s3_bucket_lifecycle_configuration)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_s3_bucket_lifecycle_configuration.vpn_logs",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_s3_bucket_lifecycle_configuration.vpn_logs",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket_lifecycle_configuration"
+          }
+        },
+        {
+          "ruleId": "S3_NO_LOGGING",
+          "ruleIndex": 6,
+          "level": "warning",
+          "message": {
+            "text": "[REPUDIATION] S3 bucket without access logging\n\nThe S3 bucket does not have access logging configured. Without logging, unauthorized access attempts cannot be detected and actions cannot be attributed to specific actors.\n\nResource: aws_s3_bucket_lifecycle_configuration.vpn_logs (aws_s3_bucket_lifecycle_configuration)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_s3_bucket_lifecycle_configuration.vpn_logs",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_s3_bucket_lifecycle_configuration.vpn_logs",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket_lifecycle_configuration"
+          }
+        },
+        {
+          "ruleId": "S3_NO_ENCRYPTION",
+          "ruleIndex": 4,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] S3 bucket without server-side encryption\n\nThe S3 bucket does not have server-side encryption configured. Data at rest may be accessible if storage media is compromised.\n\nResource: aws_s3_bucket_public_access_block.vpn_logs (aws_s3_bucket_public_access_block)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_s3_bucket_public_access_block.vpn_logs",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_s3_bucket_public_access_block.vpn_logs",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket_public_access_block"
+          }
+        },
+        {
+          "ruleId": "S3_NO_VERSIONING",
+          "ruleIndex": 5,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] S3 bucket without versioning\n\nThe S3 bucket does not have versioning enabled. Without versioning, deleted or overwritten objects cannot be recovered, and tampering is harder to detect.\n\nResource: aws_s3_bucket_public_access_block.vpn_logs (aws_s3_bucket_public_access_block)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_s3_bucket_public_access_block.vpn_logs",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_s3_bucket_public_access_block.vpn_logs",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket_public_access_block"
+          }
+        },
+        {
+          "ruleId": "S3_NO_LOGGING",
+          "ruleIndex": 6,
+          "level": "warning",
+          "message": {
+            "text": "[REPUDIATION] S3 bucket without access logging\n\nThe S3 bucket does not have access logging configured. Without logging, unauthorized access attempts cannot be detected and actions cannot be attributed to specific actors.\n\nResource: aws_s3_bucket_public_access_block.vpn_logs (aws_s3_bucket_public_access_block)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_s3_bucket_public_access_block.vpn_logs",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_s3_bucket_public_access_block.vpn_logs",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket_public_access_block"
+          }
+        },
+        {
+          "ruleId": "c05e664aa8e5",
+          "ruleIndex": 7,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: dmz -> private\n\nData flows from aws_subnet.dmz_a (dmz zone) to aws_vpc.hub (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: aws_subnet.dmz_a (aws_subnet)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_subnet.dmz_a",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_subnet.dmz_a",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_subnet"
+          }
+        },
+        {
+          "ruleId": "c9c750df734b",
+          "ruleIndex": 8,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: dmz -> private\n\nData flows from aws_subnet.dmz_b (dmz zone) to aws_vpc.hub (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: aws_subnet.dmz_b (aws_subnet)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_subnet.dmz_b",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_subnet.dmz_b",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_subnet"
+          }
+        },
+        {
+          "ruleId": "085093d437fe",
+          "ruleIndex": 9,
+          "level": "error",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: internet -> private\n\nData flows from aws_internet_gateway.hub (internet zone) to aws_vpc.hub (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: aws_internet_gateway.hub (aws_internet_gateway)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_internet_gateway.hub",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_internet_gateway.hub",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_internet_gateway"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

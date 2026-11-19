@@ -1,0 +1,175 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 692" width="900" height="692" font-family="&quot;Inter&quot;, &quot;Segoe UI&quot;, system-ui, sans-serif">
+<defs><style>.node { cursor: pointer; }.node:hover rect, .node:hover ellipse, .node:hover polygon { stroke-width: 2.5; stroke: #475569; }.edge { cursor: pointer; }.edge:hover { stroke-width: 3 !important; opacity: 0.9; }.threat-row:hover rect { opacity: 0.8; }.tooltip { display: none; }.node:hover .tooltip, .edge:hover .tooltip { display: block; }.attack-path-marker { pointer-events: none; }</style><filter id="shadow" x="-4%" y="-4%" width="108%" height="116%"><feDropShadow dx="0" dy="1" stdDeviation="2" flood-opacity="0.08"/></filter><filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="900" height="692"><feGaussianBlur stdDeviation="2" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter><marker id="arrow-dependency" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker><marker id="arrow-containment" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#64748b"/></marker><marker id="arrow-network_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#3b82f6"/></marker><marker id="arrow-iam_binding" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="arrow-data_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#22c55e"/></marker><marker id="arrow-boundary" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#ef4444"/></marker><marker id="arrow-attack-path" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#dc2626"/></marker></defs>
+<rect x="0" y="0" width="900" height="692" fill="#ffffff"/>
+<rect x="0" y="0" width="900" height="44" fill="#1e293b" rx="0"/><text x="16" y="27" fill="#ffffff" font-size="14" font-weight="600">ThreatCode Threat Model</text><text x="884" y="27" fill="#94a3b8" font-size="11" text-anchor="end">2 resources · 5 threats · 2026-01-01T00:00:00</text>
+<g class="summary-bar">
+<rect x="0" y="44" width="900" height="32" fill="#f1f5f9"/>
+<line x1="0" y1="76" x2="900" y2="76" stroke="#e2e8f0" stroke-width="1"/>
+<rect x="16" y="54" width="55" height="18" rx="9" fill="#f97316" opacity="0.15"/>
+<circle cx="26" cy="63" r="3" fill="#f97316"/>
+<text x="33" y="67" fill="#f97316" font-size="10" font-weight="600">1 High</text>
+<rect x="79" y="54" width="68" height="18" rx="9" fill="#eab308" opacity="0.15"/>
+<circle cx="89" cy="63" r="3" fill="#eab308"/>
+<text x="96" y="67" fill="#eab308" font-size="10" font-weight="600">3 Medium</text>
+<rect x="155" y="54" width="48" height="18" rx="9" fill="#3b82f6" opacity="0.15"/>
+<circle cx="165" cy="63" r="3" fill="#3b82f6"/>
+<text x="172" y="67" fill="#3b82f6" font-size="10" font-weight="600">1 Low</text>
+<text x="884" y="67" fill="#64748b" font-size="9" text-anchor="end">Total: 5 threats across 3 STRIDE categories</text>
+</g>
+<g class="zone-private"><rect x="0" y="96" width="900" height="134" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/><text x="12" y="120" fill="#93c5fd" font-size="10" font-weight="600" letter-spacing="0.5">PRIVATE</text></g>
+<g class="zone-data"><rect x="0" y="230" width="900" height="134" fill="#f0fdf4" stroke="#86efac" stroke-width="1"/><text x="12" y="254" fill="#86efac" font-size="10" font-weight="600" letter-spacing="0.5">DATA</text></g>
+<g class="node" data-id="aws_instance.web" filter="url(#shadow)">
+<rect x="116" y="136" width="160" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="196" y="157" fill="#94a3b8" font-size="8" text-anchor="middle">aws_instance</text>
+<text x="196" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">web</text>
+<title>aws_instance.web
+Zone: PRIVATE | Category: compute
+
+2 threats:
+  MEDIUM - EC2 instance with unencrypted root volume (Info Disclosure)
+  LOW - EC2 instance without detailed monitoring (Repudiation)</title>
+<circle cx="266" cy="132" r="7" fill="#eab308"/><text x="266" y="136" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" data-id="aws_s3_bucket.test" filter="url(#shadow)">
+<rect x="116" y="276" width="160" height="42" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="196" cy="276" rx="80.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="196" cy="318" rx="80.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="196" y="291" fill="#94a3b8" font-size="8" text-anchor="middle">aws_s3_bucket</text>
+<text x="196" y="307" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">test</text>
+<title>aws_s3_bucket.test
+Zone: DATA | Category: storage
+
+3 threats:
+  HIGH - S3 bucket without server-side encryption (Info Disclosure)
+  MEDIUM - S3 bucket without versioning (Tampering)
+  MEDIUM - S3 bucket without access logging (Repudiation)</title>
+<circle cx="266" cy="266" r="7" fill="#f97316"/><text x="266" y="270" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">3</text>
+</g>
+
+
+<g class="threat-table">
+<text x="16" y="382" fill="#1e293b" font-size="12" font-weight="600">Threat Findings</text>
+<rect x="16" y="392" width="868" height="28" rx="4" fill="#1e293b"/>
+<text x="24" y="410" fill="#ffffff" font-size="9" font-weight="600">Severity</text>
+<text x="90" y="410" fill="#ffffff" font-size="9" font-weight="600">Resource</text>
+<text x="225" y="410" fill="#ffffff" font-size="9" font-weight="600">Threat</text>
+<text x="384" y="410" fill="#ffffff" font-size="9" font-weight="600">Description</text>
+<text x="555" y="410" fill="#ffffff" font-size="9" font-weight="600">ATT&amp;CK Technique</text>
+<text x="702" y="410" fill="#ffffff" font-size="9" font-weight="600">STRIDE Category</text>
+<text x="834" y="410" fill="#ffffff" font-size="9" font-weight="600">Source</text>
+<g class="threat-row"><rect x="16" y="420" width="868" height="20" fill="#ffffff"/>
+<circle cx="28" cy="432" r="3" fill="#f97316"/>
+<text x="36" y="434" fill="#f97316" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="434" fill="#475569" font-size="9">aws_s3_bucket.test</text>
+<text x="225" y="434" fill="#1e293b" font-size="9">S3 bucket without server...</text>
+<text x="384" y="434" fill="#64748b" font-size="8" class="threat-desc">The S3 bucket does not have ser...</text>
+<text x="555" y="434" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud St...</text>
+<text x="702" y="434" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="834" y="434" fill="#94a3b8" font-size="9">rule</text>
+<title>S3 bucket without server-side encryption: The S3 bucket does not have server-side encryption configured. Data at rest may be accessible if storage media is compromised.
+
+Mitigation: Enable server-side encryption using AES-256 (SSE-S3) or AWS KMS (SSE-KMS) via aws_s3_bucket_server_side_encryption_configuration.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="440" width="868" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="452" r="3" fill="#eab308"/>
+<text x="36" y="454" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="454" fill="#475569" font-size="9">aws_s3_bucket.test</text>
+<text x="225" y="454" fill="#1e293b" font-size="9">S3 bucket without versio...</text>
+<text x="384" y="454" fill="#64748b" font-size="8" class="threat-desc">The S3 bucket does not have ver...</text>
+<text x="555" y="454" fill="#7c3aed" font-size="8" class="threat-mitre">T1485: Data Destruction</text>
+<text x="702" y="454" fill="#64748b" font-size="9">Tampering</text>
+<text x="834" y="454" fill="#94a3b8" font-size="9">rule</text>
+<title>S3 bucket without versioning: The S3 bucket does not have versioning enabled. Without versioning, deleted or overwritten objects cannot be recovered, and tampering is harder to detect.
+
+Mitigation: Enable bucket versioning via aws_s3_bucket_versioning resource to protect against accidental deletion and enable audit trails.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="460" width="868" height="20" fill="#ffffff"/>
+<circle cx="28" cy="472" r="3" fill="#eab308"/>
+<text x="36" y="474" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="474" fill="#475569" font-size="9">aws_s3_bucket.test</text>
+<text x="225" y="474" fill="#1e293b" font-size="9">S3 bucket without access...</text>
+<text x="384" y="474" fill="#64748b" font-size="8" class="threat-desc">The S3 bucket does not have acc...</text>
+<text x="555" y="474" fill="#7c3aed" font-size="8" class="threat-mitre">T1562.008: Impair Defense...</text>
+<text x="702" y="474" fill="#64748b" font-size="9">Repudiation</text>
+<text x="834" y="474" fill="#94a3b8" font-size="9">rule</text>
+<title>S3 bucket without access logging: The S3 bucket does not have access logging configured. Without logging, unauthorized access attempts cannot be detected and actions cannot be attributed to specific actors.
+
+Mitigation: Enable server access logging via aws_s3_bucket_logging resource, directing logs to a separate dedicated logging bucket.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="480" width="868" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="492" r="3" fill="#eab308"/>
+<text x="36" y="494" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="494" fill="#475569" font-size="9">aws_instance.web</text>
+<text x="225" y="494" fill="#1e293b" font-size="9">EC2 instance with unencr...</text>
+<text x="384" y="494" fill="#64748b" font-size="8" class="threat-desc">The EC2 instance root block dev...</text>
+<text x="555" y="494" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud St...</text>
+<text x="702" y="494" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="834" y="494" fill="#94a3b8" font-size="9">rule</text>
+<title>EC2 instance with unencrypted root volume: The EC2 instance root block device is not encrypted. Data on the volume can be accessed if the underlying storage media is compromised.
+
+Mitigation: Enable EBS encryption on all volumes using AWS-managed or customer-managed KMS keys.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="500" width="868" height="20" fill="#ffffff"/>
+<circle cx="28" cy="512" r="3" fill="#3b82f6"/>
+<text x="36" y="514" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="514" fill="#475569" font-size="9">aws_instance.web</text>
+<text x="225" y="514" fill="#1e293b" font-size="9">EC2 instance without det...</text>
+<text x="384" y="514" fill="#64748b" font-size="8" class="threat-desc">The EC2 instance does not have ...</text>
+<text x="555" y="514" fill="#7c3aed" font-size="8" class="threat-mitre">T1562.008: Impair Defense...</text>
+<text x="702" y="514" fill="#64748b" font-size="9">Repudiation</text>
+<text x="834" y="514" fill="#94a3b8" font-size="9">rule</text>
+<title>EC2 instance without detailed monitoring: The EC2 instance does not have detailed monitoring enabled. Without monitoring, unauthorized access or resource abuse may go undetected and actions cannot be attributed.
+
+Mitigation: Enable detailed monitoring and configure CloudWatch alarms for suspicious activity patterns.
+</title>
+</g>
+</g>
+<g class="legend">
+<rect x="0" y="532" width="900" height="140" fill="#f8fafc"/>
+<line x1="0" y1="532" x2="900" y2="532" stroke="#e2e8f0" stroke-width="1"/>
+<text x="24" y="552" fill="#1e293b" font-size="10" font-weight="600">Node Shapes</text>
+<rect x="24" y="563" width="18" height="12" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="48" y="573" fill="#64748b" font-size="9">Process (compute, serverless, container)</text>
+<rect x="24" y="586" width="18" height="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<ellipse cx="33" cy="586" rx="9" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<ellipse cx="33" cy="594" rx="9" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="48" y="593" fill="#64748b" font-size="9">Data Store (storage, database)</text>
+<polygon points="33.0,604.0 42.0,610.0 33.0,616.0 24.0,610.0" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="48" y="613" fill="#64748b" font-size="9">Data Flow (network, cdn, messaging)</text>
+<rect x="24" y="623" width="18" height="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<rect x="26" y="625" width="14" height="8" fill="none" stroke="#cbd5e1" stroke-width="0.8"/>
+<text x="48" y="633" fill="#64748b" font-size="9">External Entity (IAM)</text>
+<text x="244" y="552" fill="#1e293b" font-size="10" font-weight="600">Edge Types</text>
+<line x1="244" y1="570" x2="274" y2="570" stroke="#94a3b8" stroke-width="1"/>
+<polygon points="274,567.0 280,570.0 274,573.0" fill="#94a3b8"/>
+<text x="286" y="573" fill="#64748b" font-size="9">Dependency</text>
+<line x1="244" y1="586" x2="274" y2="586" stroke="#64748b" stroke-width="1.5"/>
+<polygon points="274,583.0 280,586.0 274,589.0" fill="#64748b"/>
+<text x="286" y="589" fill="#64748b" font-size="9">Containment</text>
+<line x1="244" y1="602" x2="274" y2="602" stroke="#3b82f6" stroke-width="1" stroke-dasharray="4,3"/>
+<polygon points="274,599.0 280,602.0 274,605.0" fill="#3b82f6"/>
+<text x="286" y="605" fill="#64748b" font-size="9">Network Flow</text>
+<line x1="244" y1="618" x2="274" y2="618" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2"/>
+<polygon points="274,615.0 280,618.0 274,621.0" fill="#f97316"/>
+<text x="286" y="621" fill="#64748b" font-size="9">IAM Binding</text>
+<line x1="244" y1="634" x2="274" y2="634" stroke="#22c55e" stroke-width="1.5"/>
+<polygon points="274,631.0 280,634.0 274,637.0" fill="#22c55e"/>
+<text x="286" y="637" fill="#64748b" font-size="9">Data Flow</text>
+<line x1="244" y1="650" x2="274" y2="650" stroke="#ef4444" stroke-width="2" filter="url(#glow)"/>
+<polygon points="274,647.0 280,650.0 274,653.0" fill="#ef4444"/>
+<text x="286" y="653" fill="#ef4444" font-size="9" font-weight="600">Trust Boundary Crossing</text>
+<text x="464" y="552" fill="#1e293b" font-size="10" font-weight="600">Severity Badges</text>
+<circle cx="470" cy="570" r="5" fill="#ef4444"/>
+<text x="480" y="573" fill="#64748b" font-size="9">Critical</text>
+<circle cx="470" cy="586" r="5" fill="#f97316"/>
+<text x="480" y="589" fill="#64748b" font-size="9">High</text>
+<circle cx="470" cy="602" r="5" fill="#eab308"/>
+<text x="480" y="605" fill="#64748b" font-size="9">Medium</text>
+<circle cx="470" cy="618" r="5" fill="#3b82f6"/>
+<text x="480" y="621" fill="#64748b" font-size="9">Low</text>
+<text x="464" y="640" fill="#94a3b8" font-size="8">Badge number = threat count on resource</text>
+<text x="884" y="664" fill="#cbd5e1" font-size="9" text-anchor="end">Generated by ThreatCode</text>
+</g>
+</svg>

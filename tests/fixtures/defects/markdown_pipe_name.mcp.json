@@ -1,0 +1,12 @@
+{
+  "_fixture": "Known-defect 5: an MCP server whose name holds a pipe. The name is free text in an MCP client config, and ThreatCode prints it in the Markdown report.",
+  "mcpServers": {
+    "alpha|omega": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@acme/notes-mcp"
+      ]
+    }
+  }
+}

@@ -1,0 +1,1565 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "LAMBDA_NO_VPC",
+              "name": "LambdaFunctionNotAttachedToVpc",
+              "shortDescription": {
+                "text": "Lambda function not attached to VPC"
+              },
+              "fullDescription": {
+                "text": "The Lambda function runs outside a VPC, meaning it has direct internet access and cannot leverage VPC security controls like security groups and NACLs."
+              },
+              "help": {
+                "text": "Attach the Lambda function to a VPC with appropriate security groups. Use VPC endpoints for AWS service access.",
+                "markdown": "**Mitigation**: Attach the Lambda function to a VPC with appropriate security groups. Use VPC endpoints for AWS service access."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1190"
+                ]
+              }
+            },
+            {
+              "id": "LAMBDA_NO_DLQ",
+              "name": "LambdaFunctionWithoutDeadLetterQueue",
+              "shortDescription": {
+                "text": "Lambda function without dead letter queue"
+              },
+              "fullDescription": {
+                "text": "The Lambda function does not have a dead letter queue configured. Failed invocations may be silently lost, affecting reliability and making it difficult to diagnose processing failures."
+              },
+              "help": {
+                "text": "Configure a dead letter queue (SQS or SNS) to capture failed invocations for retry or investigation.",
+                "markdown": "**Mitigation**: Configure a dead letter queue (SQS or SNS) to capture failed invocations for retry or investigation."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/denial_of_service",
+                  "source/rule",
+                  "mitre/T1499"
+                ]
+              }
+            },
+            {
+              "id": "SQS_NO_ENCRYPTION",
+              "name": "SqsQueueWithoutEncryption",
+              "shortDescription": {
+                "text": "SQS queue without encryption"
+              },
+              "fullDescription": {
+                "text": "The SQS queue is not encrypted with KMS."
+              },
+              "help": {
+                "text": "Enable KMS encryption for the SQS queue.",
+                "markdown": "**Mitigation**: Enable KMS encryption for the SQS queue."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1530"
+                ]
+              }
+            },
+            {
+              "id": "SQS_NO_DLQ",
+              "name": "SqsQueueWithoutDeadLetterQueue",
+              "shortDescription": {
+                "text": "SQS queue without dead-letter queue"
+              },
+              "fullDescription": {
+                "text": "The SQS queue does not have a dead-letter queue configured. Failed messages will be lost."
+              },
+              "help": {
+                "text": "Configure a dead-letter queue for failed message handling.",
+                "markdown": "**Mitigation**: Configure a dead-letter queue for failed message handling."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/denial_of_service",
+                  "source/rule",
+                  "mitre/T1499"
+                ]
+              }
+            },
+            {
+              "id": "DYNAMODB_NO_ENCRYPTION",
+              "name": "DynamodbTableWithoutEncryption",
+              "shortDescription": {
+                "text": "DynamoDB table without encryption"
+              },
+              "fullDescription": {
+                "text": "The DynamoDB table does not use KMS encryption."
+              },
+              "help": {
+                "text": "Enable server-side encryption with KMS.",
+                "markdown": "**Mitigation**: Enable server-side encryption with KMS."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1530"
+                ]
+              }
+            },
+            {
+              "id": "DYNAMODB_NO_PITR",
+              "name": "DynamodbWithoutPointInTimeRecovery",
+              "shortDescription": {
+                "text": "DynamoDB without point-in-time recovery"
+              },
+              "fullDescription": {
+                "text": "Point-in-time recovery is not enabled for the DynamoDB table."
+              },
+              "help": {
+                "text": "Enable point-in-time recovery.",
+                "markdown": "**Mitigation**: Enable point-in-time recovery."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/denial_of_service",
+                  "source/rule",
+                  "mitre/T1485"
+                ]
+              }
+            },
+            {
+              "id": "DYNAMODB_NO_AUTOSCALING",
+              "name": "DynamodbWithoutAutoScaling",
+              "shortDescription": {
+                "text": "DynamoDB without auto scaling"
+              },
+              "fullDescription": {
+                "text": "The DynamoDB table does not have auto scaling configured."
+              },
+              "help": {
+                "text": "Configure auto scaling or use PAY_PER_REQUEST billing.",
+                "markdown": "**Mitigation**: Configure auto scaling or use PAY_PER_REQUEST billing."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/denial_of_service",
+                  "source/rule",
+                  "mitre/T1499"
+                ]
+              }
+            },
+            {
+              "id": "SNS_NO_ENCRYPTION",
+              "name": "SnsTopicWithoutEncryption",
+              "shortDescription": {
+                "text": "SNS topic without encryption"
+              },
+              "fullDescription": {
+                "text": "The SNS topic is not encrypted with KMS."
+              },
+              "help": {
+                "text": "Enable KMS encryption for the SNS topic.",
+                "markdown": "**Mitigation**: Enable KMS encryption for the SNS topic."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1530"
+                ]
+              }
+            },
+            {
+              "id": "SNS_NO_HTTPS",
+              "name": "SnsTopicSubscriptionWithoutHttps",
+              "shortDescription": {
+                "text": "SNS topic subscription without HTTPS"
+              },
+              "fullDescription": {
+                "text": "SNS subscriptions should enforce HTTPS for delivery."
+              },
+              "help": {
+                "text": "Configure SNS to require HTTPS delivery.",
+                "markdown": "**Mitigation**: Configure SNS to require HTTPS delivery."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "S3_NO_ENCRYPTION",
+              "name": "S3BucketWithoutServerSideEncryption",
+              "shortDescription": {
+                "text": "S3 bucket without server-side encryption"
+              },
+              "fullDescription": {
+                "text": "The S3 bucket does not have server-side encryption configured. Data at rest may be accessible if storage media is compromised."
+              },
+              "help": {
+                "text": "Enable server-side encryption using AES-256 (SSE-S3) or AWS KMS (SSE-KMS) via aws_s3_bucket_server_side_encryption_configuration.",
+                "markdown": "**Mitigation**: Enable server-side encryption using AES-256 (SSE-S3) or AWS KMS (SSE-KMS) via aws_s3_bucket_server_side_encryption_configuration."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1530"
+                ]
+              }
+            },
+            {
+              "id": "S3_NO_VERSIONING",
+              "name": "S3BucketWithoutVersioning",
+              "shortDescription": {
+                "text": "S3 bucket without versioning"
+              },
+              "fullDescription": {
+                "text": "The S3 bucket does not have versioning enabled. Without versioning, deleted or overwritten objects cannot be recovered, and tampering is harder to detect."
+              },
+              "help": {
+                "text": "Enable bucket versioning via aws_s3_bucket_versioning resource to protect against accidental deletion and enable audit trails.",
+                "markdown": "**Mitigation**: Enable bucket versioning via aws_s3_bucket_versioning resource to protect against accidental deletion and enable audit trails."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule",
+                  "mitre/T1485"
+                ]
+              }
+            },
+            {
+              "id": "S3_NO_LOGGING",
+              "name": "S3BucketWithoutAccessLogging",
+              "shortDescription": {
+                "text": "S3 bucket without access logging"
+              },
+              "fullDescription": {
+                "text": "The S3 bucket does not have access logging configured. Without logging, unauthorized access attempts cannot be detected and actions cannot be attributed to specific actors."
+              },
+              "help": {
+                "text": "Enable server access logging via aws_s3_bucket_logging resource, directing logs to a separate dedicated logging bucket.",
+                "markdown": "**Mitigation**: Enable server access logging via aws_s3_bucket_logging resource, directing logs to a separate dedicated logging bucket."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/repudiation",
+                  "source/rule",
+                  "mitre/T1562.008"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "LAMBDA_NO_VPC",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Lambda function not attached to VPC\n\nThe Lambda function runs outside a VPC, meaning it has direct internet access and cannot leverage VPC security controls like security groups and NACLs.\n\nResource: AuthFunction (aws_lambda_function)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AuthFunction",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AuthFunction",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_lambda_function"
+          }
+        },
+        {
+          "ruleId": "LAMBDA_NO_DLQ",
+          "ruleIndex": 1,
+          "level": "note",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] Lambda function without dead letter queue\n\nThe Lambda function does not have a dead letter queue configured. Failed invocations may be silently lost, affecting reliability and making it difficult to diagnose processing failures.\n\nResource: AuthFunction (aws_lambda_function)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AuthFunction",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AuthFunction",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_lambda_function"
+          }
+        },
+        {
+          "ruleId": "SQS_NO_ENCRYPTION",
+          "ruleIndex": 2,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] SQS queue without encryption\n\nThe SQS queue is not encrypted with KMS.\n\nResource: AuthDLQ (aws_sqs_queue)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AuthDLQ",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AuthDLQ",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_sqs_queue"
+          }
+        },
+        {
+          "ruleId": "SQS_NO_DLQ",
+          "ruleIndex": 3,
+          "level": "note",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] SQS queue without dead-letter queue\n\nThe SQS queue does not have a dead-letter queue configured. Failed messages will be lost.\n\nResource: AuthDLQ (aws_sqs_queue)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AuthDLQ",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AuthDLQ",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_sqs_queue"
+          }
+        },
+        {
+          "ruleId": "LAMBDA_NO_VPC",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Lambda function not attached to VPC\n\nThe Lambda function runs outside a VPC, meaning it has direct internet access and cannot leverage VPC security controls like security groups and NACLs.\n\nResource: AccountsFunction (aws_lambda_function)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AccountsFunction",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AccountsFunction",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_lambda_function"
+          }
+        },
+        {
+          "ruleId": "LAMBDA_NO_DLQ",
+          "ruleIndex": 1,
+          "level": "note",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] Lambda function without dead letter queue\n\nThe Lambda function does not have a dead letter queue configured. Failed invocations may be silently lost, affecting reliability and making it difficult to diagnose processing failures.\n\nResource: AccountsFunction (aws_lambda_function)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AccountsFunction",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AccountsFunction",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_lambda_function"
+          }
+        },
+        {
+          "ruleId": "LAMBDA_NO_VPC",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Lambda function not attached to VPC\n\nThe Lambda function runs outside a VPC, meaning it has direct internet access and cannot leverage VPC security controls like security groups and NACLs.\n\nResource: TransfersFunction (aws_lambda_function)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "TransfersFunction",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "TransfersFunction",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_lambda_function"
+          }
+        },
+        {
+          "ruleId": "LAMBDA_NO_DLQ",
+          "ruleIndex": 1,
+          "level": "note",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] Lambda function without dead letter queue\n\nThe Lambda function does not have a dead letter queue configured. Failed invocations may be silently lost, affecting reliability and making it difficult to diagnose processing failures.\n\nResource: TransfersFunction (aws_lambda_function)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "TransfersFunction",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "TransfersFunction",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_lambda_function"
+          }
+        },
+        {
+          "ruleId": "LAMBDA_NO_VPC",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Lambda function not attached to VPC\n\nThe Lambda function runs outside a VPC, meaning it has direct internet access and cannot leverage VPC security controls like security groups and NACLs.\n\nResource: NotificationsFunction (aws_lambda_function)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "NotificationsFunction",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "NotificationsFunction",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_lambda_function"
+          }
+        },
+        {
+          "ruleId": "LAMBDA_NO_DLQ",
+          "ruleIndex": 1,
+          "level": "note",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] Lambda function without dead letter queue\n\nThe Lambda function does not have a dead letter queue configured. Failed invocations may be silently lost, affecting reliability and making it difficult to diagnose processing failures.\n\nResource: NotificationsFunction (aws_lambda_function)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "NotificationsFunction",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "NotificationsFunction",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_lambda_function"
+          }
+        },
+        {
+          "ruleId": "LAMBDA_NO_VPC",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Lambda function not attached to VPC\n\nThe Lambda function runs outside a VPC, meaning it has direct internet access and cannot leverage VPC security controls like security groups and NACLs.\n\nResource: AuditLogFunction (aws_lambda_function)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AuditLogFunction",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AuditLogFunction",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_lambda_function"
+          }
+        },
+        {
+          "ruleId": "LAMBDA_NO_DLQ",
+          "ruleIndex": 1,
+          "level": "note",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] Lambda function without dead letter queue\n\nThe Lambda function does not have a dead letter queue configured. Failed invocations may be silently lost, affecting reliability and making it difficult to diagnose processing failures.\n\nResource: AuditLogFunction (aws_lambda_function)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AuditLogFunction",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AuditLogFunction",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_lambda_function"
+          }
+        },
+        {
+          "ruleId": "SQS_NO_ENCRYPTION",
+          "ruleIndex": 2,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] SQS queue without encryption\n\nThe SQS queue is not encrypted with KMS.\n\nResource: AuditDLQ (aws_sqs_queue)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AuditDLQ",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AuditDLQ",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_sqs_queue"
+          }
+        },
+        {
+          "ruleId": "SQS_NO_DLQ",
+          "ruleIndex": 3,
+          "level": "note",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] SQS queue without dead-letter queue\n\nThe SQS queue does not have a dead-letter queue configured. Failed messages will be lost.\n\nResource: AuditDLQ (aws_sqs_queue)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AuditDLQ",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AuditDLQ",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_sqs_queue"
+          }
+        },
+        {
+          "ruleId": "DYNAMODB_NO_ENCRYPTION",
+          "ruleIndex": 4,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] DynamoDB table without encryption\n\nThe DynamoDB table does not use KMS encryption.\n\nResource: UsersTable (aws_dynamodb_table)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "UsersTable",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "UsersTable",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_dynamodb_table"
+          }
+        },
+        {
+          "ruleId": "DYNAMODB_NO_PITR",
+          "ruleIndex": 5,
+          "level": "warning",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] DynamoDB without point-in-time recovery\n\nPoint-in-time recovery is not enabled for the DynamoDB table.\n\nResource: UsersTable (aws_dynamodb_table)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "UsersTable",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "UsersTable",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_dynamodb_table"
+          }
+        },
+        {
+          "ruleId": "DYNAMODB_NO_AUTOSCALING",
+          "ruleIndex": 6,
+          "level": "note",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] DynamoDB without auto scaling\n\nThe DynamoDB table does not have auto scaling configured.\n\nResource: UsersTable (aws_dynamodb_table)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "UsersTable",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "UsersTable",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_dynamodb_table"
+          }
+        },
+        {
+          "ruleId": "DYNAMODB_NO_ENCRYPTION",
+          "ruleIndex": 4,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] DynamoDB table without encryption\n\nThe DynamoDB table does not use KMS encryption.\n\nResource: TransactionsTable (aws_dynamodb_table)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "TransactionsTable",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "TransactionsTable",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_dynamodb_table"
+          }
+        },
+        {
+          "ruleId": "DYNAMODB_NO_PITR",
+          "ruleIndex": 5,
+          "level": "warning",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] DynamoDB without point-in-time recovery\n\nPoint-in-time recovery is not enabled for the DynamoDB table.\n\nResource: TransactionsTable (aws_dynamodb_table)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "TransactionsTable",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "TransactionsTable",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_dynamodb_table"
+          }
+        },
+        {
+          "ruleId": "DYNAMODB_NO_AUTOSCALING",
+          "ruleIndex": 6,
+          "level": "note",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] DynamoDB without auto scaling\n\nThe DynamoDB table does not have auto scaling configured.\n\nResource: TransactionsTable (aws_dynamodb_table)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "TransactionsTable",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "TransactionsTable",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_dynamodb_table"
+          }
+        },
+        {
+          "ruleId": "DYNAMODB_NO_ENCRYPTION",
+          "ruleIndex": 4,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] DynamoDB table without encryption\n\nThe DynamoDB table does not use KMS encryption.\n\nResource: AuditLogTable (aws_dynamodb_table)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AuditLogTable",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AuditLogTable",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_dynamodb_table"
+          }
+        },
+        {
+          "ruleId": "DYNAMODB_NO_PITR",
+          "ruleIndex": 5,
+          "level": "warning",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] DynamoDB without point-in-time recovery\n\nPoint-in-time recovery is not enabled for the DynamoDB table.\n\nResource: AuditLogTable (aws_dynamodb_table)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AuditLogTable",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AuditLogTable",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_dynamodb_table"
+          }
+        },
+        {
+          "ruleId": "DYNAMODB_NO_AUTOSCALING",
+          "ruleIndex": 6,
+          "level": "note",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] DynamoDB without auto scaling\n\nThe DynamoDB table does not have auto scaling configured.\n\nResource: AuditLogTable (aws_dynamodb_table)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AuditLogTable",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AuditLogTable",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_dynamodb_table"
+          }
+        },
+        {
+          "ruleId": "SQS_NO_ENCRYPTION",
+          "ruleIndex": 2,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] SQS queue without encryption\n\nThe SQS queue is not encrypted with KMS.\n\nResource: TransactionDeadLetterQueue (aws_sqs_queue)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "TransactionDeadLetterQueue",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "TransactionDeadLetterQueue",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_sqs_queue"
+          }
+        },
+        {
+          "ruleId": "SQS_NO_DLQ",
+          "ruleIndex": 3,
+          "level": "note",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] SQS queue without dead-letter queue\n\nThe SQS queue does not have a dead-letter queue configured. Failed messages will be lost.\n\nResource: TransactionDeadLetterQueue (aws_sqs_queue)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "TransactionDeadLetterQueue",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "TransactionDeadLetterQueue",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_sqs_queue"
+          }
+        },
+        {
+          "ruleId": "SQS_NO_ENCRYPTION",
+          "ruleIndex": 2,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] SQS queue without encryption\n\nThe SQS queue is not encrypted with KMS.\n\nResource: TransactionQueue (aws_sqs_queue)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "TransactionQueue",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "TransactionQueue",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_sqs_queue"
+          }
+        },
+        {
+          "ruleId": "SQS_NO_DLQ",
+          "ruleIndex": 3,
+          "level": "note",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] SQS queue without dead-letter queue\n\nThe SQS queue does not have a dead-letter queue configured. Failed messages will be lost.\n\nResource: TransactionQueue (aws_sqs_queue)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "TransactionQueue",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "TransactionQueue",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_sqs_queue"
+          }
+        },
+        {
+          "ruleId": "SQS_NO_ENCRYPTION",
+          "ruleIndex": 2,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] SQS queue without encryption\n\nThe SQS queue is not encrypted with KMS.\n\nResource: NotificationQueue (aws_sqs_queue)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "NotificationQueue",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "NotificationQueue",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_sqs_queue"
+          }
+        },
+        {
+          "ruleId": "SQS_NO_DLQ",
+          "ruleIndex": 3,
+          "level": "note",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] SQS queue without dead-letter queue\n\nThe SQS queue does not have a dead-letter queue configured. Failed messages will be lost.\n\nResource: NotificationQueue (aws_sqs_queue)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "NotificationQueue",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "NotificationQueue",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_sqs_queue"
+          }
+        },
+        {
+          "ruleId": "SNS_NO_ENCRYPTION",
+          "ruleIndex": 7,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] SNS topic without encryption\n\nThe SNS topic is not encrypted with KMS.\n\nResource: AlertsTopic (aws_sns_topic)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AlertsTopic",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AlertsTopic",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_sns_topic"
+          }
+        },
+        {
+          "ruleId": "SNS_NO_HTTPS",
+          "ruleIndex": 8,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] SNS topic subscription without HTTPS\n\nSNS subscriptions should enforce HTTPS for delivery.\n\nResource: AlertsTopic (aws_sns_topic)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AlertsTopic",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AlertsTopic",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_sns_topic"
+          }
+        },
+        {
+          "ruleId": "S3_NO_ENCRYPTION",
+          "ruleIndex": 9,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] S3 bucket without server-side encryption\n\nThe S3 bucket does not have server-side encryption configured. Data at rest may be accessible if storage media is compromised.\n\nResource: StatementsBucket (aws_s3_bucket)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "StatementsBucket",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "StatementsBucket",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket"
+          }
+        },
+        {
+          "ruleId": "S3_NO_VERSIONING",
+          "ruleIndex": 10,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] S3 bucket without versioning\n\nThe S3 bucket does not have versioning enabled. Without versioning, deleted or overwritten objects cannot be recovered, and tampering is harder to detect.\n\nResource: StatementsBucket (aws_s3_bucket)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "StatementsBucket",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "StatementsBucket",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket"
+          }
+        },
+        {
+          "ruleId": "S3_NO_LOGGING",
+          "ruleIndex": 11,
+          "level": "warning",
+          "message": {
+            "text": "[REPUDIATION] S3 bucket without access logging\n\nThe S3 bucket does not have access logging configured. Without logging, unauthorized access attempts cannot be detected and actions cannot be attributed to specific actors.\n\nResource: StatementsBucket (aws_s3_bucket)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "StatementsBucket",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "StatementsBucket",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket"
+          }
+        },
+        {
+          "ruleId": "S3_NO_ENCRYPTION",
+          "ruleIndex": 9,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] S3 bucket without server-side encryption\n\nThe S3 bucket does not have server-side encryption configured. Data at rest may be accessible if storage media is compromised.\n\nResource: PartnerDocsBucket (aws_s3_bucket)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "PartnerDocsBucket",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "PartnerDocsBucket",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket"
+          }
+        },
+        {
+          "ruleId": "S3_NO_VERSIONING",
+          "ruleIndex": 10,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] S3 bucket without versioning\n\nThe S3 bucket does not have versioning enabled. Without versioning, deleted or overwritten objects cannot be recovered, and tampering is harder to detect.\n\nResource: PartnerDocsBucket (aws_s3_bucket)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "PartnerDocsBucket",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "PartnerDocsBucket",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket"
+          }
+        },
+        {
+          "ruleId": "S3_NO_LOGGING",
+          "ruleIndex": 11,
+          "level": "warning",
+          "message": {
+            "text": "[REPUDIATION] S3 bucket without access logging\n\nThe S3 bucket does not have access logging configured. Without logging, unauthorized access attempts cannot be detected and actions cannot be attributed to specific actors.\n\nResource: PartnerDocsBucket (aws_s3_bucket)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "PartnerDocsBucket",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "PartnerDocsBucket",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket"
+          }
+        },
+        {
+          "ruleId": "S3_NO_ENCRYPTION",
+          "ruleIndex": 9,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] S3 bucket without server-side encryption\n\nThe S3 bucket does not have server-side encryption configured. Data at rest may be accessible if storage media is compromised.\n\nResource: PartnerDocsBucketPolicy (aws_s3_bucket_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "PartnerDocsBucketPolicy",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "PartnerDocsBucketPolicy",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket_policy"
+          }
+        },
+        {
+          "ruleId": "S3_NO_VERSIONING",
+          "ruleIndex": 10,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] S3 bucket without versioning\n\nThe S3 bucket does not have versioning enabled. Without versioning, deleted or overwritten objects cannot be recovered, and tampering is harder to detect.\n\nResource: PartnerDocsBucketPolicy (aws_s3_bucket_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "PartnerDocsBucketPolicy",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "PartnerDocsBucketPolicy",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket_policy"
+          }
+        },
+        {
+          "ruleId": "S3_NO_LOGGING",
+          "ruleIndex": 11,
+          "level": "warning",
+          "message": {
+            "text": "[REPUDIATION] S3 bucket without access logging\n\nThe S3 bucket does not have access logging configured. Without logging, unauthorized access attempts cannot be detected and actions cannot be attributed to specific actors.\n\nResource: PartnerDocsBucketPolicy (aws_s3_bucket_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "PartnerDocsBucketPolicy",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "PartnerDocsBucketPolicy",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket_policy"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

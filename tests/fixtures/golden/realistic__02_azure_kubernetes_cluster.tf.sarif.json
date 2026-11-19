@@ -1,0 +1,473 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "AZURE_VNET_NO_DDOS",
+              "name": "AzureVirtualNetworkWithoutDdosProtection",
+              "shortDescription": {
+                "text": "Azure virtual network without DDoS protection"
+              },
+              "fullDescription": {
+                "text": "The virtual network does not have DDoS protection enabled."
+              },
+              "help": {
+                "text": "Enable Azure DDoS Protection.",
+                "markdown": "**Mitigation**: Enable Azure DDoS Protection."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/denial_of_service",
+                  "source/rule",
+                  "mitre/T1499"
+                ]
+              }
+            },
+            {
+              "id": "AKS_NO_NETWORK_POLICY",
+              "name": "AksWithoutNetworkPolicy",
+              "shortDescription": {
+                "text": "AKS without network policy"
+              },
+              "fullDescription": {
+                "text": "The AKS cluster does not have a network policy configured."
+              },
+              "help": {
+                "text": "Configure a network policy (calico or azure).",
+                "markdown": "**Mitigation**: Configure a network policy (calico or azure)."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1040"
+                ]
+              }
+            },
+            {
+              "id": "MSSQL_NO_AUDITING",
+              "name": "SqlServerWithoutAuditing",
+              "shortDescription": {
+                "text": "SQL Server without auditing"
+              },
+              "fullDescription": {
+                "text": "The SQL Server does not have auditing enabled. Database operations cannot be tracked for compliance."
+              },
+              "help": {
+                "text": "Enable extended auditing policy on the SQL Server.",
+                "markdown": "**Mitigation**: Enable extended auditing policy on the SQL Server."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/repudiation",
+                  "source/rule",
+                  "mitre/T1562.008"
+                ]
+              }
+            },
+            {
+              "id": "MSSQL_NO_THREAT_DETECTION",
+              "name": "SqlServerWithoutThreatDetection",
+              "shortDescription": {
+                "text": "SQL Server without threat detection"
+              },
+              "fullDescription": {
+                "text": "Advanced Threat Protection is not enabled on the SQL Server. SQL injection and anomalous activities will not be detected."
+              },
+              "help": {
+                "text": "Enable Advanced Threat Protection for SQL Server.",
+                "markdown": "**Mitigation**: Enable Advanced Threat Protection for SQL Server."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule",
+                  "mitre/T1190"
+                ]
+              }
+            },
+            {
+              "id": "KEYVAULT_NO_NETWORK_ACLS",
+              "name": "KeyVaultWithoutNetworkRestrictions",
+              "shortDescription": {
+                "text": "Key Vault without network restrictions"
+              },
+              "fullDescription": {
+                "text": "The Key Vault does not have network ACLs configured. It is accessible from all networks by default."
+              },
+              "help": {
+                "text": "Configure network ACLs to restrict Key Vault access to specific networks.",
+                "markdown": "**Mitigation**: Configure network ACLs to restrict Key Vault access to specific networks."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1530"
+                ]
+              }
+            },
+            {
+              "id": "KEYVAULT_NO_DIAGNOSTICS",
+              "name": "KeyVaultWithoutDiagnosticSettings",
+              "shortDescription": {
+                "text": "Key Vault without diagnostic settings"
+              },
+              "fullDescription": {
+                "text": "The Key Vault does not have diagnostic settings enabled. Access to secrets and keys is not being audited."
+              },
+              "help": {
+                "text": "Enable diagnostic settings to log Key Vault operations.",
+                "markdown": "**Mitigation**: Enable diagnostic settings to log Key Vault operations."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/repudiation",
+                  "source/rule",
+                  "mitre/T1562.008"
+                ]
+              }
+            },
+            {
+              "id": "AZURE_STORAGE_NO_NETWORK_RULES",
+              "name": "AzureStorageWithoutNetworkRules",
+              "shortDescription": {
+                "text": "Azure storage without network rules"
+              },
+              "fullDescription": {
+                "text": "The storage account has no network access restrictions."
+              },
+              "help": {
+                "text": "Configure network rules to restrict access.",
+                "markdown": "**Mitigation**: Configure network rules to restrict access."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1190"
+                ]
+              }
+            },
+            {
+              "id": "AZURE_VM_NO_MANAGED_IDENTITY",
+              "name": "AzureVmWithoutManagedIdentity",
+              "shortDescription": {
+                "text": "Azure VM without managed identity"
+              },
+              "fullDescription": {
+                "text": "The VM does not use a managed identity for Azure service access."
+              },
+              "help": {
+                "text": "Assign a managed identity to the VM.",
+                "markdown": "**Mitigation**: Assign a managed identity to the VM."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/spoofing",
+                  "source/rule",
+                  "mitre/T1078.004"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "AZURE_VNET_NO_DDOS",
+          "ruleIndex": 0,
+          "level": "warning",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] Azure virtual network without DDoS protection\n\nThe virtual network does not have DDoS protection enabled.\n\nResource: azurerm_virtual_network.platform (azurerm_virtual_network)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "azurerm_virtual_network.platform",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "azurerm_virtual_network.platform",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "azurerm_virtual_network"
+          }
+        },
+        {
+          "ruleId": "AKS_NO_NETWORK_POLICY",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] AKS without network policy\n\nThe AKS cluster does not have a network policy configured.\n\nResource: azurerm_kubernetes_cluster_node_pool.workloads (azurerm_kubernetes_cluster_node_pool)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "azurerm_kubernetes_cluster_node_pool.workloads",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "azurerm_kubernetes_cluster_node_pool.workloads",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "azurerm_kubernetes_cluster_node_pool"
+          }
+        },
+        {
+          "ruleId": "MSSQL_NO_AUDITING",
+          "ruleIndex": 2,
+          "level": "error",
+          "message": {
+            "text": "[REPUDIATION] SQL Server without auditing\n\nThe SQL Server does not have auditing enabled. Database operations cannot be tracked for compliance.\n\nResource: azurerm_mssql_server.platform (azurerm_mssql_server)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "azurerm_mssql_server.platform",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "azurerm_mssql_server.platform",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "azurerm_mssql_server"
+          }
+        },
+        {
+          "ruleId": "MSSQL_NO_THREAT_DETECTION",
+          "ruleIndex": 3,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] SQL Server without threat detection\n\nAdvanced Threat Protection is not enabled on the SQL Server. SQL injection and anomalous activities will not be detected.\n\nResource: azurerm_mssql_server.platform (azurerm_mssql_server)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "azurerm_mssql_server.platform",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "azurerm_mssql_server.platform",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "azurerm_mssql_server"
+          }
+        },
+        {
+          "ruleId": "KEYVAULT_NO_NETWORK_ACLS",
+          "ruleIndex": 4,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Key Vault without network restrictions\n\nThe Key Vault does not have network ACLs configured. It is accessible from all networks by default.\n\nResource: azurerm_key_vault.platform (azurerm_key_vault)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "azurerm_key_vault.platform",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "azurerm_key_vault.platform",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "azurerm_key_vault"
+          }
+        },
+        {
+          "ruleId": "KEYVAULT_NO_DIAGNOSTICS",
+          "ruleIndex": 5,
+          "level": "warning",
+          "message": {
+            "text": "[REPUDIATION] Key Vault without diagnostic settings\n\nThe Key Vault does not have diagnostic settings enabled. Access to secrets and keys is not being audited.\n\nResource: azurerm_key_vault.platform (azurerm_key_vault)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "azurerm_key_vault.platform",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "azurerm_key_vault.platform",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "azurerm_key_vault"
+          }
+        },
+        {
+          "ruleId": "AZURE_STORAGE_NO_NETWORK_RULES",
+          "ruleIndex": 6,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Azure storage without network rules\n\nThe storage account has no network access restrictions.\n\nResource: azurerm_storage_account.data_lake (azurerm_storage_account)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "azurerm_storage_account.data_lake",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "azurerm_storage_account.data_lake",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "azurerm_storage_account"
+          }
+        },
+        {
+          "ruleId": "AZURE_VM_NO_MANAGED_IDENTITY",
+          "ruleIndex": 7,
+          "level": "warning",
+          "message": {
+            "text": "[SPOOFING] Azure VM without managed identity\n\nThe VM does not use a managed identity for Azure service access.\n\nResource: azurerm_linux_virtual_machine.jumpbox (azurerm_linux_virtual_machine)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "azurerm_linux_virtual_machine.jumpbox",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "azurerm_linux_virtual_machine.jumpbox",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "spoofing",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "azurerm_linux_virtual_machine"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}
