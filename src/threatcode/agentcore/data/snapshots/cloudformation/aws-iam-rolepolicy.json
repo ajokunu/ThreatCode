@@ -1,0 +1,1 @@
+{"createOnlyProperties":["/properties/PolicyName","/properties/RoleName"],"primaryIdentifier":["/properties/PolicyName","/properties/RoleName"],"properties":{"PolicyDocument":{"type":"object"},"PolicyName":{"type":"string"},"RoleName":{"type":"string"}},"required":["PolicyName","RoleName"],"typeName":"AWS::IAM::RolePolicy"}

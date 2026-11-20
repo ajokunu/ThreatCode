@@ -1,0 +1,1 @@
+{"createOnlyProperties":["/properties/ResourceArn"],"primaryIdentifier":["/properties/ResourceArn"],"properties":{"Policy":{"type":"string"},"ResourceArn":{"pattern":"^arn:[a-z0-9-]+:bedrock-agentcore:[a-z0-9-]*:[0-9]{12}:.+$","type":"string"}},"required":["ResourceArn","Policy"],"typeName":"AWS::BedrockAgentCore::ResourcePolicy"}

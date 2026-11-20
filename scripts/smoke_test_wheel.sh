@@ -1,15 +1,47 @@
 #!/usr/bin/env bash
 # Install a built ThreatCode wheel into a fresh virtualenv and prove it works
 # outside the source checkout. Guards against packaging regressions such as a
-# wheel that ships without the builtin rule files (fixed in 0.9.1).
+# wheel that ships without the builtin rule files (fixed in 0.9.1) or without
+# the AgentCore fact registry and AWS data snapshots.
 #
-# Usage: scripts/smoke_test_wheel.sh path/to/threatcode-*.whl
+# Usage: scripts/smoke_test_wheel.sh [path/to/threatcode-*.whl]
+#
+# Without an argument the wheel is built first, from a copy of the checkout, so
+# the source tree is left untouched. Set PYTHON to choose the interpreter; the
+# default is the checkout's .venv, then python3, then python.
 set -euo pipefail
 
-WHEEL=$(realpath "$1")
 REPO=$(realpath "$(dirname "$0")/..")
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
+
+PYTHON=${PYTHON:-}
+if [ -z "$PYTHON" ]; then
+  for candidate in "$REPO/.venv/bin/python" python3 python; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+      PYTHON=$candidate
+      break
+    fi
+  done
+fi
+if [ -z "$PYTHON" ]; then
+  echo "FAIL: no python3 or python on PATH; set PYTHON to an interpreter" >&2
+  exit 1
+fi
+
+"$PYTHON" -m venv "$WORK/venv"
+
+if [ $# -ge 1 ]; then
+  WHEEL=$(realpath "$1")
+else
+  mkdir "$WORK/source"
+  cp -R "$REPO/pyproject.toml" "$REPO/README.md" "$REPO/LICENSE" "$REPO/src" "$WORK/source/"
+  rm -rf "$WORK/source/src/threatcode.egg-info"
+  "$WORK/venv/bin/python" -m pip wheel --quiet --disable-pip-version-check --no-deps \
+    --wheel-dir "$WORK/dist" "$WORK/source"
+  WHEEL=$(ls "$WORK"/dist/threatcode-*.whl)
+  echo "Built $(basename "$WHEEL") from a copy of $REPO"
+fi
 
 rule_files=$(unzip -l "$WHEEL" | grep -c 'threatcode/engine/rules/builtin/.*\.yml$' || true)
 echo "Builtin rule files in wheel: $rule_files"
@@ -18,7 +50,33 @@ if [ "$rule_files" -lt 50 ]; then
   exit 1
 fi
 
-python -m venv "$WORK/venv"
+# The AgentCore data must be inside the wheel, complete and byte for byte as its manifest says.
+"$WORK/venv/bin/python" - "$WHEEL" <<'PY'
+import hashlib
+import json
+import sys
+import zipfile
+
+wheel = zipfile.ZipFile(sys.argv[1])
+prefix = "threatcode/agentcore/data/"
+names = {name for name in wheel.namelist() if name.startswith(prefix)}
+facts = prefix + "facts.json"
+manifest_name = prefix + "snapshots/manifest.json"
+assert facts in names, "the wheel ships no AgentCore fact registry"
+assert manifest_name in names, "the wheel ships no AgentCore snapshot manifest"
+manifest = json.loads(wheel.read(manifest_name))
+listed = {prefix + "snapshots/" + entry["path"]: entry for entry in manifest["files"]}
+missing = sorted(set(listed) - names)
+assert not missing, f"listed in the manifest but not in the wheel: {missing[:5]}"
+extra = sorted(names - set(listed) - {facts, manifest_name})
+assert not extra, f"in the wheel but not in the manifest: {extra[:5]}"
+for name, entry in listed.items():
+    digest = hashlib.sha256(wheel.read(name)).hexdigest()
+    assert digest == entry["sha256"], f"{name} differs from the manifest"
+assert len(listed) >= 80, f"expected at least 80 snapshot files, got {len(listed)}"
+print(f"AgentCore data files in wheel: {len(listed)} snapshot files, the manifest and facts.json")
+PY
+
 "$WORK/venv/bin/python" -m pip install --quiet --disable-pip-version-check "$WHEEL"
 
 # Run from an empty directory so the source tree cannot shadow the installed package.
@@ -30,6 +88,37 @@ from threatcode.engine.rules.loader import load_builtin_rules
 count = len(load_builtin_rules())
 print(f"Builtin rules loaded: {count}")
 assert count >= 220, f"expected at least 220 builtin rules, got {count}"
+PY
+
+# The installed package reads every vendored file through importlib.resources.
+"$WORK/venv/bin/python" - "$REPO" <<'PY'
+import sys
+from importlib.resources import files
+from pathlib import Path
+
+import threatcode
+from threatcode.agentcore import facts, snapshots, validators
+
+installed = Path(threatcode.__file__).resolve()
+assert Path(sys.argv[1]).resolve() not in installed.parents, f"imported from the checkout: {installed}"
+
+data = files("threatcode.agentcore").joinpath("data")
+manifest = snapshots.manifest()
+for entry in manifest.files:
+    assert data.joinpath("snapshots", *entry.path.split("/")).read_bytes(), entry.path
+problems = snapshots.verify_snapshot()
+assert not problems, problems
+registry = facts.load_facts()
+assert len(registry.verified) >= 70, len(registry.verified)
+assert validators.check_fact_evidence() == []
+gateway = "AWS::BedrockAgentCore::Gateway"
+assert snapshots.classify_enum_value(gateway, "AuthorizerType", "NONE").value == "known"
+assert snapshots.is_known_action("bedrock-agentcore:InvokeAgentRuntimeCommand")
+assert snapshots.managed_policy("AdministratorAccess").policy is not None
+print(
+    f"AgentCore data read from the installed package: {len(manifest.files)} snapshot files "
+    f"of {manifest.retrieved}, {len(registry)} facts ({len(registry.verified)} verified)"
+)
 PY
 
 # threatcode fs exits 1 when it finds threats, which is the expected outcome here.

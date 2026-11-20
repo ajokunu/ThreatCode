@@ -1,0 +1,1 @@
+{"arn":"arn:aws:iam::aws:policy/AdministratorAccess","created":"2015-02-06T18:39:00Z","document":{"Statement":[{"Action":"*","Effect":"Allow","Resource":"*"}],"Version":"2012-10-17"},"edited":"2015-02-06T18:39:00Z","name":"AdministratorAccess","version":"v1"}

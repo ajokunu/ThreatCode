@@ -58,7 +58,11 @@ threatcode = "threatcode.cli:cli"
 where = ["src"]
 
 [tool.setuptools.package-data]
-threatcode = ["engine/rules/builtin/**/*.yml"]
+threatcode = [
+    "engine/rules/builtin/**/*.yml",
+    "agentcore/data/*.json",
+    "agentcore/data/snapshots/**/*.json",
+]
 
 [tool.ruff]
 target-version = "py310"

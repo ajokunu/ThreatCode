@@ -1,0 +1,2264 @@
+{
+ "format": 1,
+ "facts": [
+  {
+   "id": "cfn.agentcore.type-count",
+   "claim": "CloudFormation has 27 AWS::BedrockAgentCore::* resource types.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "27 archive members named aws-bedrockagentcore-*.json, each with its own typeName",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: verified facts",
+    "step 7: type table"
+   ],
+   "checks": [
+    {
+     "kind": "cfn-type-count",
+     "prefix": "AWS::BedrockAgentCore::",
+     "count": 27
+    }
+   ]
+  },
+  {
+   "id": "cfn.agentcore.security-types",
+   "claim": "The fourteen security-relevant AgentCore resource types the design names all exist.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "typeName of aws-bedrockagentcore-runtime.json, -gateway.json, -gatewaytarget.json and eleven more members",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: verified facts",
+    "design 4: type table",
+    "design 5: entry points"
+   ],
+   "note": "Types the plan does not name and that touch money or access: PaymentManager, PaymentConnector, PaymentCredentialProvider, HarnessEndpoint, GatewayRule, GatewayRateLimit, CapacityProvider.",
+   "checks": [
+    {
+     "kind": "cfn-types",
+     "types": [
+      "AWS::BedrockAgentCore::Runtime",
+      "AWS::BedrockAgentCore::RuntimeEndpoint",
+      "AWS::BedrockAgentCore::Gateway",
+      "AWS::BedrockAgentCore::GatewayTarget",
+      "AWS::BedrockAgentCore::CodeInterpreterCustom",
+      "AWS::BedrockAgentCore::BrowserCustom",
+      "AWS::BedrockAgentCore::Memory",
+      "AWS::BedrockAgentCore::PolicyEngine",
+      "AWS::BedrockAgentCore::Policy",
+      "AWS::BedrockAgentCore::ResourcePolicy",
+      "AWS::BedrockAgentCore::WorkloadIdentity",
+      "AWS::BedrockAgentCore::OAuth2CredentialProvider",
+      "AWS::BedrockAgentCore::ApiKeyCredentialProvider",
+      "AWS::BedrockAgentCore::Harness"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "cfn.runtime.network-mode",
+   "claim": "Runtime NetworkConfiguration.NetworkMode allows PUBLIC and VPC.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "aws-bedrockagentcore-runtime.json: definitions.NetworkMode.enum",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 4: _tc.network_mode",
+    "design 6: runtime public network mode"
+   ],
+   "checks": [
+    {
+     "kind": "cfn-enum",
+     "type": "AWS::BedrockAgentCore::Runtime",
+     "path": "NetworkConfiguration.NetworkMode",
+     "values": [
+      "PUBLIC",
+      "VPC"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "cfn.gateway.authorizer-type",
+   "claim": "Gateway AuthorizerType allows CUSTOM_JWT, AWS_IAM, NONE and AUTHENTICATE_ONLY.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "aws-bedrockagentcore-gateway.json: definitions.AuthorizerType.enum",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 4: _tc.inbound_auth",
+    "design 5: anonymous gateway entry",
+    "design 6: gateway no auth"
+   ],
+   "checks": [
+    {
+     "kind": "cfn-enum",
+     "type": "AWS::BedrockAgentCore::Gateway",
+     "path": "AuthorizerType",
+     "values": [
+      "CUSTOM_JWT",
+      "AWS_IAM",
+      "NONE",
+      "AUTHENTICATE_ONLY"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "cfn.gateway.policy-engine-mode",
+   "claim": "Gateway PolicyEngineConfiguration.Mode allows LOG_ONLY and ENFORCE, next to PolicyEngineConfiguration.Arn.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "aws-bedrockagentcore-gateway.json: definitions.GatewayPolicyEngineMode.enum",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 4: _tc.policy_engine_mode",
+    "design 6: gateway no policy engine, policy engine in LOG_ONLY"
+   ],
+   "checks": [
+    {
+     "kind": "cfn-enum",
+     "type": "AWS::BedrockAgentCore::Gateway",
+     "path": "PolicyEngineConfiguration.Mode",
+     "values": [
+      "LOG_ONLY",
+      "ENFORCE"
+     ]
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Gateway",
+     "path": "PolicyEngineConfiguration.Arn"
+    }
+   ]
+  },
+  {
+   "id": "cfn.gateway-target.credential-provider-type",
+   "claim": "GatewayTarget CredentialProviderType allows GATEWAY_IAM_ROLE, OAUTH, API_KEY, CALLER_IAM_CREDENTIALS and JWT_PASSTHROUGH.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "aws-bedrockagentcore-gatewaytarget.json: definitions.CredentialProviderType.enum",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 6: target gateway-role credentials, static API key"
+   ],
+   "checks": [
+    {
+     "kind": "cfn-enum",
+     "type": "AWS::BedrockAgentCore::GatewayTarget",
+     "path": "CredentialProviderConfigurations.*.CredentialProviderType",
+     "values": [
+      "GATEWAY_IAM_ROLE",
+      "OAUTH",
+      "API_KEY",
+      "CALLER_IAM_CREDENTIALS",
+      "JWT_PASSTHROUGH"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "cfn.code-interpreter.network-mode",
+   "claim": "CodeInterpreterCustom NetworkConfiguration.NetworkMode allows PUBLIC, SANDBOX and VPC, and the type has an optional ExecutionRoleArn.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "aws-bedrockagentcore-codeinterpretercustom.json: definitions.CodeInterpreterNetworkMode.enum",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 6: code interpreter public network mode, sandbox mode with an execution role"
+   ],
+   "checks": [
+    {
+     "kind": "cfn-enum",
+     "type": "AWS::BedrockAgentCore::CodeInterpreterCustom",
+     "path": "NetworkConfiguration.NetworkMode",
+     "values": [
+      "PUBLIC",
+      "SANDBOX",
+      "VPC"
+     ]
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::CodeInterpreterCustom",
+     "path": "ExecutionRoleArn"
+    }
+   ]
+  },
+  {
+   "id": "cfn.browser.schema",
+   "claim": "BrowserCustom NetworkConfiguration.NetworkMode allows PUBLIC and VPC only, and the type has an optional ExecutionRoleArn.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "aws-bedrockagentcore-browsercustom.json: definitions.BrowserNetworkMode.enum; properties.ExecutionRoleArn",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: not yet verified (BrowserCustom schema)",
+    "design 6: browser public network mode"
+   ],
+   "note": "A browser has no SANDBOX mode, so the sandbox-with-role rule applies to code interpreters only.",
+   "checks": [
+    {
+     "kind": "cfn-enum",
+     "type": "AWS::BedrockAgentCore::BrowserCustom",
+     "path": "NetworkConfiguration.NetworkMode",
+     "values": [
+      "PUBLIC",
+      "VPC"
+     ]
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::BrowserCustom",
+     "path": "ExecutionRoleArn"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::BrowserCustom",
+     "path": "RecordingConfig.S3Location.Bucket"
+    }
+   ]
+  },
+  {
+   "id": "cfn.policy.enforcement-mode",
+   "claim": "Policy EnforcementMode allows ACTIVE and LOG_ONLY and defaults to ACTIVE.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "aws-bedrockagentcore-policy.json: definitions.PolicyEnforcementMode enum and default",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 6: policy LOG_ONLY enforcement"
+   ],
+   "checks": [
+    {
+     "kind": "cfn-enum",
+     "type": "AWS::BedrockAgentCore::Policy",
+     "path": "EnforcementMode",
+     "values": [
+      "ACTIVE",
+      "LOG_ONLY"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "cfn.policy.validation-mode",
+   "claim": "Policy ValidationMode allows FAIL_ON_ANY_FINDINGS and IGNORE_ALL_FINDINGS and is write-only.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "aws-bedrockagentcore-policy.json: definitions.PolicyValidationMode.enum; writeOnlyProperties",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 6: policy validation findings ignored"
+   ],
+   "checks": [
+    {
+     "kind": "cfn-enum",
+     "type": "AWS::BedrockAgentCore::Policy",
+     "path": "ValidationMode",
+     "values": [
+      "FAIL_ON_ANY_FINDINGS",
+      "IGNORE_ALL_FINDINGS"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "cfn.policy.definition",
+   "claim": "A Policy belongs to an engine through PolicyEngineId and holds its text in Definition.Cedar.Statement or Definition.Policy.Statement.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "aws-bedrockagentcore-policy.json: definitions.PolicyDefinition properties Cedar and Policy",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 6: policy unconditional permit-all statement"
+   ],
+   "note": "Definition.Policy is newer than the plan; a permit-all check must read both forms or report the other as unknown.",
+   "checks": [
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Policy",
+     "path": "Definition.Cedar.Statement"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Policy",
+     "path": "Definition.Policy.Statement"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Policy",
+     "path": "PolicyEngineId"
+    }
+   ]
+  },
+  {
+   "id": "cfn.gateway-target.mcp-kinds",
+   "claim": "GatewayTarget TargetConfiguration.Mcp has the kinds Lambda, OpenApiSchema, SmithyModel, McpServer, ApiGateway and Connector.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "aws-bedrockagentcore-gatewaytarget.json: definitions.McpTargetConfiguration.properties",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 4: target kind",
+    "design 6: remote third-party MCP server"
+   ],
+   "checks": [
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::GatewayTarget",
+     "path": "TargetConfiguration.Mcp.Lambda"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::GatewayTarget",
+     "path": "TargetConfiguration.Mcp.OpenApiSchema"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::GatewayTarget",
+     "path": "TargetConfiguration.Mcp.SmithyModel"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::GatewayTarget",
+     "path": "TargetConfiguration.Mcp.McpServer"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::GatewayTarget",
+     "path": "TargetConfiguration.Mcp.ApiGateway"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::GatewayTarget",
+     "path": "TargetConfiguration.Mcp.Connector"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::GatewayTarget",
+     "path": "TargetConfiguration.Mcp.McpServer.Endpoint"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::GatewayTarget",
+     "path": "TargetConfiguration.Mcp.Lambda.LambdaArn"
+    }
+   ]
+  },
+  {
+   "id": "cfn.gateway-target.http-and-inference-kinds",
+   "claim": "GatewayTarget TargetConfiguration also has Http, with AgentcoreRuntime (a runtime ARN), Passthrough (an endpoint whose ProtocolType is MCP, A2A, INFERENCE or CUSTOM) and Connector, and Inference, with Connector and Provider.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "aws-bedrockagentcore-gatewaytarget.json: definitions.TargetConfiguration.oneOf titles Mcp, Http and Inference",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 4: target kind",
+    "design 5: gateway to runtime hop"
+   ],
+   "note": "Corrects the plan, which gave http and inference targets to Terraform only: CloudFormation has both.",
+   "checks": [
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::GatewayTarget",
+     "path": "TargetConfiguration.Http.AgentcoreRuntime.Arn"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::GatewayTarget",
+     "path": "TargetConfiguration.Http.Passthrough.Endpoint"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::GatewayTarget",
+     "path": "TargetConfiguration.Http.Connector.Source.ConnectorId"
+    },
+    {
+     "kind": "cfn-enum",
+     "type": "AWS::BedrockAgentCore::GatewayTarget",
+     "path": "TargetConfiguration.Http.Passthrough.ProtocolType",
+     "values": [
+      "MCP",
+      "A2A",
+      "INFERENCE",
+      "CUSTOM"
+     ]
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::GatewayTarget",
+     "path": "TargetConfiguration.Inference.Connector.Source.ConnectorId"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::GatewayTarget",
+     "path": "TargetConfiguration.Inference.Provider.Endpoint"
+    }
+   ]
+  },
+  {
+   "id": "cfn.gateway.exception-level",
+   "claim": "Gateway ExceptionLevel allows the single value DEBUG.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "aws-bedrockagentcore-gateway.json: definitions.ExceptionLevel.enum",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 6: gateway debug exception level"
+   ],
+   "checks": [
+    {
+     "kind": "cfn-enum",
+     "type": "AWS::BedrockAgentCore::Gateway",
+     "path": "ExceptionLevel",
+     "values": [
+      "DEBUG"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "cfn.jwt-authorizer.properties",
+   "claim": "Gateway, Runtime and Harness take AuthorizerConfiguration.CustomJWTAuthorizer with DiscoveryUrl, AllowedAudience, AllowedClients, AllowedScopes and CustomClaims.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "definitions.CustomJWTAuthorizerConfiguration.properties in the gateway, runtime and harness schemas",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 6: JWT authorizer without audience or client restriction"
+   ],
+   "checks": [
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Gateway",
+     "path": "AuthorizerConfiguration.CustomJWTAuthorizer.DiscoveryUrl"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Gateway",
+     "path": "AuthorizerConfiguration.CustomJWTAuthorizer.AllowedAudience"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Gateway",
+     "path": "AuthorizerConfiguration.CustomJWTAuthorizer.AllowedClients"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Gateway",
+     "path": "AuthorizerConfiguration.CustomJWTAuthorizer.AllowedScopes"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Gateway",
+     "path": "AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Runtime",
+     "path": "AuthorizerConfiguration.CustomJWTAuthorizer.DiscoveryUrl"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Runtime",
+     "path": "AuthorizerConfiguration.CustomJWTAuthorizer.AllowedAudience"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Runtime",
+     "path": "AuthorizerConfiguration.CustomJWTAuthorizer.AllowedClients"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Runtime",
+     "path": "AuthorizerConfiguration.CustomJWTAuthorizer.AllowedScopes"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Runtime",
+     "path": "AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Harness",
+     "path": "AuthorizerConfiguration.CustomJWTAuthorizer.DiscoveryUrl"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Harness",
+     "path": "AuthorizerConfiguration.CustomJWTAuthorizer.AllowedAudience"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Harness",
+     "path": "AuthorizerConfiguration.CustomJWTAuthorizer.AllowedClients"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Harness",
+     "path": "AuthorizerConfiguration.CustomJWTAuthorizer.AllowedScopes"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Harness",
+     "path": "AuthorizerConfiguration.CustomJWTAuthorizer.CustomClaims"
+    }
+   ]
+  },
+  {
+   "id": "cfn.runtime.inbound-auth-shape",
+   "claim": "Runtime and Harness have no AuthorizerType property; a JWT authorizer is declared by AuthorizerConfiguration.CustomJWTAuthorizer and nothing else selects inbound auth.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "aws-bedrockagentcore-runtime.json: properties has AuthorizerConfiguration and no AuthorizerType",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 4: _tc.inbound_auth for runtimes"
+   ],
+   "checks": [
+    {
+     "kind": "cfn-no-property",
+     "type": "AWS::BedrockAgentCore::Runtime",
+     "path": "AuthorizerType"
+    },
+    {
+     "kind": "cfn-no-property",
+     "type": "AWS::BedrockAgentCore::Harness",
+     "path": "AuthorizerType"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Runtime",
+     "path": "AuthorizerConfiguration.CustomJWTAuthorizer"
+    }
+   ]
+  },
+  {
+   "id": "cfn.encryption-key-properties",
+   "claim": "A customer managed key is set by KmsKeyArn on Gateway and by EncryptionKeyArn on Memory and PolicyEngine; Runtime and Harness have no key property of their own.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "properties.KmsKeyArn in the gateway schema; properties.EncryptionKeyArn in the memory and policyengine schemas",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 4: _tc.uses_customer_managed_key",
+    "design 6: gateway and memory without customer managed key"
+   ],
+   "note": "A Harness can set a key only for the memory it manages, under Memory.ManagedMemoryConfiguration.",
+   "checks": [
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Gateway",
+     "path": "KmsKeyArn"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Memory",
+     "path": "EncryptionKeyArn"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::PolicyEngine",
+     "path": "EncryptionKeyArn"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Harness",
+     "path": "Memory.ManagedMemoryConfiguration.EncryptionKeyArn"
+    },
+    {
+     "kind": "cfn-no-property",
+     "type": "AWS::BedrockAgentCore::Harness",
+     "path": "EncryptionKeyArn"
+    },
+    {
+     "kind": "cfn-no-property",
+     "type": "AWS::BedrockAgentCore::Runtime",
+     "path": "KmsKeyArn"
+    },
+    {
+     "kind": "cfn-no-property",
+     "type": "AWS::BedrockAgentCore::Runtime",
+     "path": "EncryptionKeyArn"
+    }
+   ]
+  },
+  {
+   "id": "cfn.execution-role-properties",
+   "claim": "The role an AgentCore resource runs as is RoleArn on Runtime and Gateway, ExecutionRoleArn on CodeInterpreterCustom, BrowserCustom and Harness, and MemoryExecutionRoleArn on Memory.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "properties.RoleArn, properties.ExecutionRoleArn and properties.MemoryExecutionRoleArn in the six schemas",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 4: _tc.is_agentcore_execution_role",
+    "design 5: role bound to an agent",
+    "step 5: role assembly"
+   ],
+   "checks": [
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Runtime",
+     "path": "RoleArn"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Gateway",
+     "path": "RoleArn"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::CodeInterpreterCustom",
+     "path": "ExecutionRoleArn"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::BrowserCustom",
+     "path": "ExecutionRoleArn"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Harness",
+     "path": "ExecutionRoleArn"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Memory",
+     "path": "MemoryExecutionRoleArn"
+    }
+   ]
+  },
+  {
+   "id": "cfn.environment-variables",
+   "claim": "Runtime and Harness take EnvironmentVariables as a map of string values.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "definitions.EnvironmentVariablesMap.patternProperties in the runtime and harness schemas",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 6: literal secret in environment variables"
+   ],
+   "checks": [
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Runtime",
+     "path": "EnvironmentVariables.*"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Harness",
+     "path": "EnvironmentVariables.*"
+    }
+   ]
+  },
+  {
+   "id": "cfn.runtime.artifact",
+   "claim": "A Runtime names its code by AgentRuntimeArtifact.ContainerConfiguration.ContainerUri or by AgentRuntimeArtifact.CodeConfiguration.Code.S3.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "aws-bedrockagentcore-runtime.json: definitions.AgentRuntimeArtifact.properties",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 5: an entry's own image repository and code bucket"
+   ],
+   "note": "A runtime deployed from S3 code has no ECR repository of its own.",
+   "checks": [
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Runtime",
+     "path": "AgentRuntimeArtifact.ContainerConfiguration.ContainerUri"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Runtime",
+     "path": "AgentRuntimeArtifact.CodeConfiguration.Code.S3.Bucket"
+    }
+   ]
+  },
+  {
+   "id": "cfn.resource-policy.shape",
+   "claim": "AWS::BedrockAgentCore::ResourcePolicy attaches a policy document, given as a JSON string in Policy, to the resource named by ResourceArn.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "aws-bedrockagentcore-resourcepolicy.json: properties.ResourceArn and properties.Policy, both type string",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 6: resource policy open to any principal"
+   ],
+   "checks": [
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::ResourcePolicy",
+     "path": "ResourceArn"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::ResourcePolicy",
+     "path": "Policy"
+    }
+   ]
+  },
+  {
+   "id": "cfn.harness.shape",
+   "claim": "A Harness has a required ExecutionRoleArn, a runtime environment with NetworkMode PUBLIC or VPC, and tools of the types remote_mcp, agentcore_browser, agentcore_gateway, inline_function and agentcore_code_interpreter.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "aws-bedrockagentcore-harness.json: required; definitions.HarnessToolType.enum",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 5: every Harness is an entry point"
+   ],
+   "checks": [
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Harness",
+     "path": "ExecutionRoleArn"
+    },
+    {
+     "kind": "cfn-enum",
+     "type": "AWS::BedrockAgentCore::Harness",
+     "path": "Environment.AgentCoreRuntimeEnvironment.NetworkConfiguration.NetworkMode",
+     "values": [
+      "PUBLIC",
+      "VPC"
+     ]
+    },
+    {
+     "kind": "cfn-enum",
+     "type": "AWS::BedrockAgentCore::Harness",
+     "path": "Tools.*.Type",
+     "values": [
+      "remote_mcp",
+      "agentcore_browser",
+      "agentcore_gateway",
+      "inline_function",
+      "agentcore_code_interpreter"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "cfn.ref.gateway",
+   "claim": "Ref on a Gateway returns its GatewayIdentifier, not an ARN.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-bedrockagentcore-gateway.html",
+   "evidence": "Return values, Ref: example my-gateway-a1b2c3d4e5; schema primaryIdentifier /properties/GatewayIdentifier",
+   "checked": "2026-11-20",
+   "used_by": [
+    "step 5: reference resolution",
+    "step 7: normalization"
+   ],
+   "checks": [
+    {
+     "kind": "cfn-ref",
+     "type": "AWS::BedrockAgentCore::Gateway",
+     "properties": [
+      "GatewayIdentifier"
+     ],
+     "sources_agree": true
+    }
+   ]
+  },
+  {
+   "id": "cfn.ref.gateway-target",
+   "claim": "Ref on a GatewayTarget returns the gateway identifier and the target id joined by a vertical bar.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-bedrockagentcore-gatewaytarget.html",
+   "evidence": "Return values, Ref: example my-gateway-a1b2c3d4e5|a1B2c3D4e5; schema primaryIdentifier GatewayIdentifier, TargetId",
+   "checked": "2026-11-20",
+   "used_by": [
+    "step 5: reference resolution",
+    "step 7: normalization"
+   ],
+   "checks": [
+    {
+     "kind": "cfn-ref",
+     "type": "AWS::BedrockAgentCore::GatewayTarget",
+     "properties": [
+      "GatewayIdentifier",
+      "TargetId"
+     ],
+     "sources_agree": true
+    }
+   ]
+  },
+  {
+   "id": "cfn.ref.memory",
+   "claim": "Ref on a Memory returns the memory ARN.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-bedrockagentcore-memory.html",
+   "evidence": "Return values, Ref: example is a memory ARN; schema primaryIdentifier /properties/MemoryArn",
+   "checked": "2026-11-20",
+   "used_by": [
+    "step 5: a grant scoped by Ref to a memory",
+    "step 7: normalization"
+   ],
+   "checks": [
+    {
+     "kind": "cfn-ref",
+     "type": "AWS::BedrockAgentCore::Memory",
+     "properties": [
+      "MemoryArn"
+     ],
+     "sources_agree": true
+    }
+   ]
+  },
+  {
+   "id": "cfn.ref.runtime-sources-disagree",
+   "claim": "For Runtime, CodeInterpreterCustom and BrowserCustom the two AWS sources disagree on Ref: the schema's primary identifier is the id, the template reference page shows an ARN.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-bedrockagentcore-runtime.html",
+   "evidence": "Return values, Ref: example is a runtime ARN; schema primaryIdentifier is /properties/AgentRuntimeId",
+   "checked": "2026-11-20",
+   "used_by": [
+    "step 5: reference resolution",
+    "step 7: normalization",
+    "step 8: scoped by reference"
+   ],
+   "note": "Until a deployed stack settles it, a Ref to one of these types identifies the node but its text is either the id or the ARN. Use Fn::GetAtt attributes for a definite form. BrowserProfile has the same conflict.",
+   "checks": [
+    {
+     "kind": "cfn-ref",
+     "type": "AWS::BedrockAgentCore::Runtime",
+     "properties": [
+      "AgentRuntimeId"
+     ],
+     "sources_agree": false
+    },
+    {
+     "kind": "cfn-ref",
+     "type": "AWS::BedrockAgentCore::CodeInterpreterCustom",
+     "properties": [
+      "CodeInterpreterId"
+     ],
+     "sources_agree": false
+    },
+    {
+     "kind": "cfn-ref",
+     "type": "AWS::BedrockAgentCore::BrowserCustom",
+     "properties": [
+      "BrowserId"
+     ],
+     "sources_agree": false
+    },
+    {
+     "kind": "cfn-ref",
+     "type": "AWS::BedrockAgentCore::BrowserProfile",
+     "properties": [
+      "ProfileId"
+     ],
+     "sources_agree": false
+    }
+   ]
+  },
+  {
+   "id": "cfn.ref.runtime-value",
+   "claim": "Ref on a Runtime, CodeInterpreterCustom or BrowserCustom returns one known value.",
+   "status": "dropped",
+   "reason": "The resource type schema says the id, the template reference page says the ARN, and no AWS page checked on 2026-11-20 settles it. It needs one deployed stack, which this step may not create.",
+   "used_by": [
+    "step 8: a grant scoped by Ref to a runtime is definite"
+   ]
+  },
+  {
+   "id": "cfn.ref.other-agentcore",
+   "claim": "Ref returns the ARN for RuntimeEndpoint, PolicyEngine, Policy, Harness and ResourcePolicy (the target ARN), and the name for WorkloadIdentity.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "primaryIdentifier of the six schemas; the reference pages of the first three show matching ARN examples",
+   "checked": "2026-11-20",
+   "used_by": [
+    "step 5: reference resolution",
+    "step 7: normalization"
+   ],
+   "note": "The reference pages of Harness, ResourcePolicy and WorkloadIdentity show no example, so only the schema speaks for them.",
+   "checks": [
+    {
+     "kind": "cfn-ref",
+     "type": "AWS::BedrockAgentCore::RuntimeEndpoint",
+     "properties": [
+      "AgentRuntimeEndpointArn"
+     ],
+     "sources_agree": true
+    },
+    {
+     "kind": "cfn-ref",
+     "type": "AWS::BedrockAgentCore::PolicyEngine",
+     "properties": [
+      "PolicyEngineArn"
+     ],
+     "sources_agree": true
+    },
+    {
+     "kind": "cfn-ref",
+     "type": "AWS::BedrockAgentCore::Policy",
+     "properties": [
+      "PolicyArn"
+     ],
+     "sources_agree": true
+    },
+    {
+     "kind": "cfn-ref",
+     "type": "AWS::BedrockAgentCore::Harness",
+     "properties": [
+      "Arn"
+     ],
+     "sources_agree": null
+    },
+    {
+     "kind": "cfn-ref",
+     "type": "AWS::BedrockAgentCore::ResourcePolicy",
+     "properties": [
+      "ResourceArn"
+     ],
+     "sources_agree": null
+    },
+    {
+     "kind": "cfn-ref",
+     "type": "AWS::BedrockAgentCore::WorkloadIdentity",
+     "properties": [
+      "Name"
+     ],
+     "sources_agree": null
+    }
+   ]
+  },
+  {
+   "id": "cfn.getatt.agentcore",
+   "claim": "Fn::GetAtt offers an ARN and an id for each main type: AgentRuntimeArn and AgentRuntimeId, GatewayArn and GatewayIdentifier, MemoryArn and MemoryId, CodeInterpreterArn and CodeInterpreterId, BrowserArn and BrowserId.",
+   "status": "verified",
+   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+   "evidence": "readOnlyProperties of the runtime, gateway, gatewaytarget, memory, codeinterpretercustom and browsercustom schemas",
+   "checked": "2026-11-20",
+   "used_by": [
+    "step 4 note: MemoryArn and MemoryId were unverified",
+    "step 5: reference resolution",
+    "step 7: fixtures"
+   ],
+   "note": "GatewayTarget has no ARN of its own; its GatewayArn attribute is the gateway's.",
+   "checks": [
+    {
+     "kind": "cfn-getatt",
+     "type": "AWS::BedrockAgentCore::Runtime",
+     "attributes": [
+      "AgentRuntimeArn",
+      "AgentRuntimeId",
+      "AgentRuntimeVersion",
+      "WorkloadIdentityDetails"
+     ]
+    },
+    {
+     "kind": "cfn-getatt",
+     "type": "AWS::BedrockAgentCore::Gateway",
+     "attributes": [
+      "GatewayArn",
+      "GatewayIdentifier",
+      "GatewayUrl",
+      "WorkloadIdentityDetails"
+     ]
+    },
+    {
+     "kind": "cfn-getatt",
+     "type": "AWS::BedrockAgentCore::GatewayTarget",
+     "attributes": [
+      "GatewayArn",
+      "TargetId"
+     ]
+    },
+    {
+     "kind": "cfn-getatt",
+     "type": "AWS::BedrockAgentCore::Memory",
+     "attributes": [
+      "MemoryArn",
+      "MemoryId"
+     ]
+    },
+    {
+     "kind": "cfn-getatt",
+     "type": "AWS::BedrockAgentCore::CodeInterpreterCustom",
+     "attributes": [
+      "CodeInterpreterArn",
+      "CodeInterpreterId"
+     ]
+    },
+    {
+     "kind": "cfn-getatt",
+     "type": "AWS::BedrockAgentCore::BrowserCustom",
+     "attributes": [
+      "BrowserArn",
+      "BrowserId"
+     ]
+    },
+    {
+     "kind": "cfn-getatt",
+     "type": "AWS::BedrockAgentCore::RuntimeEndpoint",
+     "attributes": [
+      "AgentRuntimeEndpointArn",
+      "AgentRuntimeArn",
+      "Id"
+     ]
+    },
+    {
+     "kind": "cfn-getatt",
+     "type": "AWS::BedrockAgentCore::Harness",
+     "attributes": [
+      "Arn",
+      "HarnessId",
+      "Environment.AgentCoreRuntimeEnvironment.AgentRuntimeArn"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "iam.agentcore.service-prefix",
+   "claim": "The IAM service prefix is bedrock-agentcore and its machine-readable action list is the service reference file.",
+   "status": "verified",
+   "source": "https://servicereference.us-east-1.amazonaws.com/v1/bedrock-agentcore/bedrock-agentcore.json",
+   "evidence": "top-level field Name is bedrock-agentcore; Actions lists 269 actions",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: verified facts",
+    "design 3: action matching",
+    "step 8: capability catalog"
+   ],
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:GetAgentRuntime",
+     "resources": [
+      "runtime"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "iam.agentcore.runtime-invoke",
+   "claim": "InvokeAgentRuntime and InvokeAgentRuntimeForUser apply to the runtime and runtime-endpoint resource types.",
+   "status": "verified",
+   "source": "https://servicereference.us-east-1.amazonaws.com/v1/bedrock-agentcore/bedrock-agentcore.json",
+   "evidence": "Actions[InvokeAgentRuntime].Resources; Resources[runtime].ARNFormats; Resources[runtime-endpoint].ARNFormats",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 5: capability runtime.invoke"
+   ],
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:InvokeAgentRuntime",
+     "resources": [
+      "runtime",
+      "runtime-endpoint"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:InvokeAgentRuntimeForUser",
+     "resources": [
+      "runtime",
+      "runtime-endpoint"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:InvokeAgentRuntimeWithWebSocketStream",
+     "resources": [
+      "runtime",
+      "runtime-endpoint"
+     ]
+    },
+    {
+     "kind": "iam-resource",
+     "service": "bedrock-agentcore",
+     "name": "runtime",
+     "arn": "arn:${Partition}:bedrock-agentcore:${Region}:${Account}:runtime/${RuntimeId}"
+    },
+    {
+     "kind": "iam-resource",
+     "service": "bedrock-agentcore",
+     "name": "runtime-endpoint",
+     "arn": "arn:${Partition}:bedrock-agentcore:${Region}:${Account}:runtime/${RuntimeId}/runtime-endpoint/${Name}"
+    }
+   ]
+  },
+  {
+   "id": "iam.agentcore.runtime-exec",
+   "claim": "InvokeAgentRuntimeCommand and InvokeAgentRuntimeCommandShell are IAM actions on the runtime and runtime-endpoint resource types.",
+   "status": "verified",
+   "source": "https://servicereference.us-east-1.amazonaws.com/v1/bedrock-agentcore/bedrock-agentcore.json",
+   "evidence": "Actions[InvokeAgentRuntimeCommand].Resources and Actions[InvokeAgentRuntimeCommandShell].Resources",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: verified facts",
+    "design 5: capability runtime.exec"
+   ],
+   "note": "InvokeAgentRuntimeCommandShell is not in the plan; the capability must list both actions.",
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:InvokeAgentRuntimeCommand",
+     "resources": [
+      "runtime",
+      "runtime-endpoint"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:InvokeAgentRuntimeCommandShell",
+     "resources": [
+      "runtime",
+      "runtime-endpoint"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "iam.agentcore.code-interpreter",
+   "claim": "InvokeCodeInterpreter and StartCodeInterpreterSession apply to code-interpreter-custom (in the account) and to code-interpreter (AWS-owned, account field aws).",
+   "status": "verified",
+   "source": "https://servicereference.us-east-1.amazonaws.com/v1/bedrock-agentcore/bedrock-agentcore.json",
+   "evidence": "Resources[code-interpreter].ARNFormats and Resources[code-interpreter-custom].ARNFormats",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 5: capability interpreter.invoke"
+   ],
+   "note": "The AWS-owned interpreter runs without a customer role, so only code-interpreter-custom can lend a role.",
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:InvokeCodeInterpreter",
+     "resources": [
+      "code-interpreter",
+      "code-interpreter-custom"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:StartCodeInterpreterSession",
+     "resources": [
+      "code-interpreter",
+      "code-interpreter-custom"
+     ]
+    },
+    {
+     "kind": "iam-resource",
+     "service": "bedrock-agentcore",
+     "name": "code-interpreter-custom",
+     "arn": "arn:${Partition}:bedrock-agentcore:${Region}:${Account}:code-interpreter-custom/${CodeInterpreterId}"
+    },
+    {
+     "kind": "iam-resource",
+     "service": "bedrock-agentcore",
+     "name": "code-interpreter",
+     "arn": "arn:${Partition}:bedrock-agentcore:${Region}:aws:code-interpreter/${CodeInterpreterId}"
+    }
+   ]
+  },
+  {
+   "id": "iam.agentcore.memory-actions",
+   "claim": "Memory content is read with GetEvent, ListEvents, ListSessions, ListActors, GetMemoryRecord, ListMemoryRecords and RetrieveMemoryRecords and written with CreateEvent, DeleteEvent and the memory record batch actions, all on the memory resource type.",
+   "status": "verified",
+   "source": "https://servicereference.us-east-1.amazonaws.com/v1/bedrock-agentcore/bedrock-agentcore.json",
+   "evidence": "Actions[ListEvents].Resources and the same field of the other twelve actions; Resources[memory].ARNFormats",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 5: capabilities memory.read and memory.write"
+   ],
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:GetEvent",
+     "resources": [
+      "memory"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:ListEvents",
+     "resources": [
+      "memory"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:ListSessions",
+     "resources": [
+      "memory"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:ListActors",
+     "resources": [
+      "memory"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:GetMemoryRecord",
+     "resources": [
+      "memory"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:ListMemoryRecords",
+     "resources": [
+      "memory"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:RetrieveMemoryRecords",
+     "resources": [
+      "memory"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:GetMemory",
+     "resources": [
+      "memory"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:CreateEvent",
+     "resources": [
+      "memory"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:DeleteEvent",
+     "resources": [
+      "memory"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:DeleteMemoryRecord",
+     "resources": [
+      "memory"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:BatchCreateMemoryRecords",
+     "resources": [
+      "memory"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:BatchUpdateMemoryRecords",
+     "resources": [
+      "memory"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:BatchDeleteMemoryRecords",
+     "resources": [
+      "memory"
+     ]
+    },
+    {
+     "kind": "iam-resource",
+     "service": "bedrock-agentcore",
+     "name": "memory",
+     "arn": "arn:${Partition}:bedrock-agentcore:${Region}:${Account}:memory/${MemoryId}"
+    }
+   ]
+  },
+  {
+   "id": "iam.agentcore.workload-tokens",
+   "claim": "GetWorkloadAccessToken, GetWorkloadAccessTokenForJWT and GetWorkloadAccessTokenForUserId apply to workload-identity and workload-identity-directory; the ForUserId action has the condition key bedrock-agentcore:userid.",
+   "status": "verified",
+   "source": "https://servicereference.us-east-1.amazonaws.com/v1/bedrock-agentcore/bedrock-agentcore.json",
+   "evidence": "Actions[GetWorkloadAccessTokenForUserId].Resources and .ActionConditionKeys",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 5: capability identity.mint_user_token",
+    "design 6: GetWorkloadAccessTokenForUserId allowed"
+   ],
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:GetWorkloadAccessToken",
+     "resources": [
+      "workload-identity",
+      "workload-identity-directory"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:GetWorkloadAccessTokenForJWT",
+     "resources": [
+      "workload-identity",
+      "workload-identity-directory"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:GetWorkloadAccessTokenForUserId",
+     "resources": [
+      "workload-identity",
+      "workload-identity-directory"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "iam.agentcore.vault",
+   "claim": "Stored credentials are read with GetResourceApiKey, GetResourceOauth2Token and GetResourcePaymentToken, scoped to token-vault, a credential provider and workload-identity resources.",
+   "status": "verified",
+   "source": "https://servicereference.us-east-1.amazonaws.com/v1/bedrock-agentcore/bedrock-agentcore.json",
+   "evidence": "Actions[GetResourceApiKey].Resources, Actions[GetResourceOauth2Token].Resources",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 5: capability vault.read"
+   ],
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:GetResourceApiKey",
+     "resources": [
+      "apikeycredentialprovider",
+      "token-vault",
+      "workload-identity",
+      "workload-identity-directory"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:GetResourceOauth2Token",
+     "resources": [
+      "oauth2credentialprovider",
+      "token-vault",
+      "workload-identity",
+      "workload-identity-directory"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:GetResourcePaymentToken"
+    }
+   ]
+  },
+  {
+   "id": "iam.agentcore.gateway-invoke",
+   "claim": "InvokeGateway applies to the gateway resource type.",
+   "status": "verified",
+   "source": "https://servicereference.us-east-1.amazonaws.com/v1/bedrock-agentcore/bedrock-agentcore.json",
+   "evidence": "Actions[InvokeGateway].Resources; Resources[gateway].ARNFormats",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 5: capability gateway.invoke"
+   ],
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:InvokeGateway",
+     "resources": [
+      "gateway"
+     ]
+    },
+    {
+     "kind": "iam-resource",
+     "service": "bedrock-agentcore",
+     "name": "gateway",
+     "arn": "arn:${Partition}:bedrock-agentcore:${Region}:${Account}:gateway/${GatewayId}"
+    }
+   ]
+  },
+  {
+   "id": "iam.agentcore.control-plane",
+   "claim": "The configuration of agents and gateways is changed with UpdateAgentRuntime, UpdateGateway, CreateGatewayTarget, UpdateGatewayTarget, PutResourcePolicy, UpdatePolicy, DeletePolicy and UpdatePolicyEngine; CreateAgentRuntime takes no resource type.",
+   "status": "verified",
+   "source": "https://servicereference.us-east-1.amazonaws.com/v1/bedrock-agentcore/bedrock-agentcore.json",
+   "evidence": "Actions[UpdateAgentRuntime].Resources and the same field of the other eight actions",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 5: capabilities control.tamper, control.self_modify and iam.pass_role_create"
+   ],
+   "note": "Gateway targets have no resource type of their own: target actions are authorized on the gateway.",
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:UpdateAgentRuntime",
+     "resources": [
+      "runtime"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:UpdateGateway",
+     "resources": [
+      "gateway"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:CreateGatewayTarget",
+     "resources": [
+      "gateway"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:UpdateGatewayTarget",
+     "resources": [
+      "gateway"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:PutResourcePolicy",
+     "resources": [
+      "gateway",
+      "runtime",
+      "runtime-endpoint"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:UpdatePolicy",
+     "resources": [
+      "policy",
+      "policy-engine"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:DeletePolicy",
+     "resources": [
+      "policy",
+      "policy-engine"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:UpdatePolicyEngine",
+     "resources": [
+      "policy-engine"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:CreateAgentRuntime",
+     "resources": []
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:CreateCodeInterpreter",
+     "resources": []
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:UpdateHarness",
+     "resources": [
+      "harness"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "iam.agentcore.payments-and-harness",
+   "claim": "ProcessPayment applies to payment-manager, and InvokeHarness to harness and harness-endpoint.",
+   "status": "verified",
+   "source": "https://servicereference.us-east-1.amazonaws.com/v1/bedrock-agentcore/bedrock-agentcore.json",
+   "evidence": "Actions[ProcessPayment].Resources; Actions[InvokeHarness].Resources",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 5: capability payments.process",
+    "design 5: Harness entry points"
+   ],
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:ProcessPayment",
+     "resources": [
+      "payment-manager"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:InvokeHarness",
+     "resources": [
+      "harness",
+      "harness-endpoint"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "iam.ecr.pull",
+   "claim": "An image is pulled with ecr:BatchGetImage and ecr:GetDownloadUrlForLayer on the repository resource type, after ecr:GetAuthorizationToken, which takes no resource type.",
+   "status": "verified",
+   "source": "https://servicereference.us-east-1.amazonaws.com/v1/ecr/ecr.json",
+   "evidence": "Actions[BatchGetImage].Resources; Actions[GetAuthorizationToken] has no Resources",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 5: capability image.pull"
+   ],
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "ecr:BatchGetImage",
+     "resources": [
+      "repository"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "ecr:GetDownloadUrlForLayer",
+     "resources": [
+      "repository"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "ecr:GetAuthorizationToken",
+     "resources": []
+    },
+    {
+     "kind": "iam-resource",
+     "service": "ecr",
+     "name": "repository",
+     "arn": "arn:${Partition}:ecr:${Region}:${Account}:repository/${RepositoryName}"
+    }
+   ]
+  },
+  {
+   "id": "iam.escalation-actions",
+   "claim": "iam:PassRole and sts:AssumeRole apply to a role, lambda:UpdateFunctionCode to a function and secretsmanager:GetSecretValue to a secret.",
+   "status": "verified",
+   "source": "https://servicereference.us-east-1.amazonaws.com/v1/iam/iam.json",
+   "evidence": "Actions[PassRole].Resources in iam.json; the same field in sts.json, lambda.json and secretsmanager.json",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 5: capabilities iam.pass_role_create, sts.assume, lambda.modify and secrets.read"
+   ],
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "iam:PassRole",
+     "resources": [
+      "role"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "sts:AssumeRole",
+     "resources": [
+      "role"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "lambda:UpdateFunctionCode",
+     "resources": [
+      "function"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "lambda:UpdateFunctionConfiguration",
+     "resources": [
+      "function"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "secretsmanager:GetSecretValue",
+     "resources": [
+      "Secret"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "s3:GetObject"
+    },
+    {
+     "kind": "iam-action",
+     "action": "s3:PutObject"
+    },
+    {
+     "kind": "iam-action",
+     "action": "dynamodb:GetItem"
+    },
+    {
+     "kind": "iam-action",
+     "action": "dynamodb:PutItem"
+    },
+    {
+     "kind": "iam-action",
+     "action": "kms:Decrypt",
+     "resources": [
+      "key"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "iam.arn.wildcards-in-segments",
+   "claim": "In a Resource ARN the wildcards * and ? work inside a colon-separated segment, and a * that ends a segment can match past the colon.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_resource.html",
+   "evidence": "section Using wildcards in resource ARNs, first paragraph",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: verified facts",
+    "design 3: match.py ARN matching",
+    "step 3: IAM oracle"
+   ]
+  },
+  {
+   "id": "iam.arn.star-matches-slash",
+   "claim": "In a Resource ARN a * matches every character inside a segment, the forward slash included.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_resource.html",
+   "evidence": "section Using wildcards in resource ARNs, paragraph on the asterisk and the forward slash",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: verified facts",
+    "design 3: match.py ARN matching",
+    "design 5: runtime/* covers runtime endpoints"
+   ]
+  },
+  {
+   "id": "aws.execution-role.documented",
+   "claim": "The execution role AWS documents for a runtime grants ecr:BatchGetImage and ecr:GetDownloadUrlForLayer on repository/* and the three GetWorkloadAccessToken actions on its workload identity.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-permissions.html",
+   "evidence": "second policy under Execution role: Sid ECRImageAccess Resource arn:aws:ecr:us-east-1:123456789012:repository/*; Sid GetAgentAccessToken",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: verified facts",
+    "fixture aws_documented_role",
+    "design 6: execution-role facts"
+   ],
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "ecr:BatchGetImage"
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:GetWorkloadAccessTokenForUserId"
+    }
+   ]
+  },
+  {
+   "id": "aws.execution-role.user-id-token",
+   "claim": "AWS says GetWorkloadAccessTokenForUserId issues tokens for a caller-supplied user id without identity provider verification, and to deny it in production where JWTs are available.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-permissions.html",
+   "evidence": "section Use Amazon Bedrock AgentCore, first paragraph; also runtime-security-best-practices.html, Deny ForUserId where not needed",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: verified facts",
+    "design 5: capability identity.mint_user_token",
+    "design 6: GetWorkloadAccessTokenForUserId allowed"
+   ]
+  },
+  {
+   "id": "aws.execution-role.trust-policy",
+   "claim": "The trust policy AWS documents names the service principal bedrock-agentcore.amazonaws.com with a StringEquals condition on aws:SourceAccount and an ArnLike condition on aws:SourceArn.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-permissions.html",
+   "evidence": "section AgentCore Runtime trust policy: Principal.Service, Condition.StringEquals, Condition.ArnLike",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: verified facts",
+    "design 6: trust policy without source conditions",
+    "step 5: role assembly"
+   ]
+  },
+  {
+   "id": "aws.managed.full-access",
+   "claim": "The managed policy BedrockAgentCoreFullAccess allows bedrock-agentcore:* on every AgentCore ARN, which includes GetWorkloadAccessTokenForUserId.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/aws-managed-policy/latest/reference/BedrockAgentCoreFullAccess.html",
+   "evidence": "JSON policy document, Sid BedrockAgentCoreFullAccess: Action bedrock-agentcore:*, Resource arn:aws:bedrock-agentcore:*:*:*",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 6: full-access managed policy",
+    "step 5: managed policy catalog"
+   ],
+   "checks": [
+    {
+     "kind": "managed-policy",
+     "name": "BedrockAgentCoreFullAccess",
+     "has_deny": false
+    },
+    {
+     "kind": "managed-policy",
+     "name": "AdministratorAccess",
+     "has_deny": false
+    }
+   ]
+  },
+  {
+   "id": "aws.runtime.command-exec",
+   "claim": "InvokeAgentRuntimeCommand runs a shell command inside a live runtime session, in the agent's own container, filesystem and environment, with access to the credentials configured there.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-execute-command.html",
+   "evidence": "opening paragraph; section on the security boundary names the microVM and the credentials inside it",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: verified facts",
+    "design 5: capability runtime.exec is an assume hop",
+    "fixture runtime_shell"
+   ]
+  },
+  {
+   "id": "aws.runtime.command-launch-date",
+   "claim": "Command execution works on agents created after 2026-03-17; older agents need a redeploy.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-execute-command.html",
+   "evidence": "section Prerequisites, note: agents created after March 17, 2026",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: verified facts"
+   ]
+  },
+  {
+   "id": "aws.runtime.command-shell",
+   "claim": "InvokeAgentRuntimeCommandShell opens an interactive shell in a running runtime session over WebSocket and needs its own IAM permission.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-get-started-command-shell.html",
+   "evidence": "opening paragraph and section Prerequisites",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 5: capability runtime.exec"
+   ]
+  },
+  {
+   "id": "aws.runtime.endpoint-authorization",
+   "claim": "Runtime operations are authorized on the runtime and on the endpoint: the caller's identity policy must allow the action on both resources.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/resource-based-policies.html",
+   "evidence": "section Hierarchical authorization for agent runtime and endpoint, first list item",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 5: runtime.invoke and runtime.exec need the runtime and the runtime-endpoint ARN"
+   ],
+   "note": "A grant on exactly one runtime ARN without its runtime-endpoint ARNs does not by itself allow an invoke."
+  },
+  {
+   "id": "aws.resource-policy.oauth-wildcard-principal",
+   "claim": "On a runtime or gateway with OAuth inbound auth a resource policy must use the principal *; callers are authenticated by their token before the policy is evaluated.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/resource-based-policies.html",
+   "evidence": "section on writing policies by authentication type, item OAuth Authentication",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 6: resource policy open to any principal must not fire on JWT-authenticated resources"
+   ],
+   "note": "A wildcard principal is a finding only on a SigV4 resource, and then only without a narrowing condition."
+  },
+  {
+   "id": "aws.resource-policy.supported-resources",
+   "claim": "Resource-based policies are supported on runtimes and their endpoints, gateways and memories, and a resource uses either SigV4 or OAuth inbound auth, never both.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/resource-based-policies.html",
+   "evidence": "opening paragraph and section Supported resources; note under the authentication types",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 6: resource policy open to any principal",
+    "design 3: resource policy input to the evaluator"
+   ]
+  },
+  {
+   "id": "aws.mmds.credentials",
+   "claim": "Code running inside a runtime, code interpreter or browser microVM can read the execution role's credentials from the metadata endpoint, whatever the network mode.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-credentials-management.html",
+   "evidence": "section MicroVM Metadata Service (MMDS), first paragraph and the Important note",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 5: every agent is assumed injected and holds its role",
+    "design 6: sandbox mode with an execution role"
+   ]
+  },
+  {
+   "id": "aws.code-interpreter.sandbox-egress",
+   "claim": "AWS describes Sandbox mode as limited external network access to AWS services such as S3, not as no network access.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/code-interpreter-resource-management.html",
+   "evidence": "list of network modes, item Sandbox mode",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 6: sandbox mode with an execution role"
+   ]
+  },
+  {
+   "id": "aws.gateway.none-unauthenticated",
+   "claim": "A gateway with AuthorizerType NONE performs no inbound authentication or authorization: unauthenticated requests are forwarded to the target.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-inbound-auth.html",
+   "evidence": "section Offloaded inbound authorization, item No Authorization (NONE)",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 4: NONE gateway in the internet zone",
+    "design 5: anonymous gateway entry",
+    "design 6: gateway no auth"
+   ]
+  },
+  {
+   "id": "aws.gateway.authenticate-only",
+   "claim": "An AUTHENTICATE_ONLY gateway verifies the SigV4 signature and makes no authorization decision: any authenticated IAM principal is forwarded to the target.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-inbound-auth.html",
+   "evidence": "section Offloaded inbound authorization, item Authenticate only (AUTHENTICATE_ONLY)",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 4: _tc.inbound_auth",
+    "design 6: gateway no policy engine"
+   ]
+  },
+  {
+   "id": "aws.gateway.authenticate-only-no-identity-rules",
+   "claim": "An AUTHENTICATE_ONLY gateway cannot enforce identity-based Cedar rules: it exposes no typed caller identity to policies.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/memory-gateway-connector.html",
+   "evidence": "section Inbound authorizer types, item AUTHENTICATE_ONLY",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: not yet verified (AUTHENTICATE_ONLY and identity-based Cedar rules)",
+    "design 6: gateway rules"
+   ],
+   "note": "Closed as a negative. A policy engine can still be attached; rules that match on the principal have nothing to match."
+  },
+  {
+   "id": "aws.policy.aws-iam-principal",
+   "claim": "Policy is evaluated on AWS_IAM gateways: the Cedar principal is an AgentCore::IamEntity whose id is the caller's IAM ARN; JWT gateways give an AgentCore::OAuthUser.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/policy-core-concepts.html",
+   "evidence": "section Principal types: AgentCore::OAuthUser and AgentCore::IamEntity",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: not yet verified (Policy on AWS_IAM gateways)",
+    "design 6: gateway no policy engine"
+   ]
+  },
+  {
+   "id": "aws.policy.offloaded-gateways-engine",
+   "claim": "On NONE and AUTHENTICATE_ONLY gateways a policy engine is one of three places AWS names for enforcing authorization; with none of them any caller reaches the target.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-inbound-auth.html",
+   "evidence": "section Offloaded inbound authorization, list after the two types and the Important note",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: not yet verified (Policy on NONE gateways)",
+    "design 6: gateway no policy engine"
+   ]
+  },
+  {
+   "id": "aws.policy.none-no-caller-identity",
+   "claim": "A NONE gateway gives the policy engine no caller identity: temporal policies there are advisory and cannot tell callers apart.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/policy-session-based-temporal.html",
+   "evidence": "note on authorizerType=NONE gateways before Using the session ID with the SDKs",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: not yet verified (Policy on NONE gateways)",
+    "design 6: gateway rules"
+   ]
+  },
+  {
+   "id": "aws.policy.none-principal-type",
+   "claim": "A NONE gateway presents a documented Cedar principal type that principal-scoped policies can match.",
+   "status": "dropped",
+   "reason": "The Policy pages checked on 2026-11-20 define two principal types, for JWT and for AWS_IAM gateways, and none for NONE. No rule may claim identity-based enforcement on a NONE gateway.",
+   "used_by": [
+    "design 6: gateway rules"
+   ]
+  },
+  {
+   "id": "aws.policy.log-only",
+   "claim": "In LOG_ONLY mode a gateway's policy engine evaluates and logs but does not enforce: every tool call succeeds, forbid policies included.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/policy-enforcement-modes.html",
+   "evidence": "first list and section Restrict permission to change enforcement mode",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 6: policy engine in LOG_ONLY",
+    "design 6: policy LOG_ONLY enforcement"
+   ]
+  },
+  {
+   "id": "aws.policy.default-deny",
+   "claim": "An enforcing policy engine denies by default and a forbid wins over a permit.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/policy-core-concepts.html",
+   "evidence": "section on the policy engine, last sentence",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 6: policy unconditional permit-all statement"
+   ]
+  },
+  {
+   "id": "aws.policy.update-gateway-disables",
+   "claim": "bedrock-agentcore:UpdateGateway alone can switch a gateway's engine from ENFORCE to LOG_ONLY or remove it; no separate action or condition key protects the mode.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/policy-enforcement-modes.html",
+   "evidence": "section Restrict permission to change enforcement mode",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 5: capability control.tamper"
+   ],
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:UpdateGateway",
+     "resources": [
+      "gateway"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "aws.gateway.role-shared-by-targets",
+   "claim": "Every target configured with GATEWAY_IAM_ROLE uses the one gateway execution role, whose permissions bound what any caller can do through the gateway.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-outbound-auth.html",
+   "evidence": "best-practice paragraph on the gateway execution role and GATEWAY_IAM_ROLE",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 6: target gateway-role credentials",
+    "design 5: gateway role reach"
+   ]
+  },
+  {
+   "id": "tf.agentcore.resources",
+   "claim": "AWS provider v6.73.0 documents aws_bedrockagentcore_agent_runtime, _gateway, _gateway_target, _code_interpreter, _browser, _memory, _policy_engine, _policy and _workload_identity.",
+   "status": "verified",
+   "source": "https://github.com/hashicorp/terraform-provider-aws/blob/v6.73.0/website/docs/r/bedrockagentcore_agent_runtime.html.markdown",
+   "evidence": "files website/docs/r/bedrockagentcore_agent_runtime.html.markdown and the eight sibling pages at tag v6.73.0",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: verified facts",
+    "design 4: CloudFormation-to-Terraform type table"
+   ],
+   "note": "Names differ from CloudFormation: Runtime is agent_runtime, RuntimeEndpoint is agent_runtime_endpoint, CodeInterpreterCustom is code_interpreter, BrowserCustom is browser. The tag also has _harness, _resource_policy, _api_key_credential_provider and _oauth2_credential_provider."
+  },
+  {
+   "id": "tf.runtime.arguments",
+   "claim": "aws_bedrockagentcore_agent_runtime takes role_arn, network_configuration.network_mode (PUBLIC, VPC), environment_variables and authorizer_configuration, and exports agent_runtime_arn and agent_runtime_id.",
+   "status": "verified",
+   "source": "https://github.com/hashicorp/terraform-provider-aws/blob/v6.73.0/website/docs/r/bedrockagentcore_agent_runtime.html.markdown",
+   "evidence": "Argument Reference and network_configuration block: network_mode valid values PUBLIC, VPC",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: verified facts",
+    "design 4: Terraform shape of a runtime"
+   ]
+  },
+  {
+   "id": "tf.gateway.arguments",
+   "claim": "aws_bedrockagentcore_gateway takes authorizer_type (CUSTOM_JWT, AWS_IAM, NONE, AUTHENTICATE_ONLY), policy_engine_configuration.mode (LOG_ONLY, ENFORCE), exception_level (DEBUG), kms_key_arn and role_arn.",
+   "status": "verified",
+   "source": "https://github.com/hashicorp/terraform-provider-aws/blob/v6.73.0/website/docs/r/bedrockagentcore_gateway.html.markdown",
+   "evidence": "Argument Reference: authorizer_type, exception_level; policy_engine_configuration block: mode",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: verified facts",
+    "design 4: Terraform shape of a gateway"
+   ],
+   "note": "Block names are singular where CloudFormation is plural: custom_claim, interceptor_configuration."
+  },
+  {
+   "id": "tf.gateway-target.target-kinds",
+   "claim": "aws_bedrockagentcore_gateway_target target_configuration takes mcp (api_gateway, connector, lambda, mcp_server, open_api_schema, smithy_model), http (agentcore_runtime, passthrough) and inference (connector, provider).",
+   "status": "verified",
+   "source": "https://github.com/hashicorp/terraform-provider-aws/blob/v6.73.0/website/docs/r/bedrockagentcore_gateway_target.html.markdown",
+   "evidence": "target_configuration Block, http Block, inference Block and mcp Block",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: verified facts",
+    "design 4: target kind"
+   ]
+  },
+  {
+   "id": "tf.gateway-target.credential-blocks",
+   "claim": "Terraform has no credential_provider_type string: credential_provider_configuration holds one of the blocks api_key, caller_iam_credentials, gateway_iam_role, jwt_passthrough or oauth.",
+   "status": "verified",
+   "source": "https://github.com/hashicorp/terraform-provider-aws/blob/v6.73.0/website/docs/r/bedrockagentcore_gateway_target.html.markdown",
+   "evidence": "credential_provider_configuration Block: five optional nested blocks",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 4: CloudFormation and Terraform twins give identical facts",
+    "design 6: target credential rules"
+   ],
+   "note": "The normalizer must derive the provider type from which block is present."
+  },
+  {
+   "id": "tf.interpreter-and-browser.arguments",
+   "claim": "aws_bedrockagentcore_code_interpreter takes network_mode PUBLIC, SANDBOX or VPC and aws_bedrockagentcore_browser PUBLIC or VPC; both take an optional execution_role_arn.",
+   "status": "verified",
+   "source": "https://github.com/hashicorp/terraform-provider-aws/blob/v6.73.0/website/docs/r/bedrockagentcore_code_interpreter.html.markdown",
+   "evidence": "network_configuration block: network_mode valid values; execution_role_arn (Optional), in both pages",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: verified facts",
+    "design 6: code interpreter and browser rules"
+   ]
+  },
+  {
+   "id": "tf.memory-and-engine.encryption",
+   "claim": "aws_bedrockagentcore_memory and aws_bedrockagentcore_policy_engine take an optional encryption_key_arn; without it an AWS managed or AWS owned key is used.",
+   "status": "verified",
+   "source": "https://github.com/hashicorp/terraform-provider-aws/blob/v6.73.0/website/docs/r/bedrockagentcore_memory.html.markdown",
+   "evidence": "Argument Reference: encryption_key_arn (Optional), in both pages",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 6: memory without customer managed key"
+   ]
+  },
+  {
+   "id": "tf.policy.no-enforcement-mode",
+   "claim": "aws_bedrockagentcore_policy in provider v6.73.0 takes definition.cedar.statement and validation_mode and has no enforcement_mode argument.",
+   "status": "verified",
+   "source": "https://github.com/hashicorp/terraform-provider-aws/blob/v6.73.0/website/docs/r/bedrockagentcore_policy.html.markdown",
+   "evidence": "Argument Reference lists definition, name, policy_engine_id, description, region and validation_mode only",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 6: policy LOG_ONLY enforcement is a CloudFormation-only rule for now"
+   ],
+   "note": "For a Terraform policy the enforcement mode is unknown, not ACTIVE."
+  },
+  {
+   "id": "research.mitigant.four-statements",
+   "claim": "Mitigant (2026-06-22) reduces the cross-agent chain to four statements on one role: ecr:BatchGetImage on repository/*, bedrock-agentcore:* on memory/*, bedrock-agentcore:InvokeCodeInterpreter on *, and bedrock-agentcore:InvokeAgentRuntime on runtime/*.",
+   "status": "verified",
+   "source": "https://mitigant.io/en/blog/agentcore-or-agentsore-cross-agent-privilege-escalation-in-bedrock-agentcore",
+   "evidence": "list of four permissions after the paragraph on the wildcard role, under Figure 3",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: verified facts",
+    "fixture shared_wildcard_role",
+    "design 5: the four cross-agent paths"
+   ]
+  },
+  {
+   "id": "research.unit42.wildcard-role",
+   "claim": "Unit 42 (2026-04-08) reports that the starter toolkit's default role applied memory actions to memory/*, InvokeCodeInterpreter to all interpreters, image pulls to repository/* and InvokeAgentRuntime to runtime/*.",
+   "status": "verified",
+   "source": "https://unit42.paloaltonetworks.com/exploit-of-aws-agentcore-iam-god-mode/",
+   "evidence": "sections Cross-Agent Data Access, Indirect Privilege Escalation, ECR Exfiltration and Invoking Other Agents",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: verified facts",
+    "design 5: the four cross-agent paths",
+    "design 6: references"
+   ]
+  },
+  {
+   "id": "research.toolkit.original-statements",
+   "claim": "The starter toolkit role template of 2025-12-03 granted eleven named memory actions on memory/*, interpreter actions on code-interpreter/* and code-interpreter-custom/*, InvokeAgentRuntime and InvokeAgentRuntimeForUser on runtime/*, and image pulls on repository/*.",
+   "status": "verified",
+   "source": "https://github.com/aws/bedrock-agentcore-starter-toolkit/blob/2b492c6d928b5c211d44af23338eb7d7415d1935/src/bedrock_agentcore_starter_toolkit/utils/runtime/templates/execution_role_policy.json.j2",
+   "evidence": "Sids BedrockAgentCoreMemory, BedrockAgentCoreCodeInterpreter, BedrockAgentCoreRuntime and ECRImageAccess: Action and Resource",
+   "checked": "2026-11-20",
+   "used_by": [
+    "fixture shared_wildcard_role",
+    "design 5: the four cross-agent paths"
+   ],
+   "note": "Corrects the plan in two details: the shipped memory statement listed actions, not bedrock-agentcore:*, and the interpreter statement named three ARN globs, not *. Mitigant's four statements are a simplification.",
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:CreateEvent"
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:GetEvent"
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:GetMemory"
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:GetMemoryRecord"
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:ListActors"
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:ListEvents"
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:ListMemoryRecords"
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:ListSessions"
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:DeleteEvent"
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:DeleteMemoryRecord"
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:RetrieveMemoryRecords"
+    }
+   ]
+  },
+  {
+   "id": "research.toolkit.scoped-down",
+   "claim": "The starter toolkit template has since been scoped to the agent's own memory, its own runtime family and the AWS-owned interpreter; repository/* remains only when no repository name is known.",
+   "status": "verified",
+   "source": "https://github.com/aws/bedrock-agentcore-starter-toolkit/commit/98bf2f870744e70b2c5829d09bb004525b113349",
+   "evidence": "commits e548fc7 (2025-12-09) and 98bf2f8 (2026-07-27) on execution_role_policy.json.j2; template at 316fa52",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: not yet verified (Zenity default-role finding)",
+    "docs: roles created before the fix still carry the wildcards"
+   ]
+  },
+  {
+   "id": "research.zenity.default-role-hardened",
+   "claim": "Zenity (2026-10-08) states that AWS hardened the default execution role: on 2026-09-29 it no longer allowed account-wide agent invocation, conversation reads or Secrets Manager access.",
+   "status": "verified",
+   "source": "https://labs.zenity.io/post/agentcorruption-how-a-single-prompt-collapsed-the-entire-cloud-security-model",
+   "evidence": "disclosure timeline, entry September 29th, 2026, and the note under the title",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: not yet verified (Zenity default-role finding)",
+    "design 6: references"
+   ],
+   "note": "Roles created earlier keep their statements, so the rules still matter for existing deployments."
+  },
+  {
+   "id": "research.zenity.metadata-imdsv2",
+   "claim": "Zenity reports AWS's answer on the metadata finding: since 2026-02-14 newly deployed agents use IMDSv2 only; AWS closed the report as informative.",
+   "status": "verified",
+   "source": "https://labs.zenity.io/post/agentcorruption-how-a-single-prompt-collapsed-the-entire-cloud-security-model",
+   "evidence": "disclosure timeline, entry April 12th, 2026",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: not yet verified (Zenity metadata finding)",
+    "design 5: every agent is assumed injected and holds its role"
+   ],
+   "note": "IMDSv2 stops a plain GET through an HTTP tool. Code or a shell inside the microVM still reads the credentials, as fact aws.mmds.credentials says."
+  },
+  {
+   "id": "research.unit42.sandbox-dns",
+   "claim": "Unit 42 (2026-04-07) showed that a Sandbox mode code interpreter could resolve arbitrary public domains, which gives a DNS channel in and out.",
+   "status": "verified",
+   "source": "https://unit42.paloaltonetworks.com/bypass-of-aws-sandbox-network-isolation-mode/",
+   "evidence": "section Proof of Concept: Exploiting the DNS Egress Vector",
+   "checked": "2026-11-20",
+   "used_by": [
+    "design 6: sandbox mode with an execution role"
+   ]
+  },
+  {
+   "id": "research.xm.vector-permissions",
+   "claim": "XM Cyber's eight Bedrock vectors (2026-03-23) name bedrock:, lambda:, s3: and logs: permissions and no bedrock-agentcore: action; lambda:UpdateFunctionCode on an agent's function is the one the design reuses.",
+   "status": "verified",
+   "source": "https://thehackernews.com/2026/03/we-found-eight-attack-vectors-inside.html",
+   "evidence": "numbered sections 1 to 8; permissions named in sections 1, 2, 4, 5, 6, 7 and 8",
+   "checked": "2026-11-20",
+   "used_by": [
+    "plan: not yet verified (XM Cyber mapping)",
+    "design 5: capability lambda.modify",
+    "fixture lambda_target_modify"
+   ],
+   "note": "Read from the Wayback Machine copy of 2026-09-27, because thehackernews.com answered 403 to automated requests. The article's lambda:PublishLayer is not an IAM action; the action is lambda:PublishLayerVersion.",
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "bedrock:PutModelInvocationLoggingConfiguration"
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock:UpdateAgent"
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock:CreateAgent"
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock:CreateAgentActionGroup"
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock:UpdateFlow"
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock:UpdateGuardrail"
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock:DeleteGuardrail"
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock:UpdatePrompt"
+    },
+    {
+     "kind": "iam-action",
+     "action": "lambda:UpdateFunctionCode"
+    },
+    {
+     "kind": "iam-action",
+     "action": "lambda:PublishLayerVersion"
+    },
+    {
+     "kind": "iam-action",
+     "action": "s3:GetObject"
+    },
+    {
+     "kind": "iam-action",
+     "action": "s3:DeleteObject"
+    },
+    {
+     "kind": "iam-no-action",
+     "action": "lambda:PublishLayer"
+    }
+   ]
+  },
+  {
+   "id": "research.xm.agentcore-mapping",
+   "claim": "XM Cyber's vectors map to bedrock-agentcore permissions.",
+   "status": "dropped",
+   "reason": "The article names no bedrock-agentcore action; its agent vectors are about Bedrock Agents (bedrock:UpdateAgent and others). Nothing in the AgentCore catalog may cite XM Cyber except lambda.modify.",
+   "used_by": [
+    "design 5: capability catalog citations"
+   ]
+  },
+  {
+   "id": "research.runtime-command.no-published-chain",
+   "claim": "No published attack chain uses InvokeAgentRuntimeCommand.",
+   "status": "dropped",
+   "reason": "A negative that no source states. BeyondTrust's AgentCore articles could not be read: beyondtrust.com answered 403 to curl and to the fetch tool, and the Wayback Machine holds no copy.",
+   "used_by": [
+    "design 5: capability runtime.exec is tagged docs-derived"
+   ]
+  },
+  {
+   "id": "research.beyondtrust.findings",
+   "claim": "BeyondTrust's AgentCore findings (code interpreter privilege escalation, sandbox breakout, SDK command injection).",
+   "status": "dropped",
+   "reason": "beyondtrust.com answered 403 to automated requests on 2026-11-20 and the Wayback Machine holds no copy of the three articles, so no rule or capability may cite them until someone reads them.",
+   "used_by": [
+    "design 6: references"
+   ]
+  }
+ ]
+}
