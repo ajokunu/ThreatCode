@@ -1,0 +1,129 @@
+# Reference resolution: IAM policies wherever they sit in a template.
+# Hand-written with short-form intrinsic tags. policies.template.json is its twin in the
+# shape "cdk synth" writes: both must resolve to the same segments.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Reference resolution fixture, YAML twin
+
+Parameters:
+  Prefix:
+    Type: String
+    Default: reports
+  Stage:
+    Type: String
+    Default: dev
+
+Mappings:
+  Accounts:
+    audit:
+      Id: "111122223333"
+
+Conditions:
+  IsProd: !Equals [!Ref Stage, prod]
+
+Resources:
+  DataBucket:
+    Type: AWS::S3::Bucket
+
+  DataKey:
+    Type: AWS::KMS::Key
+    Properties:
+      EnableKeyRotation: true
+
+  JobsQueue:
+    Type: AWS::SQS::Queue
+
+  ReadPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: s3:GetObject
+            Resource:
+              - !GetAtt DataBucket.Arn
+              - !Sub "${DataBucket.Arn}/*"
+
+  AppRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      ManagedPolicyArns:
+        - !Ref ReadPolicy
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/ReadOnlyAccess"
+      Policies:
+        - PolicyName: inline
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Objects
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource:
+                  # Fn::Sub over Fn::GetAtt: a node attribute, then literal text
+                  - !Sub "${DataBucket.Arn}/${Prefix}/*"
+                  # Ref gives the bucket name; the ARN is built around it
+                  - !Sub "arn:${AWS::Partition}:s3:::${DataBucket}"
+                  # ${!...} is literal text: an IAM policy variable, not a reference
+                  - !Sub "arn:aws:s3:::home-bucket/${!aws:username}/*"
+              - Sid: Queue
+                Effect: Allow
+                Action: sqs:SendMessage
+                # Only in production; otherwise the property is not set
+                Resource: !If [IsProd, !GetAtt JobsQueue.Arn, !Ref AWS::NoValue]
+              - Sid: Logs
+                Effect: Allow
+                Action: logs:PutLogEvents
+                Resource: !Sub
+                  - "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/app/${Queue}:*"
+                  - Queue: !GetAtt JobsQueue.QueueName
+              - Sid: Decrypt
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  ArnEquals:
+                    kms:ResourceArn: !GetAtt DataKey.Arn
+                  StringEquals:
+                    aws:ResourceAccount: !FindInMap [Accounts, audit, Id]
+              - Sid: Shared
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !ImportValue shared-bucket-arn
+
+  WritePolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: write
+      Roles:
+        - !Ref AppRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: sqs:ReceiveMessage
+            Resource: !GetAtt JobsQueue.Arn
+
+  DataBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref DataBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !GetAtt AppRole.Arn
+            Action: s3:GetObject
+            Resource: !Join ["", [!GetAtt DataBucket.Arn, "/*"]]

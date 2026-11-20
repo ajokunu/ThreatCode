@@ -148,6 +148,8 @@ class InfraGraph:
             module=resource.module,
             boundary=resource.boundary,
             evidence=resource.evidence,
+            references=resource.references,
+            resolved=resource.resolved,
         )
         self._nodes[resource.address] = node
         self._graph.add_node(resource.address)

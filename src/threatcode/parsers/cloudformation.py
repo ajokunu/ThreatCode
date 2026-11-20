@@ -2,14 +2,25 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from threatcode.exceptions import ParseError
+from threatcode.ir.values import budget_for, collect_references
 from threatcode.parsers.base import BaseParser, ParsedOutput, ParsedResource
+from threatcode.parsers.cloudformation_refs import TemplateResolver
+
+logger = logging.getLogger(__name__)
 
 
 class CloudFormationParser(BaseParser):
-    """Parse CloudFormation YAML/JSON templates."""
+    """Parse CloudFormation YAML/JSON templates.
+
+    Every resource also carries its properties with the intrinsic functions followed
+    (``resolved``) and the resources each property refers to (``references``); see
+    ``threatcode.parsers.cloudformation_refs``. ``dependencies`` stay what ``DependsOn``
+    declares: a reference does not add a dependency edge.
+    """
 
     def parse(self, data: Any, source_path: str = "") -> ParsedOutput:
         if not isinstance(data, dict):
@@ -18,6 +29,9 @@ class CloudFormationParser(BaseParser):
         resources_block = data.get("Resources", {})
         if not resources_block:
             raise ParseError("CloudFormation template has no Resources block")
+
+        budget = budget_for(data)
+        resolver = TemplateResolver(data, budget)
 
         resources: list[ParsedResource] = []
         for logical_id, definition in resources_block.items():
@@ -30,6 +44,7 @@ class CloudFormationParser(BaseParser):
             if isinstance(depends_on, str):
                 depends_on = [depends_on]
 
+            resolved = resolver.resolve_properties(properties)
             resources.append(
                 ParsedResource(
                     resource_type=_cfn_to_terraform_type(cfn_type),
@@ -39,17 +54,28 @@ class CloudFormationParser(BaseParser):
                     properties=properties,
                     dependencies=depends_on,
                     source_location=source_path,
+                    references=collect_references(resolved),
+                    resolved=resolved,
                 )
             )
+
+        metadata: dict[str, Any] = {
+            "template_version": data.get("AWSTemplateFormatVersion", ""),
+            "description": data.get("Description", ""),
+        }
+        if budget.exhausted:
+            logger.warning(
+                "%s holds more values than are resolved; the values past the limit are "
+                "reported as unknown",
+                source_path or "The CloudFormation template",
+            )
+            metadata["resolution_truncated"] = True
 
         return ParsedOutput(
             resources=resources,
             source_path=source_path,
             format_type="cloudformation",
-            metadata={
-                "template_version": data.get("AWSTemplateFormatVersion", ""),
-                "description": data.get("Description", ""),
-            },
+            metadata=metadata,
         )
 
 

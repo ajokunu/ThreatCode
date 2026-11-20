@@ -350,12 +350,6 @@ def _require_nodes(graph: InfraGraph, edges: set[tuple[str, str]]) -> None:
     _require(not missing, f"the fixture must define these resources: {sorted(missing)}")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="defect 6: Terraform plan reference extraction ignores references inside nested "
-    "blocks; fixed in plan step 4",
-)
 @pytest.mark.parametrize(
     "edge",
     [
@@ -380,12 +374,6 @@ def test_plan_reference_inside_nested_block_is_a_dependency(edge: tuple[str, str
     assert edge in edges
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="defect 6: Terraform plan reference extraction loses count and for_each instances "
-    "because configuration addresses carry no index; fixed in plan step 4",
-)
 @pytest.mark.parametrize(
     "expected",
     [
@@ -423,12 +411,6 @@ def test_plan_count_and_for_each_instances_have_dependencies(
     assert expected <= edges, f"missing: {sorted(expected - edges)}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="defect 6: Terraform plan reference extraction does not module-qualify implicit "
-    "references inside modules; fixed in plan step 4",
-)
 def test_plan_implicit_reference_inside_module_is_module_qualified() -> None:
     graph = _plan_graph("tf_refs_module.plan.json")
     edges = _dependency_edges(graph)
