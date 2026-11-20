@@ -458,7 +458,10 @@ class TestShapeTraps:
         single = parse_policy(document(allow("s3:GetObject"))["Statement"][0])
         listed = parse_policy([allow("s3:GetObject")])
         wrapped = parse_policy({"Statement": allow("s3:GetObject")})
-        assert single == listed == wrapped
+        assert single == listed
+        assert single.statements == wrapped.statements
+        # Rule: only a document says which language version its statements are in
+        assert wrapped.version_known and not single.version_known
 
     def test_action_string_and_action_list_parse_alike(self) -> None:
         # Rule: Action may be one string or a list of them
@@ -474,6 +477,103 @@ class TestShapeTraps:
         # Rule: YAML turns an unquoted 2012-10-17 into a date; it is still that version
         parsed = parse_policy({"Version": datetime.date(2012, 10, 17), "Statement": []})
         assert parsed.version == "2012-10-17"
+
+
+BARE_HOME = "arn:aws:s3:::b/${aws:username}/*"
+
+
+class TestStatementsWithoutADocument:
+    """Rule: with no document there is no Version, and neither reading of ${...} is taken."""
+
+    @pytest.mark.parametrize(
+        ("statements", "resource", "bare", "as_2008", "as_2012"),
+        [
+            pytest.param(
+                [allow("s3:GetObject"), deny("s3:GetObject", BARE_HOME)],
+                "arn:aws:s3:::b/alice/x",
+                CONDITIONAL,
+                DEFINITE,
+                CONDITIONAL,
+                id="a Deny on a variable may apply: the 2012 reading keeps MUST honest",
+            ),
+            pytest.param(
+                [allow("s3:GetObject"), deny("s3:GetObject", BARE_HOME)],
+                "arn:aws:s3:::b/${aws:username}/x",
+                CONDITIONAL,
+                None,
+                CONDITIONAL,
+                id="a Deny on the literal text may not apply: the 2012 reading keeps MAY whole",
+            ),
+            pytest.param(
+                [allow("s3:GetObject", BARE_HOME)],
+                "arn:aws:s3:::b/${aws:username}/x",
+                UNKNOWN,
+                DEFINITE,
+                UNKNOWN,
+                id="an Allow on the literal text is not certain",
+            ),
+            pytest.param(
+                [allow("s3:GetObject", BARE_HOME)],
+                "arn:aws:s3:::b/alice/x",
+                UNKNOWN,
+                None,
+                UNKNOWN,
+                id="an Allow on a variable is not ruled out",
+            ),
+            pytest.param(
+                [allow("s3:GetObject", "arn:aws:s3:::b/${$}5")],
+                "arn:aws:s3:::b/$5",
+                UNKNOWN,
+                None,
+                DEFINITE,
+                id="the dollar escape may be a dollar",
+            ),
+            pytest.param(
+                [allow("s3:GetObject", "arn:aws:s3:::b/${$}5")],
+                "arn:aws:s3:::b/${$}5",
+                UNKNOWN,
+                DEFINITE,
+                None,
+                id="the dollar escape may be itself",
+            ),
+            pytest.param(
+                [allow("s3:GetObject", "arn:aws:s3:::b/*")],
+                "arn:aws:s3:::b/x",
+                DEFINITE,
+                DEFINITE,
+                DEFINITE,
+                id="without ${ the version makes no difference",
+            ),
+        ],
+    )
+    def test_the_answer_holds_under_both_versions(
+        self,
+        statements: list[dict[str, Any]],
+        resource: str,
+        bare: Certainty | None,
+        as_2008: Certainty | None,
+        as_2012: Certainty | None,
+    ) -> None:
+        def answer(parsed: Any) -> Certainty | None:
+            return decide(PolicySet(identity=(parsed,)), "s3:GetObject", resource).certainty
+
+        rank = {None: 0, UNKNOWN: 1, CONDITIONAL: 2, DEFINITE: 3}
+        got = answer(parse_policy(statements))
+        older = answer(parse_policy(document(*statements, version="2008-10-17")))
+        newer = answer(parse_policy(document(*statements)))
+        assert (got, older, newer) == (bare, as_2008, as_2012)
+        # Conservative in both directions: in MAY when either version is, MUST only when both are
+        assert got is not None or (older is None and newer is None)
+        assert rank[got] <= max(rank[older], rank[newer])
+        if got is DEFINITE:
+            assert older is DEFINITE and newer is DEFINITE
+
+    def test_a_bare_statement_and_a_bare_list_are_read_the_same_way(self) -> None:
+        single = parse_policy(deny("s3:GetObject", BARE_HOME))
+        listed = parse_policy([deny("s3:GetObject", BARE_HOME)])
+        assert single == listed and not single.version_known
+        (resource,) = single.statements[0].resources or ()
+        assert not resource.is_known
 
 
 class TestSizeTraps:

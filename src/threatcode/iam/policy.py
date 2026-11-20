@@ -10,12 +10,20 @@ Three things a caller can rely on:
 - A policy that cannot be read is never mistaken for one that allows nothing.
   ``parse_policy`` raises :class:`PolicyParseError`; ``load_policy`` returns an
   :class:`OpaquePolicy` instead, which the evaluator treats as "may allow and
-  may deny anything". A :class:`Policy` with no statements allows nothing.
+  may deny anything". A caller that knows an unreadable policy holds no Deny
+  says so with ``OpaquePolicy(allow_only=True)``. A :class:`Policy` with no
+  statements allows nothing.
 - Text that is not known statically stays visible. Every action, resource,
   principal and condition value is a :class:`PolicyValue`: a sequence of
   :class:`Known` and :class:`Unresolved` segments. A reference resolver builds
   these for values such as CloudFormation ``Fn::Sub`` and ``Fn::Join`` results
-  and passes them in wherever a string is accepted.
+  and passes them in wherever a string is accepted. :class:`Unresolved` says
+  what its fields promise to the matcher; a resolver that knows less leaves
+  them at their defaults, which promise nothing. Text that a resolver puts in
+  as known is read as the policy language reads it, ``${...}`` included.
+- The language version is never guessed. A document without ``Version`` is a
+  2008-10-17 policy, as in AWS. Statements handed over without a document
+  have no version at all, and ``${...}`` in them is read both ways at once.
 - Input size is capped (``MAX_*`` below), and no step recurses to a depth the
   input controls.
 
@@ -29,7 +37,7 @@ from __future__ import annotations
 import datetime
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import TypeAlias
 
@@ -90,19 +98,59 @@ class Unresolved:
 
     ``ref`` names what the text stands for, for example a template parameter,
     an attribute of another resource, or a policy variable. Two segments with
-    the same non-empty ``ref`` hold the same text, so a pattern and a target
-    that both carry it can be matched exactly even though the text itself is
-    unknown. An empty ``ref`` is anonymous and equals nothing, not even itself.
+    the same non-empty ``ref`` hold the same text, whatever else each of them
+    says about it. An empty ``ref`` is anonymous and equals nothing, not even
+    itself.
 
-    ``colons`` is the number of colons in the text when that is known: 0 for a
-    region, an account id or a resource name, 5 (or more) for a whole ARN. The
-    ARN matcher needs it to tell which ARN segment a later wildcard is in, and
-    a segment without colons can be matched by a wildcard that stops at one.
-    None means the count is not known.
+    ``literal`` promises that the text stands for itself where a pattern is
+    expected: it holds no ``*``, no ``?`` and no ``${``. Set it for text AWS
+    generates or constrains (an ARN, id or name of a resource that exists, a
+    region, an account id, a partition). Leave it False for anything a person
+    may have typed, such as a template parameter, and for policy variables.
+    Because one ``ref`` is one text, the promise made by one segment holds
+    for every segment that carries the same ``ref``.
+
+    ``colons`` is the number of ``:`` characters in the text, when that is
+    known: 0 for a region, an account id or a resource name, 5 (or more) for
+    a whole ARN. None means the count is not known. The count is used only
+    where the text stands for itself, and ignored everywhere else:
+
+    - In literal text (a request ARN, a principal) and in a pattern segment
+      that is ``literal``, 0 says that the text holds no colon: a wildcard
+      that stops at a colon can match all of it, and it cannot be equal to
+      text that has one. Any count also places what follows it in a pattern:
+      which ARN segment a later wildcard is in follows from the colons
+      before it.
+    - In a pattern (an ``Action``, ``Resource`` or ``ArnLike`` value) without
+      ``literal`` the text may itself hold a wildcard, and under the
+      2012-10-17 rules a policy variable. A ``*`` has no colon and still
+      matches ``a:b``, and ``${aws:username}`` matches text with any number
+      of colons and not its own characters. Such a segment may match any
+      text at all, and nothing is known about where the wildcards after it
+      stand.
+
+    What two segments with one ``ref`` prove therefore depends on where they
+    are. In literal text they are equal. A pattern segment matches a text
+    segment for certain only when one of the two is ``literal``. Two pattern
+    segments match the same texts when one of them is ``literal``, or when
+    both stand at the same place in their patterns, where the wildcards and
+    variables the text may hold mean the same in both.
+
+    One thing is not modeled: a ``${...}`` that opens in the text of one
+    segment and closes in another, or in the known text beside it. A variable
+    is taken to lie within one piece, except that known text after a ``${``
+    that is never closed is not trusted.
+
+    ``node`` says that the text is an attribute of a resource that the same
+    template or plan creates, as opposed to a pseudo parameter, a parameter or
+    anything else. ``classify_resource`` reads it to tell a grant scoped to one
+    resource from every other kind.
     """
 
     ref: str = ""
     colons: int | None = None
+    literal: bool = False
+    node: bool = False
 
 
 Segment: TypeAlias = Known | Unresolved
@@ -117,13 +165,20 @@ class PolicyValue:
     Whether the known text is a wildcard pattern or literal text depends on
     where the value is used: an ``Action`` or ``Resource`` entry is a pattern,
     a request ARN is literal.
+
+    ``size`` is the number of known characters plus the number of unresolved
+    segments; it is what the length cap counts. It is worked out once, when the
+    value is built, so that checking the cap costs nothing however long the
+    value is.
     """
 
     segments: tuple[Segment, ...] = ()
+    size: int = field(default=0, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         merged: list[Segment] = []
         pending: list[str] = []
+        size = 0
         for segment in self.segments:
             if isinstance(segment, Known):
                 pending.append(segment.text)
@@ -132,11 +187,15 @@ class PolicyValue:
             pending.clear()
             if text:
                 merged.append(Known(text))
+                size += len(text)
             merged.append(segment)
+            size += 1
         text = "".join(pending)
         if text:
             merged.append(Known(text))
+            size += len(text)
         object.__setattr__(self, "segments", tuple(merged))
+        object.__setattr__(self, "size", size)
 
     @classmethod
     def known(cls, text: str) -> PolicyValue:
@@ -177,11 +236,6 @@ class PolicyValue:
     def is_unresolved(self) -> bool:
         """True when no part of the text is known."""
         return bool(self.segments) and not any(isinstance(s, Known) for s in self.segments)
-
-    @property
-    def size(self) -> int:
-        """Known characters plus unresolved segments; what the length cap counts."""
-        return sum(len(s.text) if isinstance(s, Known) else 1 for s in self.segments)
 
     def __str__(self) -> str:
         return "".join(
@@ -360,11 +414,18 @@ class Policy:
     ``version`` is None when the document has no ``Version`` element; AWS then
     applies the 2008-10-17 rules, under which ``${...}`` is literal text.
     ``source`` is a caller-chosen label used when a decision cites a statement.
+
+    ``version_known`` is False when the statements came without a document (a
+    bare statement or a list of them), so nothing says which version applies.
+    Each ``${...}`` in such statements is an unresolved segment: it may be the
+    literal text or the value of a variable, and the evaluator commits to
+    neither.
     """
 
     statements: tuple[Statement, ...]
     version: str | None = None
     source: str = ""
+    version_known: bool = True
 
 
 @dataclass(frozen=True)
@@ -374,10 +435,18 @@ class OpaquePolicy:
     The evaluator assumes it may allow anything and may deny anything, so it
     adds reach of ``unknown`` certainty and keeps every other grant out of the
     ``definite`` set.
+
+    ``allow_only`` is for a policy that is known to hold no Deny statement
+    although its text is not available, such as an AWS managed policy that is
+    not vendored. It still adds reach of ``unknown`` certainty, to any action
+    on any resource, but it leaves the answers that come from the other
+    policies as they are. Set it only on that knowledge: a Deny that was
+    promised away turns a wrong ``definite`` into a false finding.
     """
 
     reason: str
     source: str = ""
+    allow_only: bool = False
 
 
 PolicyDocument: TypeAlias = Policy | OpaquePolicy
@@ -401,9 +470,16 @@ def parse_policy(document: object, *, source: str = "") -> Policy:
     or condition value becomes an :class:`Unresolved` segment whose ``ref`` is
     the variable as written. ``${$}`` becomes a literal dollar sign; ``${*}``
     and ``${?}`` stay unresolved because a pattern cannot express a literal
-    wildcard character. Under 2008-10-17, or with no ``Version``, the text is
-    kept literally. A bare statement or list has no ``Version``; wrap it in a
-    document to choose one.
+    wildcard character. Under 2008-10-17, and in a document with no
+    ``Version``, which AWS reads as 2008-10-17, the text is kept literally.
+
+    A bare statement or a list of statements is not a document, so its version
+    is not known and the result has ``version_known`` False. Every ``${...}``
+    in it, ``${$}`` included, becomes an unresolved segment, which stands for
+    the literal text as well as for any value of a variable: nothing that
+    either version allows is lost, and nothing is ``definite`` that one of
+    them does not allow. Wrap the statements in a document to choose a
+    version.
 
     Raises:
         PolicyParseError: if the input is not valid JSON, is not shaped like a
@@ -413,11 +489,13 @@ def parse_policy(document: object, *, source: str = "") -> Policy:
     """
     data = _decode(document)
     version: str | None = None
+    version_known = False
     raw_statements: object = data
     if isinstance(data, Mapping):
         if "Statement" in data:
             _only_keys(data, _DOCUMENT_KEYS, "policy document")
             version = _version(data.get("Version"))
+            version_known = True
             raw_statements = data["Statement"]
         elif "Effect" not in data:
             raise PolicyParseError(
@@ -437,9 +515,18 @@ def parse_policy(document: object, *, source: str = "") -> Policy:
         raise PolicyLimitError(f"policy has {len(items)} statements, the cap is {MAX_STATEMENTS}")
 
     counter = _ValueCounter()
-    expand = version == VERSION_2012
-    statements = tuple(_statement(item, index, expand, counter) for index, item in enumerate(items))
-    return Policy(statements=statements, version=version, source=source)
+    if not version_known:
+        variables = _Variables.EITHER
+    elif version == VERSION_2012:
+        variables = _Variables.EXPANDED
+    else:
+        variables = _Variables.LITERAL
+    statements = tuple(
+        _statement(item, index, variables, counter) for index, item in enumerate(items)
+    )
+    return Policy(
+        statements=statements, version=version, source=source, version_known=version_known
+    )
 
 
 def load_policy(document: object, *, source: str = "") -> PolicyDocument:
@@ -453,6 +540,17 @@ def load_policy(document: object, *, source: str = "") -> PolicyDocument:
         return parse_policy(document, source=source)
     except PolicyParseError as error:
         return OpaquePolicy(reason=str(error), source=source)
+
+
+class _Variables(Enum):
+    """How ``${...}`` in a resource or condition value is read."""
+
+    # 2008-10-17: the text stands for itself
+    LITERAL = "literal"
+    # 2012-10-17: a policy variable, and ${$} is a dollar sign
+    EXPANDED = "expanded"
+    # Version not known: unresolved, so that both readings stay possible
+    EITHER = "either"
 
 
 class _ValueCounter:
@@ -529,7 +627,7 @@ def _version(raw: object) -> str | None:
     return text
 
 
-def _statement(raw: object, index: int, expand: bool, counter: _ValueCounter) -> Statement:
+def _statement(raw: object, index: int, variables: _Variables, counter: _ValueCounter) -> Statement:
     where = f"statement {index}"
     if not isinstance(raw, Mapping):
         raise PolicyParseError(f"{where} is {_describe(raw)}, expected a mapping")
@@ -541,16 +639,16 @@ def _statement(raw: object, index: int, expand: bool, counter: _ValueCounter) ->
     resource = _either(raw, "Resource", "NotResource", where)
     principal = _either(raw, "Principal", "NotPrincipal", where)
     conditions, condition_unresolved = _conditions(
-        raw.get("Condition"), f"{where} Condition", expand, counter
+        raw.get("Condition"), f"{where} Condition", variables, counter
     )
     return Statement(
         effect=_effect(raw.get("Effect"), where),
-        actions=_strings(action[0], f"{where} {action[1]}", False, counter),
+        actions=_strings(action[0], f"{where} {action[1]}", _Variables.LITERAL, counter),
         not_action=action[1] == "NotAction",
         resources=(
             None
             if resource is None
-            else _strings(resource[0], f"{where} {resource[1]}", expand, counter)
+            else _strings(resource[0], f"{where} {resource[1]}", variables, counter)
         ),
         not_resource=resource is not None and resource[1] == "NotResource",
         principals=(
@@ -624,7 +722,7 @@ def _capped(value: PolicyValue, where: str) -> PolicyValue:
 
 
 def _strings(
-    raw: object, where: str, expand: bool, counter: _ValueCounter
+    raw: object, where: str, variables: _Variables, counter: _ValueCounter
 ) -> tuple[PolicyValue, ...]:
     """Action or resource values: strings only."""
     values: list[PolicyValue] = []
@@ -635,8 +733,7 @@ def _strings(
             value = PolicyValue.known(item)
         else:
             raise PolicyParseError(f"{where} holds {_describe(item)}, expected a string")
-        value = _capped(value, where)
-        values.append(_expand_variables(value) if expand else value)
+        values.append(_expand_variables(_capped(value, where), variables))
     return tuple(values)
 
 
@@ -677,7 +774,7 @@ def _principals(raw: object, where: str, counter: _ValueCounter) -> tuple[Princi
 
 
 def _conditions(
-    raw: object, where: str, expand: bool, counter: _ValueCounter
+    raw: object, where: str, variables: _Variables, counter: _ValueCounter
 ) -> tuple[tuple[ConditionClause, ...], bool]:
     if raw is None:
         return (), False
@@ -701,14 +798,14 @@ def _conditions(
                 raise PolicyParseError(f"{where}.{operator} has a key that is not a string")
             spot = f"{where}.{operator}.{key}"
             values = tuple(
-                _condition_value(item, spot, expand)
+                _condition_value(item, spot, variables)
                 for item in _items(entries, spot, counter, allow_empty=True)
             )
             clauses.append(ConditionClause(operator=operator, key=key, values=values))
     return tuple(clauses), unresolved
 
 
-def _condition_value(raw: object, where: str, expand: bool) -> PolicyValue:
+def _condition_value(raw: object, where: str, variables: _Variables) -> PolicyValue:
     """A condition value: a string, or the number, Boolean or date YAML and JSON allow."""
     if isinstance(raw, PolicyValue):
         value = raw
@@ -724,16 +821,28 @@ def _condition_value(raw: object, where: str, expand: bool) -> PolicyValue:
         value = PolicyValue.known(raw.isoformat())
     else:
         raise PolicyParseError(f"{where} holds {_describe(raw)}, expected a scalar")
-    value = _capped(value, where)
-    return _expand_variables(value) if expand else value
+    return _expand_variables(_capped(value, where), variables)
 
 
-def _expand_variables(value: PolicyValue) -> PolicyValue:
-    """Replace each ``${...}`` in the known text with an unresolved segment."""
+def _expand_variables(value: PolicyValue, variables: _Variables) -> PolicyValue:
+    """Replace each ``${...}`` in the known text with an unresolved segment.
+
+    ``${$}`` is a dollar sign only where the version is known to be 2012-10-17.
+    Where it is not known, the same text may also stand for itself.
+    """
+    if variables is _Variables.LITERAL:
+        return value
+    escapes = variables is _Variables.EXPANDED
     parts: list[Segment] = []
+    unclosed = False
     for segment in value.segments:
         if isinstance(segment, Unresolved):
             parts.append(segment)
+            continue
+        if unclosed:
+            # The brace that closes the variable may be in this text: none of it
+            # can be trusted to stand for itself
+            parts.append(Unresolved())
             continue
         text = segment.text
         start = 0
@@ -747,8 +856,10 @@ def _expand_variables(value: PolicyValue) -> PolicyValue:
             if closing < 0:
                 # No closing brace: nothing after this point can be trusted as literal
                 parts.append(Unresolved(text[opening:]))
+                unclosed = True
                 break
             variable = text[opening : closing + 1]
-            parts.append(Known("$") if variable == "${$}" else Unresolved(variable))
+            dollar = escapes and variable == "${$}"
+            parts.append(Known("$") if dollar else Unresolved(variable))
             start = closing + 1
     return PolicyValue(tuple(parts))

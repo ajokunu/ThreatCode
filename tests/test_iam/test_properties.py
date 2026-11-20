@@ -20,6 +20,7 @@ from tests.test_iam.builders import (
     PROPERTY,
     RANK,
     ROLE,
+    UNKNOWN,
     allow,
     document,
     reference_action_match,
@@ -27,16 +28,24 @@ from tests.test_iam.builders import (
 )
 from threatcode.iam import (
     AnonymousCaller,
+    Assumption,
+    Binding,
     Certainty,
     Grant,
+    OpaquePolicy,
     Policy,
     PolicyParseError,
     PolicySet,
     PolicyValue,
+    Premises,
+    ScopeKind,
     ServiceCaller,
     Tri,
+    Unresolved,
+    classify_resource,
     decide,
     grants,
+    has_wildcard,
     load_policy,
     match_arn,
     parse_policy,
@@ -223,28 +232,17 @@ class TestUnknownValues:
     def test_an_unresolved_policy_value_never_removes_may_and_never_adds_must(
         self, world: World, data: st.DataObject
     ) -> None:
-        slots = [
-            (statement, key, index)
-            for statement_list in [*world.identity, *([world.boundary] if world.boundary else [])]
-            for statement in statement_list
-            for key in ("Action", "NotAction", "Resource", "NotResource")
-            for index in range(len(statement.get(key, [])))
-        ]
+        slots = value_slots(world)
         if not slots:
             return
         before = verdicts(world.policies())
 
         blurred = copy.deepcopy(world)
-        blurred_slots = [
-            (statement, key, index)
-            for statement_list in [*blurred.identity, *([blurred.boundary] or [])]
-            if statement_list is not None
-            for statement in statement_list
-            for key in ("Action", "NotAction", "Resource", "NotResource")
-            for index in range(len(statement.get(key, [])))
-        ]
-        statement, key, index = blurred_slots[data.draw(st.integers(0, len(slots) - 1))]
-        statement[key][index] = PolicyValue.unresolved()
+        statement, key, index = value_slots(blurred)[data.draw(st.integers(0, len(slots) - 1))]
+        # What is known about the text does not change what it may be in a pattern
+        statement[key][index] = PolicyValue.of(
+            Unresolved(colons=data.draw(st.sampled_from([None, 0, 5])))
+        )
         after = verdicts(blurred.policies())
 
         for request in REQUESTS:
@@ -294,6 +292,216 @@ class TestGrantsAgreeWithDecisions:
                 assert any(
                     scope_holds(grant, resource) is not Tri.NO for grant in grants(policies, action)
                 ), (action, resource)
+
+
+class TestWhatProducedTheAnswer:
+    @PROPERTY
+    @given(WORLDS)
+    def test_a_grant_names_exactly_the_patterns_that_match_the_request(self, world: World) -> None:
+        policies = world.policies()
+        for action, resource in REQUESTS:
+            decision = decide(policies, action, resource)
+            assert bool(decision.decisive) is decision.may, (action, resource)
+            for grant in decision.grants:
+                assert grant.resources is not None
+                if grant.not_resource:
+                    assert grant.matched == ()
+                    continue
+                hits = [p for p in grant.resources if match_arn(p, resource) is Tri.YES]
+                assert hits and list(grant.matched) == hits, (action, resource)
+
+    @PROPERTY
+    @given(WORLDS)
+    def test_the_kind_of_a_matched_pattern_says_how_far_the_grant_reaches(
+        self, world: World
+    ) -> None:
+        policies = world.policies()
+        for action, resource in REQUESTS:
+            for grant in decide(policies, action, resource).grants:
+                for pattern in grant.matched:
+                    kind = classify_resource(pattern).kind
+                    reach = [r for r in RESOURCES if match_arn(pattern, r) is Tri.YES]
+                    if kind is ScopeKind.EVERYTHING:
+                        assert reach == RESOURCES
+                    elif kind is ScopeKind.LITERAL:
+                        assert reach == [resource] and pattern.text == resource
+                    else:
+                        assert kind is ScopeKind.GLOB and has_wildcard(pattern)
+
+
+def value_slots(world: World) -> list[tuple[dict[str, Any], str, int]]:
+    """Every action and resource value of a world, as (statement, element, index)."""
+    return [
+        (statement, key, index)
+        for statement_list in [*world.identity, *([world.boundary] if world.boundary else [])]
+        for statement in statement_list
+        for key in ("Action", "NotAction", "Resource", "NotResource")
+        for index in range(len(statement.get(key, [])))
+    ]
+
+
+class TestPremises:
+    """One value of a world is replaced by a reference to the text it had."""
+
+    @staticmethod
+    def referring(world: World, data: st.DataObject) -> tuple[World, str] | None:
+        if not value_slots(world):
+            return None
+        blurred = copy.deepcopy(world)
+        slots = value_slots(blurred)
+        statement, key, index = slots[data.draw(st.integers(0, len(slots) - 1))]
+        text = statement[key][index]
+        before, after = data.draw(st.sampled_from([("", ""), ("", text[-1]), (text[0], "")]))
+        middle = text[len(before) : len(text) - len(after)]
+        statement[key][index] = PolicyValue.of(before, Unresolved("R"), after)
+        return blurred, middle
+
+    @PROPERTY
+    @given(WORLDS, st.data())
+    def test_a_binding_gives_the_answer_that_the_text_itself_gives(
+        self, world: World, data: st.DataObject
+    ) -> None:
+        drawn = self.referring(world, data)
+        if drawn is None:
+            return
+        blurred, text = drawn
+        bound = Premises(bindings=(Binding("R", text),))
+        written, policies = world.policies(), blurred.policies()
+        for action, resource in REQUESTS:
+            got = decide(policies, action, resource, premises=bound)
+            assert got.certainty is decide(written, action, resource).certainty, (action, resource)
+            assert got.assumptions == ()
+        for action in ACTIONS:
+            assert [g.certainty for g in grants(policies, action, premises=bound)] == [
+                g.certainty for g in grants(written, action)
+            ], action
+
+    @PROPERTY
+    @given(WORLDS, st.sampled_from(RESOURCES), st.sampled_from(["", "arn:aws:", "arn:aws:s3:::a"]))
+    def test_a_binding_in_the_request_gives_the_answer_that_the_arn_itself_gives(
+        self, world: World, resource: str, known: str
+    ) -> None:
+        if not resource.startswith(known):
+            return
+        policies = world.policies()
+        target = PolicyValue.of(known, Unresolved("T", literal=True))
+        bound = Premises(bindings=(Binding("T", resource[len(known) :]),))
+        for action in ACTIONS:
+            got = decide(policies, action, target, premises=bound)
+            assert got.certainty is decide(policies, action, resource).certainty, action
+
+    @PROPERTY
+    @given(WORLDS, st.data(), st.booleans(), st.booleans())
+    def test_a_reference_shared_with_the_request_never_removes_may_and_never_adds_must(
+        self, world: World, data: st.DataObject, in_policy: bool, in_request: bool
+    ) -> None:
+        # One resource value of the policy and the ARN of the request are the same
+        # reference. Only text without a wildcard can be promised to be literal.
+        slots = [slot for slot in value_slots(world) if slot[1].endswith("Resource")]
+        if not slots:
+            return
+        chosen = data.draw(st.integers(0, len(slots) - 1))
+        text = slots[chosen][0][slots[chosen][1]][slots[chosen][2]]
+        plain = not has_wildcard(text)
+        blurred = copy.deepcopy(world)
+        statement, key, index = [s for s in value_slots(blurred) if s[1].endswith("Resource")][
+            chosen
+        ]
+        statement[key][index] = PolicyValue.of(Unresolved("R", literal=plain and in_policy))
+        request = PolicyValue.of(Unresolved("R", literal=plain and in_request))
+        written, policies = world.policies(), blurred.policies()
+        for action in ACTIONS:
+            truth = decide(written, action, text).certainty
+            got = decide(policies, action, request).certainty
+            if got is DEFINITE:
+                assert truth is DEFINITE, action
+            if truth is not None:
+                assert got is not None, action
+
+    @PROPERTY
+    @given(WORLDS, st.data())
+    def test_an_assumption_never_makes_an_answer_definite_and_never_lowers_one(
+        self, world: World, data: st.DataObject
+    ) -> None:
+        drawn = self.referring(world, data)
+        if drawn is None:
+            return
+        blurred, text = drawn
+        supposed = Assumption("R", text)
+        premises = Premises(assumptions=(supposed, Assumption("Idle", "x")))
+        written, policies = world.policies(), blurred.policies()
+        for action, resource in REQUESTS:
+            plain = decide(policies, action, resource)
+            assumed = decide(policies, action, resource, premises=premises)
+            if assumed.certainty is DEFINITE:
+                assert plain.certainty is DEFINITE, (action, resource)
+            assert RANK[assumed.certainty] >= RANK[plain.certainty], (action, resource)
+            under = decide(written, action, resource).certainty
+            if plain.certainty is UNKNOWN and under in (CONDITIONAL, DEFINITE):
+                # It holds if the assumption does: conditional, and the assumption is named
+                assert assumed.certainty is CONDITIONAL, (action, resource)
+                assert assumed.assumptions == (supposed,)
+                assert all(g.assumptions == (supposed,) for g in assumed.decisive)
+            else:
+                assert assumed.certainty is plain.certainty, (action, resource)
+                assert assumed.assumptions == ()
+
+    @PROPERTY
+    @given(WORLDS, st.data())
+    def test_an_assumption_raises_a_grant_to_conditional_or_leaves_it_alone(
+        self, world: World, data: st.DataObject
+    ) -> None:
+        drawn = self.referring(world, data)
+        if drawn is None:
+            return
+        blurred, text = drawn
+        supposed = Assumption("R", text)
+        policies = blurred.policies()
+        for action in ACTIONS:
+            plain = {g.statement: g for g in grants(policies, action)}
+            assumed = grants(policies, action, premises=Premises(assumptions=(supposed,)))
+            assert [g.statement for g in assumed] == list(plain)
+            for grant in assumed:
+                before = plain[grant.statement].certainty
+                if grant.assumptions:
+                    assert grant.assumptions == (supposed,)
+                    assert (before, grant.certainty) == (UNKNOWN, CONDITIONAL)
+                else:
+                    assert grant.certainty is before
+
+
+class TestAllowOnlyUnreadablePolicy:
+    @PROPERTY
+    @given(WORLDS)
+    def test_adding_one_never_lowers_certainty_and_never_removes_reach(self, world: World) -> None:
+        before = world.policies()
+        unreadable = OpaquePolicy(reason="not vendored", source="managed", allow_only=True)
+        after = PolicySet((*before.identity, unreadable), before.boundary, before.caller)
+        widest = world.with_statement(0, allow("*")).policies()
+
+        was, now, at_most = verdicts(before), verdicts(after), verdicts(widest)
+        for request in REQUESTS:
+            assert RANK[now[request]] >= RANK[was[request]], request
+            # Its reach is every request that an Allow of everything would reach
+            assert (now[request] is None) is (at_most[request] is None), request
+            if was[request] in (None, UNKNOWN) and now[request] is not None:
+                assert now[request] is UNKNOWN, request
+
+        had, has = grants_by_statement(before), grants_by_statement(after)
+        for key, certainty in had.items():
+            assert has[key] is certainty, key
+        assert all(c is UNKNOWN for key, c in has.items() if key not in had)
+
+    @PROPERTY
+    @given(WORLDS)
+    def test_one_that_may_hold_a_deny_leaves_nothing_definite(self, world: World) -> None:
+        before = world.policies()
+        unreadable = OpaquePolicy(reason="not vendored", source="managed")
+        after = PolicySet((*before.identity, unreadable), before.boundary, before.caller)
+        was, now = verdicts(before), verdicts(after)
+        for request in REQUESTS:
+            assert now[request] is not DEFINITE, request
+            assert now[request] is not None or was[request] is None, request
 
 
 def naive_verdict(world: World, action: str, resource: str) -> Certainty | None:

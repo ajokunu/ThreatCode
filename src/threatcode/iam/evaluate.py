@@ -3,8 +3,8 @@
 The evaluator answers for one role, from its identity policies, an optional
 permissions boundary and, per request, the policy attached to the resource:
 
-- ``decide``: is this action on this ARN allowed, and because of which
-  statements;
+- ``decide``: is this action on this ARN allowed, because of which statements
+  and which of their resource patterns;
 - ``grants``: for this action, which Allow statements apply and what resource
   scope each one covers;
 - ``trust``: does a trust policy trust a service, a role or anyone, and does
@@ -31,24 +31,38 @@ The rules that follow from that:
   grants. Where it can, the answer is capped at ``conditional``.
 - A policy that could not be read (``OpaquePolicy``), or that has a statement
   its place does not permit, may allow anything and may deny anything: it adds
-  ``unknown`` reach and caps everything else at ``conditional``.
+  ``unknown`` reach and caps everything else at ``conditional``. One that is
+  known to hold no Deny (``allow_only``) adds the same reach and caps nothing.
 - Within one account an Allow in either the identity policies or the resource
   policy is enough. A resource policy that names only the account, not the
   caller, is capped at ``conditional`` because for some services it only
-  delegates to the account's identity policies.
+  delegates to the account's identity policies. A trust policy that names
+  only the account is read the same way.
 - KMS keys and role assumption work the other way round: the key policy or
   trust policy must allow the request, by naming the caller, or by naming the
   account and thereby switching the caller's identity policies on. For those
   actions an identity grant is ``conditional`` until the resource policy is
-  passed in.
+  passed in, and so is a trust that is asked about without its policy.
+- ``NotPrincipal`` is only what AWS documents it to be: part of a Deny in a
+  resource policy. In an Allow it proves nothing, and a trust policy that
+  uses it is treated as unreadable; see ``_usable`` for the source.
+
+:class:`Premises` say what a query may take as given about unresolved
+references. A binding is a fact: its text is read in place of the reference,
+as if the policy had been written with it. An assumption is not: an answer
+that holds only when the assumptions are true is ``conditional``, never
+``definite`` and never ``unknown``, and names the assumptions it rests on.
 
 ``DECLINED`` lists what is not modeled. Each item can only take access away
 from a role (or, for KMS grants and ACLs, add access that no policy shows), so
 read ``definite`` as "allowed by the policies given".
 
-A match that hits a size or step limit raises ``MatchLimitError`` from every
-function here. A role whose evaluation raises was not evaluated; it must not be
-reported as having no reach.
+The work of one call is bounded by its :class:`StepBudget`, by default
+``QUERY_STEP_BUDGET`` steps: every comparison of two values costs at least one
+step, however early it is settled. A call that needs more, or that meets a
+value over the size cap, raises ``MatchLimitError`` from every function here.
+A role whose evaluation raises was not evaluated; it must not be reported as
+having no reach.
 """
 
 from __future__ import annotations
@@ -59,11 +73,13 @@ from enum import Enum
 from typing import TypeAlias
 
 from threatcode.iam.match import (
+    ArnSet,
+    MatchLimitError,
     StepBudget,
     Tri,
     any_of,
-    arn_covers,
-    arns_overlap,
+    arn_set_covers,
+    arn_sets_overlap,
     has_wildcard,
     match_action,
     match_arn,
@@ -71,6 +87,7 @@ from threatcode.iam.match import (
     texts_equal,
 )
 from threatcode.iam.policy import (
+    MAX_PATTERN_LENGTH,
     ConditionClause,
     Effect,
     Known,
@@ -165,6 +182,63 @@ class PolicySet:
 
 
 @dataclass(frozen=True)
+class Binding:
+    """A reference whose text is known: a fact.
+
+    Wherever an unresolved segment carries ``ref``, the evaluator reads
+    ``text`` in its place, exactly as if the policy had been written with it:
+    in a pattern a ``*`` in the text is a wildcard, in an ARN it is an
+    asterisk. Two kinds of text are not written into a pattern, and the
+    segment then stays what it was, an unknown: text with ``${``, which is a
+    policy variable or not depending on the version of the policy, and text
+    with a wildcard character for a segment that is marked ``literal``.
+    """
+
+    ref: str
+    text: str
+
+
+@dataclass(frozen=True)
+class Assumption:
+    """A reference that may be assumed equal to a literal: not a fact.
+
+    For example "the stack is deployed to the region this policy names". An
+    answer that needs it is ``conditional`` and lists it.
+    """
+
+    ref: str
+    text: str
+
+
+@dataclass(frozen=True)
+class Premises:
+    """What a query may take as given about unresolved references.
+
+    ``bindings`` are facts. ``assumptions`` are suppositions: they are looked
+    at only where the answer would otherwise be ``unknown``, they can raise it
+    to ``conditional`` and no further, and they never lower an answer or take
+    a request out of MAY.
+
+    A reference has one text, so naming one twice, in either list, is an
+    error, as is an empty ``ref``: an anonymous reference equals nothing.
+    """
+
+    bindings: tuple[Binding, ...] = ()
+    assumptions: tuple[Assumption, ...] = ()
+
+    def __post_init__(self) -> None:
+        seen: set[str] = set()
+        refs = [entry.ref for entry in self.bindings]
+        refs += [entry.ref for entry in self.assumptions]
+        for ref in refs:
+            if not ref:
+                raise ValueError("a binding or an assumption has to name its reference")
+            if ref in seen:
+                raise ValueError(f"reference {ref!r} is bound or assumed more than once")
+            seen.add(ref)
+
+
+@dataclass(frozen=True)
 class Grant:
     """One Allow statement that applies, and how sure that is.
 
@@ -173,13 +247,23 @@ class Grant:
     allowed. From ``decide`` and ``trust`` it is the certainty for the one
     request that was asked about.
 
-    ``resources`` are the statement's patterns, or the excluded patterns when
-    ``not_resource`` is set; None means the statement has no Resource element
-    and applies to the resource its policy is attached to. ``delegated`` marks
-    a grant made to the caller's account as a whole. ``limited_by`` names what
-    capped the certainty: Deny statements, the permissions boundary, a policy
-    that could not be read, or a resource policy that was not given (an empty
-    policy label in the resource slot).
+    ``statement`` names the statement. ``resources`` are its patterns, or the
+    excluded patterns when ``not_resource`` is set; None means the statement
+    has no Resource element and applies to the resource its policy is attached
+    to. ``matched`` are the patterns among ``resources`` that the request
+    matched, each as strongly as the grant's certainty says: the patterns that
+    produced the answer. It is empty for a grant from ``grants``, which has no
+    request, for an exclusion, and for a statement without Resource. Pass a
+    pattern to ``classify_resource`` to learn whether it is scoped to one
+    resource.
+
+    ``delegated`` marks a grant made to the caller's account as a whole.
+    ``limited_by`` names what capped the certainty: Deny statements, the
+    permissions boundary, a policy that could not be read, or a policy that
+    was not given (an empty policy label in the resource or trust slot).
+    ``assumptions`` are the assumptions without which the grant would be
+    ``unknown``; with them it is ``conditional``. They are the ones this grant
+    needs, so two grants of one answer may name different ones.
     """
 
     statement: StatementRef
@@ -190,6 +274,8 @@ class Grant:
     condition_unresolved: bool = False
     delegated: bool = False
     limited_by: tuple[StatementRef, ...] = ()
+    matched: tuple[PolicyValue, ...] = ()
+    assumptions: tuple[Assumption, ...] = ()
 
     @property
     def wildcard(self) -> bool:
@@ -212,9 +298,13 @@ class Decision:
     """The answer to "is this action on this resource allowed".
 
     ``certainty`` is None when the request is outside MAY. ``grants`` are the
-    Allow statements behind the answer. ``denied_by`` says what removed a
-    request that would otherwise have been allowed: explicit Deny statements,
-    or a permissions boundary that cannot allow it.
+    Allow statements behind the answer and ``decisive`` the ones that give it
+    its certainty. ``denied_by`` says what removed a request that would
+    otherwise have been allowed: explicit Deny statements, or a permissions
+    boundary that cannot allow it. ``assumptions`` are the assumptions the
+    answer rests on; they are only ever given with ``conditional``. Where
+    several grants hold under different assumptions these are the ones of the
+    grant that needs the fewest, and each grant names its own.
     """
 
     action: str
@@ -222,6 +312,7 @@ class Decision:
     certainty: Certainty | None
     grants: tuple[Grant, ...] = ()
     denied_by: tuple[StatementRef, ...] = ()
+    assumptions: tuple[Assumption, ...] = ()
 
     @property
     def must(self) -> bool:
@@ -233,6 +324,15 @@ class Decision:
         """True when the request cannot be ruled out."""
         return self.certainty is not None
 
+    @property
+    def decisive(self) -> tuple[Grant, ...]:
+        """The grants as certain as the decision: what produced the answer.
+
+        Each names its statement in ``statement`` and the resource patterns
+        that matched in ``matched``.
+        """
+        return tuple(grant for grant in self.grants if grant.certainty is self.certainty)
+
 
 @dataclass(frozen=True)
 class TrustDecision:
@@ -241,6 +341,7 @@ class TrustDecision:
     certainty: Certainty | None
     grants: tuple[Grant, ...] = ()
     denied_by: tuple[StatementRef, ...] = ()
+    assumptions: tuple[Assumption, ...] = ()
 
     def guarded_by(self, key: str) -> bool | None:
         """Whether every statement that trusts the caller pins ``key``.
@@ -289,6 +390,19 @@ class PassRoleDecision:
     launch_grants: tuple[Grant, ...]
     trust: TrustDecision
 
+    @property
+    def assumptions(self) -> tuple[Assumption, ...]:
+        """The assumptions the three legs rest on, each once.
+
+        The launch leg rests on its strongest grant, and of several on the one
+        that needs the fewest assumptions.
+        """
+        launch = _strongest(grant.certainty for grant in self.launch_grants)
+        strongest = [grant.assumptions for grant in self.launch_grants if grant.certainty is launch]
+        needed = min(strongest, key=len, default=())
+        named = (*self.pass_role.assumptions, *needed, *self.trust.assumptions)
+        return tuple(dict.fromkeys(named))
+
 
 def decide(
     policies: PolicySet,
@@ -296,15 +410,18 @@ def decide(
     resource: PolicyValue | str,
     *,
     resource_policy: PolicyDocument | None = None,
+    premises: Premises | None = None,
     budget: StepBudget | None = None,
 ) -> Decision:
     """Decide whether the role may perform ``action`` on ``resource``.
 
     ``action`` is one concrete action name. ``resource`` is the literal ARN; it
     may hold unresolved segments, and a segment that shares its ``ref`` with a
-    policy's resource matches it exactly. ``resource_policy`` is the policy
+    policy's resource matches it exactly when one of the two is marked
+    ``literal`` (see ``Unresolved``). ``resource_policy`` is the policy
     attached to that resource, if any. For ``sts:AssumeRole`` pass the target
-    role's trust policy, and for KMS the key policy.
+    role's trust policy, and for KMS the key policy. ``premises`` say what is
+    known and what may be assumed about references; see :class:`Premises`.
 
     Raises:
         ValueError: if ``action`` contains a wildcard.
@@ -313,86 +430,24 @@ def decide(
     _require_concrete(action)
     target = PolicyValue.wrap(resource)
     steps = budget if budget is not None else StepBudget()
-    identity = [_usable(document, PolicySlot.IDENTITY) for document in policies.identity]
-    boundary = (
-        None if policies.boundary is None else _usable(policies.boundary, PolicySlot.BOUNDARY)
-    )
-    attached = None if resource_policy is None else _usable(resource_policy, PolicySlot.RESOURCE)
+    facts = premises if premises is not None else _NO_PREMISES
 
-    def base(statement: Statement) -> Tri:
-        matched = _action_match(statement, action, steps)
-        if matched is Tri.NO:
-            return Tri.NO
-        return min(matched, _resource_match(statement, target, steps))
+    def evaluate(world: _World) -> tuple[_Found, list[StatementRef]]:
+        return _decide(world, policies, target, resource_policy)
 
-    def applies(slot: PolicySlot, statement: Statement) -> Tri:
-        matched = base(statement)
-        if matched is Tri.NO or slot is not PolicySlot.RESOURCE:
-            return matched
-        return min(matched, max(_caller_match(statement, policies.caller, steps)))
-
-    documents = _slotted(identity, boundary, attached)
-    blockers, limits = _denials(documents, applies)
-    if blockers:
-        return Decision(action, target, None, (), tuple(blockers))
-
-    found: list[Grant] = []
-    for document in identity:
-        for ref, statement in _allow_statements(PolicySlot.IDENTITY, document):
-            certainty = _allow_certainty(base(statement), statement)
-            if certainty is not None:
-                found.append(_grant(ref, statement, certainty))
-
-    denied: list[StatementRef] = []
-    if boundary is not None:
-        # The boundary caps every grant, a resource-policy grant included: one made
-        # to the role ARN is limited by it, one made to the session is not
-        limits.insert(0, _whole(PolicySlot.BOUNDARY, boundary))
-        if not _boundary_open(boundary, applies):
-            if found:
-                denied.append(_whole(PolicySlot.BOUNDARY, boundary))
-            found = []
-
-    named: list[Grant] = []
-    by_account: list[Grant] = []
-    delegations: list[Certainty] = []
-    if attached is not None:
-        for ref, statement in _allow_statements(PolicySlot.RESOURCE, attached):
-            matched = base(statement)
-            if matched is Tri.NO:
-                continue
-            direct, account = _caller_match(statement, policies.caller, steps)
-            direct_certainty = _allow_certainty(min(matched, direct), statement)
-            account_certainty = _allow_certainty(min(matched, account), statement)
-            if direct_certainty is not None:
-                named.append(_grant(ref, statement, direct_certainty))
-            if account_certainty is not None:
-                delegations.append(account_certainty)
-                if direct_certainty is None or _stronger(account_certainty, direct_certainty):
-                    by_account.append(_grant(ref, statement, account_certainty, delegated=True))
-
-    if not _gated_by_resource_policy(action):
-        # Naming the account may be enough or may only delegate; do not claim MUST
-        found += named + [_capped(grant, ()) for grant in by_account]
-    elif attached is None:
-        found = [_capped(grant, (_RESOURCE_POLICY_NOT_GIVEN,)) for grant in found]
-    else:
-        # The identity policies count only as far as the resource policy delegates
-        delegation = _strongest(delegations)
-        if delegation is None:
-            found = named
-        else:
-            through = delegation
-            found = [replace(g, certainty=_weakest(g.certainty, through)) for g in found] + named
-
-    if limits:
-        found = [_capped(grant, tuple(limits)) for grant in found]
-    certainty = _strongest(grant.certainty for grant in found)
-    return Decision(action, target, certainty, tuple(found), () if found else tuple(denied))
+    found, denied = evaluate(_World(steps, action, facts))
+    granted, named = _supposing(found, facts, steps, action, lambda world: evaluate(world)[0])
+    certainty = _strongest(grant.certainty for grant in granted)
+    blocked = () if granted else tuple(denied)
+    return Decision(action, target, certainty, tuple(granted), blocked, named)
 
 
 def grants(
-    policies: PolicySet, action: str, *, budget: StepBudget | None = None
+    policies: PolicySet,
+    action: str,
+    *,
+    premises: Premises | None = None,
+    budget: StepBudget | None = None,
 ) -> tuple[Grant, ...]:
     """List the identity-policy Allow statements that apply to ``action``.
 
@@ -400,8 +455,9 @@ def grants(
     certainty for the scope as a whole. A grant is dropped when an
     unconditional Deny covers its whole scope or the permissions boundary
     cannot allow any of it, and is capped at ``conditional`` when a Deny or
-    the boundary may apply to part of it. Use ``Grant.wildcard`` to tell a
-    grant scoped to named resources from a wildcard grant.
+    the boundary may apply to part of it. Pass each pattern of
+    ``Grant.resources`` to ``classify_resource`` to tell a grant scoped to one
+    resource from a wildcard grant; ``Grant.wildcard`` is the short form.
 
     Raises:
         ValueError: if ``action`` contains a wildcard.
@@ -409,32 +465,14 @@ def grants(
     """
     _require_concrete(action)
     steps = budget if budget is not None else StepBudget()
-    identity = [_usable(document, PolicySlot.IDENTITY) for document in policies.identity]
-    boundary = (
-        None if policies.boundary is None else _usable(policies.boundary, PolicySlot.BOUNDARY)
-    )
-    documents = _slotted(identity, boundary, None)
-    gated = _gated_by_resource_policy(action)
+    facts = premises if premises is not None else _NO_PREMISES
 
-    found: list[Grant] = []
-    for document in identity:
-        for ref, statement in _allow_statements(PolicySlot.IDENTITY, document):
-            certainty = _allow_certainty(_action_match(statement, action, steps), statement)
-            if certainty is None:
-                continue
-            applies = _over_scope(action, statement, steps)
-            if boundary is not None and not _boundary_open(boundary, applies):
-                continue
-            blockers, limits = _denials(documents, applies)
-            if blockers:
-                continue
-            if boundary is not None:
-                limits.insert(0, _whole(PolicySlot.BOUNDARY, boundary))
-            if gated:
-                limits.append(_RESOURCE_POLICY_NOT_GIVEN)
-            grant = _grant(ref, statement, certainty)
-            found.append(_capped(grant, tuple(limits)) if limits else grant)
-    return tuple(found)
+    def evaluate(world: _World) -> _Found:
+        return _grants(world, policies)
+
+    found = evaluate(_World(steps, action, facts))
+    granted, _ = _supposing(found, facts, steps, action, evaluate, each=True)
+    return tuple(granted)
 
 
 def trust(
@@ -442,6 +480,7 @@ def trust(
     caller: Caller,
     *,
     action: str = "sts:AssumeRole",
+    premises: Premises | None = None,
     budget: StepBudget | None = None,
 ) -> TrustDecision:
     """Decide whether a role's trust policy trusts ``caller``.
@@ -451,9 +490,16 @@ def trust(
 
     For a :class:`RoleCaller` this reads the trust policy alone. A grant with
     ``delegated`` set trusts the caller's account, which lets the caller in
-    only if its own identity policies allow the action too. To ask whether one
-    role can assume another, call ``decide`` with the action, the target role
-    ARN and the trust policy as ``resource_policy``; that applies both sides.
+    only if its own identity policies allow the action too, so it is
+    ``conditional`` at most. To ask whether one role can assume another, call
+    ``decide`` with the action, the target role ARN and the trust policy as
+    ``resource_policy``; that applies both sides.
+
+    None for ``policy`` means that the trust policy is not given, not that the
+    role has none: every role has one. The answer is then ``conditional``, as
+    it is from ``decide`` for an action whose resource policy is not given,
+    and the one grant names the missing policy (an empty label in the trust
+    slot).
 
     Raises:
         ValueError: if ``action`` contains a wildcard.
@@ -461,32 +507,19 @@ def trust(
     """
     _require_concrete(action)
     if policy is None:
-        return TrustDecision(None)
+        not_given = Grant(_TRUST_POLICY_NOT_GIVEN, Certainty.CONDITIONAL, condition_unresolved=True)
+        return TrustDecision(Certainty.CONDITIONAL, (not_given,))
     steps = budget if budget is not None else StepBudget()
+    facts = premises if premises is not None else _NO_PREMISES
     document = _usable(policy, PolicySlot.TRUST)
 
-    def applies(slot: PolicySlot, statement: Statement) -> Tri:
-        matched = _action_match(statement, action, steps)
-        if matched is Tri.NO:
-            return Tri.NO
-        return min(matched, max(_caller_match(statement, caller, steps)))
+    def evaluate(world: _World) -> tuple[_Found, list[StatementRef]]:
+        return _trust(world, document, caller)
 
-    blockers, limits = _denials([(PolicySlot.TRUST, document)], applies)
-    if blockers:
-        return TrustDecision(None, (), tuple(blockers))
-
-    found: list[Grant] = []
-    for ref, statement in _allow_statements(PolicySlot.TRUST, document):
-        matched = _action_match(statement, action, steps)
-        if matched is Tri.NO:
-            continue
-        direct, account = _caller_match(statement, caller, steps)
-        certainty = _allow_certainty(min(matched, max(direct, account)), statement)
-        if certainty is None:
-            continue
-        grant = _grant(ref, statement, certainty, delegated=account > direct)
-        found.append(_capped(grant, tuple(limits)) if limits else grant)
-    return TrustDecision(_strongest(grant.certainty for grant in found), tuple(found))
+    found, denied = evaluate(_World(steps, action, facts))
+    granted, named = _supposing(found, facts, steps, action, lambda world: evaluate(world)[0])
+    certainty = _strongest(grant.certainty for grant in granted)
+    return TrustDecision(certainty, tuple(granted), tuple(denied), named)
 
 
 def pass_role(
@@ -496,6 +529,7 @@ def pass_role(
     trust_policy: PolicyDocument | None,
     service: str,
     launch_actions: Sequence[str],
+    premises: Premises | None = None,
     budget: StepBudget | None = None,
 ) -> PassRoleDecision:
     """Decide whether the role can pass ``role_arn`` to ``service``.
@@ -504,24 +538,26 @@ def pass_role(
     ``launch_actions`` are the service's actions that accept a role, such as
     its create and update calls. The launch leg asks whether any of them is
     granted on any scope, since the resource it creates does not exist yet.
+    With no trust policy given, the trust leg is ``conditional``; see
+    ``trust``.
 
     Raises:
         ValueError: if a launch action contains a wildcard.
         MatchLimitError: if matching exceeds a size or step limit.
     """
     steps = budget if budget is not None else StepBudget()
-    passing = decide(policies, "iam:PassRole", role_arn, budget=steps)
+    passing = decide(policies, "iam:PassRole", role_arn, premises=premises, budget=steps)
 
     launch_action: str | None = None
     launch_grants: tuple[Grant, ...] = ()
     launch_certainty: Certainty | None = None
     for action in launch_actions:
-        found = grants(policies, action, budget=steps)
+        found = grants(policies, action, premises=premises, budget=steps)
         best = _strongest(grant.certainty for grant in found)
         if best is not None and (launch_certainty is None or _stronger(best, launch_certainty)):
             launch_action, launch_grants, launch_certainty = action, found, best
 
-    trusted = trust(trust_policy, ServiceCaller(service), budget=steps)
+    trusted = trust(trust_policy, ServiceCaller(service), premises=premises, budget=steps)
     certainty: Certainty | None = None
     if (
         passing.certainty is not None
@@ -533,9 +569,12 @@ def pass_role(
 
 
 _RANK = {Certainty.UNKNOWN: 0, Certainty.CONDITIONAL: 1, Certainty.DEFINITE: 2}
+_NO_PREMISES = Premises()
+# What building one grant costs, in steps: about as much as that many comparisons
+_GRANT_STEPS = 4
 _RESOURCE_POLICY_NOT_GIVEN = StatementRef(PolicySlot.RESOURCE, "", None)
+_TRUST_POLICY_NOT_GIVEN = StatementRef(PolicySlot.TRUST, "", None)
 _NOTHING_KNOWN = PolicyValue.unresolved()
-_EVERYTHING = PolicyValue.known("*")
 # What a policy that could not be read might hold on the Allow side
 _OPAQUE_ALLOW = Statement(
     effect=Effect.ALLOW,
@@ -556,6 +595,464 @@ _ASSUME_ACTIONS = frozenset(
 )
 
 _Applies: TypeAlias = Callable[[PolicySlot, Statement], Tri]
+
+
+class _World:
+    """One reading of the references, and what has been worked out under it.
+
+    ``texts`` maps a reference to the text it is taken to have: the bindings,
+    and in a supposed world the assumptions too. Statements are read through
+    ``statement``, which puts those texts in place. What a statement's Action
+    element says about the action of the query, and its Resource patterns
+    prepared for comparison, are worked out once however often they are asked
+    for. ``used`` collects the references whose text was put in place.
+
+    A world lives for one call. Its memory is keyed by the identity of the
+    statement and keeps the statement, so an identity cannot be handed out
+    again while the world is alive. What it works out it pays for from
+    ``steps``, the budget of the call.
+    """
+
+    __slots__ = ("_acts", "_scopes", "_statements", "action", "steps", "texts", "used")
+
+    def __init__(
+        self,
+        steps: StepBudget,
+        action: str,
+        facts: Premises,
+        assumed: Sequence[Assumption] = (),
+    ) -> None:
+        self.steps = steps
+        self.action = action
+        self.texts = {binding.ref: binding.text for binding in facts.bindings}
+        self.texts.update((assumption.ref, assumption.text) for assumption in assumed)
+        self.used: set[str] = set()
+        self._statements: dict[int, tuple[Statement, Statement]] = {}
+        self._acts: dict[int, tuple[Statement, Tri]] = {}
+        self._scopes: dict[int, tuple[Statement, ArnSet]] = {}
+
+    def value(self, value: PolicyValue, *, pattern: bool) -> PolicyValue:
+        """``value`` with the texts of this world in place of its references.
+
+        In a pattern the text is read as pattern text, wildcards included,
+        which is what writing it into the policy would mean. Two kinds of text
+        are not put in place there, and the segment stays unresolved, which
+        is the careful reading in both directions: text with ``${``, which the
+        policy language reads as a variable or as itself depending on a
+        version that a statement does not carry, and text with a wildcard
+        character where the segment is marked ``literal``, because a pattern
+        cannot spell one literally.
+
+        Raises:
+            MatchLimitError: if the texts make the value larger than the cap.
+                It is raised before the value is built, so that a long text
+                in many places costs nothing.
+        """
+        if not self.texts or value.is_known:
+            return value
+        self.steps.charge(len(value.segments))
+        parts: list[Segment] = []
+        size = value.size
+        changed = False
+        for segment in value.segments:
+            if isinstance(segment, Unresolved):
+                text = self.texts.get(segment.ref)
+                if text is not None and not (pattern and _kept_out(text, segment)):
+                    size += len(text) - 1
+                    if size > MAX_PATTERN_LENGTH:
+                        raise MatchLimitError(
+                            f"with {segment.ref!r} in place a value is over the cap of "
+                            f"{MAX_PATTERN_LENGTH}"
+                        )
+                    parts.append(Known(text))
+                    self.used.add(segment.ref)
+                    changed = True
+                    continue
+            parts.append(segment)
+        return PolicyValue(tuple(parts)) if changed else value
+
+    def statement(self, statement: Statement) -> Statement:
+        """The statement as this world reads it."""
+        if not self.texts:
+            return statement
+        held = self._statements.get(id(statement))
+        if held is not None:
+            return held[1]
+        resources, principals = statement.resources, statement.principals
+        # Reading a value is work, whether or not it holds a reference
+        self.steps.charge(len(statement.actions) + len(resources or ()) + len(principals or ()))
+        read = replace(
+            statement,
+            actions=tuple(self.value(value, pattern=True) for value in statement.actions),
+            resources=(
+                None
+                if resources is None
+                else tuple(self.value(value, pattern=True) for value in resources)
+            ),
+            principals=(
+                None
+                if principals is None
+                else tuple(
+                    # A principal is no pattern, but "*" alone is everyone: text that a
+                    # literal segment cannot be is kept out of it as out of a pattern
+                    replace(principal, value=self.value(principal.value, pattern=True))
+                    for principal in principals
+                )
+            ),
+        )
+        self._statements[id(statement)] = (statement, read)
+        return read
+
+    def caller(self, caller: Caller | None) -> Caller | None:
+        """The caller as this world reads it, with its account worked out once."""
+        if not isinstance(caller, RoleCaller):
+            return caller
+        arn = self.value(caller.arn, pattern=False)
+        if caller.account is not None:
+            return RoleCaller(arn, self.value(caller.account, pattern=False))
+        self.steps.charge(len(arn.segments))
+        return RoleCaller(arn, _account_of(arn))
+
+    def acts(self, statement: Statement) -> Tri:
+        """Whether the statement's Action element applies to the action of this query."""
+        held = self._acts.get(id(statement))
+        if held is not None:
+            return held[1]
+        read = self.statement(statement)
+        matched = any_of(
+            match_action(pattern, self.action, budget=self.steps) for pattern in read.actions
+        )
+        if read.not_action:
+            matched = negate(matched)
+        self._acts[id(statement)] = (statement, matched)
+        return matched
+
+    def scope(self, statement: Statement) -> ArnSet:
+        """The statement's Resource patterns, prepared for comparison."""
+        held = self._scopes.get(id(statement))
+        if held is not None:
+            return held[1]
+        prepared = ArnSet(self.statement(statement).resources or (), budget=self.steps)
+        self._scopes[id(statement)] = (statement, prepared)
+        return prepared
+
+
+def _kept_out(text: str, segment: Unresolved) -> bool:
+    """Whether ``text`` cannot be written into a pattern in place of ``segment``."""
+    return "${" in text or (segment.literal and ("*" in text or "?" in text))
+
+
+# What tells the grants of one answer apart, in every world: the slot of the
+# policy, the place of that policy among the policies of its slot, and the
+# index of the statement (-1 for a policy as a whole). The label of a policy is
+# no use for this, since two policies may carry the same one.
+_Key: TypeAlias = tuple[PolicySlot, int, int]
+_Found: TypeAlias = list[tuple[_Key, Grant]]
+
+
+def _key(ref: StatementRef, position: int = 0) -> _Key:
+    return ref.slot, position, -1 if ref.index is None else ref.index
+
+
+def _each(found: _Found, change: Callable[[Grant], Grant]) -> _Found:
+    return [(key, change(grant)) for key, grant in found]
+
+
+def _supposing(
+    plain: _Found,
+    facts: Premises,
+    steps: StepBudget,
+    action: str,
+    evaluate: Callable[[_World], _Found],
+    *,
+    each: bool = False,
+) -> tuple[list[Grant], tuple[Assumption, ...]]:
+    """Raise grants from ``unknown`` to ``conditional`` where the assumptions settle them.
+
+    ``plain`` is the answer without assumptions and ``evaluate`` works the same
+    question out in another world. The answer is evaluated once more with every
+    assumption taken as a fact. A grant that is ``unknown`` in ``plain`` and
+    better than that there holds under the assumptions; it becomes
+    ``conditional``. Nothing else changes: a grant that the assumptions would
+    weaken or remove stays as it is, because they are not facts.
+
+    Each raised grant names the assumptions it needs and no others: they are
+    left out one at a time, and one stays out when the grant is still raised
+    without it. No set of assumptions is evaluated twice.
+
+    Without ``each`` the answer is the strongest grant, so nothing is looked
+    at unless every grant is ``unknown``: an assumption cannot raise the
+    answer otherwise. With ``each`` the answer is the list of grants, and
+    every ``unknown`` one is looked at.
+
+    Returns the grants, and the assumptions of the raised grant that needs the
+    fewest: what an answer that is its strongest grant rests on.
+    """
+    granted = [grant for _, grant in plain]
+    if not facts.assumptions:
+        return granted, ()
+    unsettled = {key for key, grant in plain if grant.certainty is Certainty.UNKNOWN}
+    if not unsettled or (not each and len(unsettled) < len(plain)):
+        return granted, ()
+
+    def settled(assumed: tuple[Assumption, ...]) -> tuple[dict[_Key, Grant], set[str]]:
+        world = _World(steps, action, facts, assumed)
+        raised: dict[_Key, Grant] = {}
+        for key, grant in evaluate(world):
+            if grant.certainty is not Certainty.UNKNOWN and key in unsettled:
+                # A statement can grant by name and by account; the first is the one by name
+                raised.setdefault(key, grant)
+        return raised, world.used
+
+    everything, used = settled(facts.assumptions)
+    # An assumption whose text was put nowhere changes nothing when it is left out
+    kept = tuple(assumption for assumption in facts.assumptions if assumption.ref in used)
+    if not everything or not kept:
+        return granted, ()
+    worlds = {kept: everything}
+
+    def needed(key: _Key) -> tuple[Assumption, ...]:
+        fewest = kept
+        for candidate in kept:
+            fewer = tuple(assumption for assumption in fewest if assumption != candidate)
+            if not fewer:
+                # Without any assumption the grant is unknown: that is what plain says
+                continue
+            if fewer not in worlds:
+                worlds[fewer] = settled(fewer)[0]
+            if key in worlds[fewer]:
+                fewest = fewer
+        return fewest
+
+    rests = {key: needed(key) for key in everything}
+    named = min(rests.values(), key=len)
+    return [
+        replace(worlds[rests[key]][key], certainty=Certainty.CONDITIONAL, assumptions=rests[key])
+        if key in rests
+        else grant
+        for key, grant in plain
+    ], named
+
+
+def _decide(
+    world: _World,
+    policies: PolicySet,
+    target: PolicyValue,
+    resource_policy: PolicyDocument | None,
+) -> tuple[_Found, list[StatementRef]]:
+    """The grants for one request in one world, and what removed them if there are none."""
+    action = world.action
+    aim = world.value(target, pattern=False)
+    caller = world.caller(policies.caller)
+    gated = _gated_by_resource_policy(action)
+    identity = [_usable(document, PolicySlot.IDENTITY) for document in policies.identity]
+    boundary = (
+        None if policies.boundary is None else _usable(policies.boundary, PolicySlot.BOUNDARY)
+    )
+    attached = (
+        None
+        if resource_policy is None
+        else _usable(
+            resource_policy, PolicySlot.RESOURCE, as_trust=action.lower() in _ASSUME_ACTIONS
+        )
+    )
+
+    def base(statement: Statement, collect: bool = False) -> tuple[Tri, tuple[PolicyValue, ...]]:
+        acted = world.acts(statement)
+        if acted is Tri.NO:
+            return Tri.NO, ()
+        reached, which = _resource_match(world, statement, aim, collect)
+        return min(acted, reached), which
+
+    def applies(slot: PolicySlot, statement: Statement) -> Tri:
+        matched = base(statement)[0]
+        if matched is Tri.NO or slot is not PolicySlot.RESOURCE:
+            return matched
+        return min(matched, max(_caller_match(world, statement, caller)))
+
+    blockers, limits = _denials(_slotted(identity, boundary, attached), applies)
+    if blockers:
+        return [], blockers
+
+    found: _Found = []
+    for position, document in enumerate(identity):
+        for ref, statement in _allow_statements(PolicySlot.IDENTITY, document):
+            matched, which = base(statement, True)
+            certainty = _allow_certainty(matched, statement)
+            if certainty is not None:
+                grant = _grant(world, ref, statement, certainty, matched=which)
+                found.append((_key(ref, position), grant))
+
+    denied: list[StatementRef] = []
+    if boundary is not None:
+        # The boundary caps every grant, a resource-policy grant included: one made
+        # to the role ARN is limited by it, one made to the session is not
+        limits.insert(0, _whole(PolicySlot.BOUNDARY, boundary))
+        if not _boundary_open(boundary, applies):
+            if found:
+                denied.append(_whole(PolicySlot.BOUNDARY, boundary))
+            found = []
+
+    named: _Found = []
+    by_account: _Found = []
+    delegations: list[Certainty] = []
+    if attached is not None:
+        for ref, statement in _allow_statements(PolicySlot.RESOURCE, attached):
+            matched, which = base(statement, True)
+            if matched is Tri.NO:
+                continue
+            direct, account = _caller_match(world, statement, caller)
+            direct_certainty = _allow_certainty(min(matched, direct), statement)
+            account_certainty = _allow_certainty(min(matched, account), statement)
+            if direct_certainty is not None:
+                grant = _grant(world, ref, statement, direct_certainty, matched=which)
+                named.append((_key(ref), grant))
+            if account_certainty is not None:
+                delegations.append(account_certainty)
+                if direct_certainty is None or _stronger(account_certainty, direct_certainty):
+                    grant = _grant(
+                        world, ref, statement, account_certainty, delegated=True, matched=which
+                    )
+                    by_account.append((_key(ref), grant))
+
+    if not gated:
+        # Naming the account may be enough or may only delegate; do not claim MUST
+        found += named + _each(by_account, lambda grant: _capped(grant, ()))
+    elif attached is None:
+        found = _each(found, lambda grant: _capped(grant, (_RESOURCE_POLICY_NOT_GIVEN,)))
+    else:
+        # The identity policies count only as far as the resource policy delegates
+        delegation = _strongest(delegations)
+        if delegation is None:
+            found = named
+        else:
+            through = delegation
+            found = [
+                *_each(found, lambda g: replace(g, certainty=_weakest(g.certainty, through))),
+                *named,
+            ]
+
+    if limits:
+        capping = tuple(limits)
+        # Every grant is held against every limit
+        world.steps.charge(len(found) * len(capping))
+        found = _each(found, lambda grant: _capped(grant, capping))
+    return found, denied
+
+
+def _grants(world: _World, policies: PolicySet) -> _Found:
+    """The identity grants for the action of ``world``, each over its whole scope."""
+    identity = [_usable(document, PolicySlot.IDENTITY) for document in policies.identity]
+    boundary = (
+        None if policies.boundary is None else _usable(policies.boundary, PolicySlot.BOUNDARY)
+    )
+    gated = _gated_by_resource_policy(world.action)
+
+    # What may deny, in the order the policies give it: each Deny statement whose
+    # Action element can apply, with how surely it does, and each policy that
+    # could not be read. Working this out once keeps the cost of a grant to the
+    # statements that can touch it, whatever else the policies hold.
+    deniers: list[tuple[StatementRef, Statement | None, Tri]] = []
+    for slot, document in _slotted(identity, boundary, None):
+        if isinstance(document, OpaquePolicy):
+            if not document.allow_only:
+                deniers.append((_whole(slot, document), None, Tri.MAYBE))
+            continue
+        for index, statement in enumerate(document.statements):
+            if statement.effect is Effect.DENY:
+                acted = world.acts(statement)
+                if acted is not Tri.NO:
+                    ref = StatementRef(slot, document.source, index, statement.sid)
+                    deniers.append((ref, statement, acted))
+    # The boundary's Allow statements that can apply; None when it cannot be read
+    openers: list[Statement] | None = None
+    if boundary is not None and not isinstance(boundary, OpaquePolicy):
+        openers = [
+            statement
+            for statement in boundary.statements
+            if statement.effect is Effect.ALLOW and world.acts(statement) is not Tri.NO
+        ]
+
+    found: _Found = []
+    for position, document in enumerate(identity):
+        for ref, statement in _allow_statements(PolicySlot.IDENTITY, document):
+            certainty = _allow_certainty(world.acts(statement), statement)
+            if certainty is None:
+                continue
+            if openers is not None and not any(
+                _scope_relation(world, opener, statement) is not Tri.NO for opener in openers
+            ):
+                continue
+            limits = _scope_limits(world, statement, deniers)
+            if limits is None:
+                continue
+            if boundary is not None:
+                limits.insert(0, _whole(PolicySlot.BOUNDARY, boundary))
+            if gated:
+                limits.append(_RESOURCE_POLICY_NOT_GIVEN)
+            world.steps.charge(len(limits))
+            grant = _grant(world, ref, statement, certainty)
+            found.append((_key(ref, position), _capped(grant, tuple(limits)) if limits else grant))
+    return found
+
+
+def _scope_limits(
+    world: _World,
+    scope: Statement,
+    deniers: Sequence[tuple[StatementRef, Statement | None, Tri]],
+) -> list[StatementRef] | None:
+    """What may deny part of the scope of ``scope``; None when a Deny covers all of it."""
+    limits: list[StatementRef] = []
+    for ref, deny, acted in deniers:
+        if deny is None:
+            limits.append(ref)
+            continue
+        related = min(acted, _scope_relation(world, deny, scope))
+        if related is Tri.NO:
+            continue
+        if related is Tri.YES and deny.unconditional:
+            return None
+        limits.append(ref)
+    return limits
+
+
+def _trust(
+    world: _World, document: PolicyDocument, caller: Caller
+) -> tuple[_Found, list[StatementRef]]:
+    """The statements of a trust policy that trust ``caller``, or what denies it."""
+    who = world.caller(caller)
+
+    def applies(slot: PolicySlot, statement: Statement) -> Tri:
+        acted = world.acts(statement)
+        if acted is Tri.NO:
+            return Tri.NO
+        return min(acted, max(_caller_match(world, statement, who)))
+
+    blockers, limits = _denials([(PolicySlot.TRUST, document)], applies)
+    if blockers:
+        return [], blockers
+
+    found: _Found = []
+    for ref, statement in _allow_statements(PolicySlot.TRUST, document):
+        acted = world.acts(statement)
+        if acted is Tri.NO:
+            continue
+        direct, account = _caller_match(world, statement, who)
+        named = _allow_certainty(min(acted, direct), statement)
+        through = _allow_certainty(min(acted, account), statement)
+        # Naming the account only switches the caller's own identity policies on,
+        # which this question does not look at, so that is never MUST
+        if through is not None:
+            through = _weakest(through, Certainty.CONDITIONAL)
+        if through is not None and (named is None or _stronger(through, named)):
+            grant = _grant(world, ref, statement, through, delegated=True)
+        elif named is not None:
+            grant = _grant(world, ref, statement, named)
+        else:
+            continue
+        world.steps.charge(len(limits))
+        found.append((_key(ref), _capped(grant, tuple(limits)) if limits else grant))
+    return found, []
 
 
 def _weakest(*certainties: Certainty) -> Certainty:
@@ -585,11 +1082,26 @@ def _gated_by_resource_policy(action: str) -> bool:
     return name.startswith("kms:") or name in _ASSUME_ACTIONS
 
 
-def _usable(document: PolicyDocument, slot: PolicySlot) -> PolicyDocument:
+def _usable(
+    document: PolicyDocument, slot: PolicySlot, *, as_trust: bool = False
+) -> PolicyDocument:
     """The document, or an opaque one when a statement does not fit ``slot``.
 
     AWS rejects such a policy, so what it would do is not defined; treating it
     as unreadable keeps both sets sound.
+
+    That includes ``NotPrincipal`` in a trust policy, also when the trust
+    policy is passed as the resource policy of a role assumption
+    (``as_trust``). The IAM User Guide, "AWS JSON policy elements:
+    NotPrincipal" (read 2026-11-20,
+    docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_notprincipal.html),
+    says: "NotPrincipal must be used with "Effect":"Deny". Using it with
+    "Effect":"Allow" is not supported." Its key points say: "You cannot use
+    the NotPrincipal element in an IAM identity-based policy nor in an IAM
+    role trust policy." So nothing documented says what a role with such a
+    trust policy does, with either effect, and reading the statement as
+    "every caller but these" would report a trust that AWS does not promise.
+    ``_caller_match`` covers the Allow form in other resource policies.
     """
     if isinstance(document, OpaquePolicy):
         return document
@@ -604,8 +1116,11 @@ def _usable(document: PolicyDocument, slot: PolicySlot) -> PolicyDocument:
             problem = "has no Resource element"
         elif slot is PolicySlot.TRUST and statement.resources is not None:
             problem = "has a Resource element"
+        elif (slot is PolicySlot.TRUST or as_trust) and statement.not_principal:
+            problem = "uses NotPrincipal"
         if problem:
-            reason = f"statement {index} {problem}, which is not valid in a {slot.value} policy"
+            place = PolicySlot.TRUST if statement.not_principal and as_trust else slot
+            reason = f"statement {index} {problem}, which is not valid in a {place.value} policy"
             return OpaquePolicy(reason=reason, source=document.source)
     return document
 
@@ -642,12 +1157,17 @@ def _allow_statements(
 def _denials(
     documents: Iterable[tuple[PolicySlot, PolicyDocument]], applies: _Applies
 ) -> tuple[list[StatementRef], list[StatementRef]]:
-    """Sort what may deny into blockers (certain) and limits (possible)."""
+    """Sort what may deny into blockers (certain) and limits (possible).
+
+    A policy that could not be read is a limit, unless it is known to hold no
+    Deny statement.
+    """
     blockers: list[StatementRef] = []
     limits: list[StatementRef] = []
     for slot, document in documents:
         if isinstance(document, OpaquePolicy):
-            limits.append(_whole(slot, document))
+            if not document.allow_only:
+                limits.append(_whole(slot, document))
             continue
         for index, statement in enumerate(document.statements):
             if statement.effect is not Effect.DENY:
@@ -682,8 +1202,16 @@ def _allow_certainty(matched: Tri, statement: Statement) -> Certainty | None:
 
 
 def _grant(
-    ref: StatementRef, statement: Statement, certainty: Certainty, *, delegated: bool = False
+    world: _World,
+    ref: StatementRef,
+    statement: Statement,
+    certainty: Certainty,
+    *,
+    delegated: bool = False,
+    matched: tuple[PolicyValue, ...] = (),
 ) -> Grant:
+    """A grant for ``statement``. Writing one down is work too, and is paid for."""
+    world.steps.charge(_GRANT_STEPS)
     return Grant(
         statement=ref,
         certainty=certainty,
@@ -692,6 +1220,7 @@ def _grant(
         conditions=statement.conditions,
         condition_unresolved=statement.condition_unresolved,
         delegated=delegated,
+        matched=matched,
     )
 
 
@@ -705,81 +1234,89 @@ def _capped(grant: Grant, limits: tuple[StatementRef, ...]) -> Grant:
     )
 
 
-def _action_match(statement: Statement, action: str, steps: StepBudget) -> Tri:
-    matched = any_of(match_action(pattern, action, budget=steps) for pattern in statement.actions)
-    return negate(matched) if statement.not_action else matched
+def _resource_match(
+    world: _World, statement: Statement, target: PolicyValue, collect: bool
+) -> tuple[Tri, tuple[PolicyValue, ...]]:
+    """How the statement's Resource element matches ``target``, and through which patterns.
+
+    With ``collect`` the patterns that match as strongly as the element does
+    are returned as the statement writes them. An exclusion and a statement
+    without the element name none. Without ``collect`` the first certain match
+    ends the search.
+    """
+    read = world.statement(statement)
+    if read.resources is None:
+        return Tri.YES, ()
+    steps = world.steps
+    if read.not_resource or not collect:
+        matched = any_of(match_arn(pattern, target, budget=steps) for pattern in read.resources)
+        return (negate(matched) if read.not_resource else matched), ()
+    best = Tri.NO
+    which: list[PolicyValue] = []
+    for written, pattern in zip(statement.resources or (), read.resources):
+        matched = match_arn(pattern, target, budget=steps)
+        if matched > best:
+            best, which = matched, [written]
+        elif matched is best and best is not Tri.NO:
+            which.append(written)
+    return best, tuple(which)
 
 
-def _resource_match(statement: Statement, target: PolicyValue, steps: StepBudget) -> Tri:
-    if statement.resources is None:
-        return Tri.YES
-    matched = any_of(match_arn(pattern, target, budget=steps) for pattern in statement.resources)
-    return negate(matched) if statement.not_resource else matched
-
-
-def _over_scope(action: str, scope: Statement, steps: StepBudget) -> _Applies:
-    """How another statement applies to ``action`` over the whole of ``scope``."""
-
-    def applies(slot: PolicySlot, statement: Statement) -> Tri:
-        matched = _action_match(statement, action, steps)
-        if matched is Tri.NO:
-            return Tri.NO
-        return min(matched, _scope_relation(statement, scope, steps))
-
-    return applies
-
-
-def _scope_relation(outer: Statement, inner: Statement, steps: StepBudget) -> Tri:
+def _scope_relation(world: _World, outer: Statement, inner: Statement) -> Tri:
     """How the resource scope of ``outer`` relates to that of ``inner``.
 
     ``YES``: it provably covers all of it. ``NO``: the two provably share
     nothing. ``MAYBE``: anything else.
     """
-    wide = outer.resources or ()
-    narrow = inner.resources or ()
+    steps = world.steps
+    wide, narrow = world.scope(outer), world.scope(inner)
+    outer_excludes, inner_excludes = outer.not_resource, inner.not_resource
 
-    def covered(patterns: Sequence[PolicyValue], by: Sequence[PolicyValue]) -> bool:
-        return all(any(arn_covers(o, p, budget=steps) for o in by) for p in patterns)
-
-    def disjoint() -> bool:
-        return not any(arns_overlap(o, n, budget=steps) for o in wide for n in narrow)
-
-    if not outer.not_resource and not inner.not_resource:
-        if covered(narrow, wide):
+    if not outer_excludes and not inner_excludes:
+        if arn_set_covers(wide, narrow, budget=steps):
             return Tri.YES
-        return Tri.NO if disjoint() else Tri.MAYBE
-    if not outer.not_resource:
+        return Tri.MAYBE if arn_sets_overlap(wide, narrow, budget=steps) else Tri.NO
+    if not outer_excludes:
         # inner is everything except narrow
-        if covered((_EVERYTHING,), wide):
+        if wide.everything:
             return Tri.YES
-        return Tri.NO if covered(wide, narrow) else Tri.MAYBE
-    if not inner.not_resource:
+        return Tri.NO if arn_set_covers(narrow, wide, budget=steps) else Tri.MAYBE
+    if not inner_excludes:
         # outer is everything except wide
-        if disjoint():
+        if not arn_sets_overlap(wide, narrow, budget=steps):
             return Tri.YES
-        return Tri.NO if covered(narrow, wide) else Tri.MAYBE
+        return Tri.NO if arn_set_covers(wide, narrow, budget=steps) else Tri.MAYBE
     # Both are exclusions: outer covers inner when it excludes no more than inner does
-    if covered(wide, narrow):
+    if arn_set_covers(narrow, wide, budget=steps):
         return Tri.YES
-    everything = any(arn_covers(p, _EVERYTHING, budget=steps) for p in (*wide, *narrow))
-    return Tri.NO if everything else Tri.MAYBE
+    return Tri.NO if wide.everything or narrow.everything else Tri.MAYBE
 
 
-def _caller_match(
-    statement: Statement, caller: Caller | None, steps: StepBudget
-) -> tuple[Tri, Tri]:
+def _caller_match(world: _World, statement: Statement, caller: Caller | None) -> tuple[Tri, Tri]:
     """How a statement's principals match the caller: by name, and by account.
 
-    For ``NotPrincipal`` the statement applies for certain only when the caller
-    matches nothing in the list. A partial match stays ``MAYBE``, because AWS
-    compares the list with the session, the role and the account at once.
+    For ``NotPrincipal`` in a Deny the statement applies for certain only when
+    the caller matches nothing in the list. A partial match stays ``MAYBE``,
+    because AWS compares the list with the session, the role and the account
+    at once.
+
+    ``NotPrincipal`` in an Allow never applies for certain. AWS documents the
+    element for Deny only and calls its use with Allow not supported (see
+    ``_usable`` for the source), so nothing says what a service does with such
+    a statement. It may still let the caller in, which keeps the request in
+    MAY, and that is all that can be said.
     """
+    read = world.statement(statement)
+    if read.not_principal and read.effect is Effect.ALLOW:
+        return Tri.MAYBE, Tri.NO
     direct = account = Tri.NO
-    for principal in statement.principals or ():
-        named, delegated = _principal_match(principal, caller, steps)
+    principals = read.principals or ()
+    world.steps.charge(len(principals))
+    for principal in principals:
+        named, delegated = _principal_match(principal, caller, world.steps)
         direct = max(direct, named)
         account = max(account, delegated)
-    if statement.not_principal:
+    if read.not_principal:
         return (Tri.YES if max(direct, account) is Tri.NO else Tri.MAYBE), Tri.NO
     return direct, account
 
@@ -816,10 +1353,12 @@ def _aws_principal_match(
     """Match an ``AWS`` principal value against a role, by name and by account.
 
     Principal ARNs are compared as literal text; AWS does not allow a wildcard
-    inside one.
+    inside one. ``caller`` comes from ``_World.caller``, which has worked its
+    account out where the ARN shows it.
     """
+    steps.charge(len(value.segments))
     form, account = _principal_form(value)
-    own = caller.account if caller.account is not None else _account_of(caller.arn)
+    own = caller.account
     if form == "user":
         return Tri.NO, Tri.NO
     if form == "role":
@@ -885,13 +1424,19 @@ def _account_of(arn: PolicyValue) -> PolicyValue | None:
 
 
 def _colon_fields(value: PolicyValue) -> list[PolicyValue]:
-    """Split a value at the colons in its known text."""
+    """Split a value at the colons in its known text, into seven fields at most.
+
+    An ARN has six fields; a seventh tells text with more colons from one. The
+    last field takes whatever is left, so text that is mostly colons costs no
+    more to split than any other.
+    """
+    limit = 7
     fields: list[list[Segment]] = [[]]
     for segment in value.segments:
         if isinstance(segment, Unresolved):
             fields[-1].append(segment)
             continue
-        first, *rest = segment.text.split(":")
+        first, *rest = segment.text.split(":", limit - len(fields))
         fields[-1].append(Known(first))
         fields.extend([Known(piece)] for piece in rest)
     return [PolicyValue(tuple(parts)) for parts in fields]

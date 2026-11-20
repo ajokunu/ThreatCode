@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import os
+import signal
+from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import cache
+from types import FrameType
 from typing import Any
 
+import pytest
 from hypothesis import HealthCheck, settings
 
 from threatcode.iam import (
@@ -38,6 +43,45 @@ PROPERTY = settings(
     # Timing says nothing about correctness and would make a busy machine fail
     suppress_health_check=[HealthCheck.too_slow],
 )
+
+# A test whose subject is a work limit must not rely on that limit to end. Such a
+# test runs its subject inside ``deadline`` and carries ``needs_a_deadline``, so
+# that where the guard cannot be armed the test does not run unguarded.
+needs_a_deadline = pytest.mark.skipif(
+    not hasattr(signal, "SIGALRM"), reason="the guard against a runaway test needs SIGALRM"
+)
+
+
+class _Overdue(BaseException):
+    """Raised inside a guarded block by the alarm; no ``except Exception`` swallows it."""
+
+
+@contextmanager
+def deadline(seconds: float = 5.0) -> Iterator[None]:
+    """Fail the enclosed block once it has run for ``seconds``, instead of waiting for it.
+
+    The limit is a ceiling for a block that should take milliseconds, wide
+    enough for a busy machine. It is not a timing assertion: what a test
+    asserts about cost is a count of steps, which does not depend on the
+    machine.
+    """
+
+    def overdue(signum: int, frame: FrameType | None) -> None:
+        raise _Overdue
+
+    previous = signal.signal(signal.SIGALRM, overdue)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    except _Overdue:
+        pytest.fail(
+            f"still running after {seconds} seconds: the work of this call is not bounded",
+            pytrace=False,
+        )
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
 
 DEFINITE = Certainty.DEFINITE
 CONDITIONAL = Certainty.CONDITIONAL

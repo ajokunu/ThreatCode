@@ -7,11 +7,12 @@ documented rule, and with brute-force enumeration of short strings.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from functools import cache
 from itertools import product
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from tests.test_iam.builders import PROPERTY, reference_action_match, reference_match
@@ -22,6 +23,8 @@ from threatcode.iam import (
     QUERY_STEP_BUDGET,
     MatchLimitError,
     PolicyValue,
+    ResourceScope,
+    ScopeKind,
     StepBudget,
     Tri,
     Unresolved,
@@ -30,12 +33,14 @@ from threatcode.iam import (
     arn_covers,
     arn_wildcard_crosses_colon,
     arns_overlap,
+    classify_resource,
     has_wildcard,
     match_action,
     match_arn,
+    parse_policy,
     texts_equal,
 )
-from threatcode.iam.match import any_of, negate
+from threatcode.iam.match import ArnSet, any_of, arn_set_covers, arn_sets_overlap, negate
 
 YES, MAYBE, NO = Tri.YES, Tri.MAYBE, Tri.NO
 
@@ -102,10 +107,43 @@ class TestActions:
                 MAYBE,
                 id="a star beside unresolved text proves nothing",
             ),
+            pytest.param(
+                PolicyValue.of("S3:GET", Unresolved(), "OBJECT"),
+                "s3:getObject",
+                MAYBE,
+                id="case is ignored on both sides of unresolved text",
+            ),
+            pytest.param(
+                PolicyValue.of("S3:G", Unresolved(), "T", Unresolved(), "*CT"),
+                "s3:getObject",
+                MAYBE,
+                id="case is ignored between unresolved texts",
+            ),
+            pytest.param(
+                PolicyValue.of("S3:G", Unresolved(), "X", Unresolved(), "*CT"),
+                "s3:getObject",
+                NO,
+                id="text between unresolved texts still has to be there",
+            ),
+            pytest.param(
+                PolicyValue.of(Unresolved("V"), "OBJECT"),
+                "S3:GETOBJECT",
+                MAYBE,
+                id="the request is compared in lower case too",
+            ),
         ],
     )
     def test_unresolved_patterns(self, pattern: PolicyValue, action: str, expected: Tri) -> None:
         assert match_action(pattern, action) is expected
+
+    def test_case_is_ignored_between_two_patterns_with_unresolved_text(self) -> None:
+        verb = Unresolved("Verb", literal=True)
+        outer = PolicyValue.of("S3:", verb, "OBJECT*")
+        inner = PolicyValue.of("s3:", verb, "ObjectAcl")
+        assert action_covers(outer, inner) is True
+        assert actions_overlap(inner, outer) is True
+        assert action_covers(inner, outer) is False
+        assert actions_overlap(PolicyValue.of("S3:", verb, "BUCKET"), inner) is False
 
     @pytest.mark.parametrize(
         ("outer", "inner", "covers", "overlap"),
@@ -242,12 +280,18 @@ class TestArnSegmentRule:
         assert arn_wildcard_crosses_colon(wildcard, segment, ends) is expected
 
 
-BUCKET_REF = Unresolved("Bucket.Arn")
+# A reference to text that AWS generates: it holds no wildcard and no policy variable
+BUCKET_REF = Unresolved("Bucket.Arn", literal=True)
 # The same reference, known to be a whole ARN, and three that hold no colon
-ARN_REF = Unresolved("Bucket.Arn", colons=5)
-PARTITION = Unresolved("AWS::Partition", colons=0)
-REGION = Unresolved("AWS::Region", colons=0)
-ACCOUNT_ID = Unresolved("AWS::AccountId", colons=0)
+ARN_REF = Unresolved("Bucket.Arn", colons=5, literal=True)
+PARTITION = Unresolved("AWS::Partition", colons=0, literal=True)
+REGION = Unresolved("AWS::Region", colons=0, literal=True)
+ACCOUNT_ID = Unresolved("AWS::AccountId", colons=0, literal=True)
+# References to text that a person typed: it may hold a wildcard or a policy variable
+TYPED = Unresolved("BucketParam")
+TYPED_ARN = Unresolved("BucketParam", colons=5)
+# Text that holds neither, with a number of colons that is not known
+NAME = Unresolved("Name", literal=True)
 
 
 class TestUnresolvedArns:
@@ -300,10 +344,52 @@ class TestUnresolvedArns:
                 id="after a whole ARN a star covers unresolved text",
             ),
             pytest.param(
-                PolicyValue.of("arn:aws:s3:::", Unresolved("Name"), "/*"),
-                PolicyValue.of("arn:aws:s3:::", Unresolved("Name"), "/a:b"),
+                PolicyValue.of("arn:aws:s3:::", NAME, "/*"),
+                PolicyValue.of("arn:aws:s3:::", NAME, "/a:b"),
                 YES,
                 id="five known colons put a wildcard in the resource part whatever is hidden",
+            ),
+            pytest.param(
+                PolicyValue.of(TYPED),
+                PolicyValue.of(TYPED),
+                MAYBE,
+                id="typed text may be a policy variable, which does not match its own characters",
+            ),
+            pytest.param(
+                PolicyValue.of("arn:aws:s3:::", TYPED, "/*"),
+                PolicyValue.of("arn:aws:s3:::", TYPED, "/key"),
+                MAYBE,
+                id="so the same typed reference on both sides proves nothing",
+            ),
+            pytest.param(
+                PolicyValue.of(TYPED, "/*"),
+                PolicyValue.of(BUCKET_REF, "/key"),
+                MAYBE,
+                id="nor does it against another reference",
+            ),
+            pytest.param(
+                PolicyValue.of(TYPED),
+                PolicyValue.of(Unresolved("BucketParam", literal=True)),
+                YES,
+                id="one reference is one text, so a promise on the ARN side holds for the pattern",
+            ),
+            pytest.param(
+                PolicyValue.of(Unresolved("BucketParam", literal=True), "/*"),
+                PolicyValue.of(TYPED, "/key"),
+                YES,
+                id="and a promise on the pattern side holds for the ARN",
+            ),
+            pytest.param(
+                PolicyValue.of(TYPED_ARN, "/*"),
+                PolicyValue.of(Unresolved("BucketParam", colons=5, literal=True), "/a:b"),
+                YES,
+                id="with the promise the colon count of the pattern segment counts too",
+            ),
+            pytest.param(
+                PolicyValue.of(TYPED_ARN, "/*z"),
+                PolicyValue.of(TYPED_ARN, "/a:bz"),
+                MAYBE,
+                id="without it the count of typed text places nothing",
             ),
             pytest.param(
                 PolicyValue.of("arn:", PARTITION, ":bedrock-agentcore:*:*:memory/*"),
@@ -322,10 +408,8 @@ class TestUnresolvedArns:
                 id="the same hidden reference on both sides is not cancelled, so no definite no",
             ),
             pytest.param(
-                PolicyValue.of("arn:", Unresolved("P"), ":bedrock-agentcore:*:1:memory/m"),
-                PolicyValue.of(
-                    "arn:", Unresolved("P"), ":bedrock-agentcore:", REGION, ":1:memory/m"
-                ),
+                PolicyValue.of("arn:", NAME, ":bedrock-agentcore:*:1:memory/m"),
+                PolicyValue.of("arn:", NAME, ":bedrock-agentcore:", REGION, ":1:memory/m"),
                 YES,
                 id="a star that stops at colons still covers a colon-free reference",
             ),
@@ -344,8 +428,8 @@ class TestUnresolvedArns:
                 id="a question mark is one character, a reference is any number",
             ),
             pytest.param(
-                PolicyValue.of(BUCKET_REF, "/*"),
-                PolicyValue.of(BUCKET_REF),
+                PolicyValue.of(TYPED, "/*"),
+                PolicyValue.of(TYPED),
                 MAYBE,
                 id="a reference may hold a wildcard, so a suffix does not rule out a match",
             ),
@@ -422,6 +506,23 @@ class TestArnPatternAgainstPattern:
             pytest.param(BUCKET + "/?", BUCKET + "/a", True, True, id="question mark covers"),
             pytest.param(BUCKET + "/*", BUCKET + "/?", True, True, id="star covers question mark"),
             pytest.param(BUCKET + "/?", BUCKET + "/*", False, True, id="one is not many"),
+            pytest.param(
+                BUCKET + "/?", BUCKET + "/?", True, True, id="a question mark covers itself"
+            ),
+            pytest.param(
+                "arn:aws:iam::12?4:role/a",
+                "arn:aws:iam::12?4:role/a",
+                True,
+                True,
+                id="also where it stops at a colon",
+            ),
+            pytest.param(
+                "arn:aws:iam::12?4:role/a",
+                "arn:aws:iam::12*4:role/a",
+                False,
+                True,
+                id="and it does not cover a star there",
+            ),
             pytest.param(
                 "arn:aws:iam::*:role/*",
                 "arn:aws:iam::123456789012:role/agent",
@@ -573,6 +674,19 @@ class TestLimits:
         with pytest.raises(MatchLimitError, match="steps"):
             match_arn(pattern, "a" * 2047)
 
+    def test_the_error_names_the_allowance_that_ran_out(self) -> None:
+        pattern = "*a" * 1000 + "b*"
+        budget = StepBudget()
+        with pytest.raises(MatchLimitError, match="match needs more than 50000 steps"):
+            match_arn(pattern, "a" * 2047, budget=budget)
+        # The steps of the search are taken once, beside those for the tokens
+        spent = QUERY_STEP_BUDGET - budget.remaining
+        assert MATCH_STEP_BUDGET < spent < MATCH_STEP_BUDGET + 2 * MAX_PATTERN_LENGTH + 2
+        short = StepBudget(10_000)
+        with pytest.raises(MatchLimitError, match="this query need more steps than its budget"):
+            match_arn(pattern, "a" * 2047, budget=short)
+        assert short.remaining == 0
+
     def test_long_ordinary_patterns_stay_cheap(self) -> None:
         budget = StepBudget()
         key = "k" * 1900
@@ -583,13 +697,103 @@ class TestLimits:
         assert QUERY_STEP_BUDGET - budget.remaining < 200
 
     def test_a_shared_budget_bounds_a_group_of_matches(self) -> None:
-        budget = StepBudget(30)
-        assert match_arn(BUCKET + "/*", BUCKET + "/0123456789", budget=budget) is YES
-        assert budget.remaining == 30 - 11
-        assert match_arn(BUCKET + "/*", BUCKET + "/0123456789", budget=budget) is YES
+        budget = StepBudget(70)
+        assert match_arn(BUCKET + "/*5*", BUCKET + "/0123456789", budget=budget) is YES
+        # One for the comparison, 3 and 10 for the tokens compiled, 17 for the search
+        assert budget.remaining == 70 - 31
+        assert match_arn(BUCKET + "/*5*", BUCKET + "/0123456789", budget=budget) is YES
         with pytest.raises(MatchLimitError, match="steps"):
-            match_arn(BUCKET + "/*", BUCKET + "/0123456789", budget=budget)
+            match_arn(BUCKET + "/*5*", BUCKET + "/0123456789", budget=budget)
         assert budget.remaining == 0
+
+    def test_one_star_between_text_that_fits_costs_two_steps_whatever_it_spans(self) -> None:
+        budget = StepBudget(10)
+        assert match_arn(BUCKET + "/*", BUCKET + "/" + "k" * 2000, budget=budget) is YES
+        assert match_arn("arn:aws:iam::1*2:role/a", "arn:aws:iam::1:2:role/a", budget=budget) is NO
+        assert budget.remaining == 10 - 4
+
+    def test_charge(self) -> None:
+        budget = StepBudget(3)
+        budget.charge()
+        budget.charge(2)
+        assert budget.remaining == 0
+        budget.charge(0)
+        with pytest.raises(MatchLimitError, match="steps"):
+            budget.charge()
+        short = StepBudget(3)
+        with pytest.raises(MatchLimitError, match="steps"):
+            short.charge(4)
+        # What was left is gone, so the next comparison is refused as well
+        assert short.remaining == 0
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            pytest.param(lambda b: match_arn(BUCKET + "/x", BUCKET + "/y", budget=b), id="ARNs"),
+            pytest.param(lambda b: match_arn(ROLE, ROLE, budget=b), id="equal ARNs"),
+            pytest.param(lambda b: match_arn("arn:aws:sqs:*", BUCKET, budget=b), id="ARN prefix"),
+            pytest.param(lambda b: match_arn(BUCKET + "/*.txt", BUCKET + "/a", budget=b), id="end"),
+            pytest.param(lambda b: match_arn("*", BUCKET, budget=b), id="lone star"),
+            pytest.param(lambda b: match_action("ec2:*", "s3:GetObject", budget=b), id="action"),
+            pytest.param(lambda b: match_action("s3:Get", "s3:get", budget=b), id="equal actions"),
+            pytest.param(lambda b: arn_covers("ab", "cd", budget=b), id="covers"),
+            pytest.param(lambda b: arn_covers("*", "cd", budget=b), id="star covers"),
+            pytest.param(lambda b: arns_overlap("ab", "cd", budget=b), id="overlap"),
+            pytest.param(lambda b: action_covers("s3:*", "ec2:*", budget=b), id="action covers"),
+            pytest.param(lambda b: actions_overlap("s3:*", "ec2:*", budget=b), id="actions meet"),
+            pytest.param(lambda b: texts_equal("a", "b", budget=b), id="known texts"),
+            pytest.param(
+                lambda b: texts_equal(
+                    PolicyValue.of(BUCKET_REF), PolicyValue.of(BUCKET_REF), budget=b
+                ),
+                id="the same reference",
+            ),
+            pytest.param(
+                lambda b: texts_equal(PolicyValue.of("x", BUCKET_REF), "abc", budget=b),
+                id="texts that cannot be equal",
+            ),
+            pytest.param(lambda b: ArnSet(["ab"], budget=b), id="preparing a set"),
+            pytest.param(
+                lambda b: arn_set_covers(ArnSet(["ab"]), ArnSet(["cd"]), budget=b), id="set covers"
+            ),
+            pytest.param(
+                lambda b: arn_set_covers(ArnSet(["*"]), ArnSet(["cd"]), budget=b),
+                id="a set of everything covers",
+            ),
+            pytest.param(
+                lambda b: arn_sets_overlap(ArnSet(["ab"]), ArnSet(["cd"]), budget=b),
+                id="sets overlap",
+            ),
+            pytest.param(
+                lambda b: arn_sets_overlap(ArnSet([]), ArnSet(["cd"]), budget=b), id="empty set"
+            ),
+        ],
+    )
+    def test_a_comparison_that_is_settled_at_a_glance_still_costs_a_step(
+        self, call: Callable[[StepBudget], object]
+    ) -> None:
+        budget = StepBudget(5)
+        call(budget)
+        assert budget.remaining < 5
+        empty = StepBudget(0)
+        with pytest.raises(MatchLimitError, match="steps"):
+            call(empty)
+        assert empty.remaining == 0
+
+    def test_a_set_charges_for_every_pair_it_passes_over(self) -> None:
+        literals = [f"arn:aws:s3:::bucket-{n}" for n in range(100)]
+        suffixes = ArnSet([f"?a{n:03d}" for n in range(100)])
+        prefixes = ArnSet([f"b{n:03d}?" for n in range(100)])
+        for one, other in ((suffixes, ArnSet(literals)), (ArnSet(literals), prefixes)):
+            budget = StepBudget()
+            assert arn_sets_overlap(one, other, budget=budget) is False
+            assert arn_set_covers(one, other, budget=budget) is False
+            assert QUERY_STEP_BUDGET - budget.remaining >= 100 * 100
+        budget = StepBudget()
+        assert arn_sets_overlap(suffixes, prefixes, budget=budget) is False
+        assert QUERY_STEP_BUDGET - budget.remaining >= 100 * 100
+        with pytest.raises(MatchLimitError, match="steps"):
+            arn_sets_overlap(suffixes, prefixes, budget=StepBudget(5_000))
 
     def test_default_budget_is_the_query_budget(self) -> None:
         assert StepBudget().remaining == QUERY_STEP_BUDGET
@@ -683,6 +887,568 @@ class TestAgainstReference:
             assert outcomes == {True}
         if verdict is NO:
             assert outcomes == {False}
+
+    @PROPERTY
+    @given(
+        PREFIX,
+        SHORT_PATTERN,
+        SHORT_PATTERN,
+        st.text(alphabet="ab:", max_size=5),
+        st.sampled_from([0, 1, 2]),
+        st.booleans(),
+    )
+    def test_a_pattern_unknown_with_a_colon_count_never_contradicts_a_verdict(
+        self, prefix: str, before: str, after: str, text: str, colons: int, literal: bool
+    ) -> None:
+        # The count is of the characters of the unknown text. Text that is not
+        # literal may be a wildcard: "*" holds no colon and matches "a:b". Its
+        # count is ignored, so there the verdict has to hold for every text
+        pattern = PolicyValue.of(
+            prefix + before, Unresolved("X", colons=colons, literal=literal), after
+        )
+        fillers = [
+            filler
+            for filler in FILLERS
+            if not (literal and (filler.count(":") != colons or has_wildcard(filler)))
+        ]
+        outcomes = {
+            reference_match(prefix + before + filler + after, prefix + text) for filler in fillers
+        }
+        verdict = match_arn(pattern, prefix + text)
+        assert verdict is not YES
+        if verdict is NO:
+            assert outcomes <= {False}
+
+    @PROPERTY
+    @given(
+        PREFIX,
+        SHORT_PATTERN,
+        st.text(alphabet="ab:", max_size=3),
+        st.text("ab:", max_size=3),
+        st.sampled_from([0, 1, 2]),
+    )
+    def test_an_arn_unknown_with_a_colon_count_never_contradicts_a_verdict(
+        self, prefix: str, pattern: str, before: str, after: str, colons: int
+    ) -> None:
+        arn = PolicyValue.of(prefix + before, Unresolved("X", colons=colons), after)
+        fillers = [f for f in FILLERS if f.count(":") == colons and not has_wildcard(f)]
+        outcomes = {
+            reference_match(prefix + pattern, prefix + before + filler + after)
+            for filler in fillers
+        }
+        verdict = match_arn(prefix + pattern, arn)
+        if verdict is YES:
+            assert outcomes <= {True}
+        if verdict is NO:
+            assert outcomes <= {False}
+
+    @PROPERTY
+    @given(
+        PREFIX,
+        SHORT_PATTERN,
+        SHORT_PATTERN,
+        st.text(alphabet="ab:", max_size=2),
+        st.text(alphabet="ab:", max_size=2),
+        st.sampled_from([None, 0, 1]),
+        st.booleans(),
+        st.booleans(),
+    )
+    def test_a_reference_shared_by_a_pattern_and_an_arn_never_contradicts_a_verdict(
+        self,
+        prefix: str,
+        before: str,
+        after: str,
+        arn_before: str,
+        arn_after: str,
+        colons: int | None,
+        pattern_literal: bool,
+        arn_literal: bool,
+    ) -> None:
+        # One reference is one text: a promise made on either side holds for both
+        literal = pattern_literal or arn_literal
+        pattern = PolicyValue.of(
+            prefix + before, Unresolved("X", colons=colons, literal=pattern_literal), after
+        )
+        arn = PolicyValue.of(
+            prefix + arn_before, Unresolved("X", colons=colons, literal=arn_literal), arn_after
+        )
+        fillers = [
+            filler
+            for filler in FILLERS
+            if (colons is None or filler.count(":") == colons)
+            and not (literal and has_wildcard(filler))
+        ]
+        outcomes = {
+            reference_match(
+                prefix + before + filler + after, prefix + arn_before + filler + arn_after
+            )
+            for filler in fillers
+        }
+        verdict = match_arn(pattern, arn)
+        if verdict is YES:
+            # Text that may be a policy variable does not match its own characters
+            assert literal and outcomes <= {True}
+        if verdict is NO:
+            assert outcomes <= {False}
+
+    @PROPERTY
+    @given(
+        PREFIX,
+        st.one_of(SHORT_PATTERN, st.sampled_from(["*:", ":::::", "a:*:"])),
+        SHORT_PATTERN,
+        st.one_of(SHORT_PATTERN, st.sampled_from(["*:", ":::::", "a:*:"])),
+        SHORT_PATTERN,
+        st.sampled_from([None, 0, 1]),
+        st.booleans(),
+    )
+    # With "?" for the unknown, ":::::?" matches six colons and "*:?" does not
+    @example("", "*:", "", ":::::", "", None, False)
+    @example("", "*:", "", ":::::", "", 0, False)
+    def test_a_shared_unknown_never_proves_a_cover_that_some_text_breaks(
+        self,
+        prefix: str,
+        before: str,
+        after: str,
+        other_before: str,
+        other_after: str,
+        colons: int | None,
+        literal: bool,
+    ) -> None:
+        shared = Unresolved("X", colons=colons, literal=literal)
+        outer = PolicyValue.of(prefix + before, shared, after)
+        inner = PolicyValue.of(prefix + other_before, shared, other_after)
+        if not arn_covers(outer, inner):
+            return
+        for filler in FILLERS:
+            # Only of text that stands for itself is the colon count taken as given
+            if literal and (
+                (colons is not None and filler.count(":") != colons) or has_wildcard(filler)
+            ):
+                continue
+            wide = language(prefix, before + filler + after)
+            narrow = language(prefix, other_before + filler + other_after)
+            assert narrow <= wide, filler
+
+
+# Patterns for the set comparisons: plain text, wildcards at either end and in
+# the middle, references, and the patterns that match everything or nothing known
+REFERENCE = Unresolved("Bucket.Arn", colons=5, literal=True, node=True)
+SET_PATTERNS: list[PolicyValue | str] = [
+    "*",
+    "**",
+    "",
+    "arn:aws:s3:::a/x",
+    "arn:aws:s3:::a/y",
+    "arn:aws:s3:::b/x",
+    "arn:aws:s3:::a/*",
+    "arn:aws:s3:::a*",
+    "arn:aws:s3:::*/x",
+    "arn:aws:s3:::?/x",
+    "arn:aws:s3:::a/?",
+    "arn:aws:s3:*",
+    "arn:aws:s3:::*",
+    "arn:aws:iam::1:role/r",
+    PolicyValue.of(REFERENCE),
+    PolicyValue.of(REFERENCE, "/*"),
+    PolicyValue.of(REFERENCE, "/x"),
+    PolicyValue.of("arn:aws:s3:::", Unresolved("Name")),
+    PolicyValue.unresolved(),
+]
+PATTERN_LISTS = st.lists(st.sampled_from(SET_PATTERNS), max_size=4)
+
+
+class TestArnSets:
+    @PROPERTY
+    @given(PATTERN_LISTS, PATTERN_LISTS)
+    def test_two_sets_answer_what_their_pairs_answer(
+        self, outer: list[PolicyValue | str], inner: list[PolicyValue | str]
+    ) -> None:
+        wide, narrow = ArnSet(outer), ArnSet(inner)
+        covered = all(any(arn_covers(o, p) for o in outer) for p in inner)
+        overlap = any(arns_overlap(o, p) for o in outer for p in inner)
+        assert arn_set_covers(wide, narrow) is covered
+        assert arn_sets_overlap(wide, narrow) is overlap
+        assert arn_sets_overlap(narrow, wide) is overlap
+        assert wide.everything is any(arn_covers(o, "*") for o in outer)
+
+    def test_plain_text_is_found_by_lookup_and_counted_once(self) -> None:
+        prepared = ArnSet([BUCKET, BUCKET, BUCKET + "/*", PolicyValue.of(BUCKET_REF)])
+        assert prepared.literals == frozenset({BUCKET})
+        assert len(prepared) == 3 and not prepared.everything
+        assert len(ArnSet([])) == 0 and not ArnSet([])
+
+    def test_an_empty_set_is_covered_by_anything_and_overlaps_nothing(self) -> None:
+        empty, star = ArnSet([]), ArnSet(["*"])
+        assert arn_set_covers(empty, empty) and arn_set_covers(star, empty)
+        assert not arn_set_covers(empty, star)
+        assert not arn_sets_overlap(empty, star) and not arn_sets_overlap(star, empty)
+
+    def test_patterns_that_fit_at_both_ends_are_still_compared_in_the_middle(self) -> None:
+        # The text they start and end with only says which pairs need no look
+        one, two = ArnSet(["arn:aws:s3:::?/x"]), ArnSet(["arn:aws:s3:::??/x"])
+        text = ArnSet(["arn:aws:s3:::ab/x"])
+        for first, second in ((one, text), (text, one), (one, two), (two, one)):
+            assert not arn_sets_overlap(first, second)
+            assert not arn_set_covers(first, second)
+        assert arn_sets_overlap(two, text) and arn_set_covers(two, text)
+
+    def test_a_value_over_the_cap_is_refused(self) -> None:
+        with pytest.raises(MatchLimitError, match="cap"):
+            ArnSet(["a" * (MAX_PATTERN_LENGTH + 1)])
+
+
+COLON_FREE = Unresolved("Name", colons=0)
+PLAIN_NAME = Unresolved("Name", colons=0, literal=True)
+
+
+class TestWhatTheColonCountMeans:
+    """``Unresolved.colons`` counts characters, and counts only where text stands for itself."""
+
+    def test_in_a_pattern_an_unknown_without_a_colon_may_still_match_one(self) -> None:
+        # It may be "*", which holds no colon and matches text that does
+        pattern = PolicyValue.of("arn:aws:s3:::", COLON_FREE)
+        assert match_arn(pattern, "arn:aws:s3:::b/k:v") is MAYBE
+        assert reference_match("arn:aws:s3:::*", "arn:aws:s3:::b/k:v")
+        assert arns_overlap(pattern, "arn:aws:s3:::b/k:v") is True
+        assert arn_covers("arn:aws:iam::1*2:role/a", PolicyValue.of(COLON_FREE)) is False
+
+    def test_in_a_pattern_a_literal_unknown_without_a_colon_matches_none(self) -> None:
+        pattern = PolicyValue.of("arn:aws:s3:::", PLAIN_NAME)
+        assert match_arn(pattern, "arn:aws:s3:::b/k:v") is NO
+        assert match_arn(pattern, "arn:aws:s3:::b/k") is MAYBE
+        assert arns_overlap(pattern, "arn:aws:s3:::b/k:v") is False
+        inner = PolicyValue.of("arn:aws:iam::1", PLAIN_NAME, "2:role/a")
+        assert arn_covers("arn:aws:iam::1*2:role/a", inner) is True
+
+    def test_in_literal_text_an_unknown_without_a_colon_holds_none(self) -> None:
+        # The ARN is text, so a star that stops at a colon can take all of it,
+        # whether or not the text is also promised to hold no wildcard
+        for name in (COLON_FREE, PLAIN_NAME):
+            arn = PolicyValue.of("arn:aws:iam::1", name, "2:role/a")
+            assert match_arn("arn:aws:iam::1*2:role/a", arn) is YES
+            assert texts_equal(PolicyValue.of(name), "a:b") is NO
+            assert texts_equal(PolicyValue.of(name), "ab") is MAYBE
+        unknown = PolicyValue.of("arn:aws:iam::1", Unresolved("Name"), "2:role/a")
+        assert match_arn("arn:aws:iam::1*2:role/a", unknown) is MAYBE
+
+    def test_the_count_of_literal_text_places_what_follows_in_a_pattern(self) -> None:
+        # Five colons before the star put it in the resource part
+        whole_arn = Unresolved("Bucket.Arn", colons=5, literal=True)
+        text = PolicyValue.of(whole_arn, "/a:bz")
+        assert match_arn(PolicyValue.of(whole_arn, "/*z"), text) is YES
+        # With none before it the star is in the first segment, where it stops at a colon
+        text = PolicyValue.of(PLAIN_NAME, "/a:bz")
+        assert match_arn(PolicyValue.of(PLAIN_NAME, "/*z"), text) is NO
+        # With the count unknown the star may be anywhere
+        hidden = Unresolved("Name", literal=True)
+        assert match_arn(PolicyValue.of(hidden, "/*z"), PolicyValue.of(hidden, "/a:bz")) is MAYBE
+
+    def test_the_count_of_text_that_may_be_a_wildcard_or_a_variable_places_nothing(self) -> None:
+        # "${aws:PrincipalTag/x}" holds one colon and its value may hold any number,
+        # so the characters of typed text do not say where a later star stands
+        typed = Unresolved("Typed", colons=5)
+        outer = PolicyValue.of(typed, "/*")
+        assert arn_covers(outer, PolicyValue.of(typed, "/ab")) is True
+        assert arn_covers(outer, PolicyValue.of(typed, "/a:b")) is False
+        # Text that stands for itself puts the star in the resource part
+        whole = Unresolved("Typed", colons=5, literal=True)
+        assert arn_covers(PolicyValue.of(whole, "/*"), PolicyValue.of(whole, "/a:b")) is True
+
+    def test_an_action_unknown_may_be_a_wildcard_too(self) -> None:
+        assert match_action(PolicyValue.of("s3", COLON_FREE), "s3:GetObject") is MAYBE
+        assert match_action(PolicyValue.of("s3", PLAIN_NAME), "s3:GetObject") is NO
+        assert actions_overlap(PolicyValue.of("s3", COLON_FREE), "s3:GetObject") is True
+
+    def test_the_same_reference_is_the_same_text_whatever_else_is_known_of_it(self) -> None:
+        assert texts_equal(PolicyValue.of(COLON_FREE), PolicyValue.of(PLAIN_NAME)) is YES
+        assert texts_equal(PolicyValue.of(COLON_FREE, "a"), PolicyValue.of(PLAIN_NAME)) is MAYBE
+        assert texts_equal(PolicyValue.of(Unresolved("N")), PolicyValue.of(Unresolved("N"))) is YES
+
+
+class TestWhatASharedReferenceProves:
+    """One reference is one text; what follows depends on what the text may be."""
+
+    def test_a_pattern_matches_its_own_text_only_when_the_text_stands_for_itself(self) -> None:
+        # In a 2012-10-17 policy "${aws:username}" stands for the name of the
+        # caller, so the pattern does not match the characters it is written with
+        typed, plain = Unresolved("X"), Unresolved("X", literal=True)
+        assert match_arn(PolicyValue.of(typed), PolicyValue.of(typed)) is MAYBE
+        assert (
+            match_arn(PolicyValue.of("a/", typed, "/*"), PolicyValue.of("a/", typed, "/b")) is MAYBE
+        )
+        for pattern, arn in ((plain, plain), (typed, plain), (plain, typed)):
+            assert match_arn(PolicyValue.of(pattern), PolicyValue.of(arn)) is YES, (pattern, arn)
+        # Another reference promises nothing about this one
+        other = Unresolved("Y", literal=True)
+        assert match_arn(PolicyValue.of(typed, other), PolicyValue.of(typed, other)) is MAYBE
+
+    def test_a_reference_is_not_taken_for_another_whatever_it_is_called(self) -> None:
+        # The names a matcher gives its tokens must not be forgeable by a reference
+        forged = Unresolved("resource\0X", literal=True)
+        typed = Unresolved("X")
+        outer = PolicyValue.of("a:b:c:d:e:", forged)
+        inner = PolicyValue.of("a:b:c:d:e:", typed)
+        assert arn_covers(outer, inner) is False
+        assert arn_covers(inner, outer) is False
+        equals = Unresolved("=X")
+        assert (
+            arn_covers(PolicyValue.of(equals), PolicyValue.of(Unresolved("X", literal=True)))
+            is False
+        )
+        assert (
+            match_arn(PolicyValue.of(equals), PolicyValue.of(Unresolved("X", literal=True)))
+            is MAYBE
+        )
+
+    def test_between_patterns_a_shared_unknown_covers_only_from_the_same_place(self) -> None:
+        name, plain = Unresolved("X"), Unresolved("X", literal=True)
+        # With X = "?" the inner pattern matches "a:b:c:d:e::" and the outer one does not:
+        # in the resource part a question mark matches the colon, before it it does not
+        assert reference_match("a:b:c:d:e:?", "a:b:c:d:e::")
+        assert not reference_match("*:?", "a:b:c:d:e::")
+        outer, inner = PolicyValue.of("*:", name), PolicyValue.of("a:b:c:d:e:", name)
+        assert arn_covers(outer, inner) is False
+        # Text without a wildcard reaches the same wherever it stands, and one
+        # promise is enough for both patterns
+        assert arn_covers(PolicyValue.of("*:", plain), PolicyValue.of("a:b:c:d:e:", plain)) is True
+        assert arn_covers(PolicyValue.of("*:", plain), inner) is True
+        assert arn_covers(outer, PolicyValue.of("a:b:c:d:e:", plain)) is True
+        # The same place: the resource part, or the same segment followed alike
+        assert arn_covers(PolicyValue.of("a:b:c:d:e:", name, "/*"), inner) is False
+        assert arn_covers(
+            PolicyValue.of("a:b:c:d:e:", name, "/*"), PolicyValue.of("a:b:c:d:e:", name, "/y")
+        )
+        assert arn_covers(PolicyValue.of("a:", name, ":*"), PolicyValue.of("a:", name, ":y"))
+        assert not arn_covers(PolicyValue.of("a:", name, "*"), PolicyValue.of("a:", name, ":y"))
+        assert not arn_covers(PolicyValue.of("a:", name, name), PolicyValue.of("a:", name, name))
+        hidden = Unresolved("H")
+        assert not arn_covers(PolicyValue.of(hidden, ":", name), PolicyValue.of(hidden, ":", name))
+        # Five colons are enough for the resource part, and more are no other place
+        assert arn_covers(PolicyValue.of("a:b:c:d:e:*", name), PolicyValue.of("a:b:c:d:e:f:", name))
+        # A policy variable has one value in one request, so there it covers itself too
+        variable = Unresolved("${aws:username}")
+        home = PolicyValue.of("arn:aws:s3:::b/", variable, "/*")
+        assert arn_covers(home, PolicyValue.of("arn:aws:s3:::b/", variable, "/x")) is True
+        assert match_arn(home, PolicyValue.of("arn:aws:s3:::b/", variable, "/x")) is MAYBE
+
+    def test_in_an_action_a_shared_unknown_covers_wherever_it_stands(self) -> None:
+        verb = Unresolved("Verb")
+        assert action_covers(PolicyValue.of("s3:", verb, "*"), PolicyValue.of("s3:", verb, "Acl"))
+        assert not action_covers(
+            PolicyValue.of("s3:", verb), PolicyValue.of("s3:", Unresolved("V"))
+        )
+
+
+class TestDecisionsThatMutantsChanged:
+    def test_a_star_before_unresolved_text_is_not_known_to_end_its_segment(self) -> None:
+        # The line `ends = True if position == final else None` in _compile: read
+        # as "it ends the segment", the star would cross the colons and prove a match
+        name = Unresolved("X", literal=True)
+        pattern = PolicyValue.of("arn:aws:*", name)
+        arn = PolicyValue.of("arn:aws:s3:::b", name)
+        assert match_arn(pattern, arn) is MAYBE
+        # With X = "abc" a letter follows the star, which then stops at a colon
+        assert not reference_match("arn:aws:*abc", "arn:aws:s3:::babc")
+        assert reference_match("arn:aws:*", "arn:aws:s3:::b")
+
+    def test_a_question_mark_in_the_resource_part_meets_a_colon_from_either_side(self) -> None:
+        # The line `return second[2] or first[1] != ":"` in _singles_meet
+        colon = "arn:aws:logs:us-east-1:1:log-group:a:b*"
+        mark = "arn:aws:logs:us-east-1:1:log-group:a?*"
+        assert reference_match(mark, "arn:aws:logs:us-east-1:1:log-group:a:b")
+        assert arns_overlap(colon, mark) is True
+        assert arns_overlap(mark, colon) is True
+        # Before the resource part a question mark stops at the colon
+        assert arns_overlap("arn:aws:logs:a:b*", "arn:aws:logs:a?*") is False
+        assert arns_overlap("arn:aws:logs:a?*", "arn:aws:logs:a:b*") is False
+
+
+NODE_ARN = Unresolved("Memory.Arn", colons=5, literal=True, node=True)
+NODE_ID = Unresolved("Runtime.AgentRuntimeId", colons=0, literal=True, node=True)
+PARAMETER = Unresolved("BucketParam")
+# Pseudo parameters as a resolver marks them: literal text, and no node
+IN_PARTITION = Unresolved("AWS::Partition", colons=0, literal=True)
+IN_REGION = Unresolved("AWS::Region", colons=0, literal=True)
+IN_ACCOUNT = Unresolved("AWS::AccountId", colons=0, literal=True)
+COMPOSED = (
+    "arn:",
+    IN_PARTITION,
+    ":bedrock-agentcore:",
+    IN_REGION,
+    ":",
+    IN_ACCOUNT,
+    ":runtime/",
+    NODE_ID,
+)
+
+
+def scope(kind: ScopeKind, reference: str = "", suffix: str = "") -> ResourceScope:
+    return ResourceScope(kind, reference, suffix)
+
+
+class TestClassifyResource:
+    @pytest.mark.parametrize(
+        ("pattern", "expected"),
+        [
+            pytest.param("*", scope(ScopeKind.EVERYTHING), id="a lone star is everything"),
+            pytest.param("**", scope(ScopeKind.EVERYTHING), id="two stars are one"),
+            pytest.param(BUCKET + "/*", scope(ScopeKind.GLOB), id="a star is a glob"),
+            pytest.param(BUCKET + "/?", scope(ScopeKind.GLOB), id="a question mark is a glob"),
+            pytest.param("arn:*", scope(ScopeKind.GLOB), id="nearly everything is still a glob"),
+            pytest.param(ROLE, scope(ScopeKind.LITERAL), id="an ARN without a wildcard"),
+            pytest.param("", scope(ScopeKind.LITERAL), id="empty text names nothing else"),
+            pytest.param(
+                PolicyValue.of(NODE_ARN),
+                scope(ScopeKind.REFERENCE, "Memory.Arn"),
+                id="one node attribute",
+            ),
+            pytest.param(
+                PolicyValue.of(NODE_ARN, "/*"),
+                scope(ScopeKind.REFERENCE_SUFFIX, "Memory.Arn", "/*"),
+                id="a node attribute and a sub-resource glob",
+            ),
+            pytest.param(
+                PolicyValue.of(NODE_ARN, "/records/1"),
+                scope(ScopeKind.REFERENCE_SUFFIX, "Memory.Arn", "/records/1"),
+                id="a node attribute and a literal suffix",
+            ),
+            pytest.param(
+                PolicyValue.of(NODE_ARN, ":*"),
+                scope(ScopeKind.REFERENCE_SUFFIX, "Memory.Arn", ":*"),
+                id="a colon separates a sub-resource too",
+            ),
+            pytest.param(
+                PolicyValue.of(NODE_ARN, "*"),
+                scope(ScopeKind.GLOB),
+                id="a star right after the node also matches its namesakes",
+            ),
+            pytest.param(
+                PolicyValue.of(NODE_ARN, "-backup"),
+                scope(ScopeKind.UNKNOWN),
+                id="text right after the node names some other resource",
+            ),
+            pytest.param(
+                PolicyValue.of(*COMPOSED),
+                scope(ScopeKind.REFERENCE, "Runtime.AgentRuntimeId"),
+                id="an ARN put together from pseudo parameters and a node id",
+            ),
+            pytest.param(
+                PolicyValue.of(*COMPOSED, "/runtime-endpoint/*"),
+                scope(ScopeKind.REFERENCE_SUFFIX, "Runtime.AgentRuntimeId", "/runtime-endpoint/*"),
+                id="such an ARN and a sub-resource glob",
+            ),
+            pytest.param(
+                PolicyValue.of("arn:aws:logs:", IN_REGION, ":", IN_ACCOUNT, ":log-group:/aws/x"),
+                scope(ScopeKind.LITERAL),
+                id="pseudo parameters alone leave a literal ARN",
+            ),
+            pytest.param(
+                PolicyValue.of("arn:aws:logs:", IN_REGION, ":", IN_ACCOUNT, ":*"),
+                scope(ScopeKind.GLOB),
+                id="pseudo parameters and a star are a glob",
+            ),
+            pytest.param(
+                PolicyValue.of("arn:aws:s3:::*", NODE_ID),
+                scope(ScopeKind.GLOB),
+                id="a wildcard before the node",
+            ),
+            pytest.param(
+                PolicyValue.of(NODE_ARN, "/", NODE_ID),
+                scope(ScopeKind.UNKNOWN),
+                id="two node attributes",
+            ),
+            pytest.param(
+                PolicyValue.of(NODE_ARN, "/", IN_REGION),
+                scope(ScopeKind.UNKNOWN),
+                id="a reference after the node",
+            ),
+            pytest.param(
+                PolicyValue.of(NODE_ARN, "/", IN_REGION, "/*"),
+                scope(ScopeKind.GLOB),
+                id="a reference and a star after the node",
+            ),
+            pytest.param(PolicyValue.unresolved(), scope(ScopeKind.UNKNOWN), id="nothing known"),
+            pytest.param(PolicyValue.of(PARAMETER), scope(ScopeKind.UNKNOWN), id="a parameter"),
+            pytest.param(
+                PolicyValue.of(PARAMETER, "/*"),
+                scope(ScopeKind.UNKNOWN),
+                id="a parameter may hold a wildcard, so no glob is claimed either",
+            ),
+            pytest.param(
+                PolicyValue.of(NODE_ARN, "/", PARAMETER),
+                scope(ScopeKind.UNKNOWN),
+                id="a parameter after the node",
+            ),
+            pytest.param(
+                PolicyValue.of(Unresolved("Memory.Arn", node=True)),
+                scope(ScopeKind.UNKNOWN),
+                id="a node attribute that is not known to be literal",
+            ),
+            pytest.param(
+                PolicyValue.of(Unresolved(literal=True, node=True)),
+                scope(ScopeKind.UNKNOWN),
+                id="a node attribute without a name",
+            ),
+        ],
+    )
+    def test_kinds(self, pattern: PolicyValue | str, expected: ResourceScope) -> None:
+        assert classify_resource(pattern) == expected
+
+    def test_a_policy_variable_is_unknown(self) -> None:
+        statement = {"Effect": "Allow", "Action": "s3:*", "Resource": BUCKET + "/${aws:username}/*"}
+        parsed = parse_policy({"Version": "2012-10-17", "Statement": [statement]})
+        (resource,) = parsed.statements[0].resources or ()
+        assert classify_resource(resource) == scope(ScopeKind.UNKNOWN)
+
+    def test_a_scope_is_a_value(self) -> None:
+        assert len({classify_resource("*"), classify_resource("**"), classify_resource(ROLE)}) == 2
+        with pytest.raises(AttributeError):
+            classify_resource("*").kind = ScopeKind.GLOB  # type: ignore[misc]
+
+    def test_the_kind_is_a_plain_string(self) -> None:
+        assert ScopeKind.REFERENCE_SUFFIX.value == "reference_suffix"
+        assert {kind.value for kind in ScopeKind} == {
+            "everything",
+            "glob",
+            "reference",
+            "reference_suffix",
+            "literal",
+            "unknown",
+        }
+
+    @PROPERTY
+    @given(
+        st.lists(
+            st.sampled_from(
+                ["arn:aws:s3:::", "a", "/", ":", "/*", "*", "?", NODE_ARN, NODE_ID, IN_REGION]
+                + [PARAMETER]
+            ),
+            max_size=5,
+        )
+    )
+    def test_the_kind_agrees_with_the_matcher(self, parts: list[str | Unresolved]) -> None:
+        pattern = PolicyValue.of(*parts)
+        found = classify_resource(pattern)
+        if found.kind is ScopeKind.EVERYTHING:
+            assert all(
+                match_arn(pattern, arn) is YES for arn in (ROLE, "", PolicyValue.of(PARAMETER))
+            )
+        elif found.kind is ScopeKind.GLOB:
+            assert has_wildcard(pattern)
+        elif found.kind is ScopeKind.UNKNOWN:
+            assert not pattern.is_known
+        else:
+            # One resource, or the sub-resources of one: the anchor is in the pattern
+            named = [part.ref for part in parts if isinstance(part, Unresolved) and part.node]
+            if found.kind is ScopeKind.LITERAL:
+                assert not named and not has_wildcard(pattern)
+            else:
+                assert named == [found.reference]
+                assert str(pattern).endswith(f"<{found.reference}>{found.suffix}")
+            if not has_wildcard(pattern):
+                # Without a wildcard a pattern matches the text it spells, and only that
+                assert match_arn(pattern, pattern) is YES
+                assert match_arn(pattern, PolicyValue.of(*pattern.segments, "x")) is not YES
 
 
 ADVERSARIAL = st.text(alphabet="*?a:", max_size=MAX_PATTERN_LENGTH)

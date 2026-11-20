@@ -1,9 +1,15 @@
 """Static model of AWS IAM policies.
 
 ``policy`` parses policy documents into immutable values, ``match`` compares
-wildcard patterns without regular expressions, and ``evaluate`` works out what
-a role must and may be allowed to do. See ``evaluate`` for the contract and
-``DECLINED`` for what is not modeled.
+wildcard patterns without regular expressions and classifies resource
+patterns, and ``evaluate`` works out what a role must and may be allowed to
+do. See ``evaluate`` for the contract and ``DECLINED`` for what is not modeled.
+
+The questions a caller asks are ``decide``, ``grants``, ``trust`` and
+``pass_role``. Each takes ``Premises`` (what is known and what may be assumed
+about references) and a ``StepBudget`` (how much work the question may cost),
+and each answer says which statement and which resource pattern it rests on.
+``classify_resource`` tells a pattern scoped to one resource from a wildcard.
 """
 
 from __future__ import annotations
@@ -11,6 +17,8 @@ from __future__ import annotations
 from threatcode.iam.evaluate import (
     DECLINED,
     AnonymousCaller,
+    Assumption,
+    Binding,
     Caller,
     Certainty,
     Decision,
@@ -18,6 +26,7 @@ from threatcode.iam.evaluate import (
     PassRoleDecision,
     PolicySet,
     PolicySlot,
+    Premises,
     RoleCaller,
     ServiceCaller,
     StatementRef,
@@ -31,6 +40,8 @@ from threatcode.iam.match import (
     MATCH_STEP_BUDGET,
     QUERY_STEP_BUDGET,
     MatchLimitError,
+    ResourceScope,
+    ScopeKind,
     StepBudget,
     Tri,
     action_covers,
@@ -38,6 +49,7 @@ from threatcode.iam.match import (
     arn_covers,
     arn_wildcard_crosses_colon,
     arns_overlap,
+    classify_resource,
     has_wildcard,
     match_action,
     match_arn,
@@ -75,6 +87,8 @@ __all__ = [
     "MAX_VALUES",
     "QUERY_STEP_BUDGET",
     "AnonymousCaller",
+    "Assumption",
+    "Binding",
     "Caller",
     "Certainty",
     "ConditionClause",
@@ -92,9 +106,12 @@ __all__ = [
     "PolicySet",
     "PolicySlot",
     "PolicyValue",
+    "Premises",
     "Principal",
     "PrincipalKind",
+    "ResourceScope",
     "RoleCaller",
+    "ScopeKind",
     "Segment",
     "ServiceCaller",
     "Statement",
@@ -108,6 +125,7 @@ __all__ = [
     "arn_covers",
     "arn_wildcard_crosses_colon",
     "arns_overlap",
+    "classify_resource",
     "decide",
     "grants",
     "has_wildcard",

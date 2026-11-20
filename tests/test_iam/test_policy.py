@@ -82,6 +82,22 @@ class TestPolicyValue:
     def test_values_are_hashable(self) -> None:
         assert len({known("a"), PolicyValue.of("a"), PolicyValue.unresolved("r")}) == 2
 
+    def test_size_is_worked_out_once_and_is_no_part_of_the_value(self) -> None:
+        value = PolicyValue((Known("ab"), Known(""), Known("c"), Unresolved("r"), Known("de")))
+        assert value.size == 3 + 1 + 2
+        assert PolicyValue().size == 0
+        assert "size" not in repr(value)
+        # Two values with the same segments are one value, however they were built
+        assert value == PolicyValue.of("abc", Unresolved("r"), "de")
+        assert hash(value) == hash(PolicyValue.of("abc", Unresolved("r"), "de"))
+
+    def test_an_unresolved_segment_promises_nothing_by_default(self) -> None:
+        segment = Unresolved("Bucket.Arn")
+        assert (segment.colons, segment.literal, segment.node) == (None, False, False)
+        marked = Unresolved("Bucket.Arn", colons=5, literal=True, node=True)
+        assert marked != segment and marked.ref == segment.ref
+        assert str(PolicyValue.of(marked, "/*")) == "<Bucket.Arn>/*"
+
 
 class TestDocumentShapes:
     STATEMENT = allow("s3:GetObject", "arn:aws:s3:::bucket/*")
@@ -430,9 +446,49 @@ class TestPolicyVariables:
         ).statements[0]
         assert only.resources == (known(self.RESOURCE),)
 
-    def test_bare_statement_has_no_version_so_no_variables(self) -> None:
-        only = parse_policy(allow("s3:GetObject", self.RESOURCE)).statements[0]
-        assert only.resources == (known(self.RESOURCE),)
+    @pytest.mark.parametrize(
+        "bare",
+        [
+            pytest.param(lambda statement: statement, id="one statement"),
+            pytest.param(lambda statement: [statement], id="a list of statements"),
+            pytest.param(lambda statement: json.dumps([statement]), id="a list as JSON text"),
+        ],
+    )
+    def test_statements_without_a_document_have_no_version_so_a_variable_is_read_both_ways(
+        self, bare: Any
+    ) -> None:
+        parsed = parse_policy(bare(allow("s3:GetObject", self.RESOURCE)))
+        assert parsed.version is None and not parsed.version_known
+        # Unresolved text stands for the literal text as well as for any value
+        assert parsed.statements[0].resources == (
+            PolicyValue.of("arn:aws:s3:::bucket/", Unresolved("${aws:username}"), "/*"),
+        )
+
+    def test_without_a_version_the_dollar_escape_is_not_known_to_be_a_dollar(self) -> None:
+        only = parse_policy(allow("s3:GetObject", "a${$}b")).statements[0]
+        assert only.resources == (PolicyValue.of("a", Unresolved("${$}"), "b"),)
+        condition = {"StringLike": {"s3:prefix": "home/${aws:username}/${$}"}}
+        guarded = parse_policy([allow("s3:ListBucket", Condition=condition)]).statements[0]
+        assert guarded.conditions[0].values == (
+            PolicyValue.of("home/", Unresolved("${aws:username}"), "/", Unresolved("${$}")),
+        )
+        assert guarded.actions == (known("s3:ListBucket"),)
+
+    @pytest.mark.parametrize(
+        ("version", "known_version", "expanded"),
+        [
+            pytest.param("2012-10-17", True, True, id="2012-10-17"),
+            pytest.param("2008-10-17", True, False, id="2008-10-17"),
+            pytest.param(None, True, False, id="a document without Version is a 2008 policy"),
+        ],
+    )
+    def test_a_document_states_its_version_even_by_leaving_it_out(
+        self, version: str | None, known_version: bool, expanded: bool
+    ) -> None:
+        parsed = parse_policy(document(allow("s3:GetObject", self.RESOURCE), version=version))
+        assert (parsed.version, parsed.version_known) == (version, known_version)
+        (resource,) = parsed.statements[0].resources or ()
+        assert resource.is_known is not expanded
 
     @pytest.mark.parametrize(
         ("text", "expected"),
@@ -491,6 +547,23 @@ class TestPolicyVariables:
         assert only.resources == (
             PolicyValue.of(Unresolved("Bucket.Arn"), "/", Unresolved("${aws:username}")),
         )
+
+    def test_a_variable_left_open_takes_the_known_text_of_every_later_segment(self) -> None:
+        # The brace that closes it may be in any of them: "}b/*" is no suffix
+        resource = PolicyValue.of("a${aws:", Unresolved("Part"), "}b/*", Unresolved("Q"), "c")
+        only = parse_policy(document(allow("s3:GetObject", resource))).statements[0]
+        assert only.resources == (
+            PolicyValue.of(
+                "a",
+                Unresolved("${aws:"),
+                Unresolved("Part"),
+                Unresolved(),
+                Unresolved("Q"),
+                Unresolved(),
+            ),
+        )
+        older = parse_policy(document(allow("s3:GetObject", resource), version="2008-10-17"))
+        assert older.statements[0].resources == (resource,)
 
 
 class TestSid:
@@ -685,3 +758,6 @@ class TestLimits:
     def test_limit_errors_are_parse_errors_so_load_goes_opaque(self) -> None:
         loaded = load_policy(allow("a" * (MAX_PATTERN_LENGTH + 1)))
         assert isinstance(loaded, OpaquePolicy)
+        # What could not be read may hold a Deny; only a caller can know otherwise
+        assert not loaded.allow_only
+        assert OpaquePolicy(reason="not vendored", allow_only=True) != OpaquePolicy("not vendored")
