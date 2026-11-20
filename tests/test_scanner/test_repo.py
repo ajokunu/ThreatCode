@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -72,3 +74,76 @@ class TestScanRepository:
                         scanners=("vuln",),
                     )
                     assert result["repository"] == "git@github.com:user/repo.git"
+
+
+def _repo_result(*, threats: int, failed: int) -> dict[str, Any]:
+    """What scan_repository returns, cut down to what the CLI reads."""
+    return {
+        "target": "https://example.com/acme/infra.git",
+        "repository": "https://example.com/acme/infra.git",
+        "files_scanned": 3,
+        "lockfiles_found": 0,
+        "iac_files_found": 3,
+        "misconfig": {
+            "total_threats": threats,
+            "iac_files_failed": failed,
+            "failed_files": [
+                {"source_file": f"/tmp/threatcode-repo-x/bad_{n}.yml", "error": "ParseError: x"}
+                for n in range(failed)
+            ],
+            "findings": [],
+        },
+        "has_issues": threats > 0,
+    }
+
+
+class TestRepoExitCodes:
+    """``threatcode repo`` has the exit codes of ``threatcode fs``; nothing is cloned here."""
+
+    @pytest.mark.parametrize(
+        ("threats", "failed", "flags", "expected"),
+        [
+            (0, 0, [], 0),
+            (2, 0, [], 1),
+            (0, 1, [], 2),
+            (2, 1, [], 2),
+            (0, 1, ["--allow-unanalyzed"], 0),
+            (2, 1, ["--allow-unanalyzed"], 1),
+        ],
+        ids=[
+            "clean",
+            "findings",
+            "failed_file",
+            "failed_file_and_findings",
+            "allowed_failed_file",
+            "allowed_failed_file_and_findings",
+        ],
+    )
+    def test_repo_exit_code(
+        self,
+        capsys: pytest.CaptureFixture[str],
+        threats: int,
+        failed: int,
+        flags: list[str],
+        expected: int,
+    ) -> None:
+        from threatcode.cli import cli
+
+        result = _repo_result(threats=threats, failed=failed)
+        code = 0
+        with patch("threatcode.scanner.repo.scan_repository", return_value=result):
+            try:
+                cli.main(
+                    args=["repo", "https://example.com/acme/infra.git", *flags],
+                    prog_name="threatcode",
+                    standalone_mode=False,
+                )
+            except SystemExit as exit_:
+                code = exit_.code if isinstance(exit_.code, int) else 1
+        captured = capsys.readouterr()
+
+        assert code == expected
+        # The failed files are reported whatever the exit code
+        assert json.loads(captured.out)["misconfig"]["iac_files_failed"] == failed
+        assert ("could not be analyzed: bad_0.yml" in captured.err) == (failed > 0)
+        assert ("the exit code is 2" in captured.err) == (expected == 2)

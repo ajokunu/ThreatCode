@@ -88,7 +88,7 @@ Parsers are registered with a priority value. Lower priority = tried first.
 |----------|--------|-----------|
 | 5 | LockfileParser | Filename matches known lockfile names |
 | 8 | HelmParser | `Chart.yaml` with `apiVersion` and `name` or `version` |
-| 9 | TerraformStateParser | Terraform state (`format_version` + `values` without `planned_values`, or `version` + `serial` + `lineage`); refused with a message, state is not supported yet |
+| 9 | TerraformStateParser | Terraform state in a JSON file: a string `format_version` with a `values.root_module` object and no `planned_values`, or an integer `version` and `serial` with a string `lineage` next to `resources`, `modules` or `terraform_version`; refused with a message, state is not supported yet |
 | 10 | TerraformPlanParser | JSON with `planned_values` or `format_version` |
 | 15 | MCPConfigParser | JSON with `mcpServers`, or `servers` in `mcp.json` |
 | 20 | CloudFormationParser | YAML/JSON with `AWSTemplateFormatVersion`, `Resources` + descriptor, or a `Resources` map whose entries all have CloudFormation resource types |
@@ -106,8 +106,14 @@ register_parser(
     factory=MyParser,        # returns a BaseParser
     extensions={".myext"},
     priority=50,             # lower is checked first; built-ins use 5-30
+    text_detector=my_text_fn,  # optional: (path, content) -> bool, see below
 )
 ```
+
+A detector sees the loaded data, so it never runs for a JSON or YAML file that fails to load.
+`detect_and_parse` raises `MalformedInputError` for such a file and asks each parser's `text_detector` whether the raw text looks like its input; the first parser that says yes is named in the error's `looks_like` attribute.
+`threatcode fs` uses that to decide what to do with a file it cannot load: named in `failed_files` when some parser claims the text, passed over as unrelated when none does.
+The built-in text detectors look for the keys a format cannot do without, such as `AWSTemplateFormatVersion`, or `Resources` next to a `Type` with the shape of a resource type.
 
 ### ParsedResource Structure
 

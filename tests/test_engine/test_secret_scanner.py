@@ -55,6 +55,32 @@ class TestSecretScanner:
         findings = scanner.scan(str(binary_file))
         assert len(findings) == 0
 
+    def test_findings_follow_the_sorted_tree(
+        self, scanner: SecretScanner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The order of the findings must not depend on how the file system lists files."""
+        import os
+
+        names = ["b/2.py", "a/2.py", "c.py", "a/1.py", "b/1.py", "a/x/3.py"]
+        for name in names:
+            path = tmp_path / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('key = "AKIA1234567890123456"\n')
+        real_walk = os.walk
+
+        def reversed_walk(top, *args, **kwargs):  # type: ignore[no-untyped-def]
+            for root, dirs, files in real_walk(top, *args, **kwargs):
+                dirs.sort(reverse=True)
+                files.sort(reverse=True)
+                yield root, dirs, files
+
+        monkeypatch.setattr(os, "walk", reversed_walk)
+        findings = scanner.scan(str(tmp_path))
+
+        found = [Path(f.file_path).relative_to(tmp_path).as_posix() for f in findings]
+        # A directory's files in name order, then its subdirectories in name order
+        assert found == ["c.py", "a/1.py", "a/2.py", "a/x/3.py", "b/1.py", "b/2.py"]
+
     def test_large_files_skipped(self, scanner: SecretScanner, tmp_path: Path) -> None:
         large_file = tmp_path / "large.txt"
         large_file.write_text("AKIA1234567890123456\n" * 100000)

@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any
 
-import yaml
-
 from threatcode.parsers.base import BaseParser, ParsedOutput, ParsedResource
+from threatcode.parsers.loading import load_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +54,8 @@ class KubernetesParser(BaseParser):
 
         # Handle both pre-parsed data and raw YAML string
         if isinstance(data, str):
-            docs = list(yaml.safe_load_all(data))
+            # Text gets the same hardened load as a file read by detect_and_parse
+            docs = load_yaml(data, source_name=Path(source_path).name if source_path else None)
         elif isinstance(data, dict):
             docs = [data]
         elif isinstance(data, list):

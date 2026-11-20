@@ -2,9 +2,32 @@
 
 from __future__ import annotations
 
+import time
+from pathlib import Path
+
 import pytest
 
+from threatcode.exceptions import ParseError, UnsupportedFormatError
+from threatcode.parsers import detect_and_parse
 from threatcode.parsers.lockfile import LockfileParser
+
+# Hostile lockfiles. The bombs are sized so that a test costs a fraction of a second
+# even when the limit it tests is gone (about 300,000 values and about 260,000
+# merged pairs); then nothing is raised and the test fails.
+PUBSPEC_ALIAS_BOMB = (
+    'packages:\n  http:\n    version: "1.2.0"\n'
+    "l0: &l0 ["
+    + ", ".join(["lol"] * 12)
+    + "]\n"
+    + "".join(
+        f"l{level}: &l{level} [" + ", ".join([f"*l{level - 1}"] * 12) + "]\n"
+        for level in range(1, 5)
+    )
+)
+PUBSPEC_MERGE_BOMB = 'packages:\n  http:\n    version: "1.2.0"\nm0: &m0 {k: v}\n' + "".join(
+    f"m{level}: &m{level} {{<<: [*m{level - 1}, *m{level - 1}]}}\n" for level in range(1, 18)
+)
+PUBSPEC_SELF_REFERENCE = 'packages: &p\n  http:\n    version: "1.2.0"\n    self: *p\n'
 
 
 @pytest.fixture
@@ -92,6 +115,48 @@ packages:
     def test_pubspec_invalid_yaml(self, parser: LockfileParser) -> None:
         result = parser.parse("{{invalid yaml", source_path="pubspec.lock")
         assert result.resources == []
+
+    @pytest.mark.parametrize(
+        ("content", "message"),
+        [
+            (PUBSPEC_ALIAS_BOMB, "aliases are followed.*alias bombs"),
+            (PUBSPEC_MERGE_BOMB, "merge keys are resolved.*alias bombs"),
+            (PUBSPEC_SELF_REFERENCE, "contains itself"),
+        ],
+        ids=["alias_bomb", "merge_key_bomb", "self_reference"],
+    )
+    def test_hostile_pubspec_lock_is_rejected(
+        self, parser: LockfileParser, tmp_path: Path, content: str, message: str
+    ) -> None:
+        """pubspec.lock is YAML that the parser loads itself; it gets the hardened load."""
+        started = time.process_time()
+        with pytest.raises(ParseError, match=message):
+            parser.parse(content, source_path="pubspec.lock")
+        assert time.process_time() - started < 1.0
+
+        # And through the entry point every scanner uses
+        lockfile = tmp_path / "pubspec.lock"
+        lockfile.write_text(content, encoding="utf-8")
+        with pytest.raises(ParseError, match=message) as excinfo:
+            detect_and_parse(lockfile)
+        assert not isinstance(excinfo.value, UnsupportedFormatError)
+        assert str(excinfo.value).startswith("Cannot analyze pubspec.lock: ")
+
+    def test_pubspec_values_are_plain(self, parser: LockfileParser) -> None:
+        # An unquoted date as a version must come out as text, not as a date object
+        content = "packages:\n  dated:\n    version: 2024-01-31\n"
+        (resource,) = parser.parse(content, source_path="pubspec.lock").resources
+        assert resource.properties["version"] == "2024-01-31"
+        assert resource.address == "pub/dated@2024-01-31"
+
+
+class TestPnpmLockParser:
+    def test_hostile_pnpm_lock_is_rejected(self, tmp_path: Path) -> None:
+        """pnpm-lock.yaml is loaded by detect_and_parse, like every other .yaml file."""
+        lockfile = tmp_path / "pnpm-lock.yaml"
+        lockfile.write_text(PUBSPEC_MERGE_BOMB, encoding="utf-8")
+        with pytest.raises(ParseError, match="merge keys are resolved"):
+            detect_and_parse(lockfile)
 
 
 class TestConanLockParser:

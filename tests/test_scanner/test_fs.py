@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from tests.test_parsers.test_input_hardening import UNLOADABLE
 from threatcode.scanner.fs import (
     _is_dockerfile,
     _is_iac_candidate,
@@ -277,7 +281,7 @@ class TestUnanalyzableFiles:
         assert len(error.splitlines()) == 1
 
     def test_has_issues_is_decided_by_findings_alone(self, tmp_path: Path) -> None:
-        """The exit-code policy is unchanged: a failed file by itself is not an issue."""
+        """A failed file is not a finding; the CLI gives it an exit code of its own."""
         (tmp_path / "bad.yml").write_text(UNANALYZABLE_TEMPLATE)
         result = scan_filesystem(tmp_path, scanners=("misconfig",))
         assert result["misconfig"]["iac_files_failed"] == 1
@@ -304,8 +308,8 @@ class TestUnanalyzableFilesInCli:
         assert misconfig["iac_files_failed"] == 1
         assert misconfig["failed_files"][0]["source_file"] == str(bad.resolve())
         assert misconfig["failed_files"][0]["error"].startswith("AttributeError")
-        # Unchanged exit-code policy: no findings, so the exit code is 0
-        assert code == 0
+        # No findings, but the scan left a file out
+        assert code == 2
 
     def test_output_file_carries_the_failures(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -325,7 +329,7 @@ class TestUnanalyzableFilesInCli:
             "bad.yml"
         ]
         assert "[misconfig] 1 IaC file could not be analyzed: bad.yml" in stderr
-        assert code == 1  # the findings in good.yml
+        assert code == 2  # good.yml has findings, and bad.yml was left out
 
     def test_no_line_when_nothing_failed(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -389,3 +393,394 @@ class TestUnanalyzableFilesInCli:
 
         assert _unanalyzed_files_line({"target": "/x", "secret": {"total_secrets": 0}}) is None
         assert _unanalyzed_files_line({"target": "/x", "misconfig": {"findings": []}}) is None
+
+
+# -- Files that cannot be loaded --------------------------------------------------------
+
+PUBLIC_BUCKET = (
+    'AWSTemplateFormatVersion: "2010-09-09"\n'
+    "Resources:\n"
+    "  PublicBucket:\n"
+    "    Type: AWS::S3::Bucket\n"
+    "    Properties:\n"
+    "      AccessControl: PublicRead\n"
+)
+
+# The template of the review: a Rules section that uses a rule-specific intrinsic
+RULES_SECTION = (
+    "Rules:\n"
+    "  StageIsKnown:\n"
+    "    Assertions:\n"
+    "      - Assert: !Contains [[dev, prod], !Ref Stage]\n"
+)
+
+HELM_TEMPLATE = (
+    "apiVersion: apps/v1\n"
+    "kind: Deployment\n"
+    "metadata:\n"
+    '  name: {{ include "demo.fullname" . }}\n'
+    "spec:\n"
+    "  template:\n"
+    "    spec:\n"
+    "      hostNetwork: true\n"
+    "      containers:\n"
+    "        - name: app\n"
+    '          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"\n'
+    "          securityContext:\n"
+    "            privileged: true\n"
+)
+
+
+def _misconfig(target: Path) -> dict[str, Any]:
+    result: dict[str, Any] = scan_filesystem(target, scanners=("misconfig",))["misconfig"]
+    return result
+
+
+def _failed(misconfig: dict[str, Any], root: Path) -> dict[str, str]:
+    """Each failed file, by its path below ``root``, with its error."""
+    return {
+        Path(f["source_file"]).relative_to(root.resolve()).as_posix(): f["error"]
+        for f in misconfig["failed_files"]
+    }
+
+
+@pytest.fixture
+def no_helm_cli(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Render charts with the built-in fallback, whether or not Helm is installed."""
+    monkeypatch.setattr("threatcode.parsers.helm.shutil.which", lambda name: None)
+
+
+class TestUnloadableFiles:
+    """A file fs would have analyzed, had it loaded, is named as failed.
+
+    A file that does not load never reaches a detector, so what decides is its text.
+    """
+
+    def test_template_with_an_unknown_tag_is_named(self, tmp_path: Path) -> None:
+        (tmp_path / "stack.yml").write_text(PUBLIC_BUCKET + "      BucketName: !Frobnicate x\n")
+        misconfig = _misconfig(tmp_path)
+        assert misconfig["iac_files_failed"] == 1
+        errors = _failed(misconfig, tmp_path)
+        assert list(errors) == ["stack.yml"]
+        assert errors["stack.yml"].startswith(
+            "MalformedInputError: Invalid YAML: unsupported YAML tag '!Frobnicate'"
+        )
+        assert 'in "stack.yml", line 7' in errors["stack.yml"]
+        assert misconfig["total_threats"] == 0
+
+    @pytest.mark.parametrize(
+        ("name", "content"),
+        [
+            ("tab.yml", PUBLIC_BUCKET.replace("      Access", "\tAccess")),
+            ("tab_after_key.yaml", PUBLIC_BUCKET + "Outputs:\n\tName: {Value: x}\n"),
+            ("trailing_comma.json", '{"AWSTemplateFormatVersion": "2010-09-09", "Resources": {},}'),
+            ("pod.yml", "apiVersion: v1\nkind: Pod\nspec:\n\thostNetwork: true\n"),
+        ],
+        ids=["tab_indent", "tab_later", "json_trailing_comma", "kubernetes_tab"],
+    )
+    def test_file_with_a_syntax_error_is_named(
+        self, tmp_path: Path, name: str, content: str
+    ) -> None:
+        (tmp_path / name).write_text(content)
+        misconfig = _misconfig(tmp_path)
+        errors = _failed(misconfig, tmp_path)
+        assert list(errors) == [name]
+        assert errors[name].startswith("MalformedInputError: Invalid ")
+
+    def test_rules_section_template_is_analyzed(self, tmp_path: Path) -> None:
+        (tmp_path / "stack.yml").write_text(PUBLIC_BUCKET + RULES_SECTION)
+        misconfig = _misconfig(tmp_path)
+        assert misconfig["failed_files"] == []
+        assert misconfig["resources_scanned"] == 1
+        assert {f["resource_address"] for f in misconfig["findings"]} == {"PublicBucket"}
+
+    def test_template_with_a_byte_order_mark_is_analyzed(self, tmp_path: Path) -> None:
+        template = {
+            "AWSTemplateFormatVersion": "2010-09-09",
+            "Resources": {
+                "PublicBucket": {
+                    "Type": "AWS::S3::Bucket",
+                    "Properties": {"AccessControl": "PublicRead"},
+                }
+            },
+        }
+        (tmp_path / "stack.json").write_text(json.dumps(template), encoding="utf-8-sig")
+        (tmp_path / "stack.yml").write_text(PUBLIC_BUCKET, encoding="utf-8-sig")
+        misconfig = _misconfig(tmp_path)
+        assert misconfig["failed_files"] == []
+        assert misconfig["resources_scanned"] == 2
+        assert {Path(f["source_file"]).name for f in misconfig["findings"]} == {
+            "stack.json",
+            "stack.yml",
+        }
+
+    def test_unloadable_file_is_named_exactly_when_it_looks_like_iac(self, tmp_path: Path) -> None:
+        """The rule, over every unloadable file the parser tests know."""
+        expected = []
+        for name, content, looks_like in UNLOADABLE:
+            # A directory each: several of the files are known by their name
+            folder = tmp_path / Path(name).stem.lstrip(".")
+            folder.mkdir()
+            (folder / name).write_text(content)
+            # Lockfiles are not IaC: the vuln and license scanners read them
+            if looks_like not in (None, "lockfile"):
+                expected.append(f"{folder.name}/{name}")
+
+        result = scan_filesystem(tmp_path, scanners=("misconfig",))
+
+        assert sorted(_failed(result["misconfig"], tmp_path)) == sorted(expected)
+        assert result["lockfiles_found"] == 2
+        assert result["iac_files_found"] + result["helm_charts_found"] == len(UNLOADABLE) - 2
+
+    def test_cli_exits_with_code_2_for_the_template_of_the_review(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Before: "[misconfig] 0 threats", exit code 0 and an empty failed_files."""
+        (tmp_path / "stack.yml").write_text(
+            PUBLIC_BUCKET + "Rules:\n  R:\n    Assertions:\n      - Assert: !NotAFunction [a]\n"
+        )
+        code, stdout, stderr = _run_fs(capsys, str(tmp_path), "--scanners", "misconfig")
+        assert code == 2
+        assert "[misconfig] 1 IaC file could not be analyzed: stack.yml" in stderr
+        assert json.loads(stdout)["misconfig"]["iac_files_failed"] == 1
+
+
+@pytest.mark.usefixtures("no_helm_cli")
+class TestHelmTemplates:
+    """A chart's templates are analyzed through the chart, not as files of their own."""
+
+    def _chart(self, root: Path, templates: dict[str, str]) -> None:
+        root.mkdir(parents=True)
+        (root / "Chart.yaml").write_text("apiVersion: v2\nname: demo\nversion: 0.1.0\n")
+        for name, content in templates.items():
+            path = root / "templates" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+
+    def test_templates_of_a_chart_are_not_failed_files(self, tmp_path: Path) -> None:
+        self._chart(
+            tmp_path / "demo",
+            {
+                "deployment.yaml": HELM_TEMPLATE,
+                "jobs/daemon.yaml": HELM_TEMPLATE.replace("Deployment", "DaemonSet"),
+            },
+        )
+        misconfig = _misconfig(tmp_path)
+        assert misconfig["failed_files"] == []
+        # Both templates were analyzed, through Chart.yaml
+        sources = {Path(f["source_file"]).name for f in misconfig["findings"]}
+        assert sources == {"Chart.yaml"}
+        assert misconfig["resources_scanned"] == 2
+
+    def test_template_text_outside_a_chart_is_a_failed_file(self, tmp_path: Path) -> None:
+        # The same text, but no Chart.yaml says how to render it: nothing analyzes it
+        (tmp_path / "deploy").mkdir()
+        (tmp_path / "deploy" / "deployment.yaml").write_text(HELM_TEMPLATE)
+        (tmp_path / "templates").mkdir()
+        (tmp_path / "templates" / "deployment.yaml").write_text(HELM_TEMPLATE)
+        errors = _failed(_misconfig(tmp_path), tmp_path)
+        assert sorted(errors) == ["deploy/deployment.yaml", "templates/deployment.yaml"]
+
+    def test_chart_whose_templates_cannot_be_read_is_named_once(self, tmp_path: Path) -> None:
+        self._chart(tmp_path / "demo", {"pod.yaml": "apiVersion: v1\nkind: Pod\n\tspec: {}\n"})
+        errors = _failed(_misconfig(tmp_path), tmp_path)
+        # The chart, not the template a second time
+        assert list(errors) == ["demo/Chart.yaml"]
+        assert "Cannot read the rendered templates of demo" in errors["demo/Chart.yaml"]
+
+    def test_templates_of_a_chart_that_was_passed_over_are_named(self, tmp_path: Path) -> None:
+        """Nothing renders a chart whose Chart.yaml is not one, so nothing covers its templates."""
+        self._chart(tmp_path / "demo", {"deployment.yaml": HELM_TEMPLATE})
+        (tmp_path / "demo" / "Chart.yaml").write_text("description: no apiVersion, no name\n")
+        errors = _failed(_misconfig(tmp_path), tmp_path)
+        assert list(errors) == ["demo/templates/deployment.yaml"]
+
+    def test_templates_of_a_chart_file_that_does_not_load_are_not_named(
+        self, tmp_path: Path
+    ) -> None:
+        self._chart(tmp_path / "demo", {"deployment.yaml": HELM_TEMPLATE})
+        (tmp_path / "demo" / "Chart.yaml").write_text("apiVersion: v2\nname: [unclosed\n")
+        errors = _failed(_misconfig(tmp_path), tmp_path)
+        # The chart is named; it stands for its templates
+        assert list(errors) == ["demo/Chart.yaml"]
+        assert errors["demo/Chart.yaml"].startswith("MalformedInputError: Invalid YAML")
+
+    def test_unloadable_file_next_to_the_templates_is_still_named(self, tmp_path: Path) -> None:
+        self._chart(tmp_path / "demo", {"deployment.yaml": HELM_TEMPLATE})
+        (tmp_path / "demo" / "crds").mkdir()
+        (tmp_path / "demo" / "crds" / "crd.yaml").write_text(
+            "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\n\tspec: {}\n"
+        )
+        errors = _failed(_misconfig(tmp_path), tmp_path)
+        assert list(errors) == ["demo/crds/crd.yaml"]
+
+
+# -- Order of the output ----------------------------------------------------------------
+
+
+@pytest.fixture
+def scrambled_walk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make os.walk list every directory in reverse, as a file system is free to."""
+    real_walk = os.walk
+
+    def walk(top: Any, *args: Any, **kwargs: Any) -> Iterator[tuple[Any, list[Any], list[Any]]]:
+        for root, dirs, files in real_walk(top, *args, **kwargs):
+            dirs.sort(reverse=True)
+            files.sort(reverse=True)
+            yield root, dirs, files
+
+    monkeypatch.setattr(os, "walk", walk)
+
+
+def _ordered_tree(root: Path) -> None:
+    for folder in ("a", "b", "c"):
+        (root / folder).mkdir()
+        for name in ("1.yml", "2.yml", "3.yml"):
+            (root / folder / name).write_text(INSECURE_STACK.read_text())
+        (root / folder / "bad.yml").write_text(UNANALYZABLE_TEMPLATE)
+        (root / folder / "config.py").write_text('AWS_KEY = "AKIA1234567890123456"\n')
+    (root / "top.yml").write_text(INSECURE_STACK.read_text())
+
+
+class TestOutputOrder:
+    def test_findings_follow_the_sorted_tree(self, tmp_path: Path) -> None:
+        _ordered_tree(tmp_path)
+        misconfig = _misconfig(tmp_path)
+        sources = [
+            Path(f["source_file"]).relative_to(tmp_path.resolve()).as_posix()
+            for f in misconfig["findings"]
+        ]
+        # Each directory's files in name order, then its subdirectories in name order
+        assert list(dict.fromkeys(sources)) == [
+            "top.yml",
+            "a/1.yml",
+            "a/2.yml",
+            "a/3.yml",
+            "b/1.yml",
+            "b/2.yml",
+            "b/3.yml",
+            "c/1.yml",
+            "c/2.yml",
+            "c/3.yml",
+        ]
+
+    @pytest.mark.usefixtures("scrambled_walk")
+    def test_order_does_not_depend_on_the_file_system(self, tmp_path: Path) -> None:
+        _ordered_tree(tmp_path)
+        result = scan_filesystem(tmp_path, scanners=("misconfig", "secret"))
+
+        sources = [
+            Path(f["source_file"]).relative_to(tmp_path.resolve()).as_posix()
+            for f in result["misconfig"]["findings"]
+        ]
+        assert list(dict.fromkeys(sources)) == [
+            "top.yml",
+            *(f"{folder}/{n}.yml" for folder in "abc" for n in (1, 2, 3)),
+        ]
+        assert list(_failed(result["misconfig"], tmp_path)) == [
+            "a/bad.yml",
+            "b/bad.yml",
+            "c/bad.yml",
+        ]
+        secret_files = [Path(f["file_path"]).parent.name for f in result["secret"]["findings"]]
+        assert secret_files and secret_files == sorted(secret_files)
+
+
+# -- Exit codes -------------------------------------------------------------------------
+
+
+class TestExitCodes:
+    """0: nothing found. 1: findings. 2: an IaC file could not be analyzed."""
+
+    @pytest.mark.parametrize(
+        ("files", "flags", "expected"),
+        [
+            ({}, [], 0),
+            ({"good.yml": "findings"}, [], 1),
+            ({"bad.yml": "unanalyzable"}, [], 2),
+            ({"bad.yml": "unanalyzable", "good.yml": "findings"}, [], 2),
+            ({"bad.yml": "unloadable"}, [], 2),
+            ({}, ["--allow-unanalyzed"], 0),
+            ({"good.yml": "findings"}, ["--allow-unanalyzed"], 1),
+            ({"bad.yml": "unanalyzable"}, ["--allow-unanalyzed"], 0),
+            ({"bad.yml": "unanalyzable", "good.yml": "findings"}, ["--allow-unanalyzed"], 1),
+            ({"bad.yml": "unloadable"}, ["--allow-unanalyzed"], 0),
+        ],
+        ids=[
+            "clean",
+            "findings",
+            "failed_file",
+            "failed_file_and_findings",
+            "unloadable_file",
+            "allowed_clean",
+            "allowed_findings",
+            "allowed_failed_file",
+            "allowed_failed_file_and_findings",
+            "allowed_unloadable_file",
+        ],
+    )
+    def test_fs_exit_code(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        files: dict[str, str],
+        flags: list[str],
+        expected: int,
+    ) -> None:
+        contents = {
+            "findings": INSECURE_STACK.read_text(),
+            "unanalyzable": UNANALYZABLE_TEMPLATE,
+            "unloadable": PUBLIC_BUCKET + "      BucketName: !Frobnicate x\n",
+        }
+        for name, kind in files.items():
+            (tmp_path / name).write_text(contents[kind])
+
+        code, stdout, stderr = _run_fs(capsys, str(tmp_path), "--scanners", "misconfig", *flags)
+
+        assert code == expected
+        # With or without the flag, the files are reported in both places
+        failed = json.loads(stdout)["misconfig"]["failed_files"]
+        assert [Path(f["source_file"]).name for f in failed] == sorted(
+            name for name in files if name.startswith("bad")
+        )
+        assert ("could not be analyzed: bad.yml" in stderr) == ("bad.yml" in files)
+        # Only an exit code of 2 is explained
+        assert ("the exit code is 2" in stderr) == (expected == 2)
+
+    def test_not_a_directory_is_still_exit_code_1(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        target = tmp_path / "stack.yml"
+        target.write_text(INSECURE_STACK.read_text())
+        code, _stdout, stderr = _run_fs(capsys, str(target))
+        assert code == 1 and "not a directory" in stderr
+
+    def test_failed_file_decides_over_findings_of_other_scanners(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (tmp_path / "bad.yml").write_text(UNANALYZABLE_TEMPLATE)
+        (tmp_path / "config.py").write_text('AWS_KEY = "AKIA1234567890123456"\n')
+        code, stdout, _stderr = _run_fs(capsys, str(tmp_path), "--scanners", "misconfig,secret")
+        assert json.loads(stdout)["secret"]["total_secrets"] > 0
+        assert code == 2
+
+    def test_scan_without_the_misconfig_scanner_has_no_code_2(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (tmp_path / "bad.yml").write_text(UNANALYZABLE_TEMPLATE)
+        code, _stdout, _stderr = _run_fs(capsys, str(tmp_path), "--scanners", "secret")
+        assert code == 0
+
+    @pytest.mark.parametrize("command", ["fs", "repo"])
+    def test_help_documents_the_exit_codes_and_the_flag(
+        self, capsys: pytest.CaptureFixture[str], command: str
+    ) -> None:
+        from threatcode.cli import cli
+
+        with pytest.raises(SystemExit):
+            cli.main(args=[command, "--help"], prog_name="threatcode")
+        text = " ".join(capsys.readouterr().out.split())
+        assert "Exit codes:" in text
+        assert "2 an IaC file could not be analyzed, with or without findings" in text
+        assert "--allow-unanalyzed" in text
+        assert "Do not exit with code 2 when an IaC file could not be analyzed" in text

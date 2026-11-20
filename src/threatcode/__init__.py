@@ -6,6 +6,8 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from threatcode.exceptions import NoResourcesError as NoResourcesError
+from threatcode.exceptions import ParseError as ParseError
 from threatcode.exceptions import ThreatCodeError as ThreatCodeError
 
 _logger = logging.getLogger(__name__)
@@ -90,6 +92,9 @@ def scan(
         Threat report as a dictionary.
 
     Raises:
+        NoResourcesError: If the input is recognized but holds no resources, such as
+            a ``variables.tf`` or a plan that only destroys. It is a ``ParseError``;
+            catch it by name to treat "nothing to analyze" as a pass.
         ThreatCodeError: On parsing, config, or analysis failures.
         FileNotFoundError: If input_path does not exist.
     """
@@ -127,6 +132,9 @@ def analyze(
         AnalysisResult with .graph (InfraGraph) and .report (ThreatReport).
 
     Raises:
+        NoResourcesError: If the input is recognized but holds no resources, such as
+            a ``variables.tf`` or a plan that only destroys. It is a ``ParseError``;
+            catch it by name to treat "nothing to analyze" as a pass.
         ThreatCodeError: On parsing, config, or analysis failures.
         FileNotFoundError: If input_path does not exist.
     """

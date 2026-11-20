@@ -22,6 +22,14 @@ if TYPE_CHECKING:
     from threatcode.models.report import ThreatReport
 
 
+# Shared by `fs` and `repo`
+_ALLOW_UNANALYZED_HELP = (
+    "Do not exit with code 2 when an IaC file could not be analyzed. The files are "
+    "still named on stderr and listed in the output; the exit code is 1 for findings "
+    "and 0 for none."
+)
+
+
 @click.group()
 @click.version_option(version=__version__, prog_name="threatcode")
 def cli() -> None:
@@ -599,6 +607,12 @@ def license_cmd(path: str, output_format: str, output_path: str | None) -> None:
     default=None,
     help="Path to .threatcodeignore file.",
 )
+@click.option(
+    "--allow-unanalyzed",
+    is_flag=True,
+    default=False,
+    help=_ALLOW_UNANALYZED_HELP,
+)
 def fs_cmd(
     path: str,
     output_format: str,
@@ -609,12 +623,21 @@ def fs_cmd(
     no_llm: bool,
     config_path: str | None,
     ignorefile: str | None,
+    allow_unanalyzed: bool,
 ) -> None:
     """Scan a filesystem directory for security issues.
 
     Walks the directory tree, discovers lockfiles, IaC files, Dockerfiles,
     and Kubernetes manifests, then runs vuln, secret, misconfig, and license
     scanners against the discovered files.
+
+    \b
+    Exit codes:
+      0  nothing was found
+      1  findings, or an error before the scan could run
+      2  an IaC file could not be analyzed, with or without findings;
+         the files are named on stderr and listed under
+         misconfig.failed_files (see --allow-unanalyzed)
     """
     import json as json_mod
 
@@ -677,6 +700,8 @@ def fs_cmd(
         unanalyzed = _unanalyzed_files_line(result)
         if unanalyzed:
             click.echo(unanalyzed, err=True)
+            if not allow_unanalyzed:
+                click.echo(_INCOMPLETE_SCAN_LINE, err=True)
     if "license" in result:
         click.echo(
             f"[license] {result['license'].get('total_issues', 0)} license issues",
@@ -695,8 +720,9 @@ def fs_cmd(
     else:
         click.echo(output)
 
-    if result.get("has_issues"):
-        sys.exit(1)
+    exit_code = _directory_scan_exit_code(result, allow_unanalyzed=allow_unanalyzed)
+    if exit_code:
+        sys.exit(exit_code)
 
 
 @cli.command(name="repo")
@@ -734,6 +760,12 @@ def fs_cmd(
     default=None,
     help="Path to .threatcode.yml config file.",
 )
+@click.option(
+    "--allow-unanalyzed",
+    is_flag=True,
+    default=False,
+    help=_ALLOW_UNANALYZED_HELP,
+)
 def repo_cmd(
     url: str,
     output_format: str,
@@ -744,6 +776,7 @@ def repo_cmd(
     severity: str,
     no_llm: bool,
     config_path: str | None,
+    allow_unanalyzed: bool,
 ) -> None:
     """Scan a Git repository for security issues.
 
@@ -751,6 +784,14 @@ def repo_cmd(
     and runs the filesystem scanner against it.
 
     Supports HTTPS and SSH URLs.
+
+    \b
+    Exit codes:
+      0  nothing was found
+      1  findings, or an error before the scan could run
+      2  an IaC file could not be analyzed, with or without findings;
+         the files are named on stderr and listed under
+         misconfig.failed_files (see --allow-unanalyzed)
     """
     import json as json_mod
 
@@ -806,6 +847,8 @@ def repo_cmd(
         unanalyzed = _unanalyzed_files_line(result)
         if unanalyzed:
             click.echo(unanalyzed, err=True)
+            if not allow_unanalyzed:
+                click.echo(_INCOMPLETE_SCAN_LINE, err=True)
     if "license" in result:
         click.echo(
             f"[license] {result['license'].get('total_issues', 0)} license issues",
@@ -821,12 +864,36 @@ def repo_cmd(
     else:
         click.echo(output)
 
-    if result.get("has_issues"):
-        sys.exit(1)
+    exit_code = _directory_scan_exit_code(result, allow_unanalyzed=allow_unanalyzed)
+    if exit_code:
+        sys.exit(exit_code)
 
 
 # How many unanalyzed files the stderr summary names before it says "and N more"
 _MAX_NAMED_UNANALYZED = 10
+
+# The exit code of `fs` and `repo` when an IaC file could not be analyzed
+_EXIT_INCOMPLETE_SCAN = 2
+
+_INCOMPLETE_SCAN_LINE = (
+    f"[misconfig] The scan is incomplete, so the exit code is {_EXIT_INCOMPLETE_SCAN}. "
+    "Pass --allow-unanalyzed to exit on findings alone."
+)
+
+
+def _directory_scan_exit_code(result: dict[str, Any], *, allow_unanalyzed: bool) -> int:
+    """The exit code of ``threatcode fs`` and ``threatcode repo`` for a finished scan.
+
+    0 when nothing was found and 1 when there are findings. When an IaC file could not
+    be analyzed the code is 2 whether or not there are findings, because a result that
+    left files out is neither "clean" nor a full list of what is wrong.
+    ``allow_unanalyzed`` turns that off and leaves 0 and 1.
+    """
+    misconfig = result.get("misconfig")
+    failed = misconfig.get("iac_files_failed", 0) if isinstance(misconfig, dict) else 0
+    if failed and not allow_unanalyzed:
+        return _EXIT_INCOMPLETE_SCAN
+    return 1 if result.get("has_issues") else 0
 
 
 def _unanalyzed_files_line(result: dict[str, Any]) -> str | None:

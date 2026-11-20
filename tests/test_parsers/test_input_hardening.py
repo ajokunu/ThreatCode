@@ -17,7 +17,13 @@ import pytest
 
 import threatcode
 from threatcode.cli import cli
-from threatcode.exceptions import ParseError, ThreatCodeError, UnsupportedFormatError
+from threatcode.exceptions import (
+    MalformedInputError,
+    NoResourcesError,
+    ParseError,
+    ThreatCodeError,
+    UnsupportedFormatError,
+)
 from threatcode.parsers import (
     _REGISTRY,
     _detect_cloudformation,
@@ -94,6 +100,15 @@ Conditions:
   IsProd: !Equals [!Ref Stage, prod]
   IsBig: !And [!Condition IsProd, !Not [!Equals [!Ref Size, small]]]
   IsEither: !Or [!Condition IsProd, !Condition IsBig]
+Rules:
+  ProdSubnetsAreInTheVpc:
+    RuleCondition: !Contains [[prod, staging], !Ref Stage]
+    Assertions:
+      - Assert: !EachMemberIn [
+          !ValueOfAll ["AWS::EC2::Subnet::Id", VpcId], !RefAll "AWS::EC2::VPC::Id"]
+        AssertDescription: every subnet is in a VPC of this account
+      - Assert: !EachMemberEquals [!ValueOfAll ["AWS::EC2::VPC::Id", Tags.Stage], prod]
+      - Assert: !Equals [!ValueOf [Vpc, Tags.Stage], prod]
 Resources:
   Bucket:
     Type: AWS::S3::Bucket
@@ -145,6 +160,31 @@ ALL_TAGS_LONG_FORM: dict[str, Any] = {
             ]
         },
         "IsEither": {"Fn::Or": [{"Condition": "IsProd"}, {"Condition": "IsBig"}]},
+    },
+    "Rules": {
+        "ProdSubnetsAreInTheVpc": {
+            "RuleCondition": {"Fn::Contains": [["prod", "staging"], {"Ref": "Stage"}]},
+            "Assertions": [
+                {
+                    "Assert": {
+                        "Fn::EachMemberIn": [
+                            {"Fn::ValueOfAll": ["AWS::EC2::Subnet::Id", "VpcId"]},
+                            {"Fn::RefAll": "AWS::EC2::VPC::Id"},
+                        ]
+                    },
+                    "AssertDescription": "every subnet is in a VPC of this account",
+                },
+                {
+                    "Assert": {
+                        "Fn::EachMemberEquals": [
+                            {"Fn::ValueOfAll": ["AWS::EC2::VPC::Id", "Tags.Stage"]},
+                            "prod",
+                        ]
+                    }
+                },
+                {"Assert": {"Fn::Equals": [{"Fn::ValueOf": ["Vpc", "Tags.Stage"]}, "prod"]}},
+            ],
+        }
     },
     "Resources": {
         "Bucket": {
@@ -267,13 +307,92 @@ class TestShortFormTemplates:
         code, stdout, stderr = run_cli("scan", str(template), "--no-llm")
         assert code == 1
         assert "unsupported YAML tag '!Frobnicate'" in stderr
-        assert "line 6" in stderr
+        # The error says where: the file by its name, not PyYAML's "<unicode string>"
+        assert 'in "template.yml", line 6, column 19' in stderr
+        assert "<unicode string>" not in stderr
         assert "Scanned" not in stderr and '"threats"' not in stdout
+
+    @pytest.mark.parametrize(
+        ("name", "content", "where"),
+        [
+            (
+                "tabbed.yml",
+                "Resources:\n\tBucket:\n\t\tType: AWS::S3::Bucket\n",
+                "line 2, column 1",
+            ),
+            ("open.yaml", "Resources: [unclosed\n", "line 2, column 1"),
+            ("bell.yml", "Resources: \x07\n", "position 11"),
+        ],
+        ids=["tab", "unclosed_bracket", "control_character"],
+    )
+    def test_syntax_error_names_the_file(
+        self, tmp_path: Path, run_cli: Any, name: str, content: str, where: str
+    ) -> None:
+        path = _write(tmp_path / name, content)
+        with pytest.raises(MalformedInputError, match="Invalid YAML") as excinfo:
+            detect_and_parse(path)
+        assert f'in "{name}", {where}' in str(excinfo.value)
+        code, _stdout, stderr = run_cli("scan", str(path), "--no-llm")
+        assert code == 1
+        assert f'in "{name}", {where}' in stderr and "<unicode string>" not in stderr
+
+    def test_rules_section_template_scans_like_its_long_form_twin(
+        self, tmp_path: Path, run_cli: Any
+    ) -> None:
+        """The template of the review: a public bucket next to a Rules section."""
+        short = _write(tmp_path / "rules_short.yml", RULES_TEMPLATE)
+        long = _write(tmp_path / "rules_long.yml", RULES_TEMPLATE_LONG_FORM)
+        assert _resources(short) == _resources(long)
+        threats = _threats(short, tmp_path, run_cli)
+        assert threats == _threats(long, tmp_path, run_cli)
+        assert {t["resource_address"] for t in threats} == {"PublicBucket"}
+
+
+# A public bucket, and a Rules section that uses a rule-specific intrinsic function
+RULES_TEMPLATE = """\
+AWSTemplateFormatVersion: "2010-09-09"
+Parameters:
+  Stage:
+    Type: String
+Rules:
+  StageIsKnown:
+    Assertions:
+      - Assert: !Contains [[dev, prod], !Ref Stage]
+        AssertDescription: Stage must be dev or prod
+Resources:
+  PublicBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      AccessControl: PublicRead
+"""
+
+RULES_TEMPLATE_LONG_FORM = """\
+AWSTemplateFormatVersion: "2010-09-09"
+Parameters:
+  Stage:
+    Type: String
+Rules:
+  StageIsKnown:
+    Assertions:
+      - Assert:
+          Fn::Contains:
+            - [dev, prod]
+            - Ref: Stage
+        AssertDescription: Stage must be dev or prod
+Resources:
+  PublicBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      AccessControl: PublicRead
+"""
 
 
 # -- Hostile YAML and JSON -----------------------------------------------------------------
 
 
+# The bombs are sized so that a test costs a fraction of a second even when the limit it
+# tests is gone: about 300,000 values and about 260,000 merged pairs, a few times
+# the budget. Then nothing is raised and the test fails at once. Do not raise the sizes.
 def _bomb_template() -> str:
     lines = [
         'AWSTemplateFormatVersion: "2010-09-09"',
@@ -281,10 +400,25 @@ def _bomb_template() -> str:
         "  Bucket:",
         "    Type: AWS::S3::Bucket",
         "    Properties:",
-        "      l0: &l0 [" + ", ".join(["lol"] * 10) + "]",
+        "      l0: &l0 [" + ", ".join(["lol"] * 12) + "]",
     ]
-    for level in range(1, 10):
-        lines.append(f"      l{level}: &l{level} [" + ", ".join([f"*l{level - 1}"] * 10) + "]")
+    for level in range(1, 5):
+        lines.append(f"      l{level}: &l{level} [" + ", ".join([f"*l{level - 1}"] * 12) + "]")
+    return "\n".join(lines) + "\n"
+
+
+def _merge_bomb_template() -> str:
+    """A template whose bucket properties merge the level before twice, 17 levels deep."""
+    lines = [
+        'AWSTemplateFormatVersion: "2010-09-09"',
+        "Resources:",
+        "  Bucket:",
+        "    Type: AWS::S3::Bucket",
+        "    Properties:",
+        "      m0: &m0 {AccessControl: PublicRead}",
+    ]
+    for level in range(1, 18):
+        lines.append(f"      m{level}: &m{level} {{<<: [*m{level - 1}, *m{level - 1}]}}")
     return "\n".join(lines) + "\n"
 
 
@@ -310,6 +444,61 @@ class TestHostileInput:
         assert code == 1
         assert "Cannot analyze bomb.yml" in stderr and "alias bombs" in stderr
         assert '"threats"' not in stdout
+
+    def test_merge_key_bomb_is_rejected_by_detect_and_parse(self, tmp_path: Path) -> None:
+        bomb = _write(tmp_path / "merge_bomb.yml", _merge_bomb_template())
+        assert bomb.stat().st_size < 1000
+
+        started = time.process_time()
+        with pytest.raises(ParseError, match="merge keys are resolved.*alias bombs") as excinfo:
+            detect_and_parse(bomb)
+        cpu_seconds = time.process_time() - started
+
+        assert not isinstance(excinfo.value, UnsupportedFormatError)
+        assert "Cannot analyze merge_bomb.yml" in str(excinfo.value)
+        assert cpu_seconds < 1.0
+
+    def test_merge_key_bomb_fails_the_scan(self, tmp_path: Path, run_cli: Any) -> None:
+        bomb = _write(tmp_path / "merge_bomb.yml", _merge_bomb_template())
+        code, stdout, stderr = run_cli("scan", str(bomb), "--no-llm")
+        assert code == 1
+        assert "Cannot analyze merge_bomb.yml" in stderr and "alias bombs" in stderr
+        # Without the limit the bomb loads to one small bucket and the scan reports on it
+        assert "Scanned" not in stderr and '"threats"' not in stdout
+
+    def test_template_with_honest_merge_keys_scans_like_its_plain_twin(
+        self, tmp_path: Path, run_cli: Any
+    ) -> None:
+        merged = _write(
+            tmp_path / "merged.yml",
+            'AWSTemplateFormatVersion: "2010-09-09"\n'
+            "Mappings:\n"
+            "  Defaults:\n"
+            "    Bucket: &defaults\n"
+            "      AccessControl: PublicRead\n"
+            "Resources:\n"
+            "  Uploads:\n"
+            "    Type: AWS::S3::Bucket\n"
+            "    Properties:\n"
+            "      <<: *defaults\n"
+            "      BucketName: uploads\n",
+        )
+        plain = _write(
+            tmp_path / "plain.yml",
+            'AWSTemplateFormatVersion: "2010-09-09"\n'
+            "Mappings:\n"
+            "  Defaults:\n"
+            "    Bucket:\n"
+            "      AccessControl: PublicRead\n"
+            "Resources:\n"
+            "  Uploads:\n"
+            "    Type: AWS::S3::Bucket\n"
+            "    Properties:\n"
+            "      AccessControl: PublicRead\n"
+            "      BucketName: uploads\n",
+        )
+        assert _resources(merged) == _resources(plain)
+        assert _threats(merged, tmp_path, run_cli) == _threats(plain, tmp_path, run_cli)
 
     def test_self_referential_alias_is_rejected(self, tmp_path: Path, run_cli: Any) -> None:
         template = _write(
@@ -664,6 +853,30 @@ class TestInputWithoutResources:
         with pytest.raises(ParseError, match="holds no resources"):
             threatcode.analyze(path)
 
+    def test_public_api_raises_an_error_of_its_own_type(self, tmp_path: Path) -> None:
+        """A caller for whom "nothing to analyze" is fine can catch exactly that."""
+        path = _write(tmp_path / "variables.tf", 'variable "region" {}\n')
+        for entry_point in (threatcode.scan, threatcode.analyze):
+            with pytest.raises(threatcode.NoResourcesError) as excinfo:
+                entry_point(path)
+            assert type(excinfo.value) is NoResourcesError
+            assert isinstance(excinfo.value, threatcode.ParseError)
+            # Not "format not recognized", which is what an unknown file raises
+            assert not isinstance(excinfo.value, UnsupportedFormatError)
+
+    def test_other_parse_failures_are_not_of_that_type(self, tmp_path: Path) -> None:
+        state = _write(tmp_path / "state.json", RAW_STATE)
+        unknown = _write(tmp_path / "notes.json", {"note": "nothing known"})
+        for path in (state, unknown):
+            with pytest.raises(ParseError) as excinfo:
+                threatcode.scan(path)
+            assert not isinstance(excinfo.value, NoResourcesError)
+
+    def test_require_resources_raises_no_resources_error(self, tmp_path: Path) -> None:
+        path = _write(tmp_path / "variables.tf", 'variable "region" {}\n')
+        with pytest.raises(NoResourcesError, match="variables.tf was recognized"):
+            require_resources(detect_and_parse(path), path)
+
     def test_other_scanners_are_not_affected(self, tmp_path: Path, run_cli: Any) -> None:
         path = _write(tmp_path / "variables.tf", 'variable "region" {}\n')
         code, stdout, _stderr = run_cli("scan", str(path), "--scanners", "secret")
@@ -784,6 +997,85 @@ class TestTerraformState:
         assert terraform_state_kind([RAW_STATE]) is None
         assert terraform_state_kind(None) is None
 
+    @pytest.mark.parametrize(
+        "data",
+        [
+            # What terraform show -json prints for a state that holds only outputs
+            {
+                "format_version": "1.0",
+                "terraform_version": "1.9.8",
+                "values": {"outputs": {"url": {"value": "x"}}, "root_module": {}},
+            },
+            # A state without resources: Terraform still writes the keys
+            {"version": 4, "terraform_version": "1.9.8", "serial": 1, "lineage": "abc"},
+            {"version": 4, "serial": 0, "lineage": "abc", "resources": []},
+            # State versions 1 to 3 hold modules
+            {"version": 3, "serial": 2, "lineage": "abc", "modules": []},
+        ],
+        ids=["show_json_outputs_only", "raw_without_resources", "raw_empty", "raw_version_3"],
+    )
+    def test_real_state_shapes_are_state(self, data: dict[str, Any]) -> None:
+        assert terraform_state_kind(data) is not None
+
+    @pytest.mark.parametrize(
+        "data",
+        [
+            # The keys of the show -json shape, on documents that are something else
+            {"format_version": 2, "values": [1, 2, 3]},
+            {"format_version": "2.1", "values": {"a": 1, "b": 2}},
+            {"format_version": "1.0", "values": "none"},
+            {"format_version": "1.0", "values": {"root_module": "main"}},
+            # The keys of a raw state file, on documents that are something else
+            {"version": "1.4.2", "serial": "SN-0042", "lineage": "Mk II"},
+            {"version": 2, "serial": 7, "lineage": ["a", "b"], "resources": []},
+            {"version": 2, "serial": 7, "lineage": "inherited"},
+            {"version": True, "serial": True, "lineage": "abc", "resources": []},
+            {"version": 4, "serial": 1.5, "lineage": "abc", "resources": []},
+        ],
+        ids=[
+            "values_is_a_list",
+            "values_without_root_module",
+            "values_is_text",
+            "root_module_is_text",
+            "device_record",
+            "lineage_is_a_list",
+            "no_state_content",
+            "booleans",
+            "serial_is_a_float",
+        ],
+    )
+    def test_unrelated_documents_with_the_same_keys_are_not_state(
+        self, tmp_path: Path, run_cli: Any, data: dict[str, Any]
+    ) -> None:
+        assert terraform_state_kind(data) is None
+        for name in ("data.json", "data.yml"):
+            path = _write(tmp_path / name, data)
+            # Whatever else becomes of the file, it is not refused as Terraform state
+            try:
+                detect_and_parse(path)
+            except ParseError as error:
+                assert "state" not in str(error).lower()
+            code, _stdout, stderr = run_cli("scan", str(path), "--no-llm")
+            assert code == 1 and "state" not in stderr.lower()
+
+    @pytest.mark.parametrize("data", [SHOW_JSON_STATE, RAW_STATE], ids=["show_json", "raw"])
+    def test_yaml_file_is_never_state(self, tmp_path: Path, data: dict[str, Any]) -> None:
+        # Terraform writes state as JSON only; JSON is valid YAML, so this file loads
+        path = _write(tmp_path / "inventory.yaml", data)
+        with pytest.raises(UnsupportedFormatError, match="Cannot detect format"):
+            detect_and_parse(path)
+
+    def test_every_plan_fixture_is_a_plan(self) -> None:
+        """No plan is refused: every plan in the fixtures parses as one."""
+        plans = [
+            path
+            for path in sorted(FIXTURES.rglob("*.json"))
+            if "golden" not in path.parts and '"planned_values"' in path.read_text("utf-8")
+        ]
+        assert len(plans) >= 10
+        for path in plans:
+            assert detect_and_parse(path).format_type == "terraform_plan", path
+
     def test_plan_that_carries_its_prior_state_is_a_plan(self, tmp_path: Path) -> None:
         plan = {
             "format_version": "1.2",
@@ -829,6 +1121,236 @@ class TestTerraformState:
         path = _write(tmp_path / "empty.json", {"format_version": "1.0"})
         code, _stdout, stderr = run_cli("scan", str(path), "--no-llm")
         assert code == 1 and "holds no resources" in stderr
+
+
+# -- Input that cannot be loaded -------------------------------------------------------------
+
+BUCKET_YAML = (
+    'AWSTemplateFormatVersion: "2010-09-09"\n'
+    "Resources:\n"
+    "  PublicBucket:\n"
+    "    Type: AWS::S3::Bucket\n"
+    "    Properties:\n"
+    "      AccessControl: PublicRead\n"
+)
+BUCKET_JSON = json.dumps(
+    {
+        "AWSTemplateFormatVersion": "2010-09-09",
+        "Resources": {
+            "PublicBucket": {
+                "Type": "AWS::S3::Bucket",
+                "Properties": {"AccessControl": "PublicRead"},
+            }
+        },
+    }
+)
+POD_YAML = "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\nspec:\n  hostNetwork: true\n"
+
+# (file name, content that does not load, the parser whose input it looks like)
+UNLOADABLE: list[tuple[str, str, str | None]] = [
+    # CloudFormation
+    ("unknown_tag.yml", BUCKET_YAML + "      BucketName: !Frobnicate x\n", "cloudformation"),
+    ("tab.yaml", BUCKET_YAML.replace("      Access", "\tAccess"), "cloudformation"),
+    (
+        "cdk.yml",
+        "Resources:\n  B:\n    Type: AWS::S3::Bucket\n    Properties: [unclosed\n",
+        "cloudformation",
+    ),
+    (
+        "custom.yml",
+        "Resources:\n  C:\n    Type: Custom::Thing\n\tProperties: {}\n",
+        "cloudformation",
+    ),
+    (
+        "quoted.yml",
+        '"Resources":\n  "B":\n    "Type": "AWS::S3::Bucket"\n\t"Properties": {}\n',
+        "cloudformation",
+    ),
+    (
+        "flow.yaml",
+        '{"Resources": {"B": {"Type": "AWS::S3::Bucket", "Properties": !X {}}}}\n',
+        "cloudformation",
+    ),
+    ("trailing_comma.json", BUCKET_JSON[:-1] + ",}", "cloudformation"),
+    ("truncated.json", BUCKET_JSON[:-5], "cloudformation"),
+    (
+        "version_only.json",
+        '{"AWSTemplateFormatVersion": "2010-09-09", "Resources": ',
+        "cloudformation",
+    ),
+    # Kubernetes
+    ("pod_tab.yml", POD_YAML + "\tdnsPolicy: Default\n", "kubernetes"),
+    ("pod_tag.yaml", POD_YAML + "  nodeName: !secret node\n", "kubernetes"),
+    ("multi.yml", POD_YAML + "---\n" + POD_YAML + "  volumes: [unclosed\n", "kubernetes"),
+    ("quoted_pod.yml", '"apiVersion": v1\n"kind": Pod\nspec: [unclosed\n', "kubernetes"),
+    # Terraform
+    (
+        "tfplan.json",
+        '{"format_version": "1.2", "planned_values": {"root_module": {',
+        "terraform_plan",
+    ),
+    ("changes.json", '{"resource_changes": [', "terraform_plan"),
+    (
+        "state.json",
+        '{"version": 4, "serial": 1, "lineage": "abc", "resources": [',
+        "terraform_state",
+    ),
+    # MCP client configs: by content, or by a name only they have
+    ("settings.json", '{"mcpServers": {"files": {"command": "npx",}}', "mcp_config"),
+    ("claude_desktop_config.json", '{"servers": [unclosed', "mcp_config"),
+    # Files known by their name
+    ("Chart.yaml", "apiVersion: v2\nname: [unclosed\n", "helm"),
+    ("package-lock.json", '{"lockfileVersion": 3, "packages": {', "lockfile"),
+    ("pnpm-lock.yaml", "lockfileVersion: '9.0'\npackages: [unclosed\n", "lockfile"),
+    # Files that are not input ThreatCode reads
+    ("tsconfig.json", "{\n  // comments make this invalid JSON\n}\n", None),
+    ("pipeline.yml", "job:\n  script: !reference [.setup, script]\n", None),
+    ("broken.yaml", "key: [unclosed\n", None),
+    ("vault.yml", "password: !vault |\n  $ANSIBLE_VAULT;1.1;AES256\n", None),
+    (
+        "mkdocs.yml",
+        "markdown_extensions:\n  - emoji:\n      index: !!python/name:material.x\n",
+        None,
+    ),
+    # Resources is not a top-level key here, and nothing has a resource type
+    ("openapi.yml", "paths:\n  /a:\n    Resources: !x 1\n    Type: object\n", None),
+    ("resources.json", '{"Resources": ["a", "b",]}', None),
+    # Kubernetes manifests are YAML; the parser does not read .json files
+    ("pod.json", '{"apiVersion": "v1", "kind": "Pod",}', None),
+    ("half_pod.yml", "apiVersion: v1\nspec: [unclosed\n", None),
+]
+
+
+class TestInputThatCannotBeLoaded:
+    """No detector sees content that does not load; its text says what it looks like."""
+
+    @pytest.mark.parametrize(
+        ("name", "content", "looks_like"), UNLOADABLE, ids=[name for name, _c, _l in UNLOADABLE]
+    )
+    def test_error_says_what_the_text_looks_like(
+        self, tmp_path: Path, name: str, content: str, looks_like: str | None
+    ) -> None:
+        with pytest.raises(MalformedInputError, match="Invalid (YAML|JSON)") as excinfo:
+            detect_and_parse(_write(tmp_path / name, content))
+        assert excinfo.value.looks_like == looks_like
+        # Still what it was before the attribute existed
+        assert isinstance(excinfo.value, UnsupportedFormatError)
+
+    def test_loadable_twins_are_recognized(self, tmp_path: Path) -> None:
+        """The control: the same files without their defect are what they look like."""
+        assert detect_and_parse(_write(tmp_path / "a.yml", BUCKET_YAML)).format_type == (
+            "cloudformation"
+        )
+        assert detect_and_parse(_write(tmp_path / "a.json", BUCKET_JSON)).format_type == (
+            "cloudformation"
+        )
+        assert detect_and_parse(_write(tmp_path / "pod.yml", POD_YAML)).format_type == "kubernetes"
+
+    def test_custom_parser_can_claim_unloadable_text(
+        self, tmp_path: Path, custom_parsers: list[str]
+    ) -> None:
+        custom_parsers.append("widgets")
+        register_parser(
+            name="widgets",
+            detector=lambda path, content, data: isinstance(data, dict) and "widgets" in data,
+            factory=_WorkingParser,
+            extensions={".json"},
+            priority=1,
+            text_detector=lambda path, content: '"widgets"' in content,
+        )
+        with pytest.raises(MalformedInputError) as excinfo:
+            detect_and_parse(_write(tmp_path / "w.json", '{"widgets": [1,]}'))
+        assert excinfo.value.looks_like == "widgets"
+        # The extension filter of the parser applies to its text detector as well
+        with pytest.raises(MalformedInputError) as excinfo:
+            detect_and_parse(_write(tmp_path / "w.yml", '{"widgets": [1,}'))
+        assert excinfo.value.looks_like is None
+
+    def test_parser_without_a_text_detector_claims_nothing(
+        self, tmp_path: Path, custom_parsers: list[str]
+    ) -> None:
+        custom_parsers.append("silent")
+        register_parser(
+            name="silent",
+            detector=lambda path, content, data: True,
+            factory=_WorkingParser,
+            priority=1,
+        )
+        with pytest.raises(MalformedInputError) as excinfo:
+            detect_and_parse(_write(tmp_path / "x.json", "{,}"))
+        assert excinfo.value.looks_like is None
+
+    def test_failing_text_detector_is_skipped(
+        self, tmp_path: Path, custom_parsers: list[str]
+    ) -> None:
+        def broken(path: Path, content: str) -> bool:
+            raise RuntimeError("text detector broke")
+
+        custom_parsers.append("broken_text_detector")
+        register_parser(
+            name="broken_text_detector",
+            detector=lambda path, content, data: False,
+            factory=_WorkingParser,
+            priority=1,
+            text_detector=broken,
+        )
+        with pytest.raises(MalformedInputError) as excinfo:
+            detect_and_parse(_write(tmp_path / "bad.yml", BUCKET_YAML + "\tx: 1\n"))
+        assert excinfo.value.looks_like == "cloudformation"
+
+
+class TestByteOrderMark:
+    """Some editors put U+FEFF in front of UTF-8 text; it is not part of the content."""
+
+    @pytest.mark.parametrize(
+        ("name", "content"),
+        [
+            ("template.json", BUCKET_JSON),
+            ("template.yml", BUCKET_YAML),
+            ("pod.yaml", POD_YAML),
+            (".mcp.json", '{"mcpServers": {"files": {"command": "npx", "args": ["-y", "pkg"]}}}'),
+            ("Dockerfile", "FROM ubuntu:latest\nUSER root\n"),
+        ],
+        ids=[
+            "cloudformation_json",
+            "cloudformation_yaml",
+            "kubernetes",
+            "mcp_config",
+            "dockerfile",
+        ],
+    )
+    def test_file_with_a_byte_order_mark_parses_like_its_twin(
+        self, tmp_path: Path, name: str, content: str
+    ) -> None:
+        (tmp_path / "plain").mkdir()
+        (tmp_path / "marked").mkdir()
+        plain = tmp_path / "plain" / name
+        marked = tmp_path / "marked" / name
+        plain.write_text(content, encoding="utf-8")
+        marked.write_text(content, encoding="utf-8-sig")
+        assert marked.read_bytes() == b"\xef\xbb\xbf" + plain.read_bytes()
+
+        with_mark = detect_and_parse(marked)
+        without = detect_and_parse(plain)
+
+        assert with_mark.format_type == without.format_type
+        assert [(r.resource_type, r.address, r.properties) for r in with_mark.resources] == [
+            (r.resource_type, r.address, r.properties) for r in without.resources
+        ]
+        assert with_mark.resources
+
+    def test_scan_reports_the_findings_of_a_json_template_with_a_byte_order_mark(
+        self, tmp_path: Path, run_cli: Any
+    ) -> None:
+        marked = tmp_path / "template.json"
+        marked.write_text(BUCKET_JSON, encoding="utf-8-sig")
+        threats = _threats(marked, tmp_path, run_cli)
+        assert {t["resource_address"] for t in threats} == {"PublicBucket"}
+
+    def test_byte_order_mark_inside_the_text_is_not_dropped(self, tmp_path: Path) -> None:
+        path = _write(tmp_path / "data.json", '{"a": \ufeff1}')
+        with pytest.raises(MalformedInputError, match="Invalid JSON"):
+            detect_and_parse(path)
 
 
 # -- Recognized inputs whose parser fails --------------------------------------------------
@@ -879,6 +1401,31 @@ class TestRecognizedButUnparseable:
             )
         parsed = detect_and_parse(_write(tmp_path / "all.widgets", "x"))
         assert parsed.format_type == "second"
+
+    def test_recognized_file_never_ends_as_an_unrecognized_format(
+        self, tmp_path: Path, custom_parsers: list[str]
+    ) -> None:
+        """A parser that cannot load what it reads itself must not hide the file.
+
+        ``threatcode fs`` passes over UnsupportedFormatError as "not IaC".
+        """
+
+        class UnreadableParser(BaseParser):
+            def parse(self, data: Any, source_path: str = "") -> ParsedOutput:
+                raise MalformedInputError("Invalid YAML: a file this parser read itself")
+
+        custom_parsers.append("unreadable")
+        register_parser(
+            name="unreadable",
+            detector=lambda path, content, data: path.suffix == ".widgets",
+            factory=UnreadableParser,
+            priority=1,
+        )
+        with pytest.raises(ParseError) as excinfo:
+            detect_and_parse(_write(tmp_path / "all.widgets", "x"))
+        assert type(excinfo.value) is ParseError
+        assert "all.widgets was recognized but could not be parsed" in str(excinfo.value)
+        assert "unreadable (MalformedInputError: Invalid YAML" in str(excinfo.value)
 
     def test_failing_detector_does_not_make_the_file_recognized(
         self, tmp_path: Path, custom_parsers: list[str]

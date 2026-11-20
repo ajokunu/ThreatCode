@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -73,3 +74,147 @@ class TestHelmDetection:
         path = Path("Chart.yaml")
         data = {"name": "test"}
         assert not _detect_helm_chart(path, "", data)
+
+
+# -- Hostile and unreadable templates ---------------------------------------------------
+#
+# The parser loads what a chart renders to itself, so that text must get the same
+# hardened load as a file read by detect_and_parse. The bombs are sized so that a test
+# costs a fraction of a second even when the limit it tests is gone (about 300,000
+# values and about 260,000 merged pairs); then nothing is raised and the test fails.
+
+POD = "apiVersion: v1\nkind: Pod\nmetadata:\n  name: {name}\nspec:\n  hostNetwork: true\n"
+
+ALIAS_BOMB = (
+    "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: bomb\ndata:\n"
+    "  l0: &l0 ["
+    + ", ".join(["lol"] * 12)
+    + "]\n"
+    + "".join(
+        f"  l{level}: &l{level} [" + ", ".join([f"*l{level - 1}"] * 12) + "]\n"
+        for level in range(1, 5)
+    )
+)
+
+MERGE_BOMB = (
+    "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: bomb\ndata:\n"
+    "  m0: &m0 {k: v}\n"
+    + "".join(
+        f"  m{level}: &m{level} {{<<: [*m{level - 1}, *m{level - 1}]}}\n" for level in range(1, 18)
+    )
+)
+
+SELF_REFERENCE = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: loop\ndata: &d\n  self: *d\n"
+
+
+def _chart(root: Path, templates: dict[str, str]) -> Path:
+    """Write a chart with the given template files and return its Chart.yaml."""
+    chart_yaml = root / "Chart.yaml"
+    root.mkdir(parents=True, exist_ok=True)
+    chart_yaml.write_text("apiVersion: v2\nname: demo\nversion: 0.1.0\n", encoding="utf-8")
+    for name, content in templates.items():
+        path = root / "templates" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    return chart_yaml
+
+
+@pytest.fixture
+def no_helm_cli(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Render with the built-in fallback, whether or not this machine has the Helm CLI."""
+    monkeypatch.setattr("threatcode.parsers.helm.shutil.which", lambda name: None)
+
+
+@pytest.mark.usefixtures("no_helm_cli")
+class TestHostileTemplates:
+    @pytest.mark.parametrize(
+        ("template", "message"),
+        [
+            (ALIAS_BOMB, "aliases are followed.*alias bombs"),
+            (MERGE_BOMB, "merge keys are resolved.*alias bombs"),
+            (SELF_REFERENCE, "contains itself"),
+        ],
+        ids=["alias_bomb", "merge_key_bomb", "self_reference"],
+    )
+    def test_hostile_template_is_rejected(
+        self, tmp_path: Path, template: str, message: str
+    ) -> None:
+        from threatcode.exceptions import ParseError, UnsupportedFormatError
+        from threatcode.parsers import detect_and_parse
+
+        chart_yaml = _chart(tmp_path / "demo", {"bomb.yaml": template})
+
+        started = time.process_time()
+        with pytest.raises(ParseError, match=message) as excinfo:
+            detect_and_parse(chart_yaml)
+        cpu_seconds = time.process_time() - started
+
+        # A chart that could not be analyzed, not a file in an unknown format
+        assert not isinstance(excinfo.value, UnsupportedFormatError)
+        assert "the rendered templates of demo" in str(excinfo.value)
+        assert cpu_seconds < 1.0
+
+    def test_output_of_the_helm_cli_gets_the_same_load(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from threatcode.exceptions import ParseError
+
+        chart_yaml = _chart(tmp_path / "demo", {"pod.yaml": POD.format(name="web")})
+        monkeypatch.setattr(HelmParser, "_helm_template", lambda self, chart_dir: MERGE_BOMB)
+        with pytest.raises(ParseError, match="merge keys are resolved"):
+            HelmParser().parse("", source_path=str(chart_yaml))
+
+    def test_templates_that_are_not_yaml_fail_the_chart(self, tmp_path: Path) -> None:
+        from threatcode.exceptions import ParseError
+        from threatcode.parsers import detect_and_parse
+
+        chart_yaml = _chart(tmp_path / "demo", {"pod.yaml": POD.format(name="web") + "\tbad: 1\n"})
+        with pytest.raises(ParseError, match="Cannot read the rendered templates of demo") as info:
+            detect_and_parse(chart_yaml)
+        # ParseError itself: threatcode fs passes over UnsupportedFormatError as "not IaC"
+        assert type(info.value) is ParseError
+        assert 'in "the rendered templates of demo", line 7' in str(info.value)
+
+    def test_rendered_values_are_plain(self, tmp_path: Path) -> None:
+        template = (
+            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: dates\n"
+            "  labels: &labels {released: 2024-01-31}\n  annotations: *labels\n"
+        )
+        chart_yaml = _chart(tmp_path / "demo", {"config.yaml": template})
+        result = HelmParser().parse("", source_path=str(chart_yaml))
+        (resource,) = result.resources
+        assert resource.properties["labels"] == {"released": "2024-01-31"}
+        assert resource.properties["annotations"] == {"released": "2024-01-31"}
+        assert resource.properties["annotations"] is not resource.properties["labels"]
+
+    def test_template_with_a_byte_order_mark_is_read(self, tmp_path: Path) -> None:
+        chart_yaml = _chart(tmp_path / "demo", {"a.yaml": POD.format(name="a")})
+        marked = tmp_path / "demo" / "templates" / "b.yaml"
+        marked.write_text(POD.format(name="b"), encoding="utf-8-sig")
+        result = HelmParser().parse("", source_path=str(chart_yaml))
+        assert sorted(r.name for r in result.resources) == ["a", "b"]
+
+
+@pytest.mark.usefixtures("no_helm_cli")
+class TestTemplateTree:
+    def test_templates_in_subdirectories_are_read(self, tmp_path: Path) -> None:
+        """Helm renders the whole tree below templates/; so does the fallback."""
+        chart_yaml = _chart(
+            tmp_path / "demo",
+            {
+                "pod.yaml": POD.format(name="top"),
+                "tests/connection.yaml": POD.format(name="nested"),
+                "jobs/deep/job.yml": POD.format(name="deep"),
+                "_helpers.yaml": "not: a manifest\n",
+                "jobs/_partial.yaml": POD.format(name="partial"),
+                "NOTES.txt": "not YAML at all: [\n",
+            },
+        )
+        result = HelmParser().parse("", source_path=str(chart_yaml))
+        assert sorted(r.name for r in result.resources) == ["deep", "nested", "top"]
+
+    def test_directory_named_like_a_template_is_not_read(self, tmp_path: Path) -> None:
+        chart_yaml = _chart(tmp_path / "demo", {"pod.yaml": POD.format(name="top")})
+        (tmp_path / "demo" / "templates" / "folder.yaml").mkdir()
+        result = HelmParser().parse("", source_path=str(chart_yaml))
+        assert [r.name for r in result.resources] == ["top"]

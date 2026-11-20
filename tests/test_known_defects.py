@@ -9,6 +9,9 @@ reports the unexpected pass as a failure, and the step removes the marker.
 Plan step 1 fixed defects 1, 3, 4 and 5; their tests carry no marker any more and stay
 as regression tests. Defects 2 and 6 are open.
 
+The fixtures under ``fixtures/defects`` are not edited once recorded. Where a test needs
+a variant of one, it writes the variant to a temporary directory.
+
 Every xfail is limited to ``AssertionError``. A test whose own setup is wrong (a missing
 fixture, a control finding that stopped firing, a typo) raises something else and fails
 outright; it cannot hide behind the expected failure. In an xfail test ``_require`` makes
@@ -96,6 +99,16 @@ def test_cfn_short_form_template_scans_like_its_long_form_twin(tmp_path: Path) -
     for report in (short_report, long_report):
         del report["timestamp"], report["input_file"]
     assert short_report == long_report
+    # The findings do not depend on the intrinsics, so a loader that dropped each tag and
+    # kept its bare value would pass the comparison above. The properties show it.
+    short_properties = _parsed_properties(DEFECTS / "cfn_intrinsics_short.yml")
+    assert short_properties == _parsed_properties(DEFECTS / "cfn_intrinsics_long.yml")
+    assert short_properties["AppSubnet"]["VpcId"] == {"Ref": "AppVpc"}
+
+
+def _parsed_properties(path: Path) -> dict[str, dict[str, Any]]:
+    """The properties of every resource a template parses to, by resource address."""
+    return {resource.address: resource.properties for resource in detect_and_parse(path).resources}
 
 
 # -- Defect 2: IAM_WILDCARD_ACTION and IAM_OVERPERMISSIVE_ROLE -------------------------
@@ -192,6 +205,34 @@ def test_iam_rules_fire_on_pretty_printed_policy_json(
     assert (rule_id, address) in fired
 
 
+IAM_TRUST_PLAN = DEFECTS / "iam_trust_principal.plan.json"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason='defect 2: IAM_OVERPERMISSIVE_ROLE misses a trust principal of {"AWS": "*"} or '
+    '{"AWS": ["*"]} with no Condition; fixed in plan step 5',
+)
+@pytest.mark.parametrize(
+    "address",
+    ["aws_iam_role.aws_wildcard", "aws_iam_role.aws_wildcard_list"],
+    ids=["aws_wildcard_string", "aws_wildcard_list"],
+)
+def test_iam_overpermissive_role_fires_on_unconditioned_aws_wildcard_principal(
+    tmp_path: Path, address: str
+) -> None:
+    """A trust policy for {"AWS": "*"} with no Condition lets any AWS account assume the role."""
+    fired = _fired(_scan_report_or_fail(IAM_TRUST_PLAN, tmp_path))
+    # The control role trusts the bare "*", the one shape the rule matches today
+    control = ("IAM_OVERPERMISSIVE_ROLE", "aws_iam_role.minified_control")
+    _require(
+        control in fired, f"the control finding is missing from {IAM_TRUST_PLAN.name}: {fired}"
+    )
+
+    assert ("IAM_OVERPERMISSIVE_ROLE", address) in fired
+
+
 def test_guard_wildcard_action_on_scoped_resource_still_fires(tmp_path: Path) -> None:
     """realistic/01 allows every action on one bucket prefix; step 5 must keep the finding."""
     plan = FIXTURES / "realistic" / "01_aws_ecommerce_platform.json"
@@ -267,12 +308,20 @@ def test_fs_names_iac_file_when_analysis_raises(
         f"an analyzable template must be named as the source of its findings: {before.output}",
     )
 
+    crashed: list[str] = []
+
     def crash(self: HybridEngine, graph: InfraGraph, input_file: str = "") -> None:
+        crashed.append(input_file)
         raise RuntimeError("simulated analysis crash")
 
     monkeypatch.setattr(HybridEngine, "analyze", crash)
     after = _fs_misconfig(tmp_path)
 
+    # Had the stub not run, the file would be named by its findings, as it was before
+    _require(
+        [Path(name).name for name in crashed] == ["stack.yml"],
+        f"the analysis of stack.yml must have reached the crash stub: {crashed}",
+    )
     # No finding can name the file now, so only a report of the failure can
     assert "stack.yml" in after.output
 
@@ -289,6 +338,13 @@ def _cell_count(row: str) -> int:
     return len(re.split(r"(?<!\\)\|", row.strip().strip("|")))
 
 
+def _markdown_report(config: Path, out: Path) -> str:
+    """Scan an MCP config and return the Markdown report; not scanning is a setup error."""
+    result = _invoke("scan", str(config), "--no-llm", "--format", "markdown", "--output", str(out))
+    _require(out.exists(), f"{config.name} did not scan: {result.output}")
+    return out.read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize(
     "fixture",
     [
@@ -302,22 +358,26 @@ def test_markdown_report_keeps_hostile_resource_name_in_one_place(
     tmp_path: Path, fixture: str
 ) -> None:
     """Both fixtures name their MCP server ``alpha<hostile text>omega``."""
-    out = tmp_path / "report.md"
-    result = _invoke(
-        "scan", str(DEFECTS / fixture), "--no-llm", "--format", "markdown", "--output", str(out)
-    )
-    _require(out.exists(), f"{fixture} did not scan: {result.output}")
-    markdown = out.read_text(encoding="utf-8")
+    markdown = _markdown_report(DEFECTS / fixture, tmp_path / "hostile.md")
     named = [line for line in markdown.splitlines() if "alpha" in line]
     _require(bool(named), f"the report must name the server: {markdown}")
-    rows = _table_rows(markdown)
-    _require(bool(rows) and _cell_count(rows[0]) == 2, "the summary table must lead the report")
+
+    # The twin: the same config, with a server name that holds nothing but letters
+    config = json.loads((DEFECTS / fixture).read_text(encoding="utf-8"))
+    _require(len(config["mcpServers"]) == 1, f"{fixture} must configure one server")
+    (server,) = config["mcpServers"].values()
+    twin = tmp_path / "twin" / fixture
+    twin.parent.mkdir()
+    twin.write_text(json.dumps({"mcpServers": {"alphaomega": server}}), encoding="utf-8")
+    benign_rows = _table_rows(_markdown_report(twin, tmp_path / "benign.md"))
+    _require(bool(benign_rows), "the report of the twin must hold a table")
 
     # The name stays in one place: its last word is on the line that holds its first
     cut_short = [line for line in named if "omega" not in line]
     assert not cut_short, f"the name runs on past the end of its line: {cut_short}"
-    # Every table row keeps the column count of the summary table, the report's only table
-    assert {_cell_count(row) for row in rows} == {2}
+    # The name adds no table, no row and no cell: the tables are those of the twin
+    rows = _table_rows(markdown)
+    assert [_cell_count(row) for row in rows] == [_cell_count(row) for row in benign_rows]
 
 
 def test_escape_md_neutralizes_pipes() -> None:

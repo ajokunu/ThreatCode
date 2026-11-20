@@ -8,6 +8,7 @@ from typing import Any
 
 from threatcode.exceptions import ThreatCodeError
 from threatcode.formatters._utils import escape_md as _escape_md
+from threatcode.formatters._utils import md_code_span
 
 
 def _load_report(path: str) -> dict[str, Any]:
@@ -73,8 +74,8 @@ def _format_diff_markdown(diff: dict[str, Any]) -> str:
             if not isinstance(t, dict) or "id" not in t:
                 continue
             title = _escape_md(t.get("title", ""))
-            addr = _escape_md(t.get("resource_address", ""))
-            lines.append(f"- **{title}** ({t.get('severity', 'unknown')}) — `{addr}`")
+            addr = md_code_span(str(t.get("resource_address", "")))
+            lines.append(f"- **{title}** ({t.get('severity', 'unknown')}) - {addr}")
         lines.append("")
 
     removed = diff.get("removed", [])
@@ -85,8 +86,8 @@ def _format_diff_markdown(diff: dict[str, Any]) -> str:
             if not isinstance(t, dict) or "id" not in t:
                 continue
             title = _escape_md(t.get("title", ""))
-            addr = _escape_md(t.get("resource_address", ""))
-            lines.append(f"- ~~{title}~~ ({t.get('severity', 'unknown')}) — `{addr}`")
+            addr = md_code_span(str(t.get("resource_address", "")))
+            lines.append(f"- ~~{title}~~ ({t.get('severity', 'unknown')}) - {addr}")
         lines.append("")
 
     if not added and not removed:

@@ -8,7 +8,9 @@ import re
 from pathlib import Path
 from typing import Any
 
+from threatcode.exceptions import MalformedInputError, ParseError
 from threatcode.parsers.base import BaseParser, ParsedOutput, ParsedResource
+from threatcode.parsers.loading import load_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -442,13 +444,18 @@ class LockfileParser(BaseParser):
     def _parse_pubspec_lock(self, content: str, source_path: str) -> list[ParsedResource]:
         """Parse pubspec.lock (Dart/Pub)."""
         resources: list[ParsedResource] = []
+        name = Path(source_path).name or "pubspec.lock"
         try:
-            import yaml
-
-            data = yaml.safe_load(content)
-        except Exception:
+            # The hardened load: an alias bomb or a value that contains itself is
+            # refused here, like in any other YAML input
+            documents = load_yaml(content, source_name=name)
+        except MalformedInputError:
+            # Text that is not YAML holds no packages, as for the other lockfiles
             return resources
+        except ParseError as e:
+            raise ParseError(f"Cannot analyze {name}: {e}") from e
 
+        data = documents[0] if documents else None
         if not isinstance(data, dict):
             return resources
 

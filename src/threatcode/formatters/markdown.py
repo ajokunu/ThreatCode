@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from threatcode.formatters._utils import escape_md as _escape_md
+from threatcode.formatters._utils import escape_md_block, md_code_span
 from threatcode.models.report import ThreatReport
 from threatcode.models.threat import Threat
 
@@ -46,14 +47,17 @@ def format_markdown(report: ThreatReport) -> str:
             lines.append("")
             lines.append(
                 f"**Severity:** {t.severity.value.capitalize()} | "
-                f"**Resource:** `{_escape_md(t.resource_address)}` | "
+                f"**Resource:** {md_code_span(t.resource_address)} | "
                 f"**Source:** {t.source.value}"
             )
             if t.mitre_techniques:
                 technique_links = ", ".join(t.mitre_techniques)
                 lines.append(f"**MITRE ATT&CK:** {technique_links}")
             lines.append("")
-            lines.append(_escape_md(t.description.strip()))
+            # The description is a block of its own, so it may keep its line breaks.
+            # The title and the mitigation sit inside a heading and a quote, which a
+            # line break would end, so theirs become spaces.
+            lines.append(escape_md_block(t.description))
             lines.append("")
             if t.mitigation:
                 lines.append(f"> **Mitigation:** {_escape_md(t.mitigation.strip())}")

@@ -199,7 +199,7 @@ threatcode license requirements.txt
 |--------|---------------|---------------|
 | Terraform plan JSON | `planned_values` or `format_version` key | All resources, modules, variables fully resolved |
 | Terraform HCL | `.tf` extension | Resource blocks, variable references |
-| CloudFormation | `AWSTemplateFormatVersion` or `Resources` + descriptor key | All resources and properties |
+| CloudFormation | `AWSTemplateFormatVersion`, `Resources` + descriptor key, or a `Resources` map whose entries all have a resource type (`Org::Service::Resource`, `Custom::Name`), as `cdk synth` prints | All resources and properties; short-form intrinsics such as `!Ref` and `!GetAtt` are read as their long form |
 | Dockerfile | `Dockerfile`, `Dockerfile.*`, `*.dockerfile` | All instructions (FROM, USER, RUN, COPY, ADD, EXPOSE, ENV, HEALTHCHECK, WORKDIR) |
 | Kubernetes | YAML with `apiVersion` + `kind` | Deployments, DaemonSets, StatefulSets, Jobs, CronJobs, Pods, Services, Ingresses, RBAC, NetworkPolicies |
 | MCP client config | `mcpServers` key in any `.json` file, `servers` key in `mcp.json`, `projects.*.mcpServers` in `.claude.json` | One `mcp_server` resource per configured server |
@@ -241,11 +241,28 @@ Options:
   --no-llm          Disable LLM analysis for misconfig scanner
   -c, --config      Path to .threatcode.yml config file
   --ignorefile      Path to .threatcodeignore file (auto-detected in target dir)
+  --allow-unanalyzed  Do not exit with code 2 when an IaC file could not be analyzed
 ```
 
 Discovers lockfiles, Terraform files, CloudFormation templates, Dockerfiles, Kubernetes manifests, Helm charts and MCP client configs, then runs the selected scanners against them.
 Skips `.git`, `node_modules`, `vendor`, `__pycache__`, `.venv`, every other directory whose name starts with a dot, and other common non-source directories.
 The one exception is `mcp.json` inside `.cursor/` and `.vscode/`, which is collected so agent configs are scanned in the same run.
+Files are scanned in name order, directory by directory, so the same tree gives the same output on every machine.
+
+Exit codes of `threatcode fs` and `threatcode repo`:
+
+| Code | Meaning |
+|------|---------|
+| 0 | Nothing was found |
+| 1 | Findings, or an error before the scan could run |
+| 2 | An IaC file could not be analyzed, with or without findings |
+
+A file counts as not analyzed when ThreatCode recognized it and then failed on it, when it could not be read, or when it could not be loaded as YAML or JSON and its text looks like a format ThreatCode reads (for example a CloudFormation template with a syntax error).
+Such files are named in one line on stderr and listed with their error under `misconfig.failed_files` in the output.
+A result that left files out is neither clean nor complete, which is why it has its own exit code.
+`--allow-unanalyzed` keeps the report of those files and restores exit codes 0 and 1.
+The CLI also returns 2 for a usage error such as an unknown option; that case prints a usage message and no result.
+Files in a format ThreatCode does not read are passed over, and files without resources, such as a `variables.tf`, are not failures.
 
 ### `threatcode repo`
 
@@ -264,9 +281,12 @@ Options:
   --ignore-unfixed  Skip unfixed vulnerabilities
   --no-llm          Disable LLM analysis for misconfig scanner
   -c, --config      Path to .threatcode.yml config file
+  --allow-unanalyzed  Do not exit with code 2 when an IaC file could not be analyzed
 ```
 
-Performs a shallow clone (depth=1) into a temporary directory, runs the filesystem scanner, then cleans up. Supports HTTPS (`https://`), SSH (`git@`), and `ssh://` URLs.
+Performs a shallow clone (depth=1) into a temporary directory, runs the filesystem scanner, then cleans up.
+Supports HTTPS (`https://`), SSH (`git@`), and `ssh://` URLs.
+The exit codes are those of `threatcode fs`, including 2 when an IaC file could not be analyzed.
 
 ### `threatcode scan`
 
@@ -870,6 +890,8 @@ pip install threatcode
 
 # Scan the whole project with every scanner
 threatcode fs . --severity high --ignore-unfixed
+# Exit code 0 means no findings, 1 means findings, and 2 means an IaC file could not
+# be analyzed (add --allow-unanalyzed to exit on findings alone)
 
 # Or scan a remote repo directly
 threatcode repo https://github.com/org/repo.git --scanners vuln,secret

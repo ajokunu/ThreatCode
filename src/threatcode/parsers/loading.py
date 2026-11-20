@@ -1,39 +1,53 @@
 """Hardened loading of YAML and JSON input.
 
-``detect_and_parse`` reads every YAML and JSON input through this module, so the parsers
-and everything behind them (the graph, the rules, the formatters) only ever see a plain
-tree: ``dict`` with ``str`` keys, ``list``, ``str``, ``int``, ``float``, ``bool`` and
-``None``, with no object shared between two places.
+Every YAML and JSON input is read through this module: ``detect_and_parse`` for the file
+it is given, and the parsers for any YAML they load themselves (rendered Helm templates,
+``pubspec.lock``). The parsers and everything behind them (the graph, the rules, the
+formatters) therefore only ever see a plain tree: ``dict`` with ``str`` keys, ``list``,
+``str``, ``int``, ``float``, ``bool`` and ``None``, with no object shared between two
+places. ``load_yaml`` is the one call that does all of it for YAML text.
 
 Two properties of YAML make that necessary:
 
 - CloudFormation templates use short-form intrinsic function tags such as ``!Ref`` and
   ``!GetAtt``, which a plain safe loader rejects. ``CloudFormationLoader`` maps an exact
   allowlist of them to their long form and rejects every other tag.
-- PyYAML makes every alias point at the one object its anchor built. A few hundred bytes
-  can therefore describe billions of values ("billion laughs"), or a value that contains
-  itself. Loading such a file is cheap; the cost lands on the first code that walks the
-  result. ``to_plain_tree`` is that first walk, and it runs under a node budget, a depth
-  cap and cycle detection.
+- A few hundred bytes of YAML can describe billions of values ("billion laughs"), or a
+  value that contains itself. The input is cut off after work proportional to its size
+  by one limit, the node budget, applied in the two places where the values multiply:
+
+  - Aliases. PyYAML makes every alias point at the one object its anchor built, so
+    loading is cheap and the cost lands on the first code that walks the result.
+    ``to_plain_tree`` is that first walk, and it runs under the node budget, a depth
+    cap and cycle detection.
+  - Merge keys (``<<``). These PyYAML does expand while it loads: it copies the pairs
+    of every merged mapping into the mapping that merges them, so a chain of mappings
+    that each merge the previous one twice doubles at every level before
+    ``to_plain_tree`` is ever called. ``CloudFormationLoader.flatten_mapping`` charges
+    every copied pair against the node budget and stops the load when it is spent.
+
+  Merge keys are the only place where PyYAML's safe constructor builds more than the
+  text spells out; everything else it constructs once per node and shares.
 """
 
 from __future__ import annotations
 
 import base64
 import datetime
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from types import MappingProxyType
 from typing import Any, Final
 
 import yaml
 
-from threatcode.exceptions import ParseError, UnsupportedFormatError
+from threatcode.exceptions import MalformedInputError, ParseError
 
 # -- Limits ------------------------------------------------------------------------------
 
 # The node budget: the most values (containers and scalars, counted every time the walk
 # reaches one) that an input may hold once its aliases are followed. It is one value per
-# character of input, and never less than MIN_NODE_BUDGET.
+# character of input, and never less than MIN_NODE_BUDGET. The loader applies the same
+# number to merge keys: the most key-value pairs that merges may copy into mappings.
 #
 # One per character, because no input without aliases can hold that many: every value
 # takes at least one character of its own and one to separate it from the next, in JSON
@@ -89,6 +103,13 @@ _FN_NAMES: Final = (
     "Sub",
     "ToJsonString",
     "Transform",
+    # The rule-specific intrinsic functions, used in the Rules section of a template
+    "Contains",
+    "EachMemberEquals",
+    "EachMemberIn",
+    "RefAll",
+    "ValueOf",
+    "ValueOfAll",
 )
 
 # Every tag the loader accepts, mapped to the key of its long form: ``!Ref x`` loads as
@@ -103,8 +124,15 @@ CFN_TAGS: Final = MappingProxyType(
 )
 
 
+_MERGE_TAG: Final = "tag:yaml.org,2002:merge"
+_VALUE_TAG: Final = "tag:yaml.org,2002:value"
+_STR_TAG: Final = "tag:yaml.org,2002:str"
+
+_BUDGET_REASON: Final = "which is the limit that guards against alias bombs"
+
+
 class CloudFormationLoader(yaml.SafeLoader):
-    """``yaml.SafeLoader`` plus the CloudFormation short-form intrinsic function tags.
+    """``yaml.SafeLoader`` plus the CloudFormation short-form tags and a merge-key budget.
 
     The format of an input is detected from its parsed content, so every YAML input is
     read with this loader, not only CloudFormation templates.
@@ -113,7 +141,104 @@ class CloudFormationLoader(yaml.SafeLoader):
     table of the parent class the first time a subclass registers one, so
     ``yaml.SafeLoader``, which the rule loader and the config loader use, keeps rejecting
     these tags like any other unknown tag.
+
+    Args:
+        stream: The YAML text.
+        max_nodes: The most key-value pairs that merge keys may copy into mappings over
+            the whole stream. The default is the node budget for the length of the text.
+        source_name: What error messages call the input, in place of PyYAML's
+            ``<unicode string>``; normally the file name.
     """
+
+    def __init__(
+        self,
+        stream: str,
+        *,
+        max_nodes: int | None = None,
+        source_name: str | None = None,
+    ) -> None:
+        super().__init__(stream)
+        if source_name:
+            # Every mark the scanner makes from here on carries this name
+            self.name = source_name
+        self._max_merged_pairs = node_budget(len(stream)) if max_nodes is None else max_nodes
+        self._merged_pairs = 0
+
+    def flatten_mapping(self, node: yaml.MappingNode) -> None:
+        """Resolve the merge keys (``<<``) of a mapping node, under the node budget.
+
+        A merge copies the pairs of the merged mappings in front of the mapping's own
+        pairs, so its own keys win and, between merged mappings, the first one listed
+        wins. The result is the same as ``SafeConstructor.flatten_mapping`` gives, which
+        this replaces, with two differences in how it gets there:
+
+        - Every pair a merge copies is charged against the budget before it is copied.
+          A mapping that merges an alias twice is twice as long as its target, so
+          without the charge the pair lists double at every level of a chain of such
+          mappings, in time and memory, before anything can count the result.
+        - The merge keys are taken out in one pass. PyYAML deletes each one from the
+          middle of the pair list, which is quadratic in the number of merge keys.
+        """
+        merges: list[yaml.Node] = []
+        own: list[tuple[yaml.Node, yaml.Node]] = []
+        for key_node, value_node in node.value:
+            if key_node.tag == _MERGE_TAG:
+                merges.append(value_node)
+            else:
+                if key_node.tag == _VALUE_TAG:
+                    key_node.tag = _STR_TAG
+                own.append((key_node, value_node))
+        if not merges:
+            return
+        # The merge keys are gone before any merged mapping is looked at, so a mapping
+        # that merges itself, directly or through another, finds nothing left to resolve
+        node.value = own
+
+        merged: list[tuple[yaml.Node, yaml.Node]] = []
+        for value_node in merges:
+            if isinstance(value_node, yaml.MappingNode):
+                merged.extend(self._pairs_to_merge(value_node))
+            elif isinstance(value_node, yaml.SequenceNode):
+                groups: list[list[tuple[yaml.Node, yaml.Node]]] = []
+                for subnode in value_node.value:
+                    if not isinstance(subnode, yaml.MappingNode):
+                        raise yaml.constructor.ConstructorError(
+                            "while constructing a mapping",
+                            node.start_mark,
+                            f"expected a mapping for merging, but found {_node_kind(subnode)}",
+                            subnode.start_mark,
+                        )
+                    groups.append(self._pairs_to_merge(subnode))
+                # Later pairs win when the mapping is built, so the first mapping
+                # listed goes last
+                for group in reversed(groups):
+                    merged.extend(group)
+            else:
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping",
+                    node.start_mark,
+                    "expected a mapping or list of mappings for merging, "
+                    f"but found {_node_kind(value_node)}",
+                    value_node.start_mark,
+                )
+        node.value = merged + node.value
+
+    def _pairs_to_merge(self, source: yaml.MappingNode) -> list[tuple[yaml.Node, yaml.Node]]:
+        """Return the pairs of a merged mapping, charged against the budget."""
+        self.flatten_mapping(source)
+        pairs: list[tuple[yaml.Node, yaml.Node]] = source.value
+        self._merged_pairs += len(pairs)
+        if self._merged_pairs > self._max_merged_pairs:
+            raise ParseError(
+                f"input holds more than {self._max_merged_pairs:,} values once YAML merge "
+                f"keys are resolved, {_BUDGET_REASON}"
+            )
+        return pairs
+
+
+def _node_kind(node: yaml.Node) -> str:
+    """Name what was found where a merge needs a mapping."""
+    return "a sequence" if isinstance(node, yaml.SequenceNode) else "a scalar"
 
 
 def _construct_intrinsic(loader: yaml.SafeLoader, node: yaml.Node) -> dict[str, Any]:
@@ -166,28 +291,77 @@ for _tag in CFN_TAGS:
 CloudFormationLoader.add_constructor(None, _reject_unknown_tag)
 
 
-def load_yaml_documents(content: str) -> list[Any]:
+def load_yaml(content: str, *, source_name: str | None = None) -> list[Any]:
+    """Load every document of a YAML stream as a plain tree, without the empty ones.
+
+    This is the hardened way to read YAML input: the text is loaded by
+    ``CloudFormationLoader`` and copied by ``to_plain_tree``, both under the node
+    budget for its length.
+
+    Args:
+        content: The YAML text.
+        source_name: What error messages call the input; normally the file name.
+
+    Raises:
+        MalformedInputError: The text is not valid YAML or uses a tag that is not an
+            allowlisted CloudFormation tag.
+        ParseError: The text holds more values than its node budget allows once aliases
+            and merge keys are followed, is nested too deeply, or contains itself.
+    """
+    budget = node_budget(len(content))
+    documents = load_yaml_documents(content, max_nodes=budget, source_name=source_name)
+    # One budget for the whole stream; each document is a top-level value of its own
+    return _copy_plain(documents, max_nodes=budget, max_depth=MAX_INPUT_DEPTH)
+
+
+def load_yaml_documents(
+    content: str,
+    *,
+    max_nodes: int | None = None,
+    source_name: str | None = None,
+) -> list[Any]:
     """Load every document of a YAML stream, without the empty ones.
 
     The result is what PyYAML built: it can still share objects between aliases, hold
-    dates and so on. Pass it through ``to_plain_tree`` before walking it.
+    dates and so on. Pass it through ``to_plain_tree`` before walking it, or call
+    ``load_yaml``, which does both.
+
+    Args:
+        content: The YAML text.
+        max_nodes: The budget for merge keys; see ``CloudFormationLoader``.
+        source_name: What error messages call the input; normally the file name.
 
     Raises:
-        UnsupportedFormatError: The text is not valid YAML or uses a tag that is not an
+        MalformedInputError: The text is not valid YAML or uses a tag that is not an
             allowlisted CloudFormation tag.
-        ParseError: The text is nested too deeply to load.
+        ParseError: The text is nested too deeply to load, or its merge keys copy more
+            pairs than the budget allows.
     """
     try:
-        # A list, so that every document is loaded inside this try block
-        return [
-            doc for doc in yaml.load_all(content, Loader=CloudFormationLoader) if doc is not None
-        ]
+        # The reader checks the whole text for characters YAML does not allow as soon
+        # as the loader is made, so that belongs inside this try block as well
+        loader = CloudFormationLoader(content, max_nodes=max_nodes, source_name=source_name)
+        try:
+            documents: list[Any] = []
+            # types-PyYAML leaves check_data without annotations
+            while loader.check_data():  # type: ignore[no-untyped-call]
+                document = loader.get_data()
+                if document is not None:
+                    documents.append(document)
+            return documents
+        finally:
+            loader.dispose()
     except RecursionError as e:
         raise ParseError("YAML input is nested too deeply to load") from e
+    except yaml.reader.ReaderError as e:
+        if source_name:
+            # Raised before the loader could be given its name
+            e.name = source_name
+        raise MalformedInputError(f"Invalid YAML: {e}") from e
     except (yaml.YAMLError, ValueError) as e:
         # PyYAML lets a ValueError through for a scalar that looks like a timestamp or
         # an integer but is not a valid one, such as 2012-13-45
-        raise UnsupportedFormatError(f"Invalid YAML: {e}") from e
+        raise MalformedInputError(f"Invalid YAML: {e}") from e
 
 
 # -- Plain tree ----------------------------------------------------------------------------
@@ -223,10 +397,19 @@ def to_plain_tree(
             ``max_depth`` levels deep, contains itself, or holds a value of a type that
             neither loader produces.
     """
+    return _copy_plain((data,), max_nodes=max_nodes, max_depth=max_depth)[0]
+
+
+def _copy_plain(values: Iterable[object], *, max_nodes: int, max_depth: int) -> list[Any]:
+    """Copy each of ``values`` as ``to_plain_tree`` describes, under one node budget.
+
+    Each value is a top-level value: the list that is returned costs the input neither
+    a value of its budget nor a level of nesting.
+    """
     result: list[Any] = []
     # One frame per container being copied: what is left of the source container, the
-    # copy being filled, and the source's id(). The first frame holds the top-level value.
-    stack: list[tuple[Iterator[Any], Any, int]] = [(iter((data,)), result, 0)]
+    # copy being filled, and the source's id(). The first frame holds the top-level values.
+    stack: list[tuple[Iterator[Any], Any, int]] = [(iter(values), result, 0)]
     # id() of every source container between the top-level value and the current one. A
     # container that turns up again while it is still open contains itself. Sharing
     # without a cycle is fine, and each visit gets its own copy.
@@ -248,7 +431,7 @@ def to_plain_tree(
             if nodes > max_nodes:
                 raise ParseError(
                     f"input holds more than {max_nodes:,} values once YAML aliases are "
-                    "followed, which is the limit that guards against alias bombs"
+                    f"followed, {_BUDGET_REASON}"
                 )
 
             kind = value.__class__
@@ -283,7 +466,7 @@ def to_plain_tree(
             stack.pop()
             open_ids.discard(source_id)
 
-    return result[0]
+    return result
 
 
 def _open_container(value: object) -> tuple[Iterator[Any], dict[str, Any] | list[Any]] | None:

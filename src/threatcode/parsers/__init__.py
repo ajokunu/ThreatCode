@@ -10,8 +10,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from threatcode.exceptions import ParseError, UnsupportedFormatError
-from threatcode.parsers.loading import load_yaml_documents, node_budget, to_plain_tree
+from threatcode.exceptions import (
+    MalformedInputError,
+    NoResourcesError,
+    ParseError,
+    UnsupportedFormatError,
+)
+from threatcode.parsers.loading import load_yaml, node_budget, to_plain_tree
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +36,7 @@ class ParserEntry:
     factory: Callable[[], BaseParser]
     extensions: frozenset[str] = field(default_factory=frozenset)
     priority: int = 100
+    text_detector: Callable[[Path, str], bool] | None = None
 
 
 _REGISTRY: list[ParserEntry] = []
@@ -42,6 +48,7 @@ def register_parser(
     factory: Callable[[], BaseParser],
     extensions: frozenset[str] | set[str] | None = None,
     priority: int = 100,
+    text_detector: Callable[[Path, str], bool] | None = None,
 ) -> None:
     """Register a custom parser.
 
@@ -53,6 +60,12 @@ def register_parser(
         factory: Callable that returns a BaseParser instance.
         extensions: File extensions this parser handles (e.g., {".yaml", ".yml"}).
         priority: Lower number = checked first. Built-in parsers use 10-30.
+        text_detector: Function(path, content) → bool, for a parser that reads JSON or
+            YAML. Called only for a file that could not be loaded, so that `detector`
+            never saw its content: says whether the raw text looks like this parser's
+            input. A file that some parser claims this way is reported as failed by
+            `threatcode fs`; one that no parser claims is passed over as unrelated.
+            It should err on the side of claiming.
     """
     entry = ParserEntry(
         name=name,
@@ -60,6 +73,7 @@ def register_parser(
         factory=factory,
         extensions=frozenset(extensions or set()),
         priority=priority,
+        text_detector=text_detector,
     )
     _REGISTRY.append(entry)
     _REGISTRY.sort(key=lambda e: e.priority)
@@ -79,10 +93,17 @@ def detect_and_parse(path: str | Path) -> ParsedOutput:
             f"exceeding the {MAX_INPUT_SIZE_BYTES // 1024 // 1024} MB limit."
         )
 
-    content = path.read_text(encoding="utf-8")
+    # utf-8-sig drops a byte order mark, which some editors, mostly on Windows, put in
+    # front of UTF-8 text. It is not part of the content, and json.loads rejects it.
+    content = path.read_text(encoding="utf-8-sig")
 
     # Pre-parse structured data if possible
-    parsed_data = _load_structured(path, content)
+    try:
+        parsed_data = _load_structured(path, content)
+    except MalformedInputError as e:
+        # No detector can look at content that did not load; say what the text looks like
+        e.looks_like = _looks_like(path, content)
+        raise
 
     # Check registered parsers in priority order
     failures: list[str] = []
@@ -101,7 +122,14 @@ def detect_and_parse(path: str | Path) -> ParsedOutput:
                 return parser.parse_file(path)  # type: ignore[no-any-return]
             data = parsed_data if parsed_data is not None else content
             return parser.parse(data, source_path=str(path))
-        except (ParseError, UnsupportedFormatError):
+        except UnsupportedFormatError as exc:
+            # The detector recognized the file, so this must not end as "no format
+            # ThreatCode reads", which a directory scan passes over: something the
+            # parser loaded itself could not be read. Like any other failure of a
+            # parser, it is the error unless another parser claims the file.
+            logger.debug("Parser '%s' could not read %s: %s", entry.name, path.name, exc)
+            failures.append(f"{entry.name} ({type(exc).__name__}: {exc})")
+        except ParseError:
             raise
         except Exception as exc:
             # Another parser may still claim the file; if none does, this is the error
@@ -135,8 +163,8 @@ def _load_structured(path: Path, content: str) -> Any:
         elif path.suffix in (".yml", ".yaml"):
             # Kubernetes manifests routinely hold several documents separated by ---.
             # One document stays a plain value; several become a list of documents.
-            docs = load_yaml_documents(content)
-            data = docs[0] if len(docs) == 1 else (docs or None)
+            docs = load_yaml(content, source_name=path.name)
+            return docs[0] if len(docs) == 1 else (docs or None)
         elif _is_terraform_state_name(path):
             data = _load_json_or_none(content)
         else:
@@ -150,6 +178,24 @@ def _load_structured(path: Path, content: str) -> Any:
         raise ParseError(f"Cannot analyze {path.name}: {e}") from e
 
 
+def _looks_like(path: Path, content: str) -> str | None:
+    """Name the parser whose input the raw text of an unloadable file appears to be.
+
+    Returns None when no parser's text detector claims the file.
+    """
+    for entry in _REGISTRY:
+        if entry.text_detector is None:
+            continue
+        if entry.extensions and path.suffix not in entry.extensions:
+            continue
+        try:
+            if entry.text_detector(path, content):
+                return entry.name
+        except Exception as exc:
+            logger.debug("Text detector '%s' failed for %s: %s", entry.name, path.name, exc)
+    return None
+
+
 def _load_json(path: Path, content: str) -> Any:
     try:
         return json.loads(content)
@@ -159,7 +205,7 @@ def _load_json(path: Path, content: str) -> Any:
         # json.JSONDecodeError, or an integer literal too long for Python to convert
         data = _parse_jsonc_mcp_config(path, content)
         if data is None:
-            raise UnsupportedFormatError(f"Invalid JSON: {e}") from e
+            raise MalformedInputError(f"Invalid JSON: {e}") from e
         return data
 
 
@@ -180,17 +226,21 @@ def _load_json_or_none(content: str) -> Any:
 
 
 def require_resources(parsed: ParsedOutput, path: str | Path) -> None:
-    """Raise ParseError when a recognized input holds no resources.
+    """Raise NoResourcesError when a recognized input holds no resources.
 
     A scan of such an input has nothing to report, and "no threats" for a file that was
     never analyzed reads like a clean result. A file scanned on its own is therefore an
     error. ``threatcode fs`` does not call this: in a directory walk, files without
     resources (a ``variables.tf``, an MCP config with no servers) are normal.
+
+    ``NoResourcesError`` is a ``ParseError``, so a caller that treats every parse
+    failure alike needs no change, and one that wants "nothing to analyze" to pass can
+    catch it by name.
     """
     if parsed.resources:
         return
     label = _FORMAT_LABELS.get(parsed.format_type) or f"'{parsed.format_type}' input"
-    raise ParseError(
+    raise NoResourcesError(
         f"{Path(path).name} was recognized as {label} but holds no resources, so there "
         "is nothing to analyze. A scan of it would look clean without having checked "
         "anything."
@@ -226,6 +276,36 @@ def _parse_jsonc_mcp_config(path: Path, content: str) -> Any:
 
 
 # ── Built-in parser registration ──────────────────────────────────────
+#
+# Each parser that reads JSON or YAML has a detector, which looks at the loaded data,
+# and a text detector, which looks at the raw text of a file that could not be loaded
+# (see register_parser). The text detectors look for the keys the format cannot do
+# without. They are meant for honest files that ThreatCode cannot load, such as a
+# template with a tag it does not know or a syntax its YAML library is stricter about
+# than the tool the file is written for; they claim more than the detectors do, and a
+# file written to slip past them is no more hidden than one named template.txt.
+
+
+def _has_json_key(content: str, key: str) -> bool:
+    """True when the text holds ``"key":`` anywhere, as JSON writes a key."""
+    return re.search(rf'"{re.escape(key)}"\s*:', content) is not None
+
+
+def _has_top_level_yaml_key(content: str, key: str) -> bool:
+    """True when a line of the text starts with ``key:``, bare or quoted.
+
+    That is how block-style YAML writes a top-level key of a document. YAML written in
+    flow style, like JSON, is covered by ``_has_json_key``.
+    """
+    name = re.escape(key)
+    pattern = rf"""^(?:{name}|"{name}"|'{name}')\s*:"""
+    return re.search(pattern, content, re.MULTILINE) is not None
+
+
+def _has_key(path: Path, content: str, key: str) -> bool:
+    if path.suffix == ".json":
+        return _has_json_key(content, key)
+    return _has_top_level_yaml_key(content, key) or _has_json_key(content, key)
 
 
 def _detect_terraform_plan(path: Path, content: str, data: Any) -> bool:
@@ -236,10 +316,18 @@ def _detect_terraform_plan(path: Path, content: str, data: Any) -> bool:
     )
 
 
+def _text_looks_like_terraform_plan(path: Path, content: str) -> bool:
+    return _has_json_key(content, "planned_values") or _has_json_key(content, "resource_changes")
+
+
 # A CloudFormation resource type: Org::Service::Resource, optionally a registry module
 # (Org::Service::Resource::MODULE), or a custom resource (Custom::Name).
 _CFN_TYPE_RE = re.compile(r"[A-Za-z0-9]+::[A-Za-z0-9]+::[A-Za-z0-9]+(::MODULE)?")
 _CFN_CUSTOM_TYPE_RE = re.compile(r"Custom::[A-Za-z0-9_@-]+")
+# A Type key whose value has the shape of a resource type, in YAML or JSON text
+_CFN_TYPE_VALUE_RE = re.compile(
+    r"""["']?Type["']?\s*:\s*["']?(?:[A-Za-z0-9]+::[A-Za-z0-9]+::[A-Za-z0-9]+|Custom::)"""
+)
 
 
 def _detect_cloudformation(path: Path, content: str, data: Any) -> bool:
@@ -253,6 +341,12 @@ def _detect_cloudformation(path: Path, content: str, data: Any) -> bool:
     ):
         return True
     return _has_cloudformation_resources(data.get("Resources"))
+
+
+def _text_looks_like_cloudformation(path: Path, content: str) -> bool:
+    if "AWSTemplateFormatVersion" in content:
+        return True
+    return _has_key(path, content, "Resources") and _CFN_TYPE_VALUE_RE.search(content) is not None
 
 
 def _has_cloudformation_resources(resources: Any) -> bool:
@@ -299,7 +393,16 @@ def _factory_terraform_hcl() -> BaseParser:
 def _detect_terraform_state(path: Path, content: str, data: Any) -> bool:
     from threatcode.parsers.terraform_state import terraform_state_kind
 
+    # Terraform writes state as JSON only, so a YAML file is never state
+    if path.suffix != ".json" and not _is_terraform_state_name(path):
+        return False
     return terraform_state_kind(data) is not None
+
+
+def _text_looks_like_terraform_state(path: Path, content: str) -> bool:
+    if path.suffix != ".json":
+        return False
+    return _has_json_key(content, "lineage") and _has_json_key(content, "serial")
 
 
 def _factory_terraform_state() -> BaseParser:
@@ -316,6 +419,7 @@ register_parser(
     factory=_factory_terraform_state,
     extensions=frozenset(),  # No extension filter: terraform.tfstate is not a .json name
     priority=9,
+    text_detector=_text_looks_like_terraform_state,
 )
 
 register_parser(
@@ -324,6 +428,7 @@ register_parser(
     factory=_factory_terraform_plan,
     extensions=frozenset({".json"}),
     priority=10,
+    text_detector=_text_looks_like_terraform_plan,
 )
 
 register_parser(
@@ -332,6 +437,7 @@ register_parser(
     factory=_factory_cloudformation,
     extensions=frozenset({".json", ".yml", ".yaml"}),
     priority=20,
+    text_detector=_text_looks_like_cloudformation,
 )
 
 register_parser(
@@ -381,6 +487,10 @@ def _detect_kubernetes(path: Path, content: str, data: Any) -> bool:
     return _is_kubernetes_doc(data)
 
 
+def _text_looks_like_kubernetes(path: Path, content: str) -> bool:
+    return _has_key(path, content, "apiVersion") and _has_key(path, content, "kind")
+
+
 def _factory_kubernetes() -> BaseParser:
     from threatcode.parsers.kubernetes import KubernetesParser
 
@@ -393,6 +503,7 @@ register_parser(
     factory=_factory_kubernetes,
     extensions=frozenset({".yml", ".yaml"}),
     priority=22,
+    text_detector=_text_looks_like_kubernetes,
 )
 
 
@@ -400,6 +511,10 @@ def _detect_helm_chart(path: Path, content: str, data: Any) -> bool:
     if path.name == "Chart.yaml" and isinstance(data, dict):
         return "apiVersion" in data and ("name" in data or "version" in data)
     return False
+
+
+def _text_looks_like_helm_chart(path: Path, content: str) -> bool:
+    return path.name == "Chart.yaml"
 
 
 def _factory_helm() -> BaseParser:
@@ -414,6 +529,7 @@ register_parser(
     factory=_factory_helm,
     extensions=frozenset({".yaml", ".yml"}),
     priority=8,
+    text_detector=_text_looks_like_helm_chart,
 )
 
 
@@ -435,6 +551,8 @@ register_parser(
     factory=_factory_lockfile,
     extensions=frozenset(),
     priority=5,
+    # A lockfile is known by its name, whether or not it loads
+    text_detector=lambda path, content: _detect_lockfile(path, content, None),
 )
 
 
@@ -442,6 +560,12 @@ def _detect_mcp_config(path: Path, content: str, data: Any) -> bool:
     from threatcode.parsers.mcp_config import is_mcp_config
 
     return is_mcp_config(path, data)
+
+
+def _text_looks_like_mcp_config(path: Path, content: str) -> bool:
+    from threatcode.parsers.mcp_config import MCP_CONFIG_FILENAMES
+
+    return path.name in MCP_CONFIG_FILENAMES or _has_json_key(content, "mcpServers")
 
 
 def _factory_mcp_config() -> BaseParser:
@@ -456,4 +580,5 @@ register_parser(
     factory=_factory_mcp_config,
     extensions=frozenset({".json"}),
     priority=15,
+    text_detector=_text_looks_like_mcp_config,
 )

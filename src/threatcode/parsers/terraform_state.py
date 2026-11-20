@@ -18,27 +18,52 @@ from threatcode.parsers.base import BaseParser, ParsedOutput
 # from under "prior_state", so the shape test below looks at the top level only.
 _PLAN_ONLY_KEYS = ("planned_values", "resource_changes")
 
-# Keys every raw state file has at its top level, in every state format version.
-_RAW_STATE_KEYS = ("version", "serial", "lineage")
-
 
 def terraform_state_kind(data: Any) -> str | None:
     """Describe the kind of Terraform state ``data`` is; None when it is not state.
 
-    Two shapes exist:
+    Two shapes exist, and each is told by the types of its fields as well as their
+    names, so that an unrelated document that happens to use the same key names is not
+    refused as state:
 
-    - what ``terraform show -json`` prints for a state: ``format_version`` and ``values``
-      without ``planned_values``;
-    - a raw state file such as ``terraform.tfstate``: ``version``, ``serial`` and
-      ``lineage``.
+    - What ``terraform show -json`` prints for a state: ``format_version``, a string,
+      and ``values``, an object that holds the ``root_module`` object, without
+      ``planned_values``. Terraform always writes ``root_module``, even when empty.
+    - A raw state file such as ``terraform.tfstate``: ``version`` and ``serial``, both
+      integers, and ``lineage``, a string, next to one of the keys that hold the state
+      itself: ``resources`` (state version 4), ``modules`` (versions 1 to 3) or
+      ``terraform_version``.
     """
     if not isinstance(data, dict) or any(key in data for key in _PLAN_ONLY_KEYS):
         return None
-    if "format_version" in data and "values" in data:
+    if _is_show_json_state(data):
         return "Terraform state as printed by 'terraform show -json'"
-    if all(key in data for key in _RAW_STATE_KEYS):
+    if _is_raw_state(data):
         return "a Terraform state file"
     return None
+
+
+def _is_show_json_state(data: dict[str, Any]) -> bool:
+    values = data.get("values")
+    return (
+        isinstance(data.get("format_version"), str)
+        and isinstance(values, dict)
+        and isinstance(values.get("root_module"), dict)
+    )
+
+
+def _is_raw_state(data: dict[str, Any]) -> bool:
+    return (
+        _is_integer(data.get("version"))
+        and _is_integer(data.get("serial"))
+        and isinstance(data.get("lineage"), str)
+        and any(key in data for key in ("resources", "modules", "terraform_version"))
+    )
+
+
+def _is_integer(value: Any) -> bool:
+    # bool is a subclass of int, and true is not a version number
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 class TerraformStateParser(BaseParser):

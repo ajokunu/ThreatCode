@@ -91,3 +91,37 @@ class TestKubernetesParser:
         data = {"name": "not-k8s", "value": 42}
         result = parser.parse(data)
         assert len(result.resources) == 0
+
+
+class TestManifestText:
+    """Text handed to the parser gets the hardened load, like a file read from disk."""
+
+    def test_text_is_loaded_as_a_plain_tree(self) -> None:
+        text = (
+            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: dates\n"
+            "  labels: &labels {released: 2024-01-31}\n  annotations: *labels\n"
+        )
+        (resource,) = KubernetesParser().parse(text).resources
+        assert resource.properties["labels"] == {"released": "2024-01-31"}
+        assert resource.properties["annotations"] is not resource.properties["labels"]
+
+    def test_several_documents(self) -> None:
+        pod = "apiVersion: v1\nkind: Pod\nmetadata:\n  name: {name}\n"
+        result = KubernetesParser().parse(pod.format(name="a") + "---\n" + pod.format(name="b"))
+        assert [r.name for r in result.resources] == ["a", "b"]
+
+    def test_merge_key_bomb_is_rejected(self) -> None:
+        from threatcode.exceptions import ParseError
+
+        # 17 levels: about 260,000 merged pairs, cheap to build if the limit were gone
+        bomb = "apiVersion: v1\nkind: ConfigMap\nm0: &m0 {k: v}\n" + "".join(
+            f"m{n}: &m{n} {{<<: [*m{n - 1}, *m{n - 1}]}}\n" for n in range(1, 18)
+        )
+        with pytest.raises(ParseError, match="merge keys are resolved"):
+            KubernetesParser().parse(bomb, source_path="manifest.yml")
+
+    def test_invalid_text_names_its_source(self) -> None:
+        from threatcode.exceptions import MalformedInputError
+
+        with pytest.raises(MalformedInputError, match='in "manifest.yml", line 2'):
+            KubernetesParser().parse("apiVersion: v1\n\tkind: Pod\n", source_path="a/manifest.yml")

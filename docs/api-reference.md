@@ -80,6 +80,9 @@ report = scan(
 
 **Raises:** `ThreatCodeError` | `FileNotFoundError`
 
+A recognized input that holds no resources (a `variables.tf`, a plan that only destroys, an MCP config with no servers) raises `NoResourcesError`, a subclass of `ParseError` and so of `ThreatCodeError`.
+Catch it by name, `except threatcode.NoResourcesError`, to treat "nothing to analyze" as a pass.
+
 ---
 
 ## `analyze()`
@@ -163,6 +166,9 @@ result = scan_secrets(
 ```
 
 **Raises:** `ThreatCodeError` | `FileNotFoundError`
+
+A recognized input that holds no resources (a `variables.tf`, a plan that only destroys, an MCP config with no servers) raises `NoResourcesError`, a subclass of `ParseError` and so of `ThreatCodeError`.
+Catch it by name, `except threatcode.NoResourcesError`, to treat "nothing to analyze" as a pass.
 
 ---
 

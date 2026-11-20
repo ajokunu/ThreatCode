@@ -13,7 +13,9 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from threatcode.exceptions import MalformedInputError, ParseError
 from threatcode.parsers.base import BaseParser, ParsedOutput
+from threatcode.parsers.loading import load_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +31,19 @@ class HelmParser(BaseParser):
 
         from threatcode.parsers.kubernetes import KubernetesParser
 
-        result = KubernetesParser().parse(rendered, source_path=source_path)
+        # What the chart renders to is input like any other: it comes from the template
+        # files, and with the Helm CLI from whatever the chart pulls in
+        rendered_name = f"the rendered templates of {chart_dir.name or 'the chart'}"
+        try:
+            documents = load_yaml(rendered, source_name=rendered_name)
+        except MalformedInputError as e:
+            # Chart.yaml was recognized, so this is a chart that could not be analyzed,
+            # not a file in a format ThreatCode does not read
+            raise ParseError(f"Cannot read {rendered_name}: {e}") from e
+        except ParseError as e:
+            raise ParseError(f"Cannot analyze {rendered_name}: {e}") from e
+
+        result = KubernetesParser().parse(documents, source_path=source_path)
         result.format_type = "helm"
         return result
 
@@ -71,14 +85,17 @@ class HelmParser(BaseParser):
             return ""
 
         parts: list[str] = []
-        for tmpl_file in sorted(templates_dir.iterdir()):
-            if tmpl_file.suffix not in (".yaml", ".yml"):
+        # Helm renders the whole tree below templates/, so the fallback reads all of it
+        for tmpl_file in sorted(templates_dir.rglob("*")):
+            if tmpl_file.suffix not in (".yaml", ".yml") or not tmpl_file.is_file():
                 continue
             if tmpl_file.name.startswith("_"):
                 continue
 
             try:
-                content = tmpl_file.read_text(encoding="utf-8")
+                # utf-8-sig drops a byte order mark, which is only valid at the very
+                # start of a YAML stream and these files are joined into one
+                content = tmpl_file.read_text(encoding="utf-8-sig")
             except OSError:
                 continue
 

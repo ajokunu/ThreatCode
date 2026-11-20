@@ -11,18 +11,26 @@ import pytest
 import yaml
 
 from threatcode.engine.rules.loader import load_rules_from_file
-from threatcode.exceptions import ParseError, RuleLoadError, ThreatCodeError, UnsupportedFormatError
+from threatcode.exceptions import (
+    MalformedInputError,
+    ParseError,
+    RuleLoadError,
+    ThreatCodeError,
+    UnsupportedFormatError,
+)
 from threatcode.parsers.loading import (
     CFN_TAGS,
     MAX_INPUT_DEPTH,
     MIN_NODE_BUDGET,
     CloudFormationLoader,
+    load_yaml,
     load_yaml_documents,
     node_budget,
     to_plain_tree,
 )
 
-# The tags plan step 1 lists, written out so that a change to the allowlist shows up here
+# The accepted tags, written out so that a change to the allowlist shows up here: the
+# intrinsic functions with a short form, and the rule-specific ones of the Rules section
 EXPECTED_TAGS = {
     "!Ref": "Ref",
     "!Condition": "Condition",
@@ -44,6 +52,12 @@ EXPECTED_TAGS = {
     "!Transform": "Fn::Transform",
     "!Length": "Fn::Length",
     "!ToJsonString": "Fn::ToJsonString",
+    "!Contains": "Fn::Contains",
+    "!EachMemberEquals": "Fn::EachMemberEquals",
+    "!EachMemberIn": "Fn::EachMemberIn",
+    "!RefAll": "Fn::RefAll",
+    "!ValueOf": "Fn::ValueOf",
+    "!ValueOfAll": "Fn::ValueOfAll",
 }
 
 # A budget no test input comes near, for tests that are about something else
@@ -57,13 +71,40 @@ def _load(text: str) -> Any:
     return to_plain_tree(docs[0], max_nodes=node_budget(len(text)))
 
 
-def _billion_laughs(levels: int = 9, width: int = 10) -> str:
+# Every bomb in this file is sized so that walking all of it costs a fraction of a
+# second and a few megabytes. With the limit it tests in place, a test stops after
+# MIN_NODE_BUDGET values. With the limit gone, the test has nothing to wait for either:
+# the walk finishes, nothing is raised, and the test fails at once. Do not raise these
+# sizes; a bomb three times past the budget proves as much as one a billion times past.
+BOMB_WIDTH = 12
+BOMB_LEVELS = 4  # twelve-fold per level: about 300,000 values in all
+MERGE_BOMB_LEVELS = 17  # two-fold per level: about 260,000 pairs in all
+
+
+def _billion_laughs(levels: int = BOMB_LEVELS, width: int = BOMB_WIDTH) -> str:
     """The classic alias bomb: each level is a list of ``width`` aliases to the one before."""
     lines = ["l0: &l0 [" + ", ".join(["lol"] * width) + "]"]
     for level in range(1, levels + 1):
         aliases = ", ".join([f"*l{level - 1}"] * width)
         lines.append(f"l{level}: &l{level} [{aliases}]")
     return "\n".join(lines) + "\n"
+
+
+def _merge_bomb(levels: int = MERGE_BOMB_LEVELS) -> str:
+    """A merge-key bomb: each level is a mapping that merges the one before it twice.
+
+    PyYAML resolves merge keys while it loads, so level N is built with 2**N pairs, and
+    all of them have the same key: the loaded result is tiny, and only the loading is not.
+    """
+    lines = ["m0: &m0 {k: v}"]
+    for level in range(1, levels + 1):
+        lines.append(f"m{level}: &m{level} {{<<: [*m{level - 1}, *m{level - 1}]}}")
+    return "\n".join(lines) + "\n"
+
+
+def _merged_pairs(levels: int) -> int:
+    """How many pairs the merges of ``_merge_bomb(levels)`` copy: 2 + 4 + ... + 2**levels."""
+    return 2 ** (levels + 1) - 2
 
 
 def _nested_lists(depth: int) -> list[Any]:
@@ -258,13 +299,21 @@ class TestAliasBomb:
 
         assert isinstance(excinfo.value, ThreatCodeError)
         assert f"{MIN_NODE_BUDGET:,}" in str(excinfo.value)
-        # Walking all of it would visit more than ten billion values. CPU time, not wall
-        # time, so that a busy machine cannot fail the test.
+        # The walk stops a tenth of the way in. CPU time, not wall time, so that a busy
+        # machine cannot fail the test.
         assert cpu_seconds < 1.0
+
+    def test_bombs_are_past_the_budget_and_cheap_to_walk_in_full(self) -> None:
+        """The sizes the comment on BOMB_LEVELS promises, checked without any limit."""
+        text = _billion_laughs()
+        full = to_plain_tree(load_yaml_documents(text)[0], max_nodes=AMPLE)
+        assert node_budget(len(text)) < _count_values(full) < 500_000
+        text = _merge_bomb()
+        assert node_budget(len(text)) < _merged_pairs(MERGE_BOMB_LEVELS) < 500_000
 
     def test_mapping_bomb_is_rejected(self) -> None:
         lines = ["l0: &l0 {a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8}"]
-        for level in range(1, 10):
+        for level in range(1, 6):  # eight-fold per level: about 340,000 values in all
             entries = ", ".join(f"{key}: *l{level - 1}" for key in "abcdefgh")
             lines.append(f"l{level}: &l{level} {{{entries}}}")
         text = "\n".join(lines) + "\n"
@@ -273,9 +322,10 @@ class TestAliasBomb:
 
     def test_bomb_built_inside_a_tagged_value_is_rejected(self) -> None:
         # The anchors live inside the !Join, which is built eagerly, not lazily
-        lines = ["top: !Join", '  - ""', "  - - &l0 [" + ", ".join(["lol"] * 10) + "]"]
-        for level in range(1, 10):
-            lines.append(f"    - &l{level} [" + ", ".join([f"*l{level - 1}"] * 10) + "]")
+        lines = ["top: !Join", '  - ""', "  - - &l0 [" + ", ".join(["lol"] * BOMB_WIDTH) + "]"]
+        for level in range(1, BOMB_LEVELS + 1):
+            aliases = ", ".join([f"*l{level - 1}"] * BOMB_WIDTH)
+            lines.append(f"    - &l{level} [{aliases}]")
         with pytest.raises(ParseError, match="alias bombs"):
             _load("\n".join(lines) + "\n")
 
@@ -307,6 +357,221 @@ class TestAliasBomb:
         assert loaded["a"] == loaded["c"]
         assert loaded["a"] is not loaded["c"]
         assert loaded["a"][1] is not loaded["c"][1]
+
+
+# Documents that use merge keys the way real files do, and the odd corners of the
+# feature. The loader resolves merge keys itself; each must load as PyYAML loads it.
+MERGE_DOCUMENTS = {
+    "one_mapping": "base: &b {a: 1, b: 2}\nderived: {<<: *b, b: 3, c: 4}\n",
+    "own_key_wins_wherever_the_merge_is": "base: &b {a: 1}\nderived: {a: 2, <<: *b}\n",
+    "list_first_mapping_wins": (
+        "x: &x {a: 1, b: 1}\ny: &y {b: 2, c: 2}\nz: {<<: [*x, *y], d: 4}\nw: {<<: [*y, *x]}\n"
+    ),
+    "chain": "a: &a {k: 1}\nb: &b {<<: *a, l: 2}\nc: &c {<<: *b, m: 3}\nd: {<<: *c, k: 0}\n",
+    "inline_mapping": "d: {<<: {a: 1, b: 2}, b: 3}\n",
+    "two_merge_keys": "x: &x {a: 1}\ny: &y {a: 2, b: 2}\nz: {<<: *x, <<: *y, c: 3}\n",
+    "empty_merges": "e: &e {}\nd: {<<: *e, a: 1}\nf: {<<: [], a: 1}\ng: {<<: [*e, *e]}\n",
+    "block_style": (
+        "defaults: &defaults\n  restart: always\n  environment:\n    LOG: info\n"
+        "web:\n  <<: *defaults\n  image: web\n"
+        "worker:\n  <<: *defaults\n  image: worker\n  restart: never\n"
+    ),
+    "nested_in_a_list": "base: &b {a: 1}\nitems:\n  - {<<: *b, n: 1}\n  - {<<: *b, n: 2}\n",
+    "merge_inside_a_merged_mapping": (
+        "inner: &i {a: 1}\nouter: &o {<<: *i, sub: {<<: *i, b: 2}}\nuse: {<<: *o}\n"
+    ),
+    "value_key": "m: {=: 1, a: 2}\n",
+    "quoted_merge_key_is_an_ordinary_key": 'base: &b {a: 1}\nd: {"<<": *b}\n',
+    "merges_itself": "a: &a {<<: *a, k: v}\n",
+    "merges_itself_twice_in_a_list": "a: &a {<<: [*a, *a], k: v}\n",
+    "merge_bomb_below_the_budget": "m0: &m0 {k: v}\n"
+    + "".join(f"m{n}: &m{n} {{<<: [*m{n - 1}, *m{n - 1}]}}\n" for n in range(1, 9)),
+}
+
+
+class TestMergeKeys:
+    """Merge keys are what PyYAML expands while it loads; the loader counts them."""
+
+    def test_merge_bomb_is_rejected_while_loading(self) -> None:
+        text = _merge_bomb()
+        assert len(text) < 1000
+
+        started = time.process_time()
+        with pytest.raises(ParseError, match="merge keys are resolved.*alias bombs") as excinfo:
+            load_yaml_documents(text)
+        cpu_seconds = time.process_time() - started
+
+        assert isinstance(excinfo.value, ThreatCodeError)
+        # Not "this is no format ThreatCode reads": the input was refused
+        assert not isinstance(excinfo.value, UnsupportedFormatError)
+        assert f"{MIN_NODE_BUDGET:,}" in str(excinfo.value)
+        assert cpu_seconds < 1.0
+
+    def test_merge_bomb_is_rejected_by_the_one_call_load(self) -> None:
+        with pytest.raises(ParseError, match="merge keys are resolved"):
+            load_yaml(_merge_bomb())
+
+    def test_loader_used_directly_has_the_budget_too(self) -> None:
+        with pytest.raises(ParseError, match="merge keys are resolved"):
+            yaml.load(_merge_bomb(), Loader=CloudFormationLoader)
+
+    def test_every_merged_pair_counts(self) -> None:
+        levels = 8
+        text = _merge_bomb(levels)
+        pairs = _merged_pairs(levels)
+        assert pairs == 510
+
+        loaded = load_yaml_documents(text, max_nodes=pairs)
+        assert loaded == [{f"m{level}": {"k": "v"} for level in range(levels + 1)}]
+        with pytest.raises(ParseError, match="more than 509 values"):
+            load_yaml_documents(text, max_nodes=pairs - 1)
+
+    def test_same_alias_many_times_in_one_merge_counts_each_time(self) -> None:
+        block = ", ".join(f"k{i}: {i}" for i in range(100))
+        text = f"base: &b {{{block}}}\nwide: {{<<: [{', '.join(['*b'] * 50)}]}}\n"
+        wide = load_yaml_documents(text, max_nodes=5000)[0]["wide"]
+        assert wide == {f"k{i}": i for i in range(100)}
+        with pytest.raises(ParseError, match="more than 4,999 values"):
+            load_yaml_documents(text, max_nodes=4999)
+
+    def test_budget_covers_every_document_of_the_stream(self) -> None:
+        document = "base: &b {a: 1, b: 2, c: 3}\nuse: {<<: *b}\n"
+        text = "---\n".join([document] * 4)  # 4 documents, 3 merged pairs each
+        assert len(load_yaml_documents(text, max_nodes=12)) == 4
+        with pytest.raises(ParseError, match="more than 11 values"):
+            load_yaml_documents(text, max_nodes=11)
+
+    def test_honest_merge_reuse_is_accepted(self) -> None:
+        # The docker-compose idiom: many services that each merge one block of defaults
+        block = "".join(f"  k{i}: {i}\n" for i in range(50))
+        text = "defaults: &d\n" + block + "".join(f"s{i}:\n  <<: *d\n" for i in range(300))
+        loaded = _load(text)
+        assert len(loaded) == 301
+        assert loaded["s299"] == loaded["defaults"]
+
+    @pytest.mark.parametrize("name", sorted(MERGE_DOCUMENTS))
+    def test_merges_load_as_pyyaml_loads_them(self, name: str) -> None:
+        text = MERGE_DOCUMENTS[name]
+        expected = yaml.safe_load(text)
+        assert load_yaml_documents(text) == [expected]
+        # Key order is part of the result: it decides the order of everything downstream
+        assert _key_orders(load_yaml_documents(text)[0]) == _key_orders(expected)
+
+    @pytest.mark.parametrize(
+        ("text", "found"),
+        [
+            (
+                "d: {<<: 5}\n",
+                "expected a mapping or list of mappings for merging, but found a scalar",
+            ),
+            ("d: {<<: [1]}\n", "expected a mapping for merging, but found a scalar"),
+            ("d: {<<: [[1]]}\n", "expected a mapping for merging, but found a sequence"),
+        ],
+        ids=["scalar", "list_of_scalars", "list_of_lists"],
+    )
+    def test_merge_of_something_that_is_no_mapping_is_invalid_yaml(
+        self, text: str, found: str
+    ) -> None:
+        with pytest.raises(yaml.constructor.ConstructorError):
+            yaml.safe_load(text)
+        with pytest.raises(MalformedInputError, match=f"(?s)Invalid YAML: .*{found}"):
+            load_yaml_documents(text)
+
+    def test_mapping_that_merges_its_parent_is_rejected_as_a_cycle(self) -> None:
+        docs = load_yaml_documents("a: &a\n  k: v\n  sub: {<<: *a}\n")
+        with pytest.raises(ParseError, match="contains itself"):
+            to_plain_tree(docs[0], max_nodes=AMPLE)
+
+
+def _key_orders(value: Any) -> Any:
+    """The key order of every mapping in loaded data, in place of the mappings."""
+    if isinstance(value, dict):
+        return [(key, _key_orders(item)) for key, item in value.items()]
+    if isinstance(value, list):
+        return [_key_orders(item) for item in value]
+    return None
+
+
+class TestLoadYaml:
+    """load_yaml is the load and the plain-tree copy in one call."""
+
+    def test_returns_every_document_as_a_plain_tree(self) -> None:
+        loaded = load_yaml("a: &a [1, 2012-10-17]\nb: *a\n---\n---\nc: !Ref X\n")
+        assert loaded == [
+            {"a": [1, "2012-10-17"], "b": [1, "2012-10-17"]},
+            {"c": {"Ref": "X"}},
+        ]
+        assert loaded[0]["a"] is not loaded[0]["b"]
+
+    def test_empty_stream(self) -> None:
+        assert load_yaml("") == []
+        assert load_yaml("# only a comment\n") == []
+
+    def test_alias_bomb_is_rejected(self) -> None:
+        with pytest.raises(ParseError, match="aliases are followed.*alias bombs"):
+            load_yaml(_billion_laughs())
+
+    def test_budget_is_shared_by_the_documents(self) -> None:
+        # Each document alone is well inside the floor of the budget; together they are not
+        block = "x: &x [" + ", ".join(["v"] * 100) + "]\n"
+        document = block + "".join(f"k{i}: *x\n" for i in range(150))  # about 15,000 values
+        assert len(load_yaml("---\n".join([document] * 6))) == 6
+        with pytest.raises(ParseError, match="alias bombs"):
+            load_yaml("---\n".join([document] * 8))
+
+    def test_each_document_may_be_as_deep_as_one_alone(self) -> None:
+        at_cap = "[" * MAX_INPUT_DEPTH + "]" * MAX_INPUT_DEPTH
+        assert len(load_yaml(f"--- {at_cap}\n--- {at_cap}\n")) == 2
+        with pytest.raises(ParseError, match=f"more than {MAX_INPUT_DEPTH} levels deep"):
+            load_yaml(f"--- {at_cap}\n--- [{at_cap}]\n")
+
+    def test_self_reference_is_rejected(self) -> None:
+        with pytest.raises(ParseError, match="contains itself"):
+            load_yaml("a: &a [*a]\n")
+
+
+class TestSourceNames:
+    """An error says which file it is about, not PyYAML's "<unicode string>"."""
+
+    @pytest.mark.parametrize(
+        ("text", "position"),
+        [
+            # An unknown tag: found when the value is constructed
+            ("Resources:\n  Bucket:\n    Name: !Frobnicate x\n", "line 3, column 11"),
+            # A tab where YAML wants spaces: found by the scanner
+            ("Resources:\n\tBucket: 1\n", "line 2, column 1"),
+            # An unclosed bracket: found by the parser
+            ("key: [unclosed\n", "line 2, column 1"),
+            # A merge of something that is not a mapping: found by the loader's own code
+            ("a:\n  b: {<<: 5}\n", "line 2, column 11"),
+        ],
+        ids=["tag", "tab", "syntax", "merge"],
+    )
+    def test_error_names_the_source(self, text: str, position: str) -> None:
+        with pytest.raises(MalformedInputError) as excinfo:
+            load_yaml(text, source_name="template.yml")
+        message = str(excinfo.value)
+        assert f'in "template.yml", {position}' in message
+        assert "<unicode string>" not in message
+
+    def test_character_yaml_does_not_allow_names_the_source(self) -> None:
+        # The reader refuses the text before the loader exists
+        with pytest.raises(MalformedInputError) as excinfo:
+            load_yaml("key: \x07bell\n", source_name="template.yml")
+        message = str(excinfo.value)
+        assert 'in "template.yml", position 5' in message
+        assert "<unicode string>" not in message
+
+    def test_without_a_name_the_error_still_gives_the_position(self) -> None:
+        with pytest.raises(MalformedInputError, match="line 1, column 4"):
+            load_yaml("V: !Frobnicate x\n")
+
+    def test_invalid_yaml_is_still_an_unsupported_format_error(self) -> None:
+        # What callers caught before MalformedInputError existed keeps working
+        with pytest.raises(UnsupportedFormatError, match="Invalid YAML") as excinfo:
+            load_yaml("key: [unclosed\n")
+        assert isinstance(excinfo.value, MalformedInputError)
+        assert excinfo.value.looks_like is None
 
 
 class TestNodeBudget:

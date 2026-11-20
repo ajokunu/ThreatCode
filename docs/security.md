@@ -108,7 +108,13 @@ Use explicit `--config` for full config control.
 ## Input Validation
 
 - IaC files larger than 50 MB are rejected
-- YAML and JSON input is copied into a plain tree before it is parsed, under a node budget (one value per input character, never fewer than 100,000) and a depth cap of 200 levels, so alias bombs, self-referential aliases and deeply nested input are rejected
+- Every YAML and JSON input is read by one hardened loader (`parsers/loading.py`): the file a scan is given, the templates a Helm chart renders to, and `pubspec.lock`
+- The loader works under a node budget of one value per input character, never fewer than 100,000, and stops with an error when the budget is spent
+- YAML aliases are counted when the loaded data is copied into a plain tree, before any parser sees it, so an alias bomb ("billion laughs") is cut off after work proportional to the size of the file
+- YAML merge keys (`<<`) are counted while the file is loaded, because the YAML library expands them itself: every key-value pair a merge copies is charged against the same budget, so a chain of mappings that each merge the previous one twice is cut off as well
+- A value that contains itself through an alias is rejected, and so is input nested more than 200 levels deep
+- YAML tags are limited to the CloudFormation intrinsic function tags; any other tag is an error, and no tag can construct a Python object
+- Not covered: the budget limits how far aliases and merge keys multiply what a file spells out, not how long the YAML library takes over what it does spell out. Two inputs are known to load in time that grows with the square of their size: integer mapping keys chosen to have the same hash (a 0.9 MB file took 8 seconds) and a single number written with many `:` separated parts (a 0.6 MB file took 6 seconds). The 50 MB size limit is the only bound on those.
 - LLM prompts are capped at 256 KB
 - LLM `max_tokens` is clamped to `[1, 8192]`
 - API timeouts enforced: 120 seconds

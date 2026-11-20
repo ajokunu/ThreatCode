@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from threatcode.constants import LOCKFILE_NAMES
-from threatcode.exceptions import ThreatCodeError, UnsupportedFormatError
+from threatcode.exceptions import MalformedInputError, ThreatCodeError, UnsupportedFormatError
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +40,9 @@ _IAC_EXTENSIONS: frozenset[str] = frozenset({".tf", ".json", ".yml", ".yaml"})
 # Dot-directories where MCP clients keep a project-level mcp.json (Cursor, VS Code).
 # The walk prunes every dot-directory, so these files are collected explicitly.
 _MCP_CONFIG_DIRS: tuple[str, ...] = (".cursor", ".vscode")
+
+# The file that makes a directory a Helm chart
+_HELM_CHART_FILE = "Chart.yaml"
 
 # Dockerfile name patterns
 _DOCKERFILE_NAMES: frozenset[str] = frozenset({"Dockerfile", "dockerfile"})
@@ -106,6 +109,9 @@ def scan_filesystem(
 
     for root, dirs, filenames in os.walk(target):
         root_path = Path(root)
+        # os.walk lists a directory in whatever order the file system returns it.
+        # Sorted, the same tree gives the same output on every machine.
+        filenames.sort()
 
         # Collect project-level MCP configs before the dot-directories are pruned
         mcp_configs = [
@@ -114,8 +120,8 @@ def scan_filesystem(
             if d in dirs and d not in dirs_to_skip and (root_path / d / "mcp.json").is_file()
         ]
 
-        # Prune skip directories
-        dirs[:] = [d for d in dirs if d not in dirs_to_skip and not d.startswith(".")]
+        # Prune skip directories; the walk descends in the order this leaves them in
+        dirs[:] = sorted(d for d in dirs if d not in dirs_to_skip and not d.startswith("."))
 
         for fpath in [*(root_path / f for f in filenames), *mcp_configs]:
             fname = fpath.name
@@ -130,7 +136,7 @@ def scan_filesystem(
 
             if fname in LOCKFILE_NAMES:
                 lockfiles.append(fpath)
-            elif fname == "Chart.yaml":
+            elif fname == _HELM_CHART_FILE:
                 helm_charts.append(fpath)
             elif _is_iac_candidate(fpath):
                 iac_files.append(fpath)
@@ -258,7 +264,25 @@ def _scan_misconfigs(
     config_path: str | Path | None = None,
     extra_rule_paths: list[str | Path] | None = None,
 ) -> dict[str, Any]:
-    """Scan IaC files for misconfigurations."""
+    """Scan IaC files for misconfigurations.
+
+    Every file in ``iac_files`` ends up in exactly one of three places:
+
+    - analyzed: its resources are counted and its findings listed;
+    - failed: listed under ``failed_files`` with the error. This is every file that was
+      recognized as an input ThreatCode reads and then could not be analyzed, every
+      file that could not be read at all, and every file that could not be loaded as
+      YAML or JSON while its text looks like such an input (see
+      ``MalformedInputError.looks_like``);
+    - passed over: not an input ThreatCode reads. Every ``.json`` and ``.yml`` file in
+      the tree is a candidate, and most of them are not IaC.
+
+    One kind of file is decided by another file: a template of a Helm chart, which is
+    usually not valid YAML by itself. It is analyzed by rendering its chart, so when it
+    cannot be loaded it goes where its ``Chart.yaml`` went: nowhere of its own when the
+    chart was analyzed or is listed as failed, and to the failed files when the chart
+    was passed over, because then nothing looked at the template at all.
+    """
     from threatcode.config import load_config
     from threatcode.engine.hybrid import HybridEngine
     from threatcode.ir.graph import InfraGraph
@@ -275,6 +299,11 @@ def _scan_misconfigs(
     all_threats: list[dict[str, Any]] = []
     failed_files: list[dict[str, str]] = []
     total_resources = 0
+    # The templates directories of the charts that were rendered and analyzed, or are
+    # listed as failed themselves
+    covered_template_dirs: set[Path] = set()
+    # Files that could not be loaded while their text looks like IaC, with the error
+    unloadable: list[tuple[Path, str]] = []
 
     for iac_file in iac_files:
         try:
@@ -290,6 +319,15 @@ def _scan_misconfigs(
                     pass
 
             threats = [t.to_dict() for t in report.threats]
+        except MalformedInputError as e:
+            # The file could not be loaded, so no detector saw its content. It was not
+            # analyzed; whether that matters depends on what its text looks like.
+            if e.looks_like is None:
+                logger.debug("Skipping %s for misconfig scan: %s", iac_file, e)
+            else:
+                # Decided after the loop, once it is known which charts were analyzed
+                unloadable.append((iac_file, _describe_error(e)))
+            continue
         except UnsupportedFormatError as e:
             # Not an input ThreatCode reads. Every .json and .yml file in the tree is a
             # candidate, and most of them are not IaC.
@@ -300,14 +338,28 @@ def _scan_misconfigs(
             # was not analyzed, so it must not pass for a file without findings.
             logger.info("Could not analyze %s: %s", iac_file, e)
             failed_files.append({"source_file": str(iac_file), "error": _describe_error(e)})
+            if iac_file.name == _HELM_CHART_FILE:
+                covered_template_dirs.add(iac_file.parent / "templates")
             continue
 
+        if parsed.format_type == "helm":
+            covered_template_dirs.add(iac_file.parent / "templates")
         total_resources += report.scanned_resources
         for d in threats:
             d["source_file"] = str(iac_file)
             all_threats.append(d)
 
-    # The directory walk has no fixed order; the list of failures does
+    for iac_file, error in unloadable:
+        if iac_file.name == _HELM_CHART_FILE:
+            # The chart itself could not be loaded; it stands for its templates
+            covered_template_dirs.add(iac_file.parent / "templates")
+    for iac_file, error in unloadable:
+        if any(directory in iac_file.parents for directory in covered_template_dirs):
+            logger.debug("Skipping %s, a template analyzed through its Helm chart", iac_file)
+            continue
+        logger.info("Could not load %s, which looks like IaC: %s", iac_file, error)
+        failed_files.append({"source_file": str(iac_file), "error": error})
+
     failed_files.sort(key=lambda failure: failure["source_file"])
 
     return {

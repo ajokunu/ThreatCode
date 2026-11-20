@@ -77,14 +77,15 @@ class SecretScanner:
             root_path = Path(root)
             rel_root = str(root_path.relative_to(directory))
 
-            # Skip hidden directories and configured paths
-            dirs[:] = [
+            # Skip hidden directories and configured paths. Sorted, like the file names
+            # below, so that findings come in the same order on every file system.
+            dirs[:] = sorted(
                 d
                 for d in dirs
                 if not d.startswith(".") and not self._should_skip(f"{rel_root}/{d}/")
-            ]
+            )
 
-            for fname in filenames:
+            for fname in sorted(filenames):
                 rel_path = f"{rel_root}/{fname}" if rel_root != "." else fname
                 if not self._should_skip(rel_path):
                     files.append(root_path / fname)
