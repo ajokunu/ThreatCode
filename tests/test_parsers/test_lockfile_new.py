@@ -113,8 +113,10 @@ packages:
         assert result.resources == []
 
     def test_pubspec_invalid_yaml(self, parser: LockfileParser) -> None:
-        result = parser.parse("{{invalid yaml", source_path="pubspec.lock")
-        assert result.resources == []
+        """A lockfile that could not be read is not a lockfile without packages."""
+        with pytest.raises(ParseError, match="Cannot read pubspec.lock: Invalid YAML: ") as excinfo:
+            parser.parse("{{invalid yaml", source_path="pubspec.lock")
+        assert not isinstance(excinfo.value, UnsupportedFormatError)
 
     @pytest.mark.parametrize(
         ("content", "message"),
@@ -205,8 +207,9 @@ class TestConanLockParser:
         assert result.resources == []
 
     def test_conan_invalid_json(self, parser: LockfileParser) -> None:
-        result = parser.parse("{invalid", source_path="conan.lock")
-        assert result.resources == []
+        """A lockfile that could not be read is not a lockfile without packages."""
+        with pytest.raises(ParseError, match="Cannot read conan.lock: Invalid JSON: "):
+            parser.parse("{invalid", source_path="conan.lock")
 
     def test_conan_dict_input(self, parser: LockfileParser) -> None:
         data = {"requires": ["pkg/1.0.0#hash"]}

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 import click
 
@@ -22,12 +22,31 @@ if TYPE_CHECKING:
     from threatcode.models.report import ThreatReport
 
 
+# The exit code of `fs` and `repo` for a scan that left files out: an IaC file or a
+# lockfile could not be analyzed. Every command exits with 0 when nothing was found and
+# with 1 for findings or an error, and Click exits with 2 for a usage error such as an
+# unknown option, before any command runs. A scan that is neither clean nor complete
+# has a code of its own, so that a pipeline can tell it from all three.
+EXIT_INCOMPLETE_SCAN: Final = 3
+
 # Shared by `fs` and `repo`
 _ALLOW_UNANALYZED_HELP = (
-    "Do not exit with code 2 when an IaC file could not be analyzed. The files are "
-    "still named on stderr and listed in the output; the exit code is 1 for findings "
-    "and 0 for none."
+    f"Do not exit with code {EXIT_INCOMPLETE_SCAN} when an IaC file or a lockfile could "
+    "not be analyzed. The files are still named on stderr and listed in the output; the "
+    "exit code is 1 for findings and 0 for none."
 )
+
+# Printed at the end of the help of `fs` and `repo`
+_EXIT_CODES_HELP = f"""\b
+Exit codes:
+  0  nothing was found
+  1  findings, or an error before the scan could run
+  2  usage error, such as an unknown option
+  {EXIT_INCOMPLETE_SCAN}  the scan is incomplete: an IaC file or a lockfile could not
+     be analyzed, with or without findings; the files are named
+     on stderr and listed under failed_files in the output
+     (see --allow-unanalyzed)
+"""
 
 
 @click.group()
@@ -567,7 +586,7 @@ def license_cmd(path: str, output_format: str, output_path: str | None) -> None:
         sys.exit(1)
 
 
-@cli.command(name="fs")
+@cli.command(name="fs", epilog=_EXIT_CODES_HELP)
 @click.argument("path", type=click.Path(exists=True))
 @click.option(
     "--format",
@@ -630,14 +649,6 @@ def fs_cmd(
     Walks the directory tree, discovers lockfiles, IaC files, Dockerfiles,
     and Kubernetes manifests, then runs vuln, secret, misconfig, and license
     scanners against the discovered files.
-
-    \b
-    Exit codes:
-      0  nothing was found
-      1  findings, or an error before the scan could run
-      2  an IaC file could not be analyzed, with or without findings;
-         the files are named on stderr and listed under
-         misconfig.failed_files (see --allow-unanalyzed)
     """
     import json as json_mod
 
@@ -676,37 +687,7 @@ def fs_cmd(
     if ignore_ids:
         _apply_ignore_to_result(result, ignore_ids)
 
-    # Summary
-    click.echo(
-        f"Scanned {result['files_scanned']} files "
-        f"({result['lockfiles_found']} lockfiles, {result['iac_files_found']} IaC files)",
-        err=True,
-    )
-    if "vuln" in result:
-        click.echo(
-            f"[vuln] {result['vuln'].get('total_vulnerabilities', 0)} vulnerabilities",
-            err=True,
-        )
-    if "secret" in result:
-        click.echo(
-            f"[secret] {result['secret'].get('total_secrets', 0)} secrets",
-            err=True,
-        )
-    if "misconfig" in result:
-        click.echo(
-            f"[misconfig] {result['misconfig'].get('total_threats', 0)} threats",
-            err=True,
-        )
-        unanalyzed = _unanalyzed_files_line(result)
-        if unanalyzed:
-            click.echo(unanalyzed, err=True)
-            if not allow_unanalyzed:
-                click.echo(_INCOMPLETE_SCAN_LINE, err=True)
-    if "license" in result:
-        click.echo(
-            f"[license] {result['license'].get('total_issues', 0)} license issues",
-            err=True,
-        )
+    _echo_scan_summary(result, allow_unanalyzed=allow_unanalyzed)
 
     if ignore_ids:
         click.echo(f"({len(ignore_ids)} rules suppressed via .threatcodeignore)", err=True)
@@ -725,7 +706,7 @@ def fs_cmd(
         sys.exit(exit_code)
 
 
-@cli.command(name="repo")
+@cli.command(name="repo", epilog=_EXIT_CODES_HELP)
 @click.argument("url")
 @click.option(
     "--format",
@@ -784,14 +765,6 @@ def repo_cmd(
     and runs the filesystem scanner against it.
 
     Supports HTTPS and SSH URLs.
-
-    \b
-    Exit codes:
-      0  nothing was found
-      1  findings, or an error before the scan could run
-      2  an IaC file could not be analyzed, with or without findings;
-         the files are named on stderr and listed under
-         misconfig.failed_files (see --allow-unanalyzed)
     """
     import json as json_mod
 
@@ -823,37 +796,7 @@ def repo_cmd(
         click.echo(f"Error: {e}", err=True)
         sys.exit(1)
 
-    # Summary
-    click.echo(
-        f"Scanned {result['files_scanned']} files "
-        f"({result['lockfiles_found']} lockfiles, {result['iac_files_found']} IaC files)",
-        err=True,
-    )
-    if "vuln" in result:
-        click.echo(
-            f"[vuln] {result['vuln'].get('total_vulnerabilities', 0)} vulnerabilities",
-            err=True,
-        )
-    if "secret" in result:
-        click.echo(
-            f"[secret] {result['secret'].get('total_secrets', 0)} secrets",
-            err=True,
-        )
-    if "misconfig" in result:
-        click.echo(
-            f"[misconfig] {result['misconfig'].get('total_threats', 0)} threats",
-            err=True,
-        )
-        unanalyzed = _unanalyzed_files_line(result)
-        if unanalyzed:
-            click.echo(unanalyzed, err=True)
-            if not allow_unanalyzed:
-                click.echo(_INCOMPLETE_SCAN_LINE, err=True)
-    if "license" in result:
-        click.echo(
-            f"[license] {result['license'].get('total_issues', 0)} license issues",
-            err=True,
-        )
+    _echo_scan_summary(result, allow_unanalyzed=allow_unanalyzed)
 
     output = json_mod.dumps(result, indent=2)
     if output_path:
@@ -872,39 +815,86 @@ def repo_cmd(
 # How many unanalyzed files the stderr summary names before it says "and N more"
 _MAX_NAMED_UNANALYZED = 10
 
-# The exit code of `fs` and `repo` when an IaC file could not be analyzed
-_EXIT_INCOMPLETE_SCAN = 2
+# The scanners of a directory scan in the order of the summary: the key of the scanner's
+# section in the result, the field of the section that holds its total, and what the
+# total counts
+_SCANNER_TOTALS: Final = (
+    ("vuln", "total_vulnerabilities", "vulnerabilities"),
+    ("secret", "total_secrets", "secrets"),
+    ("misconfig", "total_threats", "threats"),
+    ("license", "total_issues", "license issues"),
+)
+
+# The scanners that analyze files one at a time and list the ones they could not analyze
+# under failed_files in their section: the field that counts those files, and what the
+# summary calls one of them
+_FAILED_FILE_FIELDS: Final = {
+    "vuln": ("lockfiles_failed", "lockfile"),
+    "misconfig": ("iac_files_failed", "IaC file"),
+    "license": ("lockfiles_failed", "lockfile"),
+}
 
 _INCOMPLETE_SCAN_LINE = (
-    f"[misconfig] The scan is incomplete, so the exit code is {_EXIT_INCOMPLETE_SCAN}. "
+    f"The scan is incomplete, so the exit code is {EXIT_INCOMPLETE_SCAN}. "
     "Pass --allow-unanalyzed to exit on findings alone."
 )
+
+
+def _echo_scan_summary(result: dict[str, Any], *, allow_unanalyzed: bool) -> None:
+    """Print the summary of a directory scan on stderr.
+
+    One line for what was scanned, then for each scanner that ran its total and, when
+    it could not analyze some files, a line that names them. A last line says what the
+    exit code will be when the scan is incomplete.
+    """
+    click.echo(
+        f"Scanned {result['files_scanned']} files "
+        f"({result['lockfiles_found']} lockfiles, {result['iac_files_found']} IaC files)",
+        err=True,
+    )
+    for scanner, total_field, counted in _SCANNER_TOTALS:
+        if scanner not in result:
+            continue
+        click.echo(f"[{scanner}] {result[scanner].get(total_field, 0)} {counted}", err=True)
+        unanalyzed = _unanalyzed_files_line(result, scanner)
+        if unanalyzed:
+            click.echo(unanalyzed, err=True)
+    if _scan_is_incomplete(result) and not allow_unanalyzed:
+        click.echo(_INCOMPLETE_SCAN_LINE, err=True)
 
 
 def _directory_scan_exit_code(result: dict[str, Any], *, allow_unanalyzed: bool) -> int:
     """The exit code of ``threatcode fs`` and ``threatcode repo`` for a finished scan.
 
-    0 when nothing was found and 1 when there are findings. When an IaC file could not
-    be analyzed the code is 2 whether or not there are findings, because a result that
-    left files out is neither "clean" nor a full list of what is wrong.
-    ``allow_unanalyzed`` turns that off and leaves 0 and 1.
+    0 when nothing was found and 1 when there are findings. When an IaC file or a
+    lockfile could not be analyzed the code is ``EXIT_INCOMPLETE_SCAN`` whether or not
+    there are findings, because a result that left files out is neither "clean" nor a
+    full list of what is wrong. ``allow_unanalyzed`` turns that off and leaves 0 and 1.
     """
-    misconfig = result.get("misconfig")
-    failed = misconfig.get("iac_files_failed", 0) if isinstance(misconfig, dict) else 0
-    if failed and not allow_unanalyzed:
-        return _EXIT_INCOMPLETE_SCAN
+    if _scan_is_incomplete(result) and not allow_unanalyzed:
+        return EXIT_INCOMPLETE_SCAN
     return 1 if result.get("has_issues") else 0
 
 
-def _unanalyzed_files_line(result: dict[str, Any]) -> str | None:
-    """One line naming the IaC files a directory scan could not analyze, or None.
+def _scan_is_incomplete(result: dict[str, Any]) -> bool:
+    """True when a scanner of a directory scan counted a file it could not analyze."""
+    for scanner, (count_field, _noun) in _FAILED_FILE_FIELDS.items():
+        section = result.get(scanner)
+        if isinstance(section, dict) and section.get(count_field, 0):
+            return True
+    return False
 
-    The misconfig scanner lists them, with the error for each, under
-    ``misconfig.failed_files`` in the result.
+
+def _unanalyzed_files_line(result: dict[str, Any], scanner: str) -> str | None:
+    """One line naming the files a scanner of a directory scan could not analyze, or None.
+
+    The misconfig scanner lists the IaC files, and the vuln and license scanners the
+    lockfiles, with the error for each, under ``failed_files`` in their section of the
+    result. Any other scanner has no such files.
     """
-    misconfig = result.get("misconfig")
-    failed = misconfig.get("failed_files") if isinstance(misconfig, dict) else None
-    if not failed:
+    section = result.get(scanner)
+    failed = section.get("failed_files") if isinstance(section, dict) else None
+    if not failed or scanner not in _FAILED_FILE_FIELDS:
         return None
 
     target = str(result.get("target", ""))
@@ -912,9 +902,9 @@ def _unanalyzed_files_line(result: dict[str, Any]) -> str | None:
     listing = ", ".join(names[:_MAX_NAMED_UNANALYZED])
     if len(names) > _MAX_NAMED_UNANALYZED:
         listing += f" and {len(names) - _MAX_NAMED_UNANALYZED} more"
-    noun = "file" if len(names) == 1 else "files"
+    noun = _FAILED_FILE_FIELDS[scanner][1] + ("" if len(names) == 1 else "s")
     return (
-        f"[misconfig] {len(names)} IaC {noun} could not be analyzed: {listing} "
+        f"[{scanner}] {len(names)} {noun} could not be analyzed: {listing} "
         "(see failed_files in the output)"
     )
 

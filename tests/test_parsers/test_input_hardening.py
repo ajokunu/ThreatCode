@@ -8,6 +8,7 @@ inputs whose parser fails. The unit tests of the loader are in ``test_loading.py
 from __future__ import annotations
 
 import json
+import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -33,7 +34,12 @@ from threatcode.parsers import (
     require_resources,
 )
 from threatcode.parsers.base import BaseParser, ParsedOutput, ParsedResource
-from threatcode.parsers.loading import CFN_TAGS, MAX_INPUT_DEPTH
+from threatcode.parsers.loading import (
+    CFN_TAGS,
+    MAX_INPUT_DEPTH,
+    MAX_INTEGER_LENGTH,
+    MAX_TAG_PREFIX_LENGTH,
+)
 from threatcode.parsers.terraform_state import terraform_state_kind
 from threatcode.scanner.fs import scan_filesystem
 
@@ -556,6 +562,87 @@ class TestHostileInput:
         code, _stdout, stderr = run_cli("scan", str(template), "--no-llm")
         assert code == 1
         assert f"Cannot analyze deep.json: input is nested more than {MAX_INPUT_DEPTH}" in stderr
+
+    def test_template_with_an_overlong_integer_is_refused(
+        self, tmp_path: Path, run_cli: Any
+    ) -> None:
+        """A number in base 60 with many parts: PyYAML needs quadratic time to add it up."""
+        number = "1" + ":1" * MAX_INTEGER_LENGTH
+        stack = _write(tmp_path / "stack.yml", BUCKET_YAML + f"      MaxAge: {number}\n")
+
+        started = time.process_time()
+        with pytest.raises(MalformedInputError, match="an integer written with") as excinfo:
+            detect_and_parse(stack)
+        cpu_seconds = time.process_time() - started
+
+        assert f"{len(number):,} characters" in str(excinfo.value)
+        assert 'in "stack.yml", line 7, column 15' in str(excinfo.value)
+        assert excinfo.value.looks_like == "cloudformation"
+        assert cpu_seconds < 1.0
+
+        code, stdout, stderr = run_cli("scan", str(stack), "--no-llm")
+        assert code == 1
+        assert "an integer written with" in stderr and "stack.yml" in stderr
+        assert '"threats"' not in stdout
+
+        # A directory scan must not pass the template over: its bucket is public
+        misconfig = scan_filesystem(tmp_path, scanners=("misconfig",))["misconfig"]
+        assert [Path(f["source_file"]).name for f in misconfig["failed_files"]] == ["stack.yml"]
+
+    def test_template_with_a_long_tag_prefix_is_refused(self, tmp_path: Path, run_cli: Any) -> None:
+        """A %TAG prefix is written out again in the tag of every node that uses it.
+
+        With a prefix of 20,000 characters and 1,000 tagged nodes, as here, that is
+        20 MB for a file of 29 KB, and it grows with the square of the size of the file.
+        """
+        directive = "%TAG !e! " + "a" * 20_000 + "\n---\n"
+        tagged = "Metadata:\n" + "  - !e!x a\n" * 1_000
+        stack = _write(tmp_path / "stack.yml", directive + BUCKET_YAML + tagged)
+
+        with pytest.raises(MalformedInputError, match="a %TAG prefix of 20,000") as excinfo:
+            detect_and_parse(stack)
+        assert f"prefixes of up to {MAX_TAG_PREFIX_LENGTH} characters" in str(excinfo.value)
+        assert 'in "stack.yml", line 1, column 1' in str(excinfo.value)
+        assert excinfo.value.looks_like == "cloudformation"
+        # The error does not carry the prefix along
+        assert len(str(excinfo.value)) < 1_000
+
+        code, stdout, stderr = run_cli("scan", str(stack), "--no-llm")
+        assert code == 1
+        assert "a %TAG prefix of 20,000" in stderr and "stack.yml" in stderr
+        assert '"threats"' not in stdout
+
+        # A directory scan must not pass the template over: its bucket is public
+        misconfig = scan_filesystem(tmp_path, scanners=("misconfig",))["misconfig"]
+        assert [Path(f["source_file"]).name for f in misconfig["failed_files"]] == ["stack.yml"]
+
+    def test_template_with_an_ordinary_tag_directive_scans(self, tmp_path: Path) -> None:
+        text = "%TAG !cfn! !\n---\n" + BUCKET_YAML + "      BucketName: !cfn!Ref Name\n"
+        ((_type, _address, properties, _deps),) = _resources(_write(tmp_path / "stack.yml", text))
+        assert properties == {"AccessControl": "PublicRead", "BucketName": {"Ref": "Name"}}
+
+    def test_template_with_an_ordinary_base_60_integer_scans(self, tmp_path: Path) -> None:
+        """``12:30:00`` is 45000 to YAML; the limit does not touch it."""
+        stack = _write(tmp_path / "stack.yml", BUCKET_YAML + "      MaxAge: 12:30:00\n")
+        ((_type, _address, properties, _deps),) = _resources(stack)
+        assert properties == {"AccessControl": "PublicRead", "MaxAge": 45000}
+
+    def test_mapping_keys_with_one_hash_value_equal_their_json_twin(self, tmp_path: Path) -> None:
+        """Integer keys chosen to collide in a dict: loaded as text, like the keys of JSON."""
+        keys = [multiple * sys.hash_info.modulus for multiple in range(1, 301)]
+        assert len({hash(key) for key in keys}) == 1
+        limits = "".join(f"    {key}: {{Limit: {index}}}\n" for index, key in enumerate(keys))
+        as_yaml = _write(tmp_path / "stack.yml", BUCKET_YAML + "Mappings:\n  Limits:\n" + limits)
+        template = json.loads(BUCKET_JSON)
+        template["Mappings"] = {
+            "Limits": {str(key): {"Limit": index} for index, key in enumerate(keys)}
+        }
+        as_json = _write(tmp_path / "stack.json", template)
+
+        loaded = _load_structured(as_yaml, as_yaml.read_text())
+        assert loaded == _load_structured(as_json, as_json.read_text()) == template
+        assert list(loaded["Mappings"]["Limits"]) == [str(key) for key in keys]
+        assert _resources(as_yaml) == _resources(as_json)
 
     def test_yaml_date_equals_its_json_twin(self, tmp_path: Path) -> None:
         as_yaml = _write(

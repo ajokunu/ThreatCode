@@ -11,13 +11,89 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from threatcode.exceptions import MalformedInputError, ParseError
 from threatcode.parsers.base import BaseParser, ParsedOutput
 from threatcode.parsers.loading import load_yaml
 
 logger = logging.getLogger(__name__)
+
+# -- Go template directives ----------------------------------------------------------------
+#
+# The fallback used when the Helm CLI is not installed replaces each directive
+# ({{ ... }}) of a template by a placeholder, so that what is left is YAML. It does so
+# with six substitutions, applied in the order of _DIRECTIVES.
+#
+# Each pattern is two alternatives. The first is the directive, opened and closed. The
+# second, in a capturing group, is a directive that is opened and never closed, which
+# is put back as it was. Without the second, a search that finds no closing braces
+# starts again at the next pair of opening braces and reads the same text once more:
+# on a line of 40,000 characters that opens directives and closes none, that took
+# seconds, and four times as long for every doubling. What the second alternative
+# takes holds no directive the first could match, so the result is the same:
+#
+# - A value directive is closed inside the run of characters without white space that
+#   follows its name, or by white space and closing braces after that run. When neither
+#   closes it, they close no directive that is opened further on in the same run
+#   either. The one directive that can still be closed is one opened at the very end of
+#   the run, with white space before its own name, so the second alternative stops
+#   before it.
+# - A keyword or helper directive is closed on the line of its keyword. When that line
+#   has no closing braces after the keyword, it has none after anything opened further
+#   on. The one directive that can still be closed is one opened at the very end of the
+#   line, with its keyword on a later line, so the second alternative stops before it.
+# - Any other directive is closed on the line that opens it, or not at all.
+#
+# tests/test_parsers/test_helm.py compares the result with that of the six plain
+# substitutions over generated templates.
+_OPEN: Final = r"\{\{-?\s*"
+_KEYWORDS: Final = "if|else|end|range|define|template|block|with"
+_HELPERS: Final = "include|toYaml|toJson|indent|nindent|trim"
+# A run of characters without white space, up to a directive that is opened at its end
+_REST_OF_RUN: Final = r"(?:(?!\{\{-?\s)\S)+"
+# The rest of a line, up to a directive that is opened at its end
+_REST_OF_LINE: Final = r"(?:(?!\{\{-?[^\S\n]*$).)*"
+
+
+def _value_directive(namespace: str) -> re.Pattern[str]:
+    """``{{ .Values.name }}``, for one of the namespaces Values, Release and Chart."""
+    name = rf"{_OPEN}\.{namespace}\."
+    return re.compile(rf"{name}\S+\s*-?\}}\}}|({name}{_REST_OF_RUN})")
+
+
+def _named_directive(names: str) -> re.Pattern[str]:
+    """``{{ if ... }}`` and the like: a directive that starts with one of ``names``."""
+    named = rf"{_OPEN}(?:{names})"
+    return re.compile(rf"{named}.*?-?\}}\}}|({named}{_REST_OF_LINE})", re.MULTILINE)
+
+
+# Each kind of directive with what replaces it, in the order they are replaced in
+_DIRECTIVES: Final = (
+    (_value_directive("Values"), "placeholder"),
+    (_value_directive("Release"), "release"),
+    (_value_directive("Chart"), "chart"),
+    # Control structures leave nothing behind
+    (_named_directive(_KEYWORDS), ""),
+    (_named_directive(_HELPERS), "placeholder"),
+    # Whatever directive is left
+    (re.compile(r"\{\{.*?\}\}|(\{\{.*)"), "placeholder"),
+)
+
+
+def strip_template_directives(content: str) -> str:
+    """Replace the Go template directives of a Helm template by placeholders.
+
+    The time this takes is proportional to the length of the text.
+    """
+    for pattern, replacement in _DIRECTIVES:
+
+        def substitute(match: re.Match[str], replacement: str = replacement) -> str:
+            unclosed = match.group(1)
+            return replacement if unclosed is None else unclosed
+
+        content = pattern.sub(substitute, content)
+    return content
 
 
 class HelmParser(BaseParser):
@@ -99,26 +175,6 @@ class HelmParser(BaseParser):
             except OSError:
                 continue
 
-            # Strip Go template directives, replace with safe defaults
-            # Replace {{ .Values.xxx }} with placeholder strings
-            cleaned = re.sub(r"\{\{-?\s*\.Values\.\S+\s*-?\}\}", "placeholder", content)
-            # Replace {{ .Release.Name }} etc. with placeholder
-            cleaned = re.sub(r"\{\{-?\s*\.Release\.\S+\s*-?\}\}", "release", cleaned)
-            # Replace {{ .Chart.Name }} etc. with placeholder
-            cleaned = re.sub(r"\{\{-?\s*\.Chart\.\S+\s*-?\}\}", "chart", cleaned)
-            # Remove template control structures (if, range, end, define, etc.)
-            cleaned = re.sub(
-                r"\{\{-?\s*(if|else|end|range|define|template|block|with).*?-?\}\}", "", cleaned
-            )
-            # Remove include/toYaml helpers
-            cleaned = re.sub(
-                r"\{\{-?\s*(include|toYaml|toJson|indent|nindent|trim).*?-?\}\}",
-                "placeholder",
-                cleaned,
-            )
-            # Remove any remaining template directives
-            cleaned = re.sub(r"\{\{.*?\}\}", "placeholder", cleaned)
-
-            parts.append(cleaned)
+            parts.append(strip_template_directives(content))
 
         return "\n---\n".join(parts)

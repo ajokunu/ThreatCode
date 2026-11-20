@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import sys
 import time
+import tracemalloc
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +24,8 @@ from threatcode.exceptions import (
 from threatcode.parsers.loading import (
     CFN_TAGS,
     MAX_INPUT_DEPTH,
+    MAX_INTEGER_LENGTH,
+    MAX_TAG_PREFIX_LENGTH,
     MIN_NODE_BUDGET,
     CloudFormationLoader,
     load_yaml,
@@ -786,3 +791,468 @@ class TestPlainValues:
     def test_empty_documents_are_dropped(self) -> None:
         assert load_yaml_documents("---\n---\na: 1\n---\n") == [{"a": 1}]
         assert load_yaml_documents("") == []
+
+
+# -- Work that must stay linear in the size of the text ----------------------------------
+#
+# Three things PyYAML does grow with the square of the size of what is written: filling
+# a dict whose keys share one hash value and converting a long integer, in time, and
+# joining the prefix of a %TAG directive to the tag of every node that uses it, in
+# memory. The scaling tests below run each at two sizes and compare the CPU time, or the
+# memory. They are sized like the bombs above: with the fix gone, the larger run takes
+# about a second, or 20 MB, and the test fails; it has nothing to wait for. Do not raise
+# the sizes.
+
+# A scaling test runs at a size and at SCALE times that size. Linear work then takes
+# SCALE times as long and quadratic work SCALE squared; MAX_GROWTH lies between the two.
+SCALE = 4
+MAX_GROWTH = 8
+
+COLLIDING_KEYS = 3_000
+BASE_60_PARTS = 10_000
+
+MAP_TAG = "tag:yaml.org,2002:map"
+SET_TAG = "tag:yaml.org,2002:set"
+INT_TAG = "tag:yaml.org,2002:int"
+NULL_TAG = "tag:yaml.org,2002:null"
+
+
+def least_cpu_seconds(run: Callable[[], object], repeats: int = 3) -> float:
+    """The least CPU time ``run`` takes in a few calls.
+
+    CPU time, not wall time, and the best of several, so that a busy machine cannot
+    fail the test.
+    """
+    best = float("inf")
+    for _ in range(repeats):
+        started = time.process_time()
+        run()
+        best = min(best, time.process_time() - started)
+    return best
+
+
+def _one_hash_value(count: int) -> list[int]:
+    """``count`` different integers that Python gives one hash value.
+
+    The hash of an integer is the integer modulo ``sys.hash_info.modulus``, so every
+    multiple of the modulus hashes to 0.
+    """
+    return [multiple * sys.hash_info.modulus for multiple in range(1, count + 1)]
+
+
+def _own_hash_values(count: int) -> list[int]:
+    """As many integers of the same length, each with a hash value of its own."""
+    return [key + index for index, key in enumerate(_one_hash_value(count), start=1)]
+
+
+def _integer_keyed_node(tag: str, keys: list[int]) -> yaml.MappingNode:
+    """The node the composer builds for a mapping, or a ``!!set``, with these keys.
+
+    Built directly: scanning the text is linear but slow, and it is the constructor
+    that the scaling tests time.
+    """
+    pairs = [(yaml.ScalarNode(INT_TAG, str(key)), yaml.ScalarNode(NULL_TAG, "")) for key in keys]
+    return yaml.MappingNode(tag, pairs)
+
+
+def _construct(node: yaml.Node) -> Any:
+    """What the loader builds for a node."""
+    loader = CloudFormationLoader("")
+    try:
+        return loader.construct_document(node)
+    finally:
+        loader.dispose()
+
+
+def _base_60(parts: int) -> str:
+    """An integer in base 60 with ``parts`` parts after the first: ``1:1:1`` is 3661."""
+    return "1" + ":1" * parts
+
+
+TAG_PREFIX_LENGTH = 5_000
+TAGGED_NODES = 250
+
+
+def _long_tag_prefix(scale: int) -> str:
+    """A %TAG directive with a long prefix, and many nodes whose tag uses its handle."""
+    prefix = "a" * (TAG_PREFIX_LENGTH * scale)
+    return f"%TAG !e! {prefix}\n---\n" + "- !e!x a\n" * (TAGGED_NODES * scale)
+
+
+def _peak_memory(run: Callable[[], object]) -> int:
+    """The most memory ``run`` holds at one time, in bytes, above what was held before."""
+    started_here = not tracemalloc.is_tracing()
+    if started_here:
+        tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        before = tracemalloc.get_traced_memory()[0]
+        run()
+        return tracemalloc.get_traced_memory()[1] - before
+    finally:
+        if started_here:
+            tracemalloc.stop()
+
+
+class TestMappingKeysAreText:
+    """The loader keys a mapping by text, so the input cannot choose the hash of a key."""
+
+    def test_loader_builds_text_keys(self) -> None:
+        text = "7: int\n2.5: float\ntrue: yes\nnull: nothing\n2024-03-01: date\nname: text\n"
+        (loaded,) = load_yaml_documents(text)
+        assert loaded == {
+            "7": "int",
+            "2.5": "float",
+            "true": True,
+            "null": "nothing",
+            "2024-03-01": "date",
+            "name": "text",
+        }
+        assert list(loaded) == ["7", "2.5", "true", "null", "2024-03-01", "name"]
+        # The plain tree is the same as it was when the copy made the keys text
+        assert _load(text) == loaded
+
+    def test_keys_of_nested_and_tagged_mappings_are_text(self) -> None:
+        text = "outer:\n  1: {2: a}\n  list: [{3: b}]\n  tagged: !Transform {4: {5: c}}\n"
+        assert load_yaml_documents(text) == [
+            {
+                "outer": {
+                    "1": {"2": "a"},
+                    "list": [{"3": "b"}],
+                    "tagged": {"Fn::Transform": {"4": {"5": "c"}}},
+                }
+            }
+        ]
+
+    def test_keys_that_come_through_a_merge_are_text(self) -> None:
+        text = "base: &b {1: a, 2: b}\nderived: {<<: *b, 2: c, 3: d}\n"
+        assert load_yaml_documents(text)[0]["derived"] == {"1": "a", "2": "c", "3": "d"}
+
+    def test_text_keyed_documents_load_as_pyyaml_loads_them(self) -> None:
+        text = (
+            "Resources:\n  Bucket:\n    Type: AWS::S3::Bucket\n    Properties:\n"
+            "      Tags: [{Key: a, Value: 1}]\n      Ports: ['8080:80']\n"
+        )
+        expected = yaml.safe_load(text)
+        assert load_yaml_documents(text) == [expected]
+        assert _key_orders(load_yaml_documents(text)[0]) == _key_orders(expected)
+
+    def test_repeated_key_keeps_its_place_and_the_last_value(self) -> None:
+        loaded = _load("a: 1\nb: 2\na: 3\n1: x\n'1': y\n1: z\n")
+        assert loaded == {"a": 3, "b": 2, "1": "z"}
+        assert list(loaded) == ["a", "b", "1"]
+
+    def test_keys_are_told_apart_by_their_text(self) -> None:
+        """Python holds 1, 1.0 and True to be one dict key; YAML and JSON do not."""
+        assert _load("1: int\n1.0: float\ntrue: bool\n") == {
+            "1": "int",
+            "1.0": "float",
+            "true": "bool",
+        }
+
+    @pytest.mark.parametrize("key", ["[1, 2]", "{a: 1}", "!Ref x"], ids=["list", "map", "tag"])
+    def test_key_that_is_a_container_is_invalid_yaml(self, key: str) -> None:
+        with pytest.raises(MalformedInputError, match="(?s)Invalid YAML: .*found unhashable key"):
+            load_yaml_documents(f"? {key}\n: value\n")
+
+    def test_map_tag_on_something_else_is_invalid_yaml(self) -> None:
+        with pytest.raises(MalformedInputError, match="expected a mapping node, but found scalar"):
+            load_yaml_documents("a: !!map text\n")
+
+    def test_keys_with_one_hash_value_all_load(self) -> None:
+        keys = _one_hash_value(500)
+        assert len({hash(key) for key in keys}) == 1
+        text = "".join(f"{key}: {index}\n" for index, key in enumerate(keys))
+        assert _load(text) == {str(key): index for index, key in enumerate(keys)}
+
+
+class TestSets:
+    """A ``!!set`` is built as a sorted list, so the input cannot choose a member's hash."""
+
+    def test_loader_builds_a_sorted_list(self) -> None:
+        assert load_yaml_documents("s: !!set {b, a, c}\n") == [{"s": ["a", "b", "c"]}]
+
+    def test_members_keep_their_types_and_the_order_of_the_plain_tree(self) -> None:
+        text = "s: !!set {b, 30, a, 4, 2.5, 2024-01-31, true, null}\n"
+        # What the copy makes of the set that PyYAML builds
+        expected = to_plain_tree(yaml.safe_load(text), max_nodes=AMPLE)
+        assert expected == {"s": [None, True, "2024-01-31", 2.5, 30, 4, "a", "b"]}
+        assert _load(text) == expected
+        assert [type(member) for member in _load(text)["s"]] == [
+            type(None),
+            bool,
+            str,
+            float,
+            int,
+            int,
+            str,
+            str,
+        ]
+
+    def test_repeated_member_is_listed_once(self) -> None:
+        assert _load("s: !!set {a, b, a, 1, 1}\n") == {"s": [1, "a", "b"]}
+
+    def test_block_form_and_merged_members(self) -> None:
+        assert _load("s: !!set\n  ? a\n  ? b\n") == {"s": ["a", "b"]}
+        assert _load("base: &b {x: 1}\ns: !!set {<<: *b, y: }\n")["s"] == ["x", "y"]
+
+    def test_member_that_is_a_container_is_invalid_yaml(self) -> None:
+        with pytest.raises(MalformedInputError, match="(?s)Invalid YAML: .*found unhashable key"):
+            load_yaml_documents("s: !!set\n  ? [1, 2]\n")
+
+    def test_set_tag_on_a_sequence_is_invalid_yaml(self) -> None:
+        with pytest.raises(
+            MalformedInputError, match="expected a mapping node, but found sequence"
+        ):
+            load_yaml_documents("s: !!set [a, b]\n")
+
+    def test_unknown_tag_on_the_value_of_a_member_is_still_rejected(self) -> None:
+        with pytest.raises(MalformedInputError, match="unsupported YAML tag"):
+            load_yaml_documents("s: !!set {a: !Frobnicate x}\n")
+
+    def test_members_with_one_hash_value_all_load(self) -> None:
+        keys = _one_hash_value(500)
+        text = "s: !!set\n" + "".join(f"  ? {key}\n" for key in keys)
+        assert _load(text) == {"s": sorted(keys, key=str)}
+
+
+# Numbers as real files write them, with what they load as. An unquoted number with a
+# colon is an integer in base 60 when every part after the first is below 60.
+ORDINARY_NUMBERS = {
+    "443": 443,
+    "-17": -17,
+    "+17": 17,
+    "0": 0,
+    "0755": 0o755,
+    "0x1F": 31,
+    "0b101": 5,
+    "1_000": 1000,
+    "123456789012345678901234567890": 123456789012345678901234567890,
+    "12:30:00": 45000,
+    "22:22": 1342,
+    "1:30": 90,
+    "-1:30": -90,
+    "+12:30": 750,
+    "8080:80": "8080:80",
+    "5432:5432": "5432:5432",
+    "0o17": "0o17",
+    "190:20:30.15": 685230.15,
+    "1.5": 1.5,
+    "1e3": "1e3",
+    "6.02e+23": 6.02e23,
+    ".inf": float("inf"),
+}
+
+
+class TestIntegers:
+    """An integer written with more than MAX_INTEGER_LENGTH characters is refused."""
+
+    @pytest.mark.parametrize("text", sorted(ORDINARY_NUMBERS))
+    def test_ordinary_number_loads_as_before(self, text: str) -> None:
+        expected = ORDINARY_NUMBERS[text]
+        loaded = _load(f"k: {text}\n")["k"]
+        assert loaded == expected and type(loaded) is type(expected)
+        # What PyYAML makes of it, in a list and as a mapping key as well
+        assert loaded == yaml.safe_load(f"k: {text}\n")["k"]
+        assert _load(f"- {text}\n") == [expected]
+        assert _load(f"? {text}\n: v\n") == to_plain_tree(
+            yaml.safe_load(f"? {text}\n: v\n"), max_nodes=AMPLE
+        )
+
+    def test_quoted_port_mapping_and_time_are_text(self) -> None:
+        assert _load("ports: ['8080:80', \"12:30:00\"]\n") == {"ports": ["8080:80", "12:30:00"]}
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "9" * MAX_INTEGER_LENGTH,
+            "-" + "9" * (MAX_INTEGER_LENGTH - 1),
+            "10" + ":1" * ((MAX_INTEGER_LENGTH - 2) // 2),
+            "0x" + "f" * (MAX_INTEGER_LENGTH - 2),
+            "0" + "7" * (MAX_INTEGER_LENGTH - 1),
+            "0b" + "1" * (MAX_INTEGER_LENGTH - 2),
+            "1" + "_" * (MAX_INTEGER_LENGTH - 2) + "0",
+        ],
+        ids=["decimal", "negative", "base_60", "hexadecimal", "octal", "binary", "underscores"],
+    )
+    def test_integer_at_the_limit_loads_and_can_be_printed(self, text: str) -> None:
+        assert len(text) == MAX_INTEGER_LENGTH
+        loaded = _load(f"k: {text}\n")["k"]
+        assert type(loaded) is int
+        assert loaded == yaml.safe_load(f"k: {text}\n")["k"]
+        # Python refuses to print an integer of more than 4,300 digits
+        assert json.loads(json.dumps({"k": loaded})) == {"k": loaded}
+
+    def test_base_60_integer_has_the_value_of_its_parts(self) -> None:
+        parts = [7, 59, 0, 13] * 50
+        value = 0
+        for part in parts:
+            value = value * 60 + part
+        assert _load("k: " + ":".join(str(part) for part in parts) + "\n") == {"k": value}
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "9" * (MAX_INTEGER_LENGTH + 1),
+            "-" + "9" * MAX_INTEGER_LENGTH,
+            _base_60(MAX_INTEGER_LENGTH // 2),
+            "0x" + "f" * (MAX_INTEGER_LENGTH - 1),
+            "0" + "7" * MAX_INTEGER_LENGTH,
+            "0b" + "1" * (MAX_INTEGER_LENGTH - 1),
+            "1" + "_" * (MAX_INTEGER_LENGTH - 1) + "0",
+        ],
+        ids=["decimal", "negative", "base_60", "hexadecimal", "octal", "binary", "underscores"],
+    )
+    def test_integer_past_the_limit_is_refused(self, text: str) -> None:
+        assert len(text) == MAX_INTEGER_LENGTH + 1
+        with pytest.raises(MalformedInputError) as excinfo:
+            load_yaml_documents(f"a: 1\nk: {text}\n", source_name="stack.yml")
+        message = str(excinfo.value)
+        assert message.startswith(
+            f"Invalid YAML: an integer written with {MAX_INTEGER_LENGTH + 1:,} characters; "
+            f"the loader accepts integers of up to {MAX_INTEGER_LENGTH:,} characters"
+        )
+        assert 'in "stack.yml", line 2, column 4' in message
+
+    @pytest.mark.parametrize(
+        "document",
+        ["- {}\n", "? {}\n: v\n", "k: !!int {}\n", "k: !!int '{}'\n", "s: !!set\n  ? {}\n"],
+        ids=["in_a_list", "as_a_key", "tagged", "tagged_and_quoted", "in_a_set"],
+    )
+    def test_integer_past_the_limit_is_refused_wherever_it_is(self, document: str) -> None:
+        with pytest.raises(MalformedInputError, match="an integer written with"):
+            load_yaml(document.format(_base_60(MAX_INTEGER_LENGTH)))
+
+    def test_long_text_that_is_no_integer_is_not_limited(self) -> None:
+        digits = "9" * (MAX_INTEGER_LENGTH * 3)
+        colons = _base_60(MAX_INTEGER_LENGTH * 3)
+        loaded = _load(f"quoted: '{digits}'\nword: {colons}x\ntagged: !!str {digits}\n")
+        assert loaded == {"quoted": digits, "word": colons + "x", "tagged": digits}
+        assert _load(f"k: 1.{digits}\n") == {"k": float(f"1.{digits}")}
+
+    def test_base_60_number_too_large_for_a_float_is_invalid_yaml(self) -> None:
+        """PyYAML lets an OverflowError through for it."""
+        text = "k: " + _base_60(200) + ".5\n"
+        with pytest.raises(OverflowError):
+            yaml.safe_load(text)
+        with pytest.raises(MalformedInputError, match="Invalid YAML: int too large"):
+            load_yaml_documents(text)
+        # One that fits loads as PyYAML loads it
+        fits = "k: " + _base_60(100) + ".5\n"
+        assert _load(fits) == yaml.safe_load(fits)
+
+
+class TestTagDirectives:
+    """A %TAG prefix of more than MAX_TAG_PREFIX_LENGTH characters is refused."""
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("%TAG !e! tag:yaml.org,2002:\n---\n- !e!str 12\n- !e!int '12'\n", ["12", 12]),
+            ("%TAG ! tag:yaml.org,2002:\n---\n!seq [!str 1]\n", ["1"]),
+            ("%TAG !cfn! !\n---\nName: !cfn!Ref Bucket\n", {"Name": {"Ref": "Bucket"}}),
+            ("%YAML 1.1\n%TAG !e! tag:example.com,2000:app/\n---\na: 1\n", {"a": 1}),
+            ("--- !!str 12\n", "12"),
+        ],
+        ids=["secondary", "primary", "cloudformation", "unused", "no_directive"],
+    )
+    def test_ordinary_directive_loads_as_before(self, text: str, expected: Any) -> None:
+        assert _load(text) == expected
+        if "!cfn!" not in text:
+            assert expected == yaml.safe_load(text)
+
+    def test_prefix_at_the_limit_loads(self) -> None:
+        prefix = "tag:example.com,2000:".ljust(MAX_TAG_PREFIX_LENGTH, "a")
+        assert _load(f"%TAG !e! {prefix}\n---\na: 1\n") == {"a": 1}
+
+    def test_no_tag_the_loader_accepts_is_longer_than_the_limit(self) -> None:
+        """So a prefix past the limit could only have made tags that are refused anyway."""
+        accepted = [tag for tag in CloudFormationLoader.yaml_constructors if tag is not None]
+        assert set(CFN_TAGS) < set(accepted)
+        assert max(len(tag) for tag in accepted) == len("tag:yaml.org,2002:timestamp")
+        assert max(len(tag) for tag in accepted) <= MAX_TAG_PREFIX_LENGTH
+
+    @pytest.mark.parametrize("handle", ["!e!", "!", "!!"], ids=["named", "primary", "secondary"])
+    def test_prefix_past_the_limit_is_refused(self, handle: str) -> None:
+        prefix = "a" * (MAX_TAG_PREFIX_LENGTH + 1)
+        text = f"%YAML 1.1\n%TAG {handle} {prefix}\n---\na: 1\n"
+        with pytest.raises(MalformedInputError) as excinfo:
+            load_yaml(text, source_name="stack.yml")
+        message = " ".join(str(excinfo.value).split())
+        assert (
+            f"a %TAG prefix of {MAX_TAG_PREFIX_LENGTH + 1} characters; the loader accepts "
+            f"prefixes of up to {MAX_TAG_PREFIX_LENGTH} characters"
+        ) in message
+        assert 'while scanning a directive in "stack.yml", line 2, column 1' in message
+
+    def test_prefix_past_the_limit_is_refused_in_a_later_document(self) -> None:
+        text = "a: 1\n...\n%TAG !e! " + "a" * (MAX_TAG_PREFIX_LENGTH + 1) + "\n---\nb: 2\n"
+        with pytest.raises(MalformedInputError, match="a %TAG prefix of"):
+            load_yaml(text)
+
+    def test_long_tag_written_in_full_is_not_limited_by_the_prefix_limit(self) -> None:
+        """Such a tag costs what it takes to write it; it is refused as an unknown tag."""
+        tag = "a" * (MAX_TAG_PREFIX_LENGTH * 3)
+        for text in (f"k: !<{tag}> x\n", f"k: !{tag} x\n"):
+            with pytest.raises(MalformedInputError, match="unsupported YAML tag"):
+                load_yaml(text)
+
+    def test_long_prefix_takes_memory_in_proportion_to_the_text(self) -> None:
+        """Without the limit: the tags of the larger input take 20 MB, 16 times the smaller.
+
+        Nothing is raised at the directive then, and the test fails there.
+        """
+
+        def refuse(text: str) -> Callable[[], None]:
+            def load() -> None:
+                with pytest.raises(MalformedInputError, match="a %TAG prefix of"):
+                    load_yaml(text)
+
+            return load
+
+        small, large = _long_tag_prefix(1), _long_tag_prefix(SCALE)
+        refuse(small)()  # Whatever the first call sets up is not part of the measure
+        small_bytes = _peak_memory(refuse(small))
+        large_bytes = _peak_memory(refuse(large))
+
+        assert large_bytes < MAX_GROWTH * small_bytes
+        # A few copies of the text, not one of the prefix for each node
+        assert large_bytes < 20 * len(large)
+
+
+class TestLoadTimeIsLinear:
+    """The two quadratic loads, each at a size and at four times that size."""
+
+    @pytest.mark.parametrize("tag", [MAP_TAG, SET_TAG], ids=["mapping", "set"])
+    def test_keys_with_one_hash_value_take_linear_time(self, tag: str) -> None:
+        """Without the fix: 0.07 s for the small node, 1.1 s for the large one."""
+        small = _integer_keyed_node(tag, _one_hash_value(COLLIDING_KEYS))
+        large = _integer_keyed_node(tag, _one_hash_value(COLLIDING_KEYS * SCALE))
+        control = _integer_keyed_node(tag, _own_hash_values(COLLIDING_KEYS * SCALE))
+
+        assert len(_construct(small)) == COLLIDING_KEYS
+        assert len(_construct(large)) == COLLIDING_KEYS * SCALE
+        small_seconds = least_cpu_seconds(lambda: _construct(small))
+        large_seconds = least_cpu_seconds(lambda: _construct(large))
+        control_seconds = least_cpu_seconds(lambda: _construct(control))
+
+        assert large_seconds < MAX_GROWTH * small_seconds
+        # Keys that share a hash value cost about what keys with their own cost
+        assert large_seconds < 3 * control_seconds
+
+    def test_long_base_60_integer_is_refused_in_linear_time(self) -> None:
+        """Without the fix: nothing is raised, after 0.05 s, and the test fails there."""
+
+        def refuse(parts: int) -> Callable[[], None]:
+            text = "k: " + _base_60(parts) + "\n"
+
+            def load() -> None:
+                with pytest.raises(MalformedInputError, match="an integer written with"):
+                    load_yaml(text)
+
+            return load
+
+        small_seconds = least_cpu_seconds(refuse(BASE_60_PARTS))
+        large_seconds = least_cpu_seconds(refuse(BASE_60_PARTS * SCALE))
+
+        assert large_seconds < MAX_GROWTH * small_seconds

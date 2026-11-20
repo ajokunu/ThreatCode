@@ -199,19 +199,28 @@ def scan_filesystem(
 
 
 def _scan_vulns(lockfiles: list[Path], *, ignore_unfixed: bool = False) -> dict[str, Any]:
-    """Scan lockfiles for known vulnerabilities."""
+    """Scan lockfiles for known vulnerabilities.
+
+    A lockfile that could not be loaded or scanned is listed under ``failed_files``
+    with the error, like an IaC file the misconfig scanner could not analyze: its
+    dependencies were not checked, so it must not pass for a lockfile without findings.
+    """
     from threatcode.engine.vulns.db import VulnDB
     from threatcode.engine.vulns.scanner import VulnerabilityScanner
     from threatcode.parsers import detect_and_parse
 
     all_findings: list[dict[str, Any]] = []
+    failed_files: list[dict[str, str]] = []
     total_deps = 0
 
     db = VulnDB()
     if not db.exists():
+        # Without the database no lockfile is loaded, so none can fail
         return {
             "total_vulnerabilities": 0,
             "dependencies_scanned": 0,
+            "lockfiles_failed": 0,
+            "failed_files": failed_files,
             "findings": [],
             "warning": "Vulnerability database not found. Run 'threatcode db update' first.",
         }
@@ -234,12 +243,15 @@ def _scan_vulns(lockfiles: list[Path], *, ignore_unfixed: bool = False) -> dict[
                 d["source_lockfile"] = str(lockfile)
                 all_findings.append(d)
         except Exception as e:
-            logger.warning("Failed to scan %s for vulns: %s", lockfile, e)
+            logger.info("Could not scan %s for vulnerabilities: %s", lockfile, e)
+            failed_files.append(_failed_file(lockfile, e))
 
     return {
         "total_vulnerabilities": len(all_findings),
         "dependencies_scanned": total_deps,
         "lockfiles_scanned": len(lockfiles),
+        "lockfiles_failed": len(failed_files),
+        "failed_files": failed_files,
         "findings": all_findings,
     }
 
@@ -372,6 +384,14 @@ def _scan_misconfigs(
     }
 
 
+def _failed_file(path: Path, error: Exception) -> dict[str, str]:
+    """The ``failed_files`` entry of a lockfile that a scanner could not analyze.
+
+    It has the shape of the entries the misconfig scanner lists for IaC files.
+    """
+    return {"source_file": str(path), "error": _describe_error(error)}
+
+
 def _describe_error(error: Exception) -> str:
     """One line of bounded length that names an error: its type, then its message."""
     text = " ".join(f"{type(error).__name__}: {error}".split())
@@ -381,11 +401,16 @@ def _describe_error(error: Exception) -> str:
 
 
 def _scan_licenses(lockfiles: list[Path]) -> dict[str, Any]:
-    """Scan lockfiles for license compliance issues."""
+    """Scan lockfiles for license compliance issues.
+
+    A lockfile that could not be loaded or scanned is listed under ``failed_files``
+    with the error, as ``_scan_vulns`` does.
+    """
     from threatcode.engine.licenses.scanner import LicenseScanner
     from threatcode.parsers import detect_and_parse
 
     all_findings: list[dict[str, Any]] = []
+    failed_files: list[dict[str, str]] = []
     total_deps = 0
     scanner = LicenseScanner()
 
@@ -405,10 +430,13 @@ def _scan_licenses(lockfiles: list[Path]) -> dict[str, Any]:
                 d["source_lockfile"] = str(lockfile)
                 all_findings.append(d)
         except Exception as e:
-            logger.warning("Failed to scan %s for licenses: %s", lockfile, e)
+            logger.info("Could not scan %s for licenses: %s", lockfile, e)
+            failed_files.append(_failed_file(lockfile, e))
 
     return {
         "total_issues": len(all_findings),
         "dependencies_scanned": total_deps,
+        "lockfiles_failed": len(failed_files),
+        "failed_files": failed_files,
         "findings": all_findings,
     }

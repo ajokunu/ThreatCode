@@ -5,16 +5,77 @@ from __future__ import annotations
 import json
 import logging
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
 from threatcode.exceptions import MalformedInputError, ParseError
 from threatcode.parsers.base import BaseParser, ParsedOutput, ParsedResource
-from threatcode.parsers.loading import load_yaml
+from threatcode.parsers.loading import load_yaml, node_budget, to_plain_tree
 
 logger = logging.getLogger(__name__)
 
 _MAX_NPM_DEPTH = 50
+
+# -- Lockfiles the parser loads itself ----------------------------------------------------
+#
+# ``detect_and_parse`` loads a file named ``*.json`` or ``*.yaml`` before any parser sees
+# it. A lockfile in JSON, YAML or TOML under another name arrives as text and is loaded
+# here. One that does not load is an error, never a lockfile without dependencies: its
+# dependencies were not checked, and a scan that reports nothing for it would look clean.
+
+
+def _lockfile_name(source_path: str, default: str) -> str:
+    """What error messages call a lockfile: its file name."""
+    return Path(source_path).name or default
+
+
+def _load_json_lockfile(data: Any, name: str) -> Any:
+    """Return the content of a lockfile written in JSON, as a plain tree.
+
+    ``data`` is the text of the file, or the content when it is loaded already.
+
+    Raises:
+        ParseError: The text is not valid JSON, or is nested too deeply.
+    """
+    if not isinstance(data, str):
+        return data
+    try:
+        loaded = json.loads(data)
+    except RecursionError as e:
+        raise ParseError(f"Cannot analyze {name}: JSON input is nested too deeply to load") from e
+    except ValueError as e:
+        # json.JSONDecodeError, or an integer literal too long for Python to convert
+        raise ParseError(f"Cannot read {name}: Invalid JSON: {e}") from e
+    try:
+        return to_plain_tree(loaded, max_nodes=node_budget(len(data)))
+    except ParseError as e:
+        raise ParseError(f"Cannot analyze {name}: {e}") from e
+
+
+def _load_toml_lockfile(content: str, name: str) -> dict[str, Any] | None:
+    """Return the content of a lockfile written in TOML.
+
+    Returns None when no TOML library can be imported, which leaves the caller its
+    line-by-line reading of the text.
+
+    Raises:
+        ParseError: The text is not valid TOML, or is nested too deeply.
+    """
+    try:
+        if sys.version_info >= (3, 11):
+            import tomllib
+        else:
+            import tomli as tomllib  # type: ignore[no-redef,import-not-found,unused-ignore]
+    except ImportError:
+        return None
+    try:
+        return tomllib.loads(content)
+    except RecursionError as e:
+        raise ParseError(f"Cannot analyze {name}: TOML input is nested too deeply to load") from e
+    except ValueError as e:
+        # tomllib.TOMLDecodeError is a ValueError
+        raise ParseError(f"Cannot read {name}: Invalid TOML: {e}") from e
 
 
 class LockfileParser(BaseParser):
@@ -214,6 +275,7 @@ class LockfileParser(BaseParser):
     def _parse_pipfile(self, data: Any, source_path: str) -> list[ParsedResource]:
         """Parse Pipfile.lock (JSON)."""
         resources: list[ParsedResource] = []
+        data = _load_json_lockfile(data, _lockfile_name(source_path, "Pipfile.lock"))
         if not isinstance(data, dict):
             return resources
 
@@ -240,17 +302,9 @@ class LockfileParser(BaseParser):
     def _parse_poetry(self, content: str, source_path: str) -> list[ParsedResource]:
         """Parse poetry.lock (TOML format)."""
         resources: list[ParsedResource] = []
-        try:
-            import sys
-
-            if sys.version_info >= (3, 11):
-                import tomllib
-            else:
-                import tomli as tomllib  # type: ignore[no-redef,import-not-found,unused-ignore]
-
-            data = tomllib.loads(content)
-        except (ValueError, KeyError, ImportError):
-            # Fallback: simple regex parsing
+        data = _load_toml_lockfile(content, _lockfile_name(source_path, "poetry.lock"))
+        if data is None:
+            # No TOML library: read the text line by line
             return self._parse_poetry_fallback(content, source_path)
 
         for pkg in data.get("package", []):
@@ -318,16 +372,9 @@ class LockfileParser(BaseParser):
     def _parse_cargo(self, content: str, source_path: str) -> list[ParsedResource]:
         """Parse Cargo.lock (TOML)."""
         resources: list[ParsedResource] = []
-        try:
-            import sys
-
-            if sys.version_info >= (3, 11):
-                import tomllib
-            else:
-                import tomli as tomllib  # type: ignore[no-redef,import-not-found,unused-ignore]
-
-            data = tomllib.loads(content)
-        except (ValueError, KeyError, ImportError):
+        data = _load_toml_lockfile(content, _lockfile_name(source_path, "Cargo.lock"))
+        if data is None:
+            # No TOML library: read the text line by line
             return self._parse_cargo_fallback(content, source_path)
 
         for pkg in data.get("package", []):
@@ -397,6 +444,7 @@ class LockfileParser(BaseParser):
     def _parse_composer(self, data: Any, source_path: str) -> list[ParsedResource]:
         """Parse composer.lock (JSON)."""
         resources: list[ParsedResource] = []
+        data = _load_json_lockfile(data, _lockfile_name(source_path, "composer.lock"))
         if not isinstance(data, dict):
             return resources
 
@@ -444,14 +492,15 @@ class LockfileParser(BaseParser):
     def _parse_pubspec_lock(self, content: str, source_path: str) -> list[ParsedResource]:
         """Parse pubspec.lock (Dart/Pub)."""
         resources: list[ParsedResource] = []
-        name = Path(source_path).name or "pubspec.lock"
+        name = _lockfile_name(source_path, "pubspec.lock")
         try:
             # The hardened load: an alias bomb or a value that contains itself is
             # refused here, like in any other YAML input
             documents = load_yaml(content, source_name=name)
-        except MalformedInputError:
-            # Text that is not YAML holds no packages, as for the other lockfiles
-            return resources
+        except MalformedInputError as e:
+            # Text that is not YAML is a lockfile that could not be read, not one
+            # without packages
+            raise ParseError(f"Cannot read {name}: {e}") from e
         except ParseError as e:
             raise ParseError(f"Cannot analyze {name}: {e}") from e
 
@@ -482,12 +531,7 @@ class LockfileParser(BaseParser):
     def _parse_conan_lock(self, data: Any, source_path: str) -> list[ParsedResource]:
         """Parse conan.lock (C++/Conan)."""
         resources: list[ParsedResource] = []
-        if isinstance(data, str):
-            try:
-                data = json.loads(data)
-            except (json.JSONDecodeError, ValueError):
-                return resources
-
+        data = _load_json_lockfile(data, _lockfile_name(source_path, "conan.lock"))
         if not isinstance(data, dict):
             return resources
 

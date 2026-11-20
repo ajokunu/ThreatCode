@@ -117,8 +117,10 @@ threatcode license requirements.txt
 
 ## Exit Codes
 
-- `0` — No findings at or above the threshold
-- `1` — Findings found, or error
+- `0` - No findings at or above the threshold
+- `1` - Findings found, or error
+- `2` - Usage error, such as an unknown option
+- `3` - `threatcode fs` and `threatcode repo` only: the scan is incomplete, because an IaC file or a lockfile could not be analyzed (see [Directory scans](cicd.md#directory-scans))
 
 Use `--min-severity` as a quality gate:
 

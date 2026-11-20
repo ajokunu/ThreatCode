@@ -241,7 +241,8 @@ Options:
   --no-llm          Disable LLM analysis for misconfig scanner
   -c, --config      Path to .threatcode.yml config file
   --ignorefile      Path to .threatcodeignore file (auto-detected in target dir)
-  --allow-unanalyzed  Do not exit with code 2 when an IaC file could not be analyzed
+  --allow-unanalyzed  Do not exit with code 3 when an IaC file or a lockfile
+                      could not be analyzed
 ```
 
 Discovers lockfiles, Terraform files, CloudFormation templates, Dockerfiles, Kubernetes manifests, Helm charts and MCP client configs, then runs the selected scanners against them.
@@ -255,13 +256,18 @@ Exit codes of `threatcode fs` and `threatcode repo`:
 |------|---------|
 | 0 | Nothing was found |
 | 1 | Findings, or an error before the scan could run |
-| 2 | An IaC file could not be analyzed, with or without findings |
+| 2 | Usage error, such as an unknown option; a usage message is printed and no result |
+| 3 | The scan is incomplete: an IaC file or a lockfile could not be analyzed, with or without findings |
 
-A file counts as not analyzed when ThreatCode recognized it and then failed on it, when it could not be read, or when it could not be loaded as YAML or JSON and its text looks like a format ThreatCode reads (for example a CloudFormation template with a syntax error).
-Such files are named in one line on stderr and listed with their error under `misconfig.failed_files` in the output.
-A result that left files out is neither clean nor complete, which is why it has its own exit code.
+Code 3 takes precedence over code 1: a scan that left files out exits with 3 whether or not it has findings.
+An IaC file counts as not analyzed when ThreatCode recognized it and then failed on it, when it could not be read, or when it could not be loaded as YAML or JSON and its text looks like a format ThreatCode reads (for example a CloudFormation template with a syntax error).
+A lockfile counts as not analyzed when it could not be read or loaded (for example a `package-lock.json` or `Pipfile.lock` that is not valid JSON, a `poetry.lock` that is not valid TOML or a `pnpm-lock.yaml` that is not valid YAML), or when the vulnerability or license scanner failed on it.
+Without a vulnerability database the vuln scanner reads no lockfile, so it lists none; it says so under `vuln.warning` in the output.
+Such files are named on stderr, in one line per scanner, and listed with their error under `failed_files` in that scanner's section of the output.
+The misconfig scanner lists IaC files under `misconfig.failed_files` and counts them in `misconfig.iac_files_failed`.
+The vuln and license scanners list lockfiles under `vuln.failed_files` and `license.failed_files` and count them in `vuln.lockfiles_failed` and `license.lockfiles_failed`.
+A result that left files out is neither clean nor complete, which is why it has its own exit code, and why that code is not the 2 of a usage error.
 `--allow-unanalyzed` keeps the report of those files and restores exit codes 0 and 1.
-The CLI also returns 2 for a usage error such as an unknown option; that case prints a usage message and no result.
 Files in a format ThreatCode does not read are passed over, and files without resources, such as a `variables.tf`, are not failures.
 
 ### `threatcode repo`
@@ -281,12 +287,13 @@ Options:
   --ignore-unfixed  Skip unfixed vulnerabilities
   --no-llm          Disable LLM analysis for misconfig scanner
   -c, --config      Path to .threatcode.yml config file
-  --allow-unanalyzed  Do not exit with code 2 when an IaC file could not be analyzed
+  --allow-unanalyzed  Do not exit with code 3 when an IaC file or a lockfile
+                      could not be analyzed
 ```
 
 Performs a shallow clone (depth=1) into a temporary directory, runs the filesystem scanner, then cleans up.
 Supports HTTPS (`https://`), SSH (`git@`), and `ssh://` URLs.
-The exit codes are those of `threatcode fs`, including 2 when an IaC file could not be analyzed.
+The exit codes are those of `threatcode fs`, including 3 when an IaC file or a lockfile could not be analyzed.
 
 ### `threatcode scan`
 
@@ -473,12 +480,17 @@ result = scan_filesystem(
 #   "files_scanned": 234,
 #   "lockfiles_found": 3,
 #   "iac_files_found": 12,
-#   "vuln": { "total_vulnerabilities": 5, "findings": [...] },
+#   "vuln": { "total_vulnerabilities": 5, "lockfiles_failed": 0, "failed_files": [], "findings": [...] },
 #   "secret": { "total_secrets": 1, "findings": [...] },
-#   "misconfig": { "total_threats": 18, "findings": [...] },
-#   "license": { "total_issues": 2, "findings": [...] },
+#   "misconfig": { "total_threats": 18, "iac_files_failed": 1, "failed_files": [...], "findings": [...] },
+#   "license": { "total_issues": 2, "lockfiles_failed": 0, "failed_files": [], "findings": [...] },
 #   "has_issues": true,
 # }
+#
+# failed_files lists the files a scanner could not analyze, each as
+# {"source_file": "/path/to/my-project/stack.yml", "error": "ParseError: ..."}.
+# has_issues is about findings alone; a scan that left files out has a count above zero
+# in iac_files_failed or lockfiles_failed.
 ```
 
 ### `scan_repository()`: Git repo scanning
@@ -890,8 +902,9 @@ pip install threatcode
 
 # Scan the whole project with every scanner
 threatcode fs . --severity high --ignore-unfixed
-# Exit code 0 means no findings, 1 means findings, and 2 means an IaC file could not
-# be analyzed (add --allow-unanalyzed to exit on findings alone)
+# Exit code 0 means no findings, 1 means findings, 2 means a usage error, and 3 means
+# the scan is incomplete because an IaC file or a lockfile could not be analyzed
+# (add --allow-unanalyzed to exit on findings alone)
 
 # Or scan a remote repo directly
 threatcode repo https://github.com/org/repo.git --scanners vuln,secret

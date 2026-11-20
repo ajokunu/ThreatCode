@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from tests.test_parsers.test_input_hardening import UNLOADABLE
+from tests.test_parsers.test_lockfile import LOADED_BY_THE_PARSER
 from threatcode.scanner.fs import (
     _is_dockerfile,
     _is_iac_candidate,
@@ -309,7 +310,7 @@ class TestUnanalyzableFilesInCli:
         assert misconfig["failed_files"][0]["source_file"] == str(bad.resolve())
         assert misconfig["failed_files"][0]["error"].startswith("AttributeError")
         # No findings, but the scan left a file out
-        assert code == 2
+        assert code == 3
 
     def test_output_file_carries_the_failures(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -329,7 +330,7 @@ class TestUnanalyzableFilesInCli:
             "bad.yml"
         ]
         assert "[misconfig] 1 IaC file could not be analyzed: bad.yml" in stderr
-        assert code == 2  # good.yml has findings, and bad.yml was left out
+        assert code == 3  # good.yml has findings, and bad.yml was left out
 
     def test_no_line_when_nothing_failed(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -383,7 +384,7 @@ class TestUnanalyzableFilesInCli:
                 ]
             },
         }
-        assert _unanalyzed_files_line(result) == (
+        assert _unanalyzed_files_line(result, "misconfig") == (
             "[misconfig] 2 IaC files could not be analyzed: bad.yml, state.json "
             "(see failed_files in the output)"
         )
@@ -391,8 +392,20 @@ class TestUnanalyzableFilesInCli:
     def test_no_line_without_a_misconfig_section(self) -> None:
         from threatcode.cli import _unanalyzed_files_line
 
-        assert _unanalyzed_files_line({"target": "/x", "secret": {"total_secrets": 0}}) is None
-        assert _unanalyzed_files_line({"target": "/x", "misconfig": {"findings": []}}) is None
+        without = {"target": "/x", "secret": {"total_secrets": 0}}
+        assert _unanalyzed_files_line(without, "misconfig") is None
+        assert (
+            _unanalyzed_files_line({"target": "/x", "misconfig": {"findings": []}}, "misconfig")
+            is None
+        )
+
+    def test_no_line_for_a_scanner_that_lists_no_files(self) -> None:
+        """Only the scanners that analyze files one at a time have files to name."""
+        from threatcode.cli import _unanalyzed_files_line
+
+        failed = [{"source_file": "/x/a.py", "error": "E: x"}]
+        result = {"target": "/x", "secret": {"total_secrets": 0, "failed_files": failed}}
+        assert _unanalyzed_files_line(result, "secret") is None
 
 
 # -- Files that cannot be loaded --------------------------------------------------------
@@ -532,7 +545,7 @@ class TestUnloadableFiles:
         assert result["lockfiles_found"] == 2
         assert result["iac_files_found"] + result["helm_charts_found"] == len(UNLOADABLE) - 2
 
-    def test_cli_exits_with_code_2_for_the_template_of_the_review(
+    def test_cli_exits_with_code_3_for_the_template_of_the_review(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """Before: "[misconfig] 0 threats", exit code 0 and an empty failed_files."""
@@ -540,7 +553,7 @@ class TestUnloadableFiles:
             PUBLIC_BUCKET + "Rules:\n  R:\n    Assertions:\n      - Assert: !NotAFunction [a]\n"
         )
         code, stdout, stderr = _run_fs(capsys, str(tmp_path), "--scanners", "misconfig")
-        assert code == 2
+        assert code == 3
         assert "[misconfig] 1 IaC file could not be analyzed: stack.yml" in stderr
         assert json.loads(stdout)["misconfig"]["iac_files_failed"] == 1
 
@@ -686,20 +699,280 @@ class TestOutputOrder:
         assert secret_files and secret_files == sorted(secret_files)
 
 
+# -- Lockfiles that cannot be analyzed --------------------------------------------------
+
+BROKEN_PACKAGE_LOCK = '{"packages": {"node_modules/lodash": {"version": "4.17.20"'
+PACKAGE_LOCK = json.dumps({"packages": {"node_modules/lodash": {"version": "4.17.20"}}})
+
+
+@pytest.fixture
+def vuln_db(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A vulnerability database with one advisory, where ``threatcode fs`` looks for it."""
+    from threatcode.engine.vulns.db import VulnDB
+
+    path = tmp_path_factory.mktemp("vulndb") / "vulndb.sqlite3"
+    db = VulnDB(db_path=path)
+    db.init_db()
+    db.insert_vulnerability(
+        vuln_id="CVE-2020-28500",
+        ecosystem="npm",
+        package="lodash",
+        version_introduced="",
+        version_fixed="4.17.21",
+        severity="high",
+        cvss_score=7.5,
+        summary="Prototype pollution in lodash",
+    )
+    monkeypatch.setattr("threatcode.engine.vulns.db.DEFAULT_DB_PATH", path)
+
+
+@pytest.fixture
+def no_vuln_db(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No vulnerability database, whatever this machine has in its cache."""
+    missing = tmp_path_factory.mktemp("vulndb") / "missing.sqlite3"
+    monkeypatch.setattr("threatcode.engine.vulns.db.DEFAULT_DB_PATH", missing)
+
+
+def _lockfile_tree(root: Path) -> Path:
+    """A project with one lockfile that loads and one that does not; returns the broken one."""
+    (root / "good").mkdir()
+    (root / "good" / "package-lock.json").write_text(PACKAGE_LOCK)
+    (root / "bad").mkdir()
+    broken = root / "bad" / "package-lock.json"
+    broken.write_text(BROKEN_PACKAGE_LOCK)
+    return broken
+
+
+class TestLockfilesThatFail:
+    """A lockfile the vuln or license scanner fails on is counted and named like an IaC file."""
+
+    @pytest.mark.usefixtures("vuln_db")
+    def test_failed_lockfile_is_in_the_vuln_result(self, tmp_path: Path) -> None:
+        broken = _lockfile_tree(tmp_path)
+
+        result = scan_filesystem(tmp_path, scanners=("vuln",))
+        vuln = result["vuln"]
+
+        assert vuln["lockfiles_failed"] == 1
+        assert [f["source_file"] for f in vuln["failed_files"]] == [str(broken.resolve())]
+        assert vuln["failed_files"][0]["error"].startswith("MalformedInputError: Invalid JSON: ")
+        # The existing fields keep their meaning, and the lockfile that loads is scanned
+        assert vuln["lockfiles_scanned"] == 2
+        assert vuln["dependencies_scanned"] == 1
+        assert [f["cve_id"] for f in vuln["findings"]] == ["CVE-2020-28500"]
+
+    def test_failed_lockfile_is_in_the_license_result(self, tmp_path: Path) -> None:
+        broken = _lockfile_tree(tmp_path)
+
+        license_ = scan_filesystem(tmp_path, scanners=("license",))["license"]
+
+        assert license_["lockfiles_failed"] == 1
+        assert [f["source_file"] for f in license_["failed_files"]] == [str(broken.resolve())]
+        assert license_["failed_files"][0]["error"].startswith(
+            "MalformedInputError: Invalid JSON: "
+        )
+        assert license_["dependencies_scanned"] == 1
+
+    def test_nothing_failed(self, tmp_path: Path) -> None:
+        (tmp_path / "package-lock.json").write_text(PACKAGE_LOCK)
+        # A lockfile without dependencies loads; it is not a failure
+        (tmp_path / "requirements.txt").write_text("# nothing yet\n")
+
+        license_ = scan_filesystem(tmp_path, scanners=("license",))["license"]
+
+        assert license_["lockfiles_failed"] == 0
+        assert license_["failed_files"] == []
+
+    def test_lockfile_refused_as_hostile_is_listed(self, tmp_path: Path) -> None:
+        """Not only syntax errors: an alias bomb is refused by the loader, not analyzed."""
+        levels = ["l0: &l0 [" + ", ".join(["lol"] * 12) + "]"]
+        for level in range(1, 5):
+            levels.append(f"l{level}: &l{level} [" + ", ".join([f"*l{level - 1}"] * 12) + "]")
+        (tmp_path / "pnpm-lock.yaml").write_text("\n".join(levels) + "\n")
+
+        license_ = scan_filesystem(tmp_path, scanners=("license",))["license"]
+
+        assert license_["lockfiles_failed"] == 1
+        assert license_["failed_files"][0]["error"].startswith(
+            "ParseError: Cannot analyze pnpm-lock.yaml: "
+        )
+
+    @pytest.mark.parametrize("name", sorted(LOADED_BY_THE_PARSER))
+    def test_lockfile_the_parser_loads_itself_is_listed(self, tmp_path: Path, name: str) -> None:
+        """Before: no error and no dependencies, so not even a line in the log.
+
+        ``Pipfile.lock``, ``composer.lock`` and ``conan.lock`` are JSON, ``poetry.lock``
+        and ``Cargo.lock`` TOML and ``pubspec.lock`` YAML, under names that the loader
+        of ``detect_and_parse`` does not know.
+        """
+        content, _address = LOADED_BY_THE_PARSER[name]
+        (tmp_path / name).write_text(content[: content.rindex('"')])
+
+        license_ = scan_filesystem(tmp_path, scanners=("license",))["license"]
+
+        assert license_["lockfiles_failed"] == 1
+        assert [Path(f["source_file"]).name for f in license_["failed_files"]] == [name]
+        assert license_["failed_files"][0]["error"].startswith(
+            f"ParseError: Cannot read {name}: Invalid "
+        )
+        assert license_["dependencies_scanned"] == 0
+
+    @pytest.mark.parametrize("name", sorted(LOADED_BY_THE_PARSER))
+    def test_lockfile_the_parser_loads_itself_is_scanned(self, tmp_path: Path, name: str) -> None:
+        """Before: ``Pipfile.lock`` and ``composer.lock`` were found and never read."""
+        content, _address = LOADED_BY_THE_PARSER[name]
+        (tmp_path / name).write_text(content)
+
+        license_ = scan_filesystem(tmp_path, scanners=("license",))["license"]
+
+        assert license_["lockfiles_failed"] == 0
+        assert license_["dependencies_scanned"] == 1
+
+    def test_lockfile_the_scanner_fails_on_is_listed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from threatcode.engine.licenses.scanner import LicenseScanner
+
+        (tmp_path / "package-lock.json").write_text(PACKAGE_LOCK)
+
+        def crash(self: LicenseScanner, deps: object) -> None:
+            raise RuntimeError("first line\nsecond line " + "x" * 2000)
+
+        monkeypatch.setattr(LicenseScanner, "scan_dependencies", crash)
+        license_ = scan_filesystem(tmp_path, scanners=("license",))["license"]
+
+        assert license_["lockfiles_failed"] == 1
+        error = license_["failed_files"][0]["error"]
+        # One bounded line, as for an IaC file
+        assert error.startswith("RuntimeError: first line second line xxx")
+        assert len(error) == 500 and len(error.splitlines()) == 1
+
+    @pytest.mark.usefixtures("no_vuln_db")
+    def test_without_a_vuln_database_no_lockfile_is_loaded(self, tmp_path: Path) -> None:
+        _lockfile_tree(tmp_path)
+
+        vuln = scan_filesystem(tmp_path, scanners=("vuln",))["vuln"]
+
+        assert "database not found" in vuln["warning"]
+        assert vuln["lockfiles_failed"] == 0
+        assert vuln["failed_files"] == []
+
+    def test_has_issues_is_decided_by_findings_alone(self, tmp_path: Path) -> None:
+        (tmp_path / "package-lock.json").write_text(BROKEN_PACKAGE_LOCK)
+        result = scan_filesystem(tmp_path, scanners=("license",))
+        assert result["license"]["lockfiles_failed"] == 1
+        assert result["has_issues"] is False
+
+    def test_misconfig_scanner_leaves_lockfiles_to_the_other_scanners(self, tmp_path: Path) -> None:
+        _lockfile_tree(tmp_path)
+        result = scan_filesystem(tmp_path, scanners=("misconfig",))
+        assert result["lockfiles_found"] == 2
+        assert result["misconfig"]["failed_files"] == []
+
+
+class TestLockfilesThatFailInCli:
+    @pytest.mark.parametrize(
+        ("flags", "expected"),
+        [([], 3), (["--allow-unanalyzed"], 0)],
+        ids=["incomplete", "allowed"],
+    )
+    def test_one_stderr_line_names_the_lockfile(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        flags: list[str],
+        expected: int,
+    ) -> None:
+        (tmp_path / "app").mkdir()
+        (tmp_path / "app" / "package-lock.json").write_text(BROKEN_PACKAGE_LOCK)
+
+        code, stdout, stderr = _run_fs(capsys, str(tmp_path), "--scanners", "license", *flags)
+
+        lines = stderr.splitlines()
+        assert lines[1:3] == [
+            "[license] 0 license issues",
+            f"[license] 1 lockfile could not be analyzed: {Path('app') / 'package-lock.json'} "
+            "(see failed_files in the output)",
+        ]
+        assert json.loads(stdout)["license"]["lockfiles_failed"] == 1
+        assert code == expected
+        said = "The scan is incomplete, so the exit code is 3. Pass --allow-unanalyzed" in stderr
+        assert said == (expected == 3)
+
+    @pytest.mark.usefixtures("vuln_db")
+    def test_each_scanner_names_the_lockfiles_it_left_out(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        _lockfile_tree(tmp_path)
+        (tmp_path / "stack.yml").write_text(UNANALYZABLE_TEMPLATE)
+
+        code, stdout, stderr = _run_fs(capsys, str(tmp_path))
+
+        named = [line for line in stderr.splitlines() if "could not be analyzed" in line]
+        lockfile = Path("bad") / "package-lock.json"
+        assert named == [
+            f"[vuln] 1 lockfile could not be analyzed: {lockfile} (see failed_files in the output)",
+            "[misconfig] 1 IaC file could not be analyzed: stack.yml "
+            "(see failed_files in the output)",
+            f"[license] 1 lockfile could not be analyzed: {lockfile} "
+            "(see failed_files in the output)",
+        ]
+        # Said once, after the last scanner
+        assert stderr.count("The scan is incomplete") == 1
+        assert stderr.splitlines()[-1].startswith("The scan is incomplete, so the exit code is 3.")
+        # The lockfile that loads has a vulnerability, and the incomplete scan still decides
+        assert json.loads(stdout)["vuln"]["total_vulnerabilities"] == 1
+        assert code == 3
+
+    def test_long_list_of_lockfiles_is_cut_short(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        for index in range(12):
+            (tmp_path / f"app_{index:02}").mkdir()
+            (tmp_path / f"app_{index:02}" / "package-lock.json").write_text(BROKEN_PACKAGE_LOCK)
+
+        _code, stdout, stderr = _run_fs(capsys, str(tmp_path), "--scanners", "license")
+
+        (line,) = [line for line in stderr.splitlines() if "could not be analyzed" in line]
+        assert line.startswith("[license] 12 lockfiles could not be analyzed: ")
+        assert line.endswith(
+            f"{Path('app_09') / 'package-lock.json'} and 2 more (see failed_files in the output)"
+        )
+        assert len(json.loads(stdout)["license"]["failed_files"]) == 12
+
+
 # -- Exit codes -------------------------------------------------------------------------
 
 
 class TestExitCodes:
-    """0: nothing found. 1: findings. 2: an IaC file could not be analyzed."""
+    """0: nothing found. 1: findings. 2: usage error. 3: a file could not be analyzed."""
+
+    def test_incomplete_scan_has_a_code_of_its_own(self) -> None:
+        """Pipelines branch on the number, so it is pinned here; 0, 1 and 2 are taken."""
+        from threatcode.cli import EXIT_INCOMPLETE_SCAN
+
+        assert EXIT_INCOMPLETE_SCAN == 3
+
+    @pytest.mark.parametrize("command", ["fs", "repo"])
+    def test_usage_error_is_exit_code_2(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
+    ) -> None:
+        """What Click does with an unknown option, which is why 2 cannot mean anything else."""
+        from threatcode.cli import EXIT_INCOMPLETE_SCAN, cli
+
+        with pytest.raises(SystemExit) as excinfo:
+            cli.main(args=[command, str(tmp_path), "--no-such-option"], prog_name="threatcode")
+        assert excinfo.value.code == 2 != EXIT_INCOMPLETE_SCAN
+        assert "No such option" in capsys.readouterr().err
 
     @pytest.mark.parametrize(
         ("files", "flags", "expected"),
         [
             ({}, [], 0),
             ({"good.yml": "findings"}, [], 1),
-            ({"bad.yml": "unanalyzable"}, [], 2),
-            ({"bad.yml": "unanalyzable", "good.yml": "findings"}, [], 2),
-            ({"bad.yml": "unloadable"}, [], 2),
+            ({"bad.yml": "unanalyzable"}, [], 3),
+            ({"bad.yml": "unanalyzable", "good.yml": "findings"}, [], 3),
+            ({"bad.yml": "unloadable"}, [], 3),
             ({}, ["--allow-unanalyzed"], 0),
             ({"good.yml": "findings"}, ["--allow-unanalyzed"], 1),
             ({"bad.yml": "unanalyzable"}, ["--allow-unanalyzed"], 0),
@@ -744,8 +1017,8 @@ class TestExitCodes:
             name for name in files if name.startswith("bad")
         )
         assert ("could not be analyzed: bad.yml" in stderr) == ("bad.yml" in files)
-        # Only an exit code of 2 is explained
-        assert ("the exit code is 2" in stderr) == (expected == 2)
+        # Only an exit code of 3 is explained
+        assert ("the exit code is 3" in stderr) == (expected == 3)
 
     def test_not_a_directory_is_still_exit_code_1(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -762,9 +1035,9 @@ class TestExitCodes:
         (tmp_path / "config.py").write_text('AWS_KEY = "AKIA1234567890123456"\n')
         code, stdout, _stderr = _run_fs(capsys, str(tmp_path), "--scanners", "misconfig,secret")
         assert json.loads(stdout)["secret"]["total_secrets"] > 0
-        assert code == 2
+        assert code == 3
 
-    def test_scan_without_the_misconfig_scanner_has_no_code_2(
+    def test_scan_without_the_misconfig_scanner_does_not_fail_on_an_iac_file(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         (tmp_path / "bad.yml").write_text(UNANALYZABLE_TEMPLATE)
@@ -781,6 +1054,14 @@ class TestExitCodes:
             cli.main(args=[command, "--help"], prog_name="threatcode")
         text = " ".join(capsys.readouterr().out.split())
         assert "Exit codes:" in text
-        assert "2 an IaC file could not be analyzed, with or without findings" in text
+        assert "0 nothing was found" in text
+        assert "1 findings, or an error before the scan could run" in text
+        assert "2 usage error, such as an unknown option" in text
+        assert (
+            "3 the scan is incomplete: an IaC file or a lockfile could not be analyzed, "
+            "with or without findings" in text
+        )
         assert "--allow-unanalyzed" in text
-        assert "Do not exit with code 2 when an IaC file could not be analyzed" in text
+        assert (
+            "Do not exit with code 3 when an IaC file or a lockfile could not be analyzed" in text
+        )

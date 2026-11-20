@@ -108,13 +108,18 @@ Use explicit `--config` for full config control.
 ## Input Validation
 
 - IaC files larger than 50 MB are rejected
-- Every YAML and JSON input is read by one hardened loader (`parsers/loading.py`): the file a scan is given, the templates a Helm chart renders to, and `pubspec.lock`
+- Every YAML and JSON input is read by one hardened loader (`parsers/loading.py`): the file a scan is given, the templates a Helm chart renders to, and the lockfiles that the lockfile parser loads itself (`pubspec.lock`, `Pipfile.lock`, `composer.lock`, `conan.lock`)
 - The loader works under a node budget of one value per input character, never fewer than 100,000, and stops with an error when the budget is spent
 - YAML aliases are counted when the loaded data is copied into a plain tree, before any parser sees it, so an alias bomb ("billion laughs") is cut off after work proportional to the size of the file
 - YAML merge keys (`<<`) are counted while the file is loaded, because the YAML library expands them itself: every key-value pair a merge copies is charged against the same budget, so a chain of mappings that each merge the previous one twice is cut off as well
 - A value that contains itself through an alias is rejected, and so is input nested more than 200 levels deep
 - YAML tags are limited to the CloudFormation intrinsic function tags; any other tag is an error, and no tag can construct a Python object
-- Not covered: the budget limits how far aliases and merge keys multiply what a file spells out, not how long the YAML library takes over what it does spell out. Two inputs are known to load in time that grows with the square of their size: integer mapping keys chosen to have the same hash (a 0.9 MB file took 8 seconds) and a single number written with many `:` separated parts (a 0.6 MB file took 6 seconds). The 50 MB size limit is the only bound on those.
+- Mapping keys are turned into text as each mapping is built, and a `!!set` is built as a sorted list, so integer keys chosen to share one hash value cost no more than any other keys; in the YAML library they took time that grows with the square of their number (a 0.9 MB file took 9 seconds)
+- An integer written with more than 1,000 characters is rejected, because converting one takes time that grows with the square of its length, in decimal and in base 60 (a single number of 0.6 MB with `:` separated parts took 36 seconds)
+- A `%TAG` directive whose prefix is longer than 64 characters is rejected, because the YAML library writes the prefix out again in the tag of every node that uses it, so memory grows with the square of the size of the file (a 270 KB file took 1.7 GB), and no tag the loader accepts is that long
+- The fallback that reads a Helm chart when the Helm CLI is not installed strips template directives in time proportional to the size of each template; a long line of unclosed directives took time that grows with the square of its length (40 KB took 3.7 seconds)
+- Not covered: the YAML library spends time on every token in proportion to how deeply flow collections (`[...]`, `{...}`) are nested around it, so a file of collections nested 190 levels deep loads about five times slower per byte than a flat one, and one nested 450 levels deep, which is refused once it is loaded, about ten times slower; the time still grows in step with the size of the file, and the library cannot load more than a few hundred levels
+- Not covered: the YAML library builds an object for every value before a parser sees any of them, at 150 to 350 bytes of memory and 3 to 5 microseconds for each byte of densely written input, so a YAML file at the 50 MB limit can need more than 8 GB and several minutes; that cost grows in step with the size of the file, and the size limit is the only bound on it
 - LLM prompts are capped at 256 KB
 - LLM `max_tokens` is clamped to `[1, 8192]`
 - API timeouts enforced: 120 seconds

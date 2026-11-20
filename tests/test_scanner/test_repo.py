@@ -105,8 +105,8 @@ class TestRepoExitCodes:
         [
             (0, 0, [], 0),
             (2, 0, [], 1),
-            (0, 1, [], 2),
-            (2, 1, [], 2),
+            (0, 1, [], 3),
+            (2, 1, [], 3),
             (0, 1, ["--allow-unanalyzed"], 0),
             (2, 1, ["--allow-unanalyzed"], 1),
         ],
@@ -146,4 +146,53 @@ class TestRepoExitCodes:
         # The failed files are reported whatever the exit code
         assert json.loads(captured.out)["misconfig"]["iac_files_failed"] == failed
         assert ("could not be analyzed: bad_0.yml" in captured.err) == (failed > 0)
-        assert ("the exit code is 2" in captured.err) == (expected == 2)
+        assert ("the exit code is 3" in captured.err) == (expected == 3)
+
+    @pytest.mark.parametrize(
+        ("scanner", "flags", "expected"),
+        [
+            ("vuln", [], 3),
+            ("license", [], 3),
+            ("vuln", ["--allow-unanalyzed"], 0),
+            ("license", ["--allow-unanalyzed"], 0),
+        ],
+        ids=["vuln", "license", "allowed_vuln", "allowed_license"],
+    )
+    def test_lockfile_that_could_not_be_analyzed_counts_like_an_iac_file(
+        self,
+        capsys: pytest.CaptureFixture[str],
+        scanner: str,
+        flags: list[str],
+        expected: int,
+    ) -> None:
+        from threatcode.cli import cli
+
+        result = _repo_result(threats=0, failed=0)
+        result[scanner] = {
+            "lockfiles_failed": 1,
+            "failed_files": [
+                {
+                    "source_file": "/tmp/threatcode-repo-x/app/package-lock.json",
+                    "error": "MalformedInputError: Invalid JSON: x",
+                }
+            ],
+            "findings": [],
+        }
+        code = 0
+        with patch("threatcode.scanner.repo.scan_repository", return_value=result):
+            try:
+                cli.main(
+                    args=["repo", "https://example.com/acme/infra.git", *flags],
+                    prog_name="threatcode",
+                    standalone_mode=False,
+                )
+            except SystemExit as exit_:
+                code = exit_.code if isinstance(exit_.code, int) else 1
+        captured = capsys.readouterr()
+
+        assert code == expected
+        assert (
+            f"[{scanner}] 1 lockfile could not be analyzed: package-lock.json "
+            "(see failed_files in the output)"
+        ) in captured.err.splitlines()
+        assert ("the exit code is 3" in captured.err) == (expected == 3)

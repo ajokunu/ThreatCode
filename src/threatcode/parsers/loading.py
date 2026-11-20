@@ -7,7 +7,7 @@ formatters) therefore only ever see a plain tree: ``dict`` with ``str`` keys, ``
 ``str``, ``int``, ``float``, ``bool`` and ``None``, with no object shared between two
 places. ``load_yaml`` is the one call that does all of it for YAML text.
 
-Two properties of YAML make that necessary:
+Four properties of YAML make that necessary:
 
 - CloudFormation templates use short-form intrinsic function tags such as ``!Ref`` and
   ``!GetAtt``, which a plain safe loader rejects. ``CloudFormationLoader`` maps an exact
@@ -28,13 +28,34 @@ Two properties of YAML make that necessary:
 
   Merge keys are the only place where PyYAML's safe constructor builds more than the
   text spells out; everything else it constructs once per node and shares.
+- A ``%TAG`` directive gives a tag handle a prefix, and PyYAML's parser writes that
+  prefix out in front of every tag that uses the handle, a new string for each node. One
+  long prefix and many short tagged nodes cost the length of the one times the number
+  of the other, in memory held until the document is built, which is before a
+  constructor can refuse the tag. The loader refuses a prefix longer than
+  ``MAX_TAG_PREFIX_LENGTH`` when it scans the directive.
+- PyYAML turns unquoted numbers into ``int`` and ``float``, as mapping keys too, and two
+  things it does with them take time quadratic in the size of the text, so that a file
+  of a megabyte keeps a scan busy for minutes. The loader is linear in both:
+
+  - Mapping keys. Python finds a ``dict`` key through its hash, and the hash of an
+    integer is the integer modulo ``2**61 - 1``, so the text can spell out any number of
+    keys with one and the same hash, and every one of them is then compared with all
+    those before it. ``CloudFormationLoader.construct_mapping`` turns a key that is not
+    a string into its text before the key goes into the ``dict``, and a ``!!set``
+    is built the same way. The hash of a string is keyed per process, so the text
+    cannot choose it. The plain tree has text keys in any case.
+  - Long integers. An integer of many digits takes Python quadratic time to convert,
+    and so does one in base 60 (``1:30:00`` is 5400), which PyYAML adds up part by
+    part. The loader refuses an integer whose text is longer than
+    ``MAX_INTEGER_LENGTH``.
 """
 
 from __future__ import annotations
 
 import base64
 import datetime
-from collections.abc import Iterable, Iterator
+from collections.abc import Hashable, Iterable, Iterator
 from types import MappingProxyType
 from typing import Any, Final
 
@@ -82,6 +103,38 @@ def node_budget(input_length: int) -> int:
 # follows fit.
 MAX_INPUT_DEPTH: Final = 200
 
+# The longest text of an integer that the loader converts, sign, prefix and underscores
+# included.
+#
+# The conversion is quadratic in the length of the text for an integer written in
+# decimal, which Python converts, and for one written in base 60, which PyYAML adds up
+# one part at a time: a single number of 600,000 characters took most of a minute.
+# Python has refused to convert more than 4,300 digits since 3.11 (and the security
+# releases of 3.10), but only for decimal text, only where that limit is switched on,
+# and with the effect that an integer written in hexadecimal can load and then cannot be
+# printed by the formatters.
+#
+# At 1,000 characters a conversion costs less than reading the text did, so integers,
+# however many, add time in proportion to the size of the input, and every integer that
+# loads has at most 1,202 digits (998 hexadecimal ones) and can be printed. Real input
+# is far below it: a 64-bit integer takes 20 characters, an AWS account id 12, and a
+# 2048-bit number 617.
+MAX_INTEGER_LENGTH: Final = 1_000
+
+# The longest prefix that a %TAG directive may give a tag handle.
+#
+# The tag of a node that uses a handle is the prefix of the handle followed by what the
+# node writes after it, and PyYAML builds that text anew for every such node. With a
+# prefix of 200,000 characters and 8,000 nodes tagged ``!e!x``, a file of 270 KB took
+# 1.7 GB of memory, and four times as much for every doubling of its size.
+#
+# No tag the loader accepts is longer than this limit (the longest is
+# ``tag:yaml.org,2002:timestamp``, with 27 characters), so a longer prefix can only make
+# tags that the loader refuses anyway, and the prefixes real documents declare, such as
+# ``tag:example.com,2000:app/``, are well below it. At 64 characters a tag adds less to
+# a node than the node itself takes.
+MAX_TAG_PREFIX_LENGTH: Final = 64
+
 # -- CloudFormation short-form tags --------------------------------------------------------
 
 _FN_NAMES: Final = (
@@ -127,6 +180,8 @@ CFN_TAGS: Final = MappingProxyType(
 _MERGE_TAG: Final = "tag:yaml.org,2002:merge"
 _VALUE_TAG: Final = "tag:yaml.org,2002:value"
 _STR_TAG: Final = "tag:yaml.org,2002:str"
+_INT_TAG: Final = "tag:yaml.org,2002:int"
+_SET_TAG: Final = "tag:yaml.org,2002:set"
 
 _BUDGET_REASON: Final = "which is the limit that guards against alias bombs"
 
@@ -136,6 +191,12 @@ class CloudFormationLoader(yaml.SafeLoader):
 
     The format of an input is detected from its parsed content, so every YAML input is
     read with this loader, not only CloudFormation templates.
+
+    It differs from ``yaml.SafeLoader`` in what it builds in two ways, both described in
+    the module docstring: the keys of a mapping are text, and a ``!!set`` is the sorted
+    list of its members. It refuses a tag that is not allowlisted, an integer written
+    with more than ``MAX_INTEGER_LENGTH`` characters, a ``%TAG`` prefix of more than
+    ``MAX_TAG_PREFIX_LENGTH`` characters, and merges past the budget.
 
     The constructors are registered on this class alone. PyYAML copies the constructor
     table of the parent class the first time a subclass registers one, so
@@ -163,6 +224,23 @@ class CloudFormationLoader(yaml.SafeLoader):
             self.name = source_name
         self._max_merged_pairs = node_budget(len(stream)) if max_nodes is None else max_nodes
         self._merged_pairs = 0
+
+    def scan_tag_directive_prefix(self, start_mark: yaml.Mark) -> str:
+        """Scan the prefix of a ``%TAG`` directive, and refuse one that is too long.
+
+        This wraps the method of PyYAML's scanner. Refused here, at the directive, the
+        prefix is never joined to the tag of a node; see ``MAX_TAG_PREFIX_LENGTH``.
+        """
+        prefix: str = super().scan_tag_directive_prefix(start_mark)
+        if len(prefix) > MAX_TAG_PREFIX_LENGTH:
+            raise yaml.scanner.ScannerError(
+                "while scanning a directive",
+                start_mark,
+                f"a %TAG prefix of {len(prefix):,} characters; the loader accepts prefixes "
+                f"of up to {MAX_TAG_PREFIX_LENGTH:,} characters",
+                self.get_mark(),
+            )
+        return prefix
 
     def flatten_mapping(self, node: yaml.MappingNode) -> None:
         """Resolve the merge keys (``<<``) of a mapping node, under the node budget.
@@ -223,6 +301,33 @@ class CloudFormationLoader(yaml.SafeLoader):
                 )
         node.value = merged + node.value
 
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Hashable, Any]:
+        """Build a mapping whose keys are text.
+
+        This replaces ``SafeConstructor.construct_mapping``, which puts each key into
+        the ``dict`` as the value PyYAML built for it. A key that is not a string goes
+        in as the text ``to_plain_tree`` would give it later (``1`` as ``"1"``, ``true``
+        as ``"true"``, a date as its ISO 8601 text). Done here, no number that the input
+        chose is ever hashed, so keys written to share one hash value cost no more than
+        any others.
+
+        Keys are the same key when their text is the same, and the last one written
+        wins, in the place of the first. That is what the plain tree had already, with
+        two exceptions that only keys Python holds to be equal can show: ``1``, ``1.0``
+        and ``true`` in one mapping are three keys now, where PyYAML kept one, and
+        ``1``, ``"1"``, ``1`` leaves the value of the third, where the copy kept that of
+        the second.
+        """
+        _require_mapping(node)
+        self.flatten_mapping(node)
+        mapping: dict[Hashable, Any] = {}
+        for key_node, value_node in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if key.__class__ is not str:
+                key = _plain_key(_hashable(key, node, key_node))
+            mapping[key] = self.construct_object(value_node, deep=deep)
+        return mapping
+
     def _pairs_to_merge(self, source: yaml.MappingNode) -> list[tuple[yaml.Node, yaml.Node]]:
         """Return the pairs of a merged mapping, charged against the budget."""
         self.flatten_mapping(source)
@@ -239,6 +344,64 @@ class CloudFormationLoader(yaml.SafeLoader):
 def _node_kind(node: yaml.Node) -> str:
     """Name what was found where a merge needs a mapping."""
     return "a sequence" if isinstance(node, yaml.SequenceNode) else "a scalar"
+
+
+def _require_mapping(node: yaml.Node) -> yaml.MappingNode:
+    """Return a mapping node, or refuse the node as PyYAML does when it is another kind.
+
+    A ``!!map`` or ``!!set`` tag can be put on a scalar or a sequence.
+    """
+    if not isinstance(node, yaml.MappingNode):
+        kind = "sequence" if isinstance(node, yaml.SequenceNode) else "scalar"
+        raise yaml.constructor.ConstructorError(
+            None, None, f"expected a mapping node, but found {kind}", node.start_mark
+        )
+    return node
+
+
+def _hashable(key: object, node: yaml.Node, key_node: yaml.Node) -> object:
+    """Return a mapping key or set member, or refuse it as PyYAML does when it is a container."""
+    if not isinstance(key, Hashable):
+        raise yaml.constructor.ConstructorError(
+            "while constructing a mapping",
+            node.start_mark,
+            "found unhashable key",
+            key_node.start_mark,
+        )
+    return key
+
+
+def _construct_set(loader: CloudFormationLoader, node: yaml.Node) -> list[Any]:
+    """Build a ``!!set`` as the list of its members, in the order of ``_set_order``.
+
+    PyYAML builds a ``set``, which hashes its members like a ``dict`` hashes its keys,
+    so members written to share one hash value would cost quadratic time here as well.
+    The members are told apart by their type and text instead, which is also the order
+    ``to_plain_tree`` gives the members of a set, so the plain tree is the same.
+    """
+    mapping_node = _require_mapping(node)
+    loader.flatten_mapping(mapping_node)
+    members: dict[tuple[str, str], Any] = {}
+    for key_node, value_node in mapping_node.value:
+        member = _hashable(loader.construct_object(key_node), node, key_node)
+        # The value of a set entry is null and is dropped, but it is built, so that
+        # what is wrong with it is still an error
+        loader.construct_object(value_node)
+        members.setdefault(_set_order(member), member)
+    return [members[order] for order in sorted(members)]
+
+
+def _construct_int(loader: yaml.SafeLoader, node: yaml.ScalarNode) -> int:
+    """Build an integer, unless its text is longer than ``MAX_INTEGER_LENGTH``."""
+    if isinstance(node, yaml.ScalarNode) and len(node.value) > MAX_INTEGER_LENGTH:
+        raise yaml.constructor.ConstructorError(
+            None,
+            None,
+            f"an integer written with {len(node.value):,} characters; the loader accepts "
+            f"integers of up to {MAX_INTEGER_LENGTH:,} characters",
+            node.start_mark,
+        )
+    return loader.construct_yaml_int(node)
 
 
 def _construct_intrinsic(loader: yaml.SafeLoader, node: yaml.Node) -> dict[str, Any]:
@@ -287,6 +450,10 @@ def _reject_unknown_tag(loader: yaml.SafeLoader, node: yaml.Node) -> Any:
 
 for _tag in CFN_TAGS:
     CloudFormationLoader.add_constructor(_tag, _construct_intrinsic)
+# PyYAML looks a constructor up by tag, not by method name, so these two replace the
+# ones SafeLoader registered; construct_mapping above is reached as a method
+CloudFormationLoader.add_constructor(_INT_TAG, _construct_int)
+CloudFormationLoader.add_constructor(_SET_TAG, _construct_set)
 # The constructor registered under None is the fallback for a tag with no constructor
 CloudFormationLoader.add_constructor(None, _reject_unknown_tag)
 
@@ -303,8 +470,10 @@ def load_yaml(content: str, *, source_name: str | None = None) -> list[Any]:
         source_name: What error messages call the input; normally the file name.
 
     Raises:
-        MalformedInputError: The text is not valid YAML or uses a tag that is not an
-            allowlisted CloudFormation tag.
+        MalformedInputError: The text is not valid YAML, uses a tag that is not an
+            allowlisted CloudFormation tag, holds an integer written with more than
+            ``MAX_INTEGER_LENGTH`` characters, or declares a ``%TAG`` prefix of more
+            than ``MAX_TAG_PREFIX_LENGTH`` characters.
         ParseError: The text holds more values than its node budget allows once aliases
             and merge keys are followed, is nested too deeply, or contains itself.
     """
@@ -322,9 +491,9 @@ def load_yaml_documents(
 ) -> list[Any]:
     """Load every document of a YAML stream, without the empty ones.
 
-    The result is what PyYAML built: it can still share objects between aliases, hold
-    dates and so on. Pass it through ``to_plain_tree`` before walking it, or call
-    ``load_yaml``, which does both.
+    The result is what the loader built: its mappings have text keys already, but it
+    can still share objects between aliases, hold dates and so on. Pass it through
+    ``to_plain_tree`` before walking it, or call ``load_yaml``, which does both.
 
     Args:
         content: The YAML text.
@@ -332,8 +501,10 @@ def load_yaml_documents(
         source_name: What error messages call the input; normally the file name.
 
     Raises:
-        MalformedInputError: The text is not valid YAML or uses a tag that is not an
-            allowlisted CloudFormation tag.
+        MalformedInputError: The text is not valid YAML, uses a tag that is not an
+            allowlisted CloudFormation tag, holds an integer written with more than
+            ``MAX_INTEGER_LENGTH`` characters, or declares a ``%TAG`` prefix of more
+            than ``MAX_TAG_PREFIX_LENGTH`` characters.
         ParseError: The text is nested too deeply to load, or its merge keys copy more
             pairs than the budget allows.
     """
@@ -358,9 +529,10 @@ def load_yaml_documents(
             # Raised before the loader could be given its name
             e.name = source_name
         raise MalformedInputError(f"Invalid YAML: {e}") from e
-    except (yaml.YAMLError, ValueError) as e:
+    except (yaml.YAMLError, ValueError, OverflowError) as e:
         # PyYAML lets a ValueError through for a scalar that looks like a timestamp or
-        # an integer but is not a valid one, such as 2012-13-45
+        # an integer but is not a valid one, such as 2012-13-45, and an OverflowError
+        # for a number in base 60 with a fraction that is too large for a float
         raise MalformedInputError(f"Invalid YAML: {e}") from e
 
 

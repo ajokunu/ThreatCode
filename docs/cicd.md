@@ -1,6 +1,7 @@
 # CI/CD Integration
 
 ThreatCode exits with code `1` when findings exist (above the severity threshold) and `0` when the scan is clean, making it a natural quality gate in any CI pipeline.
+The directory scans, `threatcode fs` and `threatcode repo`, have one more code, `3`, for a scan that is incomplete; see [Directory scans](#directory-scans).
 
 ---
 
@@ -208,6 +209,36 @@ threatcode vuln package-lock.json --min-severity high --ignore-unfixed
 # Container image (fail on critical vulns)
 threatcode db update --os
 threatcode image myapp:$TAG --severity critical
+```
+
+---
+
+## Directory scans
+
+`threatcode fs` and `threatcode repo` run every scanner over a whole tree, so one of them can fail on a single file while the others finish.
+Their exit codes tell the cases apart:
+
+| Code | Meaning |
+|------|---------|
+| 0 | Nothing was found |
+| 1 | Findings, or an error before the scan could run |
+| 2 | Usage error, such as an unknown option; a usage message is printed and no result |
+| 3 | The scan is incomplete: an IaC file or a lockfile could not be analyzed, with or without findings |
+
+Code 3 takes precedence over code 1.
+The files that were left out are named on stderr and listed with their error under `failed_files` in the `misconfig`, `vuln` and `license` sections of the output.
+Treat 3 as a failure of the gate: the result is neither clean nor a full list of what is wrong.
+Pass `--allow-unanalyzed` to keep the report of those files and exit on findings alone.
+
+```bash
+code=0
+threatcode fs . --severity high --ignore-unfixed -o threatcode.json || code=$?
+case "$code" in
+  0) echo "clean" ;;
+  1) echo "findings, see threatcode.json"; exit 1 ;;
+  3) echo "scan incomplete, see failed_files in threatcode.json"; exit 1 ;;
+  *) echo "threatcode could not run (exit code $code)"; exit "$code" ;;
+esac
 ```
 
 ---

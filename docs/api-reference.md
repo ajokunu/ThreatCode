@@ -220,7 +220,10 @@ result = scan_vulnerabilities(
 }
 ```
 
-**Raises:** `ThreatCodeError` (if database not found) | `FileNotFoundError`
+**Raises:** `ThreatCodeError` (if database not found) | `ParseError` (if the lockfile cannot be read) | `FileNotFoundError`
+
+A lockfile written in JSON, YAML or TOML that does not load raises `ParseError`, a subclass of `ThreatCodeError`, which names the file and the syntax error.
+It is not taken for a lockfile without dependencies.
 
 ---
 

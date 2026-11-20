@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import random
+import re
 import time
 from pathlib import Path
 
 import pytest
 
-from threatcode.parsers.helm import HelmParser
+from tests.test_parsers.test_loading import MAX_GROWTH, SCALE, least_cpu_seconds
+from threatcode.parsers.helm import HelmParser, strip_template_directives
 
 
 @pytest.fixture
@@ -218,3 +221,140 @@ class TestTemplateTree:
         (tmp_path / "demo" / "templates" / "folder.yaml").mkdir()
         result = HelmParser().parse("", source_path=str(chart_yaml))
         assert [r.name for r in result.resources] == ["top"]
+
+
+# -- Template directives ----------------------------------------------------------------
+#
+# The fallback replaces Go template directives by placeholders. Its patterns were made
+# linear in the length of the text; what they produce must not have changed.
+
+
+def _plain_substitutions(content: str) -> str:
+    """The six substitutions as the fallback applied them before, quadratic and all."""
+    cleaned = re.sub(r"\{\{-?\s*\.Values\.\S+\s*-?\}\}", "placeholder", content)
+    cleaned = re.sub(r"\{\{-?\s*\.Release\.\S+\s*-?\}\}", "release", cleaned)
+    cleaned = re.sub(r"\{\{-?\s*\.Chart\.\S+\s*-?\}\}", "chart", cleaned)
+    cleaned = re.sub(
+        r"\{\{-?\s*(if|else|end|range|define|template|block|with).*?-?\}\}", "", cleaned
+    )
+    cleaned = re.sub(
+        r"\{\{-?\s*(include|toYaml|toJson|indent|nindent|trim).*?-?\}\}", "placeholder", cleaned
+    )
+    return re.sub(r"\{\{.*?\}\}", "placeholder", cleaned)
+
+
+# What templates are made of, for the generated ones: braces in every combination, the
+# names and keywords the patterns look for, and every kind of white space between them
+DIRECTIVE_TOKENS = [
+    "{{",
+    "{{",
+    "{{-",
+    "}}",
+    "}}",
+    "-}}",
+    "{",
+    "}",
+    "-",
+    " ",
+    " ",
+    "\n",
+    "\n",
+    "\t",
+    "\r",
+    "\u2028",
+    ".Values.",
+    ".Values.",
+    ".Release.",
+    ".Chart.",
+    "if",
+    "end",
+    "with",
+    "include",
+    "toYaml",
+    "name",
+    "a.b",
+    ": ",
+]
+
+
+class TestTemplateDirectives:
+    @pytest.mark.parametrize(
+        ("template", "expected"),
+        [
+            ("name: {{ .Values.name }}\n", "name: placeholder\n"),
+            ("name: {{- .Values.name -}}\n", "name: placeholder\n"),
+            ("app: {{ .Release.Name }}-{{ .Chart.Name }}\n", "app: release-chart\n"),
+            ("{{- if .Values.enabled }}\nkind: Pod\n{{- end }}\n", "\nkind: Pod\n\n"),
+            ('labels: {{ include "demo.labels" . | nindent 4 }}\n', "labels: placeholder\n"),
+            ('image: {{ printf "%s" .Values.image }}\n', "image: placeholder\n"),
+            ("{{/* a comment */}}\nkind: Pod\n", "placeholder\nkind: Pod\n"),
+            # A directive that is never closed stays as it is
+            ("name: {{ .Values.name\n", "name: {{ .Values.name\n"),
+            ("name: {{ if .Values.name\n", "name: {{ if .Values.name\n"),
+            ("name: {{ quote .x\n", "name: {{ quote .x\n"),
+            # One that is closed on a later line is closed only when it is white space
+            # that the line break stands in
+            ("name: {{\n  .Values.name\n}}\n", "name: placeholder\n"),
+            ("name: {{\n  end }}\n", "name: \n"),
+            ('name: {{ quote\n  "x" }}\n', 'name: {{ quote\n  "x" }}\n'),
+            # An unclosed directive in front of one that is closed
+            ("a: {{ if x {{\n  end }}\n", "a: {{ if x \n"),
+            ("a: {{.Values.b{{ .Values.c }}\n", "a: {{.Values.bplaceholder\n"),
+            ("a: {{ b {{ c }}\n", "a: placeholder\n"),
+        ],
+    )
+    def test_directives_become_placeholders(self, template: str, expected: str) -> None:
+        assert strip_template_directives(template) == expected
+        assert _plain_substitutions(template) == expected
+
+    def test_fixture_templates_are_stripped_as_before(self, chart_dir: Path) -> None:
+        templates = sorted((chart_dir / "templates").rglob("*.yaml"))
+        assert templates
+        for template in templates:
+            content = template.read_text(encoding="utf-8")
+            assert strip_template_directives(content) == _plain_substitutions(content)
+
+    def test_generated_templates_are_stripped_as_before(self) -> None:
+        """30,000 templates of random tokens, the same ones on every run."""
+        generator = random.Random(20261119)
+        for index in range(30_000):
+            length = generator.randint(0, 40 if index % 3 == 0 else 14)
+            template = "".join(generator.choice(DIRECTIVE_TOKENS) for _ in range(length))
+            assert strip_template_directives(template) == _plain_substitutions(template), repr(
+                template
+            )
+
+    @pytest.mark.parametrize(
+        "opened",
+        ["{{", "{{if ", "{{.Values.", "{{ .Release.a{{ ", "{{include x{{ "],
+        ids=["any", "keyword", "value", "value_then_opener", "helper_then_opener"],
+    )
+    def test_unclosed_directives_take_linear_time(self, opened: str) -> None:
+        """A long line that opens directives and closes none.
+
+        With the plain substitutions the larger template takes up to a second, sixteen
+        times as long as the smaller; the test then fails and has nothing to wait for.
+        """
+        small = "a: " + opened * (5_000 // len(opened)) + "\n"
+        large = "a: " + opened * (5_000 * SCALE // len(opened)) + "\n"
+        assert strip_template_directives(large) == large
+
+        small_seconds = least_cpu_seconds(lambda: strip_template_directives(small))
+        large_seconds = least_cpu_seconds(lambda: strip_template_directives(large))
+
+        assert large_seconds < MAX_GROWTH * small_seconds
+
+    @pytest.mark.usefixtures("no_helm_cli")
+    def test_chart_with_a_line_of_unclosed_directives_is_read_quickly(self, tmp_path: Path) -> None:
+        """Through the parser: stripping this template of 30 KB took two seconds."""
+        chart_yaml = _chart(
+            tmp_path / "chart",
+            {"pod.yaml": POD.format(name="web"), "notes.yaml": "# " + "{{" * 15_000 + "\n"},
+        )
+
+        started = time.process_time()
+        result = HelmParser().parse(chart_yaml.read_text(), source_path=str(chart_yaml))
+        cpu_seconds = time.process_time() - started
+
+        assert [r.name for r in result.resources] == ["web"]
+        assert cpu_seconds < 0.5
