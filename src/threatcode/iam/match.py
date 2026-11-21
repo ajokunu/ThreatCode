@@ -23,7 +23,11 @@ segment with the same non-empty ``ref``; and against that only when one of
 the two is ``literal``, or when both are pattern segments at the same place.
 
 How the ARN wildcards treat the colon is decided in exactly one place,
-:func:`arn_wildcard_crosses_colon`.
+:func:`arn_wildcard_crosses_colon`, from the answers recorded from AWS. In a
+``Resource`` element both wildcards match any character. For a ``NotResource``
+element the recording and the documentation disagree on some wildcards, and
+there a pattern has two readings: the answer is ``YES`` when it matches under
+both, ``NO`` when it matches under neither, and ``MAYBE`` in between.
 
 Work is counted in steps, and every question costs at least one:
 
@@ -119,50 +123,95 @@ class StepBudget:
 
 
 def arn_wildcard_crosses_colon(
-    wildcard: str, segment: int | None, ends_segment: bool | None
+    not_resource: bool, segment: int | None, colon_follows: bool | None
 ) -> bool | None:
-    """THE ARN SEGMENT RULE: may this wildcard match a colon?
+    """THE ARN COLON RULE: may a wildcard of an ARN pattern match a colon?
 
     This is the only place that encodes how ARN wildcards treat ``:``. The rule
-    is the one in the IAM User Guide, "IAM JSON policy elements: Resource",
-    section "Using wildcards in resource ARNs" (read 2026-11-19):
+    is derived from the answers of the IAM policy simulator recorded in
+    ``tests/fixtures/iam_oracle`` (2026-11-20); the case ids below prove each
+    clause, and ``tests/test_iam/test_oracle.py`` holds the evaluator to every
+    recorded ARN case in both directions.
 
-    1. An ARN has six colon-separated segments:
-       ``arn:partition:service:region:account-id:resource``. Wildcards work
-       within a segment, so in the first five they do not match ``:``.
-    2. ``*`` matches any run of characters, ``/`` included, which is no
-       delimiter to IAM.
-    3. "If the * wildcard is the last character of a resource ARN segment, it
-       can expand to match beyond the colon boundaries."
-    4. The sixth segment is the rest of the ARN and may itself contain colons
-       (``log-group:name:log-stream:name``), so there a colon is an ordinary
-       character for both wildcards.
+    1. In a ``Resource`` element ``*`` and ``?`` match any character, the colon
+       included, wherever they stand: the pattern is a case-sensitive glob over
+       the whole ARN, and the six ARN segments play no part. Across the 163
+       plain ``arn-*`` cases (1860 probes) and every other plain case that is
+       an identity policy, that rule and AWS never disagree. What proves it:
+
+       - ``?`` takes the place of a colon between two segments:
+         ``arn-dynamodb-36``, ``arn-dynamodb-40``, ``arn-s3-object-39`` (the
+         last one in the service segment).
+       - ``*`` in the middle of a segment matches across a colon:
+         ``arn-dynamodb-37``, ``-38``, ``-39``, ``-41``, ``-42``.
+       - a pattern need not have the six segments of an ARN, nor start like
+         one: ``arn-s3-object-46``, ``-47``, ``-48`` (``*q1.csv``),
+         ``arn-dynamodb-43``, ``-44`` (``arn:aws:dynamodb:*/orders``),
+         ``arn-lambda-21``, ``arn-sqs-11``.
+       - ``*`` as the last character of a segment matches past the colon, which
+         is the one crossing the IAM User Guide spells out:
+         ``arn-dynamodb-29`` to ``-33``, ``arn-iam-role-13``,
+         ``arn-lambda-19``, ``-20``, ``-23``, ``arn-s3-object-45``,
+         ``arn-sqs-10``.
+
+       Under Deny the recording shows a ``*`` that ends the pattern matching
+       past colons (``basic-s3-object-deny-wider`` and 62 more, ``arn:aws:s3:*``
+       and the like). No recorded Deny has a ``Resource`` wildcard that a colon
+       follows and that has to match a colon, which is the one crossing the two
+       rules of this function differ on. The element, not the effect, picks
+       the rule in every recorded case (see 2), so a Deny is read like an
+       Allow; this is the open point for the next recording.
+
+    2. In a ``NotResource`` element the simulator answers by another rule, the
+       same under Allow and under Deny: a wildcard matches a colon only in the
+       resource part (after the fifth colon of the pattern) or when no colon
+       follows it in the pattern.
+
+       - it does not cross: ``not-resource-dynamodb-allow-03`` and
+         ``-deny-03`` (``arn:aws:dynamodb:us-*:table/orders`` does not match
+         a table ARN), ``not-resource-dynamodb-allow-04`` and ``-deny-04``
+         (``...us-east-1*123456789012:table/orders`` does not match the ARN
+         that the same pattern matches in a ``Resource`` element,
+         ``arn-dynamodb-37``).
+       - it crosses: ``not-resource-s3-allow-03``, ``-deny-03`` (``*``),
+         ``not-resource-s3-allow-07`` (``arn:aws:s3:*``),
+         ``not-resource-s3-allow-08`` (``?`` for a colon in the resource
+         part).
+
+       The IAM User Guide ("IAM JSON policy elements: NotResource", read
+       2026-11-20) defines the element as one that "explicitly matches every
+       resource except those specified", which is the ``Resource`` rule turned
+       around, and for ``us-*:table/orders`` its Resource page says that a
+       ``*`` that ends a segment "can expand to match beyond the colon
+       boundaries". Where the two rules differ, neither is taken as proven:
+       the answer is None, and a match that needs such a wildcard to cross a
+       colon is ``MAYBE``.
 
     Args:
-        wildcard: ``*`` or ``?``.
+        not_resource: Whether the pattern stands in a ``NotResource`` element.
         segment: Zero-based index of the pattern segment the wildcard is in,
             counted by the colons before it, where 5 or more is the resource
             part; None when unresolved text before it hides the count and
             fewer than five colons are known.
-        ends_segment: Whether the wildcard is the last character of its
-            segment (followed by ``:`` or by the end of the pattern); None when
-            unresolved text follows it.
+        colon_follows: Whether a colon follows the wildcard anywhere in the
+            pattern; None when unresolved text that follows may hold one.
 
     Returns:
-        True or False when the rule decides, None when it depends on the
-        unresolved text. A caller that needs a proof of a match then assumes
-        False, and one that needs a proof of no match assumes True.
+        True or False when the rule decides, None when it does not: because
+        the two sources disagree, or because it depends on unresolved text. A
+        caller that needs a proof of a match then assumes False, and one that
+        needs a proof of no match assumes True.
 
-    The step 3 oracle checks this function against recorded AWS answers. If AWS
-    disagrees, correct it here; nothing else needs to change.
+    If a later recording settles more, correct it here; nothing else needs to
+    change.
     """
-    if segment is None:
-        return None
-    if segment >= 5:
+    if not not_resource:
         return True
-    if wildcard == "*":
-        return ends_segment
-    return False
+    if segment is not None and segment >= 5:
+        return True
+    if colon_follows is False:
+        return True
+    return None
 
 
 def match_action(
@@ -172,19 +221,30 @@ def match_action(
 
     Matching ignores case, and both wildcards match any character.
     """
-    return _matches(_segments(pattern), _segments(action.lower()), True, budget)
+    return _matches(_segments(pattern), _segments(action.lower()), _ACTION, _ACTION, budget)
 
 
 def match_arn(
-    pattern: PolicyValue | str, arn: PolicyValue | str, *, budget: StepBudget | None = None
+    pattern: PolicyValue | str,
+    arn: PolicyValue | str,
+    *,
+    not_resource: bool = False,
+    budget: StepBudget | None = None,
 ) -> Tri:
     """Whether a ``Resource`` pattern matches an ARN.
 
     ``arn`` is literal text: a ``*`` in it is an asterisk, not a wildcard. It
     may hold unresolved segments, for example the ARN of a resource that the
     same template creates.
+
+    With ``not_resource`` the pattern is one of a ``NotResource`` element, and
+    the answer is still whether the pattern matches: the caller turns it
+    around. Such a pattern has two readings where the colon rule is not
+    settled, see :func:`arn_wildcard_crosses_colon`, and a match under one of
+    them only is ``MAYBE``, also when all the text is known.
     """
-    return _matches(_segments(pattern), _segments(arn), False, budget)
+    strict, liberal = (_STRICT, _LIBERAL) if not_resource else (_RESOURCE, _RESOURCE)
+    return _matches(_segments(pattern), _segments(arn), strict, liberal, budget)
 
 
 def action_covers(
@@ -206,20 +266,47 @@ def actions_overlap(
 
 
 def arn_covers(
-    outer: PolicyValue | str, inner: PolicyValue | str, *, budget: StepBudget | None = None
+    outer: PolicyValue | str,
+    inner: PolicyValue | str,
+    *,
+    outer_not_resource: bool = False,
+    inner_not_resource: bool = False,
+    budget: StepBudget | None = None,
 ) -> bool:
     """True when ``outer`` provably matches every ARN that ``inner`` matches.
 
-    False means "not proven", which is not the same as "does not cover".
+    False means "not proven", which is not the same as "does not cover". Say
+    for each pattern whether it stands in a ``NotResource`` element: such a
+    pattern is read as narrowly as the colon rule allows on the outside and as
+    widely on the inside, so that the proof holds under either reading.
     """
-    return _related(_segments(outer), _STRICT, _segments(inner), _LIBERAL, _proof_moves, budget)
+    return _related(
+        _segments(outer),
+        _STRICT if outer_not_resource else _RESOURCE,
+        _segments(inner),
+        _LIBERAL if inner_not_resource else _RESOURCE,
+        _proof_moves,
+        budget,
+    )
 
 
 def arns_overlap(
-    first: PolicyValue | str, second: PolicyValue | str, *, budget: StepBudget | None = None
+    first: PolicyValue | str,
+    second: PolicyValue | str,
+    *,
+    first_not_resource: bool = False,
+    second_not_resource: bool = False,
+    budget: StepBudget | None = None,
 ) -> bool:
-    """False only when no ARN can match both patterns."""
-    return _related(_segments(first), _LIBERAL, _segments(second), _LIBERAL, _meeting_moves, budget)
+    """False only when no ARN can match both patterns, under any reading of either."""
+    return _related(
+        _segments(first),
+        _LIBERAL if first_not_resource else _RESOURCE,
+        _segments(second),
+        _LIBERAL if second_not_resource else _RESOURCE,
+        _meeting_moves,
+        budget,
+    )
 
 
 def texts_equal(
@@ -245,7 +332,7 @@ def has_wildcard(pattern: PolicyValue | str) -> bool:
 
 
 class ArnSet:
-    """The ``Resource`` patterns of one statement, prepared for comparison.
+    """The ``Resource`` or ``NotResource`` patterns of one statement, prepared for comparison.
 
     ``arn_set_covers`` and ``arn_sets_overlap`` answer for two statements what
     ``arn_covers`` and ``arns_overlap`` answer for two patterns, without
@@ -254,12 +341,20 @@ class ArnSet:
     with is kept beside them, so that a pair that cannot fit is passed over
     with two string comparisons. Every lookup and every pair passed over
     still costs a step.
+
+    ``not_resource`` says that the patterns are those of a ``NotResource``
+    element, which the colon rule reads differently. The set stands for what
+    the patterns match either way; turning that around is the caller's part.
     """
 
-    __slots__ = ("everything", "globs", "literals")
+    __slots__ = ("everything", "globs", "literals", "not_resource")
 
     def __init__(
-        self, patterns: Iterable[PolicyValue | str], *, budget: StepBudget | None = None
+        self,
+        patterns: Iterable[PolicyValue | str],
+        *,
+        not_resource: bool = False,
+        budget: StepBudget | None = None,
     ) -> None:
         literals: set[str] = set()
         globs: list[tuple[str, str, PolicyValue]] = []
@@ -277,6 +372,7 @@ class ArnSet:
         self.literals = frozenset(literals)
         self.globs = tuple(globs)
         self.everything = everything
+        self.not_resource = not_resource
 
     def __len__(self) -> int:
         return len(self.literals) + len(self.globs)
@@ -290,12 +386,22 @@ def arn_set_covers(outer: ArnSet, inner: ArnSet, *, budget: StepBudget | None = 
     _charge(budget)
     if outer.everything:
         return True
+
+    def covers(wide: PolicyValue, narrow: PolicyValue | str) -> bool:
+        return arn_covers(
+            wide,
+            narrow,
+            outer_not_resource=outer.not_resource,
+            inner_not_resource=inner.not_resource,
+            budget=budget,
+        )
+
     for text in inner.literals:
         _charge(budget, 1 + len(outer.globs))
         if text in outer.literals:
             continue
         if not any(
-            text.startswith(head) and text.endswith(tail) and arn_covers(wide, text, budget=budget)
+            text.startswith(head) and text.endswith(tail) and covers(wide, text)
             for head, tail, wide in outer.globs
         ):
             return False
@@ -303,9 +409,7 @@ def arn_set_covers(outer: ArnSet, inner: ArnSet, *, budget: StepBudget | None = 
         # Plain text matches itself alone, so it covers no pattern that matches more
         _charge(budget, 1 + len(outer.globs))
         if not any(
-            head.startswith(wide_head)
-            and tail.endswith(wide_tail)
-            and arn_covers(wide, narrow, budget=budget)
+            head.startswith(wide_head) and tail.endswith(wide_tail) and covers(wide, narrow)
             for wide_head, wide_tail, wide in outer.globs
         ):
             return False
@@ -329,7 +433,9 @@ def arn_sets_overlap(first: ArnSet, second: ArnSet, *, budget: StepBudget | None
                 if (
                     text.startswith(head)
                     and text.endswith(tail)
-                    and arns_overlap(pattern, text, budget=budget)
+                    and arns_overlap(
+                        pattern, text, first_not_resource=one.not_resource, budget=budget
+                    )
                 ):
                     return True
     for head, tail, pattern in first.globs:
@@ -338,7 +444,13 @@ def arn_sets_overlap(first: ArnSet, second: ArnSet, *, budget: StepBudget | None
             if (
                 (head.startswith(other_head) or other_head.startswith(head))
                 and (tail.endswith(other_tail) or other_tail.endswith(tail))
-                and arns_overlap(pattern, counterpart, budget=budget)
+                and arns_overlap(
+                    pattern,
+                    counterpart,
+                    first_not_resource=first.not_resource,
+                    second_not_resource=second.not_resource,
+                    budget=budget,
+                )
             ):
                 return True
     return False
@@ -452,14 +564,20 @@ _CHAR, _ONE, _RUN, _SYM = range(4)
 _ANY_RUN: _Token = (_RUN, "", True)
 
 # How a value is compiled.
-#   _LITERAL  every known character stands for itself
-#   _ACTION   a pattern whose wildcards match any character
-#   _STRICT   an ARN pattern; a wildcard the segment rule cannot place stops at a colon
-#   _LIBERAL  an ARN pattern; such a wildcard matches a colon
-_LITERAL, _ACTION, _STRICT, _LIBERAL = range(4)
+#   _LITERAL   every known character stands for itself
+#   _ACTION    an action pattern: compared in lower case, wildcards match any character
+#   _RESOURCE  an ARN pattern of a Resource element
+#   _STRICT    an ARN pattern of a NotResource element, read narrowly: a wildcard
+#              the colon rule does not decide stops at a colon
+#   _LIBERAL   the same, read widely: such a wildcard matches a colon
+# The colon rule itself is asked for every wildcard of the three ARN modes.
+_LITERAL, _ACTION, _RESOURCE, _STRICT, _LIBERAL = range(5)
 # Where an unresolved segment of an action pattern stands: wildcards mean the same
 # everywhere in an action, and an action holds no policy variable
 _IN_ACTION = "action"
+# Where an unresolved segment of an ARN pattern stands when the colon rule lets a
+# wildcard there match a colon whatever follows it
+_ANYWHERE = "resource"
 
 
 def _charge(budget: StepBudget | None, steps: int = 1) -> None:
@@ -588,9 +706,10 @@ def _symbol(part: Unresolved, mode: int, place: str, plain: frozenset[str]) -> _
     pattern the segment matches text of any shape. Between two patterns it
     matches the same texts in both when the wildcards and variables it may
     hold mean the same in both. That is certain when the segment is at the
-    same ``place``: anywhere in an action, in the resource part of an ARN,
-    where a wildcard matches everything, or in the same ARN segment and
-    followed alike. The payload is the place and the reference; no place
+    same ``place``: anywhere in an action, anywhere the colon rule lets a
+    wildcard match everything (all of a ``Resource`` pattern, and the
+    resource part of a ``NotResource`` pattern), or in the same ARN segment
+    and followed alike. The payload is the place and the reference; no place
     starts with ``=`` or holds the separator, so no two kinds of payload can
     be taken for each other whatever a reference is called.
     """
@@ -603,23 +722,60 @@ def _symbol(part: Unresolved, mode: int, place: str, plain: frozenset[str]) -> _
     return (_SYM, f"{place}\0{part.ref}" if place and part.ref else "", True)
 
 
-def _place(segments: _Segments, position: int, colons: int, hidden: bool) -> str:
+def _place(
+    not_resource: bool,
+    segments: _Segments,
+    position: int,
+    colons: int,
+    hidden: bool,
+    follows: bool | None,
+) -> str:
     """Where in an ARN pattern the unresolved segment at ``position`` stands.
 
     Empty when that is not known. Two segments with the same place give the
-    wildcards inside them the same reach.
+    wildcards inside them the same reach, whichever way the colon rule is
+    read: the place names everything the rule looks at. ``follows`` says
+    whether a colon follows the segment in the pattern.
     """
-    if colons >= 5:
-        return "resource"
-    if hidden:
+    segment = None if hidden and colons < 5 else colons
+    # A wildcard inside the text may have a colon of that text after it
+    if arn_wildcard_crosses_colon(not_resource, segment, None):
+        return _ANYWHERE
+    if segment is None or follows is None:
         return ""
     if position + 1 == len(segments):
-        return f"{colons}:"
-    following = segments[position + 1]
-    if isinstance(following, Unresolved):
-        return ""
-    # A star that ends the text ends its ARN segment only when a colon follows
-    return f"{colons}:" if following.text[0] == ":" else f"{colons}"
+        after = "$"
+    else:
+        following = segments[position + 1]
+        if isinstance(following, Unresolved):
+            return ""
+        after = ":" if following.text[0] == ":" else "."
+    return f"{colons}{after}{'+' if follows else '-'}"
+
+
+def _colon_after(segments: _Segments, plain: frozenset[str]) -> list[bool | None]:
+    """For each segment, whether a colon follows it in the pattern.
+
+    None when unresolved text that follows may hold one: text that is not
+    ``literal`` may hold anything, and ``literal`` text may come without a
+    count.
+    """
+    after: list[bool | None] = []
+    found: bool | None = False
+    for part in reversed(segments):
+        after.append(found)
+        if found:
+            continue
+        if isinstance(part, Known):
+            if ":" in part.text:
+                found = True
+        elif (part.literal or part.ref in plain) and part.colons is not None:
+            if part.colons:
+                found = True
+        else:
+            found = None
+    after.reverse()
+    return after
 
 
 def _compile(
@@ -633,19 +789,25 @@ def _compile(
     """Tokens for a value without its first ``front`` and its last ``back`` characters.
 
     ``plain`` are the references known to be ``literal`` text, see
-    ``_plain_refs``. For an ARN pattern, where
-    :func:`arn_wildcard_crosses_colon` cannot decide, the mode picks the
-    reading: ``_LIBERAL`` lets the wildcard match a colon (the most text, for
-    proving that nothing matches), the strict modes do not (the least text,
-    for proving a match).
+    ``_plain_refs``. For an ARN pattern, :func:`arn_wildcard_crosses_colon`
+    is asked about every wildcard, with the whole pattern in view, the
+    characters left out at either end included. Where it does not decide, the
+    mode picks the reading: ``_STRICT`` stops the wildcard at a colon (the
+    least text, for proving a match), the other modes let it match one (the
+    most text, for proving that nothing matches).
     """
     tokens: list[_Token] = []
     final = len(segments) - 1
+    not_resource = mode in (_STRICT, _LIBERAL)
+    follows = _colon_after(segments, plain) if mode >= _RESOURCE else []
     colons = 0  # colons before the current position, as far as they are known
     hidden = False  # text that may hold any number of colons came before
     for position, part in enumerate(segments):
         if isinstance(part, Unresolved):
-            tokens.append(_symbol(part, mode, _place(segments, position, colons, hidden), plain))
+            place = ""
+            if mode >= _RESOURCE:
+                place = _place(not_resource, segments, position, colons, hidden, follows[position])
+            tokens.append(_symbol(part, mode, place, plain))
             if part.colons is not None and (part.literal or part.ref in plain):
                 colons += part.colons
             else:
@@ -669,7 +831,7 @@ def _compile(
                     tokens.append((_CHAR, char, False))
             continue
         colons += text.count(":", 0, start)
-        last = len(text) - 1
+        last_colon = text.rfind(":")
         for index in range(start, stop):
             char = text[index]
             if char == ":":
@@ -679,13 +841,9 @@ def _compile(
                 # Hidden colons can only push a wildcard further right, and from
                 # the fifth colon on it is in the resource part either way
                 segment = None if hidden and colons < 5 else colons
-                ends: bool | None
-                if index < last:
-                    ends = text[index + 1] == ":"
-                else:
-                    ends = True if position == final else None
-                crosses = arn_wildcard_crosses_colon(char, segment, ends)
-                colon = mode == _LIBERAL if crosses is None else crosses
+                later = True if index < last_colon else follows[position]
+                crosses = arn_wildcard_crosses_colon(not_resource, segment, later)
+                colon = mode != _STRICT if crosses is None else crosses
                 _append(tokens, (_RUN if char == "*" else _ONE, "", colon))
             else:
                 tokens.append((_CHAR, char, False))
@@ -701,10 +859,17 @@ def _append(tokens: list[_Token], token: _Token) -> None:
         tokens.append(token)
 
 
-def _matches(pattern: _Segments, text: _Segments, action: bool, budget: StepBudget | None) -> Tri:
-    """Match a pattern against literal text."""
+def _matches(
+    pattern: _Segments, text: _Segments, strict: int, liberal: int, budget: StepBudget | None
+) -> Tri:
+    """Match a pattern against literal text.
+
+    ``strict`` and ``liberal`` are the modes of the two readings of the
+    pattern: the one that proves a match and the one that rules one out. They
+    are the same mode where a pattern has one reading only.
+    """
     _charge(budget)
-    shape, plain = _ends(pattern, True, action), _ends(text, False)
+    shape, plain = _ends(pattern, True, strict == _ACTION), _ends(text, False)
     if shape[4] and plain[4]:
         return Tri.YES if shape[0] == plain[0] else Tri.NO
     common = _common(shape, plain)
@@ -712,23 +877,21 @@ def _matches(pattern: _Segments, text: _Segments, action: bool, budget: StepBudg
         return Tri.NO
     front, back = common
     stands = _plain_refs(pattern, text)
-    strict = _compile(pattern, _ACTION if action else _STRICT, front, back, stands, budget)
+    proof = _compile(pattern, strict, front, back, stands, budget)
     exact = _is_known(pattern) and plain[4]
-    if len(strict) == 1 and strict[0][0] == _RUN:
+    if len(proof) == 1 and proof[0][0] == _RUN:
         # One star between text that fits: no need to look at each character
-        if strict[0][2]:
+        if proof[0][2] or (exact and ":" not in plain[0][front : len(plain[0]) - back]):
             return Tri.YES
-        if exact:
-            middle = plain[0][front : len(plain[0]) - back]
-            return Tri.NO if ":" in middle else Tri.YES
     literal = _compile(text, _LITERAL, front, back, stands, budget)
-    if _search(strict, literal, _proof_moves, budget):
+    if _search(proof, literal, _proof_moves, budget):
         return Tri.YES
-    if exact:
-        # Nothing on either side is unresolved, so the proof search settles it
+    wide = proof if liberal == strict else _compile(pattern, liberal, front, back, stands, budget)
+    if exact and wide == proof:
+        # Nothing on either side is unresolved and the pattern has one reading,
+        # so the proof search settles it
         return Tri.NO
-    liberal = strict if action else _compile(pattern, _LIBERAL, front, back, stands, budget)
-    return Tri.MAYBE if _search(liberal, literal, _meeting_moves, budget) else Tri.NO
+    return Tri.MAYBE if _search(wide, literal, _meeting_moves, budget) else Tri.NO
 
 
 def _related(

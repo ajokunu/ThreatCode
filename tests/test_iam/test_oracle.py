@@ -16,15 +16,18 @@ are checked:
   AWS allows stays inside MAY and nothing AWS denies becomes ``definite``.
 
 A request AWS refused to evaluate has no decisions to compare. For such a case
-the evaluator must not report a ``definite`` allow either.
+the evaluator must not report a ``definite`` allow, and where the refusal is a
+verdict on a policy the evaluator must find that policy unreadable too:
+``REFUSALS`` says which messages of AWS are such a verdict.
 
-Soundness, completeness and masking have no exceptions. The two places where
-the evaluator may differ on purpose are listed in one table, ``EXCEPTIONS``.
-A case whose AWS answer is not authoritative is left out by a caveat in the
-corpus, which cites why; see ``scripts/iam_oracle_corpus.py``.
+Soundness, completeness, masking and the refusals have no exceptions. The one
+place where the evaluator may differ on purpose, by being more careful than
+the simulator on a plain case, is the table ``EXCEPTIONS``. A case whose AWS
+answer is not authoritative as a whole is left out by a caveat in the corpus,
+which cites why; see ``scripts/iam_oracle_corpus.py``.
 
-Until ``recorded.json`` exists the comparison is one skipped test, never a
-silent pass. ``RECORDING_REQUIRED`` turns that skip into a failure.
+The recording is committed. Without ``recorded.json`` the comparison fails; it
+is never skipped and never a silent pass.
 """
 
 from __future__ import annotations
@@ -57,9 +60,10 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "iam_oracle"
 CASES_PATH = FIXTURES / oracle.CASES_NAME
 RECORDED_PATH = FIXTURES / oracle.RECORDED_NAME
 
-# Set this to True in the commit that adds recorded.json. From then on a
-# missing recording fails the comparison instead of skipping it.
-RECORDING_REQUIRED = False
+# recorded.json is committed (fd9600a), so a missing recording is a failure.
+# There is no skip path left for this to switch: it states the fact, and a test
+# below holds the comparison to it.
+RECORDING_REQUIRED = True
 
 NOT_RECORDED = (
     "tests/fixtures/iam_oracle/recorded.json does not exist: the IAM evaluator has not been "
@@ -67,19 +71,119 @@ NOT_RECORDED = (
     "`python scripts/record_iam_oracle.py record --profile NAME`."
 )
 
+_GUIDE = "https://docs.aws.amazon.com/IAM/latest/UserGuide"
+_NOT_RESOURCE = (
+    "The simulator matches a NotResource pattern segment by segment: a wildcard before the "
+    "resource part does not match a colon while a colon follows it in the pattern, so this "
+    "pattern excludes no table and every request is allowed. The IAM User Guide defines the "
+    'element as one that "explicitly matches every resource except those specified" '
+    f"({_GUIDE}/reference_policies_elements_notresource.html), and in a Resource element the "
+    "same pattern does match the table ({same}). The evaluator takes neither reading as "
+    "proven: the table may be excluded, so the Allow on it is unknown."
+)
+_DENY_NOT_PRINCIPAL = (
+    "The simulator lets {caller} through a Deny whose NotPrincipal lists a service only. The "
+    'IAM User Guide says the element denies "access to all principals except the principal '
+    'specified" and counts an AWS service among the principals '
+    f"({_GUIDE}/reference_policies_elements_notprincipal.html), which denies this caller; "
+    "the simulator cannot be asked as a service at all (CallerArn is a user, group or role). "
+    "The evaluator keeps the Deny possible: conditional."
+)
+_ALLOW_NOT_PRINCIPAL = (
+    'The simulator reads an Allow with NotPrincipal as "everyone but", which lets {caller} '
+    'in. The IAM User Guide: "NotPrincipal must be used with "Effect":"Deny". Using it with '
+    f'"Effect":"Allow" is not supported." ({_GUIDE}/reference_policies_elements_notprincipal'
+    ".html). The evaluator does not promise access that AWS documents as unsupported: unknown."
+)
+_LITERAL_WILDCARD = (
+    "AWS reads {variable} as the literal character, so the one ARN that ends in it is allowed "
+    f'("Special characters", {_GUIDE}/reference_policies_variables.html). A pattern of the '
+    "evaluator cannot spell a wildcard character that stands for itself, so the variable "
+    "stays unresolved text and the request is unknown: careful, never wrong. A segment for "
+    "verbatim text in PolicyValue would make it exact."
+)
+
 # THE ONE TABLE of cases in which the evaluator differs from AWS on purpose.
-# Case id -> the reason. A case can be listed for one of two things:
-#
-# - It is a plain case (no condition, no policy variable, no boundary, no
-#   context entry, no caveat), AWS allows a request, and the evaluator keeps
-#   that request out of `definite`: it is more careful than AWS.
-# - AWS refused the request instead of evaluating it, and the evaluator still
-#   reports a `definite` allow: it reads a policy that AWS does not accept.
+# Case id -> the reason, which cites the AWS documentation it rests on. A case
+# can be listed for one thing only: it is a plain case (no condition, no policy
+# variable, no boundary, no context entry, no caveat), AWS allows a request,
+# and the evaluator keeps that request in MAY and out of `definite`. It is more
+# careful than the simulator, because the simulator is not the last word on
+# that request or because the evaluator cannot express it.
 #
 # A listed case that does not need its row fails, so the table cannot go
-# stale. A `definite` that AWS denies, and an AWS allow outside MAY, can never
-# be listed.
-EXCEPTIONS: dict[str, str] = {}
+# stale. A `definite` that AWS denies or refuses, and an AWS allow outside MAY,
+# can never be listed.
+EXCEPTIONS: dict[str, str] = {
+    "not-resource-dynamodb-allow-03": _NOT_RESOURCE.format(same="recorded: arn-dynamodb-29"),
+    "not-resource-dynamodb-allow-04": _NOT_RESOURCE.format(same="recorded: arn-dynamodb-37"),
+    "resource-policy-s3-role-deny-not-principal-service": _DENY_NOT_PRINCIPAL.format(
+        caller="a role"
+    ),
+    "resource-policy-s3-user-deny-not-principal-service": _DENY_NOT_PRINCIPAL.format(
+        caller="a user"
+    ),
+    "resource-policy-s3-role-allow-not-principal-other-role": _ALLOW_NOT_PRINCIPAL.format(
+        caller="a role that is not the one listed"
+    ),
+    "resource-policy-s3-role-allow-not-principal-foreign-root": _ALLOW_NOT_PRINCIPAL.format(
+        caller="a role of an account that is not the one listed"
+    ),
+    "resource-policy-s3-user-allow-not-principal-other-role": _ALLOW_NOT_PRINCIPAL.format(
+        caller="a user, who is not the role listed"
+    ),
+    "resource-policy-s3-user-allow-not-principal-foreign-root": _ALLOW_NOT_PRINCIPAL.format(
+        caller="a user of an account that is not the one listed"
+    ),
+    "variable-star-2012-special": _LITERAL_WILDCARD.format(variable="${*}"),
+    "variable-question-2012-special": _LITERAL_WILDCARD.format(variable="${?}"),
+}
+
+# What a refusal by AWS says, by its message. A request is refused for one of
+# two reasons, and only the first is a verdict on a policy of the case:
+#
+# - POLICY_REFUSED: AWS found a policy of the request invalid. IAM does not
+#   store such a policy, so nothing can be attached that says what it says, and
+#   the evaluator must not read it either: every probe is answered through an
+#   unreadable policy, `unknown` at most.
+# - REQUEST_REFUSED: the simulator cannot take the request, although IAM takes
+#   each policy of it. That says nothing about the policies.
+#
+# In every compared case a `definite` answer for a refused request is a
+# failure. A message that is not listed here fails the comparison until someone
+# decides which of the two it is.
+#
+# Not compared are the cases under a caveat for the whole case, here as
+# everywhere. Five of them are refused (the key policies with Resource "*"),
+# and for three the evaluator says `definite`: the key policy names the caller,
+# or names its account beside an identity grant, which the AWS KMS Developer
+# Guide says allows the request, and the simulator never got as far as reading
+# either policy.
+POLICY_REFUSED = "the policy is not valid"
+REQUEST_REFUSED = "the simulator does not take the request"
+REFUSALS: dict[str, str] = {
+    # 36 cases: an identity policy (item N of PolicyInputList) is malformed
+    "Policy input list item # has invalid content": POLICY_REFUSED,
+    # 6 cases: a malformed resource policy, and an identity policy that holds an
+    # element twice or beside its Not form
+    "Invalid Resource Policy.": POLICY_REFUSED,
+    # 4 cases: a Federated or CanonicalUser principal in a resource policy. The
+    # simulator takes neither kind, wherever the policy is attached; Amazon S3
+    # takes CanonicalUser in a bucket policy, and Federated is documented for
+    # trust policies (reference_policies_elements_principal.html)
+    "Principal Id must be an ARN, an account Id or a '*'.": REQUEST_REFUSED,
+    # 5 cases, all under a caveat: a key policy whose Resource is "*", which is
+    # what the AWS KMS Developer Guide prescribes for a key policy
+    "ResourceNames are not in a valid ARN format: *.": REQUEST_REFUSED,
+}
+_ITEM_NUMBER = re.compile(r"(?<=item )\d+")
+
+
+def refusal_kind(outcome: Any) -> str | None:
+    """Which kind of refusal a rejected outcome is; None for a message not in ``REFUSALS``."""
+    message = _ITEM_NUMBER.sub("#", outcome.error_message or "")
+    return REFUSALS.get(message)
+
 
 Probe = tuple[str, str]
 
@@ -291,7 +395,10 @@ class Comparison:
     ``unsound``, ``incomplete``, ``masked`` and ``unanswered`` are failures
     whatever the case. ``cautious`` (AWS allows, the evaluator does not say
     ``definite``) fails exactness on a plain case only. ``refused`` is filled
-    in place of all others when AWS did not evaluate the request.
+    in place of all others when AWS did not evaluate the request, and is a
+    failure whatever the case as well: a ``definite`` answer for a refused
+    request, a policy AWS found invalid that the evaluator reads all the same,
+    or a refusal that ``REFUSALS`` does not know.
     """
 
     unsound: tuple[str, ...] = ()
@@ -311,13 +418,21 @@ def compare(case: Any, outcome: Any) -> Comparison:
     found = decisions(case, documents(case))
     if outcome.kind == oracle.REJECTED:
         said = f"AWS refused the request ({outcome.error_code}: {outcome.error_message!r})"
-        return Comparison(
-            refused=tuple(
-                f"{_name(probe)}: {said}, the evaluator says definite"
+        kind = refusal_kind(outcome)
+        refused = [
+            f"{_name(probe)}: {said}, the evaluator says definite"
+            for probe, decision in found.items()
+            if decision.must
+        ]
+        if kind is None:
+            refused.append(f"{said}: REFUSALS does not say what this message means")
+        elif kind == POLICY_REFUSED:
+            refused += [
+                f"{_name(probe)}: {said}, the evaluator reads every policy of the case"
                 for probe, decision in found.items()
-                if decision.must
-            )
-        )
+                if not decision.must and not any(grant.opaque for grant in decision.grants)
+            ]
+        return Comparison(refused=tuple(refused))
 
     unsound, incomplete, unanswered, cautious, masked = [], [], [], [], []
     answers: dict[Probe, str | None] = {}
@@ -385,12 +500,10 @@ def problems(case: Any, outcome: Any, exceptions: Mapping[str, str] | None = Non
             "if the simulator cannot answer for this resource, give the case a caveat in "
             "scripts/iam_oracle_corpus.py that cites why"
         )
-    if outcome.kind == oracle.REJECTED:
-        check, excusable = "refused by AWS", found.refused
-    else:
-        check, excusable = "exactness", found.cautious if is_plain(case) else ()
+    lines += [f"refused by AWS: {line}" for line in found.refused]
+    excusable = found.cautious if is_plain(case) else ()
     if excusable and not listed:
-        lines += [f"{check}: {line}" for line in excusable]
+        lines += [f"exactness: {line}" for line in excusable]
         lines.append(f'if that is intended, add EXCEPTIONS[{case.id!r}] = "<the reason>"')
     elif listed and not excusable:
         lines.append(not_needed)
@@ -414,10 +527,9 @@ def _report(case: Any, lines: list[str]) -> str:
 
 
 def recorded_cases() -> list[Any]:
-    """One test per recorded case, or one skipped (later: failing) test when nothing is recorded."""
+    """One test per recorded case, or one test that fails when nothing is recorded."""
     if OUTCOMES is None:
-        skip = [] if RECORDING_REQUIRED else [pytest.mark.skip(reason=NOT_RECORDED)]
-        return [pytest.param("", id="not-recorded", marks=skip)]
+        return [pytest.param("", id="not-recorded")]
     return [
         pytest.param(case_id, id=case_id)
         for case_id, outcome in OUTCOMES.items()
@@ -435,10 +547,8 @@ def test_the_evaluator_agrees_with_aws(case_id: str) -> None:
 
 
 def test_the_recording_covers_the_corpus() -> None:
-    """Fails when both files exist and disagree on a case, by id or by content hash."""
-    if RECORDED is None:
-        # Nothing to hold against the cases yet; the comparison above reports the missing file
-        return
+    """Fails when the two files disagree on a case, by id or by content hash."""
+    assert RECORDED is not None, NOT_RECORDED
     gaps = oracle.coverage_problems(list(CASES.values()), RECORDED)
     assert not gaps, (
         f"recorded.json does not cover cases.json in {len(gaps)} places; run "
@@ -448,10 +558,34 @@ def test_the_recording_covers_the_corpus() -> None:
 
 
 def test_the_exception_table_names_cases_it_can_apply_to() -> None:
+    assert OUTCOMES is not None, NOT_RECORDED
     for case_id, reason in EXCEPTIONS.items():
         assert case_id in CASES, f"{case_id} is listed in EXCEPTIONS, but is not a case"
-        assert reason.strip(), f"{case_id} is listed in EXCEPTIONS without a reason"
-        assert OUTCOMES is None or case_id in OUTCOMES, f"{case_id} is listed, but not recorded"
+        assert case_id in OUTCOMES, f"{case_id} is listed, but not recorded"
+        assert OUTCOMES[case_id].kind == oracle.EVALUATED, f"{case_id}: AWS refused it"
+        assert is_plain(CASES[case_id]), f"{case_id} is not held to exactness, so needs no row"
+        assert "docs.aws.amazon.com" in reason, f"{case_id}: the reason cites no AWS document"
+        assert "{" not in reason.replace("${*}", "").replace("${?}", ""), reason
+
+
+def test_every_refusal_of_the_recording_is_one_the_comparison_knows() -> None:
+    """Fails when AWS refused a request with a message ``REFUSALS`` does not classify."""
+    assert RECORDED is not None, NOT_RECORDED
+    refused = [outcome for outcome in RECORDED if outcome.kind == oracle.REJECTED]
+    kinds = [refusal_kind(outcome) for outcome in refused]
+    unknown = sorted({o.error_message for o, kind in zip(refused, kinds) if kind is None})
+    assert not unknown, f"decide in REFUSALS what these refusals mean: {unknown}"
+    # Every message of the table is one AWS gave: the table names nothing made up
+    assert {_ITEM_NUMBER.sub("#", o.error_message) for o in refused} == set(REFUSALS)
+    assert (kinds.count(POLICY_REFUSED), kinds.count(REQUEST_REFUSED)) == (42, 9)
+    # A request the simulator does not take is under a caveat, or names a principal
+    # of a type that only a resource policy of some services takes
+    for outcome, kind in zip(refused, kinds):
+        case = CASES[outcome.case_id]
+        if kind == REQUEST_REFUSED and case.caveat is None:
+            assert '"Federated"' in case.resource_policy or '"CanonicalUser"' in (
+                case.resource_policy
+            )
 
 
 def own_answers(case: Any, held: str) -> Any:
@@ -516,12 +650,16 @@ OUTSIDE = "arn:aws:s3:::oracle-logs/reports/q1.csv"
 MFA = {"Bool": {"aws:MultiFactorAuthPresent": "true"}}
 CALLER = "arn:aws:iam::123456789012:role/oracle-caller"
 IDLE = {"Effect": "Allow", "Action": "ec2:DescribeRegions", "Resource": "*"}
-ACCOUNT_GRANT = {
+# An Allow for everyone but another role: AWS documents it as not supported, the
+# simulator lets the caller in, and the evaluator says unknown
+UNSUPPORTED_GRANT = {
     "Effect": "Allow",
-    "Principal": {"AWS": "123456789012"},
+    "NotPrincipal": {"AWS": "arn:aws:iam::123456789012:role/oracle-bystander"},
     "Action": "s3:GetObject",
     "Resource": f"{BUCKET}/*",
 }
+INVALID_POLICY = "Policy input list item 1 has invalid content"
+NO_SUCH_REQUEST = "Principal Id must be an ARN, an account Id or a '*'."
 
 
 def _policy(*statements: dict[str, Any]) -> str:
@@ -558,9 +696,9 @@ def _answered(case: Any, allowed: tuple[str, ...]) -> Any:
     return oracle.Outcome(case.id, case.digest(), oracle.EVALUATED, answers=answers)
 
 
-def _refused(case: Any) -> Any:
+def _refused(case: Any, message: str = INVALID_POLICY) -> Any:
     return oracle.Outcome(
-        case.id, case.digest(), oracle.REJECTED, error_code="InvalidInput", error_message="no"
+        case.id, case.digest(), oracle.REJECTED, error_code="InvalidInput", error_message=message
     )
 
 
@@ -612,15 +750,17 @@ class TestTheComparisonNoticesDisagreement:
         assert len(cautious) == 1 and "conditional" in cautious[0]
 
     def test_a_cautious_answer_on_a_plain_case_has_to_be_listed(self) -> None:
-        # The resource policy names the account, which the evaluator caps at conditional
-        case = _case(_policy(IDLE), resource_policy=_policy(ACCOUNT_GRANT), caller_arn=CALLER)
+        unsupported = _policy(UNSUPPORTED_GRANT)
+        case = _case(_policy(IDLE), resource_policy=unsupported, caller_arn=CALLER)
         outcome = _answered(case, (INSIDE,))
         assert is_plain(case)
         lines = problems(case, outcome, {})
         assert _checks(lines) == ["exactness"]
-        assert "the evaluator says conditional" in lines[0]
+        assert "the evaluator says unknown" in lines[0]
         assert lines[1].endswith("""add EXCEPTIONS['hand-made'] = "<the reason>\"""")
-        assert problems(case, outcome, {case.id: "an account principal may only delegate"}) == []
+        assert problems(case, outcome, {case.id: "AWS does not support this Allow"}) == []
+        # Where AWS denies the request, the careful answer needs no row
+        assert problems(case, _answered(case, ()), {}) == []
 
     def test_a_listed_exception_that_is_not_needed_fails(self) -> None:
         agreeing = _case(_policy(_allow()))
@@ -632,20 +772,44 @@ class TestTheComparisonNoticesDisagreement:
             lines = problems(case, outcome, {case.id: "out of date"})
             assert len(lines) == 1 and "remove it" in lines[0]
 
-    def test_a_definite_allow_for_a_request_aws_refused_has_to_be_listed(self) -> None:
+    @pytest.mark.parametrize("message", [INVALID_POLICY, NO_SUCH_REQUEST, "something new"])
+    def test_a_definite_allow_for_a_request_aws_refused_fails_and_cannot_be_listed(
+        self, message: str
+    ) -> None:
         case = _case(_policy(_allow()))
-        outcome = _refused(case)
+        outcome = _refused(case, message)
         lines = problems(case, outcome, {})
-        assert _checks(lines) == ["refused by AWS"]
-        assert "InvalidInput: 'no'" in lines[0] and INSIDE in lines[0]
-        assert "EXCEPTIONS['hand-made']" in lines[1]
-        assert problems(case, outcome, {case.id: "AWS wants a Sid here"}) == []
+        assert _checks(lines)[0] == "refused by AWS"
+        assert f"InvalidInput: {message!r}" in lines[0] and INSIDE in lines[0]
+        assert "the evaluator says definite" in lines[0]
+        assert not any("EXCEPTIONS" in line for line in lines)
+        # Listing the case does not excuse it
+        listed = problems(case, outcome, {case.id: "AWS wants a Sid here"})
+        assert listed[: len(lines)] == lines and "remove it" in listed[-1]
 
-    def test_a_refused_policy_the_evaluator_cannot_read_either_is_fine(self) -> None:
+    def test_a_policy_aws_refuses_has_to_be_unreadable_to_the_evaluator_too(self) -> None:
         case = _case(_policy(_allow()), "this is not a policy")
         assert problems(case, _refused(case), {}) == []
+        # Read as a policy that allows nothing, or as a conditional grant: both
+        # report on a policy that cannot be attached
+        nothing = _case(_policy(IDLE))
         conditional = _case(_policy(_allow(Condition=MFA)))
-        assert problems(conditional, _refused(conditional), {}) == []
+        for read in (nothing, conditional):
+            lines = problems(read, _refused(read), {})
+            assert set(_checks(lines)) == {"refused by AWS"}
+            assert "the evaluator reads every policy of the case" in lines[0]
+
+    def test_a_request_the_simulator_does_not_take_says_nothing_about_the_policies(self) -> None:
+        for allowed in (_case(_policy(IDLE)), _case(_policy(_allow(Condition=MFA)))):
+            assert problems(allowed, _refused(allowed, NO_SUCH_REQUEST), {}) == []
+
+    def test_a_refusal_with_a_message_nobody_classified_fails(self) -> None:
+        case = _case("this is not a policy")
+        other_item = "Policy input list item 12 has invalid content"
+        assert problems(case, _refused(case, other_item), {}) == []
+        lines = problems(case, _refused(case, "something new"), {})
+        assert _checks(lines) == ["refused by AWS"]
+        assert "REFUSALS does not say what this message means" in lines[0]
 
     def test_a_probe_without_an_answer_fails(self) -> None:
         case = _case(_policy(_allow()))
@@ -690,8 +854,8 @@ class TestTheComparisonNoticesDisagreement:
 
     def test_a_caveat_on_exactness_keeps_soundness_and_completeness(self) -> None:
         narrow = oracle.Caveat("exactness", "the answer is partial", "https://example.com")
-        account = _policy(ACCOUNT_GRANT)
-        cautious = _case(_policy(IDLE), resource_policy=account, caller_arn=CALLER, caveat=narrow)
+        grant = _policy(UNSUPPORTED_GRANT)
+        cautious = _case(_policy(IDLE), resource_policy=grant, caller_arn=CALLER, caveat=narrow)
         assert not is_plain(cautious)
         assert problems(cautious, _answered(cautious, (INSIDE,)), {}) == []
         unsound = _case(_policy(_allow()), caveat=narrow)
@@ -772,25 +936,27 @@ class TestTheComparisonNoticesDisagreement:
 
 
 class TestTheMissingRecording:
-    def test_it_is_one_skip_with_the_reason(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(f"{__name__}.OUTCOMES", None)
-        monkeypatch.setattr(f"{__name__}.RECORDING_REQUIRED", False)
-        (only,) = recorded_cases()
-        assert only.id == "not-recorded"
-        (mark,) = only.marks
-        assert mark.name == "skip" and mark.kwargs == {"reason": NOT_RECORDED}
-        assert "recorded.json does not exist" in NOT_RECORDED
-        assert "record_iam_oracle.py record --profile" in NOT_RECORDED
+    def test_the_recording_is_there(self) -> None:
+        assert RECORDING_REQUIRED
+        assert RECORDED is not None and OUTCOMES is not None, NOT_RECORDED
+        assert len(OUTCOMES) == len(CASES) == 880
 
-    def test_it_is_a_failure_once_the_recording_is_required(
+    def test_it_is_a_failure_with_the_reason_and_never_a_skip(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(f"{__name__}.OUTCOMES", None)
-        monkeypatch.setattr(f"{__name__}.RECORDING_REQUIRED", True)
+        monkeypatch.setattr(f"{__name__}.RECORDED", None)
         (only,) = recorded_cases()
-        assert not only.marks
-        with pytest.raises(AssertionError, match="recorded.json does not exist"):
-            test_the_evaluator_agrees_with_aws(*only.values)
+        assert only.id == "not-recorded" and not only.marks
+        assert "record_iam_oracle.py record --profile" in NOT_RECORDED
+        for check in (
+            lambda: test_the_evaluator_agrees_with_aws(*only.values),
+            test_the_recording_covers_the_corpus,
+            test_the_exception_table_names_cases_it_can_apply_to,
+            test_every_refusal_of_the_recording_is_one_the_comparison_knows,
+        ):
+            with pytest.raises(AssertionError, match="recorded.json does not exist"):
+                check()
 
     def test_a_recording_is_compared_case_by_case(self, monkeypatch: pytest.MonkeyPatch) -> None:
         first, second, third = list(CASES.values())[:3]

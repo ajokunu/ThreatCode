@@ -1,18 +1,22 @@
 """IAM policy documents as immutable, typed values.
 
-``parse_policy`` turns a policy as it appears in infrastructure code (a JSON
-string, a mapping already loaded from JSON or YAML, one statement, or a list of
-statements) into a :class:`Policy`. Nothing here decides what a policy allows;
-that is ``threatcode.iam.evaluate``.
+``parse_policy`` turns a policy document as it appears in infrastructure code
+(a JSON string, or a mapping already loaded from JSON or YAML) into a
+:class:`Policy`. Nothing here decides what a policy allows; that is
+``threatcode.iam.evaluate``.
 
-Three things a caller can rely on:
+Five things a caller can rely on:
 
 - A policy that cannot be read is never mistaken for one that allows nothing.
   ``parse_policy`` raises :class:`PolicyParseError`; ``load_policy`` returns an
   :class:`OpaquePolicy` instead, which the evaluator treats as "may allow and
   may deny anything". A caller that knows an unreadable policy holds no Deny
-  says so with ``OpaquePolicy(allow_only=True)``. A :class:`Policy` with no
-  statements allows nothing.
+  says so with ``OpaquePolicy(allow_only=True)``.
+- A policy that AWS refuses is not read either. IAM does not store such a
+  policy, so it cannot be attached to anything, and reporting what it would
+  allow would be reporting on a deployment that cannot exist. Every policy
+  shape that the IAM policy simulator refused as invalid in the recording
+  under ``tests/fixtures/iam_oracle`` raises here; ``parse_policy`` lists them.
 - Text that is not known statically stays visible. Every action, resource,
   principal and condition value is a :class:`PolicyValue`: a sequence of
   :class:`Known` and :class:`Unresolved` segments. A reference resolver builds
@@ -21,15 +25,15 @@ Three things a caller can rely on:
   what its fields promise to the matcher; a resolver that knows less leaves
   them at their defaults, which promise nothing. Text that a resolver puts in
   as known is read as the policy language reads it, ``${...}`` included.
-- The language version is never guessed. A document without ``Version`` is a
-  2008-10-17 policy, as in AWS. Statements handed over without a document
-  have no version at all, and ``${...}`` in them is read both ways at once.
+- The language version is never guessed. A document states it, and one
+  without ``Version`` is a 2008-10-17 policy, as in AWS.
 - Input size is capped (``MAX_*`` below), and no step recurses to a depth the
   input controls.
 
-Element names (``Statement``, ``Effect`` and so on) and ``Allow``/``Deny`` are
-matched exactly as AWS documents them. A document that spells them differently
-is rejected rather than guessed at.
+Element names (``Statement``, ``Effect`` and so on), principal types and
+condition operators are matched exactly as AWS documents them; a document that
+spells them differently is refused, as AWS refuses it. The value of ``Effect``
+is read in any letter case, as AWS reads it.
 """
 
 from __future__ import annotations
@@ -281,6 +285,42 @@ class Principal:
 
 _SET_QUALIFIERS = ("forallvalues:", "foranyvalue:")
 _IF_EXISTS = "ifexists"
+# The condition operators of the policy language, as the IAM User Guide spells
+# them ("IAM JSON policy elements: Condition operators", read 2026-11-20). AWS
+# refuses an operator in another letter case and one it does not know.
+_OPERATORS = frozenset(
+    {
+        "StringEquals",
+        "StringNotEquals",
+        "StringEqualsIgnoreCase",
+        "StringNotEqualsIgnoreCase",
+        "StringLike",
+        "StringNotLike",
+        "NumericEquals",
+        "NumericNotEquals",
+        "NumericLessThan",
+        "NumericLessThanEquals",
+        "NumericGreaterThan",
+        "NumericGreaterThanEquals",
+        "DateEquals",
+        "DateNotEquals",
+        "DateLessThan",
+        "DateLessThanEquals",
+        "DateGreaterThan",
+        "DateGreaterThanEquals",
+        "Bool",
+        "BinaryEquals",
+        "IpAddress",
+        "NotIpAddress",
+        "ArnEquals",
+        "ArnLike",
+        "ArnNotEquals",
+        "ArnNotLike",
+        "Null",
+    }
+)
+_OPERATOR_QUALIFIERS = ("ForAllValues:", "ForAnyValue:")
+_OPERATOR_SUFFIX = "IfExists"
 # Operators that are true when the key is absent because they require a non-match
 _NEGATED_OPERATORS = frozenset(
     {
@@ -415,17 +455,13 @@ class Policy:
     applies the 2008-10-17 rules, under which ``${...}`` is literal text.
     ``source`` is a caller-chosen label used when a decision cites a statement.
 
-    ``version_known`` is False when the statements came without a document (a
-    bare statement or a list of them), so nothing says which version applies.
-    Each ``${...}`` in such statements is an unresolved segment: it may be the
-    literal text or the value of a variable, and the evaluator commits to
-    neither.
+    ``parse_policy`` gives a policy at least one statement, because AWS refuses
+    a document without any. One built by hand with none allows nothing.
     """
 
     statements: tuple[Statement, ...]
     version: str | None = None
     source: str = ""
-    version_known: bool = True
 
 
 @dataclass(frozen=True)
@@ -453,10 +489,9 @@ PolicyDocument: TypeAlias = Policy | OpaquePolicy
 
 
 def parse_policy(document: object, *, source: str = "") -> Policy:
-    """Parse an IAM policy.
+    """Parse an IAM policy document.
 
-    ``document`` is a JSON string, a mapping with a ``Statement`` element, a
-    single statement mapping (one with ``Effect``), or a list of statements.
+    ``document`` is a JSON string or a mapping with a ``Statement`` element.
     ``Statement``, ``Action``, ``Resource`` and the other list-valued elements
     accept one value or a list. Wherever a string is expected a
     :class:`PolicyValue` is accepted too; given in place of a list it stands
@@ -473,34 +508,54 @@ def parse_policy(document: object, *, source: str = "") -> Policy:
     wildcard character. Under 2008-10-17, and in a document with no
     ``Version``, which AWS reads as 2008-10-17, the text is kept literally.
 
-    A bare statement or a list of statements is not a document, so its version
-    is not known and the result has ``version_known`` False. Every ``${...}``
-    in it, ``${$}`` included, becomes an unresolved segment, which stands for
-    the literal text as well as for any value of a variable: nothing that
-    either version allows is lost, and nothing is ``definite`` that one of
-    them does not allow. Wrap the statements in a document to choose a
-    version.
+    What AWS refuses is refused here. Beside text that is not JSON and
+    elements of the wrong type, that is, with a recorded case for each:
+
+    - statements without a document, one or a list of them
+      (``malformed-bare-statement``, ``malformed-bare-statement-list``), and a
+      document without statements (``malformed-empty-statement-list``,
+      ``malformed-null-statement``);
+    - an element name, a principal type or a condition operator in another
+      letter case (``spelling-statement``, ``spelling-effect``,
+      ``spelling-principal-type``, ``spelling-operator-lower-met`` and their
+      siblings), and one that the grammar does not have
+      (``malformed-unknown-statement-element``,
+      ``malformed-condition-unknown-operator``);
+    - an element twice, or beside its ``Not`` form
+      (``malformed-duplicate-effect``, ``malformed-action-and-not-action``);
+    - a ``Version`` that is no version, an ``Effect`` that is neither Allow
+      nor Deny (``malformed-version-unknown``, ``malformed-effect-maybe``);
+    - under 2012-10-17, a ``${`` that is never closed
+      (``variable-unterminated``).
+
+    The value of ``Effect`` is not among them: AWS reads ``allow`` and ``DENY``
+    as it reads ``Allow`` and ``Deny`` (``spelling-allow-lower``,
+    ``spelling-allow-upper``, ``spelling-deny-lower``).
+
+    One refused shape cannot be told here, because it depends on where the
+    policy is attached: a ``Principal`` in an identity policy
+    (``malformed-principal-in-identity-policy``) is a valid statement of a
+    resource policy. The evaluator refuses it, and every other statement that
+    does not fit its place, when it puts the policy to use
+    (``threatcode.iam.evaluate``, ``_usable``).
 
     Raises:
         PolicyParseError: if the input is not valid JSON, is not shaped like a
-            policy, uses an element the IAM grammar does not have, or leaves
-            ``Version``, ``Effect`` or a statement itself unresolved.
+            policy document, uses an element the IAM grammar does not have, or
+            leaves ``Version``, ``Effect`` or a statement itself unresolved.
         PolicyLimitError: if it exceeds one of the ``MAX_*`` caps.
     """
     data = _decode(document)
-    version: str | None = None
-    version_known = False
-    raw_statements: object = data
-    if isinstance(data, Mapping):
-        if "Statement" in data:
-            _only_keys(data, _DOCUMENT_KEYS, "policy document")
-            version = _version(data.get("Version"))
-            version_known = True
-            raw_statements = data["Statement"]
-        elif "Effect" not in data:
+    if "Statement" not in data:
+        if "Effect" in data:
             raise PolicyParseError(
-                "mapping is neither a policy document (no Statement) nor a statement (no Effect)"
+                "policy is a statement without a document; AWS takes a statement only "
+                "inside the Statement element of a policy document"
             )
+        raise PolicyParseError("policy document has no Statement element")
+    _only_keys(data, _DOCUMENT_KEYS, "policy document")
+    version = _version(data.get("Version"))
+    raw_statements = data["Statement"]
 
     items: list[object]
     if isinstance(raw_statements, Mapping):
@@ -511,22 +566,17 @@ def parse_policy(document: object, *, source: str = "") -> Policy:
         raise PolicyParseError(
             f"Statement is {_describe(raw_statements)}, expected a statement or a list"
         )
+    if not items:
+        raise PolicyParseError("Statement is an empty list; a policy needs a statement")
     if len(items) > MAX_STATEMENTS:
         raise PolicyLimitError(f"policy has {len(items)} statements, the cap is {MAX_STATEMENTS}")
 
     counter = _ValueCounter()
-    if not version_known:
-        variables = _Variables.EITHER
-    elif version == VERSION_2012:
-        variables = _Variables.EXPANDED
-    else:
-        variables = _Variables.LITERAL
+    variables = version == VERSION_2012
     statements = tuple(
         _statement(item, index, variables, counter) for index, item in enumerate(items)
     )
-    return Policy(
-        statements=statements, version=version, source=source, version_known=version_known
-    )
+    return Policy(statements=statements, version=version, source=source)
 
 
 def load_policy(document: object, *, source: str = "") -> PolicyDocument:
@@ -540,17 +590,6 @@ def load_policy(document: object, *, source: str = "") -> PolicyDocument:
         return parse_policy(document, source=source)
     except PolicyParseError as error:
         return OpaquePolicy(reason=str(error), source=source)
-
-
-class _Variables(Enum):
-    """How ``${...}`` in a resource or condition value is read."""
-
-    # 2008-10-17: the text stands for itself
-    LITERAL = "literal"
-    # 2012-10-17: a policy variable, and ${$} is a dollar sign
-    EXPANDED = "expanded"
-    # Version not known: unresolved, so that both readings stay possible
-    EITHER = "either"
 
 
 class _ValueCounter:
@@ -576,7 +615,7 @@ def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]
     return result
 
 
-def _decode(document: object) -> object:
+def _decode(document: object) -> Mapping[object, object]:
     data = document
     if isinstance(document, str):
         if len(document) > MAX_DOCUMENT_CHARS:
@@ -589,11 +628,14 @@ def _decode(document: object) -> object:
             raise PolicyParseError(f"policy is not valid JSON: {error}") from error
     if isinstance(data, PolicyValue):
         raise PolicyParseError("policy document is an unresolved value")
-    if isinstance(data, (Mapping, list, tuple)):
+    if isinstance(data, Mapping):
         return data
-    raise PolicyParseError(
-        f"policy is {_describe(data)}, expected a document, a statement or a list of statements"
-    )
+    if isinstance(data, (list, tuple)):
+        raise PolicyParseError(
+            "policy is a list of statements without a document; AWS takes statements only "
+            "inside the Statement element of a policy document"
+        )
+    raise PolicyParseError(f"policy is {_describe(data)}, expected a document")
 
 
 def _describe(raw: object) -> str:
@@ -627,7 +669,8 @@ def _version(raw: object) -> str | None:
     return text
 
 
-def _statement(raw: object, index: int, variables: _Variables, counter: _ValueCounter) -> Statement:
+def _statement(raw: object, index: int, variables: bool, counter: _ValueCounter) -> Statement:
+    """One statement; ``variables`` says whether ``${...}`` is a policy variable in it."""
     where = f"statement {index}"
     if not isinstance(raw, Mapping):
         raise PolicyParseError(f"{where} is {_describe(raw)}, expected a mapping")
@@ -643,7 +686,7 @@ def _statement(raw: object, index: int, variables: _Variables, counter: _ValueCo
     )
     return Statement(
         effect=_effect(raw.get("Effect"), where),
-        actions=_strings(action[0], f"{where} {action[1]}", _Variables.LITERAL, counter),
+        actions=_strings(action[0], f"{where} {action[1]}", False, counter),
         not_action=action[1] == "NotAction",
         resources=(
             None
@@ -676,11 +719,17 @@ def _either(
 
 
 def _effect(raw: object, where: str) -> Effect:
+    """The effect, in whatever letter case it is written.
+
+    AWS reads ``allow`` and ``ALLOW`` as Allow and ``deny`` as Deny: the
+    recorded cases spelling-allow-lower, spelling-allow-upper and
+    spelling-deny-lower are evaluated, not refused.
+    """
     text = raw.text if isinstance(raw, PolicyValue) else raw
-    if text == Effect.ALLOW.value:
-        return Effect.ALLOW
-    if text == Effect.DENY.value:
-        return Effect.DENY
+    if isinstance(text, str):
+        for effect in Effect:
+            if text.lower() == effect.value.lower():
+                return effect
     if isinstance(raw, PolicyValue) and text is None:
         raise PolicyParseError(f"{where} Effect is an unresolved value")
     raise PolicyParseError(f"{where} Effect must be Allow or Deny")
@@ -722,7 +771,7 @@ def _capped(value: PolicyValue, where: str) -> PolicyValue:
 
 
 def _strings(
-    raw: object, where: str, variables: _Variables, counter: _ValueCounter
+    raw: object, where: str, variables: bool, counter: _ValueCounter
 ) -> tuple[PolicyValue, ...]:
     """Action or resource values: strings only."""
     values: list[PolicyValue] = []
@@ -733,7 +782,8 @@ def _strings(
             value = PolicyValue.known(item)
         else:
             raise PolicyParseError(f"{where} holds {_describe(item)}, expected a string")
-        values.append(_expand_variables(_capped(value, where), variables))
+        value = _capped(value, where)
+        values.append(_expand_variables(value, where) if variables else value)
     return tuple(values)
 
 
@@ -774,7 +824,7 @@ def _principals(raw: object, where: str, counter: _ValueCounter) -> tuple[Princi
 
 
 def _conditions(
-    raw: object, where: str, variables: _Variables, counter: _ValueCounter
+    raw: object, where: str, variables: bool, counter: _ValueCounter
 ) -> tuple[tuple[ConditionClause, ...], bool]:
     if raw is None:
         return (), False
@@ -788,6 +838,10 @@ def _conditions(
     for operator, keys in raw.items():
         if not isinstance(operator, str):
             raise PolicyParseError(f"{where} has an operator that is not a string: {operator!r}")
+        if not _is_operator(operator):
+            raise PolicyParseError(
+                f"{where} has a condition operator the IAM grammar does not: {operator!r}"
+            )
         if isinstance(keys, PolicyValue):
             unresolved = True
             continue
@@ -805,7 +859,25 @@ def _conditions(
     return tuple(clauses), unresolved
 
 
-def _condition_value(raw: object, where: str, variables: _Variables) -> PolicyValue:
+def _is_operator(name: str) -> bool:
+    """Whether ``name`` is a condition operator, spelled as AWS spells it.
+
+    That is one of ``_OPERATORS``, with ``IfExists`` after it or without, and
+    with a set qualifier before it or without. AWS refuses any other letter
+    case and any other name: the recorded cases spelling-operator-lower-met,
+    spelling-operator-upper-unmet, spelling-qualifier-lower-unmet and
+    malformed-condition-unknown-operator.
+    """
+    for qualifier in _OPERATOR_QUALIFIERS:
+        if name.startswith(qualifier):
+            name = name[len(qualifier) :]
+            break
+    if name.endswith(_OPERATOR_SUFFIX) and name != _OPERATOR_SUFFIX:
+        name = name[: -len(_OPERATOR_SUFFIX)]
+    return name in _OPERATORS
+
+
+def _condition_value(raw: object, where: str, variables: bool) -> PolicyValue:
     """A condition value: a string, or the number, Boolean or date YAML and JSON allow."""
     if isinstance(raw, PolicyValue):
         value = raw
@@ -821,21 +893,26 @@ def _condition_value(raw: object, where: str, variables: _Variables) -> PolicyVa
         value = PolicyValue.known(raw.isoformat())
     else:
         raise PolicyParseError(f"{where} holds {_describe(raw)}, expected a scalar")
-    return _expand_variables(_capped(value, where), variables)
+    value = _capped(value, where)
+    return _expand_variables(value, where) if variables else value
 
 
-def _expand_variables(value: PolicyValue, variables: _Variables) -> PolicyValue:
+def _expand_variables(value: PolicyValue, where: str) -> PolicyValue:
     """Replace each ``${...}`` in the known text with an unresolved segment.
 
-    ``${$}`` is a dollar sign only where the version is known to be 2012-10-17.
-    Where it is not known, the same text may also stand for itself.
+    This is the 2012-10-17 reading: a policy variable stands for a value of
+    the request, and ``${$}`` is a dollar sign.
+
+    Raises:
+        PolicyParseError: if a ``${`` is never closed. AWS refuses such a
+            policy (the recorded case variable-unterminated). Where unresolved
+            text follows, the closing brace may be in it, and nothing after
+            the ``${`` is trusted instead.
     """
-    if variables is _Variables.LITERAL:
-        return value
-    escapes = variables is _Variables.EXPANDED
     parts: list[Segment] = []
     unclosed = False
-    for segment in value.segments:
+    final = len(value.segments) - 1
+    for position, segment in enumerate(value.segments):
         if isinstance(segment, Unresolved):
             parts.append(segment)
             continue
@@ -854,12 +931,13 @@ def _expand_variables(value: PolicyValue, variables: _Variables) -> PolicyValue:
             parts.append(Known(text[start:opening]))
             closing = text.find("}", opening + 2)
             if closing < 0:
-                # No closing brace: nothing after this point can be trusted as literal
+                if position == final:
+                    raise PolicyParseError(f"{where} holds a ${{ that is never closed")
+                # No closing brace here: nothing after this point can be trusted as literal
                 parts.append(Unresolved(text[opening:]))
                 unclosed = True
                 break
             variable = text[opening : closing + 1]
-            dollar = escapes and variable == "${$}"
-            parts.append(Known("$") if dollar else Unresolved(variable))
+            parts.append(Known("$") if variable == "${$}" else Unresolved(variable))
             start = closing + 1
     return PolicyValue(tuple(parts))

@@ -292,11 +292,21 @@ TRAPS = [
             role(allow("ec2:*")),
             "s3:GetObject",
             PUBLIC,
-            CONDITIONAL,
+            DEFINITE,
             resource_policy=attached(for_principal({"AWS": ACCOUNT})),
             check=lambda d: d.grants[0].delegated,
         ),
-        id="a resource-policy Allow that names only the account may merely delegate: conditional",
+        id="in one account a resource-policy Allow that names only the account is enough too",
+    ),
+    pytest.param(
+        Trap(
+            role(allow("ec2:*")),
+            "s3:GetObject",
+            PUBLIC,
+            None,
+            resource_policy=attached(for_principal({"AWS": "999999999999"})),
+        ),
+        id="a resource-policy Allow that names another account does not reach the role",
     ),
     pytest.param(
         Trap(
@@ -376,9 +386,58 @@ TRAPS = [
             role(allow("iam:GetRole", "arn:aws:iam::1*2:role/agent")),
             "iam:GetRole",
             "arn:aws:iam::1:2:role/agent",
+            DEFINITE,
+        ),
+        id="a * inside an ARN segment matches a colon too (recorded: arn-dynamodb-37)",
+    ),
+    pytest.param(
+        Trap(
+            role(allow("iam:GetRole", "arn:aws:iam:?123456789012:role/agent")),
+            "iam:GetRole",
+            "arn:aws:iam::123456789012:role/agent",
+            DEFINITE,
+        ),
+        id="a ? matches the colon between two ARN segments (recorded: arn-dynamodb-36)",
+    ),
+    pytest.param(
+        Trap(
+            role(not_resource("Allow", "dynamodb:GetItem", "arn:aws:dynamodb:us-*:table/orders")),
+            "dynamodb:GetItem",
+            "arn:aws:dynamodb:us-east-1:123456789012:table/orders",
+            UNKNOWN,
+        ),
+        id="NotResource: whether a * crosses a colon is not settled, so the Allow may apply",
+    ),
+    pytest.param(
+        Trap(
+            role(
+                allow("dynamodb:GetItem"),
+                not_resource("Deny", "dynamodb:GetItem", "arn:aws:dynamodb:us-*:table/orders"),
+            ),
+            "dynamodb:GetItem",
+            "arn:aws:dynamodb:us-east-1:123456789012:table/orders",
+            CONDITIONAL,
+            check=lambda d: len(d.grants[0].limited_by) == 1,
+        ),
+        id="NotResource: and a Deny may apply, which caps the grant and does not remove it",
+    ),
+    pytest.param(
+        Trap(
+            role(not_resource("Allow", "dynamodb:GetItem", "arn:aws:dynamodb:us-*:table/orders")),
+            "dynamodb:GetItem",
+            "arn:aws:dynamodb:eu-west-1:123456789012:table/orders",
+            DEFINITE,
+        ),
+        id="NotResource: an ARN that no reading of the pattern matches is not excluded",
+    ),
+    pytest.param(
+        Trap(
+            role(not_resource("Allow", "s3:GetObject", "arn:aws:s3:*")),
+            "s3:GetObject",
+            PUBLIC,
             None,
         ),
-        id="a * inside an ARN segment stops at the colon",
+        id="NotResource: a * that no colon follows excludes past the colons for certain",
     ),
     pytest.param(
         Trap(
@@ -408,8 +467,74 @@ TRAPS = [
         id="a policy that is not valid JSON may allow anything: unknown, never nothing",
     ),
     pytest.param(
-        Trap(PolicySet(identity=(load_policy({"Statement": []}),)), "s3:GetObject", PUBLIC, None),
+        Trap(PolicySet(identity=(policy(),)), "s3:GetObject", PUBLIC, None),
         id="a policy with no statements allows nothing",
+    ),
+    pytest.param(
+        Trap(
+            PolicySet(identity=(load_policy(document(), source="empty"),)),
+            "s3:GetObject",
+            PUBLIC,
+            UNKNOWN,
+            check=lambda d: d.grants[0].opaque,
+        ),
+        id="a document with no statements is refused by AWS: unreadable, not empty",
+    ),
+    pytest.param(
+        Trap(
+            PolicySet(identity=(load_policy(allow("s3:GetObject"), source="bare"),)),
+            "s3:GetObject",
+            PUBLIC,
+            UNKNOWN,
+            check=lambda d: d.grants[0].opaque and d.grants[0].statement.policy == "bare",
+        ),
+        id="a statement without a document is refused by AWS: unreadable, never definite",
+    ),
+    pytest.param(
+        Trap(
+            PolicySet(identity=(load_policy([allow("s3:GetObject")]),)),
+            "s3:GetObject",
+            PUBLIC,
+            UNKNOWN,
+            check=lambda d: d.grants[0].opaque,
+        ),
+        id="so is a list of statements without a document",
+    ),
+    pytest.param(
+        Trap(
+            PolicySet(
+                identity=(
+                    load_policy(
+                        document(allow("s3:GetObject", Condition={"stringequals": {"aws:x": "y"}}))
+                    ),
+                )
+            ),
+            "s3:GetObject",
+            PUBLIC,
+            UNKNOWN,
+            check=lambda d: d.grants[0].opaque,
+        ),
+        id="a condition operator in another letter case is refused by AWS: unreadable",
+    ),
+    pytest.param(
+        Trap(
+            PolicySet(
+                identity=(parse_policy(document({**allow("s3:GetObject"), "Effect": "allow"})),)
+            ),
+            "s3:GetObject",
+            PUBLIC,
+            DEFINITE,
+        ),
+        id="an Effect in another letter case is read by AWS: allow is Allow",
+    ),
+    pytest.param(
+        Trap(
+            role(allow("s3:GetObject"), {**deny("s3:GetObject", SECRET), "Effect": "DENY"}),
+            "s3:GetObject",
+            SECRET,
+            None,
+        ),
+        id="and DENY is Deny",
     ),
     pytest.param(
         Trap(
@@ -455,17 +580,21 @@ def test_trap(trap: Trap) -> None:
 class TestShapeTraps:
     def test_a_single_statement_and_a_list_parse_alike(self) -> None:
         # Rule: Statement may be one mapping or a list of them
-        single = parse_policy(document(allow("s3:GetObject"))["Statement"][0])
-        listed = parse_policy([allow("s3:GetObject")])
+        listed = parse_policy({"Statement": [allow("s3:GetObject")]})
         wrapped = parse_policy({"Statement": allow("s3:GetObject")})
-        assert single == listed
-        assert single.statements == wrapped.statements
-        # Rule: only a document says which language version its statements are in
-        assert wrapped.version_known and not single.version_known
+        assert listed == wrapped
+
+    def test_statements_without_a_document_are_no_policy(self) -> None:
+        # Rule: AWS takes statements only inside a document, so nothing else is read.
+        # Recorded: malformed-bare-statement, malformed-bare-statement-list
+        for bare in (allow("s3:GetObject"), [allow("s3:GetObject")]):
+            with pytest.raises(PolicyParseError, match="without a document"):
+                parse_policy(bare)
+            assert isinstance(load_policy(bare), OpaquePolicy)
 
     def test_action_string_and_action_list_parse_alike(self) -> None:
         # Rule: Action may be one string or a list of them
-        assert parse_policy(allow("s3:GetObject")) == parse_policy(allow(["s3:GetObject"]))
+        assert policy(allow("s3:GetObject")) == policy(allow(["s3:GetObject"]))
 
     def test_invalid_json_is_an_error_not_an_empty_policy(self) -> None:
         # Rule: text that is not JSON raises the parser's own error type
@@ -475,111 +604,90 @@ class TestShapeTraps:
 
     def test_a_date_typed_version_is_accepted(self) -> None:
         # Rule: YAML turns an unquoted 2012-10-17 into a date; it is still that version
-        parsed = parse_policy({"Version": datetime.date(2012, 10, 17), "Statement": []})
-        assert parsed.version == "2012-10-17"
+        dated = {"Version": datetime.date(2012, 10, 17), "Statement": [allow("s3:GetObject")]}
+        assert parse_policy(dated).version == "2012-10-17"
 
 
-BARE_HOME = "arn:aws:s3:::b/${aws:username}/*"
+HOME_OBJECTS = "arn:aws:s3:::b/${aws:username}/*"
 
 
-class TestStatementsWithoutADocument:
-    """Rule: with no document there is no Version, and neither reading of ${...} is taken."""
+class TestTheVersionOfADocument:
+    """Rule: a document states its version, and one without Version is a 2008-10-17 policy."""
 
     @pytest.mark.parametrize(
-        ("statements", "resource", "bare", "as_2008", "as_2012"),
+        ("statements", "resource", "as_2008", "as_2012"),
         [
             pytest.param(
-                [allow("s3:GetObject"), deny("s3:GetObject", BARE_HOME)],
+                [allow("s3:GetObject"), deny("s3:GetObject", HOME_OBJECTS)],
                 "arn:aws:s3:::b/alice/x",
-                CONDITIONAL,
                 DEFINITE,
                 CONDITIONAL,
-                id="a Deny on a variable may apply: the 2012 reading keeps MUST honest",
+                id="a Deny on a variable may apply under 2012 only",
             ),
             pytest.param(
-                [allow("s3:GetObject"), deny("s3:GetObject", BARE_HOME)],
+                [allow("s3:GetObject"), deny("s3:GetObject", HOME_OBJECTS)],
                 "arn:aws:s3:::b/${aws:username}/x",
-                CONDITIONAL,
                 None,
                 CONDITIONAL,
-                id="a Deny on the literal text may not apply: the 2012 reading keeps MAY whole",
+                id="a Deny on the literal text applies under 2008 only",
             ),
             pytest.param(
-                [allow("s3:GetObject", BARE_HOME)],
+                [allow("s3:GetObject", HOME_OBJECTS)],
                 "arn:aws:s3:::b/${aws:username}/x",
-                UNKNOWN,
                 DEFINITE,
                 UNKNOWN,
-                id="an Allow on the literal text is not certain",
+                id="an Allow on the literal text is certain under 2008 only",
             ),
             pytest.param(
-                [allow("s3:GetObject", BARE_HOME)],
+                [allow("s3:GetObject", HOME_OBJECTS)],
                 "arn:aws:s3:::b/alice/x",
-                UNKNOWN,
                 None,
                 UNKNOWN,
-                id="an Allow on a variable is not ruled out",
+                id="an Allow on a variable reaches a name under 2012 only",
             ),
             pytest.param(
                 [allow("s3:GetObject", "arn:aws:s3:::b/${$}5")],
                 "arn:aws:s3:::b/$5",
-                UNKNOWN,
                 None,
                 DEFINITE,
-                id="the dollar escape may be a dollar",
+                id="the dollar escape is a dollar under 2012",
             ),
             pytest.param(
                 [allow("s3:GetObject", "arn:aws:s3:::b/${$}5")],
                 "arn:aws:s3:::b/${$}5",
-                UNKNOWN,
                 DEFINITE,
                 None,
-                id="the dollar escape may be itself",
+                id="and itself under 2008",
             ),
             pytest.param(
                 [allow("s3:GetObject", "arn:aws:s3:::b/*")],
                 "arn:aws:s3:::b/x",
                 DEFINITE,
                 DEFINITE,
-                DEFINITE,
                 id="without ${ the version makes no difference",
             ),
         ],
     )
-    def test_the_answer_holds_under_both_versions(
+    def test_the_answer_follows_the_version(
         self,
         statements: list[dict[str, Any]],
         resource: str,
-        bare: Certainty | None,
         as_2008: Certainty | None,
         as_2012: Certainty | None,
     ) -> None:
-        def answer(parsed: Any) -> Certainty | None:
+        def answer(version: str | None) -> Certainty | None:
+            parsed = policy(*statements, version=version)
             return decide(PolicySet(identity=(parsed,)), "s3:GetObject", resource).certainty
 
-        rank = {None: 0, UNKNOWN: 1, CONDITIONAL: 2, DEFINITE: 3}
-        got = answer(parse_policy(statements))
-        older = answer(parse_policy(document(*statements, version="2008-10-17")))
-        newer = answer(parse_policy(document(*statements)))
-        assert (got, older, newer) == (bare, as_2008, as_2012)
-        # Conservative in both directions: in MAY when either version is, MUST only when both are
-        assert got is not None or (older is None and newer is None)
-        assert rank[got] <= max(rank[older], rank[newer])
-        if got is DEFINITE:
-            assert older is DEFINITE and newer is DEFINITE
-
-    def test_a_bare_statement_and_a_bare_list_are_read_the_same_way(self) -> None:
-        single = parse_policy(deny("s3:GetObject", BARE_HOME))
-        listed = parse_policy([deny("s3:GetObject", BARE_HOME)])
-        assert single == listed and not single.version_known
-        (resource,) = single.statements[0].resources or ()
-        assert not resource.is_known
+        assert (answer("2008-10-17"), answer("2012-10-17")) == (as_2008, as_2012)
+        # Recorded: variable-username-none-none-as-text, a document without Version
+        assert answer(None) is as_2008
 
 
 class TestSizeTraps:
     def test_too_many_statements_hit_the_cap_before_any_matching(self) -> None:
         # Rule: a policy over the statement cap is refused when it is parsed
-        flood = [allow("s3:GetObject")] * (MAX_STATEMENTS + 1)
+        flood = {"Statement": [allow("s3:GetObject")] * (MAX_STATEMENTS + 1)}
         with pytest.raises(PolicyLimitError, match="statements"):
             parse_policy(flood)
         oversized = load_policy(flood, source="flood")
@@ -589,7 +697,7 @@ class TestSizeTraps:
 
     def test_a_pattern_over_the_length_cap_hits_the_cap_before_any_matching(self) -> None:
         # Rule: a value over the length cap is refused when it is parsed
-        hostile = allow("s3:GetObject", "*a" * MAX_PATTERN_LENGTH)
+        hostile = document(allow("s3:GetObject", "*a" * MAX_PATTERN_LENGTH))
         with pytest.raises(PolicyLimitError, match="cap"):
             parse_policy(hostile)
         oversized = load_policy(hostile)
@@ -604,7 +712,7 @@ class TestSizeTraps:
         statements = [
             allow(f"s3:Get*{n}", f"arn:aws:s3:::bucket-{n}/*") for n in range(MAX_STATEMENTS)
         ]
-        full = PolicySet(identity=(parse_policy(statements),), caller=ROLE)
+        full = PolicySet(identity=(policy(*statements),), caller=ROLE)
         budget = StepBudget()
         assert decide(full, "s3:GetObject7", "arn:aws:s3:::bucket-7/key", budget=budget).must
         assert (

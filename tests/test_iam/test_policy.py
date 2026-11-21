@@ -25,6 +25,7 @@ from threatcode.iam import (
     PolicyValue,
     Principal,
     PrincipalKind,
+    Statement,
     Unresolved,
     load_policy,
     parse_policy,
@@ -37,6 +38,16 @@ def known(text: str) -> PolicyValue:
 
 def texts(values: tuple[PolicyValue, ...] | None) -> list[str]:
     return [str(value) for value in values or ()]
+
+
+def only_statement(body: Any, version: str | None = "2012-10-17") -> Statement:
+    """The statement of a document that holds ``body`` alone."""
+    (parsed,) = parse_policy(document(body, version=version)).statements
+    return parsed
+
+
+# A statement for a document whose other elements are what a test looks at
+ANY = allow("s3:GetObject")
 
 
 class TestPolicyValue:
@@ -107,11 +118,9 @@ class TestDocumentShapes:
         [
             pytest.param(lambda s: json.dumps({"Statement": [s]}), id="JSON string"),
             pytest.param(lambda s: {"Statement": [s]}, id="mapping with a statement list"),
+            pytest.param(lambda s: {"Statement": (s,)}, id="mapping with a statement tuple"),
             pytest.param(lambda s: {"Statement": s}, id="mapping with one statement"),
-            pytest.param(lambda s: s, id="bare statement"),
-            pytest.param(lambda s: [s], id="list of statements"),
-            pytest.param(lambda s: (s,), id="tuple of statements"),
-            pytest.param(lambda s: json.dumps([s]), id="JSON list of statements"),
+            pytest.param(lambda s: json.dumps({"Statement": s}), id="JSON with one statement"),
         ],
     )
     def test_every_shape_gives_the_same_statement(self, shape: Any) -> None:
@@ -124,17 +133,58 @@ class TestDocumentShapes:
         assert only.principals is None
         assert only.unconditional
 
+    @pytest.mark.parametrize(
+        "shape",
+        [
+            pytest.param(lambda s: s, id="one statement"),
+            pytest.param(lambda s: json.dumps(s), id="one statement as JSON text"),
+            pytest.param(lambda s: [s], id="a list of statements"),
+            pytest.param(lambda s: (s,), id="a tuple of statements"),
+            pytest.param(lambda s: json.dumps([s]), id="a list as JSON text"),
+            pytest.param(lambda s: [], id="an empty list"),
+        ],
+    )
+    def test_statements_without_a_document_are_refused_as_aws_refuses_them(
+        self, shape: Any
+    ) -> None:
+        # Recorded: malformed-bare-statement, malformed-bare-statement-list
+        with pytest.raises(PolicyParseError, match="without a document"):
+            parse_policy(shape(self.STATEMENT))
+        assert isinstance(load_policy(shape(self.STATEMENT)), OpaquePolicy)
+
+    @pytest.mark.parametrize("empty", [[], ()])
+    def test_a_document_without_statements_is_refused_as_aws_refuses_it(self, empty: Any) -> None:
+        # Recorded: malformed-empty-statement-list
+        with pytest.raises(PolicyParseError, match="needs a statement"):
+            parse_policy({"Version": "2012-10-17", "Statement": empty})
+
     def test_action_as_string_equals_action_as_list(self) -> None:
-        one = parse_policy(allow("s3:GetObject"))
-        many = parse_policy(allow(["s3:GetObject"]))
-        assert one == many
+        assert only_statement(allow("s3:GetObject")) == only_statement(allow(["s3:GetObject"]))
 
     def test_source_and_id_are_kept_or_ignored(self) -> None:
-        parsed = parse_policy({"Id": "anything", "Statement": []}, source="role/inline")
-        assert parsed == Policy(statements=(), version=None, source="role/inline")
+        parsed = parse_policy({"Id": "anything", "Statement": [ANY]}, source="role/inline")
+        assert parsed == Policy(
+            statements=(only_statement(ANY),), version=None, source="role/inline"
+        )
+
+    @pytest.mark.parametrize(
+        ("written", "expected"),
+        [
+            ("Allow", Effect.ALLOW),
+            ("allow", Effect.ALLOW),
+            ("ALLOW", Effect.ALLOW),
+            ("Deny", Effect.DENY),
+            ("deny", Effect.DENY),
+            ("dEnY", Effect.DENY),
+            (PolicyValue.known("allow"), Effect.ALLOW),
+        ],
+    )
+    def test_the_effect_is_read_in_any_letter_case(self, written: Any, expected: Effect) -> None:
+        # Recorded: spelling-allow-lower, spelling-allow-upper, spelling-deny-lower
+        assert only_statement({**ANY, "Effect": written}).effect is expected
 
     def test_not_forms_set_their_flags(self) -> None:
-        parsed = parse_policy(
+        only = only_statement(
             {
                 "Effect": "Deny",
                 "NotAction": ["iam:*", "sts:*"],
@@ -142,27 +192,26 @@ class TestDocumentShapes:
                 "NotPrincipal": {"AWS": "arn:aws:iam::123456789012:root"},
             }
         )
-        only = parsed.statements[0]
         assert only.effect is Effect.DENY
         assert (only.not_action, only.not_resource, only.not_principal) == (True, True, True)
         assert texts(only.actions) == ["iam:*", "sts:*"]
 
     def test_absent_resource_and_principal_are_none(self) -> None:
-        only = parse_policy({"Effect": "Allow", "Action": "sts:AssumeRole"}).statements[0]
+        only = only_statement({"Effect": "Allow", "Action": "sts:AssumeRole"})
         assert only.resources is None and only.principals is None
         assert (only.not_resource, only.not_principal) == (False, False)
 
     def test_unresolved_values_are_accepted_where_strings_are(self) -> None:
         action = PolicyValue.unresolved("ActionsParam")
         resource = PolicyValue.of(Unresolved("Bucket.Arn"), "/*")
-        only = parse_policy(allow(action, [resource, "arn:aws:s3:::other"])).statements[0]
+        only = only_statement(allow(action, [resource, "arn:aws:s3:::other"]))
         assert only.actions == (action,)
         assert only.resources == (resource, known("arn:aws:s3:::other"))
 
     def test_known_policy_value_can_stand_for_effect_and_principal(self) -> None:
-        only = parse_policy(
+        only = only_statement(
             {"Effect": known("Allow"), "Action": "sts:AssumeRole", "Principal": known("*")}
-        ).statements[0]
+        )
         assert only.effect is Effect.ALLOW
         assert only.principals == (Principal(PrincipalKind.AWS, known("*")),)
 
@@ -180,10 +229,10 @@ class TestVersion:
         ],
     )
     def test_accepted_versions(self, raw: Any, expected: str | None) -> None:
-        assert parse_policy({"Version": raw, "Statement": []}).version == expected
+        assert parse_policy({"Version": raw, "Statement": [ANY]}).version == expected
 
     def test_absent_version_is_none(self) -> None:
-        assert parse_policy({"Statement": []}).version is None
+        assert parse_policy({"Statement": [ANY]}).version is None
 
     @pytest.mark.parametrize(
         "raw",
@@ -196,7 +245,7 @@ class TestVersion:
     )
     def test_rejected_versions(self, raw: Any) -> None:
         with pytest.raises(PolicyParseError, match="Version"):
-            parse_policy({"Version": raw, "Statement": []})
+            parse_policy({"Version": raw, "Statement": [ANY]})
 
 
 CANONICAL_ID = "79a59df900b949e55d96a1e698fbacedfd6e09d98eacf8f8d5218e7cd47ef2be"
@@ -251,9 +300,7 @@ class TestPrincipals:
         ],
     )
     def test_documented_forms(self, raw: Any, expected: list[tuple[PrincipalKind, str]]) -> None:
-        only = parse_policy(
-            {"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": raw}
-        ).statements[0]
+        only = only_statement({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": raw})
         assert [(p.kind, p.value.text) for p in only.principals or ()] == expected
 
     def test_wildcard_principal_is_anyone(self) -> None:
@@ -263,22 +310,20 @@ class TestPrincipals:
 
     def test_unresolved_principal_element(self) -> None:
         value = PolicyValue.unresolved("PrincipalParam")
-        only = parse_policy(
-            {"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": value}
-        ).statements[0]
+        only = only_statement({"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": value})
         assert only.principals == (Principal(PrincipalKind.UNRESOLVED, value),)
 
     def test_unresolved_principal_entry_keeps_its_type(self) -> None:
         value = PolicyValue.unresolved("Role.Arn")
-        only = parse_policy(
+        only = only_statement(
             {"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"AWS": [value]}}
-        ).statements[0]
+        )
         assert only.principals == (Principal(PrincipalKind.AWS, value),)
 
 
 class TestConditions:
     def test_clauses_keep_operator_key_and_values(self) -> None:
-        only = parse_policy(
+        only = only_statement(
             allow(
                 "s3:GetObject",
                 Condition={
@@ -286,7 +331,7 @@ class TestConditions:
                     "ArnLike": {"aws:SourceArn": ["arn:aws:a:*", "arn:aws:b:*"]},
                 },
             )
-        ).statements[0]
+        )
         assert only.conditions == (
             ConditionClause("StringEquals", "aws:SourceAccount", (known("123456789012"),)),
             ConditionClause(
@@ -307,39 +352,39 @@ class TestConditions:
         ],
     )
     def test_scalars_become_text(self, raw: Any, expected: str) -> None:
-        only = parse_policy(allow("s3:*", Condition={"StringEquals": {"k": raw}})).statements[0]
+        only = only_statement(allow("s3:*", Condition={"StringEquals": {"k": raw}}))
         assert only.conditions[0].values == (known(expected),)
 
     def test_empty_condition_block_is_no_condition(self) -> None:
-        assert parse_policy(allow("s3:*", Condition={})).statements[0].unconditional
-        assert parse_policy(allow("s3:*", Condition=None)).statements[0].unconditional
-        assert parse_policy(allow("s3:*", Condition={"Bool": {}})).statements[0].unconditional
+        assert only_statement(allow("s3:*", Condition={})).unconditional
+        assert only_statement(allow("s3:*", Condition=None)).unconditional
+        assert only_statement(allow("s3:*", Condition={"Bool": {}})).unconditional
 
     def test_empty_value_list_is_still_a_condition(self) -> None:
-        only = parse_policy(allow("s3:*", Condition={"StringEquals": {"k": []}})).statements[0]
+        only = only_statement(allow("s3:*", Condition={"StringEquals": {"k": []}}))
         assert only.conditions == (ConditionClause("StringEquals", "k", ()),)
         assert not only.unconditional
 
     def test_unresolved_block_is_flagged(self) -> None:
-        only = parse_policy(allow("s3:*", Condition=PolicyValue.unresolved("C"))).statements[0]
+        only = only_statement(allow("s3:*", Condition=PolicyValue.unresolved("C")))
         assert only.conditions == () and only.condition_unresolved
         assert not only.unconditional
 
     def test_unresolved_operator_body_is_flagged_and_the_rest_kept(self) -> None:
-        only = parse_policy(
+        only = only_statement(
             allow(
                 "s3:*",
                 Condition={"StringEquals": PolicyValue.unresolved("C"), "Bool": {"k": "true"}},
             )
-        ).statements[0]
+        )
         assert only.condition_unresolved
         assert only.conditions == (ConditionClause("Bool", "k", (known("true"),)),)
 
     def test_unresolved_value_is_kept(self) -> None:
         value = PolicyValue.unresolved("AWS::AccountId")
-        only = parse_policy(
+        only = only_statement(
             allow("s3:*", Condition={"StringEquals": {"aws:SourceAccount": value}})
-        ).statements[0]
+        )
         assert only.conditions[0].values == (value,)
         assert not only.condition_unresolved
 
@@ -447,46 +492,19 @@ class TestPolicyVariables:
         assert only.resources == (known(self.RESOURCE),)
 
     @pytest.mark.parametrize(
-        "bare",
+        ("version", "expanded"),
         [
-            pytest.param(lambda statement: statement, id="one statement"),
-            pytest.param(lambda statement: [statement], id="a list of statements"),
-            pytest.param(lambda statement: json.dumps([statement]), id="a list as JSON text"),
-        ],
-    )
-    def test_statements_without_a_document_have_no_version_so_a_variable_is_read_both_ways(
-        self, bare: Any
-    ) -> None:
-        parsed = parse_policy(bare(allow("s3:GetObject", self.RESOURCE)))
-        assert parsed.version is None and not parsed.version_known
-        # Unresolved text stands for the literal text as well as for any value
-        assert parsed.statements[0].resources == (
-            PolicyValue.of("arn:aws:s3:::bucket/", Unresolved("${aws:username}"), "/*"),
-        )
-
-    def test_without_a_version_the_dollar_escape_is_not_known_to_be_a_dollar(self) -> None:
-        only = parse_policy(allow("s3:GetObject", "a${$}b")).statements[0]
-        assert only.resources == (PolicyValue.of("a", Unresolved("${$}"), "b"),)
-        condition = {"StringLike": {"s3:prefix": "home/${aws:username}/${$}"}}
-        guarded = parse_policy([allow("s3:ListBucket", Condition=condition)]).statements[0]
-        assert guarded.conditions[0].values == (
-            PolicyValue.of("home/", Unresolved("${aws:username}"), "/", Unresolved("${$}")),
-        )
-        assert guarded.actions == (known("s3:ListBucket"),)
-
-    @pytest.mark.parametrize(
-        ("version", "known_version", "expanded"),
-        [
-            pytest.param("2012-10-17", True, True, id="2012-10-17"),
-            pytest.param("2008-10-17", True, False, id="2008-10-17"),
-            pytest.param(None, True, False, id="a document without Version is a 2008 policy"),
+            pytest.param("2012-10-17", True, id="2012-10-17"),
+            pytest.param("2008-10-17", False, id="2008-10-17"),
+            pytest.param(None, False, id="a document without Version is a 2008 policy"),
         ],
     )
     def test_a_document_states_its_version_even_by_leaving_it_out(
-        self, version: str | None, known_version: bool, expanded: bool
+        self, version: str | None, expanded: bool
     ) -> None:
+        # Recorded: variable-username-none-none-as-text is allowed as a 2008 policy is
         parsed = parse_policy(document(allow("s3:GetObject", self.RESOURCE), version=version))
-        assert (parsed.version, parsed.version_known) == (version, known_version)
+        assert parsed.version == version
         (resource,) = parsed.statements[0].resources or ()
         assert resource.is_known is not expanded
 
@@ -513,11 +531,6 @@ class TestPolicyVariables:
                 id="variable with a default",
             ),
             pytest.param(
-                "a${aws:username",
-                PolicyValue.of("a", Unresolved("${aws:username")),
-                id="unterminated variable",
-            ),
-            pytest.param(
                 "${a}${b}", PolicyValue.of(Unresolved("${a}"), Unresolved("${b}")), id="adjacent"
             ),
             pytest.param("plain$text{}", PolicyValue.of("plain$text{}"), id="no variable"),
@@ -526,6 +539,32 @@ class TestPolicyVariables:
     def test_expansion(self, text: str, expected: PolicyValue) -> None:
         only = parse_policy(document(allow("s3:GetObject", text))).statements[0]
         assert only.resources == (expected,)
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            pytest.param(allow("s3:GetObject", "a${aws:username"), id="in a resource"),
+            pytest.param(allow("s3:GetObject", "a${"), id="at the very end"),
+            pytest.param(allow("s3:GetObject", "a${x}b${y"), id="after one that is closed"),
+            pytest.param(
+                allow("s3:GetObject", Condition={"StringLike": {"s3:prefix": "home/${aws:user"}}),
+                id="in a condition value",
+            ),
+            pytest.param(
+                allow("s3:GetObject", PolicyValue.of(Unresolved("Bucket.Arn"), "/${aws:username")),
+                id="after unresolved text",
+            ),
+        ],
+    )
+    def test_a_variable_that_is_never_closed_is_refused_as_aws_refuses_it(self, body: Any) -> None:
+        # Recorded: variable-unterminated
+        with pytest.raises(PolicyParseError, match="never closed"):
+            parse_policy(document(body))
+        # Under the older rules the text stands for itself, brace or no brace
+        older = only_statement(body, version="2008-10-17")
+        assert older.effect is Effect.ALLOW
+        # An action holds no variable under either version
+        assert only_statement(allow("s3:Get${x")).actions == (known("s3:Get${x"),)
 
     def test_variables_expand_in_condition_values_but_not_in_actions(self) -> None:
         only = parse_policy(
@@ -578,12 +617,12 @@ class TestSid:
         ],
     )
     def test_accepted(self, raw: Any, expected: str | None) -> None:
-        assert parse_policy(allow("s3:*", Sid=raw)).statements[0].sid == expected
+        assert only_statement(allow("s3:*", Sid=raw)).sid == expected
 
     @pytest.mark.parametrize("raw", [True, 1.5, ["a"], {"a": 1}])
     def test_rejected(self, raw: Any) -> None:
         with pytest.raises(PolicyParseError, match="Sid"):
-            parse_policy(allow("s3:*", Sid=raw))
+            parse_policy(document(allow("s3:*", Sid=raw)))
 
 
 MALFORMED = [
@@ -601,83 +640,190 @@ MALFORMED = [
     ),
     pytest.param("[" * 100_000, "not valid JSON", id="JSON nested past the recursion limit"),
     pytest.param("1" * 5_000, "not valid JSON", id="JSON integer past the digit limit"),
-    pytest.param({}, "neither a policy document", id="empty mapping"),
-    pytest.param({"Version": "2012-10-17"}, "neither a policy document", id="no Statement"),
-    pytest.param({"Statement": [], "Extra": 1}, "IAM grammar", id="unknown document element"),
-    pytest.param({"statement": []}, "neither a policy document", id="lower-case Statement"),
+    pytest.param({}, "no Statement element", id="empty mapping"),
+    pytest.param({"Version": "2012-10-17"}, "no Statement element", id="no Statement"),
+    pytest.param({"Statement": [ANY], "Extra": 1}, "IAM grammar", id="unknown document element"),
+    pytest.param({"statement": [ANY]}, "no Statement element", id="lower-case Statement"),
+    pytest.param({"Statement": []}, "needs a statement", id="no statements"),
+    pytest.param(ANY, "without a document", id="a statement without a document"),
+    pytest.param([ANY], "without a document", id="statements without a document"),
+    pytest.param(json.dumps([ANY]), "without a document", id="statements as JSON text"),
     pytest.param({"Statement": "x"}, "expected a statement or a list", id="Statement is text"),
     pytest.param({"Statement": None}, "expected a statement or a list", id="Statement is null"),
     pytest.param(
         {"Statement": PolicyValue.unresolved()}, "expected a statement", id="unresolved Statement"
     ),
-    pytest.param(["x"], "expected a mapping", id="statement is text"),
-    pytest.param([PolicyValue.unresolved()], "expected a mapping", id="unresolved statement"),
-    pytest.param([None], "expected a mapping", id="statement is null"),
-    pytest.param([{"Action": "s3:*", "Resource": "*"}], "Allow or Deny", id="no Effect"),
-    pytest.param([allow("s3:*", Extra=1)], "IAM grammar", id="unknown statement element"),
+    pytest.param({"Statement": ["x"]}, "expected a mapping", id="statement is text"),
     pytest.param(
-        [{"effect": "Allow", "action": "s3:*"}], "IAM grammar", id="lower-case element names"
+        {"Statement": [PolicyValue.unresolved()]}, "expected a mapping", id="unresolved statement"
     ),
-    pytest.param([{1: 2, "Effect": "Allow"}], "IAM grammar", id="element name is a number"),
-    pytest.param([{"Effect": "allow", "Action": "s3:*"}], "Allow or Deny", id="Effect case"),
-    pytest.param([{"Effect": ["Allow"], "Action": "s3:*"}], "Allow or Deny", id="Effect list"),
+    pytest.param({"Statement": [None]}, "expected a mapping", id="statement is null"),
     pytest.param(
-        [{"Effect": PolicyValue.unresolved(), "Action": "s3:*"}], "unresolved", id="Effect unknown"
+        {"Statement": [{"Action": "s3:*", "Resource": "*"}]}, "Allow or Deny", id="no Effect"
     ),
-    pytest.param([{"Effect": "Allow"}], "neither Action nor NotAction", id="no Action"),
     pytest.param(
-        [{"Effect": "Allow", "Action": "a:b", "NotAction": "c:d"}], "both", id="both Action forms"
+        {"Statement": [allow("s3:*", Extra=1)]}, "IAM grammar", id="unknown statement element"
     ),
-    pytest.param([allow("s3:*", NotResource="*")], "both", id="both Resource forms"),
     pytest.param(
-        [{"Effect": "Allow", "Action": "a:b", "Principal": "*", "NotPrincipal": "*"}],
+        {"Statement": [{"effect": "Allow", "action": "s3:*"}]},
+        "IAM grammar",
+        id="lower-case element names",
+    ),
+    pytest.param(
+        {"Statement": [{1: 2, "Effect": "Allow"}]}, "IAM grammar", id="element name is a number"
+    ),
+    pytest.param(
+        {"Statement": [{"Effect": "Permit", "Action": "s3:*"}]}, "Allow or Deny", id="Effect"
+    ),
+    pytest.param(
+        {"Statement": [{"Effect": None, "Action": "s3:*"}]}, "Allow or Deny", id="Effect null"
+    ),
+    pytest.param(
+        {"Statement": [{"Effect": ["Allow"], "Action": "s3:*"}]}, "Allow or Deny", id="Effect list"
+    ),
+    pytest.param(
+        {"Statement": [{"Effect": PolicyValue.unresolved(), "Action": "s3:*"}]},
+        "unresolved",
+        id="Effect unknown",
+    ),
+    pytest.param(
+        {"Statement": [{"Effect": "Allow"}]}, "neither Action nor NotAction", id="no Action"
+    ),
+    pytest.param(
+        {"Statement": [{"Effect": "Allow", "Action": "a:b", "NotAction": "c:d"}]},
+        "both",
+        id="both Action forms",
+    ),
+    pytest.param({"Statement": [allow("s3:*", NotResource="*")]}, "both", id="both Resource forms"),
+    pytest.param(
+        {
+            "Statement": [
+                {"Effect": "Allow", "Action": "a:b", "Principal": "*", "NotPrincipal": "*"}
+            ]
+        },
         "both",
         id="both Principal forms",
     ),
-    pytest.param([allow([])], "empty list", id="empty Action list"),
-    pytest.param([allow("s3:*", [])], "empty list", id="empty Resource list"),
-    pytest.param([allow(None)], "expected a string", id="Action is null"),
-    pytest.param([allow(["s3:*", 1])], "expected a string", id="Action holds a number"),
-    pytest.param([allow([["s3:*"]])], "expected a string", id="Action holds a nested list"),
-    pytest.param([allow("s3:*", {"Ref": "X"})], "expected a string", id="Resource is a mapping"),
+    pytest.param({"Statement": [allow([])]}, "empty list", id="empty Action list"),
+    pytest.param({"Statement": [allow("s3:*", [])]}, "empty list", id="empty Resource list"),
+    pytest.param({"Statement": [allow(None)]}, "expected a string", id="Action is null"),
     pytest.param(
-        [allow("s3:*", None, Principal="arn:aws:iam::123456789012:root")],
+        {"Statement": [allow(["s3:*", 1])]}, "expected a string", id="Action holds a number"
+    ),
+    pytest.param(
+        {"Statement": [allow([["s3:*"]])]}, "expected a string", id="Action holds a nested list"
+    ),
+    pytest.param(
+        {"Statement": [allow("s3:*", {"Ref": "X"})]},
+        "expected a string",
+        id="Resource is a mapping",
+    ),
+    pytest.param(
+        {"Statement": [allow("s3:*", None, Principal="arn:aws:iam::123456789012:root")]},
         'other than "\\*"',
         id="Principal is a bare ARN",
     ),
-    pytest.param([allow("s3:*", None, Principal={})], "empty mapping", id="Principal is empty"),
-    pytest.param([allow("s3:*", None, Principal=[])], "expected", id="Principal is a list"),
     pytest.param(
-        [allow("s3:*", None, Principal={"Aws": "*"})], "unknown principal type", id="type case"
+        {"Statement": [allow("s3:*", None, Principal={})]}, "empty mapping", id="Principal is empty"
     ),
     pytest.param(
-        [allow("s3:*", None, Principal={1: "*"})], "unknown principal type", id="type is a number"
+        {"Statement": [allow("s3:*", None, Principal=[])]}, "expected", id="Principal is a list"
     ),
     pytest.param(
-        [allow("s3:*", None, Principal={"AWS": True})], "account id", id="Principal is a Boolean"
+        {"Statement": [allow("s3:*", None, Principal={"Aws": "*"})]},
+        "unknown principal type",
+        id="type case",
     ),
     pytest.param(
-        [allow("s3:*", None, Principal={"AWS": []})], "empty list", id="Principal list is empty"
+        {"Statement": [allow("s3:*", None, Principal={1: "*"})]},
+        "unknown principal type",
+        id="type is a number",
     ),
     pytest.param(
-        [allow("s3:*", None, Principal={"AWS": 2**200})], "too large", id="Principal is a huge int"
-    ),
-    pytest.param([allow("s3:*", Condition="x")], "expected a mapping", id="Condition is text"),
-    pytest.param([allow("s3:*", Condition=[])], "expected a mapping", id="Condition is a list"),
-    pytest.param(
-        [allow("s3:*", Condition={1: {}})], "operator that is not a string", id="operator type"
+        {"Statement": [allow("s3:*", None, Principal={"AWS": True})]},
+        "account id",
+        id="Principal is a Boolean",
     ),
     pytest.param(
-        [allow("s3:*", Condition={"Bool": "x"})], "expected a mapping", id="operator body is text"
+        {"Statement": [allow("s3:*", None, Principal={"AWS": []})]},
+        "empty list",
+        id="Principal list is empty",
     ),
     pytest.param(
-        [allow("s3:*", Condition={"Bool": {1: "x"}})], "key that is not a string", id="key type"
+        {"Statement": [allow("s3:*", None, Principal={"AWS": 2**200})]},
+        "too large",
+        id="Principal is a huge int",
     ),
     pytest.param(
-        [allow("s3:*", Condition={"Bool": {"k": {"a": 1}}})], "expected a scalar", id="value type"
+        {"Statement": [allow("s3:*", Condition={"stringequals": {"k": "v"}})]},
+        "condition operator",
+        id="operator in lower case",
     ),
     pytest.param(
-        [allow("s3:*", Condition={"Bool": {"k": None}})], "expected a scalar", id="value is null"
+        {"Statement": [allow("s3:*", Condition={"STRINGEQUALS": {"k": "v"}})]},
+        "condition operator",
+        id="operator in upper case",
+    ),
+    pytest.param(
+        {"Statement": [allow("s3:*", Condition={"foranyvalue:StringEquals": {"k": "v"}})]},
+        "condition operator",
+        id="set qualifier in lower case",
+    ),
+    pytest.param(
+        {"Statement": [allow("s3:*", Condition={"StringEqualsIfexists": {"k": "v"}})]},
+        "condition operator",
+        id="IfExists in another case",
+    ),
+    pytest.param(
+        {"Statement": [allow("s3:*", Condition={"StringMatches": {"k": "v"}})]},
+        "condition operator",
+        id="operator that does not exist",
+    ),
+    pytest.param(
+        {"Statement": [allow("s3:*", Condition={"IfExists": {"k": "v"}})]},
+        "condition operator",
+        id="a suffix without an operator",
+    ),
+    pytest.param(
+        {"Statement": [allow("s3:*", Condition={"ForAllValues:": {"k": "v"}})]},
+        "condition operator",
+        id="a qualifier without an operator",
+    ),
+    pytest.param(
+        {"Statement": [allow("s3:*", Condition={"StringEquals ": {"k": "v"}})]},
+        "condition operator",
+        id="operator with a space after it",
+    ),
+    pytest.param(
+        {"Statement": [allow("s3:*", Condition="x")]}, "expected a mapping", id="Condition is text"
+    ),
+    pytest.param(
+        {"Statement": [allow("s3:*", Condition=[])]}, "expected a mapping", id="Condition is a list"
+    ),
+    pytest.param(
+        {"Statement": [allow("s3:*", Condition={1: {}})]},
+        "operator that is not a string",
+        id="operator type",
+    ),
+    pytest.param(
+        {"Statement": [allow("s3:*", Condition={"Bool": "x"})]},
+        "expected a mapping",
+        id="operator body is text",
+    ),
+    pytest.param(
+        {"Statement": [allow("s3:*", Condition={"Bool": {1: "x"}})]},
+        "key that is not a string",
+        id="key type",
+    ),
+    pytest.param(
+        {"Statement": [allow("s3:*", Condition={"Bool": {"k": {"a": 1}}})]},
+        "expected a scalar",
+        id="value type",
+    ),
+    pytest.param(
+        {"Statement": [allow("s3:*", Condition={"Bool": {"k": None}})]},
+        "expected a scalar",
+        id="value is null",
     ),
 ]
 
@@ -699,26 +845,28 @@ class TestMalformedInput:
         assert issubclass(PolicyParseError, ThreatCodeError)
         assert issubclass(PolicyLimitError, PolicyParseError)
 
-    def test_unreadable_and_empty_are_told_apart(self) -> None:
-        unreadable = load_policy("{not json")
-        empty = load_policy({"Statement": []})
-        assert isinstance(unreadable, OpaquePolicy)
-        assert isinstance(empty, Policy) and empty.statements == ()
+    def test_what_aws_refuses_is_unreadable_and_never_empty(self) -> None:
+        for refused in ("{not json", {"Statement": []}, ANY, [ANY]):
+            loaded = load_policy(refused)
+            assert isinstance(loaded, OpaquePolicy), refused
+            # What it holds is not known: it may allow, and it may deny
+            assert not loaded.allow_only
 
     def test_load_returns_the_policy_when_it_parses(self) -> None:
-        assert load_policy(allow("s3:*"), source="x") == parse_policy(allow("s3:*"), source="x")
+        body = document(allow("s3:*"))
+        assert load_policy(body, source="x") == parse_policy(body, source="x")
 
 
 class TestLimits:
     def test_statement_count_is_capped(self) -> None:
         at_cap = [allow("s3:GetObject")] * MAX_STATEMENTS
-        assert len(parse_policy(at_cap).statements) == MAX_STATEMENTS
+        assert len(parse_policy({"Statement": at_cap}).statements) == MAX_STATEMENTS
         with pytest.raises(PolicyLimitError, match="statements"):
-            parse_policy([*at_cap, deny("s3:GetObject")])
+            parse_policy({"Statement": [*at_cap, deny("s3:GetObject")]})
 
     def test_a_million_statements_fail_fast(self) -> None:
         with pytest.raises(PolicyLimitError, match="statements"):
-            parse_policy([allow("s3:GetObject")] * 1_000_000)
+            parse_policy({"Statement": [allow("s3:GetObject")] * 1_000_000})
 
     @pytest.mark.parametrize(
         "build",
@@ -736,28 +884,29 @@ class TestLimits:
         ],
     )
     def test_value_length_is_capped(self, build: Any) -> None:
-        parse_policy(build("a" * (MAX_PATTERN_LENGTH - 1)))
+        parse_policy(document(build("a" * (MAX_PATTERN_LENGTH - 1))))
         with pytest.raises(PolicyLimitError, match="cap"):
-            parse_policy(build("a" * (MAX_PATTERN_LENGTH + 1)))
+            parse_policy(document(build("a" * (MAX_PATTERN_LENGTH + 1))))
 
     def test_unresolved_segments_count_toward_the_length_cap(self) -> None:
         flood = PolicyValue(tuple(Unresolved(str(n)) for n in range(MAX_PATTERN_LENGTH + 1)))
         with pytest.raises(PolicyLimitError, match="cap"):
-            parse_policy(allow("s3:*", flood))
+            parse_policy(document(allow("s3:*", flood)))
 
     def test_total_values_are_capped(self) -> None:
         half = ["s3:GetObject"] * (MAX_VALUES // 2)
-        parse_policy(allow(half, half[:-1]))
+        parse_policy(document(allow(half, half[:-1])))
         with pytest.raises(PolicyLimitError, match="values"):
-            parse_policy(allow(half, [*half, "x"]))
+            parse_policy(document(allow(half, [*half, "x"])))
 
     def test_text_size_is_capped(self) -> None:
         with pytest.raises(PolicyLimitError, match="characters"):
             parse_policy(" " * (MAX_DOCUMENT_CHARS + 1))
 
     def test_limit_errors_are_parse_errors_so_load_goes_opaque(self) -> None:
-        loaded = load_policy(allow("a" * (MAX_PATTERN_LENGTH + 1)))
+        loaded = load_policy(document(allow("a" * (MAX_PATTERN_LENGTH + 1))))
         assert isinstance(loaded, OpaquePolicy)
+        assert "cap" in loaded.reason
         # What could not be read may hold a Deny; only a caller can know otherwise
         assert not loaded.allow_only
         assert OpaquePolicy(reason="not vendored", allow_only=True) != OpaquePolicy("not vendored")

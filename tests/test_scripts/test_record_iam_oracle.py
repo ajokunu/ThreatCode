@@ -42,6 +42,67 @@ SMALL = (
 )
 ROLE_CALLER = "arn:aws:iam::123456789012:role/oracle-caller"
 OWNER = "arn:aws:iam::123456789012:root"
+# The only variables of the recorder's environment that its child process may see
+PASSED_ON = (
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "AWS_CONFIG_FILE",
+    "AWS_SHARED_CREDENTIALS_FILE",
+    "AWS_REGION",
+    "AWS_DEFAULT_REGION",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "SYSTEMROOT",
+    "PATHEXT",
+)
+# What the child process is given whatever the recorder's environment holds
+FORCED = {
+    "AWS_MAX_ATTEMPTS": "1",
+    "AWS_CLI_ERROR_FORMAT": "json",
+    "AWS_PAGER": "",
+    "AWS_CLI_AUTO_PROMPT": "off",
+    "AWS_EC2_METADATA_DISABLED": "true",
+    "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS": "true",
+}
+# Other sources of credentials, of a proxy, of certificates or of an endpoint
+NEVER_PASSED_ON = (
+    "AWS_PROFILE",
+    "AWS_DEFAULT_PROFILE",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AWS_SECURITY_TOKEN",
+    "AWS_CREDENTIAL_EXPIRATION",
+    "AWS_ROLE_ARN",
+    "AWS_ROLE_SESSION_NAME",
+    "AWS_WEB_IDENTITY_TOKEN_FILE",
+    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+    "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+    "AWS_CONTAINER_AUTHORIZATION_TOKEN",
+    "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+    "AWS_CREDENTIAL_FILE",
+    "BOTO_CONFIG",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "AWS_CA_BUNDLE",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "AWS_ENDPOINT_URL",
+    "AWS_ENDPOINT_URL_IAM",
+    "AWS_ENDPOINT_URL_STS",
+    "PYTHONPATH",
+)
 
 
 def few(*ids: str) -> list[Any]:
@@ -173,6 +234,15 @@ class TestScrubber:
     @pytest.mark.parametrize("account", sorted(oracle.DOCUMENTATION_ACCOUNT_IDS))
     def test_documentation_account_ids_pass(self, account: str) -> None:
         assert oracle.identifying_marks(f"arn:aws:iam::{account}:role/x") == []
+        grouped = f"{account[:4]}-{account[4:8]}-{account[8:]}"
+        assert oracle.identifying_marks(f"account {grouped}, or {grouped.replace('-', ' ')}") == []
+
+    @pytest.mark.parametrize(
+        "text",
+        ["2026-11-20", "2026-11-20T10:11:12Z", "1234-5678 9012", "12345-6789-0123", "0.1234-5678"],
+    )
+    def test_dates_and_other_groups_of_digits_pass(self, text: str) -> None:
+        assert oracle.identifying_marks(text) == []
 
     @pytest.mark.parametrize(
         ("text", "mark"),
@@ -190,6 +260,8 @@ class TestScrubber:
             ("arn:aws:sts::123456789012:assumed-role/Admin/me", "session or caller ARN"),
             ("AWSReservedSSO_AdministratorAccess_0123456789abcdef", "session or caller ARN"),
             ("someone@example.com", "email address"),
+            ("account 9999-9999-9999", "twelve digits in groups of four"),
+            ("2109 8765 4321", "twelve digits in groups of four"),
         ],
     )
     def test_identifying_text_is_named_without_being_repeated(self, text: str, mark: str) -> None:
@@ -257,6 +329,40 @@ class TestScrubber:
         shown = capsys.readouterr().out
         assert "999999999999" not in shown
         assert "withheld" in shown and "an ordinary line" in shown
+
+    def test_complaining_withholds_a_message_that_identifies(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        for secret in ("999999999999", fake_aws.FOREIGN_ARN, fake_aws.FOREIGN_KEY_ID):
+            oracle._complain(f"the call failed for {secret}")
+        oracle._complain("an ordinary complaint")
+        shown = capsys.readouterr()
+        assert shown.out == ""
+        lines = shown.err.splitlines()
+        assert (
+            lines[:3]
+            == ["record_iam_oracle: (a message was withheld because it did not pass the scrubber)"]
+            * 3
+        )
+        assert lines[3] == "record_iam_oracle: an ordinary complaint"
+        for secret in fake_aws.IDENTIFYING:
+            assert secret not in shown.err
+
+    def test_an_error_that_identifies_is_withheld_on_its_way_out_of_main(
+        self,
+        fixture_dir: Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        def fails(*arguments: Any) -> int:
+            raise oracle.AwsRefusedError(f"refused for {fake_aws.FOREIGN_ARN}")
+
+        monkeypatch.setattr(oracle, "check", fails)
+        assert oracle.main(["check", "--cases", str(cases_file(fixture_dir))]) == 4
+        shown = capsys.readouterr()
+        assert "withheld" in shown.err
+        for secret in fake_aws.IDENTIFYING:
+            assert secret not in shown.out + shown.err
 
 
 class TestAllowlist:
@@ -531,7 +637,13 @@ class TestSource:
         }
 
     def test_one_call_starts_a_process_and_it_uses_no_shell(self) -> None:
-        assert self._attributes_of("subprocess") == {"run", "PIPE", "DEVNULL", "TimeoutExpired"}
+        assert self._attributes_of("subprocess") == {
+            "run",
+            "PIPE",
+            "DEVNULL",
+            "TimeoutExpired",
+            "CREATE_NO_WINDOW",
+        }
         runs = [
             node
             for node in ast.walk(self.tree)
@@ -540,8 +652,22 @@ class TestSource:
             and node.func.attr == "run"
         ]
         assert len(runs) == 1
-        keywords = {keyword.arg for keyword in runs[0].keywords}
-        assert keywords == {"stdin", "stdout", "stderr", "env", "timeout", "check"}
+        keywords = {keyword.arg: ast.unparse(keyword.value) for keyword in runs[0].keywords}
+        assert set(keywords) == {
+            "stdin",
+            "stdout",
+            "stderr",
+            "env",
+            "start_new_session",
+            "creationflags",
+            "timeout",
+            "check",
+        }
+        # No standard input, no terminal, and an environment built by child_environment
+        assert keywords["stdin"] == "subprocess.DEVNULL"
+        assert keywords["start_new_session"] == "sys.platform != 'win32'"
+        assert keywords["creationflags"] == "_NO_CONSOLE"
+        assert keywords["env"] == "child_environment()"
         # The command is the list aws_command returned, and nothing else
         assert [ast.unparse(argument) for argument in runs[0].args] == ["command"]
 
@@ -615,41 +741,88 @@ class TestRecord:
         monkeypatch.setenv("AWS_MAX_ATTEMPTS", "9")
         monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "false")
         monkeypatch.setenv("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "false")
+        monkeypatch.setenv("AWS_CLI_AUTO_PROMPT", "on")
+        monkeypatch.setenv("AWS_PAGER", "less")
+        for name in NEVER_PASSED_ON:
+            monkeypatch.setenv(name, "set-by-the-test")
+        monkeypatch.setenv("AWS_CONFIG_FILE", "/somewhere/config")
+        monkeypatch.setenv("LANG", "en_US.UTF-8")
         put_cases(fixture_dir, few(SMALL[0]))
         record(fixture_dir)
         assert len(aws.calls()) == 2
         for call in aws.calls():
             assert call["argv"][2:4] == ["--profile", PROFILE]
-            assert call["environment"] == {
-                "AWS_PROFILE": None,
-                "AWS_DEFAULT_PROFILE": None,
-                "AWS_ACCESS_KEY_ID": None,
-                "AWS_SECRET_ACCESS_KEY": None,
-                "AWS_SESSION_TOKEN": None,
-                "AWS_ROLE_ARN": None,
-                "AWS_WEB_IDENTITY_TOKEN_FILE": None,
-                "AWS_CONTAINER_CREDENTIALS_FULL_URI": None,
-                "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI": None,
-                # One attempt per process, so that the call cap counts every request
-                "AWS_MAX_ATTEMPTS": "1",
-                "AWS_PAGER": "",
-                "AWS_CLI_ERROR_FORMAT": "json",
-                # No instance credentials, and no endpoint but AWS's own
-                "AWS_EC2_METADATA_DISABLED": "true",
-                "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS": "true",
-            }
+            environment = call["environment"]
+            assert not set(environment) & set(NEVER_PASSED_ON)
+            assert "set-by-the-test" not in environment.values()
+            assert {name: value for name, value in environment.items() if name in FORCED} == FORCED
+            # What is left is on the allowlist, and came from this process unchanged
+            others = set(environment) - set(FORCED)
+            assert others <= set(PASSED_ON)
+            assert {"PATH", "AWS_CONFIG_FILE", "LANG"} <= others
+            assert all(environment[name] == os.environ[name] for name in others)
 
-    def test_the_child_environment_keeps_everything_else(
+    def test_the_child_environment_is_built_from_an_allowlist(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setenv("AWS_CONFIG_FILE", "/somewhere/config")
-        monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:3128")
-        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "not-a-secret")
+        # Naming a variable is the only way to pass it on: one that nobody has heard
+        # of stays behind, and so does one the CLI may learn to read tomorrow
+        monkeypatch.setenv("AWS_SOMETHING_NEW_IN_A_LATER_CLI", "1")
+        monkeypatch.setenv("NOBODY_LISTED_THIS", "1")
+        for name in (*NEVER_PASSED_ON, *PASSED_ON):
+            monkeypatch.setenv(name, f"value of {name}")
         environment = oracle.child_environment()
-        assert environment["AWS_CONFIG_FILE"] == "/somewhere/config"
-        assert environment["HTTPS_PROXY"] == "http://proxy.example:3128"
-        assert environment["PATH"] == os.environ["PATH"]
-        assert "AWS_SECRET_ACCESS_KEY" not in environment
+        assert set(environment) == set(PASSED_ON) | set(FORCED)
+        assert all(environment[name] == f"value of {name}" for name in PASSED_ON)
+        assert {name: environment[name] for name in FORCED} == FORCED
+        # A name is passed on only when this process has it
+        monkeypatch.delenv("AWS_CONFIG_FILE")
+        assert "AWS_CONFIG_FILE" not in oracle.child_environment()
+
+    def test_the_allowlist_and_the_forced_settings_are_these(self) -> None:
+        # Adding a name here is a decision about credentials: it takes a test change
+        assert tuple(oracle._PASSED_ENVIRONMENT) == PASSED_ON
+        assert dict(oracle._FORCED_ENVIRONMENT) == FORCED
+        assert not set(PASSED_ON) & set(NEVER_PASSED_ON)
+
+    def test_the_child_has_no_standard_input_and_no_terminal(
+        self, aws: FakeAws, fixture_dir: Path
+    ) -> None:
+        put_cases(fixture_dir, few(SMALL[0]))
+        # A test runner hands its tests the null device for standard input, which a
+        # child would inherit whatever the recorder does. Give this process an input
+        # that could be read from, so that only the recorder can take it away.
+        readable, writable = os.pipe()
+        own = os.dup(0)
+        os.dup2(readable, 0)
+        try:
+            record(fixture_dir)
+        finally:
+            os.dup2(own, 0)
+            for descriptor in (own, readable, writable):
+                os.close(descriptor)
+        preflight, simulate = aws.calls()
+        for call in (preflight, simulate):
+            # A session of its own: the terminal of the test run, if it has one, is
+            # not the child's, so the CLI cannot open it to ask for an MFA code
+            assert call["started"]["own_session"] is True
+            assert call["started"]["terminal"] is False
+            assert call["started"]["stdin_is_null"] is True
+
+    def test_the_preflight_answer_goes_to_the_null_device_and_is_not_read(
+        self, aws: FakeAws, fixture_dir: Path
+    ) -> None:
+        put_cases(fixture_dir, few(SMALL[0]))
+        record(fixture_dir)
+        preflight, simulate = aws.calls()
+        # The stand-in prints an identity, as the CLI does; the recorder gives it
+        # nowhere to print to, and a pipe for the answer it does want
+        assert preflight["started"]["stdout_is_null"] is True
+        assert simulate["started"]["stdout_is_null"] is False
+        cli = oracle.AwsCli(PROFILE)
+        finished = cli._run(oracle.WHO_AM_I, None)
+        assert (finished.stdout, finished.failure) == (b"", None)
+        assert cli._run(oracle.SIMULATE, BY_ID[SMALL[0]].payload()).stdout.startswith(b"{")
 
     def test_nothing_of_the_preflight_answer_is_kept_or_shown(
         self,
@@ -772,6 +945,91 @@ class TestRecord:
         assert aws.requests()[0] == aws.requests()[1] == aws.requests()[2]
         assert list(recorded(fixture_dir)) == list(SMALL[:2])
 
+    @pytest.mark.parametrize(
+        "said",
+        [
+            'Could not connect to the endpoint URL: "https://iam.amazonaws.com/"',
+            'Read timeout on endpoint URL: "https://iam.amazonaws.com/"',
+            "An HTTP Client raised an unhandled exception: [Errno 54] Connection reset by peer",
+            'Could not connect to the endpoint URL: "https://portal.sso.us-east-1.amazonaws.com'
+            '/federation/credentials?role_name=x"',
+        ],
+    )
+    def test_a_connection_failure_is_retried_with_the_same_backoff(
+        self, aws: FakeAws, fixture_dir: Path, said: str
+    ) -> None:
+        # What stopped the first real run twice: the network dropped for a moment
+        put_cases(fixture_dir, few(*SMALL[:2]))
+        dropped = error("none", said, format="bare")
+        aws.plan(dropped, dropped, "ok")
+        delays = record(fixture_dir)
+        assert backoff(delays) == [2.0, 4.0]
+        assert len(aws.requests()) == 4
+        assert aws.requests()[0] == aws.requests()[1] == aws.requests()[2]
+        assert list(recorded(fixture_dir)) == list(SMALL[:2])
+
+    def test_a_connection_failure_of_the_preflight_is_retried_too(
+        self, aws: FakeAws, fixture_dir: Path
+    ) -> None:
+        put_cases(fixture_dir, few(SMALL[0]))
+        aws.plan(preflight=error("none", "Connect timeout on endpoint URL", format="bare"))
+        delays: list[float] = []
+        with pytest.raises(oracle.RetriesExhaustedError, match="could not be reached"):
+            run_record(fixture_dir, sleep=delays.append, jitter=lambda: 0.5)
+        assert backoff(delays) == [2.0, 4.0, 8.0, 16.0]
+        assert aws.operations() == ["sts get-caller-identity"] * 5
+
+    def test_a_connection_that_stays_down_stops_the_run_after_four_retries(
+        self, aws: FakeAws, fixture_dir: Path
+    ) -> None:
+        put_cases(fixture_dir, few(*SMALL[:3]))
+        aws.plan("ok", *[error("none", "Could not connect to the endpoint URL", format="bare")] * 9)
+        delays: list[float] = []
+        with pytest.raises(oracle.RetriesExhaustedError) as stopped:
+            run_record(fixture_dir, sleep=delays.append, jitter=lambda: 0.5)
+        assert backoff(delays) == [2.0, 4.0, 8.0, 16.0]
+        assert len(aws.requests()) == 1 + 5
+        assert "error code CliConnection" in str(stopped.value)
+        assert "rerun to continue" in str(stopped.value) and SMALL[1] in str(stopped.value)
+        assert list(recorded(fixture_dir)) == [SMALL[0]]
+
+    def test_a_call_that_outlasts_its_time_limit_is_a_connection_failure(
+        self, aws: FakeAws, fixture_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        real_run = subprocess.run
+        hung: list[Any] = []
+
+        def run(command: list[str], **options: Any) -> Any:
+            if command[1:3] == ["iam", "simulate-custom-policy"] and not hung:
+                hung.append(command)
+                raise subprocess.TimeoutExpired(command, options["timeout"])
+            return real_run(command, **options)
+
+        monkeypatch.setattr(oracle.subprocess, "run", run)
+        put_cases(fixture_dir, few(SMALL[0]))
+        delays = record(fixture_dir)
+        assert backoff(delays) == [2.0]
+        assert len(hung) == 1 and len(aws.requests()) == 1
+        assert list(recorded(fixture_dir)) == [SMALL[0]]
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "something nobody has seen before",
+            "SSL validation failed for https://iam.amazonaws.com/ certificate verify failed",
+            "Unable to locate credentials. You can configure credentials by running",
+        ],
+    )
+    def test_a_failure_that_is_no_connection_failure_is_not_retried(
+        self, aws: FakeAws, fixture_dir: Path, said: str
+    ) -> None:
+        put_cases(fixture_dir, few(*SMALL[:2]))
+        aws.plan(error("none", said, format="bare"))
+        delays: list[float] = []
+        with pytest.raises(oracle.AwsRefusedError, match="without a recognizable code"):
+            run_record(fixture_dir, sleep=delays.append, jitter=lambda: 0.5)
+        assert delays == [] and len(aws.requests()) == 1
+
     def test_backoff_doubles_and_carries_jitter(self, aws: FakeAws, fixture_dir: Path) -> None:
         put_cases(fixture_dir, few(SMALL[0]))
         aws.plan(*[error("Throttling")] * 4, "ok")
@@ -848,27 +1106,121 @@ class TestRecord:
         self, aws: FakeAws, fixture_dir: Path, code: str, style: str
     ) -> None:
         put_cases(fixture_dir, few(*SMALL[:3]))
-        aws.plan("ok", error(code, "Syntax errors in policy.", format=style))
+        said = "Policy input list item 1 has invalid content"
+        aws.plan("ok", error(code, said, format=style))
         delays = record(fixture_dir)
         assert backoff(delays) == []
         assert len(aws.requests()) == 3  # asked once, and the run went on
         found = recorded(fixture_dir)
         refused = found[SMALL[1]]
         assert (refused.kind, refused.error_code) == (oracle.REJECTED, code)
-        assert refused.error_message == "Syntax errors in policy."
+        assert refused.error_message == said
         assert refused.answers == ()
         assert found[SMALL[2]].kind == oracle.EVALUATED
         assert oracle.coverage_problems(few(*SMALL[:3]), list(found.values())) == []
 
-    def test_a_refusal_message_that_identifies_is_withheld(
-        self, aws: FakeAws, fixture_dir: Path
+    @pytest.mark.parametrize(
+        ("message", "stored"),
+        [
+            # The four messages of the recording, and no other
+            ("Policy input list item 12 has invalid content", True),
+            ("Invalid Resource Policy.", True),
+            ("Principal Id must be an ARN, an account Id or a '*'.", True),
+            # The text a message repeats has to be text of the request: this case
+            # holds no "*", and structure-star-wide-policy below does
+            ("ResourceNames are not in a valid ARN format: *.", False),
+            (
+                "ResourceNames are not in a valid ARN format: "
+                "arn:aws:s3:::oracle-data/reports/q1.csv.",
+                True,
+            ),
+            ("ResourceNames are not in a valid ARN format: arn:aws:s3:::someone-elses/x.", False),
+            ("ResourceNames are not in a valid ARN format: o-a1b2c3d4e5.", False),
+            ("Syntax errors in policy.", False),
+            ("Policy input list item 1 has invalid content for jane.doe", False),
+            ("Invalid Resource Policy. Ask Payments Platform", False),
+            (f"Policy of {fake_aws.FOREIGN_ARN} in 999999999999 is bad", False),
+            ("Organization o-a1b2c3d4e5 forbids it (p-9z8y7x6w)", False),
+            ("account 9999-9999-9999", False),
+            ("", False),
+        ],
+    )
+    def test_a_refusal_message_is_stored_only_in_a_form_that_is_known(
+        self, aws: FakeAws, fixture_dir: Path, message: str, stored: bool
     ) -> None:
         put_cases(fixture_dir, few(SMALL[0]))
-        aws.plan(error("InvalidInput", f"Policy of {fake_aws.FOREIGN_ARN} in 999999999999 is bad"))
+        aws.plan(error("InvalidInput", message, format="json"))
         record(fixture_dir)
         refused = recorded(fixture_dir)[SMALL[0]]
-        assert (refused.error_code, refused.error_message) == ("InvalidInput", None)
-        assert "999999999999" not in (recorded_file(fixture_dir)).read_text(encoding="utf-8")
+        assert refused.error_code == "InvalidInput"
+        assert refused.error_message == (message if stored else oracle.WITHHELD_MESSAGE)
+        text = recorded_file(fixture_dir).read_text(encoding="utf-8")
+        for secret in (*fake_aws.IDENTIFYING, *fake_aws.UNLISTED, "someone-elses"):
+            assert secret not in text
+        assert oracle.check(cases_file(fixture_dir), recorded_file(fixture_dir)) == 0
+
+    def test_a_refusal_message_may_repeat_text_of_its_own_request(
+        self, aws: FakeAws, fixture_dir: Path
+    ) -> None:
+        said = "ResourceNames are not in a valid ARN format: *."
+        put_cases(fixture_dir, few("structure-star-wide-policy"))
+        aws.plan(error("InvalidInput", said))
+        record(fixture_dir)
+        assert recorded(fixture_dir)["structure-star-wide-policy"].error_message == said
+
+    @pytest.mark.parametrize("before", [290, 296, 300, 400, 3000])
+    def test_a_refusal_message_is_judged_whole_and_never_cut_first(
+        self, aws: FakeAws, fixture_dir: Path, before: int
+    ) -> None:
+        # An account id that a cut at 300 characters would shorten to a few digits,
+        # or drop: the message is withheld as a whole, nothing of it is stored
+        message = "x" * before + " 999999999999 " + fake_aws.FOREIGN_ARN
+        put_cases(fixture_dir, few(SMALL[0]))
+        aws.plan(error("InvalidInput", message, format="json"))
+        record(fixture_dir)
+        assert recorded(fixture_dir)[SMALL[0]].error_message == oracle.WITHHELD_MESSAGE
+        text = recorded_file(fixture_dir).read_text(encoding="utf-8")
+        assert "9999" not in text and "xxxx" not in text
+        # The same holds for the function by itself, whatever form the start has
+        known = "Policy input list item 1 has invalid content"
+        padded = known + " " * before + "999999999999"
+        for raw in (message, padded, known + "x" * 300):
+            assert oracle._stored_message(raw, BY_ID[SMALL[0]]) == oracle.WITHHELD_MESSAGE
+        assert oracle._stored_message(f"  {known}\n", BY_ID[SMALL[0]]) == known
+        assert oracle._stored_message(None, BY_ID[SMALL[0]]) == oracle.WITHHELD_MESSAGE
+
+    def test_a_known_form_at_the_start_of_a_longer_message_is_not_cut_out_of_it(self) -> None:
+        # The first 300 characters are a message of a known form that repeats a
+        # resource of the request. Cut to them, the message would be stored and the
+        # rest would be gone without a trace; judged whole, it is withheld.
+        start = "ResourceNames are not in a valid ARN format: "
+        resource = "arn:aws:s3:::oracle-data/" + "k" * (300 - len(start) - 1 - 25)
+        case = dataclasses.replace(BY_ID[SMALL[0]], resources=(resource,))
+        known = f"{start}{resource}."
+        assert len(known) == 300
+        assert oracle._stored_message(known, case) == known
+        for more in (" Caller 999999999999.", " See jane.doe.", "x", " ."):
+            assert oracle._stored_message(known + more, case) == oracle.WITHHELD_MESSAGE
+        # One character more than may be stored, and nothing of it is
+        longer = dataclasses.replace(case, resources=(resource + "k",))
+        assert oracle._stored_message(f"{start}{resource}k.", longer) == oracle.WITHHELD_MESSAGE
+
+    def test_a_refusal_message_that_identifies_is_withheld_whatever_the_allowlist_says(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The second net for a message: with the allowlist for text wide open, the
+        # scrubber still keeps a message that identifies out of the recording
+        case = BY_ID[SMALL[0]]
+        monkeypatch.setattr(oracle, "_message_may_be_stored", lambda message, case: True)
+        assert oracle._stored_message("something new", case) == "something new"
+        for secret in (
+            "999999999999",
+            "9999-9999-9999",
+            fake_aws.FOREIGN_ARN,
+            "AKIAIOSFODNN7EXAMPLE",
+        ):
+            said = f"Policy input list item 1 has invalid content for {secret}"
+            assert oracle._stored_message(said, case) == oracle.WITHHELD_MESSAGE
 
     def test_a_policy_aws_cannot_evaluate_is_retried_once_then_recorded(
         self, aws: FakeAws, fixture_dir: Path
@@ -963,10 +1315,79 @@ class TestRecord:
         assert oracle.AwsCli(PROFILE, max_calls=10**6).max_calls == oracle.MAX_AWS_CALLS
         assert oracle.MAX_RETRIES == 4
 
-    @pytest.mark.parametrize("leak", ["account", "key", "caller"])
-    def test_the_scrubber_stops_the_run_before_anything_is_written(
-        self, aws: FakeAws, fixture_dir: Path, tmp_path: Path, leak: str
+    @pytest.mark.parametrize(
+        ("leak", "placeholder"),
+        [
+            ("account", "(withheld: a resource name)"),
+            ("key", "(withheld: a context key)"),
+            ("caller", "(withheld: a policy id)"),
+        ],
+    )
+    def test_identifying_text_in_an_answer_is_withheld_and_the_run_goes_on(
+        self, aws: FakeAws, fixture_dir: Path, tmp_path: Path, leak: str, placeholder: str
     ) -> None:
+        put_cases(fixture_dir, few(*SMALL[:3]))
+        aws.plan("ok", {"leak": leak}, "ok")
+        record(fixture_dir)
+        assert list(recorded(fixture_dir)) == list(SMALL[:3])
+        written = everything_written(tmp_path, aws.state, tmp_path / "bin")
+        assert written.count(placeholder) == len(BY_ID[SMALL[1]].actions)
+        for secret in fake_aws.IDENTIFYING:
+            assert secret not in written
+        assert oracle.check(cases_file(fixture_dir), recorded_file(fixture_dir)) == 0
+
+    def test_text_no_pattern_calls_identifying_is_withheld_in_every_field(
+        self, aws: FakeAws, fixture_dir: Path, tmp_path: Path
+    ) -> None:
+        # A hyphenated account id, organization and policy ids and names of people
+        # and teams pass the scrubber. They are not stored, because they are not
+        # of a form the allowlist for text knows.
+        case = BY_ID[SMALL[0]]
+        put_cases(fixture_dir, [case])
+        aws.plan({"unlisted": True})
+        record(fixture_dir)
+        outcome = recorded(fixture_dir)[case.id]
+        for answer in outcome.answers:
+            assert answer.template == oracle.WITHHELD_TEMPLATE
+            assert answer.verdict.matched == (oracle.WITHHELD_POLICY_ID,)
+            assert answer.verdict.missing_context == (oracle.WITHHELD_CONTEXT_KEY,)
+            assert answer.verdict.details == ((oracle.WITHHELD_DETAIL, oracle.WITHHELD_DETAIL),)
+            first = answer.resources[0]
+            assert first.name == oracle.WITHHELD_RESOURCE
+            assert first.matched == (oracle.WITHHELD_POLICY_ID,)
+            assert first.missing_context == (oracle.WITHHELD_CONTEXT_KEY,) * 2
+            assert first.details == ((oracle.WITHHELD_DETAIL, oracle.WITHHELD_DETAIL),)
+            # What the request itself names is stored as before
+            assert [item.name for item in answer.resources[1:]] == list(case.resources[1:])
+            assert answer.resources[1].matched == ("PolicyInputList.1",)
+        written = everything_written(tmp_path, aws.state, tmp_path / "bin")
+        for unlisted in fake_aws.UNLISTED:
+            assert unlisted not in written
+            # ... although the scrubber would have let it through
+            assert oracle.identifying_marks(f"x {unlisted} y") == [] or unlisted == (
+                fake_aws.HYPHENATED_ACCOUNT
+            )
+        assert oracle.check(cases_file(fixture_dir), recorded_file(fixture_dir)) == 0
+
+    @pytest.mark.parametrize(
+        ("leak", "hole", "wide_open"),
+        [
+            ("caller", "_POLICY_ID", re.compile(r".+")),
+            ("key", "named_context_keys", lambda case: frozenset({"akiaiosfodnn7example"})),
+        ],
+    )
+    def test_the_scrubber_still_stops_the_run_should_the_allowlist_let_text_through(
+        self,
+        aws: FakeAws,
+        fixture_dir: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        leak: str,
+        hole: str,
+        wide_open: Any,
+    ) -> None:
+        # The second net: with a hole made in the allowlist for text, nothing is written
+        monkeypatch.setattr(oracle, hole, wide_open)
         put_cases(fixture_dir, few(*SMALL[:3]))
         aws.plan("ok", {"leak": leak}, "ok")
         with pytest.raises(oracle.ScrubError) as stopped:
@@ -1056,7 +1477,23 @@ class TestRecord:
         assert oracle.coverage_problems(cases, list(found.values())) == []
 
     def test_boundary_and_context_details_are_kept(self, aws: FakeAws, fixture_dir: Path) -> None:
-        case = BY_ID[SMALL[0]]
+        # A case whose policy names the two context keys the stand-in reports as missing
+        guarded = json.dumps(
+            {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {
+                        "Effect": "Allow",
+                        "Action": "s3:GetObject",
+                        "Resource": "arn:aws:s3:::oracle-data/${aws:SourceIp}/*",
+                        "Condition": {"DateLessThan": {"AWS:currenttime": "2030-01-01T00:00:00Z"}},
+                    }
+                ],
+            },
+            separators=(",", ":"),
+        )
+        case = dataclasses.replace(BY_ID[SMALL[0]], identity=(guarded,))
+        assert oracle.named_context_keys(case) == {"aws:sourceip", "aws:currenttime"}
         put_cases(fixture_dir, [case])
         aws.plan({"shape": "boundary"})
         record(fixture_dir)
@@ -1065,8 +1502,22 @@ class TestRecord:
         first = answer.resources[0]
         assert first.boundary_allows is False
         assert first.missing_context == ("aws:CurrentTime", "aws:SourceIp")
-        assert first.details == (("Identity Policy", "allowed"),)
+        assert first.details == (("IAM Policy", "allowed"),)
         assert answer.resources[1].boundary_allows is None
+        assert answer.template == "arn:${Partition}:fake:::${Name}"
+        assert oracle.check(cases_file(fixture_dir), recorded_file(fixture_dir)) == 0
+
+    def test_a_context_key_the_request_does_not_name_is_withheld(
+        self, aws: FakeAws, fixture_dir: Path
+    ) -> None:
+        case = BY_ID[SMALL[0]]
+        assert oracle.named_context_keys(case) == frozenset()
+        put_cases(fixture_dir, [case])
+        aws.plan({"shape": "boundary"})
+        record(fixture_dir)
+        first = recorded(fixture_dir)[case.id].answers[0].resources[0]
+        assert first.missing_context == (oracle.WITHHELD_CONTEXT_KEY,) * 2
+        assert first.details == (("IAM Policy", "allowed"),)
 
     def test_a_denial_by_the_recording_accounts_organization_is_marked(
         self, aws: FakeAws, fixture_dir: Path, capsys: pytest.CaptureFixture[str]
@@ -1099,9 +1550,9 @@ class TestRecord:
         assert answer.resources[0] == oracle.Verdict(
             case.resources[0],
             "allowed",
-            missing_context=("aws:SourceIp",),
+            missing_context=(oracle.WITHHELD_CONTEXT_KEY,),
             matched=("PolicyInputList.1",),
-            details=(("Boundary", "allowed"),),
+            details=((oracle.WITHHELD_DETAIL, oracle.WITHHELD_DETAIL),),
         )
         assert oracle.unanswered_probes([case], [outcome]) == []
 
@@ -1236,7 +1687,12 @@ class TestCommandLine:
             (["ok", error("AccessDenied")], "ok", 4, "error code AccessDenied"),
             (["ok", {"shape": "truncated"}], "ok", 4, "cut short"),
             (["ok"] + [error("Throttling")] * 5, "ok", 6, "after 4 retries"),
-            (["ok", {"leak": "account"}], "ok", 7, "did not pass the scrubber"),
+            (
+                ["ok"] + [error("x", "Read timeout on endpoint URL", format="bare")] * 5,
+                "ok",
+                6,
+                "could not be reached in 4 retries (error code CliConnection)",
+            ),
         ],
     )
     def test_each_way_of_stopping_has_its_exit_code(
@@ -1254,6 +1710,23 @@ class TestCommandLine:
         assert self.run(fixture_dir, "record", "--profile", PROFILE) == code
         shown = capsys.readouterr()
         assert says in shown.err
+        for secret in fake_aws.IDENTIFYING:
+            assert secret not in shown.out + shown.err
+
+    def test_the_scrubber_has_its_exit_code(
+        self,
+        aws: FakeAws,
+        fixture_dir: Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # Reached only through a hole in the allowlist for text, which is made here
+        monkeypatch.setattr(oracle, "_POLICY_ID", re.compile(r".+"))
+        put_cases(fixture_dir, few(*SMALL))
+        aws.plan("ok", {"leak": "caller"})
+        assert self.run(fixture_dir, "record", "--profile", PROFILE) == 7
+        shown = capsys.readouterr()
+        assert "did not pass the scrubber" in shown.err
         for secret in fake_aws.IDENTIFYING:
             assert secret not in shown.out + shown.err
 
@@ -1366,6 +1839,257 @@ class TestCheck:
         said = capsys.readouterr().err
         assert "did not pass the scrubber" in said and "999999999999" not in said
 
+    def test_the_committed_recording_passes(self, capsys: pytest.CaptureFixture[str]) -> None:
+        # It was made before the allowlist for text existed, and holds to it all the same
+        assert oracle.main(["check"]) == 0
+        shown = capsys.readouterr()
+        assert shown.err == ""
+        assert shown.out.splitlines()[-1] == (
+            "both files pass: every case is recorded, nothing identifies an account, and "
+            "every text from AWS has a known form"
+        )
+        committed = COMMITTED_CASES.with_name("recorded.json")
+        outcomes, recorded_on = oracle.load_recorded(committed)
+        assert len(outcomes) == len(CORPUS) == 880
+        for outcome in outcomes:
+            assert oracle.stored_text_problems(BY_ID[outcome.case_id], outcome) == []
+        # The script changed after the recording. Written again by the script as it
+        # is now, the file is the same byte for byte, and nothing in it had to be
+        # withheld: every action is spelled as its case spells it
+        text = committed.read_text(encoding="utf-8")
+        assert oracle.render_recorded(outcomes, recorded_on) == text
+        assert "withheld" not in text
+        for outcome in outcomes:
+            names = [answer.verdict.name for answer in outcome.answers]
+            assert outcome.kind == oracle.REJECTED or names == list(BY_ID[outcome.case_id].actions)
+
+    @pytest.mark.parametrize(
+        ("old", "new", "problem"),
+        [
+            ('"PolicyInputList.1"', '"p-9z8y7x6w"', "a policy id of a form that is not known"),
+            (
+                '"template": "arn:${Partition}:fake:::${Name}"',
+                '"template": "arn:aws:organizations::o-a1b2c3d4e5:ou-ab12-c3d4e5f6"',
+                "a resource template of a form that is not known",
+            ),
+            (
+                '"resource": "arn:aws:s3:::oracle-data/tmp/x"',
+                '"resource": "arn:aws:s3:::home-jane.doe/x"',
+                "a resource the case does not ask about",
+            ),
+            ('"action": "s3:GetObject"', '"action": "s3:GetJane"', "an action the case does not"),
+            (
+                '"decision": "allowed", "matched"',
+                '"decision": "allowed", "missing_context": ["aws:PrincipalTag/jane"], "matched"',
+                "a context key the case does not name",
+            ),
+            (
+                '"decision": "allowed", "matched"',
+                '"decision": "allowed", "details": {"Payments Platform": "allowed"}, "matched"',
+                "a decision detail of a form that is not known",
+            ),
+            (
+                '"decision": "allowed", "matched"',
+                '"decision": "allowed", "details": {"IAM Policy": "jane.doe"}, "matched"',
+                "a decision detail of a form that is not known",
+            ),
+        ],
+    )
+    def test_text_of_an_unknown_form_in_the_recording_fails(
+        self,
+        fixture_dir: Path,
+        capsys: pytest.CaptureFixture[str],
+        old: str,
+        new: str,
+        problem: str,
+    ) -> None:
+        case = BY_ID[SMALL[0]]
+        put_cases(fixture_dir, [case])
+        path = recorded_file(fixture_dir)
+        oracle.write_recorded(path, [stand_in_outcome(case)], "2026-01-01")
+        assert self.check(fixture_dir) == 0
+        text = path.read_text(encoding="utf-8")
+        assert old in text
+        # Nothing here trips the scrubber: only the allowlist for text can refuse it
+        path.write_text(text.replace(old, new, 1), encoding="utf-8")
+        capsys.readouterr()
+        assert self.check(fixture_dir) == 1
+        said = capsys.readouterr().err
+        assert f"{case.id}: the recorded answer holds {problem}" in said
+        for unlisted in (*fake_aws.UNLISTED, "GetJane"):
+            assert unlisted not in said
+
+    @pytest.mark.parametrize(
+        ("code", "message", "problem"),
+        [
+            ("InvalidInput", "Organization o-a1b2c3d4e5 forbids it", "an error message of a form"),
+            ("AccessDenied", None, "an error code that is not one of a refused request"),
+            ("o-a1b2c3d4e5", None, "an error code that is not one of a refused request"),
+        ],
+    )
+    def test_a_refusal_of_an_unknown_form_in_the_recording_fails(
+        self,
+        fixture_dir: Path,
+        capsys: pytest.CaptureFixture[str],
+        code: str,
+        message: str | None,
+        problem: str,
+    ) -> None:
+        case = BY_ID[SMALL[0]]
+        put_cases(fixture_dir, [case])
+        refused = oracle.Outcome(
+            case.id, case.digest(), oracle.REJECTED, error_code=code, error_message=message
+        )
+        oracle.write_recorded(recorded_file(fixture_dir), [refused], "2026-01-01")
+        assert self.check(fixture_dir) == 1
+        said = capsys.readouterr().err
+        assert f"{case.id}: the recorded answer holds {problem}" in said
+        assert "o-a1b2c3d4e5" not in said
+
+    def test_a_placeholder_and_a_message_that_was_left_out_pass(self, fixture_dir: Path) -> None:
+        case = BY_ID[SMALL[0]]
+        put_cases(fixture_dir, [case])
+        for message in (None, oracle.WITHHELD_MESSAGE, "Invalid Resource Policy."):
+            refused = oracle.Outcome(
+                case.id,
+                case.digest(),
+                oracle.REJECTED,
+                error_code="PolicyEvaluation",
+                error_message=message,
+            )
+            oracle.write_recorded(recorded_file(fixture_dir), [refused], "2026-01-01")
+            assert self.check(fixture_dir) == 0
+
+
+class TestTextThatMayBeStored:
+    """The allowlist for the free text of an answer, piece by piece."""
+
+    @pytest.mark.parametrize(
+        "template",
+        [
+            "*",
+            "arn:aws:s3:::${BucketName}/${KeyName}",
+            "arn:aws:iam::${Account}:${ResourceType}/${ResourceName}",
+            "arn:aws:lambda:${Region}:${Account}:${ResourceType}:${ResourceId}",
+            "arn:aws:secretsmanager:${Region}:${Account}:secret:${SecretId}",
+            "arn:aws:bedrock-agentcore:${Region}:${Account}:${ResourceType}/${ResourceId}",
+            "arn:${Partition}:ecr:${Region}:${Account}:repository/${RepositoryName}",
+            "arn:aws:sqs:${Region}:${Account}:${QueueName}",
+            "arn:aws:iam::${Account}:${RelativeId}",
+            # A resource the case asks about, as the simulator gives it for a single one
+            "arn:aws:s3:::oracle-data/reports/q1.csv",
+        ],
+    )
+    def test_a_template_of_placeholders_or_a_resource_of_the_case_is_stored(
+        self, template: str
+    ) -> None:
+        assert oracle._template_may_be_stored(template, BY_ID[SMALL[0]])
+
+    @pytest.mark.parametrize(
+        "template",
+        [
+            "arn:aws:iam::210987654321:role/x",
+            "arn:aws:iam::123456789012:user/jane",
+            "arn:aws:iam::${Account}:user/jane.doe",
+            # A plain word where a name would stand: at the end, after the kind of
+            # resource or after a placeholder, as a second word before a placeholder,
+            # and on its own
+            "arn:aws:iam::${Account}:user/jane",
+            "arn:aws:s3:::${BucketName}/jane",
+            "arn:aws:iam::${Account}:user/jane/${Name}",
+            "arn:aws:s3:::jane",
+            "arn:aws:s3:::jane/",
+            "arn:aws:s3:::home-jane/${KeyName}",
+            "arn:aws:organizations::${Account}:ou/o-a1b2c3d4e5/ou-ab12-c3d4e5f6",
+            "arn:aws:s3:us-east-1:${Account}:${Name}",
+            "arn:aws:S3:::${BucketName}",
+            "arn:aws:s3:::${Bucket Name}",
+            "arn:aws:s3:::",
+            "s3:::${BucketName}",
+            "",
+            "arn:aws:s3:::" + "a" * 300,
+            # Placeholders only, and more of them than a template is allowed to be long
+            "arn:aws:s3:::" + "/".join(["${Name}"] * 40),
+        ],
+    )
+    def test_any_other_template_is_withheld(self, template: str) -> None:
+        assert not oracle._template_may_be_stored(template, BY_ID[SMALL[0]])
+
+    def test_a_long_template_is_judged_in_linear_time(self) -> None:
+        started = time.perf_counter()
+        for size in (10_000, 100_000):
+            hostile = "arn:aws:s3:::" + "a" * size + "!"
+            assert oracle._ARN_TEMPLATE.fullmatch(hostile) is None
+            assert not oracle._template_may_be_stored(hostile, BY_ID[SMALL[0]])
+        assert time.perf_counter() - started < 2
+
+    @pytest.mark.parametrize(
+        ("policy_id", "known"),
+        [
+            ("PolicyInputList.1", True),
+            ("PolicyInputList.37", True),
+            ("PermissionsBoundaryPolicyInputList.1", True),
+            ("ResourcePolicy", True),
+            ("PolicyInputList.0", False),
+            ("PolicyInputList.1234", False),
+            ("PolicyInputList.1 ", False),
+            ("p-9z8y7x6w", False),
+            ("arn:aws:iam::123456789012:policy/team", False),
+            ("", False),
+        ],
+    )
+    def test_a_policy_id_names_a_policy_of_the_request(self, policy_id: str, known: bool) -> None:
+        assert (oracle._POLICY_ID.fullmatch(policy_id) is not None) is known
+
+    def test_the_context_keys_a_request_names(self) -> None:
+        plain = BY_ID["basic-s3-object-allow-one"]
+        assert oracle.named_context_keys(plain) == frozenset()
+        conditional = BY_ID["condition-string-equals-allow-met"]
+        assert oracle.named_context_keys(conditional) == {"aws:requestedregion"}
+        variable = BY_ID["variable-username-2012-met"]
+        assert oracle.named_context_keys(variable) == {"aws:username"}
+        special = BY_ID["variable-star-2012-special"]
+        assert oracle.named_context_keys(special) == {"*"}
+        # From a policy that is no JSON the variables are still read, and no more
+        broken = dataclasses.replace(
+            plain,
+            identity=('{"Statement": [{"Resource": "x/${aws:PrincipalTag/team, \'none\'}"',),
+            boundary="[" * 100_000,
+            resource_policy='{"Statement": {"Condition": {"Bool": {"AWS:SecureTransport": "x"}}}}',
+            caller_arn=ROLE_CALLER,
+            context=(oracle.ContextEntry("oracle:Supplied", ("x",), "string"),),
+        )
+        assert oracle.named_context_keys(broken) == {
+            "aws:principaltag/team",
+            "aws:securetransport",
+            "oracle:supplied",
+        }
+
+    def test_the_context_keys_of_a_hostile_policy_are_found_in_linear_time(self) -> None:
+        opened = dataclasses.replace(BY_ID[SMALL[0]], identity=("${" * 60_000,))
+        started = time.perf_counter()
+        assert oracle.named_context_keys(opened) == frozenset()
+        assert time.perf_counter() - started < 2
+
+    def test_what_the_recorder_stores_is_what_the_check_accepts(self) -> None:
+        # One rule, two uses: whatever parse_simulation keeps, stored_text_problems passes,
+        # with and without text that has to be withheld
+        case = BY_ID[SMALL[0]]
+        for step in ("ok", {"unlisted": True}, {"shape": "boundary"}, {"shape": "odd-details"}):
+            answer = fake_aws.answer(case.request(), step)
+            answers = oracle.parse_simulation(case, json.dumps(answer).encode())
+            outcome = oracle.Outcome(case.id, case.digest(), oracle.EVALUATED, answers=answers)
+            assert oracle.stored_text_problems(case, outcome) == []
+            assert oracle.identifying_marks(oracle.render_recorded([outcome], "2026-01-01")) == []
+
+    def test_an_action_is_stored_as_the_case_spells_it(self) -> None:
+        case = BY_ID[SMALL[0]]
+        answer = fake_aws.answer(case.request(), "ok")
+        for result in answer["EvaluationResults"]:
+            result["EvalActionName"] = result["EvalActionName"].upper()
+        answers = oracle.parse_simulation(case, json.dumps(answer).encode())
+        assert [found.verdict.name for found in answers] == list(case.actions)
+
 
 class TestFiles:
     def test_cases_survive_a_round_trip(self) -> None:
@@ -1455,6 +2179,56 @@ class TestFiles:
         assert [path.name for path in fixture_dir.iterdir()] == ["cases.json"]
         assert len(oracle.load_cases(fixture_dir / "cases.json")) == 3
 
+    @pytest.mark.parametrize("step", ["fsync", "replace"])
+    def test_a_write_that_fails_half_way_leaves_the_file_as_it_was(
+        self, fixture_dir: Path, monkeypatch: pytest.MonkeyPatch, step: str
+    ) -> None:
+        path = recorded_file(fixture_dir)
+        first, second = (stand_in_outcome(BY_ID[case_id]) for case_id in SMALL[:2])
+        oracle.write_recorded(path, [first], "2026-01-01")
+        before = path.read_bytes()
+        seen: list[bytes] = []
+
+        def breaks(*arguments: Any) -> None:
+            # By now all of the new text is on disk somewhere. It must not be in the
+            # file itself, which a reader may open at any moment.
+            seen.append(path.read_bytes())
+            raise OSError("the disk is full")
+
+        monkeypatch.setattr(oracle.os, step, breaks)
+        with pytest.raises(OSError, match="the disk is full"):
+            oracle.write_recorded(path, [first, second], "2026-01-02")
+        assert seen == [before]
+        assert path.read_bytes() == before
+        assert oracle.load_recorded(path) == ([first], "2026-01-01")
+
+    def test_the_new_text_replaces_the_file_only_when_all_of_it_is_written(
+        self, fixture_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = recorded_file(fixture_dir)
+        first, second = (stand_in_outcome(BY_ID[case_id]) for case_id in SMALL[:2])
+        oracle.write_recorded(path, [first], "2026-01-01")
+        before = path.read_bytes()
+        real_replace = os.replace
+        moves: list[tuple[str, str, bytes, bytes]] = []
+
+        def replace(source: Any, target: Any) -> None:
+            moves.append(
+                (Path(source).name, Path(target).name, Path(source).read_bytes(), path.read_bytes())
+            )
+            real_replace(source, target)
+
+        monkeypatch.setattr(oracle.os, "replace", replace)
+        oracle.write_recorded(path, [first, second], "2026-01-02")
+        wanted = oracle.render_recorded([first, second], "2026-01-02").encode()
+        # One move, of a complete file beside the target, onto a target not yet touched
+        assert moves == [("recorded.json.partial", "recorded.json", wanted, before)]
+        assert path.read_bytes() == wanted
+        assert [found.name for found in fixture_dir.iterdir()] == ["recorded.json"]
+
+
+CONNECTION = ("connection", "CliConnection")
+
 
 class TestFailureClassification:
     @pytest.mark.parametrize(
@@ -1504,8 +2278,67 @@ class TestFailureClassification:
                 "refused",
                 None,
             ),
-            ('Could not connect to the endpoint URL: "https://iam.amazonaws.com/"', "server", None),
-            ("Read timeout on endpoint URL", "server", None),
+            (
+                'Could not connect to the endpoint URL: "https://iam.amazonaws.com/"',
+                "connection",
+                "CliConnection",
+            ),
+            ("Read timeout on endpoint URL", "connection", "CliConnection"),
+            ('Connect timeout on endpoint URL: "https://iam.amazonaws.com/"', *CONNECTION),
+            (
+                "Connection was closed before we received a valid response from endpoint URL: "
+                '"https://iam.amazonaws.com/".',
+                *CONNECTION,
+            ),
+            (
+                "aws: [ERROR]: An HTTP Client raised an unhandled exception: "
+                "[Errno 54] Connection reset by peer",
+                *CONNECTION,
+            ),
+            (
+                "An HTTP Client raised an unhandled exception: ('Connection aborted.', "
+                "RemoteDisconnected('Remote end closed connection without response'))",
+                *CONNECTION,
+            ),
+            (
+                "SSL validation failed for https://iam.amazonaws.com/ EOF occurred in violation "
+                "of protocol (_ssl.c:1006)",
+                *CONNECTION,
+            ),
+            ("An error occurred while reading from response stream: incomplete", *CONNECTION),
+            # The URL the CLI gets SSO role credentials from holds the word "credentials",
+            # and a failure to reach it is a failure to connect, not a missing credential
+            (
+                'Could not connect to the endpoint URL: "https://portal.sso.us-east-1.amazonaws.com'
+                '/federation/credentials?role_name=x"',
+                *CONNECTION,
+            ),
+            # The same under a code of the CLI's own, in either format
+            (
+                '{"Code": "EndpointConnectionError", "Message": "Could not connect"}',
+                "connection",
+                "EndpointConnectionError",
+            ),
+            (
+                '{"Code": "HTTPClientError", "Message": "An HTTP Client raised an unhandled '
+                'exception: [Errno 32] Broken pipe"}',
+                *CONNECTION,
+            ),
+            ("the operation timed out", "connection", "CliTimeout"),
+            # A certificate that does not verify, a refusal and an unknown code are not
+            # connection failures, and waiting does not fix them
+            (
+                "SSL validation failed for https://iam.amazonaws.com/ [SSL: "
+                "CERTIFICATE_VERIFY_FAILED] certificate verify failed",
+                "unknown",
+                None,
+            ),
+            (
+                "An error occurred (AccessDenied) when calling the X operation: connection reset",
+                "refused",
+                "AccessDenied",
+            ),
+            ('{"Code": "SomethingNew", "Message": "it timed out"}', "unknown", "SomethingNew"),
             (
                 'Warning: something about the configuration\n{"Code": "Throttling", '
                 '"Message": "Rate exceeded"}\n',

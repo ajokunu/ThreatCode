@@ -34,15 +34,16 @@ The rules that follow from that:
   ``unknown`` reach and caps everything else at ``conditional``. One that is
   known to hold no Deny (``allow_only``) adds the same reach and caps nothing.
 - Within one account an Allow in either the identity policies or the resource
-  policy is enough. A resource policy that names only the account, not the
-  caller, is capped at ``conditional`` because for some services it only
-  delegates to the account's identity policies. A trust policy that names
-  only the account is read the same way.
+  policy is enough. That holds for a resource policy that names the caller's
+  account and not the caller as well: AWS allows such a request without any
+  identity grant (recorded for S3 objects, an S3 bucket and an SQS queue, see
+  ``_decide``). The grant is marked ``delegated``.
 - KMS keys and role assumption work the other way round: the key policy or
   trust policy must allow the request, by naming the caller, or by naming the
   account and thereby switching the caller's identity policies on. For those
   actions an identity grant is ``conditional`` until the resource policy is
-  passed in, and so is a trust that is asked about without its policy.
+  passed in, and so is a trust that is asked about without its policy. A
+  trust policy that names only the account is ``conditional`` at most.
 - ``NotPrincipal`` is only what AWS documents it to be: part of a Deny in a
   resource policy. In an Allow it proves nothing, and a trust policy that
   uses it is treated as unreadable; see ``_usable`` for the source.
@@ -732,7 +733,8 @@ class _World:
         held = self._scopes.get(id(statement))
         if held is not None:
             return held[1]
-        prepared = ArnSet(self.statement(statement).resources or (), budget=self.steps)
+        read = self.statement(statement)
+        prepared = ArnSet(read.resources or (), not_resource=read.not_resource, budget=self.steps)
         self._scopes[id(statement)] = (statement, prepared)
         return prepared
 
@@ -916,8 +918,15 @@ def _decide(
                     by_account.append((_key(ref), grant))
 
     if not gated:
-        # Naming the account may be enough or may only delegate; do not claim MUST
-        found += named + _each(by_account, lambda grant: _capped(grant, ()))
+        # Naming the account of the caller is enough, with no identity grant: the
+        # recorded cases resource-policy-s3-role-allow-account-root and
+        # -account-id, -s3-user-allow-account-root and -account-id,
+        # -sqs-allow-account-root and -s3-bucket-allow-account-root are allowed.
+        # The IAM User Guide ("Policy evaluation for requests within a single
+        # account", read 2026-11-20): "If either the identity-based policy or the
+        # resource-based policy within the same account allows the request and
+        # the other doesn't, the request is still allowed."
+        found += named + by_account
     elif attached is None:
         found = _each(found, lambda grant: _capped(grant, (_RESOURCE_POLICY_NOT_GIVEN,)))
     else:
@@ -1243,14 +1252,22 @@ def _resource_match(
     are returned as the statement writes them. An exclusion and a statement
     without the element name none. Without ``collect`` the first certain match
     ends the search.
+
+    The patterns of a ``NotResource`` element are matched by the colon rule of
+    that element, under which a match can be ``MAYBE`` although all the text
+    is known; see ``arn_wildcard_crosses_colon``.
     """
     read = world.statement(statement)
     if read.resources is None:
         return Tri.YES, ()
     steps = world.steps
     if read.not_resource or not collect:
-        matched = any_of(match_arn(pattern, target, budget=steps) for pattern in read.resources)
-        return (negate(matched) if read.not_resource else matched), ()
+        excluding = read.not_resource
+        matched = any_of(
+            match_arn(pattern, target, not_resource=excluding, budget=steps)
+            for pattern in read.resources
+        )
+        return (negate(matched) if excluding else matched), ()
     best = Tri.NO
     which: list[PolicyValue] = []
     for written, pattern in zip(statement.resources or (), read.resources):
@@ -1296,9 +1313,26 @@ def _caller_match(world: _World, statement: Statement, caller: Caller | None) ->
     """How a statement's principals match the caller: by name, and by account.
 
     For ``NotPrincipal`` in a Deny the statement applies for certain only when
-    the caller matches nothing in the list. A partial match stays ``MAYBE``,
+    the caller matches nothing in the list and the list names an ``AWS``
+    principal, which is the kind a role is. A partial match stays ``MAYBE``,
     because AWS compares the list with the session, the role and the account
-    at once.
+    at once. A list without an ``AWS`` entry stays ``MAYBE`` because the two
+    sources disagree on it: the IAM User Guide ("AWS JSON policy elements:
+    NotPrincipal", read 2026-11-21) says the element denies "access to all
+    principals except the principal specified", an AWS service among them,
+    while the policy simulator leaves a role and a user alone when the list
+    holds services only (recorded:
+    resource-policy-s3-role-deny-not-principal-service and
+    resource-policy-s3-user-deny-not-principal-service). With a role or an
+    account in the list it denies a caller that is not listed
+    (resource-policy-s3-role-deny-not-principal-other-role). The simulator
+    denies a listed caller as well (...-deny-not-principal-caller and
+    -caller-and-account), which the guide says is spared; ``MAYBE`` holds for
+    both.
+
+    The caller of a statement with ``NotPrincipal`` is a role, or not given:
+    ``decide`` asks for a role, and ``trust`` treats a trust policy with the
+    element as unreadable before it gets here (``_usable``).
 
     ``NotPrincipal`` in an Allow never applies for certain. AWS documents the
     element for Deny only and calls its use with Allow not supported (see
@@ -1317,7 +1351,9 @@ def _caller_match(world: _World, statement: Statement, caller: Caller | None) ->
         direct = max(direct, named)
         account = max(account, delegated)
     if read.not_principal:
-        return (Tri.YES if max(direct, account) is Tri.NO else Tri.MAYBE), Tri.NO
+        spared = max(direct, account) is not Tri.NO
+        names_a_role_or_account = any(p.kind is PrincipalKind.AWS for p in principals)
+        return (Tri.MAYBE if spared or not names_a_role_or_account else Tri.YES), Tri.NO
     return direct, account
 
 

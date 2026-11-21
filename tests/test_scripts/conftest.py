@@ -77,13 +77,15 @@ def aws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_real_aws: None) -> F
     state.mkdir()
     launcher = bin_dir / "aws"
     launcher.write_text(
+        # The launcher says where the state is: the recorder passes almost nothing of
+        # its own environment on, so a variable set here would not arrive.
         # -I -S: the stand-in needs the standard library only, and starts faster without site
-        f'#!/bin/sh\nexec "{sys.executable}" -I -S "{Path(fake_aws.__file__)}" "$@"\n',
+        f"#!/bin/sh\nFAKE_AWS_STATE='{state}' exec \"{sys.executable}\" -I -S "
+        f'"{Path(fake_aws.__file__)}" "$@"\n',
         encoding="utf-8",
     )
     launcher.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
-    monkeypatch.setenv("FAKE_AWS_STATE", str(state))
     return FakeAws(state)
 
 

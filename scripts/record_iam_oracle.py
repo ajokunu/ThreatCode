@@ -17,8 +17,8 @@ both files that test reads, under ``tests/fixtures/iam_oracle``:
     interrupted run loses nothing and a rerun continues where it stopped.
 ``check [--cases PATH] [--recorded PATH]``
     Offline. Verifies that ``recorded.json`` answers every case of
-    ``cases.json``, by id and by content hash, and that both files pass the
-    scrubber.
+    ``cases.json``, by id and by content hash, that both files pass the
+    scrubber, and that every text AWS sent back has a shape that may be stored.
 
 ``record`` and ``check`` read ``cases.json`` and nothing else of the corpus;
 only ``generate`` imports ``iam_oracle_corpus``. What ``record`` may do is
@@ -29,19 +29,29 @@ deliberately narrow:
   list and refuses anything but ``sts get-caller-identity`` and
   ``iam simulate-custom-policy``. ``AwsCli._run`` is the only place a process is
   started, and it takes its command from ``aws_command`` alone.
-- The profile comes from ``--profile`` only. ``child_environment`` removes
-  every other source of credentials from the child process and tells the CLI
-  to ignore endpoint overrides, so the answers come from AWS itself.
+- The profile comes from ``--profile`` only. ``child_environment`` builds the
+  environment of the child process from a short list of names, so no other
+  source of credentials, no proxy, no certificate bundle and no endpoint
+  override reaches it, and the answers come from AWS itself.
+- The child process has no standard input and no terminal, so the CLI cannot
+  ask for anything, such as an MFA code.
 - ``sts get-caller-identity`` is a preflight. Its output goes to the null
   device and is never read, stored or printed.
 - Error text from the CLI is never printed or stored as it arrives, because an
   authorization error names the caller. Only a recognized error code is shown.
+- Text that AWS sends back is stored only when it has a shape that is known to
+  be safe: a name the request itself holds, or one of a few fixed forms.
+  Everything else becomes a placeholder that names the kind of text withheld;
+  see ``stored_text_problems``, which ``check`` holds a recording to.
 - ``assert_scrubbed`` runs on the exact text of ``recorded.json`` before it is
-  written, inside ``write_recorded``. It refuses any run of twelve or more
-  digits that is not a documentation account id, any access key or IAM unique
-  id, and any caller field. Cases use the documentation account ids only.
+  written, inside ``write_recorded``, as the second net. It refuses any run of
+  twelve or more digits that is not a documentation account id, any access
+  key or IAM unique id, and any caller field. Cases use the documentation
+  account ids only.
 - No more than ``MAX_AWS_CALLS`` processes are started in one run, preflight
-  and retries included.
+  and retries included. Throttling, server errors, connection failures and
+  timeouts are retried ``MAX_RETRIES`` times with backoff, and a policy AWS
+  says it could not evaluate is asked about once more; nothing else is retried.
 
 One case is one simulator request: its policies, a list of actions and a list
 of resources. The simulator answers once per action, with the decision for each
@@ -87,7 +97,8 @@ RECORDED_NAME: Final = "recorded.json"
 
 # Hard cap on processes started in one run of ``record``.
 MAX_AWS_CALLS: Final = 1000
-# Retries after the first attempt, for throttling and server errors.
+# Retries after the first attempt, for throttling, server errors, connection
+# failures and timeouts.
 MAX_RETRIES: Final = 4
 # The simulator pages its answer at 100 results. It gives one result per
 # action, and an older response shape gave one per action and resource; ten of
@@ -165,6 +176,8 @@ class UnexpectedAnswerError(OracleError):
 
 
 _DIGIT_RUN = re.compile(r"[0-9]{12,}")
+# An account id as the console writes it: three groups of four digits
+_GROUPED_DIGITS = re.compile(r"(?<![0-9])[0-9]{4}([- ])[0-9]{4}\1[0-9]{4}(?![0-9])")
 # Prefixes of IAM unique ids and access key ids (IAM User Guide, "IAM
 # identifiers", section "Unique identifiers").
 _KEY_ID = re.compile(
@@ -195,6 +208,12 @@ def identifying_marks(text: str) -> list[str]:
         if match.group() not in DOCUMENTATION_ACCOUNT_IDS:
             found.append(
                 f"{len(match.group())} digits in a row at offset {match.start()} "
+                "that are not a documentation account id"
+            )
+    for match in _GROUPED_DIGITS.finditer(text):
+        if match.group().replace(match.group(1), "") not in DOCUMENTATION_ACCOUNT_IDS:
+            found.append(
+                f"twelve digits in groups of four at offset {match.start()} "
                 "that are not a documentation account id"
             )
     for match in _KEY_ID.finditer(text):
@@ -488,6 +507,147 @@ def unanswered_probes(cases: Sequence[Case], outcomes: Sequence[Outcome]) -> lis
             if verdict_for(found, action, resource) is None:
                 missing.append(f"{case.id}: no answer for {action} on {resource}")
     return missing
+
+
+# --------------------------------------------------------------------------
+# What is kept of the text AWS sends back
+#
+# THE ALLOWLIST FOR TEXT: a response of AWS is free text in a few places, and
+# free text can name an account, an organization, a policy or a person in ways
+# no list of patterns foresees. So nothing of it is stored for what it says.
+# Text is stored when it is a name the request itself holds, or has one of the
+# fixed forms below, and is otherwise replaced by a placeholder that names the
+# kind of text that was withheld. The scrubber still runs on every file.
+
+WITHHELD_RESOURCE: Final = "(withheld: a resource name)"
+WITHHELD_TEMPLATE: Final = "(withheld: a resource template)"
+WITHHELD_POLICY_ID: Final = "(withheld: a policy id)"
+WITHHELD_CONTEXT_KEY: Final = "(withheld: a context key)"
+WITHHELD_DETAIL: Final = "(withheld: a decision detail)"
+WITHHELD_MESSAGE: Final = "(withheld: an error message)"
+
+# SourcePolicyId: which policy of the request a statement is in
+_POLICY_ID = re.compile(
+    r"(?:PolicyInputList|PermissionsBoundaryPolicyInputList)\.[1-9][0-9]{0,2}|ResourcePolicy"
+)
+# The top-level EvalResourceName: an ARN in which every part that could name
+# something is a ${Placeholder}. In the resource part one word may stand before
+# a placeholder, for the kind of resource ("repository/", "secret:"); a word
+# with no placeholder after it stands where a name would, and is no template.
+# Each character can be read in one way only, so the match takes linear time.
+_ARN_TEMPLATE = re.compile(
+    r"arn:(?:aws|\$\{Partition\}):[a-z0-9-]{1,64}:(?:\$\{Region\})?:(?:\$\{Account\})?:"
+    r"(?:[a-z]{1,32}[/:])?\$\{[A-Za-z]{1,64}\}"
+    r"(?:[/:](?:[a-z]{1,32}[/:])?\$\{[A-Za-z]{1,64}\})*"
+)
+_MAX_TEMPLATE_CHARS: Final = 256
+# The keys of EvalDecisionDetails that the simulator has been seen to give
+_DECISION_SOURCES: Final = frozenset({"IAM Policy", "Resource Policy"})
+# What the simulator says when it will not take a request, as recorded on
+# 2026-11-20. ``echo`` is text that the request itself has to hold.
+_ERROR_MESSAGES: Final = (
+    re.compile(r"Policy input list item [0-9]{1,3} has invalid content"),
+    re.compile(r"Invalid Resource Policy\."),
+    re.compile(r"Principal Id must be an ARN, an account Id or a '\*'\."),
+    re.compile(r"ResourceNames are not in a valid ARN format: (?P<echo>.+)\."),
+)
+_MAX_MESSAGE_CHARS: Final = 300
+# A context key is 256 characters at most, and a default value may follow it.
+# The bound keeps the search linear on text that opens braces and closes none.
+_POLICY_VARIABLE = re.compile(r"\$\{([^}]{0,512})\}")
+
+
+def named_context_keys(case: Case) -> frozenset[str]:
+    """Every context key a request names, in lower case.
+
+    Those are the keys of its context entries, of the ``Condition`` blocks of
+    its policies, and of the ``${...}`` variables in them. A missing context
+    key that AWS reports is one of these, or it is not stored.
+    """
+    keys = {entry.name for entry in case.context}
+    for text in (*case.identity, case.boundary, case.resource_policy):
+        if text is None:
+            continue
+        # A variable may carry a default value after a comma
+        keys.update(found.split(",", 1)[0].strip() for found in _POLICY_VARIABLE.findall(text))
+        try:
+            document: object = json.loads(text)
+        except (ValueError, RecursionError):
+            continue
+        statements = document.get("Statement") if isinstance(document, dict) else None
+        for statement in statements if isinstance(statements, list) else [statements]:
+            condition = statement.get("Condition") if isinstance(statement, dict) else None
+            for clause in condition.values() if isinstance(condition, dict) else ():
+                if isinstance(clause, dict):
+                    keys.update(key for key in clause if isinstance(key, str))
+    return frozenset(key.lower() for key in keys)
+
+
+def _template_may_be_stored(template: str, case: Case) -> bool:
+    """True for ``*``, a resource of the case, and an ARN whose names are all placeholders."""
+    if template == "*" or template in case.resources:
+        return True
+    return len(template) <= _MAX_TEMPLATE_CHARS and _ARN_TEMPLATE.fullmatch(template) is not None
+
+
+def _message_may_be_stored(message: str, case: Case) -> bool:
+    """True for a message of a known form whose every variable part the request holds.
+
+    The whole message is judged, at any length, and one that is too long to
+    store is not cut down to a part that looks harmless.
+    """
+    if len(message) > _MAX_MESSAGE_CHARS or _PRINTABLE.fullmatch(message) is None:
+        return False
+    for shape in _ERROR_MESSAGES:
+        match = shape.fullmatch(message)
+        if match is not None:
+            echo = match.groupdict().get("echo")
+            return echo is None or echo in case.payload()
+    return False
+
+
+def stored_text_problems(case: Case, outcome: Outcome) -> list[str]:
+    """Text in a recorded answer that the allowlist for text would not have stored.
+
+    ``parse_simulation`` and ``AwsCli.simulate`` store nothing else, so for a
+    recording they made this is empty. ``check`` asks it of every recorded
+    answer, whatever wrote the file. The descriptions say what kind of text is
+    wrong and never repeat it, so they are safe to print.
+    """
+    problems: list[str] = []
+    if outcome.kind == REJECTED:
+        if outcome.error_code not in _INVALID_CODES | _UNEVALUABLE_CODES:
+            problems.append("an error code that is not one of a refused request")
+        message = outcome.error_message
+        if message not in (None, WITHHELD_MESSAGE) and not _message_may_be_stored(message, case):
+            problems.append("an error message of a form that is not known")
+        return problems
+    asked = {action.lower() for action in case.actions}
+    keys = named_context_keys(case)
+    for answer in outcome.answers:
+        if answer.verdict.name.lower() not in asked:
+            problems.append("an action the case does not ask about")
+        template = answer.template
+        if template not in (None, WITHHELD_TEMPLATE) and not _template_may_be_stored(
+            template, case
+        ):
+            problems.append("a resource template of a form that is not known")
+        for specific in answer.resources:
+            if specific.name != WITHHELD_RESOURCE and specific.name not in case.resources:
+                problems.append("a resource the case does not ask about")
+        for verdict in (answer.verdict, *answer.resources):
+            for policy in verdict.matched:
+                if policy != WITHHELD_POLICY_ID and _POLICY_ID.fullmatch(policy) is None:
+                    problems.append("a policy id of a form that is not known")
+            for key in verdict.missing_context:
+                if key != WITHHELD_CONTEXT_KEY and key.lower() not in keys:
+                    problems.append("a context key the case does not name")
+            for source, decision in verdict.details:
+                if (source, decision) != (WITHHELD_DETAIL, WITHHELD_DETAIL) and (
+                    source not in _DECISION_SOURCES or decision not in DECISIONS
+                ):
+                    problems.append("a decision detail of a form that is not known")
+    return list(dict.fromkeys(problems))
 
 
 # --------------------------------------------------------------------------
@@ -870,24 +1030,40 @@ def aws_command(
     return command
 
 
-# Removed from the child process, so that the profile on the command line is
-# the only source of credentials: another profile, keys in the environment, a
-# web identity token, container credentials.
-_DROPPED_ENVIRONMENT: Final = (
-    "AWS_PROFILE",
-    "AWS_DEFAULT_PROFILE",
-    "AWS_ACCESS_KEY_ID",
-    "AWS_SECRET_ACCESS_KEY",
-    "AWS_SESSION_TOKEN",
-    "AWS_SECURITY_TOKEN",
-    "AWS_CREDENTIAL_EXPIRATION",
-    "AWS_ROLE_ARN",
-    "AWS_ROLE_SESSION_NAME",
-    "AWS_WEB_IDENTITY_TOKEN_FILE",
-    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
-    "AWS_CONTAINER_CREDENTIALS_FULL_URI",
-    "AWS_CONTAINER_AUTHORIZATION_TOKEN",
-    "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+# THE ALLOWLIST FOR THE ENVIRONMENT: the only variables of this process that the
+# child process sees. Everything else is left out without being named: keys and
+# tokens in any form, another profile, a web identity or container credential,
+# a legacy credential or boto file, a proxy, a certificate bundle, an endpoint,
+# and whatever a later version of the CLI learns to read. The profile on the
+# command line is then the only source of credentials, and the request goes to
+# AWS directly. A run behind a proxy that the CLI has to be told about is not
+# supported.
+_PASSED_ENVIRONMENT: Final = (
+    # Where the aws executable is, and what a profile's credential_process runs
+    "PATH",
+    # Where ~/.aws is
+    "HOME",
+    "USERPROFILE",
+    # Where the profile named on the command line is defined, when that is not
+    # ~/.aws. They choose files, not credentials: the profile is still the one
+    # on the command line.
+    "AWS_CONFIG_FILE",
+    "AWS_SHARED_CREDENTIALS_FILE",
+    # Which of AWS's own regions answers, where the profile does not say. A
+    # region is no credential, and the CLI takes none that is not a host label.
+    "AWS_REGION",
+    "AWS_DEFAULT_REGION",
+    # The character encoding of what the CLI reads and writes
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    # Where the runtime of the CLI unpacks itself
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    # Windows starts no process and opens no socket without these
+    "SYSTEMROOT",
+    "PATHEXT",
 )
 # One attempt per process, so that the call cap counts every request this
 # script causes; errors as JSON where the CLI supports it; nothing interactive;
@@ -907,17 +1083,24 @@ _BACKOFF_CAP_SECONDS: Final = 60.0
 _PAUSE_SECONDS: Final = 0.2
 
 
+if sys.platform == "win32":
+    # A process started with this flag has no console
+    _NO_CONSOLE: Final = subprocess.CREATE_NO_WINDOW
+else:
+    _NO_CONSOLE: Final = 0
+
+
 def child_environment() -> dict[str, str]:
-    """The environment of the ``aws`` process: ours, minus any other credentials."""
-    environment = {
-        name: value for name, value in os.environ.items() if name not in _DROPPED_ENVIRONMENT
-    }
+    """The environment of the ``aws`` process: the allowlisted names, then the forced ones."""
+    environment = {name: os.environ[name] for name in _PASSED_ENVIRONMENT if name in os.environ}
     environment.update(_FORCED_ENVIRONMENT)
     return environment
 
 
 THROTTLED: Final = "throttled"
 SERVER: Final = "server"
+# The request did not reach AWS, or its answer did not come back
+CONNECTION: Final = "connection"
 EXPIRED: Final = "expired"
 REFUSED: Final = "refused"
 INVALID: Final = "invalid"
@@ -949,12 +1132,50 @@ _SERVER_CODES: Final = frozenset(
         "ServiceUnavailableException",
         "RequestTimeout",
         "RequestTimeoutException",
+    }
+)
+# What the CLI calls a request that did not reach AWS or got no answer: the
+# names of its own exceptions, and the two codes this script gives a failure
+# that came without one.
+CLI_TIMEOUT: Final = "CliTimeout"
+CLI_CONNECTION: Final = "CliConnection"
+_CONNECTION_CODES: Final = frozenset(
+    {
         "ConnectTimeoutError",
         "ReadTimeoutError",
         "EndpointConnectionError",
         "ConnectionClosedError",
-        "CliTimeout",
+        "ProxyConnectionError",
+        "ResponseStreamingError",
+        CLI_TIMEOUT,
+        CLI_CONNECTION,
     }
+)
+# How the CLI words such a failure when it gives no code, in lower case. The
+# first six are the messages of the exceptions above. The rest is what the
+# operating system or the TLS layer says when a connection breaks, which the
+# CLI passes on inside "An HTTP Client raised an unhandled exception" and "SSL
+# validation failed". A certificate that does not verify is not among them:
+# waiting does not fix it.
+_CONNECTION_PHRASES: Final = (
+    "could not connect to the endpoint url",
+    "connect timeout on endpoint url",
+    "read timeout on endpoint url",
+    "connection was closed before we received a valid response",
+    "failed to connect to proxy url",
+    "an error occurred while reading from response stream",
+    "connection reset",
+    "connection aborted",
+    "connection refused",
+    "connection broken",
+    "remote end closed connection",
+    "broken pipe",
+    "network is unreachable",
+    "no route to host",
+    "temporary failure in name resolution",
+    "name or service not known",
+    "nodename nor servname provided",
+    "eof occurred in violation of protocol",
 )
 _EXPIRED_CODES: Final = frozenset(
     {
@@ -1050,6 +1271,7 @@ def classify_failure(stderr: str) -> Failure:
         for kind, codes in (
             (THROTTLED, _THROTTLING_CODES),
             (SERVER, _SERVER_CODES),
+            (CONNECTION, _CONNECTION_CODES),
             (EXPIRED, _EXPIRED_CODES),
             (REFUSED, _REFUSED_CODES),
             (INVALID, _INVALID_CODES),
@@ -1057,26 +1279,39 @@ def classify_failure(stderr: str) -> Failure:
         ):
             if code in codes:
                 return Failure(kind, code, message)
-        return Failure(UNKNOWN, code, message)
     lowered = (message or "").lower()
-    if lowered.startswith("parameter validation failed"):
+    if code is None and lowered.startswith("parameter validation failed"):
         return Failure(INVALID, "ParamValidation", message)
+    # Before anything else is read into the text: a connection failure names the
+    # URL it could not reach, and the URL the CLI fetches SSO role credentials
+    # from holds the word "credentials". The CLI may also report one under a
+    # code of its own that is not listed above.
+    if any(phrase in lowered for phrase in _CONNECTION_PHRASES):
+        return Failure(CONNECTION, CLI_CONNECTION, message)
+    if code is not None:
+        return Failure(UNKNOWN, code, message)
     if "expired" in lowered or ("sso" in lowered and "login" in lowered):
         return Failure(EXPIRED, None, message)
     if "credentials" in lowered or "could not be found" in lowered:
         return Failure(REFUSED, None, message)
-    if "could not connect" in lowered or "timed out" in lowered or "timeout" in lowered:
-        return Failure(SERVER, None, message)
+    if "could not connect" in lowered:
+        return Failure(CONNECTION, CLI_CONNECTION, message)
+    if "timed out" in lowered or "timeout" in lowered:
+        return Failure(CONNECTION, CLI_TIMEOUT, message)
     return Failure(UNKNOWN, None, message)
 
 
-def _stored_message(message: str | None) -> str | None:
-    """An error message fit to be recorded, or None when it has to be withheld."""
-    if message is None:
-        return None
-    text = " ".join(message.split())[:300]
-    if not text or _PRINTABLE.fullmatch(text) is None or identifying_marks(text):
-        return None
+def _stored_message(message: str | None, case: Case) -> str:
+    """The error message of a refused request as it is recorded.
+
+    That is the message itself when all of it has a form the allowlist for
+    text knows, and a placeholder otherwise. The whole message is judged and
+    scrubbed before anything else is done with it: it is never shortened first,
+    which could cut an identifier down to something that passes.
+    """
+    text = " ".join((message or "").split())
+    if identifying_marks(text) or not _message_may_be_stored(text, case):
+        return WITHHELD_MESSAGE
     return text
 
 
@@ -1121,18 +1356,23 @@ class AwsCli:
         # The answer to the preflight names the caller; send it to the null device
         keep_output = operation == SIMULATE
         try:
-            # An argument list from aws_command, no shell, nothing read from standard input
+            # An argument list from aws_command and no shell. The child gets no
+            # standard input and, in a session (on Windows: without a console) of
+            # its own, no terminal either: the CLI opens the terminal directly
+            # to ask for an MFA code, and must find none.
             finished = subprocess.run(
                 command,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE if keep_output else subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 env=child_environment(),
+                start_new_session=sys.platform != "win32",
+                creationflags=_NO_CONSOLE,
                 timeout=_CALL_TIMEOUT_SECONDS,
                 check=False,
             )
         except subprocess.TimeoutExpired:
-            return _Finished(b"", Failure(SERVER, "CliTimeout", None))
+            return _Finished(b"", Failure(CONNECTION, CLI_TIMEOUT, None))
         except OSError as error:
             raise AwsRefusedError("the aws executable could not be started from PATH") from error
         if finished.returncode == 0:
@@ -1140,14 +1380,19 @@ class AwsCli:
         return _Finished(b"", classify_failure(finished.stderr.decode("utf-8", "replace")))
 
     def _run_with_retries(self, operation: tuple[str, str], cli_input: str | None) -> _Finished:
-        """Run one call, retrying throttling and server errors with backoff and jitter."""
+        """Run one call, retrying what waiting can fix, with backoff and jitter.
+
+        That is throttling, a server error, and a connection failure or timeout
+        of the CLI, ``MAX_RETRIES`` times each call, and a policy AWS could not
+        evaluate once. Nothing else is retried.
+        """
         attempt = 0
         while True:
             finished = self._run(operation, cli_input)
             failure = finished.failure
             if failure is None:
                 return finished
-            if failure.kind in (THROTTLED, SERVER):
+            if failure.kind in (THROTTLED, SERVER, CONNECTION):
                 allowed = MAX_RETRIES
             elif failure.kind == UNEVALUABLE:
                 allowed = 1
@@ -1169,6 +1414,11 @@ class AwsCli:
         if failure.kind in (THROTTLED, SERVER):
             return RetriesExhaustedError(
                 f"AWS kept failing after {MAX_RETRIES} retries ({failure.shown()}) while {doing}"
+            )
+        if failure.kind == CONNECTION:
+            return RetriesExhaustedError(
+                f"AWS could not be reached in {MAX_RETRIES} retries ({failure.shown()}) while "
+                f"{doing}; every answer received so far is on file, rerun to continue"
             )
         return AwsRefusedError(
             f"AWS or the CLI refused the call ({failure.shown()}) while {doing}. The full error "
@@ -1194,7 +1444,7 @@ class AwsCli:
                 case.digest(),
                 REJECTED,
                 error_code=failure.code,
-                error_message=_stored_message(failure.message),
+                error_message=_stored_message(failure.message, case),
             )
         raise self._give_up(failure, f"simulating {case.id}")
 
@@ -1219,8 +1469,15 @@ def _answer_text(value: object, where: str) -> str:
     return value
 
 
-def _verdict_from_answer(raw: dict[str, object], name: str, decision_key: str) -> Verdict:
-    """The decision, which has to be there, and what explains it, where that is there."""
+def _verdict_from_answer(
+    raw: dict[str, object], name: str, decision_key: str, keys: frozenset[str]
+) -> Verdict:
+    """The decision, which has to be there, and what explains it, where that is there.
+
+    ``name`` is text of the request, never of the answer. ``keys`` are the
+    context keys the request names. Text that explains the decision is kept
+    where the allowlist for text knows its form and withheld where it does not.
+    """
     decision = _answer_text(raw.get(decision_key), decision_key)
     if decision not in DECISIONS:
         raise UnexpectedAnswerError(f"the simulator gave a decision outside {', '.join(DECISIONS)}")
@@ -1241,18 +1498,28 @@ def _verdict_from_answer(raw: dict[str, object], name: str, decision_key: str) -
         decision=decision,
         missing_context=tuple(
             sorted(
-                item
+                item if item.lower() in keys else WITHHELD_CONTEXT_KEY
                 for item in _answer_list(raw.get("MissingContextValues"))
                 if isinstance(item, str)
             )
         ),
-        matched=tuple(item for item in matched if isinstance(item, str)),
+        matched=tuple(
+            item if _POLICY_ID.fullmatch(item) is not None else WITHHELD_POLICY_ID
+            for item in matched
+            if isinstance(item, str)
+        ),
         boundary_allows=allows if isinstance(allows, bool) else None,
         organizations_allow=permits if isinstance(permits, bool) else None,
         details=tuple(
-            (key, value)
-            for key, value in sorted(details.items() if isinstance(details, dict) else ())
-            if isinstance(key, str) and isinstance(value, str)
+            sorted(
+                {
+                    (key, value)
+                    if key in _DECISION_SOURCES and value in DECISIONS
+                    else (WITHHELD_DETAIL, WITHHELD_DETAIL)
+                    for key, value in (details.items() if isinstance(details, dict) else ())
+                    if isinstance(key, str) and isinstance(value, str)
+                }
+            )
         ),
     )
 
@@ -1262,7 +1529,9 @@ def parse_simulation(case: Case, stdout: bytes) -> tuple[ActionAnswer, ...]:
 
     Only decisions, the names that were asked about, matched policy ids,
     missing context keys and the boundary and organization flags are taken.
-    Everything else in the response is dropped.
+    Everything else in the response is dropped. Of what is taken, the names
+    are stored as the request spells them, and every other text only in a
+    form the allowlist for text knows; see ``stored_text_problems``.
     """
     try:
         document = _answer_mapping(json.loads(stdout.decode("utf-8")), "the top level")
@@ -1272,24 +1541,31 @@ def parse_simulation(case: Case, stdout: bytes) -> tuple[ActionAnswer, ...]:
         raise UnexpectedAnswerError(
             f"the answer for {case.id} was cut short; the case is too large"
         )
-    asked = {action.lower() for action in case.actions}
+    asked = {action.lower(): action for action in reversed(case.actions)}
+    keys = named_context_keys(case)
     answers: list[ActionAnswer] = []
     for item in _answer_list(document.get("EvaluationResults")):
         result = _answer_mapping(item, "EvaluationResults")
-        action = _answer_text(result.get("EvalActionName"), "EvalActionName")
-        if action.lower() not in asked:
+        given = _answer_text(result.get("EvalActionName"), "EvalActionName")
+        # The name as the case spells it, also where AWS answers in another letter case
+        action = given if given in case.actions else asked.get(given.lower())
+        if action is None:
             raise UnexpectedAnswerError(
                 f"the simulator answered for an action {case.id} did not ask"
             )
         template = result.get("EvalResourceName")
+        if isinstance(template, str) and not _template_may_be_stored(template, case):
+            template = WITHHELD_TEMPLATE
         specifics: list[Verdict] = []
         for inner in _answer_list(result.get("ResourceSpecificResults")):
             specific = _answer_mapping(inner, "ResourceSpecificResults")
             name = _answer_text(specific.get("EvalResourceName"), "EvalResourceName")
-            specifics.append(_verdict_from_answer(specific, name, "EvalResourceDecision"))
+            if name not in case.resources:
+                name = WITHHELD_RESOURCE
+            specifics.append(_verdict_from_answer(specific, name, "EvalResourceDecision", keys))
         answers.append(
             ActionAnswer(
-                verdict=_verdict_from_answer(result, action, "EvalDecision"),
+                verdict=_verdict_from_answer(result, action, "EvalDecision", keys),
                 template=template if isinstance(template, str) else None,
                 resources=tuple(specifics),
             )
@@ -1403,7 +1679,11 @@ def record(
 
 
 def check(cases_path: Path, recorded_path: Path) -> int:
-    """Verify both files offline. Returns 0 when the recording covers the cases."""
+    """Verify both files offline.
+
+    Returns 0 when the recording covers the cases and holds no text from AWS
+    that the allowlist for text would not have stored.
+    """
     cases = load_cases(cases_path)
     say(f"{CASES_NAME}: {len(cases)} cases, {sum(len(case.probes()) for case in cases)} probes")
     if not recorded_path.exists():
@@ -1428,13 +1708,24 @@ def check(cases_path: Path, recorded_path: Path) -> int:
             "account's organization; those answers say nothing about the policies of the case"
         )
     problems = coverage_problems(cases, outcomes)
+    by_id = {case.id: case for case in cases}
+    for outcome in outcomes:
+        case = by_id.get(outcome.case_id)
+        if case is not None and case.digest() == outcome.digest:
+            problems += [
+                f"{case.id}: the recorded answer holds {problem}"
+                for problem in stored_text_problems(case, outcome)
+            ]
     for problem in problems[:50]:
         _complain(problem)
     if len(problems) > 50:
         _complain(f"and {len(problems) - 50} more problems")
     if problems:
         return 1
-    say("both files pass: every case is recorded and nothing identifies an account")
+    say(
+        "both files pass: every case is recorded, nothing identifies an account, and every "
+        "text from AWS has a known form"
+    )
     return 0
 
 

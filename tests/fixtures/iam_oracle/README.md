@@ -13,7 +13,7 @@ Nothing in the test suite talks to AWS.
   A case also carries a note, feature tags, an optional caveat and a hash of what is sent.
 - `recorded.json` holds what AWS answered for each case: a decision (`allowed`, `explicitDeny` or `implicitDeny`) per action and resource, or the error code when AWS refused the request.
   A request that AWS refuses, for example because a policy is malformed, is recorded as such and is not a failure.
-  The file does not exist until the corpus has been recorded.
+  The file was recorded on 2026-11-20: 829 requests were evaluated and 51 were refused.
 
 ## How the cases are generated
 
@@ -37,32 +37,73 @@ The command sends one `aws iam simulate-custom-policy` request per case through 
 A run that stops, for example because the session expired, loses nothing: the same command continues where it stopped.
 `--limit N` asks about at most N cases, and `--cases PATH` and `--recorded PATH` put the two files anywhere, so that a recording can be made from a clean copy of a reviewed commit.
 The only other call is `aws sts get-caller-identity`, once, to prove that the credentials work; its output is discarded unread.
-The script cannot run any other AWS CLI operation, starts at most 1000 processes in one run, and retries throttling and server errors at most four times with backoff.
+The script cannot run any other AWS CLI operation and starts at most 1000 processes in one run.
+It retries throttling, server errors, connection failures and timeouts of the CLI at most four times with backoff.
+A policy that AWS says it could not evaluate is asked about once more and then recorded as refused.
+Nothing else is retried.
+A network that stays down longer than that stops the run with exit code 6, and the same command continues where it stopped.
+The `aws` process sees only a short list of this process's environment variables: `PATH`, the home directory, the locale, the temporary directory, the region, `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE`, which say where the named profile is defined, and on Windows `SYSTEMROOT` and `PATHEXT`.
+The list is `_PASSED_ENVIRONMENT` in the script, and a test fails when a name is added to it.
+No key, token, other profile, proxy, certificate bundle or endpoint setting reaches it, so a run behind a proxy that the CLI has to be told about is not supported.
+The `aws` process has no standard input and no terminal, so it cannot ask for anything, such as an MFA code.
 The simulator does not create, read or change any resource, and it evaluates the policies in the request, not the policies of the account that asks.
 
 ```
 python scripts/record_iam_oracle.py check
 ```
 
-The command verifies offline that `recorded.json` answers every case of `cases.json`, by id and by content hash, and that both files pass the scrubber.
+The command verifies offline that `recorded.json` answers every case of `cases.json`, by id and by content hash, that both files pass the scrubber, and that every text AWS sent back has a form that may be stored.
 
 ## No account data
 
 The cases use the account ids that AWS reserves for documentation (123456789012, 111122223333 and 444455556666) and made-up names only.
 The recorder keeps decisions, the names that were asked about, the ids of the matched policies, missing context keys, and the permissions boundary and organization flags, and drops everything else in a response.
-Before `recorded.json` is written, a scrubber refuses any run of twelve or more digits that is not one of the three documentation account ids, any access key id or IAM unique id, any caller identity field, any session ARN and any email address.
+Text from a response is stored only when it has a form that is known to be safe, and is otherwise replaced by a placeholder such as `(withheld: a policy id)` that names the kind of text withheld.
+An action or a resource is stored as the case spells it.
+A resource template is stored when it is `*`, a resource of the case, or an ARN in which every name is a `${Placeholder}`, with at most one word for the kind of resource before each.
+A policy id is stored when it names a policy of the request (`PolicyInputList.1`, `PermissionsBoundaryPolicyInputList.1`, `ResourcePolicy`).
+A missing context key is stored when a policy or a context entry of the case names that key.
+A decision detail is stored when it is `IAM Policy` or `Resource Policy` with a decision.
+An error message is stored when it is, as a whole, one of the four messages of this recording, and where it repeats text, that text is in the request.
+An error message of another form is stored as `(withheld: an error message)`.
+To learn such a message, run the request by hand, add its form to `_ERROR_MESSAGES` in the script once it is judged safe, remove the row from `recorded.json` and record again.
+Behind that allowlist, a scrubber refuses any run of twelve or more digits that is not one of the three documentation account ids, twelve digits in groups of four, any access key id or IAM unique id, any caller identity field, any session ARN and any email address, before `recorded.json` is written.
 The same scrubber runs when either file is read.
 Error text from the AWS CLI is never printed or stored as it arrives, because it can name the caller.
 
-## After the recording
+## The script that made this recording
 
-1. Commit `recorded.json` and set `RECORDING_REQUIRED = True` in `tests/test_iam/test_oracle.py`, so that a missing recording fails instead of being skipped.
-2. Run the tests; each recorded case is one test, and a failure names the case, the check and the probe.
+`recorded.json` was made on 2026-11-20 with `scripts/record_iam_oracle.py` as it was at commit `8bb51ac`.
+The SHA-256 of that version of the script is `6f9734d0f41d5eb635ffd3bc3824a834f0acf6b2588fb173e8e0599558a2bfbf`.
+The script changed after the recording, to close the findings of its security review, and the recording was not made again.
+What changed:
+
+- An error message was cut to 300 characters before it was scrubbed; it is now judged whole and never cut.
+- Text from a response passed a list of forbidden patterns; it now has to match the allowlist of known forms described above, and `check` holds a recording to that allowlist too.
+- The list of forbidden patterns, which still runs behind the allowlist, now knows twelve digits written in groups of four.
+- The environment of the `aws` process was this process's environment without a list of names; it is now built from a list of names.
+- The `aws` process had no standard input but kept the terminal; it now has neither.
+- A connection failure or timeout of the CLI stopped the run; it is now retried like throttling.
+
+None of these changes how a request is built or how a decision is read, so the recording is what the changed script would store for the same answers.
+`check` of the changed script accepts the recording, which includes the allowlist: every text in it has a known form, and nothing in it is a placeholder.
+Written again by the changed script, the file is the same byte for byte.
+`tests/test_scripts/test_record_iam_oracle.py` holds the committed recording to all of that in `test_the_committed_recording_passes`.
+
+## How the test reads the recording
+
+1. `recorded.json` is committed and `RECORDING_REQUIRED` is `True` in `tests/test_iam/test_oracle.py`: a missing recording fails the comparison, and nothing skips it.
+2. Each recorded case is one test, and a failure names the case, the check and the probe.
 3. A soundness, completeness or masking failure is a defect of the evaluator, or an answer of the simulator that is not authoritative.
    Fix the first in `src/threatcode/iam`.
    For the second, give the case a caveat in `scripts/iam_oracle_corpus.py` with the reason and its source, and run `generate`.
    A caveat is not part of the content hash, so the recording stays valid.
-4. An exactness failure, or a `definite` answer for a request AWS refused, in which the evaluator is deliberately more careful or more lenient than AWS goes into the `EXCEPTIONS` table of the test with its reason.
+4. An exactness failure in which the evaluator is deliberately more careful than the simulator goes into the `EXCEPTIONS` table of the test, with a reason that cites the AWS documentation it rests on.
+   A row can excuse one thing only: AWS allows a request and the evaluator keeps it possible without calling it `definite`.
+   The table has ten rows, and a row that is not needed fails.
+5. A `definite` answer for a request AWS refused is a failure that no table excuses.
+   The cases under a caveat for the whole case are the one place where it is not looked for, because nothing of them is compared.
+   Where the refusal is a verdict on a policy, the evaluator has to find that policy unreadable too; the `REFUSALS` table of the test says which of AWS's messages are such a verdict, and a message it does not know fails.
 
 ## Where the simulator is not the last word
 
@@ -74,6 +115,32 @@ These cases carry a caveat and are left out of the comparison in part or in whol
   Soundness and completeness are still compared, exactness is not.
 - A key policy or a trust policy passed as the resource policy, and requests across accounts, are recorded and not compared ([Cross-account policy evaluation logic](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic-cross-account.html)).
 - AWS itself notes that the results of the policy simulator can differ from a live environment.
+
+The recording showed four more places, which the test handles without a caveat.
+
+- `NotResource`: the simulator matches the patterns of this element segment by segment, so a wildcard before the resource part does not match a colon while a colon follows it in the pattern.
+  The same pattern in a `Resource` element is a glob over the whole ARN, and the User Guide defines `NotResource` as every resource except those specified ([NotResource](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_notresource.html)).
+  Where the two readings differ the evaluator answers with neither, which takes two rows of `EXCEPTIONS`.
+- `NotPrincipal`: the simulator lets a role or user through a Deny that lists a service only, denies a caller that is itself listed, and reads an Allow as "everyone but".
+  The User Guide says the element denies all principals except those listed, and that its use with Allow is not supported ([NotPrincipal](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_notprincipal.html)).
+  The evaluator keeps such a request possible and never certain, which takes six rows of `EXCEPTIONS`.
+- A `Federated` or `CanonicalUser` principal in a resource policy: the simulator refuses the request, whatever the policy is attached to.
+  Amazon S3 takes `CanonicalUser` in a bucket policy, and `Federated` is documented for role trust policies ([Principal](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_principal.html)).
+  The refusal is a limit of the simulator and no verdict on the policy.
+  The evaluator reads a `Federated` entry as naming no role, and a `CanonicalUser` entry as an account it cannot compare, which makes the grant unknown.
+- A key policy whose `Resource` is `*`: the simulator refuses the request, although that is how a key policy is written.
+  These five cases are under a caveat for the whole case already, so they are not compared.
+  For three of them the evaluator says `definite`, because the key policy names the caller, or names its account beside an identity grant, which is what the KMS guide says allows the request.
+
+The last two rows of `EXCEPTIONS` are a limit of the evaluator and not of the simulator.
+Under Version 2012-10-17 AWS reads `${*}` and `${?}` as the literal characters ([Policy variables](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_variables.html)), and the simulator is right to allow the one ARN that ends in the character.
+A pattern of the evaluator cannot spell a wildcard character that stands for itself, so it leaves the variable unresolved and answers `unknown`.
+That loses exactness for such a resource and never soundness or completeness.
+
+Two things the recording cannot settle, because the simulator takes only a user, a group or a role as the caller, and no recorded case asks:
+
+- whether the principal `*` reaches a service that acts on its own;
+- whether a Deny whose `Resource` pattern has a wildcard followed by a colon matches across a colon, as an Allow does.
 
 ## The simulator API as it is relied on
 

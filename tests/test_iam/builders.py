@@ -21,6 +21,7 @@ from threatcode.iam import (
     PolicySet,
     PolicyValue,
     RoleCaller,
+    Tri,
     parse_policy,
 )
 
@@ -114,6 +115,13 @@ def document(*statements: dict[str, Any], version: str | None = "2012-10-17") ->
 
 
 def policy(*statements: dict[str, Any], source: str = "inline", **kwargs: Any) -> Policy:
+    """A parsed policy of the given statements; without any, an empty policy built by hand.
+
+    AWS refuses a document without statements and so does the parser, but the
+    evaluator still has to answer for a ``Policy`` that holds none.
+    """
+    if not statements:
+        return Policy(statements=(), version=kwargs.get("version", "2012-10-17"), source=source)
     return parse_policy(document(*statements, **kwargs), source=source)
 
 
@@ -131,20 +139,25 @@ def certainties(found: tuple[Grant, ...]) -> list[Certainty]:
     return [grant.certainty for grant in found]
 
 
-def reference_match(pattern: str, text: str) -> bool:
-    """The documented ARN wildcard rule, written as plain recursion over characters.
+def reference_match(pattern: str, text: str, *, narrow: bool = False) -> bool:
+    """The ARN wildcard rule, written as plain recursion over characters.
 
     A second, deliberately naive implementation that the property tests compare
     the matcher with. It only takes fully known text.
+
+    Without ``narrow`` both wildcards match any character: the rule of a
+    ``Resource`` element, and the widest reading of a ``NotResource`` pattern.
+    With ``narrow`` it is the narrowest reading of a ``NotResource`` pattern,
+    the one the policy simulator answers by: a wildcard matches a colon only
+    after the fifth colon of the pattern, or when no colon follows it there.
     """
+    last_colon = pattern.rfind(":")
     wildcards: list[tuple[str, bool]] = []
-    segment = 0
+    colons = 0
     for index, char in enumerate(pattern):
         if char == ":":
-            segment += 1
-        ends_segment = index + 1 == len(pattern) or pattern[index + 1] == ":"
-        crosses = segment >= 5 or (char == "*" and ends_segment)
-        wildcards.append((char, crosses))
+            colons += 1
+        wildcards.append((char, not narrow or colons >= 5 or index > last_colon))
 
     @cache
     def matches(i: int, j: int) -> bool:
@@ -164,7 +177,13 @@ def reference_match(pattern: str, text: str) -> bool:
     return matches(0, 0)
 
 
+def reference_exclusion_match(pattern: str, text: str) -> Tri:
+    """What a ``NotResource`` pattern says about a text: both readings, or neither, or one."""
+    if reference_match(pattern, text, narrow=True):
+        return Tri.YES
+    return Tri.MAYBE if reference_match(pattern, text) else Tri.NO
+
+
 def reference_action_match(pattern: str, action: str) -> bool:
     """A case-blind glob in which both wildcards match any character."""
-    # Past the fifth colon of an ARN both wildcards match anything, as in an action
-    return reference_match(":::::" + pattern.lower(), ":::::" + action.lower())
+    return reference_match(pattern.lower(), action.lower())

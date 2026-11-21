@@ -556,9 +556,9 @@ class TestResourcePolicyPrincipals:
                 UNKNOWN,
                 id="the role's name in another case is not ruled out",
             ),
-            pytest.param({"AWS": ACCOUNT}, CONDITIONAL, id="the account id"),
-            pytest.param({"AWS": int(ACCOUNT)}, CONDITIONAL, id="the account id as an integer"),
-            pytest.param({"AWS": f"arn:aws:iam::{ACCOUNT}:root"}, CONDITIONAL, id="the root ARN"),
+            pytest.param({"AWS": ACCOUNT}, DEFINITE, id="the account id"),
+            pytest.param({"AWS": int(ACCOUNT)}, DEFINITE, id="the account id as an integer"),
+            pytest.param({"AWS": f"arn:aws:iam::{ACCOUNT}:root"}, DEFINITE, id="the root ARN"),
             pytest.param({"AWS": "999999999999"}, None, id="another account id"),
             pytest.param({"AWS": "arn:aws:iam::999999999999:root"}, None, id="another root ARN"),
             pytest.param("*", DEFINITE, id="bare wildcard"),
@@ -625,10 +625,10 @@ class TestResourcePolicyPrincipals:
             ),
             pytest.param(
                 {"AWS": PolicyValue.of("arn:aws:iam::", ACCOUNT_REF, ":root")},
-                CONDITIONAL,
+                DEFINITE,
                 id="root ARN built from the account reference",
             ),
-            pytest.param({"AWS": PolicyValue.of(ACCOUNT_REF)}, CONDITIONAL, id="the account ref"),
+            pytest.param({"AWS": PolicyValue.of(ACCOUNT_REF)}, DEFINITE, id="the account ref"),
             pytest.param({"AWS": ACCOUNT}, UNKNOWN, id="a literal account id may be the account"),
         ],
     )
@@ -652,7 +652,7 @@ class TestResourcePolicyPrincipals:
             pytest.param(
                 RoleCaller(PolicyValue.known("not-an-arn"), PolicyValue.known(ACCOUNT)),
                 {"AWS": ACCOUNT},
-                CONDITIONAL,
+                DEFINITE,
                 id="caller with the account given",
             ),
         ],
@@ -1017,13 +1017,20 @@ class TestTrust:
         assert assumed.certainty is decision.certainty
         assert assumed.grants[0].limited_by == (StatementRef(PolicySlot.RESOURCE, "", None),)
 
-    def test_an_account_trust_agrees_with_an_account_grant_in_a_resource_policy(self) -> None:
+    def test_an_account_trust_only_delegates_where_an_account_grant_is_enough(self) -> None:
+        # A trust policy that names the account switches the caller's own policies
+        # on. Any other resource policy that names it allows the request by itself
         trusted = trust(policy(trusting({"AWS": ACCOUNT})), ROLE)
         granted = decide(
             role(), GET, OBJECT_A, resource_policy=policy(resource_statement({"AWS": ACCOUNT}))
         )
-        assert trusted.certainty is granted.certainty is CONDITIONAL
+        assert trusted.certainty is CONDITIONAL and granted.certainty is DEFINITE
         assert trusted.grants[0].delegated and granted.grants[0].delegated
+        # Without an identity grant the account trust lets nobody in
+        alone = decide(
+            role(), ASSUME, TARGET_ROLE, resource_policy=policy(trusting({"AWS": ACCOUNT}))
+        )
+        assert alone.certainty is None
         # With the identity side in view the delegation is complete
         both = decide(
             role(allow(ASSUME)),
@@ -1376,6 +1383,44 @@ class TestNotPrincipal:
         assert decision.certainty is UNKNOWN
         assert decision.denied_by == ()
 
+    @pytest.mark.parametrize(
+        ("listed", "expected"),
+        [
+            pytest.param(NOT_ROLE_X, None, id="a role is denied by a list of other roles"),
+            pytest.param({"AWS": "999999999999"}, None, id="and by a list of other accounts"),
+            pytest.param(
+                {"Service": "lambda.amazonaws.com"},
+                CONDITIONAL,
+                id="a list of services may leave a role alone, as the simulator does",
+            ),
+            pytest.param(
+                {"Federated": "accounts.google.com"},
+                CONDITIONAL,
+                id="so may a list of identity providers",
+            ),
+            pytest.param(
+                {"Service": "lambda.amazonaws.com", "AWS": f"arn:aws:iam::{ACCOUNT}:role/x"},
+                None,
+                id="a list that names a role beside a service denies another role",
+            ),
+            pytest.param({"AWS": ROLE_ARN}, CONDITIONAL, id="a listed role may be spared"),
+            pytest.param({"AWS": ACCOUNT}, CONDITIONAL, id="a role of a listed account too"),
+        ],
+    )
+    def test_a_deny_applies_for_certain_only_to_a_caller_of_a_listed_kind(
+        self, listed: dict[str, Any], expected: Certainty | None
+    ) -> None:
+        # Recorded: resource-policy-s3-role-deny-not-principal-service is allowed,
+        # resource-policy-s3-role-deny-not-principal-other-role is denied
+        guard = {"Effect": "Deny", "NotPrincipal": listed, "Action": GET, "Resource": "*"}
+        attached = policy(resource_statement("*"), guard, source="bucket-policy")
+        decision = decide(role(), GET, OBJECT_A, resource_policy=attached)
+        assert decision.certainty is expected
+        if expected is None:
+            assert [ref.index for ref in decision.denied_by] == [1]
+        else:
+            assert [limit.index for limit in decision.grants[0].limited_by] == [1]
+
     def test_an_allow_with_it_in_any_resource_policy_is_never_definite(self) -> None:
         for listed in ({"AWS": "arn:aws:iam::1:role/x"}, {"AWS": ROLE_ARN}, {"AWS": ACCOUNT}):
             statement = {**resource_statement(None), "NotPrincipal": listed}
@@ -1392,11 +1437,11 @@ class TestNotPrincipal:
         [
             pytest.param({"AWS": ROLE_ARN}, ROLE, [(False, DEFINITE)], id="the role"),
             pytest.param({"AWS": "*"}, ROLE, [(False, DEFINITE)], id="everyone"),
-            pytest.param({"AWS": ACCOUNT}, ROLE, [(True, CONDITIONAL)], id="the account"),
+            pytest.param({"AWS": ACCOUNT}, ROLE, [(True, DEFINITE)], id="the account"),
             pytest.param(
                 {"AWS": PolicyValue.of(ACCOUNT_REF)},
                 SYMBOLIC_ROLE,
-                [(True, CONDITIONAL)],
+                [(True, DEFINITE)],
                 id="the account by reference",
             ),
             pytest.param(
@@ -1543,12 +1588,17 @@ class TestWhatProducedTheAnswer:
         assert [grant.statement.sid for grant in decision.decisive] == ["Plain"]
         assert decide(subject, GET, "arn:aws:s3:::b/x").decisive == ()
 
-    def test_a_star_before_unresolved_text_does_not_make_an_unknown_definite(self) -> None:
-        # The decision behind the mutant in the matcher's `ends` rule
+    def test_a_star_before_unresolved_text_does_not_settle_an_exclusion(self) -> None:
+        # The decision behind the mutant in the matcher's `_colon_after`: whether
+        # the star of a NotResource pattern crosses depends on what the text holds
         name = Unresolved("X", literal=True)
-        subject = role(allow(GET, PolicyValue.of("arn:aws:*", name)))
+        pattern = PolicyValue.of("arn:aws:*", name)
         target = PolicyValue.of("arn:aws:s3:::b", name)
-        assert decide(subject, GET, target).certainty is UNKNOWN
+        assert decide(role(not_resource("Allow", GET, pattern)), GET, target).certainty is UNKNOWN
+        guarded = role(allow(GET), not_resource("Deny", GET, pattern))
+        assert decide(guarded, GET, target).certainty is CONDITIONAL
+        # In a Resource element the star crosses whatever follows it
+        assert decide(role(allow(GET, pattern)), GET, target).certainty is DEFINITE
 
     def test_a_deny_on_a_colon_caps_a_grant_on_a_question_mark(self) -> None:
         # The decision behind the mutant in the matcher's _singles_meet
@@ -1556,17 +1606,26 @@ class TestWhatProducedTheAnswer:
         found = grants(role(allow(GET, logs + "a?*"), deny(GET, logs + "a:b*")), GET)
         assert certainties(found) == [CONDITIONAL]
 
-    def test_a_shared_unknown_at_another_place_does_not_let_a_deny_void_a_grant(self) -> None:
-        # With X = "?" the Allow reaches "a:b:c:d:e::", which the Deny does not match
+    def test_a_shared_unknown_lets_a_deny_void_a_grant_wherever_it_stands(self) -> None:
+        # Wildcards reach the same at every place of a Resource pattern, so the
+        # unknown text means the same in both, and "*:" covers what comes before it
         name = Unresolved("X")
-        found = grants(
-            role(
-                allow(GET, PolicyValue.of("a:b:c:d:e:", name)),
-                deny(GET, PolicyValue.of("*:", name)),
-            ),
-            GET,
-        )
-        assert certainties(found) == [CONDITIONAL]
+        scoped = allow(GET, PolicyValue.of("a:b:c:d:e:", name))
+        assert grants(role(scoped, deny(GET, PolicyValue.of("*:", name))), GET) == ()
+        # Another text, or the same text after a prefix that takes only some of it, voids nothing
+        for guard in (PolicyValue.of("*:", Unresolved("Y")), PolicyValue.of("a:*:f:", name)):
+            assert certainties(grants(role(scoped, deny(GET, guard)), GET)) == [CONDITIONAL]
+
+    def test_between_exclusions_a_shared_unknown_counts_only_at_the_same_place(self) -> None:
+        # With X = "?" a Deny on everything but "*:?" read narrowly spares less than
+        # an Allow on everything but "a:b:c:d:e:?" grants, so it does not void it
+        name = Unresolved("X")
+        granted = not_resource("Allow", GET, PolicyValue.of("a:b:c:d:e:", name))
+        spared = not_resource("Deny", GET, PolicyValue.of("*:", name))
+        assert certainties(grants(role(granted, spared), GET)) == [CONDITIONAL]
+        # An exclusion that excludes no more than the grant does covers all of it
+        same = not_resource("Deny", GET, PolicyValue.of("a:b:c:d:e:", name))
+        assert grants(role(granted, same), GET) == ()
 
     def test_a_pattern_unknown_without_a_colon_still_reaches_text_with_one(self) -> None:
         # The unknown piece may be "*"
@@ -1818,7 +1877,7 @@ class TestPremises:
         by_account = policy(resource_statement({"AWS": ACCOUNT}))
         account = Premises(bindings=(Binding("AWS::AccountId", ACCOUNT),))
         decision = decide(subject, GET, OBJECT_A, resource_policy=by_account, premises=account)
-        assert decision.certainty is CONDITIONAL and decision.grants[0].delegated
+        assert decision.certainty is DEFINITE and decision.grants[0].delegated
 
     def test_grants_take_bindings_as_facts_and_assumptions_as_conditions(self) -> None:
         verb = PolicyValue.of("s3:", Unresolved("Verb"))

@@ -1,17 +1,19 @@
 """A stand-in for the ``aws`` executable, used by the recorder's tests.
 
 It is started through a launcher named ``aws`` that the tests put first on
-PATH. It never talks to anything: it appends its arguments to
-``calls.jsonl`` in the directory named by FAKE_AWS_STATE, and answers as
-``plan.json`` in that directory tells it to.
+PATH. It never talks to anything: it appends its arguments, its environment
+and what it was started with (a session, a terminal, standard input and
+output) to ``calls.jsonl`` in the directory named by FAKE_AWS_STATE, which the
+launcher sets, and answers as ``plan.json`` in that directory tells it to.
 
 ``plan.json`` holds ``{"preflight": step, "simulate": [step, ...]}``. A step is
 ``"ok"`` or an object: ``{"error": code, "message": text, "format": name}``
 fails the call the way the CLI reports a service error, ``{"shape": name}``
 answers in another response shape, ``{"raw": text}`` prints that text as the
-answer, and ``{"leak": name}`` puts identifying text into a field the recorder
-keeps. Simulator calls consume the list in
-order; once it is used up every call answers ``"ok"``.
+answer, ``{"leak": name}`` puts identifying text into a field the recorder
+keeps, and ``{"unlisted": true}`` puts text that no pattern would call
+identifying into every such field. Simulator calls consume the list in order;
+once it is used up every call answers ``"ok"``.
 
 The identity below is made up. It is what the tests look for, to prove that
 nothing of the preflight answer is written or printed anywhere.
@@ -36,21 +38,26 @@ IDENTITY = {
     "Arn": FOREIGN_ARN,
 }
 IDENTIFYING = (FOREIGN_ACCOUNT, FOREIGN_USER_ID, FOREIGN_SESSION, "OracleAdmin", FOREIGN_KEY_ID)
-WATCHED_ENVIRONMENT = (
-    "AWS_PROFILE",
-    "AWS_DEFAULT_PROFILE",
-    "AWS_ACCESS_KEY_ID",
-    "AWS_SECRET_ACCESS_KEY",
-    "AWS_SESSION_TOKEN",
-    "AWS_ROLE_ARN",
-    "AWS_WEB_IDENTITY_TOKEN_FILE",
-    "AWS_CONTAINER_CREDENTIALS_FULL_URI",
-    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
-    "AWS_MAX_ATTEMPTS",
-    "AWS_PAGER",
-    "AWS_CLI_ERROR_FORMAT",
-    "AWS_EC2_METADATA_DISABLED",
-    "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS",
+# Text that says whose account an answer came from, in forms no pattern of the
+# scrubber knows: an account id as the console writes it, the ids of an
+# organization, of one of its units and of a service control policy, and names
+HYPHENATED_ACCOUNT = "9999-9999-9999"
+ORGANIZATION_ID = "o-a1b2c3d4e5"
+UNIT_ID = "ou-ab12-c3d4e5f6"
+SCP_ID = "p-9z8y7x6w"
+USER_NAME = "jane.doe"
+TEAM_NAME = "Payments Platform"
+UNLISTED = (HYPHENATED_ACCOUNT, ORGANIZATION_ID, UNIT_ID, SCP_ID, USER_NAME, TEAM_NAME)
+# What the launcher, its shell and the interpreter of the stand-in add to its
+# environment by themselves; LC_CTYPE is what Python sets when it finds the C locale
+OWN_ENVIRONMENT = (
+    "FAKE_AWS_STATE",
+    "PWD",
+    "OLDPWD",
+    "SHLVL",
+    "_",
+    "__CF_USER_TEXT_ENCODING",
+    "LC_CTYPE",
 )
 STATEMENT = {
     "SourcePolicyId": "PolicyInputList.1",
@@ -122,7 +129,7 @@ def answer(request: dict[str, Any], step: Any) -> dict[str, Any]:
             result["PermissionsBoundaryDecisionDetail"] = detail
             specifics[0]["PermissionsBoundaryDecisionDetail"] = detail
             specifics[0]["MissingContextValues"] = ["aws:SourceIp", "aws:CurrentTime"]
-            specifics[0]["EvalDecisionDetails"] = {"Identity Policy": "allowed"}
+            specifics[0]["EvalDecisionDetails"] = {"IAM Policy": "allowed"}
         if shape == "organization":
             # A service control policy of the recording account's organization steps in
             denied = {"AllowedByOrganizations": False}
@@ -150,6 +157,18 @@ def answer(request: dict[str, Any], step: Any) -> dict[str, Any]:
             specifics[0]["MissingContextValues"] = [FOREIGN_KEY_ID]
         if leak == "caller":
             specifics[0]["MatchedStatements"] = [{**STATEMENT, "SourcePolicyId": FOREIGN_ARN}]
+        if isinstance(step, dict) and step.get("unlisted"):
+            # One piece of unlisted text in each field of free text the recorder reads
+            result["EvalResourceName"] = f"arn:aws:organizations::{ORGANIZATION_ID}:{UNIT_ID}"
+            result["MatchedStatements"] = [{**STATEMENT, "SourcePolicyId": SCP_ID}]
+            result["MissingContextValues"] = [f"aws:PrincipalTag/{USER_NAME}"]
+            result["EvalDecisionDetails"] = {TEAM_NAME: "allowed", "IAM Policy": USER_NAME}
+            specifics[0]["EvalResourceName"] = f"arn:aws:s3:::home-{USER_NAME}/x"
+            specifics[0]["MatchedStatements"] = [
+                {**STATEMENT, "SourcePolicyId": HYPHENATED_ACCOUNT}
+            ]
+            specifics[0]["MissingContextValues"] = [ORGANIZATION_ID, UNIT_ID]
+            specifics[0]["EvalDecisionDetails"] = {SCP_ID: "explicitDeny"}
         results.append(result)
     document: dict[str, Any] = {
         "EvaluationResults": results,
@@ -179,11 +198,34 @@ def fail(step: dict[str, Any], operation: str) -> int:
     return int(step.get("exit", 254))
 
 
+def started_with() -> dict[str, bool]:
+    """What the process was given to talk to, as far as the recorder decides it."""
+    null = os.stat(os.devnull)
+
+    def is_null(descriptor: int) -> bool:
+        found = os.fstat(descriptor)
+        return (found.st_dev, found.st_ino) == (null.st_dev, null.st_ino)
+
+    try:
+        os.close(os.open("/dev/tty", os.O_RDWR))
+        terminal = True
+    except OSError:
+        terminal = False
+    return {
+        # The leader of a session of its own has no controlling terminal
+        "own_session": os.getsid(0) == os.getpid(),
+        "terminal": terminal,
+        "stdin_is_null": is_null(0),
+        "stdout_is_null": is_null(1),
+    }
+
+
 def main(argv: list[str]) -> int:
     state = Path(os.environ["FAKE_AWS_STATE"])
-    environment = {name: os.environ.get(name) for name in WATCHED_ENVIRONMENT}
+    environment = {name: value for name, value in os.environ.items() if name not in OWN_ENVIRONMENT}
     with (state / "calls.jsonl").open("a", encoding="utf-8") as log:
-        log.write(json.dumps({"argv": argv, "environment": environment}) + "\n")
+        entry = {"argv": argv, "environment": environment, "started": started_with()}
+        log.write(json.dumps(entry) + "\n")
     plan = json.loads((state / "plan.json").read_text(encoding="utf-8"))
     operation = argv[:2]
     if operation == ["sts", "get-caller-identity"]:

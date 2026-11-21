@@ -23,7 +23,9 @@ from tests.test_iam.builders import (
     UNKNOWN,
     allow,
     document,
+    policy,
     reference_action_match,
+    reference_exclusion_match,
     reference_match,
 )
 from threatcode.iam import (
@@ -81,6 +83,9 @@ RESOURCE_PATTERNS = [
     "arn:aws:s3:::*/x",
     "arn:aws:iam::*:role/*",
     "arn:aws:iam::123456789012:role/r",
+    # Matches the role ARN only if its star takes a colon, which is settled for a
+    # Resource element and left open for a NotResource element
+    "arn:aws:iam:*:role/r",
 ]
 CONDITIONS = [
     None,
@@ -102,14 +107,10 @@ class World(NamedTuple):
     def policies(self) -> PolicySet:
         return PolicySet(
             identity=tuple(
-                parse_policy(document(*statements), source=f"identity-{index}")
+                policy(*statements, source=f"identity-{index}")
                 for index, statements in enumerate(self.identity)
             ),
-            boundary=(
-                None
-                if self.boundary is None
-                else parse_policy(document(*self.boundary), source="boundary")
-            ),
+            boundary=None if self.boundary is None else policy(*self.boundary, source="boundary"),
             caller=ROLE,
         )
 
@@ -163,7 +164,10 @@ def grants_by_statement(policies: PolicySet) -> dict[tuple[str, Any], Certainty]
 
 def scope_holds(grant: Grant, resource: str) -> Tri:
     """Whether a concrete ARN is inside a grant's scope."""
-    matched = max(match_arn(pattern, resource) for pattern in grant.resources or ())
+    matched = max(
+        match_arn(pattern, resource, not_resource=grant.not_resource)
+        for pattern in grant.resources or ()
+    )
     return Tri(Tri.YES - matched) if grant.not_resource else matched
 
 
@@ -505,41 +509,54 @@ class TestAllowOnlyUnreadablePolicy:
 
 
 def naive_verdict(world: World, action: str, resource: str) -> Certainty | None:
-    """IAM evaluation for fully known policies, written out the long way."""
+    """IAM evaluation for fully known policies, written out the long way.
 
-    def applies(statement: dict[str, Any]) -> bool:
+    A statement applies, does not apply, or may apply: the last when its
+    ``NotResource`` patterns match the resource under one reading of the colon
+    rule and not under the other.
+    """
+
+    def applies(statement: dict[str, Any]) -> Tri:
         if "Action" in statement:
             action_hit = any(reference_action_match(p, action) for p in statement["Action"])
         else:
             action_hit = not any(reference_action_match(p, action) for p in statement["NotAction"])
+        if not action_hit:
+            return Tri.NO
         if "Resource" in statement:
-            resource_hit = any(reference_match(p, resource) for p in statement["Resource"])
-        else:
-            resource_hit = not any(reference_match(p, resource) for p in statement["NotResource"])
-        return action_hit and resource_hit
+            hit = any(reference_match(p, resource) for p in statement["Resource"])
+            return Tri.YES if hit else Tri.NO
+        excluded = max(reference_exclusion_match(p, resource) for p in statement["NotResource"])
+        return Tri(Tri.YES - excluded)
+
+    def certainty(statement: dict[str, Any]) -> Certainty:
+        if applies(statement) is Tri.MAYBE:
+            return UNKNOWN
+        return CONDITIONAL if "Condition" in statement else DEFINITE
 
     everything = [s for statement_list in world.identity for s in statement_list]
     everything += world.boundary or []
-    hits = [s for s in everything if applies(s)]
-    if any(s["Effect"] == "Deny" and "Condition" not in s for s in hits):
+    hits = [s for s in everything if applies(s) is not Tri.NO]
+    denies = [s for s in hits if s["Effect"] == "Deny"]
+    if any("Condition" not in s and applies(s) is Tri.YES for s in denies):
         return None
 
     identity_allows = [
         s
         for statements in world.identity
         for s in statements
-        if s["Effect"] == "Allow" and applies(s)
+        if s["Effect"] == "Allow" and applies(s) is not Tri.NO
     ]
     if not identity_allows:
         return None
-    best = DEFINITE if any("Condition" not in s for s in identity_allows) else CONDITIONAL
+    best = max((certainty(s) for s in identity_allows), key=RANK.__getitem__)
+    capped = bool(denies)
     if world.boundary is not None:
-        if not any(s["Effect"] == "Allow" and applies(s) for s in world.boundary):
+        if not any(s["Effect"] == "Allow" and s in hits for s in world.boundary):
             return None
-        best = CONDITIONAL
-    if any(s["Effect"] == "Deny" for s in hits):
-        best = CONDITIONAL
-    return best
+        capped = True
+    # A cap takes a definite answer to conditional and leaves an unknown one alone
+    return CONDITIONAL if capped and best is DEFINITE else best
 
 
 class TestAgainstNaiveEvaluation:
@@ -627,7 +644,7 @@ def exercise(parsed: Any) -> None:
     """Run every evaluator entry point over a policy in every slot."""
     request = ("s3:GetObject", "arn:aws:s3:::a/x")
     decide(PolicySet(identity=(parsed,), caller=ROLE), *request)
-    decide(PolicySet(identity=(parse_policy(allow("*")),), boundary=parsed), *request)
+    decide(PolicySet(identity=(policy(allow("*")),), boundary=parsed), *request)
     decide(PolicySet(caller=ROLE), *request, resource_policy=parsed)
     grants(PolicySet(identity=(parsed,), boundary=parsed), "s3:GetObject")
     for caller in (ServiceCaller("x.amazonaws.com"), AnonymousCaller(), ROLE):
