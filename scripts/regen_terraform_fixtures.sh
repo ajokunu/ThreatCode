@@ -2,8 +2,11 @@
 # Regenerate the Terraform plan fixtures from the .tf sources beside them.
 #
 # Usage:
-#   scripts/regen_terraform_fixtures.sh              # every fixture
-#   scripts/regen_terraform_fixtures.sh NAME [...]   # only the named ones (see FIXTURES)
+#   scripts/regen_terraform_fixtures.sh                      # every fixture
+#   scripts/regen_terraform_fixtures.sh NAME [...]           # only the named ones (see FIXTURES)
+#   scripts/regen_terraform_fixtures.sh --check [NAME ...]   # write nothing; fail if a
+#                                                            # committed fixture is not what
+#                                                            # Terraform produces now
 #
 # Each fixture is the output of "terraform show -json" for a plan that is never applied.
 # The plan is made offline: Terraform runs with mock credentials in an environment
@@ -16,9 +19,27 @@
 #
 # Before Terraform sees a fixture, its sources are checked (check_sources): the only
 # provider is "aws" with every skip_* switch set, there is no backend, every module is a
-# local directory, and the only data source is aws_iam_policy_document, which is
-# computed locally. A data source that calls an API, a remote backend or a remote module
-# is refused.
+# local directory, every resource is an aws_ type, and the only data sources are the
+# ones on the allowlist in scripts/terraform_fixture_checks.py (aws_iam_policy_document,
+# which is computed locally). The sources are read as HCL, block by block, so quoting
+# and spacing of the labels make no difference. A data source that calls an API, a
+# remote backend or a remote module is refused. So is syntax on which the reader of the
+# check and Terraform could disagree about where a string ends or what it says, because
+# a block could hide there or a name could be another name to Terraform: heredocs,
+# strings that run over a line, block comments, characters that are not plain ASCII,
+# backslash escapes that spell a character without writing it (\uNNNN), and a
+# required_providers entry in any form but the plain one.
+#
+# After "init", the lock file it leaves is checked (check_lock): it names every provider
+# the configuration needs, as Terraform itself read the sources, and anything but the
+# pinned AWS provider stops the run before "validate" and "plan".
+#
+# Two runs over the same sources give the same plan JSON but for two things: the
+# "timestamp" and the order of the entries of "relevant_attributes". A fixture is
+# compared without exactly those (same-plan in terraform_fixture_checks.py): when
+# nothing else differs the committed file is kept as it is, so regenerating does not
+# churn the repository, and --check fails on any other difference. The provenance file
+# beside each fixture names the two fields under "varies_between_runs".
 #
 # Requirements: terraform >= 1.9 and python3 on PATH.
 # Environment: THREATCODE_TF_PLUGIN_CACHE_DIR overrides the provider plugin cache,
@@ -40,6 +61,9 @@ FIXTURES=(
   "policies|tests/fixtures/terraform_refs/policies|tests/fixtures/terraform_refs/policies/plan.json"
   "for_each_roles|tests/fixtures/agentcore/for_each_roles|tests/fixtures/agentcore/for_each_roles/plan.json"
   "nested_module|tests/fixtures/agentcore/nested_module|tests/fixtures/agentcore/nested_module/plan.json"
+  "assumed_policies|tests/fixtures/terraform_refs/assumed_policies|tests/fixtures/terraform_refs/assumed_policies/plan.json"
+  "filtered_for|tests/fixtures/terraform_refs/filtered_for|tests/fixtures/terraform_refs/filtered_for/plan.json"
+  "write_only|tests/fixtures/terraform_refs/write_only|tests/fixtures/terraform_refs/write_only/plan.json"
 )
 
 # Account ids that may appear in a fixture: the ones AWS documentation uses.
@@ -50,6 +74,8 @@ PLUGIN_CACHE="${THREATCODE_TF_PLUGIN_CACHE_DIR:-$(dirname "$REPO_ROOT")/.terrafo
 # provider, so "init" verifies the cached provider against it instead of downloading
 # the provider again for each fixture, and a provider that differs is refused.
 LOCK_FILE="$REPO_ROOT/scripts/regen_terraform_fixtures.lock.hcl"
+# The checks on sources and plans, in Python
+CHECKS="$REPO_ROOT/scripts/terraform_fixture_checks.py"
 # A port nothing listens on: a connection through this proxy is refused at once.
 DEAD_PROXY="http://127.0.0.1:9"
 
@@ -60,6 +86,7 @@ die() {
 
 TERRAFORM="$(command -v terraform)" || die "terraform is not on PATH"
 PYTHON="$(command -v python3)" || die "python3 is not on PATH"
+[ -f "$CHECKS" ] || die "scripts/terraform_fixture_checks.py is missing"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/threatcode-tf-fixtures.XXXXXX")"
 WORK="$(cd "$WORK" && pwd -P)"
@@ -172,117 +199,36 @@ tf() {
 
 # Refuse sources that could make Terraform contact anything but the registry: a provider
 # other than "aws" or one without the skip_* switches, a backend or cloud block, a module
-# that is not a local directory, or a data source other than aws_iam_policy_document.
+# that is not a local directory, a resource of another provider, or a data source that
+# is not on the allowlist. The rules are in terraform_fixture_checks.py.
 check_sources() {
   local dir="$1"
-  "$PYTHON" - "$dir" <<'PY' || die "the sources in $dir are not safe to plan"
-import re
-import sys
-from pathlib import Path
+  "$PYTHON" "$CHECKS" sources "$dir" || die "the sources in $dir are not safe to plan"
+}
 
-root = Path(sys.argv[1])
-problems = []
-skips = (
-    "skip_credentials_validation",
-    "skip_requesting_account_id",
-    "skip_metadata_api_check",
-    "skip_region_validation",
-)
-providers = 0
-for path in sorted(root.rglob("*.tf")):
-    name = path.relative_to(root).as_posix()
-    # Comments must not hide or fake a block; fixture sources use "#" comments only
-    lines = [line.split("#", 1)[0] for line in path.read_text(encoding="utf-8").splitlines()]
-    text = "\n".join(lines)
-    # Quoted strings may hold "/*" (an ARN pattern) or "//" (a URL); code may not
-    code = re.sub(r'"(?:[^"\\]|\\.)*"', '""', text)
-    if "/*" in code or "//" in code:
-        problems.append(f"{name}: only '#' comments are allowed")
-    for kind in re.findall(r'^\s*data\s+"([^"]+)"', text, flags=re.M):
-        if kind != "aws_iam_policy_document":
-            problems.append(f"{name}: data source {kind} is not allowed (it may call an API)")
-    for source in re.findall(r'^\s*source\s*=\s*"([^"]+)"', text, flags=re.M):
-        if source != "hashicorp/aws" and not source.startswith("./"):
-            problems.append(f"{name}: module or provider source {source} is not local")
-    if re.search(r'^\s*(backend\s+"|cloud\s*\{)', text, flags=re.M):
-        problems.append(f"{name}: a backend or cloud block is not allowed")
-    if re.search(r'^\s*(provisioner|ephemeral|import|removed|moved|check)\b', text, flags=re.M):
-        problems.append(f"{name}: provisioner, ephemeral, import, removed, moved and check blocks are not allowed")
-    for match in re.finditer(r'^\s*provider\s+"([^"]+)"\s*\{(.*?)^\}', text, flags=re.M | re.S):
-        providers += 1
-        if match.group(1) != "aws":
-            problems.append(f"{name}: provider {match.group(1)} is not allowed")
-        if name != "main.tf":
-            problems.append(f"{name}: the provider block belongs in the root main.tf")
-        body = match.group(2)
-        for skip in skips:
-            if not re.search(rf"^\s*{skip}\s*=\s*true\s*$", body, flags=re.M):
-                problems.append(f"{name}: the provider block must set {skip} = true")
-        if re.search(r"^\s*(profile|access_key|secret_key|token|assume_role\b|shared_)", body, flags=re.M):
-            problems.append(f"{name}: the provider block must not configure credentials")
-if providers != 1:
-    problems.append(f"expected exactly one provider block, found {providers}")
-for problem in problems:
-    print(f"regen_terraform_fixtures: {problem}", file=sys.stderr)
-sys.exit(1 if problems else 0)
-PY
+# What "init" selected must be the pinned AWS provider and nothing else. The lock file
+# is Terraform's own reading of the sources: a block that check_sources did not see
+# shows here as the provider it pulls in, and "init" runs nothing of the configuration.
+check_lock() {
+  local lock="$1"
+  "$PYTHON" "$CHECKS" lock "$lock" "$AWS_PROVIDER_VERSION" ||
+    die "terraform init selected something other than the AWS provider $AWS_PROVIDER_VERSION alone"
 }
 
 # -- Checks on a generated plan -----------------------------------------------------------
 
 check_provider_pin() {
   local plan="$1"
-  "$PYTHON" - "$plan" "$AWS_PROVIDER_VERSION" <<'PY' || die "$plan does not pin the AWS provider to $AWS_PROVIDER_VERSION"
-import json
-import sys
-
-plan_path, expected = sys.argv[1], sys.argv[2]
-with open(plan_path, encoding="utf-8") as handle:
-    plan = json.load(handle)
-providers = plan["configuration"]["provider_config"]
-pinned = {
-    name: config.get("version_constraint")
-    for name, config in providers.items()
-    if config.get("full_name") == "registry.terraform.io/hashicorp/aws" and "module_address" not in config
-}
-sys.exit(0 if pinned and set(pinned.values()) == {expected} else 1)
-PY
+  "$PYTHON" "$CHECKS" provider-pin "$plan" "$AWS_PROVIDER_VERSION" ||
+    die "$plan does not pin the AWS provider to $AWS_PROVIDER_VERSION"
 }
 
 # The plan itself must show what check_sources read from the text: one provider, with
-# every skip_* switch a constant true, and no data source but aws_iam_policy_document.
+# every skip_* switch a constant true, and no data source but the allowed ones.
 check_plan_is_offline() {
   local plan="$1"
-  "$PYTHON" - "$plan" <<'PY' || die "$plan was not planned with the offline provider settings"
-import json
-import sys
-
-with open(sys.argv[1], encoding="utf-8") as handle:
-    plan = json.load(handle)
-config = plan["configuration"]
-providers = config["provider_config"]
-ok = list(providers) == ["aws"]
-expressions = providers.get("aws", {}).get("expressions", {})
-for skip in (
-    "skip_credentials_validation",
-    "skip_requesting_account_id",
-    "skip_metadata_api_check",
-    "skip_region_validation",
-):
-    ok = ok and expressions.get(skip) == {"constant_value": True}
-
-
-def data_sources(module):
-    for resource in module.get("resources", []):
-        if resource.get("mode") == "data":
-            yield resource.get("type")
-    for call in module.get("module_calls", {}).values():
-        yield from data_sources(call.get("module", {}))
-
-
-ok = ok and set(data_sources(config["root_module"])) <= {"aws_iam_policy_document"}
-sys.exit(0 if ok else 1)
-PY
+  "$PYTHON" "$CHECKS" offline "$plan" ||
+    die "$plan was not planned with the offline provider settings"
 }
 
 # A fixture must not say whose machine made it: no account id beyond the documentation
@@ -333,10 +279,16 @@ regenerate() {
     cat "$run/init.log" >&2
     die "terraform init failed for $name"
   }
-  # "init" adds this platform's checksum to the lock file the first time it runs here
+  check_lock "$run/.terraform.lock.hcl"
+  # "init" adds this platform's checksum to the lock file the first time it runs here.
+  # --check writes nothing, so it only says that the lock file would change.
   if ! cmp -s "$run/.terraform.lock.hcl" "$LOCK_FILE"; then
-    cp "$run/.terraform.lock.hcl" "$LOCK_FILE"
-    echo "   updated scripts/$(basename "$LOCK_FILE")"
+    if [ "$CHECK_ONLY" = yes ]; then
+      echo "   scripts/$(basename "$LOCK_FILE") would change; --check does not write it"
+    else
+      cp "$run/.terraform.lock.hcl" "$LOCK_FILE"
+      echo "   updated scripts/$(basename "$LOCK_FILE")"
+    fi
   fi
   tf "$run" validate -no-color >"$run/validate.log" 2>&1 || {
     cat "$run/validate.log" >&2
@@ -355,43 +307,38 @@ regenerate() {
   check_plan_is_offline "$run/plan.json"
   check_scrubbed "$run/plan.json"
 
-  cp "$run/plan.json" "$REPO_ROOT/$plan"
-  "$PYTHON" - "$run/plan.json" "$REPO_ROOT/$provenance" "$source" "$AWS_PROVIDER_VERSION" "$(date -u +%Y-%m-%d)" <<'PY'
-import json
-import sys
-
-plan_path, out_path, source, provider_version, date = sys.argv[1:6]
-with open(plan_path, encoding="utf-8") as handle:
-    plan = json.load(handle)
-provenance = {
-    "generated_by": "scripts/regen_terraform_fixtures.sh",
-    "date": date,
-    "terraform_version": plan["terraform_version"],
-    "provider": {"source": "registry.terraform.io/hashicorp/aws", "version": provider_version},
-    "source": source,
-    "commands": [
-        "terraform init -input=false",
-        "terraform validate",
-        "terraform plan -refresh=false -input=false -lock=false -out=tfplan",
-        "terraform show -json tfplan",
-        "python3 -m json.tool --indent 2 --no-ensure-ascii",
-    ],
-    "note": (
-        "Real Terraform output, reformatted only by indentation. Planned offline with mock "
-        "credentials and never applied, so every provider-computed attribute is unknown."
-    ),
-}
-with open(out_path, "w", encoding="utf-8") as handle:
-    json.dump(provenance, handle, indent=2)
-    handle.write("\n")
-PY
+  # The same fixture as the committed one, but for what varies between runs?
+  local unchanged=no
+  if [ -f "$REPO_ROOT/$plan" ] && "$PYTHON" "$CHECKS" same-plan "$REPO_ROOT/$plan" "$run/plan.json"; then
+    unchanged=yes
+  fi
+  if [ "$CHECK_ONLY" = yes ]; then
+    [ "$unchanged" = yes ] ||
+      die "$plan is not what Terraform produces now (compared without the timestamp and the order of relevant_attributes)"
+    echo "   $plan is current"
+    return
+  fi
+  if [ "$unchanged" = yes ]; then
+    echo "   $plan is unchanged; kept as committed"
+  else
+    cp "$run/plan.json" "$REPO_ROOT/$plan"
+    echo "   wrote $plan"
+  fi
+  # Describes the committed plan; its date stays when nothing in it changes
+  "$PYTHON" "$CHECKS" provenance "$REPO_ROOT/$plan" "$REPO_ROOT/$provenance" "$source" \
+    "$AWS_PROVIDER_VERSION" "$(date -u +%Y-%m-%d)"
   check_scrubbed "$REPO_ROOT/$provenance"
-  echo "   wrote $plan"
 }
 
 # -- Main ---------------------------------------------------------------------------------
 
 check_safe_env
+
+CHECK_ONLY=no
+if [ "${1:-}" = "--check" ]; then
+  CHECK_ONLY=yes
+  shift
+fi
 
 selected=("$@")
 matched=0
@@ -409,4 +356,8 @@ for entry in "${FIXTURES[@]}"; do
 done
 
 [ "$matched" -gt 0 ] || die "no fixture matches: ${selected[*]:-}"
-echo "regenerated $matched fixture(s) with Terraform and the AWS provider $AWS_PROVIDER_VERSION"
+if [ "$CHECK_ONLY" = yes ]; then
+  echo "checked $matched fixture(s) against Terraform and the AWS provider $AWS_PROVIDER_VERSION"
+else
+  echo "regenerated $matched fixture(s) with Terraform and the AWS provider $AWS_PROVIDER_VERSION"
+fi

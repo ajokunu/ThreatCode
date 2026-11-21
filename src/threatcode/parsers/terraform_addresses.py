@@ -14,7 +14,7 @@ brackets or quotes is read as one key.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Final, Literal, TypeGuard
 
 # The key of a resource or module instance: a for_each key, a count index, or None
@@ -41,6 +41,9 @@ class PlannedInstance:
     name: str
     key: Key
     values: Mapping[str, Any]
+    # False when the plan holds values for the instance that are not an object: they
+    # cannot be read, which does not show that nothing is set
+    readable: bool = True
 
 
 @dataclass(frozen=True)
@@ -58,11 +61,18 @@ _HEX_ESCAPES: Final = {"x": 2, "u": 4, "U": 8}
 
 def tokenize(text: str) -> tuple[Token, ...] | None:
     """Split ``module.a["k"].aws_x.y[0].attr`` into names and indexes; None if malformed."""
-    tokens: list[Token] = []
+    scanned = _scan(text)
+    return tuple(token for token, _ in scanned) if scanned is not None else None
+
+
+def _scan(text: str) -> list[tuple[Token, int]] | None:
+    """The tokens of an address or reference name, each with the offset it starts at."""
+    tokens: list[tuple[Token, int]] = []
     position = 0
     length = len(text)
     while position < length:
         char = text[position]
+        start = position
         if char == ".":
             position += 1
         elif char == "[":
@@ -70,22 +80,40 @@ def tokenize(text: str) -> tuple[Token, ...] | None:
                 key, position = _quoted(text, position + 2)
                 if key is None or not text.startswith("]", position):
                     return None
-                tokens.append(Index(key))
+                tokens.append((Index(key), start))
                 position += 1
             else:
                 end = text.find("]", position)
                 if end < 0:
                     return None
                 raw = text[position + 1 : end]
-                tokens.append(Index(int(raw) if raw.isascii() and raw.isdigit() else raw))
+                tokens.append((Index(int(raw) if raw.isascii() and raw.isdigit() else raw), start))
                 position = end + 1
         else:
             end = position
             while end < length and text[end] not in ".[":
                 end += 1
-            tokens.append(text[position:end])
+            tokens.append((text[position:end], start))
             position = end
-    return tuple(tokens)
+    return tokens
+
+
+def block_address(address: str) -> str:
+    """The address of the block an instance belongs to: its address without its own key.
+
+    ``module.agent["billing"].aws_iam_role.this[0]`` gives
+    ``module.agent["billing"].aws_iam_role.this``: the keys of the module instances stay,
+    because each module instance holds its own block. An address that cannot be read is
+    returned as it is.
+    """
+    scanned = _scan(address)
+    if scanned is None or len(scanned) < 3:
+        return address
+    last, start = scanned[-1]
+    name, kind = scanned[-2][0], scanned[-3][0]
+    if isinstance(last, Index) and isinstance(name, str) and isinstance(kind, str):
+        return address[:start]
+    return address
 
 
 def _quoted(text: str, position: int) -> tuple[str | None, int]:
@@ -180,6 +208,7 @@ def planned_instance(resource: Mapping[str, Any]) -> PlannedInstance:
         name=name if isinstance(name, str) else "",
         key=key,
         values=values if isinstance(values, Mapping) else {},
+        readable=values is None or isinstance(values, Mapping),
     )
 
 
@@ -194,6 +223,8 @@ class Traversal:
     index: Index | None = None
     # What follows the resource, module call or variable: attribute names and indexes
     rest: tuple[Token, ...] = ()
+    # The name as the plan wrote it, for messages; two spellings of one reference are equal
+    source: str = field(default="", compare=False)
 
 
 def parse_traversals(references: object) -> list[Traversal]:
@@ -219,33 +250,33 @@ def parse_traversals(references: object) -> list[Traversal]:
             previous = tokens
             continue
         previous = tokens
-        found.append(parse_traversal(tokens))
+        found.append(parse_traversal(tokens, name))
     return found
 
 
-def parse_traversal(tokens: tuple[Token, ...]) -> Traversal:
+def parse_traversal(tokens: tuple[Token, ...], source: str = "") -> Traversal:
     """Read the tokens of one reference name; ``tokens`` must not be empty."""
     head = tokens[0]
     second = tokens[1] if len(tokens) > 1 else None
     if head in ("var", "local", "module"):
         if not isinstance(second, str):
-            return Traversal("other")
+            return Traversal("other", source=source)
         if head == "var":
-            return Traversal("var", name=second, rest=tokens[2:])
+            return Traversal("var", name=second, rest=tokens[2:], source=source)
         if head == "local":
-            return Traversal("local", name=second)
+            return Traversal("local", name=second, source=source)
         index, rest = split_index(tokens[2:])
-        return Traversal("module", name=second, index=index, rest=rest)
+        return Traversal("module", name=second, index=index, rest=rest, source=source)
     if head == "each":
         if second == "key":
-            return Traversal("each_key")
+            return Traversal("each_key", source=source)
         if second == "value":
-            return Traversal("each_value", rest=tokens[2:])
-        return Traversal("other")
+            return Traversal("each_value", rest=tokens[2:], source=source)
+        return Traversal("other", source=source)
     if head == "count":
-        return Traversal("count_index" if second == "index" else "other")
+        return Traversal("count_index" if second == "index" else "other", source=source)
     if head in ("path", "terraform", "self", "ephemeral"):
-        return Traversal("other")
+        return Traversal("other", source=source)
     mode: Mode = "managed"
     if head == "data":
         mode = "data"
@@ -253,9 +284,15 @@ def parse_traversal(tokens: tuple[Token, ...]) -> Traversal:
     if len(tokens) >= 2 and isinstance(tokens[0], str) and isinstance(tokens[1], str):
         index, rest = split_index(tokens[2:])
         return Traversal(
-            "resource", mode=mode, type=tokens[0], name=tokens[1], index=index, rest=rest
+            "resource",
+            mode=mode,
+            type=tokens[0],
+            name=tokens[1],
+            index=index,
+            rest=rest,
+            source=source,
         )
-    return Traversal("other")
+    return Traversal("other", source=source)
 
 
 def split_index(tokens: tuple[Token, ...]) -> tuple[Index | None, tuple[Token, ...]]:

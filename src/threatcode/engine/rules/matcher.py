@@ -12,6 +12,7 @@ from typing import Any
 
 from threatcode.engine.rules.loader import Rule
 from threatcode.ir.nodes import InfraNode, NodeCategory, TrustZone
+from threatcode.ir.values import Unknown, UnknownReason
 
 logger = logging.getLogger(__name__)
 
@@ -47,10 +48,29 @@ def evaluate_rule(condition: dict[str, Any], properties: dict[str, Any]) -> bool
     return evaluate_condition(condition, node)
 
 
+def could_not_be_read(node: InfraNode) -> Unknown | None:
+    """Why the properties of a node could not be read; None when they could.
+
+    That is a node whose input held properties of the wrong shape (``Properties: [..]``).
+    It has no properties to match on, and a rule would fire on what they lack, which
+    the input does not show.
+    """
+    unresolved = node.unresolved
+    if unresolved is not None and unresolved.reason is UnknownReason.MALFORMED_INPUT:
+        return unresolved
+    return None
+
+
 def matches_rule(rule: Rule, node: InfraNode) -> bool:
-    """Check if a rule matches a given node."""
+    """Check if a rule matches a given node.
+
+    No rule matches a node whose properties could not be read; see ``could_not_be_read``.
+    The engine reports such a node as not evaluable instead.
+    """
     # Check resource type match (prefix matching)
     if not node.resource_type.startswith(rule.resource_type):
+        return False
+    if could_not_be_read(node) is not None:
         return False
     return evaluate_condition(rule.condition, node)
 

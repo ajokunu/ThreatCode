@@ -19,34 +19,44 @@ provider would render:
 statement by a later one with the same ``Sid``; that is only decidable when every
 ``Sid`` is known, so a merge with an unknown or repeated ``Sid`` is refused, and the
 caller reports the policy as not evaluable.
+
+The result is what the data source renders, not what the attribute it is assigned to
+holds: the caller marks it as assumed (``threatcode.ir.policy_documents``).
 """
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 
+from threatcode.ir.policy_documents import parse_policy_json
 from threatcode.ir.values import (
     ListValue,
+    Literal,
     MapValue,
-    ResolutionBudget,
     Scalar,
     Unknown,
     UnknownReason,
     Value,
-    literal_value,
-    node_attributes,
+    reads_of,
     text_scalar,
 )
 
+__all__ = ["merge_documents", "parse_policy_json", "to_policy_document"]
+
 _DEFAULT_VERSION = text_scalar("2012-10-17")
 
+# The list arguments of a statement, their IAM names, and whether the provider renders
+# policy variables in them (see _policy_variables)
 _STATEMENT_LISTS = (
-    ("actions", "Action"),
-    ("not_actions", "NotAction"),
-    ("resources", "Resource"),
-    ("not_resources", "NotResource"),
+    ("actions", "Action", False),
+    ("not_actions", "NotAction", False),
+    ("resources", "Resource", True),
+    ("not_resources", "NotResource", True),
 )
+
+# How the data source writes an IAM policy variable, and how the provider renders it
+_VARIABLE_WRITTEN = "&{"
+_VARIABLE_RENDERED = "${"
 
 
 def to_policy_document(data_source: MapValue) -> MapValue:
@@ -69,7 +79,9 @@ def to_policy_document(data_source: MapValue) -> MapValue:
                     tuple(
                         _statement(block) if isinstance(block, MapValue) else block
                         for block in statements.items
-                    )
+                    ),
+                    # Statements that were not resolved stay unknown members
+                    statements.rest,
                 ),
             )
         )
@@ -90,7 +102,7 @@ def merge_documents(
     statements: list[Value] = []
     for document in (*sources, own, *overrides):
         found = document.get("Statement")
-        if isinstance(found, ListValue):
+        if isinstance(found, ListValue) and found.rest is None:
             statements.extend(found.items)
         elif isinstance(found, MapValue):
             # JSON allows a single statement in place of a list
@@ -117,16 +129,40 @@ def merge_documents(
     return MapValue(tuple(entries))
 
 
-def parse_policy_json(text: str, budget: ResolutionBudget) -> MapValue | None:
-    """Read a policy document that the plan holds as JSON text; None when it is not one."""
-    try:
-        data = json.loads(text)
-    except (ValueError, RecursionError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    value = literal_value(data, budget)
-    return value if isinstance(value, MapValue) else None
+def _policy_variables(value: Value) -> Value:
+    """Render the IAM policy variables in the known text of a value as the provider does.
+
+    The documentation of the data source (hashicorp/aws 6.73.0,
+    website/docs/d/iam_policy_document.html.markdown) says: "In order to use AWS policy
+    variables with this data source, use ``&{...}`` notation for interpolations that
+    should be processed by AWS rather than by Terraform." The provider
+    (internal/service/iam/policy_document_data_source.go) replaces every ``&{`` by
+    ``${``, and nothing else, in ``resources``, ``not_resources``, the ``identifiers``
+    of ``principals`` and ``not_principals`` and the ``values`` of ``condition``. It
+    leaves ``actions``, ``not_actions``, ``sid``, the ``test`` and ``variable`` of a
+    condition and the ``type`` of a principal as written, and it refuses ``&{`` in a
+    document of version 2008-10-17, which therefore never reaches a plan.
+
+    Only literal text is rewritten: a part that is unknown keeps its place, and what it
+    will hold is rendered by the provider at apply.
+    """
+    if isinstance(value, Scalar):
+        if not any(
+            isinstance(segment, Literal) and _VARIABLE_WRITTEN in segment.text
+            for segment in value.segments
+        ):
+            return value
+        return Scalar(
+            tuple(
+                Literal(segment.text.replace(_VARIABLE_WRITTEN, _VARIABLE_RENDERED))
+                if isinstance(segment, Literal)
+                else segment
+                for segment in value.segments
+            )
+        )
+    if isinstance(value, ListValue):
+        return ListValue(tuple(_policy_variables(item) for item in value.items), value.rest)
+    return value
 
 
 def _is_set(value: Value | None) -> bool:
@@ -141,10 +177,10 @@ def _statement(block: MapValue) -> MapValue:
         entries.append(("Sid", sid))
     effect = block.get("effect")
     entries.append(("Effect", effect if effect is not None and _is_set(effect) else _ALLOW))
-    for argument, element in _STATEMENT_LISTS:
+    for argument, element, renders_variables in _STATEMENT_LISTS:
         members = block.get(argument)
         if members is not None and members != ListValue():
-            entries.append((element, members))
+            entries.append((element, _policy_variables(members) if renders_variables else members))
     for argument, element in (("principals", "Principal"), ("not_principals", "NotPrincipal")):
         principals = _principals(block.get(argument))
         if principals is not None:
@@ -164,13 +200,17 @@ def _principals(blocks: Value | None) -> Value | None:
         return None
     if not isinstance(blocks, ListValue):
         return blocks
+    if blocks.rest is not None:
+        return _not_placed("principals blocks that were not resolved", blocks)
     by_type: dict[str, list[Value]] = {}
     for block in blocks.items:
         kind = block.get("type") if isinstance(block, MapValue) else None
         name = kind.text if isinstance(kind, Scalar) else None
         if name is None or not isinstance(block, MapValue):
             return _not_placed("the type of a principals block is not known", blocks)
-        by_type.setdefault(name, []).extend(_members(block.get("identifiers")))
+        by_type.setdefault(name, []).extend(
+            _policy_variables(member) for member in _members(block.get("identifiers"))
+        )
     if list(by_type) == ["*"] and by_type["*"] == [text_scalar("*")]:
         # type "*" with the identifier "*" is how the data source spells "Principal": "*"
         return text_scalar("*")
@@ -183,6 +223,8 @@ def _conditions(blocks: Value | None) -> Value | None:
         return None
     if not isinstance(blocks, ListValue):
         return blocks
+    if blocks.rest is not None:
+        return _not_placed("condition blocks that were not resolved", blocks)
     by_test: dict[str, dict[str, list[Value]]] = {}
     for block in blocks.items:
         test = block.get("test") if isinstance(block, MapValue) else None
@@ -191,7 +233,9 @@ def _conditions(blocks: Value | None) -> Value | None:
         key = variable.text if isinstance(variable, Scalar) else None
         if operator is None or key is None or not isinstance(block, MapValue):
             return _not_placed("the test or variable of a condition block is not known", blocks)
-        by_test.setdefault(operator, {}).setdefault(key, []).extend(_members(block.get("values")))
+        by_test.setdefault(operator, {}).setdefault(key, []).extend(
+            _policy_variables(member) for member in _members(block.get("values"))
+        )
     return MapValue(
         tuple(
             (
@@ -208,9 +252,9 @@ def _members(value: Value | None) -> tuple[Value, ...]:
     if value is None:
         return ()
     if isinstance(value, ListValue):
-        return value.items
+        return value.items if value.rest is None else (*value.items, value.rest)
     return (value,)
 
 
 def _not_placed(detail: str, blocks: Value) -> Scalar:
-    return Scalar((Unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, detail, node_attributes(blocks)),))
+    return Scalar((Unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, detail, reads_of(blocks)),))

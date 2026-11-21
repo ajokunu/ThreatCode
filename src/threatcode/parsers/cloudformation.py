@@ -3,12 +3,29 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 from threatcode.exceptions import ParseError
-from threatcode.ir.values import budget_for, collect_references
+from threatcode.ir.values import (
+    MapValue,
+    NodeAttribute,
+    UnknownReason,
+    budget_for,
+    collect_references,
+    whole_unknown,
+)
 from threatcode.parsers.base import BaseParser, ParsedOutput, ParsedResource
-from threatcode.parsers.cloudformation_refs import TemplateResolver
+from threatcode.parsers.cloudformation_refs import (
+    FOR_EACH_PREFIX,
+    SERVERLESS,
+    SERVERLESS_TYPES,
+    TRANSFORM_KEY,
+    TemplateResolver,
+    TemplateTransforms,
+    template_transforms,
+    transform_name,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -17,10 +34,30 @@ class CloudFormationParser(BaseParser):
     """Parse CloudFormation YAML/JSON templates.
 
     Every resource also carries its properties with the intrinsic functions followed
-    (``resolved``) and the resources each property refers to (``references``); see
+    (``resolved``) and what each property reads (``references``); see
     ``threatcode.parsers.cloudformation_refs``. ``dependencies`` stay what ``DependsOn``
     declares: a reference does not add a dependency edge.
+
+    What the template cannot show is reported, not guessed:
+
+    - a resource whose properties a transform or macro writes is unknown as a whole
+      (``ParsedResource.unresolved``), or open where only unstated properties are
+      affected; see ``template_transforms``;
+    - a resource whose ``Properties`` are not a mapping is unknown as a whole, with the
+      reason "malformed_input", and has no raw properties (``properties`` is empty);
+    - ``metadata["resolution_gaps"]`` lists, as sentences, what the template holds
+      beyond the resources that were parsed (resources that ``Fn::ForEach`` or a macro
+      generates are not in the template, so they are not in the result) and which
+      resources could not be read;
+    - ``metadata["resolution_truncated"]`` is True when the resolution budget ran out,
+      and every resource that was not resolved in full has ``truncated`` set.
+
+    ``budget_limit`` replaces the resolution budget that is sized by the template, in
+    units; see ``threatcode.ir.values``.
     """
+
+    def __init__(self, budget_limit: int | None = None) -> None:
+        self._budget_limit = budget_limit
 
     def parse(self, data: Any, source_path: str = "") -> ParsedOutput:
         if not isinstance(data, dict):
@@ -30,21 +67,45 @@ class CloudFormationParser(BaseParser):
         if not resources_block:
             raise ParseError("CloudFormation template has no Resources block")
 
-        budget = budget_for(data)
+        budget = budget_for(data, self._budget_limit)
         resolver = TemplateResolver(data, budget)
+        transforms = template_transforms(data)
+        gaps = _template_gaps(transforms)
+        linked = _linked_to_serverless(resolver, transforms, resources_block)
 
         resources: list[ParsedResource] = []
+        malformed: list[str] = []
+        unreadable: list[str] = []
         for logical_id, definition in resources_block.items():
+            if isinstance(logical_id, str) and logical_id.startswith(FOR_EACH_PREFIX):
+                gaps.append(
+                    f"Resources holds {logical_id}: the resources it generates are not in "
+                    "the template and were not analyzed"
+                )
+                continue
+            if logical_id == TRANSFORM_KEY:
+                # A transform over the Resources section is not a resource; what it means
+                # for the resources is in ``transforms``
+                continue
             if not isinstance(definition, dict):
+                unreadable.append(str(logical_id))
                 continue
 
             cfn_type = definition.get("Type", "")
-            properties = definition.get("Properties", {}) or {}
+            stated = definition.get("Properties")
+            # Properties of another shape cannot be matched on; what they mean for the
+            # resource is in ``resolved``
+            properties = stated if isinstance(stated, dict) else {}
             depends_on = definition.get("DependsOn", [])
             if isinstance(depends_on, str):
                 depends_on = [depends_on]
 
-            resolved = resolver.resolve_properties(properties)
+            resolved = _resolve_resource(
+                resolver, transforms, definition, linked=logical_id in linked
+            )
+            unresolved = whole_unknown(resolved)
+            if unresolved is not None and unresolved.reason is UnknownReason.MALFORMED_INPUT:
+                malformed.append(str(logical_id))
             resources.append(
                 ParsedResource(
                     resource_type=_cfn_to_terraform_type(cfn_type),
@@ -56,6 +117,7 @@ class CloudFormationParser(BaseParser):
                     source_location=source_path,
                     references=collect_references(resolved),
                     resolved=resolved,
+                    truncated=budget.exhausted,
                 )
             )
 
@@ -63,6 +125,27 @@ class CloudFormationParser(BaseParser):
             "template_version": data.get("AWSTemplateFormatVersion", ""),
             "description": data.get("Description", ""),
         }
+        if unreadable:
+            gaps.append(
+                f"Resources holds {len(unreadable)} entries that are not a mapping (the first "
+                f"is {unreadable[0]}): they are not resources that can be read and were not "
+                "analyzed"
+            )
+        if malformed:
+            logger.warning(
+                "%s: the Properties of %d resource(s) are not a mapping (the first is %s); "
+                "they are reported as unknown and no rule is evaluated on them",
+                source_path or "The CloudFormation template",
+                len(malformed),
+                malformed[0],
+            )
+            gaps.append(
+                f"the Properties of {len(malformed)} of {len(resources)} resources are not a "
+                f"mapping (the first is {malformed[0]}): they cannot be read, so these "
+                "resources are reported as unknown, not as resources that set nothing"
+            )
+        if gaps:
+            metadata["resolution_gaps"] = gaps
         if budget.exhausted:
             logger.warning(
                 "%s holds more values than are resolved; the values past the limit are "
@@ -77,6 +160,88 @@ class CloudFormationParser(BaseParser):
             format_type="cloudformation",
             metadata=metadata,
         )
+
+
+def _resolve_resource(
+    resolver: TemplateResolver,
+    transforms: TemplateTransforms,
+    definition: Mapping[str, Any],
+    linked: bool = False,
+) -> MapValue:
+    """The resolved properties of one resource, given what transforms can do to it.
+
+    ``linked`` says that a serverless resource refers to this one; see
+    ``template_transforms``.
+    """
+    properties = definition.get("Properties")
+    if transforms.rewriting:
+        return resolver.unknown_properties(
+            properties, UnknownReason.TRANSFORM, transforms.rewriting[0]
+        )
+    if TRANSFORM_KEY in definition:
+        # The macro receives the whole definition, properties included
+        name = transform_name(definition[TRANSFORM_KEY])
+        return resolver.unknown_properties(definition, UnknownReason.TRANSFORM, name)
+    cfn_type = definition.get("Type")
+    if (
+        transforms.serverless
+        and isinstance(cfn_type, str)
+        and cfn_type.startswith(SERVERLESS_TYPES)
+    ):
+        if transforms.serverless_globals:
+            return resolver.unknown_properties(
+                properties, UnknownReason.TRANSFORM, f"{SERVERLESS} with a Globals section"
+            )
+        return resolver.open_properties(properties, UnknownReason.TRANSFORM, SERVERLESS)
+    if transforms.serverless and linked:
+        return resolver.open_properties(
+            properties,
+            UnknownReason.TRANSFORM,
+            f"{SERVERLESS} can write into a resource that a serverless resource refers to",
+            deep=True,
+        )
+    return resolver.resolve_properties(properties)
+
+
+def _linked_to_serverless(
+    resolver: TemplateResolver, transforms: TemplateTransforms, resources: Mapping[Any, Any]
+) -> frozenset[str]:
+    """The resources that the serverless resources of a template refer to.
+
+    Empty without the serverless transform. If the budget runs out here, every resource
+    is then unknown as a whole for that reason, so a set that is cut short hides nothing.
+    """
+    if not transforms.serverless or transforms.rewriting:
+        return frozenset()
+    found: set[str] = set()
+    for definition in resources.values():
+        cfn_type = definition.get("Type") if isinstance(definition, Mapping) else None
+        if isinstance(cfn_type, str) and cfn_type.startswith(SERVERLESS_TYPES):
+            found.update(
+                read.address
+                for read in resolver.reads_as_written(definition)
+                if isinstance(read, NodeAttribute)
+            )
+    return frozenset(found)
+
+
+def _template_gaps(transforms: TemplateTransforms) -> list[str]:
+    """What the transforms of a template leave unresolved, as sentences for a report."""
+    gaps: list[str] = []
+    for name in transforms.rewriting:
+        gaps.append(
+            f"the template is processed by {name}, which can rewrite any part of it: every "
+            "resource is reported as unknown, and resources it adds were not analyzed"
+        )
+    if transforms.serverless:
+        gaps.append(
+            f"{SERVERLESS} replaces every {SERVERLESS_TYPES}* resource by resources it "
+            "generates: the generated resources (roles, policies, permissions, stages) were "
+            "not analyzed, and what it writes into a resource that a serverless resource "
+            "refers to (the notification configuration of a bucket, for one) is reported as "
+            "unknown"
+        )
+    return gaps
 
 
 def _cfn_to_terraform_type(cfn_type: str) -> str:

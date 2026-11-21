@@ -15,6 +15,7 @@ from threatcode.ir.nodes import (
     categorize_resource,
     infer_trust_zone,
 )
+from threatcode.ir.values import UNREADABLE_PROPERTIES
 from threatcode.parsers.base import ParsedEdge, ParsedOutput, ParsedResource
 
 logger = logging.getLogger(__name__)
@@ -55,16 +56,36 @@ class InfraGraph:
         self._edges: list[InfraEdge] = []
         self._edge_index: dict[tuple[str, str, str], InfraEdge] = {}  # (source, target, type)
         self._type_index: dict[str, list[str]] = {}
+        # What the parser says about the input as a whole (ParsedOutput.metadata). The
+        # keys a consumer of resolved values needs: "resolution_truncated" is True when
+        # the resolution budget ran out, so that references between nodes are incomplete
+        # (see truncated_nodes), and "resolution_gaps" lists, as sentences, what else
+        # the input holds that could not be resolved. The graph adds "edges_skipped",
+        # the number of edges past MAX_EDGES that it did not take, when there are any.
+        self.metadata: dict[str, Any] = {}
+        # How many edges were not added because the graph already held MAX_EDGES
+        self.edges_skipped = 0
 
     @classmethod
     def from_parsed(cls, parsed: ParsedOutput) -> InfraGraph:
         """Build graph from parsed IaC output."""
         graph = cls()
+        graph.metadata = dict(parsed.metadata)
         for resource in parsed.resources:
             graph._add_resource(resource)
         graph._infer_edges(parsed.resources)
         graph._add_declared_edges(parsed.edges)
         graph._mark_trust_boundary_crossings()
+        if graph.edges_skipped:
+            # One line for all of them: a plan in which every role reads every bucket
+            # has hundreds of thousands of dependencies, and a line for each drowns
+            # everything else the scan says
+            logger.warning(
+                "%d edges past the limit of %d were not added to the graph",
+                graph.edges_skipped,
+                MAX_EDGES,
+            )
+            graph.metadata["edges_skipped"] = graph.edges_skipped
         return graph
 
     @property
@@ -92,6 +113,15 @@ class InfraGraph:
 
     def get_boundary_crossing_edges(self) -> list[InfraEdge]:
         return [e for e in self._edges if e.crosses_trust_boundary]
+
+    def truncated_nodes(self) -> list[InfraNode]:
+        """The nodes on which the resolution budget ran out; see InfraNode.truncated.
+
+        A node listed here is not evaluable. While any node is listed, what the other
+        nodes say about themselves still holds, but a question that needs every
+        reference of the graph (who refers to this role?) has no complete answer.
+        """
+        return [node for node in self._nodes.values() if node.truncated]
 
     def nodes_by_zone(self) -> dict[TrustZone, list[InfraNode]]:
         zones: dict[TrustZone, list[InfraNode]] = {}
@@ -125,8 +155,15 @@ class InfraGraph:
                 f"Resource {resource.address} has unknown evidence '{resource.evidence}'. "
                 "Valid: config, design"
             )
+        properties = _readable_properties(resource)
+        resolved = resource.resolved
+        if properties is not resource.properties and resolved is None:
+            # Properties that are not a mapping cannot be read. That does not show that
+            # nothing is set: the node is unknown as a whole, unless its parser already
+            # said what it is.
+            resolved = UNREADABLE_PROPERTIES
         category = categorize_resource(resource.resource_type)
-        trust_zone = _declared_or_inferred_zone(resource)
+        trust_zone = _declared_or_inferred_zone(resource, properties)
         if resource.address in self._nodes:
             logger.warning(
                 "Duplicate resource address '%s' — overwriting previous node",
@@ -143,13 +180,15 @@ class InfraGraph:
             name=resource.name,
             category=category,
             trust_zone=trust_zone,
-            properties=resource.properties,
+            properties=properties,
             provider=resource.provider,
             module=resource.module,
             boundary=resource.boundary,
             evidence=resource.evidence,
             references=resource.references,
-            resolved=resource.resolved,
+            resolved=resolved,
+            recovered_policies=resource.recovered_policies,
+            truncated=resource.truncated,
         )
         self._nodes[resource.address] = node
         self._graph.add_node(resource.address)
@@ -191,7 +230,7 @@ class InfraGraph:
             self._add_edge(edge.source, edge.target, edge_type, metadata=edge.metadata)
 
     def _infer_containment(self, resource: ParsedResource) -> None:
-        props = resource.properties
+        props = _readable_properties(resource)
 
         # Registry-driven containment hints
         for prop_name, target_type in _all_containment_hints():
@@ -237,7 +276,7 @@ class InfraGraph:
 
     def _infer_iam_edges(self, resource: ParsedResource) -> None:
         rtype = resource.resource_type
-        props = resource.properties
+        props = _readable_properties(resource)
 
         # Role attachment
         if rtype == "aws_iam_role_policy_attachment":
@@ -282,12 +321,15 @@ class InfraGraph:
             return
 
         if len(self._edges) >= MAX_EDGES:
-            logger.warning(
-                "Edge limit reached (%d) — skipping edge %s -> %s",
-                MAX_EDGES,
-                source,
-                target,
-            )
+            if not self.edges_skipped:
+                # Said once; from_parsed says how many there were
+                logger.warning(
+                    "Edge limit reached (%d) - skipping edge %s -> %s and every edge after it",
+                    MAX_EDGES,
+                    source,
+                    target,
+                )
+            self.edges_skipped += 1
             return
 
         edge = InfraEdge(
@@ -332,10 +374,20 @@ def _node_to_dict(node: InfraNode) -> dict[str, Any]:
     }
 
 
-def _declared_or_inferred_zone(resource: ParsedResource) -> TrustZone:
+def _readable_properties(resource: ParsedResource) -> dict[str, Any]:
+    """The properties of a resource; nothing to match on when they are not a mapping.
+
+    A parser is meant to hand over a mapping. One that passes on input of another shape
+    (``Properties: [..]``) must not take the whole graph down with it.
+    """
+    properties: object = resource.properties
+    return resource.properties if isinstance(properties, dict) else {}
+
+
+def _declared_or_inferred_zone(resource: ParsedResource, properties: dict[str, Any]) -> TrustZone:
     """Use the zone the input declares, else infer it from type and properties."""
     if resource.trust_zone is None:
-        return infer_trust_zone(resource.resource_type, resource.properties)
+        return infer_trust_zone(resource.resource_type, properties)
     try:
         return TrustZone(resource.trust_zone)
     except ValueError as e:

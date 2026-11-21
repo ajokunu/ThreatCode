@@ -136,15 +136,35 @@ class TestMultiDocumentManifests:
 
 INSECURE_STACK = Path(__file__).parent.parent / "fixtures" / "cloudformation" / "insecure_stack.yml"
 
-# Recognized as CloudFormation, but Properties is a list, so building the graph raises
+# Recognized as CloudFormation and parsed without complaint; building the graph for it
+# raises, which the fixture below arranges. No input does that by itself any more: a
+# resource whose Properties are a list is reported as unknown, not as a crash. The
+# scanner must still count and name a file on which a stage after parsing fails.
+UNANALYZABLE_RESOURCE = "GraphBuildingFailsOnThis"
 UNANALYZABLE_TEMPLATE = (
     'AWSTemplateFormatVersion: "2010-09-09"\n'
     "Resources:\n"
-    "  UploadsBucket:\n"
+    f"  {UNANALYZABLE_RESOURCE}:\n"
     "    Type: AWS::S3::Bucket\n"
     "    Properties:\n"
-    "      - BucketName: example-uploads\n"
+    "      BucketName: example-uploads\n"
 )
+
+
+@pytest.fixture(autouse=True)
+def _graph_building_fails_on_the_unanalyzable_template(monkeypatch: pytest.MonkeyPatch) -> None:
+    from threatcode.ir.graph import InfraGraph
+    from threatcode.parsers.base import ParsedOutput
+
+    build = InfraGraph.from_parsed
+
+    def from_parsed(parsed: ParsedOutput) -> InfraGraph:
+        if any(resource.address == UNANALYZABLE_RESOURCE for resource in parsed.resources):
+            raise AttributeError("'list' object has no attribute 'get'")
+        return build(parsed)
+
+    monkeypatch.setattr(InfraGraph, "from_parsed", staticmethod(from_parsed))
+
 
 RAW_TERRAFORM_STATE = '{"version": 4, "serial": 1, "lineage": "abc", "resources": []}'
 

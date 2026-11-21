@@ -5,8 +5,8 @@ exist, with the attribute values Terraform knows at plan time. ``configuration``
 the resource blocks as written, where every argument is either a constant or the list of
 names its expression refers to. ``PlanResolver`` joins the two, per instance:
 
-- which other instances each argument refers to (``references``), and from that the
-  dependencies of the instance;
+- what each argument reads (``references``), and from that the dependencies of the
+  instance;
 - the attributes as a resolved value (see ``threatcode.ir.values``), in which an
   attribute that is unknown at plan time is unknown, not absent
   (``resource_changes[].change.after_unknown``).
@@ -16,60 +16,129 @@ What the plan JSON holds, and what follows from it:
 - An expression is recorded as the names it refers to, never as text. An attribute that
   is unknown at plan time is therefore one ``Unknown`` segment that lists what it reads;
   the literal text around a reference and any function applied to it are not in the plan.
+- ``planned_values`` leaves out what is unknown, and writes null for it inside lists, so
+  a value that is missing is "not set" only where ``after_unknown`` says that nothing
+  there is unknown. A resource for which the plan has no ``after_unknown`` (no
+  ``resource_changes``, or no entry for it) has open attributes: what its planned values
+  leave out is unknown, with what the configuration assigns there as its reads.
 - Addresses in ``configuration`` are relative to their module and carry no instance key.
   References are resolved inside the module instance of the resource that makes them,
   module inputs (``var.x``) are followed to the arguments of the module call, and module
   outputs (``module.m.x``) into the child module.
-- Index expressions are not recorded. ``aws_iam_role.agent["billing"]`` keeps its key
-  and reaches that instance. ``aws_iam_role.agent[each.key]`` is recorded as
-  ``aws_iam_role.agent`` plus ``each.key``: it is paired with the instance of the same
-  key, with conditional certainty, because the pairing is inferred. A reference without
-  a usable index (a splat, a ``for`` expression, a computed index) reaches every
-  instance.
-- Local values are not in the plan JSON, so a reference made through one is lost; the
-  unknown segment names the local value. Blocks made by ``dynamic`` are not in
-  ``configuration`` either.
+- A write-only argument (Terraform 1.11) is null in ``planned_values`` whatever the
+  configuration sets, and ``after_unknown`` does not mark it: "The prior state, planned
+  state, and final state values for write-only arguments should always be null"
+  (developer.hashicorp.com/terraform/plugin/sdkv2/resources/write-only-arguments, read
+  2026-11-21). The plan does not say which arguments are write-only, and it holds the
+  same null for an argument whose expression evaluates to null, which is "not set". So
+  a null that ``after_unknown`` does not mark is "not set" unless the configuration
+  shows that something is set there: the argument is a constant that has a value, it
+  reads an ephemeral value, which no other argument of a resource takes, or its name
+  ends in ``_wo``, as the names of write-only arguments do in that documentation and
+  in hashicorp/aws (``password_wo``, ``secret_string_wo``). Such an argument is
+  unknown, with the reason "write_only". The limits: a write-only argument under
+  another name that is set from a variable or a reference is not told apart from an
+  argument that evaluates to null, and reads as absent; and only the argument that
+  stands at the path itself is looked at, so a write-only attribute inside an object
+  that the configuration assigns as a whole, with one expression, is not seen.
+- Local values are not in the plan JSON, so a reference made through one cannot be
+  followed: it is recorded as an ``Unfollowed`` read that names the local value. Blocks
+  made by ``dynamic`` are not in ``configuration`` either.
 - A data source is something the plan reads, not something it creates: it is never the
   target of a reference. What its arguments refer to passes through it to the resource
   that uses it. Terraform lists a data source in ``planned_values`` only when it defers
   the read to apply, because an argument is not known yet; those entries are used here
   for their values and are not resources of the plan (see the plan parser).
-- An ``aws_iam_policy_document`` that is deferred keeps its statements as arguments. An
-  attribute assigned from one and from nothing else is resolved to the document itself,
-  in IAM JSON shape; see ``threatcode.parsers.terraform_policy_document``. The plan
-  cannot show a function wrapped around that reference, so the document is what the
-  attribute holds only if the configuration assigns it unchanged, which is the idiom.
-  Any other attribute that is unknown (``jsonencode`` over a computed value, for one)
-  stays opaque.
 
-Nothing here raises on input of the wrong shape: a part that cannot be read is skipped.
+Which instances a reference reaches. The plan records the block an expression refers to,
+and an instance key only where the expression wrote a constant one. The rule:
+
+1. ``aws_iam_role.agent["billing"]`` and ``aws_instance.web[0]`` name their instance:
+   the reference reaches that instance, definite. A key that no instance has reaches
+   nothing.
+2. A block without ``count`` or ``for_each`` has one instance: a reference to it is
+   definite.
+3. Every other reference to a block with ``count`` or ``for_each`` (an index that is not
+   a constant, a splat, a ``for`` expression, the block as a whole) reaches every
+   instance, and none of them is definite, because the plan does not say which
+   instances the expression selects:
+
+   a. If the expression also reads ``each.key`` or ``count.index`` and the target has an
+      instance with the key of the referring instance, the idiom is to index by that
+      key. That instance is recorded as a conditional ``NodeAttribute`` and is a
+      dependency. Every instance of the block is also recorded, once, as unknown reach
+      (``AnyInstance``), because ``aws_sqs_queue.per[each.key].arn`` and
+      ``[for k, q in aws_sqs_queue.per : q.arn if k != each.key]`` are the same names in
+      a plan. Unknown reach is in ``references`` and in what an unknown value reads; it
+      is not a dependency, because the graph makes an edge of every dependency.
+   b. Otherwise every instance is recorded as a conditional ``NodeAttribute`` and is a
+      dependency.
+
+   The instances of a module call and of a deferred data source are selected the same
+   way; what is reached through them carries the certainty of the selection.
+
+The attribute a reference names is kept wherever the plan states it
+(``aws_iam_role.agent["billing"].arn``, ``each.value.name``, ``var.role.arn``,
+``module.agent["billing"].role_arn``). It cannot be kept behind an index that is not a
+constant, where Terraform stops recording the path: ``aws_iam_role.agent[each.key].arn``
+is ``aws_iam_role.agent`` and ``each.key`` in the plan, and ``module.m[each.key].out``
+names neither the output nor an attribute. Such a reference has ``Access.OBJECT``.
+
+Chains. A reference that passes through module inputs, module outputs and data sources
+is followed for ``MAX_CHAIN_DEPTH`` steps. One that is longer, or that loops, is not
+dropped: the reference that entered the chain is recorded as one ``Unfollowed`` read
+with the reason "reference_chain", whole, so that the result does not depend on the
+order in which instances are resolved. What a module input, a module output or a data
+source instance reads is worked out once and shared.
+
+Policy documents. An ``aws_iam_policy_document`` that is deferred keeps its statements
+as arguments. For an attribute that is unknown and reads one such document and nothing
+else, the document is rebuilt in IAM JSON shape (see
+``threatcode.parsers.terraform_policy_document``) and handed over beside the resolved
+value, as a ``RecoveredDocument``: the plan cannot show a function wrapped around the
+reference, so the document is an assumption about the attribute, which stays unknown in
+the resolved value. An attribute whose planned value is text is never recovered: the
+text is what will be deployed.
+
+Limits. The work is bounded by a ``ResolutionBudget``. When it runs out, what was not
+resolved is unknown with the reason "budget" and the instance is marked as truncated;
+nothing reads as absent because of it. Nothing here raises on input of the wrong shape:
+a part that cannot be read is skipped.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 
+from threatcode.ir.policy_documents import RecoveredDocument
 from threatcode.ir.values import (
     MAX_VALUE_DEPTH,
     OVER_BUDGET,
     TOO_DEEP,
     Access,
+    AnyInstance,
     AttributePath,
     Certainty,
     ListValue,
     MapValue,
     NodeAttribute,
+    PathPart,
+    Read,
     ResolutionBudget,
     Scalar,
+    Unfollowed,
     Unknown,
     UnknownReason,
     Value,
     literal_text,
     size_of,
+    strongest,
     text_scalar,
+    unknown_map,
+    weaken,
 )
 from threatcode.parsers.terraform_addresses import (
     Index,
@@ -79,6 +148,7 @@ from threatcode.parsers.terraform_addresses import (
     PlannedInstance,
     Traversal,
     attribute_of,
+    block_address,
     is_expression,
     parse_traversal,
     parse_traversals,
@@ -94,10 +164,13 @@ from threatcode.parsers.terraform_policy_document import (
 MAX_MODULE_DEPTH: Final = 50
 
 # How many module inputs, module outputs and data sources one reference is followed
-# through before it is dropped
+# through; a longer chain ends in an Unfollowed read
 MAX_CHAIN_DEPTH: Final = 32
 
 POLICY_DOCUMENT: Final = "aws_iam_policy_document"
+
+# The attributes of a policy document data source that hold the rendered document
+_DOCUMENT_ATTRIBUTES: Final = ("json", "minified_json")
 
 # Nested blocks whose order in planned values is the order of the configuration. Every
 # other kind of block is paired by its constant arguments, because the plan lists the
@@ -108,14 +181,24 @@ _ORDERED_BLOCKS: Final = frozenset({(POLICY_DOCUMENT, ("statement",))})
 _SOURCE_ARGUMENTS: Final = ("source_policy_documents", "source_json")
 _OVERRIDE_ARGUMENTS: Final = ("override_policy_documents", "override_json")
 
+_ASSUMPTION: Final = (
+    "assumed to be the document of {address}, unchanged: the plan records that the "
+    "attribute reads this data source, not the expression, so a function applied to the "
+    "document or a different instance of the data source cannot be ruled out"
+)
+
 
 @dataclass(frozen=True)
 class InstanceResolution:
     """What ``PlanResolver`` works out for one instance."""
 
     resolved: MapValue
-    references: dict[AttributePath, tuple[NodeAttribute, ...]]
+    references: dict[AttributePath, tuple[Read, ...]]
     dependencies: list[str]
+    # Policy documents rebuilt for attributes that are unknown, by attribute path
+    recovered: dict[AttributePath, RecoveredDocument]
+    # Whether the resolution budget ran out before the instance was resolved in full
+    truncated: bool
 
 
 # -- Resolution of one expression ----------------------------------------------------------
@@ -132,93 +215,143 @@ class _Scope:
 
 @dataclass(frozen=True)
 class _Reads:
-    """What one expression refers to."""
+    """What one expression, or one step of a chain, reads."""
 
-    references: tuple[NodeAttribute, ...] = ()
-    # Names that cannot be followed, such as local values
-    unresolved: tuple[str, ...] = ()
+    references: tuple[Read, ...] = ()
+    # The longest chain of module inputs, module outputs and data sources below it
+    height: int = 0
 
 
 _NOTHING: Final = _Reads()
 
 # One step of following a reference; the same step twice is a cycle
 _Step = tuple[ModulePath, str, str]
+# What a step of a chain reads is worked out once, per module input, module output and
+# data source instance
+_Unit = tuple[ModulePath, str, str, Key]
+# A block of the plan: module instance, mode, type and name
+_Block = tuple[ModulePath, Mode, str, str]
 
 
-def _weaken(reference: NodeAttribute) -> NodeAttribute:
-    if reference.certainty is Certainty.CONDITIONAL:
-        return reference
-    return replace(reference, certainty=Certainty.CONDITIONAL)
+class _CutError(Exception):
+    """A chain of references that is not followed to its end.
+
+    It is raised where the chain is cut and caught where the chain was entered, so that
+    the whole reference becomes one ``Unfollowed`` read. Nothing that was worked out on
+    the way is kept or shared: it would depend on where the chain was entered.
+    """
+
+    def __init__(self, reason: UnknownReason) -> None:
+        super().__init__(reason.value)
+        self.reason = reason
 
 
-def _withattribute_of(reference: NodeAttribute, attribute: str) -> NodeAttribute:
-    """Name the attribute when the reference came through a value that was then indexed."""
-    if not attribute or reference.attribute:
-        return reference
-    return replace(reference, attribute=attribute, access=Access.ATTRIBUTE)
+class _Selection(NamedTuple):
+    """The instances of a block that one reference reaches; see the module docstring."""
+
+    key: Key = None
+    certainty: Certainty = Certainty.DEFINITE
+    # Every instance, each with ``certainty``; ``key`` is not used
+    every: bool = False
+    # ``key`` was picked by inference among several: the block is also unknown reach
+    narrowed: bool = False
 
 
-def _strongest(references: Iterable[NodeAttribute]) -> tuple[NodeAttribute, ...]:
-    """Each reference once, in order of first appearance, definite if it ever is."""
-    found: dict[tuple[str, str, Access], NodeAttribute] = {}
-    for reference in references:
-        identity = (reference.address, reference.attribute, reference.access)
-        known = found.get(identity)
-        if known is None or (
-            known.certainty is Certainty.CONDITIONAL and reference.certainty is Certainty.DEFINITE
-        ):
-            found[identity] = reference
-    return tuple(found.values())
+_EVERY: Final = _Selection(certainty=Certainty.CONDITIONAL, every=True)
 
 
 def _select(
-    keys: Iterable[Key],
-    index: Index | None,
-    own_key: Key,
-    paired: bool,
-    dynamic: bool,
-) -> list[tuple[Key, Certainty]]:
-    """Pick the instances a reference reaches; see the module docstring."""
-    known = list(keys)
+    keys: Mapping[Key, object], index: Index | None, own_key: Key, paired: bool
+) -> _Selection | None:
+    """Pick the instances a reference reaches; None when it reaches nothing.
+
+    ``keys`` are the instance keys of the block, ``index`` the constant key the
+    reference wrote, ``own_key`` the key of the instance that refers, and ``paired``
+    whether the expression reads ``each.key`` or ``count.index``. Nothing here walks the
+    keys, so the cost does not grow with the number of instances.
+    """
     if index is not None:
-        return [(index.key, Certainty.DEFINITE)] if index.key in known else []
-    if known == [None]:
-        return [(None, Certainty.DEFINITE)]
-    if paired and own_key is not None and own_key in known:
-        return [(own_key, Certainty.CONDITIONAL)]
-    certainty = Certainty.CONDITIONAL if dynamic else Certainty.DEFINITE
-    return [(key, certainty) for key in known]
+        return _Selection(index.key) if index.key in keys else None
+    if len(keys) == 1 and None in keys:
+        return _Selection()
+    if paired and own_key is not None and own_key in keys:
+        return _Selection(own_key, Certainty.CONDITIONAL, narrowed=len(keys) > 1)
+    return _EVERY
+
+
+def _named(read: Read, attribute: str) -> Read:
+    """Name the attribute when the reference came through a value that was then indexed."""
+    if not attribute or isinstance(read, Unfollowed) or read.attribute:
+        return read
+    return replace(read, attribute=attribute, access=Access.ATTRIBUTE)
+
+
+def _addresses(reads: Sequence[Read], into: dict[str, None]) -> None:
+    """Add every node that ``reads`` reach or may reach to ``into``."""
+    for read in reads:
+        if isinstance(read, NodeAttribute):
+            into.setdefault(read.address)
+        elif isinstance(read, AnyInstance):
+            for address in read.addresses:
+                into.setdefault(address)
+
+
+def _lost(reads: Sequence[Read]) -> str:
+    """Say what an unknown value reads that could not be followed, for its detail."""
+    locals_ = [
+        read.name
+        for read in reads
+        if isinstance(read, Unfollowed) and read.reason is UnknownReason.LOCAL_VALUE
+    ]
+    parts: list[str] = []
+    if locals_:
+        names = ", ".join(dict.fromkeys(locals_))
+        parts.append(f"reads {names}, which the plan JSON does not carry")
+    for read in reads:
+        if isinstance(read, Unfollowed) and read.reason is not UnknownReason.LOCAL_VALUE:
+            parts.append(f"{read.name or 'a reference'}: {read.reason.explanation}")
+    return "; ".join(parts)
 
 
 class _InstanceWalk:
     """What the walk over the configuration of one instance has found so far."""
 
     def __init__(self) -> None:
-        # Attribute path, in planned values, to what the argument there refers to
-        self.references: dict[AttributePath, tuple[NodeAttribute, ...]] = {}
-        # Paths that have an argument in the configuration, with the names it could not
-        # follow
-        self.arguments: dict[AttributePath, tuple[str, ...]] = {}
-        # For a path with nested arguments below it: everything they refer to
-        self.below: dict[AttributePath, dict[NodeAttribute, None]] = {}
+        # Attribute path, in planned values, to what the argument there reads
+        self.references: dict[AttributePath, tuple[Read, ...]] = {}
+        # Paths that have an argument in the configuration
+        self.arguments: set[AttributePath] = set()
+        # For a path with arguments below it: what those read, merged when asked for
+        self.below: dict[AttributePath, list[tuple[Read, ...]]] = {}
+        # For a path with arguments below it: the keys and indexes that lead to them
+        self.children: dict[AttributePath, dict[PathPart, None]] = {}
         # Paths assigned from one policy document and nothing else
         self.documents: dict[AttributePath, PlannedInstance] = {}
+        # The documents rebuilt for paths whose value is unknown
+        self.recovered: dict[AttributePath, RecoveredDocument] = {}
+        # The mappings and lists of after_unknown that mark something as unknown, by id()
+        self.marked_parts: frozenset[int] = frozenset()
+        # Paths at which the configuration sets something that a null in the planned
+        # values does not take back; see _set_beyond_the_plan
+        self.beyond_plan: set[AttributePath] = set()
 
-    def record(self, path: AttributePath, reads: _Reads, conditional: bool) -> None:
-        references = reads.references
+    def record(self, path: AttributePath, reads: tuple[Read, ...], conditional: bool) -> None:
+        references = reads
         if conditional:
-            references = tuple(_weaken(reference) for reference in references)
-        if path in self.references:
-            references = _strongest((*self.references[path], *references))
+            references = tuple(weaken(read) for read in references)
+        known = self.references.get(path)
+        if known:
+            references = strongest((*known, *references))
         if references:
             self.references[path] = references
-        self.arguments[path] = (*self.arguments.get(path, ()), *reads.unresolved)
-        for length in range(1, len(path)):
-            below = self.below.setdefault(path[:length], {})
-            for reference in references:
-                below.setdefault(reference)
+        self.arguments.add(path)
+        for length in range(len(path)):
+            prefix = path[:length]
+            self.children.setdefault(prefix, {}).setdefault(path[length])
+            if length and references:
+                self.below.setdefault(prefix, []).append(references)
 
-    def reads_at(self, path: AttributePath) -> tuple[tuple[NodeAttribute, ...], str] | None:
+    def reads_at(self, path: AttributePath) -> tuple[Read, ...] | None:
         """What an unknown value at ``path`` is computed from; None if no argument is.
 
         The argument is the one at the path or at the nearest path above it (a map or an
@@ -227,16 +360,9 @@ class _InstanceWalk:
         for length in range(len(path), -1, -1):
             prefix = path[:length]
             if prefix in self.arguments:
-                unresolved = self.arguments[prefix]
-                detail = (
-                    "reads " + ", ".join(dict.fromkeys(unresolved)) + ", which the plan "
-                    "JSON does not carry"
-                    if unresolved
-                    else ""
-                )
-                return self.references.get(prefix, ()), detail
-        if path in self.below:
-            return tuple(self.below[path]), ""
+                return self.references.get(prefix, ())
+        if path in self.children:
+            return strongest(read for reads in self.below.get(path, ()) for read in reads)
         return None
 
 
@@ -250,7 +376,7 @@ class PlanResolver:
         budget: ResolutionBudget,
     ) -> None:
         self._budget = budget
-        self._instances: dict[tuple[ModulePath, Mode, str, str], dict[Key, PlannedInstance]] = {}
+        self._instances: dict[_Block, dict[Key, PlannedInstance]] = {}
         self._module_keys: dict[tuple[ModulePath, str], dict[Key, None]] = {}
         self._under: dict[ModulePath, list[str]] = {}
         for instance in instances:
@@ -288,10 +414,28 @@ class PlanResolver:
         # Recovered policy documents by the address of their data source. A document is
         # built once and shared by every attribute that is assigned from it.
         self._recovered: dict[str, MapValue | None] = {}
+        # What each step of a chain reads, once it was followed to its end
+        self._units: dict[_Unit, _Reads] = {}
+        # Per block and attribute: every instance as a conditional reference, and the
+        # block as unknown reach. Built once and shared by every expression that reads
+        # the block, so that a reference costs the same however many instances there are.
+        self._every: dict[tuple[_Block, str], tuple[Read, ...]] = {}
+        self._any: dict[tuple[_Block, str], AnyInstance] = {}
+        # Unknown reach through the instances of a module call or a data source, with
+        # the longest chain below it; see _unit
+        self._reach: dict[tuple[object, ...], tuple[AnyInstance, int]] = {}
+        # The references of each expression of the configuration, read once: a block
+        # with many instances has its expressions followed once per instance. By id():
+        # the configuration outlives the resolver's use.
+        self._parsed: dict[int, list[Traversal]] = {}
+        # The managed instances for which the plan holds no after_unknown
+        self.unmarked: list[str] = []
+        # The managed instances whose planned values are not an object
+        self.unreadable: list[str] = []
 
     @property
     def truncated(self) -> bool:
-        """Whether the resolution budget ran out, so that some references are missing."""
+        """Whether the resolution budget ran out, so that some instances are truncated."""
         return self._budget.exhausted
 
     def _index_configuration(self, root: Mapping[str, Any]) -> None:
@@ -338,9 +482,14 @@ class PlanResolver:
         return resolution
 
     def _resolve(self, instance: PlannedInstance) -> InstanceResolution:
+        if self._budget.exhausted:
+            # Not reached: unknown as a whole, never empty
+            return InstanceResolution(unknown_map(UnknownReason.BUDGET), {}, [], {}, True)
+
         names = _names(instance.module)
         config = self._resources.get((names, instance.mode, instance.type, instance.name))
         walk = _InstanceWalk()
+        meta: dict[AttributePath, tuple[Read, ...]] = {}
         explicit: list[str] = []
         if config is not None:
             scope = _Scope(
@@ -354,29 +503,52 @@ class PlanResolver:
             # of the instance with its key, so that reference is paired by key; count
             # reads the resource as a whole.
             outside = _Scope(instance.module, instance.key, None)
-            for meta in ("count", "for_each"):
-                expression = config.get(f"{meta}_expression")
+            for name in ("count", "for_each"):
+                expression = config.get(f"{name}_expression")
                 if is_expression(expression):
-                    reads = self._expression(expression, outside, (), meta == "for_each")
-                    walk.record((meta,), reads, False)
+                    reads = self._expression(expression, outside, (), name == "for_each")
+                    if reads.references:
+                        meta[(name,)] = reads.references
             explicit = self._depends_on(config.get("depends_on"), outside)
 
         change = self._changes.get(instance.address)
-        unknown = change.get("after_unknown") if change is not None else None
-        tree = self._build(instance.values, unknown, (), walk, 0)
+        marks = change.get("after_unknown") if change is not None else None
+        marked = isinstance(marks, Mapping)
+        tree: Value | None
+        if instance.readable:
+            if not marked and instance.mode != "data":
+                self.unmarked.append(instance.address)
+            if marked:
+                walk.marked_parts = _marked_parts(marks)
+            tree = self._build(instance.values, marks if marked else None, (), walk, 0, marked)
+        else:
+            # Values that cannot be read do not show that nothing is set. What the
+            # configuration assigns is kept as what the unknown resource reads.
+            if instance.mode != "data":
+                self.unreadable.append(instance.address)
+            tree = unknown_map(
+                UnknownReason.MALFORMED_INPUT,
+                "the planned values are not an object",
+                strongest(read for reads in walk.references.values() for read in reads),
+            )
 
+        references = {**walk.references, **meta}
         dependencies: dict[str, None] = dict.fromkeys(explicit)
-        for references in walk.references.values():
-            for reference in references:
-                dependencies.setdefault(reference.address)
+        for reads_at_path in references.values():
+            for read in reads_at_path:
+                # Unknown reach is not a dependency; see the module docstring
+                if isinstance(read, NodeAttribute):
+                    dependencies.setdefault(read.address)
         for address in self._inherited_dependencies(instance.module):
             dependencies.setdefault(address)
         dependencies.pop(instance.address, None)
 
         return InstanceResolution(
-            resolved=tree if isinstance(tree, MapValue) else MapValue(),
-            references=walk.references,
+            resolved=tree if isinstance(tree, MapValue) else MapValue((), OVER_BUDGET),
+            references=references,
             dependencies=list(dependencies),
+            recovered=walk.recovered,
+            truncated=self._budget.exhausted,
         )
 
     # -- Walking the configuration of an instance --------------------------------------------
@@ -392,14 +564,16 @@ class PlanResolver:
         conditional: bool,
         depth: int,
     ) -> None:
-        """Record what each argument below ``node`` refers to, at its path in ``planned``."""
+        """Record what each argument below ``node`` reads, at its path in ``planned``."""
         if depth > MAX_VALUE_DEPTH or not self._budget.spend():
             return
         if is_expression(node):
-            walk.record(path, self._expression(node, scope, (), False), conditional)
+            walk.record(path, self._expression(node, scope, (), False).references, conditional)
             document = self._document(node, scope, ())
             if document is not None:
                 walk.documents[path] = document
+            if _set_beyond_the_plan(node, path, exact=not conditional):
+                walk.beyond_plan.add(path)
         elif isinstance(node, Mapping):
             for key, child in node.items():
                 below = planned.get(key) if isinstance(planned, Mapping) else None
@@ -528,117 +702,253 @@ class PlanResolver:
 
     # -- Expressions -------------------------------------------------------------------------
 
+    def _traversals(self, expression: Mapping[str, Any]) -> list[Traversal]:
+        """The references an expression makes; see ``parse_traversals``."""
+        known = self._parsed.get(id(expression))
+        if known is None:
+            known = parse_traversals(expression.get("references"))
+            self._parsed[id(expression)] = known
+        return known
+
     def _expression(
         self, expression: Mapping[str, Any], scope: _Scope, steps: tuple[_Step, ...], pair: bool
     ) -> _Reads:
-        """Follow every reference of one expression to the instances it reaches.
+        """Follow every reference of one expression to what it reads.
 
-        ``pair`` says that an unindexed reference to a resource with several instances
+        ``pair`` says that an unindexed reference to a block with several instances
         stands for the instance with the key of the scope, as ``each.key`` in the
         expression does.
+
+        ``steps`` is the chain the expression is part of. With no steps this is the
+        expression of an argument: a reference whose chain is cut becomes an
+        ``Unfollowed`` read here. Inside a chain the cut is passed on to where the chain
+        was entered.
         """
-        traversals = parse_traversals(expression.get("references"))
+        traversals = self._traversals(expression)
         if not traversals:
             return _NOTHING
         paired = pair or any(
             traversal.kind in ("each_key", "count_index") for traversal in traversals
         )
-        dynamic = paired or any(
-            traversal.kind in ("var", "local", "each_value") for traversal in traversals
-        )
-        found: list[NodeAttribute] = []
-        unresolved: list[str] = []
-        counted = 0
+        found: list[tuple[Read, ...]] = []
+        height = 0
         for traversal in traversals:
-            if not self._budget.spend():
-                break
-            if traversal.kind == "resource":
-                found.extend(self._resource(traversal, scope, steps, paired, dynamic, unresolved))
-            elif traversal.kind == "module":
-                found.extend(self._module(traversal, scope, steps, paired, dynamic, unresolved))
-            elif traversal.kind == "var":
-                found.extend(self._variable(traversal, scope, steps, unresolved))
-            elif traversal.kind == "each_value":
-                found.extend(self._each_value(traversal, scope, steps, unresolved))
-            elif traversal.kind == "local":
-                unresolved.append(f"local.{traversal.name}")
-            self._budget.spend(len(found) - counted)
-            counted = len(found)
-        return _Reads(_strongest(found), tuple(dict.fromkeys(unresolved)))
+            try:
+                if not self._budget.spend():
+                    raise _CutError(UnknownReason.BUDGET)
+                reads = self._follow(traversal, scope, steps, paired)
+                if not self._budget.spend(len(reads.references)):
+                    raise _CutError(UnknownReason.BUDGET)
+            except _CutError as cut:
+                if steps:
+                    raise
+                found.append((Unfollowed(cut.reason, traversal.source),))
+                if cut.reason is UnknownReason.BUDGET:
+                    break
+                continue
+            if reads.references:
+                found.append(reads.references)
+            height = max(height, reads.height)
+        if len(found) == 1:
+            # The usual case; a tuple a block shares is passed on as it is
+            return _Reads(found[0], height)
+        return _Reads(strongest(read for part in found for read in part), height)
 
-    def _resource(
-        self,
-        traversal: Traversal,
-        scope: _Scope,
-        steps: tuple[_Step, ...],
-        paired: bool,
-        dynamic: bool,
-        unresolved: list[str],
-    ) -> Iterator[NodeAttribute]:
-        instances = self._instances.get(
-            (scope.module, traversal.mode, traversal.type, traversal.name)
+    def _follow(
+        self, traversal: Traversal, scope: _Scope, steps: tuple[_Step, ...], paired: bool
+    ) -> _Reads:
+        """What one reference of an expression reads."""
+        if traversal.kind == "resource":
+            if traversal.mode == "data":
+                return self._data_source(traversal, scope, steps, paired)
+            return self._managed(traversal, scope, paired)
+        if traversal.kind == "module":
+            return self._module(traversal, scope, steps, paired)
+        if traversal.kind == "var":
+            return self._variable(traversal, scope, steps)
+        if traversal.kind == "each_value":
+            return self._each_value(traversal, scope, steps)
+        if traversal.kind == "local":
+            return _Reads((Unfollowed(UnknownReason.LOCAL_VALUE, f"local.{traversal.name}"),))
+        return _NOTHING
+
+    def _managed(self, traversal: Traversal, scope: _Scope, paired: bool) -> _Reads:
+        """A reference to a managed resource, in the module instance of the scope."""
+        block: _Block = (scope.module, "managed", traversal.type, traversal.name)
+        instances = self._instances.get(block)
+        if not instances:
+            return _NOTHING
+        selection = _select(instances, traversal.index, scope.key, paired)
+        if selection is None:
+            return _NOTHING
+        attribute = attribute_of(traversal.rest)
+        if selection.every:
+            return _Reads(self._every_instance(block, instances, attribute))
+        access = Access.ATTRIBUTE if attribute else Access.OBJECT
+        node = NodeAttribute(
+            instances[selection.key].address, attribute, access, selection.certainty
         )
-        if traversal.mode == "data":
-            yield from self._data_source(
-                traversal, instances, scope, steps, paired, dynamic, unresolved
-            )
-        elif instances:
-            attribute = attribute_of(traversal.rest)
+        if not selection.narrowed:
+            return _Reads((node,))
+        return _Reads((node, self._any_instance(block, instances, attribute)))
+
+    def _every_instance(
+        self, block: _Block, instances: Mapping[Key, PlannedInstance], attribute: str
+    ) -> tuple[Read, ...]:
+        """Every instance of a block as a conditional reference; one tuple per block."""
+        known = self._every.get((block, attribute))
+        if known is None:
             access = Access.ATTRIBUTE if attribute else Access.OBJECT
-            for key, certainty in _select(instances, traversal.index, scope.key, paired, dynamic):
-                yield NodeAttribute(instances[key].address, attribute, access, certainty)
+            known = tuple(
+                NodeAttribute(instance.address, attribute, access, Certainty.CONDITIONAL)
+                for instance in instances.values()
+            )
+            self._every[(block, attribute)] = known
+        return known
+
+    def _any_instance(
+        self, block: _Block, instances: Mapping[Key, PlannedInstance], attribute: str
+    ) -> AnyInstance:
+        """A block as unknown reach; one object per block."""
+        known = self._any.get((block, attribute))
+        if known is None:
+            addresses = tuple(instance.address for instance in instances.values())
+            known = AnyInstance(
+                block_address(addresses[0]),
+                addresses,
+                attribute,
+                Access.ATTRIBUTE if attribute else Access.OBJECT,
+            )
+            self._any[(block, attribute)] = known
+        return known
+
+    def _unit(
+        self,
+        unit: _Unit,
+        step: _Step,
+        steps: tuple[_Step, ...],
+        evaluate: Callable[[tuple[_Step, ...]], _Reads],
+    ) -> _Reads:
+        """What one step of a chain reads: worked out once, then shared.
+
+        A chain may be ``MAX_CHAIN_DEPTH`` steps long. The height of a result is the
+        number of steps below and including it, so whether a chain fits is the same
+        question whether the step was followed before or is followed now, and the
+        answer does not depend on the order in which instances are resolved.
+        """
+        known = self._units.get(unit)
+        if known is not None:
+            if len(steps) + known.height > MAX_CHAIN_DEPTH:
+                raise _CutError(UnknownReason.REFERENCE_CHAIN)
+            return known
+        if step in steps or len(steps) >= MAX_CHAIN_DEPTH:
+            raise _CutError(UnknownReason.REFERENCE_CHAIN)
+        inner = evaluate((*steps, step))
+        reads = _Reads(inner.references, inner.height + 1)
+        self._units[unit] = reads
+        return reads
 
     def _data_source(
-        self,
-        traversal: Traversal,
-        instances: Mapping[Key, PlannedInstance] | None,
-        scope: _Scope,
-        steps: tuple[_Step, ...],
-        paired: bool,
-        dynamic: bool,
-        unresolved: list[str],
-    ) -> Iterator[NodeAttribute]:
-        """Follow a reference to a data source to the resources the data source reads.
+        self, traversal: Traversal, scope: _Scope, steps: tuple[_Step, ...], paired: bool
+    ) -> _Reads:
+        """Follow a reference to a data source to what the data source reads.
 
         A data source is something the plan reads, not something it creates, so it is
         never the target of a reference; what its arguments refer to passes through it.
         """
         config = self._resources.get((_names(scope.module), "data", traversal.type, traversal.name))
-        step: _Step = (scope.module, "data", f"{traversal.type}.{traversal.name}")
-        if config is None or step in steps or len(steps) >= MAX_CHAIN_DEPTH:
-            return
+        if config is None:
+            return _NOTHING
+        block: _Block = (scope.module, "data", traversal.type, traversal.name)
+        instances = self._instances.get(block)
+        selection: _Selection | None
         if instances:
             # Deferred to apply: its instances and their keys are in the plan
-            selected = _select(instances, traversal.index, scope.key, paired, dynamic)
+            selection = _select(instances, traversal.index, scope.key, paired)
+            if selection is None:
+                return _NOTHING
         elif traversal.index is not None:
-            selected = [(traversal.index.key, Certainty.DEFINITE)]
+            selection = _Selection(traversal.index.key)
         elif paired and scope.key is not None:
-            selected = [(scope.key, Certainty.CONDITIONAL)]
+            selection = _Selection(scope.key, Certainty.CONDITIONAL)
         else:
-            selected = [(None, Certainty.DEFINITE)]
+            selection = _Selection()
 
-        arguments = list(self._arguments(config.get("expressions"), 0))
-        for_each = _mapping(config.get("for_each_expression"))
-        for key, certainty in selected:
-            inner = _Scope(scope.module, key, for_each)
-            found: list[_Reads] = [
-                self._expression(argument, inner, (*steps, step), False) for argument in arguments
-            ]
+        keys: Sequence[Key] = list(instances) if selection.every and instances else [selection.key]
+        found: list[Read] = []
+        height = 0
+        for key in keys:
+            unit = self._data_unit(block, key, config, steps)
+            height = max(height, unit.height)
+            self._charge(len(unit.references))
+            if selection.certainty is Certainty.CONDITIONAL:
+                found.extend(weaken(read) for read in unit.references)
+            else:
+                found.extend(unit.references)
+        if selection.narrowed and instances:
+            found.append(self._data_reach(block, instances, config, steps))
+        return _Reads(strongest(found), height)
+
+    def _data_unit(
+        self, block: _Block, key: Key, config: Mapping[str, Any], steps: tuple[_Step, ...]
+    ) -> _Reads:
+        """What one instance of a data source reads through its arguments."""
+        module, _, kind, name = block
+        label = f"{kind}.{name}"
+
+        def evaluate(inner_steps: tuple[_Step, ...]) -> _Reads:
+            for_each = _mapping(config.get("for_each_expression"))
+            inner = _Scope(module, key, for_each)
+            found: list[Read] = []
+            height = 0
+            for argument in self._arguments(config.get("expressions"), 0):
+                reads = self._expression(argument, inner, inner_steps, False)
+                found.extend(reads.references)
+                height = max(height, reads.height)
             if is_expression(for_each):
-                found.append(
-                    self._expression(
-                        for_each, _Scope(scope.module, key, None), (*steps, step), True
-                    )
-                )
-            for reads in found:
-                unresolved.extend(reads.unresolved)
-                for reference in reads.references:
-                    yield _weaken(reference) if certainty is Certainty.CONDITIONAL else reference
+                reads = self._expression(for_each, _Scope(module, key, None), inner_steps, True)
+                found.extend(reads.references)
+                height = max(height, reads.height)
+            return _Reads(strongest(found), height)
+
+        return self._unit((module, "data", label, key), (module, "data", label), steps, evaluate)
+
+    def _data_reach(
+        self,
+        block: _Block,
+        instances: Mapping[Key, PlannedInstance],
+        config: Mapping[str, Any],
+        steps: tuple[_Step, ...],
+    ) -> AnyInstance:
+        """Everything the instances of a deferred data source read, as unknown reach."""
+        known = self._reach.get(("data", block))
+        if known is None:
+            addresses: dict[str, None] = {}
+            height = 0
+            for key in instances:
+                unit = self._data_unit(block, key, config, steps)
+                self._charge(len(unit.references))
+                _addresses(unit.references, addresses)
+                height = max(height, unit.height)
+            first = next(iter(instances.values()))
+            known = (AnyInstance(block_address(first.address), tuple(addresses)), height)
+            self._reach[("data", block)] = known
+        return self._within_the_limit(known, steps)
+
+    def _within_the_limit(
+        self, reach: tuple[AnyInstance, int], steps: tuple[_Step, ...]
+    ) -> AnyInstance:
+        """Unknown reach that was worked out before, if its chains fit here too; see _unit."""
+        found, height = reach
+        if len(steps) + height > MAX_CHAIN_DEPTH:
+            raise _CutError(UnknownReason.REFERENCE_CHAIN)
+        return found
 
     def _arguments(self, node: object, depth: int) -> Iterator[Mapping[str, Any]]:
         """Every argument below a node of ``expressions``, nested blocks included."""
-        if depth > MAX_VALUE_DEPTH or not self._budget.spend():
-            return
+        if depth > MAX_VALUE_DEPTH:
+            raise _CutError(UnknownReason.TOO_DEEP)
+        self._charge(1)
         if is_expression(node):
             yield node
         elif isinstance(node, Mapping):
@@ -648,95 +958,149 @@ class PlanResolver:
             for child in node:
                 yield from self._arguments(child, depth + 1)
 
+    def _charge(self, amount: int) -> None:
+        """Spend on a step of a chain; a chain the budget does not cover is cut."""
+        if not self._budget.spend(amount):
+            raise _CutError(UnknownReason.BUDGET)
+
     def _module(
-        self,
-        traversal: Traversal,
-        scope: _Scope,
-        steps: tuple[_Step, ...],
-        paired: bool,
-        dynamic: bool,
-        unresolved: list[str],
-    ) -> Iterator[NodeAttribute]:
+        self, traversal: Traversal, scope: _Scope, steps: tuple[_Step, ...], paired: bool
+    ) -> _Reads:
         """Follow ``module.m.output`` into the child module."""
         call = self._calls.get((_names(scope.module), traversal.name))
         child = call.get("module") if call is not None else None
         outputs = child.get("outputs") if isinstance(child, Mapping) else None
         if not isinstance(outputs, Mapping):
-            return
+            return _NOTHING
         known = self._module_keys.get((scope.module, traversal.name))
+        selection: _Selection | None
         if known:
-            selected = _select(known, traversal.index, scope.key, paired, dynamic)
+            selection = _select(known, traversal.index, scope.key, paired)
+            if selection is None:
+                return _NOTHING
         elif traversal.index is not None:
-            selected = [(traversal.index.key, Certainty.DEFINITE)]
+            selection = _Selection(traversal.index.key)
         else:
             # A module without planned instances can still pass a value through
-            selected = [(scope.key if paired else None, Certainty.DEFINITE)]
+            selection = _Selection(scope.key if paired else None)
 
         output = (
             traversal.rest[0] if traversal.rest and isinstance(traversal.rest[0], str) else None
         )
         # With a computed index the plan does not name the output; any of them may be meant
-        wanted = [output] if output is not None else [str(name) for name in outputs]
+        wanted = (output,) if output is not None else tuple(str(name) for name in outputs)
         attribute = attribute_of(traversal.rest[1:]) if output is not None else ""
-        for key, certainty in selected:
-            inner = _Scope((*scope.module, (traversal.name, key)), None, None)
+        inferred = selection.certainty is Certainty.CONDITIONAL or output is None
+        keys: Sequence[Key] = list(known) if selection.every and known else [selection.key]
+        found: list[Read] = []
+        height = 0
+        for key in keys:
+            inner = (*scope.module, (traversal.name, key))
             for name in wanted:
-                declared = outputs.get(name)
-                expression = declared.get("expression") if isinstance(declared, Mapping) else None
-                step: _Step = (inner.module, "output", name)
-                if (
-                    not isinstance(expression, Mapping)
-                    or step in steps
-                    or len(steps) >= MAX_CHAIN_DEPTH
-                ):
-                    continue
-                reads = self._expression(expression, inner, (*steps, step), False)
-                unresolved.extend(reads.unresolved)
-                for reference in reads.references:
-                    reference = _withattribute_of(reference, attribute)
-                    inferred = certainty is Certainty.CONDITIONAL or output is None
-                    yield _weaken(reference) if inferred else reference
+                unit = self._output_unit(inner, name, outputs, steps)
+                height = max(height, unit.height)
+                self._charge(len(unit.references))
+                for read in unit.references:
+                    read = _named(read, attribute)
+                    found.append(weaken(read) if inferred else read)
+        if selection.narrowed and known:
+            found.append(self._module_reach(scope, traversal.name, known, wanted, outputs, steps))
+        return _Reads(strongest(found), height)
 
-    def _variable(
-        self, traversal: Traversal, scope: _Scope, steps: tuple[_Step, ...], unresolved: list[str]
-    ) -> Iterator[NodeAttribute]:
+    def _output_unit(
+        self,
+        module: ModulePath,
+        name: str,
+        outputs: Mapping[str, Any],
+        steps: tuple[_Step, ...],
+    ) -> _Reads:
+        """What one output of one module instance reads."""
+        declared = outputs.get(name)
+        expression = declared.get("expression") if isinstance(declared, Mapping) else None
+        if not isinstance(expression, Mapping):
+            return _NOTHING
+        scope = _Scope(module, None, None)
+        return self._unit(
+            (module, "output", name, None),
+            (module, "output", name),
+            steps,
+            lambda inner_steps: self._expression(expression, scope, inner_steps, False),
+        )
+
+    def _module_reach(
+        self,
+        scope: _Scope,
+        call_name: str,
+        known: Mapping[Key, None],
+        wanted: tuple[str, ...],
+        outputs: Mapping[str, Any],
+        steps: tuple[_Step, ...],
+    ) -> AnyInstance:
+        """Everything the instances of a module call pass out, as unknown reach."""
+        identity = ("module", scope.module, call_name, wanted)
+        found = self._reach.get(identity)
+        if found is None:
+            addresses: dict[str, None] = {}
+            height = 0
+            for key in known:
+                for name in wanted:
+                    unit = self._output_unit(
+                        (*scope.module, (call_name, key)), name, outputs, steps
+                    )
+                    self._charge(len(unit.references))
+                    _addresses(unit.references, addresses)
+                    height = max(height, unit.height)
+            label = f"{_module_text(scope.module)}module.{call_name}"
+            if len(wanted) == 1:
+                label = f"{label}.{wanted[0]}"
+            found = (AnyInstance(label, tuple(addresses)), height)
+            self._reach[identity] = found
+        return self._within_the_limit(found, steps)
+
+    def _variable(self, traversal: Traversal, scope: _Scope, steps: tuple[_Step, ...]) -> _Reads:
         """Follow ``var.x`` to the argument of the module call that sets it."""
         if not scope.module:
             # A root variable has a value at plan time; it refers to nothing
-            return
-        parent = scope.module[:-1]
-        call_name, call_key = scope.module[-1]
-        call = self._calls.get((_names(parent), call_name))
-        arguments = call.get("expressions") if call is not None else None
-        expression = arguments.get(traversal.name) if isinstance(arguments, Mapping) else None
-        step: _Step = (scope.module, "var", traversal.name)
-        if (
-            call is None
-            or not is_expression(expression)
-            or step in steps
-            or len(steps) >= MAX_CHAIN_DEPTH
-        ):
-            return
-        outer = _Scope(parent, call_key, _mapping(call.get("for_each_expression")))
-        reads = self._expression(expression, outer, (*steps, step), False)
-        unresolved.extend(reads.unresolved)
-        attribute = attribute_of(traversal.rest)
-        for reference in reads.references:
-            yield _withattribute_of(reference, attribute)
+            return _NOTHING
+        module = scope.module
+        name = traversal.name
 
-    def _each_value(
-        self, traversal: Traversal, scope: _Scope, steps: tuple[_Step, ...], unresolved: list[str]
-    ) -> Iterator[NodeAttribute]:
-        """Follow ``each.value`` to what ``for_each`` iterates over, paired by key."""
-        if scope.for_each is None or len(steps) >= MAX_CHAIN_DEPTH:
-            return
+        def evaluate(inner_steps: tuple[_Step, ...]) -> _Reads:
+            parent = module[:-1]
+            call_name, call_key = module[-1]
+            call = self._calls.get((_names(parent), call_name))
+            arguments = call.get("expressions") if call is not None else None
+            expression = arguments.get(name) if isinstance(arguments, Mapping) else None
+            if call is None or not is_expression(expression):
+                return _NOTHING
+            outer = _Scope(parent, call_key, _mapping(call.get("for_each_expression")))
+            return self._expression(expression, outer, inner_steps, False)
+
+        unit = self._unit((module, "var", name, None), (module, "var", name), steps, evaluate)
+        attribute = attribute_of(traversal.rest)
+        if not attribute:
+            return unit
+        return _Reads(strongest(_named(read, attribute) for read in unit.references), unit.height)
+
+    def _each_value(self, traversal: Traversal, scope: _Scope, steps: tuple[_Step, ...]) -> _Reads:
+        """Follow ``each.value`` to what ``for_each`` iterates over, paired by key.
+
+        The pairing is inferred, also for a block with one instance: the plan does not
+        say whether ``for_each`` hands the instances on as they are or builds new values
+        from them, so what ``each.value`` reads is never definite.
+        """
+        if scope.for_each is None:
+            return _NOTHING
+        if len(steps) >= MAX_CHAIN_DEPTH:
+            raise _CutError(UnknownReason.REFERENCE_CHAIN)
         outside = _Scope(scope.module, scope.key, None)
         step: _Step = (scope.module, "each", "value")
         reads = self._expression(scope.for_each, outside, (*steps, step), True)
-        unresolved.extend(reads.unresolved)
         attribute = attribute_of(traversal.rest)
-        for reference in reads.references:
-            yield _weaken(_withattribute_of(reference, attribute))
+        return _Reads(
+            strongest(weaken(_named(read, attribute)) for read in reads.references),
+            reads.height + 1,
+        )
 
     # -- Dependencies ------------------------------------------------------------------------
 
@@ -753,13 +1117,17 @@ class PlanResolver:
                 instances = self._instances.get(
                     (scope.module, traversal.mode, traversal.type, traversal.name)
                 )
-                for key, _ in _select(instances or (), traversal.index, None, False, False):
-                    if instances is not None:
-                        found.append(instances[key].address)
+                selection = _select(instances, traversal.index, None, False) if instances else None
+                if instances and selection is not None:
+                    keys: Sequence[Key] = list(instances) if selection.every else [selection.key]
+                    found.extend(instances[key].address for key in keys)
             elif traversal.kind == "module":
-                known = self._module_keys.get((scope.module, traversal.name), {})
-                for key, _ in _select(known, traversal.index, None, False, False):
-                    found.extend(self._under.get((*scope.module, (traversal.name, key)), ()))
+                known = self._module_keys.get((scope.module, traversal.name))
+                selection = _select(known, traversal.index, None, False) if known else None
+                if known and selection is not None:
+                    keys = list(known) if selection.every else [selection.key]
+                    for key in keys:
+                        found.extend(self._under.get((*scope.module, (traversal.name, key)), ()))
             self._budget.spend(len(found) - counted)
             counted = len(found)
         return found
@@ -797,9 +1165,11 @@ class PlanResolver:
         """The policy documents an expression refers to; None if it reads anything else.
 
         The documents are deferred ``aws_iam_policy_document`` instances, referred to by
-        their ``json``, directly or through module inputs and outputs.
+        their ``json``, directly or through module inputs and outputs. Whatever else the
+        expression reads (a resource, a local value, another attribute of the data
+        source) means that it builds something of its own, which is not recovered.
         """
-        traversals = parse_traversals(expression.get("references"))
+        traversals = self._traversals(expression)
         real = [
             traversal
             for traversal in traversals
@@ -814,17 +1184,18 @@ class PlanResolver:
                 instances = self._instances.get(
                     (scope.module, "data", traversal.type, traversal.name)
                 )
-                if (
-                    traversal.mode != "data"
-                    or traversal.type != POLICY_DOCUMENT
-                    or not instances
-                    or attribute_of(traversal.rest) not in ("json", "minified_json", "")
-                ):
+                if traversal.mode != "data" or traversal.type != POLICY_DOCUMENT or not instances:
                     return None
-                selected = _select(instances, traversal.index, scope.key, paired, paired)
-                if len(selected) != 1:
+                selection = _select(instances, traversal.index, scope.key, paired)
+                if selection is None or selection.every:
                     return None
-                documents.append(instances[selected[0][0]])
+                attribute = attribute_of(traversal.rest)
+                # Behind an index that is not a constant the plan does not name the
+                # attribute; everywhere else it has to be the rendered document
+                lost = not attribute and traversal.index is None and selection.key is not None
+                if attribute not in _DOCUMENT_ATTRIBUTES and not lost:
+                    return None
+                documents.append(instances[selection.key])
             elif traversal.kind == "var" and scope.module and not traversal.rest:
                 parent = scope.module[:-1]
                 call_name, call_key = scope.module[-1]
@@ -850,11 +1221,16 @@ class PlanResolver:
                 declared = outputs.get(traversal.rest[0]) if isinstance(outputs, Mapping) else None
                 output = declared.get("expression") if isinstance(declared, Mapping) else None
                 known = self._module_keys.get((scope.module, traversal.name), {})
-                selected = _select(known, traversal.index, scope.key, paired, paired)
+                chosen = _select(known, traversal.index, scope.key, paired)
                 step = ((*scope.module, (traversal.name, None)), "output", traversal.rest[0])
-                if not isinstance(output, Mapping) or len(selected) != 1 or step in steps:
+                if (
+                    not isinstance(output, Mapping)
+                    or chosen is None
+                    or chosen.every
+                    or step in steps
+                ):
                     return None
-                inside = _Scope((*scope.module, (traversal.name, selected[0][0])), None, None)
+                inside = _Scope((*scope.module, (traversal.name, chosen.key)), None, None)
                 inner = self._documents(output, inside, (*steps, step))
                 if inner is None:
                     return None
@@ -884,7 +1260,10 @@ class PlanResolver:
         return recovered
 
     def _recover_once(self, document: PlannedInstance, depth: int) -> MapValue | None:
-        arguments = self.resolve(document).resolved
+        resolution = self.resolve(document)
+        if resolution.truncated:
+            return None
+        arguments = resolution.resolved
         own = to_policy_document(arguments)
         names = _names(document.module)
         config = self._resources.get((names, "data", document.type, document.name))
@@ -914,6 +1293,8 @@ class PlanResolver:
         self, value: Value, expression: object, scope: _Scope, depth: int
     ) -> list[MapValue] | None:
         """The documents one source or override argument holds; None if one is not known."""
+        if isinstance(value, ListValue) and value.rest is not None:
+            return None
         members = value.items if isinstance(value, ListValue) else (value,)
         documents: list[MapValue] = []
         unknown = 0
@@ -923,7 +1304,7 @@ class PlanResolver:
                 unknown += 1
                 continue
             parsed = parse_policy_json(text, self._budget)
-            if parsed is None:
+            if parsed is None or parsed.rest is not None:
                 return None
             documents.append(parsed)
         if unknown:
@@ -940,80 +1321,171 @@ class PlanResolver:
     # -- Attribute values --------------------------------------------------------------------
 
     def _build(
-        self, value: object, unknown: object, path: AttributePath, walk: _InstanceWalk, depth: int
+        self,
+        value: object,
+        unknown: object,
+        path: AttributePath,
+        walk: _InstanceWalk,
+        depth: int,
+        marked: bool,
     ) -> Value | None:
-        """Join a planned value with what ``after_unknown`` says about the same place."""
+        """Join a planned value with what ``after_unknown`` says about the same place.
+
+        ``marked`` says that the plan holds ``after_unknown`` for the instance. Only
+        then is a value that is missing or null "not set"; without the marks it may be
+        what the plan left out because it is unknown.
+
+        Terraform writes the marks in the shape of the value: a mapping for a mapping, a
+        list of the same length for a list, a boolean for a scalar. Marks that say
+        "unknown" somewhere and do not have that shape cannot be placed, so the value
+        they stand beside is unknown as a whole. No mark that says "unknown" is dropped.
+        """
         if unknown is True:
-            return self._unknown(path, walk)
+            return self._unknown(path, walk, UnknownReason.EXPRESSION_NOT_IN_PLAN)
+        # Whether the marks, a mapping or a list here, mark anything below as unknown
+        marks_unknown = id(unknown) in walk.marked_parts
         if value is None:
-            if not _any_unknown(unknown, 0):
+            if not marked:
+                return self._unknown(path, walk, UnknownReason.NO_UNKNOWN_MARKS)
+            if not marks_unknown:
+                if path in walk.beyond_plan:
+                    # Null in the plan, set in the configuration: a write-only argument
+                    return self._unknown(path, walk, UnknownReason.WRITE_ONLY)
                 return None
             # Nothing is planned here, yet something below is unknown
             value = {} if isinstance(unknown, Mapping) else [None] * len(_sequence(unknown))
         if not self._budget.spend():
             return OVER_BUDGET
         if isinstance(value, (str, bool, int, float)):
+            if marks_unknown:
+                return self._misplaced(path, walk)
             return text_scalar(literal_text(value))
         if depth >= MAX_VALUE_DEPTH:
             return TOO_DEEP
         if isinstance(value, Mapping):
+            if marks_unknown and not isinstance(unknown, Mapping):
+                return self._misplaced(path, walk)
             flags = unknown if isinstance(unknown, Mapping) else {}
+            keys: list[object] = list(value)
+            if marked:
+                keys.extend(key for key in flags if key not in value)
+                # Terraform writes null for an argument it holds no value for. A plan
+                # that leaves the key out instead says no more than that
+                keys.extend(
+                    key
+                    for key in walk.children.get(path, ())
+                    if isinstance(key, str)
+                    and key not in value
+                    and key not in flags
+                    and (*path, key) in walk.beyond_plan
+                )
+            else:
+                # Without marks, what the configuration assigns and the plan leaves out
+                # is listed too, so that it carries what it reads
+                keys.extend(
+                    key
+                    for key in walk.children.get(path, ())
+                    if isinstance(key, str) and key not in value
+                )
             entries: list[tuple[str, Value]] = []
-            for key in (*value, *(key for key in flags if key not in value)):
+            for key in keys:
+                if self._budget.exhausted:
+                    return MapValue(tuple(entries), OVER_BUDGET)
                 child = self._build(
-                    value.get(key), flags.get(key), (*path, str(key)), walk, depth + 1
+                    value.get(key), flags.get(key), (*path, str(key)), walk, depth + 1, marked
                 )
                 if child is not None:
                     entries.append((str(key), child))
-                if self._budget.exhausted:
-                    break
-            return MapValue(tuple(entries))
+            return MapValue(tuple(entries), None if marked else _UNMARKED)
         if isinstance(value, list):
             marks = _sequence(unknown)
-            aligned = len(marks) == len(value)
+            aligned = isinstance(unknown, list) and len(marks) == len(value)
+            if marks_unknown and not aligned:
+                # Which members the marks mean cannot be told
+                return self._misplaced(path, walk)
             items: list[Value] = []
             for index, member in enumerate(value):
+                if self._budget.exhausted:
+                    return ListValue(tuple(items), OVER_BUDGET)
                 child = self._build(
-                    member, marks[index] if aligned else None, (*path, index), walk, depth + 1
+                    member,
+                    marks[index] if aligned else None,
+                    (*path, index),
+                    walk,
+                    depth + 1,
+                    marked,
                 )
                 if child is None:
                     # Terraform writes null for a list member it does not know yet
-                    child = self._unknown((*path, index), walk)
+                    child = self._unknown(
+                        (*path, index), walk, UnknownReason.EXPRESSION_NOT_IN_PLAN
+                    )
                 items.append(child)
-                if self._budget.exhausted:
-                    break
-            if not aligned and _any_unknown(unknown, 0):
-                items.append(self._unknown(path, walk))
             return ListValue(tuple(items))
+        if marks_unknown:
+            return self._misplaced(path, walk)
         return text_scalar(str(value))
 
-    def _unknown(self, path: AttributePath, walk: _InstanceWalk) -> Value:
-        """The value of an attribute that is unknown at plan time."""
+    def _misplaced(self, path: AttributePath, walk: _InstanceWalk) -> Value:
+        """The value of an attribute whose unknown marks do not have the shape of its value.
+
+        What the configuration assigns there is kept as what the unknown value reads. No
+        policy document is recovered for it: the plan contradicts itself at this place.
+        """
+        reads = walk.reads_at(path)
+        return Scalar((Unknown(UnknownReason.MALFORMED_INPUT, _MISPLACED_MARKS, reads or ()),))
+
+    def _unknown(self, path: AttributePath, walk: _InstanceWalk, reason: UnknownReason) -> Value:
+        """The value of an attribute that the plan does not hold.
+
+        ``reason`` is EXPRESSION_NOT_IN_PLAN for a value that ``after_unknown`` marks,
+        NO_UNKNOWN_MARKS for one that is missing from an instance without marks, and
+        WRITE_ONLY for one that is null in the plan and set in the configuration.
+        """
         document = walk.documents.get(path)
         detail = ""
         if document is not None:
             recovered = self._recover(document, 0)
             if recovered is not None:
-                return recovered
-            detail = f"the policy document {document.address} cannot be recovered from the plan"
+                walk.recovered[path] = RecoveredDocument(
+                    recovered, document.address, _ASSUMPTION.format(address=document.address)
+                )
+            else:
+                detail = f"the policy document {document.address} cannot be recovered from the plan"
         if not self._budget.spend():
             return OVER_BUDGET
         reads = walk.reads_at(path)
         if reads is None:
-            return _COMPUTED
-        references, unresolved = reads
-        return Scalar(
-            (Unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, detail or unresolved, references),)
-        )
+            return _COMPUTED if reason is UnknownReason.EXPRESSION_NOT_IN_PLAN else _UNMARKED
+        return Scalar((Unknown(reason, detail or _lost(reads), reads),))
 
 
 # -- Helpers -------------------------------------------------------------------------------
 
 _COMPUTED: Final = Scalar((Unknown(UnknownReason.COMPUTED),))
+_UNMARKED: Final = Scalar((Unknown(UnknownReason.NO_UNKNOWN_MARKS),))
+_MISPLACED_MARKS: Final = "after_unknown does not have the shape of the planned value"
+# How the names of write-only arguments end, and how a reference to an ephemeral
+# resource starts
+_WRITE_ONLY_SUFFIX: Final = "_wo"
+_EPHEMERAL_PREFIX: Final = "ephemeral."
 
 
 def _names(module: ModulePath) -> tuple[str, ...]:
     return tuple(name for name, _ in module)
+
+
+def _module_text(module: ModulePath) -> str:
+    """A module instance path as the prefix of an address: ``module.a["k"].``."""
+    parts: list[str] = []
+    for name, key in module:
+        if key is None:
+            parts.append(f"module.{name}.")
+        elif isinstance(key, int):
+            parts.append(f"module.{name}[{key}].")
+        else:
+            parts.append(f"module.{name}[{json.dumps(key)}].")
+    return "".join(parts)
 
 
 def _mapping(value: object) -> Mapping[str, Any] | None:
@@ -1029,17 +1501,88 @@ def _block_names(path: AttributePath) -> tuple[str, ...]:
     return tuple(part for part in path if isinstance(part, str))
 
 
-def _any_unknown(flags: object, depth: int) -> bool:
-    """Whether a part of ``after_unknown`` marks anything as unknown."""
-    if flags is True:
-        return True
-    if depth >= MAX_VALUE_DEPTH:
-        return False
-    if isinstance(flags, Mapping):
-        return any(_any_unknown(flag, depth + 1) for flag in flags.values())
-    if isinstance(flags, list):
-        return any(_any_unknown(flag, depth + 1) for flag in flags)
-    return False
+def _set_beyond_the_plan(expression: Mapping[str, Any], path: AttributePath, exact: bool) -> bool:
+    """Whether the configuration sets a value that a null in the plan does not take back.
+
+    A plan holds null for an argument whose expression evaluates to null and for a
+    write-only argument, whose value Terraform never records; see the module docstring.
+    Three things in a plan show that an argument is set although its planned value is
+    null:
+
+    - its name ends in ``_wo`` and it is not the constant null;
+    - it reads an ephemeral value (``ephemeral.type.name``), which no argument of a
+      resource takes but a write-only one;
+    - it is a constant that has a value, which no evaluation makes null. That is only
+      said when ``exact`` holds, which is that the configuration block was paired with
+      the planned block for certain. The zero value of a type (``""``, ``0``,
+      ``false``, an empty list or mapping) does not count: a provider built on the
+      older plugin SDK plans null for it, because it does not tell it from "not set".
+    """
+    name = path[-1] if path else None
+    named = isinstance(name, str) and name.endswith(_WRITE_ONLY_SUFFIX)
+    if "constant_value" in expression:
+        constant = expression["constant_value"]
+        if constant is None:
+            return False
+        return named or (exact and _has_a_value(constant))
+    # An argument that is not a constant lists the names it refers to; see is_expression
+    return named or any(
+        reference.startswith(_EPHEMERAL_PREFIX) for reference in expression["references"]
+    )
+
+
+def _has_a_value(constant: object) -> bool:
+    """Whether a constant of a plan is more than the zero value of its type."""
+    if isinstance(constant, (str, list, Mapping)):
+        return len(constant) > 0
+    # What is left are booleans and numbers, whose zero values are false and 0
+    return bool(constant)
+
+
+def _marked_parts(marks: object) -> frozenset[int]:
+    """The mappings and lists of ``after_unknown`` that mark something as unknown, by id().
+
+    A part is in the result when a ``true`` stands in it at any depth. The marks of an
+    instance are walked once, without recursion and without a depth limit: a mark that
+    lies deeper than values are resolved still makes everything above it unknown, and
+    asking whether a part marks anything costs one lookup, however often it is asked. A
+    part that is reached twice, or that contains itself, is walked once, and what it
+    marks counts for every part that holds it.
+    """
+    holders: dict[int, list[int]] = {}
+    marking: list[int] = []
+    seen: set[int] = {id(marks)}
+    pending: list[object] = [marks]
+    while pending:
+        part = pending.pop()
+        marks_here = False
+        for member in _members(part):
+            if member is True:
+                marks_here = True
+            elif isinstance(member, (Mapping, list)):
+                holders.setdefault(id(member), []).append(id(part))
+                if id(member) not in seen:
+                    seen.add(id(member))
+                    pending.append(member)
+        if marks_here:
+            marking.append(id(part))
+    # From each part that holds a mark, up through every part that holds it
+    found: set[int] = set(marking)
+    while marking:
+        for holder in holders.get(marking.pop(), ()):
+            if holder not in found:
+                found.add(holder)
+                marking.append(holder)
+    return frozenset(found)
+
+
+def _members(part: object) -> Iterator[object]:
+    """The members of a mapping or a list of ``after_unknown``; nothing for anything else."""
+    if isinstance(part, Mapping):
+        return iter(part.values())
+    if isinstance(part, list):
+        return iter(part)
+    return iter(())
 
 
 def _constants_fit(block: Mapping[str, Any], planned: Mapping[str, Any]) -> bool:

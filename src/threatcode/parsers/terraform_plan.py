@@ -9,8 +9,19 @@ Data sources are not resources. Terraform lists a data source in ``planned_value
 when it defers reading it to apply, which happens when one of its arguments is not known
 yet, so whether an entry is there depends on the timing of the plan and not on what is
 deployed. Their arguments are still read: a reference made through a data source reaches
-the resources the data source reads, and an ``aws_iam_policy_document`` is resolved into
-the policy attribute it is assigned to.
+the resources the data source reads, and an ``aws_iam_policy_document`` is rebuilt for
+the policy attribute it is assigned to, as an assumed document
+(``ParsedResource.policy_document``).
+
+What the plan cannot show is reported, not guessed:
+
+- ``metadata["resolution_truncated"]`` is True when the resolution budget ran out, and
+  every resource that was not resolved in full has ``truncated`` set;
+- ``metadata["resolution_gaps"]`` lists, as sentences, what else could not be resolved:
+  resources for which the plan holds no ``after_unknown``, whose missing values are
+  unknown instead of absent, resources whose planned ``values`` are not an object,
+  which are unknown as a whole (reason "malformed_input") and have no raw properties,
+  and modules nested too deeply to be read, whose resources are not in the result.
 
 Security: recursion depth is capped to prevent stack overflow from
 deeply nested Terraform modules in malicious plan files.
@@ -33,7 +44,14 @@ __all__ = ["MAX_MODULE_DEPTH", "TerraformPlanParser"]
 
 
 class TerraformPlanParser(BaseParser):
-    """Parse output of `terraform show -json <planfile>`."""
+    """Parse output of `terraform show -json <planfile>`.
+
+    ``budget_limit`` replaces the resolution budget that is sized by the plan, in units;
+    see ``threatcode.ir.values``.
+    """
+
+    def __init__(self, budget_limit: int | None = None) -> None:
+        self._budget_limit = budget_limit
 
     def parse(self, data: Any, source_path: str = "") -> ParsedOutput:
         if not isinstance(data, dict):
@@ -41,11 +59,12 @@ class TerraformPlanParser(BaseParser):
 
         # Walk planned_values for resolved attribute values
         planned: list[tuple[dict[str, Any], str]] = []
+        skipped: list[str] = []
         root_module = data.get("planned_values", {}).get("root_module", {})
-        self._walk_module(root_module, planned, module_prefix="", depth=0)
+        self._walk_module(root_module, planned, skipped, module_prefix="", depth=0)
 
         instances: list[PlannedInstance] = [planned_instance(res) for res, _ in planned]
-        budget = budget_for(data)
+        budget = budget_for(data, self._budget_limit)
         resolver = PlanResolver(data, instances, budget)
 
         resources: list[ParsedResource] = []
@@ -53,17 +72,22 @@ class TerraformPlanParser(BaseParser):
             if instance.mode == "data":
                 continue
             resolution = resolver.resolve(instance)
+            values = res.get("values")
             resources.append(
                 ParsedResource(
                     resource_type=res.get("type", ""),
                     address=res.get("address", ""),
                     name=res.get("name", ""),
                     provider=res.get("provider_name", ""),
-                    properties=res.get("values", {}) or {},
+                    # Values of another shape cannot be matched on; what they mean for
+                    # the resource is in ``resolved``
+                    properties=values if isinstance(values, dict) else {},
                     dependencies=resolution.dependencies,
                     module=module_prefix,
                     references=resolution.references,
                     resolved=resolution.resolved,
+                    recovered_policies=resolution.recovered,
+                    truncated=resolution.truncated,
                 )
             )
 
@@ -71,10 +95,38 @@ class TerraformPlanParser(BaseParser):
             "format_version": data.get("format_version", ""),
             "terraform_version": data.get("terraform_version", ""),
         }
+        gaps: list[str] = []
+        if resolver.unmarked:
+            gaps.append(
+                f"the plan holds no after_unknown for {len(resolver.unmarked)} of "
+                f"{len(resources)} resources (the first is {resolver.unmarked[0]}): what "
+                "their planned values leave out is reported as unknown, not as absent"
+            )
+        if resolver.unreadable:
+            logger.warning(
+                "%s: the planned values of %d resource(s) are not an object (the first is "
+                "%s); they are reported as unknown and no rule is evaluated on them",
+                source_path or "The Terraform plan",
+                len(resolver.unreadable),
+                resolver.unreadable[0],
+            )
+            gaps.append(
+                f"the planned values of {len(resolver.unreadable)} of {len(resources)} "
+                f"resources are not an object (the first is {resolver.unreadable[0]}): they "
+                "cannot be read, so these resources are reported as unknown, not as "
+                "resources that set nothing"
+            )
+        if skipped:
+            gaps.append(
+                f"modules nested more than {MAX_MODULE_DEPTH} levels deep were not read (the "
+                f"first is {skipped[0]}): the resources in them were not analyzed"
+            )
+        if gaps:
+            metadata["resolution_gaps"] = gaps
         if resolver.truncated:
             logger.warning(
-                "%s holds more references than are followed; some dependencies and "
-                "references are missing, and values past the limit are reported as unknown",
+                "%s holds more references than are followed; the resources past the limit "
+                "are marked as truncated, and what was not resolved is reported as unknown",
                 source_path or "The Terraform plan",
             )
             metadata["resolution_truncated"] = True
@@ -90,16 +142,21 @@ class TerraformPlanParser(BaseParser):
         self,
         module: dict[str, Any],
         planned: list[tuple[dict[str, Any], str]],
+        skipped: list[str],
         module_prefix: str,
         depth: int = 0,
     ) -> None:
-        """Collect every resource of a module of ``planned_values``, with its module."""
+        """Collect every resource of a module of ``planned_values``, with its module.
+
+        A module nested too deeply is not read; its address is added to ``skipped``.
+        """
         if depth > MAX_MODULE_DEPTH:
             logger.warning(
                 "Module nesting depth %d exceeds limit %d - skipping",
                 depth,
                 MAX_MODULE_DEPTH,
             )
+            skipped.append(module_prefix)
             return
         for res in module.get("resources", []):
             planned.append((res, module_prefix))
@@ -107,4 +164,4 @@ class TerraformPlanParser(BaseParser):
         # Recurse into child modules
         for child in module.get("child_modules", []):
             child_addr = child.get("address", "")
-            self._walk_module(child, planned, module_prefix=child_addr, depth=depth + 1)
+            self._walk_module(child, planned, skipped, module_prefix=child_addr, depth=depth + 1)

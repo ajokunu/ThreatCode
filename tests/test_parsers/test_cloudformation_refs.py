@@ -9,6 +9,7 @@ import pytest
 
 from threatcode.ir.edges import EdgeType
 from threatcode.ir.graph import InfraGraph
+from threatcode.ir.policy_documents import OpaqueDocument, RenderedDocument
 from threatcode.ir.values import (
     MAX_ALTERNATIVES,
     Access,
@@ -28,12 +29,21 @@ from threatcode.ir.values import (
     ValueState,
     budget_for,
     elements,
+    lookup,
+    reads_of,
     text_scalar,
+    whole_unknown,
 )
 from threatcode.parsers import detect_and_parse
 from threatcode.parsers.base import ParsedOutput, ParsedResource
 from threatcode.parsers.cloudformation import CloudFormationParser
-from threatcode.parsers.cloudformation_refs import PSEUDO_PARAMETERS, TemplateResolver
+from threatcode.parsers.cloudformation_refs import (
+    LANGUAGE_EXTENSIONS,
+    PSEUDO_PARAMETERS,
+    SERVERLESS,
+    TemplateResolver,
+    template_transforms,
+)
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 TWINS = [
@@ -328,9 +338,12 @@ class TestPlainValues:
         resolved = _resolve({"Ref": "Bucket", "Other": "x"})
         assert resolved == MapValue((("Ref", text_scalar("Bucket")), ("Other", text_scalar("x"))))
 
-    def test_properties_that_are_not_a_mapping_resolve_to_nothing(self) -> None:
+    def test_properties_that_are_not_a_mapping_are_unknown_as_a_whole(self) -> None:
         resolver = TemplateResolver(TEMPLATE, budget_for(TEMPLATE))
-        assert resolver.resolve_properties("oops") == MapValue()
+        unresolved = whole_unknown(resolver.resolve_properties("oops"))
+        assert unresolved is not None
+        assert unresolved.reason is UnknownReason.MALFORMED_INPUT
+        # Properties that are missing set nothing, and that is what the template shows
         assert resolver.resolve_properties(None) == MapValue()
 
 
@@ -547,22 +560,118 @@ class TestReferencesAndEdges:
 
 
 class TestParserEdges:
-    @pytest.mark.parametrize("properties", [7, "text", ["a"]])
-    def test_properties_that_are_not_a_mapping_resolve_to_nothing(self, properties: Any) -> None:
-        # The parser passes such properties on as it always did; nothing is resolved
-        template = {"Resources": {"A": {"Type": "AWS::S3::Bucket", "Properties": properties}}}
-        (resource,) = CloudFormationParser().parse(template).resources
-        assert resource.properties == properties
-        assert resource.resolved == MapValue()
+    @pytest.mark.parametrize("properties", [7, "text", ["a"], [{"BucketName": "x"}], True])
+    def test_properties_that_are_not_a_mapping_make_the_resource_unknown(
+        self, properties: Any, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # They cannot be read, which does not show that nothing is set: the resource is
+        # unknown as a whole, and there are no raw properties to match rules on.
+        template = {
+            "Resources": {
+                "A": {"Type": "AWS::S3::Bucket", "Properties": properties},
+                "B": {"Type": "AWS::SQS::Queue", "Properties": {"QueueName": "q"}},
+            }
+        }
+        with caplog.at_level("WARNING"):
+            parsed = CloudFormationParser().parse(template, source_path="stack.yml")
+        assert [record.getMessage() for record in caplog.records] == [
+            "stack.yml: the Properties of 1 resource(s) are not a mapping (the first is A); "
+            "they are reported as unknown and no rule is evaluated on them"
+        ]
+        resource = _resource(parsed, "A")
+        assert resource.properties == {}
+        assert resource.unresolved is not None
+        assert resource.unresolved.reason is UnknownReason.MALFORMED_INPUT
+        assert resource.attribute_state("BucketName") is ValueState.UNKNOWN
         assert resource.references == {}
+        assert not resource.truncated
+        assert parsed.metadata["resolution_gaps"] == [
+            "the Properties of 1 of 2 resources are not a mapping (the first is A): they "
+            "cannot be read, so these resources are reported as unknown, not as resources "
+            "that set nothing"
+        ]
+        # The resource beside it is read as usual
+        assert _resource(parsed, "B").attribute_state("QueueName") is ValueState.KNOWN
+        assert _resource(parsed, "B").attribute_state("KmsMasterKeyId") is ValueState.ABSENT
 
-    @pytest.mark.parametrize("properties", [None, {}, [], "", 0])
+    @pytest.mark.parametrize("properties", [7, "text", ["a"], [{"BucketName": "x"}], True])
+    def test_properties_that_are_not_a_mapping_do_not_break_the_graph(
+        self, properties: Any
+    ) -> None:
+        template = {
+            "Resources": {
+                "A": {"Type": "AWS::S3::Bucket", "Properties": properties},
+                "B": {"Type": "AWS::SQS::Queue", "DependsOn": "A"},
+            }
+        }
+        graph = InfraGraph.from_parsed(CloudFormationParser().parse(template))
+        node = graph.get_node("A")
+        assert node is not None
+        assert node.properties == {}
+        assert node.unresolved is not None
+        assert node.unresolved.reason is UnknownReason.MALFORMED_INPUT
+        assert node.attribute_state("BucketName") is ValueState.UNKNOWN
+        assert node.attribute_state("Tags.0.Key") is ValueState.UNKNOWN
+        assert node.policy_document("PolicyDocument") == OpaqueDocument(
+            UnknownReason.MALFORMED_INPUT, "Properties is not a mapping"
+        )
+        assert [(edge.source, edge.target) for edge in graph.edges] == [("B", "A")]
+        assert "not a mapping" in graph.metadata["resolution_gaps"][0]
+
+    @pytest.mark.parametrize("definition", ["text", 7, ["Type"], None])
+    def test_an_entry_of_resources_that_is_not_a_mapping_is_named_as_a_gap(
+        self, definition: Any
+    ) -> None:
+        template = {
+            "Resources": {
+                "Odd": definition,
+                "Role": {"Type": "AWS::IAM::Role", "Properties": {"RoleName": {"Ref": "Odd"}}},
+            }
+        }
+        parsed = CloudFormationParser().parse(template)
+        assert [resource.address for resource in parsed.resources] == ["Role"]
+        assert parsed.metadata["resolution_gaps"] == [
+            "Resources holds 1 entries that are not a mapping (the first is Odd): they are "
+            "not resources that can be read and were not analyzed"
+        ]
+        # A reference to it is to nothing the template defines: unknown, with the reason
+        name = _resource(parsed, "Role").attribute("RoleName")
+        assert name == Scalar((Unknown(UnknownReason.UNDEFINED_REFERENCE, "Odd"),))
+
+    def test_properties_that_are_a_reference_keep_what_they_read(self) -> None:
+        template = {
+            "Resources": {
+                "A": {"Type": "AWS::S3::Bucket", "Properties": {"Ref": "B"}},
+                "B": {"Type": "AWS::SQS::Queue"},
+            }
+        }
+        resource = _resource(CloudFormationParser().parse(template), "A")
+        assert resource.unresolved == Unknown(
+            UnknownReason.MALFORMED_INPUT,
+            "Properties is not a mapping",
+            (NodeAttribute("B", "", Access.REF),),
+        )
+        assert resource.references == {(): (NodeAttribute("B", "", Access.REF),)}
+
+    @pytest.mark.parametrize("properties", [None, {}])
     def test_empty_properties_are_no_properties(self, properties: Any) -> None:
         template = {"Resources": {"A": {"Type": "AWS::S3::Bucket", "Properties": properties}}}
         (resource,) = CloudFormationParser().parse(template).resources
         assert resource.properties == {}
         assert resource.resolved == MapValue()
+        assert resource.unresolved is None
+        assert resource.attribute_state("BucketName") is ValueState.ABSENT
         assert resource.references == {}
+
+    @pytest.mark.parametrize("properties", [[], "", 0])
+    def test_empty_properties_of_the_wrong_type_are_not_no_properties(
+        self, properties: Any
+    ) -> None:
+        template = {"Resources": {"A": {"Type": "AWS::S3::Bucket", "Properties": properties}}}
+        (resource,) = CloudFormationParser().parse(template).resources
+        assert resource.properties == {}
+        assert resource.unresolved is not None
+        assert resource.attribute_state("BucketName") is ValueState.UNKNOWN
 
     def test_truncation_is_reported(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
@@ -586,3 +695,589 @@ class TestParserEdges:
 
     def test_an_ordinary_template_is_not_truncated(self, policies: ParsedOutput) -> None:
         assert "resolution_truncated" not in policies.metadata
+
+
+# -- What a transform writes is unknown, never absent -------------------------------------------
+
+INCLUDE = {"Fn::Transform": {"Name": "AWS::Include", "Parameters": {"Location": "s3://b/role.yml"}}}
+FOR_EACH = {
+    "Fn::ForEach::Policies": [
+        "Name",
+        ["Read", "Write"],
+        {"Policy${Name}": {"Fn::GetAtt": ["Bucket", "Arn"]}},
+    ]
+}
+
+
+def _role(properties: Any, **template: Any) -> ParsedOutput:
+    """A template with one role that has the given properties, beside a bucket."""
+    document = {
+        "Resources": {
+            "Bucket": {"Type": "AWS::S3::Bucket", "Properties": {"BucketName": "data"}},
+            "Role": {"Type": "AWS::IAM::Role", "Properties": properties},
+        },
+        **template,
+    }
+    return CloudFormationParser().parse(document)
+
+
+def _transform(resolved: Value | None) -> Unknown:
+    """The unknown part that says a transform writes a value."""
+    assert isinstance(resolved, Scalar), resolved
+    (unknown,) = resolved.segments
+    assert isinstance(unknown, Unknown)
+    assert unknown.reason is UnknownReason.TRANSFORM
+    return unknown
+
+
+class TestTransforms:
+    def test_properties_that_a_transform_writes_make_the_resource_unknown_not_empty(self) -> None:
+        role = _resource(_role(INCLUDE), "Role")
+        assert role.resolved != MapValue()
+        assert role.unresolved == Unknown(UnknownReason.TRANSFORM, "AWS::Include")
+        for path in ("Policies", "Policies.0.PolicyDocument", "AssumeRolePolicyDocument"):
+            assert role.attribute_state(path) is ValueState.UNKNOWN, path
+        opaque = role.policy_document("Policies.0.PolicyDocument")
+        assert isinstance(opaque, OpaqueDocument)
+        assert opaque.reason is UnknownReason.TRANSFORM
+
+    def test_a_transform_beside_stated_properties_makes_all_of_them_unknown(self) -> None:
+        # The macro receives the mapping it is a key of and returns what replaces it
+        role = _resource(
+            _role({**INCLUDE, "RoleName": "app", "Arn": {"Fn::GetAtt": ["Bucket", "Arn"]}}), "Role"
+        )
+        assert role.unresolved == Unknown(
+            UnknownReason.TRANSFORM, "AWS::Include", (_conditional(BUCKET_ARN),)
+        )
+        assert role.attribute_state("RoleName") is ValueState.UNKNOWN
+        assert role.attribute_state("Policies") is ValueState.UNKNOWN
+        # What it refers to as written is kept, as a reference that may not survive
+        assert role.references == {(): (_conditional(BUCKET_ARN),)}
+
+    def test_a_transform_inside_a_property_makes_that_mapping_unknown_and_nothing_else(
+        self,
+    ) -> None:
+        role = _resource(
+            _role({"RoleName": "app", "Tags": {**INCLUDE, "Stated": "yes"}, "Path": "/"}), "Role"
+        )
+        assert role.unresolved is None
+        assert role.attribute_state("RoleName") is ValueState.KNOWN
+        assert _transform(role.attribute("Tags")).detail == "AWS::Include"
+        assert role.attribute_state("Tags.Stated") is ValueState.UNKNOWN
+        assert role.attribute_state("Tags.Added") is ValueState.UNKNOWN
+        assert role.attribute_state("Policies") is ValueState.ABSENT
+
+    @pytest.mark.parametrize(
+        "transform",
+        [{"Name": "MyMacro"}, "MyMacro", {"Parameters": {}}, None, 7],
+        ids=["mapping", "text", "no_name", "null", "number"],
+    )
+    def test_a_transform_of_any_shape_is_never_absent(self, transform: Any) -> None:
+        role = _resource(_role({"Fn::Transform": transform, "RoleName": "app"}), "Role")
+        assert role.unresolved is not None
+        assert role.unresolved.reason is UnknownReason.TRANSFORM
+        assert role.attribute_state("Policies") is ValueState.UNKNOWN
+
+    def test_a_transform_beside_the_properties_makes_the_resource_unknown(self) -> None:
+        parsed = CloudFormationParser().parse(
+            {
+                "Resources": {
+                    "Role": {
+                        "Type": "AWS::IAM::Role",
+                        "Fn::Transform": {"Name": "AWS::Include"},
+                        "Properties": {"RoleName": "app"},
+                    }
+                }
+            }
+        )
+        role = _resource(parsed, "Role")
+        assert role.unresolved is not None
+        assert role.attribute_state("RoleName") is ValueState.UNKNOWN
+        assert role.attribute_state("Policies") is ValueState.UNKNOWN
+
+    def test_a_for_each_key_makes_the_mapping_open_and_keeps_what_it_states(self) -> None:
+        role = _resource(_role({**FOR_EACH, "RoleName": "app"}), "Role")
+        assert role.unresolved is None
+        assert role.attribute_state("RoleName") is ValueState.KNOWN
+        generated = _transform(role.attribute("Policies"))
+        assert generated.detail == "Fn::ForEach::Policies"
+        # What the body refers to holds for each generated key, which may be none
+        assert generated.reads == (_conditional(BUCKET_ARN),)
+        assert role.attribute_state("PolicyRead") is ValueState.UNKNOWN
+        assert role.resolved is not None
+        assert role.resolved.keys() == ("RoleName",)
+        assert role.references == {(): (_conditional(BUCKET_ARN),)}
+
+    def test_properties_that_are_only_a_for_each_are_unknown_as_a_whole(self) -> None:
+        role = _resource(_role(FOR_EACH), "Role")
+        assert role.unresolved is not None
+        assert role.unresolved.detail == "Fn::ForEach::Policies"
+        assert role.attribute_state("Policies") is ValueState.UNKNOWN
+
+    def test_a_for_each_inside_a_property_opens_only_that_mapping(self) -> None:
+        role = _resource(_role({"RoleName": "app", "Tags": {**FOR_EACH, "Stated": "yes"}}), "Role")
+        assert role.attribute_state("Tags.Stated") is ValueState.KNOWN
+        assert role.attribute_state("Tags.Generated") is ValueState.UNKNOWN
+        assert role.attribute_state("Tags") is ValueState.UNKNOWN
+        assert role.attribute_state("Policies") is ValueState.ABSENT
+
+    def test_a_for_each_in_resources_is_reported_as_a_gap(self) -> None:
+        parsed = CloudFormationParser().parse(
+            {
+                "Transform": LANGUAGE_EXTENSIONS,
+                "Resources": {
+                    "Bucket": {"Type": "AWS::S3::Bucket", "Properties": {"BucketName": "data"}},
+                    "Fn::ForEach::Topics": [
+                        "Name",
+                        ["a", "b"],
+                        {"Topic${Name}": {"Type": "AWS::SNS::Topic"}},
+                    ],
+                },
+            }
+        )
+        assert [r.address for r in parsed.resources] == ["Bucket"]
+        (gap,) = parsed.metadata["resolution_gaps"]
+        assert "Fn::ForEach::Topics" in gap and "not analyzed" in gap
+        # The extensions only expand what they add: the bucket is as stated
+        assert _resource(parsed, "Bucket").attribute_state("BucketName") is ValueState.KNOWN
+        assert InfraGraph.from_parsed(parsed).metadata["resolution_gaps"] == [gap]
+
+    @pytest.mark.parametrize(
+        "function",
+        [{"Fn::Length": ["a", "b"]}, {"Fn::ToJsonString": {"a": "b"}}],
+        ids=["length", "to_json_string"],
+    )
+    def test_the_functions_of_the_language_extensions_are_unknown(self, function: Any) -> None:
+        role = _resource(_role({"Value": function}, Transform=LANGUAGE_EXTENSIONS), "Role")
+        assert role.attribute_state("Value") is ValueState.UNKNOWN
+
+    @pytest.mark.parametrize(
+        "declared",
+        ["MyMacro", ["MyMacro"], [LANGUAGE_EXTENSIONS, "MyMacro"], {"Name": "AWS::Include"}, [7]],
+        ids=["text", "list", "after_a_scoped_one", "include", "unreadable"],
+    )
+    def test_a_macro_over_the_template_makes_every_resource_unknown(self, declared: Any) -> None:
+        parsed = _role(
+            {"RoleName": "app", "Arn": {"Fn::GetAtt": ["Bucket", "Arn"]}}, Transform=declared
+        )
+        for resource in parsed.resources:
+            assert resource.unresolved is not None, resource.address
+            assert resource.unresolved.reason is UnknownReason.TRANSFORM
+            assert resource.attribute_state("RoleName") is ValueState.UNKNOWN
+            assert resource.attribute_state("Policies") is ValueState.UNKNOWN
+        assert _resource(parsed, "Role").references == {(): (_conditional(BUCKET_ARN),)}
+        assert "can rewrite any part of it" in parsed.metadata["resolution_gaps"][0]
+
+    @pytest.mark.parametrize("section", ["template", "resources"])
+    def test_a_transform_key_over_the_template_or_its_resources_does_the_same(
+        self, section: str
+    ) -> None:
+        document: dict[str, Any] = {
+            "Resources": {"Role": {"Type": "AWS::IAM::Role", "Properties": {"RoleName": "app"}}}
+        }
+        target = document if section == "template" else document["Resources"]
+        target["Fn::Transform"] = {"Name": "AWS::Include", "Parameters": {"Location": "s3://b/x"}}
+        parsed = CloudFormationParser().parse(document)
+        # The transform is not a resource, and the role it may rewrite is unknown
+        assert [r.address for r in parsed.resources] == ["Role"]
+        assert _resource(parsed, "Role").attribute_state("RoleName") is ValueState.UNKNOWN
+        assert parsed.metadata["resolution_gaps"]
+
+    def test_the_language_extensions_alone_leave_ordinary_resources_as_stated(self) -> None:
+        parsed = _role({"RoleName": "app"}, Transform=LANGUAGE_EXTENSIONS)
+        role = _resource(parsed, "Role")
+        assert role.attribute_state("RoleName") is ValueState.KNOWN
+        assert role.attribute_state("Policies") is ValueState.ABSENT
+        assert "resolution_gaps" not in parsed.metadata
+
+    def test_the_serverless_transform_opens_serverless_resources_only(self) -> None:
+        parsed = CloudFormationParser().parse(
+            {
+                "Transform": SERVERLESS,
+                "Resources": {
+                    "Bucket": {"Type": "AWS::S3::Bucket", "Properties": {"BucketName": "data"}},
+                    "Function": {
+                        "Type": "AWS::Serverless::Function",
+                        "Properties": {"Handler": "app.handler", "Policies": ["AmazonS3ReadOnly"]},
+                    },
+                },
+            }
+        )
+        function = _resource(parsed, "Function")
+        assert function.unresolved is None
+        assert function.attribute_state("Handler") is ValueState.KNOWN
+        assert function.attribute_state("Policies.0") is ValueState.KNOWN
+        # What the resource does not state is set by the transform, so it is not absent
+        assert _transform(function.attribute("Role")).detail == SERVERLESS
+        assert function.attribute_state("Runtime") is ValueState.UNKNOWN
+        # A resource that no serverless resource refers to is left as stated
+        bucket = _resource(parsed, "Bucket")
+        assert bucket.attribute_state("BucketName") is ValueState.KNOWN
+        assert bucket.attribute_state("VersioningConfiguration") is ValueState.ABSENT
+        assert "generated resources" in parsed.metadata["resolution_gaps"][0]
+
+    def _served(self, **extra: Any) -> ParsedOutput:
+        """A function with an S3 event on one bucket; the transform writes into that bucket."""
+        return CloudFormationParser().parse(
+            {
+                "Transform": SERVERLESS,
+                "Resources": {
+                    "Uploads": {
+                        "Type": "AWS::S3::Bucket",
+                        "Properties": {
+                            "BucketName": "uploads",
+                            "NotificationConfiguration": {
+                                "TopicConfigurations": [{"Event": "s3:ObjectRemoved:*"}]
+                            },
+                            "Tags": [{"Key": "team", "Value": "data"}],
+                        },
+                    },
+                    "Archive": {"Type": "AWS::S3::Bucket", "Properties": {"BucketName": "old"}},
+                    "Function": {
+                        "Type": "AWS::Serverless::Function",
+                        "Properties": {
+                            "Handler": "app.handler",
+                            "Events": {
+                                "Created": {
+                                    "Type": "S3",
+                                    "Properties": {
+                                        "Bucket": {"Ref": "Uploads"},
+                                        "Events": "s3:ObjectCreated:*",
+                                    },
+                                }
+                            },
+                        },
+                    },
+                },
+                **extra,
+            }
+        )
+
+    def test_a_resource_a_serverless_resource_refers_to_is_open_at_every_level(self) -> None:
+        # The deployed bucket has a NotificationConfiguration.LambdaConfigurations that
+        # the template does not state: the S3 event source writes it into the bucket
+        parsed = self._served()
+        uploads = _resource(parsed, "Uploads")
+        assert uploads.unresolved is None
+        added = uploads.attribute("NotificationConfiguration.LambdaConfigurations")
+        assert _transform(added).detail == (
+            f"{SERVERLESS} can write into a resource that a serverless resource refers to"
+        )
+        for path in (
+            "NotificationConfiguration",
+            "NotificationConfiguration.LambdaConfigurations",
+            "NotificationConfiguration.TopicConfigurations",
+            "NotificationConfiguration.TopicConfigurations.1",
+            "NotificationConfiguration.TopicConfigurations.0.Filter",
+            "Tags",
+            "Tags.1",
+            "VersioningConfiguration",
+        ):
+            assert uploads.attribute_state(path) is ValueState.UNKNOWN, path
+        # What the template states is still what it states
+        for path in (
+            "BucketName",
+            "NotificationConfiguration.TopicConfigurations.0.Event",
+            "Tags.0.Key",
+        ):
+            assert uploads.attribute_state(path) is ValueState.KNOWN, path
+        assert "writes into a resource" in parsed.metadata["resolution_gaps"][0]
+
+    def test_a_resource_no_serverless_resource_refers_to_is_left_as_stated(self) -> None:
+        archive = _resource(self._served(), "Archive")
+        assert archive.resolved == MapValue((("BucketName", text_scalar("old")),))
+        assert archive.attribute_state("NotificationConfiguration") is ValueState.ABSENT
+
+    def test_without_the_serverless_transform_a_reference_opens_nothing(self) -> None:
+        # The type alone does nothing: CloudFormation rejects it without the transform
+        parsed = self._served(Transform=LANGUAGE_EXTENSIONS)
+        uploads = _resource(parsed, "Uploads")
+        assert uploads.attribute_state("NotificationConfiguration") is ValueState.KNOWN
+        assert uploads.attribute_state("VersioningConfiguration") is ValueState.ABSENT
+
+    def test_a_linked_resource_is_never_absent_under_any_budget(self) -> None:
+        full = self._served()
+        template = {
+            "Transform": SERVERLESS,
+            "Resources": {
+                "Uploads": {"Type": "AWS::S3::Bucket", "Properties": {"Tags": [{"Key": "k"}]}},
+                "Function": {
+                    "Type": "AWS::Serverless::Function",
+                    "Properties": {"Environment": {"Variables": {"B": {"Ref": "Uploads"}}}},
+                },
+            },
+        }
+        assert full.metadata.get("resolution_truncated") is None
+        cut_seen = False
+        for limit in range(60):
+            parsed = CloudFormationParser(budget_limit=limit).parse(template)
+            uploads = _resource(parsed, "Uploads")
+            for path in ("Tags", "Tags.1", "Tags.0.Value", "NotificationConfiguration"):
+                assert uploads.attribute_state(path) is ValueState.UNKNOWN, (limit, path)
+            cut_seen = cut_seen or bool(parsed.metadata.get("resolution_truncated"))
+            if not parsed.metadata.get("resolution_truncated"):
+                assert uploads.attribute_state("Tags.0.Key") is ValueState.KNOWN
+        assert cut_seen
+
+    def test_globals_make_a_serverless_resource_unknown_as_a_whole(self) -> None:
+        # Globals are merged into the mappings and lists a resource states, too
+        parsed = CloudFormationParser().parse(
+            {
+                "Transform": [SERVERLESS],
+                "Globals": {"Function": {"Environment": {"Variables": {"STAGE": "prod"}}}},
+                "Resources": {
+                    "Bucket": {"Type": "AWS::S3::Bucket", "Properties": {"BucketName": "data"}},
+                    "Function": {
+                        "Type": "AWS::Serverless::Function",
+                        "Properties": {
+                            "Handler": "app.handler",
+                            "Environment": {"Variables": {"TABLE": {"Ref": "Bucket"}}},
+                        },
+                    },
+                },
+            }
+        )
+        function = _resource(parsed, "Function")
+        assert function.unresolved is not None
+        assert "Globals" in function.unresolved.detail
+        assert function.attribute_state("Environment.Variables.STAGE") is ValueState.UNKNOWN
+        assert function.attribute_state("Handler") is ValueState.UNKNOWN
+        assert function.references == {(): (_conditional(BUCKET_REF),)}
+        assert _resource(parsed, "Bucket").attribute_state("BucketName") is ValueState.KNOWN
+
+    def test_a_serverless_resource_with_a_for_each_keeps_the_reason_it_already_has(self) -> None:
+        parsed = CloudFormationParser().parse(
+            {
+                "Transform": [LANGUAGE_EXTENSIONS, SERVERLESS],
+                "Resources": {
+                    "Bucket": {"Type": "AWS::S3::Bucket"},
+                    "Function": {
+                        "Type": "AWS::Serverless::Function",
+                        "Properties": {**FOR_EACH, "Handler": "app.handler"},
+                    },
+                },
+            }
+        )
+        function = _resource(parsed, "Function")
+        assert function.attribute_state("Handler") is ValueState.KNOWN
+        assert _transform(function.attribute("Runtime")).detail == "Fn::ForEach::Policies"
+
+    def test_no_value_in_place_of_the_properties_sets_nothing(self) -> None:
+        role = _resource(_role({"Ref": "AWS::NoValue"}), "Role")
+        assert role.resolved == MapValue()
+        assert role.unresolved is None
+        assert role.attribute_state("Policies") is ValueState.ABSENT
+
+    def test_what_the_transforms_of_a_template_mean(self) -> None:
+        assert template_transforms({}).names == ()
+        scoped = template_transforms({"Transform": [LANGUAGE_EXTENSIONS, SERVERLESS]})
+        assert scoped.rewriting == () and scoped.serverless and not scoped.serverless_globals
+        macro = template_transforms({"Transform": ["A", {"Name": "B"}, "A"]})
+        assert macro.names == ("A", "B", "A")
+        assert macro.rewriting == ("A", "B")
+
+
+class TestDynamicReferences:
+    """{{resolve:...}} is replaced when the stack is deployed: its text is not the value."""
+
+    def _dynamic(self, detail: str = "", *reads: NodeAttribute) -> Unknown:
+        return Unknown(UnknownReason.DYNAMIC_REFERENCE, detail, reads)
+
+    def test_a_dynamic_reference_is_unknown_not_the_text_the_template_states(self) -> None:
+        secret = "{{resolve:secretsmanager:prod/db:SecretString:password}}"
+        assert _segments(secret) == (self._dynamic("secretsmanager:prod/db:SecretString:password"),)
+        role = _resource(_role({"Password": secret, "Plain": "{{not}} one"}), "Role")
+        assert role.attribute_state("Password") is ValueState.UNKNOWN
+        assert role.attribute_state("Plain") is ValueState.KNOWN
+        assert "resolve" in UnknownReason.DYNAMIC_REFERENCE.explanation
+
+    def test_the_text_around_a_reference_stays(self) -> None:
+        assert _segments("postgres://app:{{resolve:ssm-secure:/db/password}}@db/app") == (
+            Literal("postgres://app:"),
+            self._dynamic("ssm-secure:/db/password"),
+            Literal("@db/app"),
+        )
+        assert _segments("{{resolve:ssm:/a}}-{{resolve:ssm:/b}}") == (
+            self._dynamic("ssm:/a"),
+            Literal("-"),
+            self._dynamic("ssm:/b"),
+        )
+
+    def test_a_reference_put_together_from_text_is_found_in_the_whole(self) -> None:
+        joined = {"Fn::Join": ["", ["{{resolve:ssm:", "/a/b", "}}"]]}
+        assert _segments(joined) == (self._dynamic("ssm:/a/b"),)
+        substituted = {"Fn::Sub": "a-{{resolve:ssm:/x}}-${AWS::Region}"}
+        assert _segments(substituted) == (
+            Literal("a-"),
+            self._dynamic("ssm:/x"),
+            Literal("-"),
+            PseudoParameter("AWS::Region"),
+        )
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            {"Fn::Join": ["", ["{{resolve:ssm:", {"Ref": "Stage"}, "}}"]]},
+            {"Fn::Sub": "{{resolve:ssm:/${Bucket}/x}}"},
+            "{{resolve:ssm:/never/closed",
+            {"Fn::Join": ["", ["x{{resolve:ssm:/a}}y{{resolve:ssm:", {"Ref": "Bucket"}]]},
+        ],
+        ids=["around_a_parameter", "around_a_resource", "not_closed", "second_one_open"],
+    )
+    def test_a_reference_that_cannot_be_placed_makes_the_whole_value_unknown(
+        self, value: Any
+    ) -> None:
+        (segment,) = _segments(value)
+        assert isinstance(segment, Unknown)
+        assert segment.reason is UnknownReason.DYNAMIC_REFERENCE
+
+    def test_what_the_value_reads_is_kept(self) -> None:
+        assert _segments({"Fn::Sub": "{{resolve:ssm:/${Bucket}/x}}"}) == (
+            self._dynamic("", BUCKET_REF),
+        )
+
+    def test_a_number_or_a_boolean_is_never_a_reference(self) -> None:
+        assert _resolve(7) == text_scalar("7")
+        assert _resolve(True) == text_scalar("true")
+
+
+# -- The budget: what is not resolved is unknown, and the truncation is visible -----------------
+
+
+def _wide_template(resources: int) -> dict[str, Any]:
+    """Roles that each hold a policy; the last one allows everything."""
+    names = [f"Role{index}" for index in range(resources)]
+    return {
+        "Resources": {
+            name: {
+                "Type": "AWS::IAM::Role",
+                "Properties": {
+                    "RoleName": name,
+                    "Policies": [
+                        {
+                            "PolicyName": "inline",
+                            "PolicyDocument": {
+                                "Version": "2012-10-17",
+                                "Statement": [
+                                    {
+                                        "Effect": "Allow",
+                                        "Action": "*" if name == names[-1] else "s3:GetObject",
+                                        "Resource": [
+                                            {"Fn::Sub": f"arn:aws:s3:::{peer}/*"} for peer in names
+                                        ],
+                                    }
+                                ],
+                            },
+                        }
+                    ],
+                },
+            }
+            for name in names
+        }
+    }
+
+
+class TestBudgetNeverHides:
+    DOCUMENT = "Policies.0.PolicyDocument"
+
+    def test_a_policy_past_the_budget_is_unknown_not_absent(self) -> None:
+        template = _wide_template(30)
+        full = CloudFormationParser().parse(template)
+        last = _resource(full, "Role29")
+        assert last.attribute(f"{self.DOCUMENT}.Statement.0.Action") == text_scalar("*")
+        assert "resolution_truncated" not in full.metadata
+
+        cut = CloudFormationParser(budget_limit=400).parse(template)
+        assert cut.metadata["resolution_truncated"] is True
+        last = _resource(cut, "Role29")
+        assert last.resolved != MapValue()
+        assert last.attribute_state("Policies") is ValueState.UNKNOWN
+        assert last.attribute_state(f"{self.DOCUMENT}.Statement.0.Action") is ValueState.UNKNOWN
+        assert last.unresolved == Unknown(UnknownReason.BUDGET)
+        opaque = last.policy_document(self.DOCUMENT)
+        assert isinstance(opaque, OpaqueDocument)
+        assert opaque.reason is UnknownReason.BUDGET
+
+    def test_the_resources_before_the_cut_are_whole_and_the_others_are_marked(self) -> None:
+        cut = CloudFormationParser(budget_limit=400).parse(_wide_template(30))
+        states = [resource.truncated for resource in cut.resources]
+        first_cut = states.index(True)
+        assert 0 < first_cut < len(states)
+        assert states == [False] * first_cut + [True] * (len(states) - first_cut)
+        whole = cut.resources[first_cut - 1]
+        document = whole.policy_document(self.DOCUMENT)
+        assert isinstance(document, RenderedDocument)
+        assert lookup(document.document, "Statement.0.Action") == text_scalar("s3:GetObject")
+        # The resource the budget ran out in is cut short, not emptied
+        partial = cut.resources[first_cut]
+        assert partial.attribute_state("RoleName") is not ValueState.ABSENT
+        assert partial.attribute_state(self.DOCUMENT) is ValueState.UNKNOWN
+
+    def test_the_truncation_reaches_the_graph(self) -> None:
+        cut = CloudFormationParser(budget_limit=400).parse(_wide_template(30))
+        graph = InfraGraph.from_parsed(cut)
+        assert graph.metadata["resolution_truncated"] is True
+        truncated = graph.truncated_nodes()
+        assert [node.id for node in truncated] == [r.address for r in cut.resources if r.truncated]
+        node = graph.get_node("Role29")
+        assert node is not None and node.truncated
+        assert node.unresolved == Unknown(UnknownReason.BUDGET)
+        # Nothing of this is in the serialized graph, which the goldens record
+        assert "truncated" not in str(graph.to_dict())
+
+    def test_a_template_within_the_budget_marks_nothing(self) -> None:
+        full = CloudFormationParser().parse(_wide_template(30))
+        assert not any(resource.truncated for resource in full.resources)
+        graph = InfraGraph.from_parsed(full)
+        assert graph.truncated_nodes() == []
+        assert "resolution_truncated" not in graph.metadata
+
+    @pytest.mark.parametrize("limit", [0, 1, 2, 5, 17, 60, 200, 399])
+    def test_no_stated_property_reads_as_absent_under_any_small_budget(self, limit: int) -> None:
+        template = _wide_template(12)
+        cut = CloudFormationParser(budget_limit=limit).parse(template)
+        for resource in cut.resources:
+            for path in ("RoleName", "Policies", "Policies.0.PolicyName", self.DOCUMENT):
+                assert resource.attribute_state(path) is not ValueState.ABSENT, (limit, path)
+
+    def test_a_join_past_the_budget_is_unknown(self) -> None:
+        value = {"Fn::Join": ["", [{"Ref": "Bucket"}, "/", {"Ref": "Queue"}, "/*"]]}
+        resolver = TemplateResolver(TEMPLATE, budget_for(value, 4))
+        resolved = resolver.resolve_properties({"Value": value, "After": "x"})
+        assert lookup(resolved, "Value") is not None
+        assert _unknown_reasons(lookup(resolved, "Value")) == {UnknownReason.BUDGET}
+        assert lookup(resolved, "After") is not None
+
+
+def _unknown_reasons(value: Value | None) -> set[UnknownReason]:
+    assert isinstance(value, Scalar)
+    return {segment.reason for segment in value.segments if isinstance(segment, Unknown)}
+
+
+class TestWideJoins:
+    def test_a_join_of_many_members_is_one_literal(self) -> None:
+        members = [f"m{index}" for index in range(2_000)]
+        resolved = _resolve({"Fn::Join": [",", members]})
+        assert resolved == text_scalar(",".join(members))
+
+    def test_a_join_of_references_keeps_every_segment_in_order(self) -> None:
+        members: list[Any] = []
+        for index in range(300):
+            members.extend([f"t{index}", {"Ref": "Bucket"}])
+        segments = _segments({"Fn::Join": ["-", members]})
+        assert len(segments) == 600
+        assert segments[0] == Literal("t0-")
+        assert segments[1] == BUCKET_REF
+        assert segments[-1] == BUCKET_REF
+        assert reads_of(Scalar(segments)) == (BUCKET_REF,)
+
+    def test_alternatives_inside_a_wide_join_are_all_kept(self) -> None:
+        condition = {"Fn::If": ["IsProd", "prod", "dev"]}
+        members = [*("x" for _ in range(200)), condition, *("y" for _ in range(200))]
+        resolved = _resolve({"Fn::Join": ["", members]})
+        assert resolved == Choice(
+            (
+                text_scalar("x" * 200 + "prod" + "y" * 200),
+                text_scalar("x" * 200 + "dev" + "y" * 200),
+            )
+        )

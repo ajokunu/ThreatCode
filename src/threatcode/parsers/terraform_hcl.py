@@ -6,10 +6,23 @@ with an interpolation in it) is unknown in the resolved properties of the resour
 the reason "raw .tf files are not evaluated, scan the plan JSON instead". That covers
 every IAM policy that is not a plain string. No reference between resources is followed,
 so ``references`` and ``dependencies`` stay empty; a plan JSON carries both.
+
+A ``dynamic "name"`` block generates ``name`` blocks from an expression, so how many
+there are and what they hold is not in the file. The attribute ``name`` is then an open
+list: the blocks written out are its items, and what the dynamic block adds is unknown.
+``dynamic`` itself is not an attribute of the resource.
+
+When the resolution budget runs out, what was not resolved is unknown with the reason
+"budget", never absent, and the resource has ``truncated`` set.
+
+A resource whose body is not a mapping, which python-hcl2 does not produce, cannot be
+read: it is unknown as a whole with the reason "malformed_input", never a resource that
+sets nothing, and ``metadata["resolution_gaps"]`` says so.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Mapping
 from pathlib import Path
@@ -30,8 +43,11 @@ from threatcode.ir.values import (
     budget_for,
     literal_text,
     text_scalar,
+    unknown_map,
 )
 from threatcode.parsers.base import BaseParser, ParsedOutput, ParsedResource
+
+logger = logging.getLogger(__name__)
 
 # python-hcl2 writes every expression as interpolation text. An interpolation starts with
 # a dollar sign and an opening brace, a template directive with a percent sign and an
@@ -42,10 +58,23 @@ _EXPRESSION: Final = re.compile(
     rf"(?<!\$){re.escape(_INTERPOLATION)}|(?<!%){re.escape(_DIRECTIVE)}"
 )
 _NOT_EVALUATED: Final = Scalar((Unknown(UnknownReason.HCL_NOT_EVALUATED),))
+_UNREADABLE_BODY: Final = unknown_map(
+    UnknownReason.MALFORMED_INPUT, "the body of the resource is not a mapping"
+)
+# The key under which python-hcl2 lists the dynamic blocks of a body, each as a mapping
+# from the name of the blocks it generates to its for_each and content
+_DYNAMIC: Final = "dynamic"
 
 
 class TerraformHCLParser(BaseParser):
-    """Parse raw .tf files via python-hcl2 (fallback when plan JSON unavailable)."""
+    """Parse raw .tf files via python-hcl2 (fallback when plan JSON unavailable).
+
+    ``budget_limit`` replaces the resolution budget that is sized by the file, in units;
+    see ``threatcode.ir.values``.
+    """
+
+    def __init__(self, budget_limit: int | None = None) -> None:
+        self._budget_limit = budget_limit
 
     def parse(self, data: Any, source_path: str = "") -> ParsedOutput:
         if not isinstance(data, dict):
@@ -68,7 +97,8 @@ class TerraformHCLParser(BaseParser):
 
     def _extract_resources(self, data: dict[str, Any], source_path: str) -> ParsedOutput:
         resources: list[ParsedResource] = []
-        budget = budget_for(data)
+        malformed: list[str] = []
+        budget = budget_for(data, self._budget_limit)
 
         for block in data.get("resource", []):
             if not isinstance(block, dict):
@@ -77,7 +107,13 @@ class TerraformHCLParser(BaseParser):
                 if not isinstance(instances, dict):
                     continue
                 for name, config in instances.items():
-                    props = config if isinstance(config, dict) else {}
+                    if isinstance(config, dict):
+                        props = config
+                        resolved = resolve_hcl_properties(props, budget)
+                    else:
+                        props = {}
+                        resolved = _UNREADABLE_BODY
+                        malformed.append(f"{rtype}.{name}")
                     resources.append(
                         ParsedResource(
                             resource_type=rtype,
@@ -86,21 +122,46 @@ class TerraformHCLParser(BaseParser):
                             provider=_infer_provider(rtype),
                             properties=props,
                             source_location=source_path,
-                            resolved=resolve_hcl_properties(props, budget),
+                            resolved=resolved,
+                            truncated=budget.exhausted,
                         )
                     )
 
+        metadata: dict[str, Any] = {}
+        if malformed:
+            logger.warning(
+                "%s: the bodies of %d resource(s) are not a mapping (the first is %s); they "
+                "are reported as unknown and no rule is evaluated on them",
+                source_path or "The Terraform file",
+                len(malformed),
+                malformed[0],
+            )
+            metadata["resolution_gaps"] = [
+                f"the bodies of {len(malformed)} of {len(resources)} resources are not a "
+                f"mapping (the first is {malformed[0]}): they cannot be read, so these "
+                "resources are reported as unknown, not as resources that set nothing"
+            ]
+        if budget.exhausted:
+            metadata["resolution_truncated"] = True
         return ParsedOutput(
             resources=resources,
             source_path=source_path,
             format_type="terraform_hcl",
+            metadata=metadata,
         )
 
 
 def resolve_hcl_properties(properties: Mapping[str, Any], budget: ResolutionBudget) -> MapValue:
-    """The properties of an HCL resource, with every expression marked as not evaluated."""
+    """The properties of an HCL resource, with every expression marked as not evaluated.
+
+    Properties that were not reached because the budget ran out are unknown as a whole.
+    """
+    if budget.exhausted:
+        return unknown_map(UnknownReason.BUDGET)
     value = _resolve(properties, budget, 0)
-    return value if isinstance(value, MapValue) else MapValue()
+    if isinstance(value, MapValue):
+        return value
+    return MapValue((), value) if isinstance(value, Scalar) else unknown_map(UnknownReason.BUDGET)
 
 
 def _resolve(node: object, budget: ResolutionBudget, depth: int) -> Value | None:
@@ -120,23 +181,59 @@ def _resolve(node: object, budget: ResolutionBudget, depth: int) -> Value | None
     if depth >= MAX_VALUE_DEPTH:
         return TOO_DEEP
     if isinstance(node, Mapping):
+        generated = _dynamic_blocks(node)
         entries: list[tuple[str, Value]] = []
         for key, child in node.items():
+            if budget.exhausted:
+                # The keys that were not reached are unknown, not missing
+                return MapValue(tuple(entries), OVER_BUDGET)
+            if generated and key == _DYNAMIC:
+                continue
             value = _resolve(child, budget, depth + 1)
+            if key in generated:
+                value = _with_generated(value, generated.pop(key))
             if value is not None:
                 entries.append((str(key), value))
-            if budget.exhausted:
-                break
+        # Blocks that only a dynamic block makes
+        entries.extend((name, ListValue((), unknown)) for name, unknown in generated.items())
         return MapValue(tuple(entries))
     if isinstance(node, (list, tuple)):
         items: list[Value] = []
         for child in node:
+            if budget.exhausted:
+                return ListValue(tuple(items), OVER_BUDGET)
             value = _resolve(child, budget, depth + 1)
             items.append(value if value is not None else Scalar())
-            if budget.exhausted:
-                break
         return ListValue(tuple(items))
     return text_scalar(str(node))
+
+
+def _dynamic_blocks(body: Mapping[Any, Any]) -> dict[str, Scalar]:
+    """The names of the blocks that the dynamic blocks of a body generate.
+
+    Each comes with the unknown value that stands for the generated blocks. A
+    ``dynamic`` key that does not have the shape python-hcl2 gives dynamic blocks is an
+    ordinary attribute, and nothing is returned for it.
+    """
+    listed = body.get(_DYNAMIC)
+    if not isinstance(listed, list) or not listed:
+        return {}
+    names: dict[str, Scalar] = {}
+    for entry in listed:
+        if not isinstance(entry, Mapping) or not all(isinstance(name, str) for name in entry):
+            return {}
+        for name in entry:
+            detail = f'the blocks a dynamic "{name}" block generates'
+            names[name] = Scalar((Unknown(UnknownReason.HCL_NOT_EVALUATED, detail),))
+    return names
+
+
+def _with_generated(written: Value | None, generated: Scalar) -> Value:
+    """The blocks written out under a name, followed by what a dynamic block adds."""
+    if isinstance(written, ListValue):
+        return written if written.rest is not None else ListValue(written.items, generated)
+    # Not a list of blocks: what the name holds as a whole depends on the dynamic block
+    return generated
 
 
 def _infer_provider(resource_type: str) -> str:

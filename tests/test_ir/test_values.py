@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
 
 from threatcode.ir.nodes import InfraNode, NodeCategory, TrustZone
+from threatcode.ir.policy_documents import (
+    OpaqueDocument,
+    Provenance,
+    RecoveredDocument,
+    RenderedDocument,
+    policy_document,
+)
 from threatcode.ir.values import (
     BASE_BUDGET,
     BUDGET_PER_INPUT_VALUE,
@@ -14,6 +22,7 @@ from threatcode.ir.values import (
     OVER_BUDGET,
     TOO_DEEP,
     Access,
+    AnyInstance,
     Certainty,
     Choice,
     Element,
@@ -21,9 +30,12 @@ from threatcode.ir.values import (
     Literal,
     MapValue,
     NodeAttribute,
+    NodeKey,
+    NodeScope,
     PseudoParameter,
     ResolutionBudget,
     Scalar,
+    Unfollowed,
     Unknown,
     UnknownReason,
     ValueState,
@@ -36,10 +48,17 @@ from threatcode.ir.values import (
     literal_value,
     lookup,
     node_attributes,
+    node_scope,
     parse_path,
+    reads_of,
     scalar,
+    size_of,
     state_of,
+    strongest,
     text_scalar,
+    unknown_map,
+    weaken,
+    whole_unknown,
 )
 from threatcode.parsers.base import ParsedResource
 
@@ -363,6 +382,32 @@ class TestAttributeOnResourcesAndNodes:
         assert resource.attribute_state("x") is ValueState.ABSENT
         assert resource.attribute_state("spec.replicas.deeper") is ValueState.ABSENT
 
+    @pytest.mark.parametrize("properties", [["a"], "text", 7, None])
+    def test_raw_properties_that_are_not_a_mapping_are_unknown_not_absent(
+        self, properties: Any
+    ) -> None:
+        # No parser resolved them and they cannot be read: that does not show that
+        # nothing is set
+        resource = ParsedResource(
+            resource_type="custom_widget",
+            address="custom_widget.a",
+            name="a",
+            provider="custom",
+            properties=properties,
+        )
+        assert resource.resolved is None
+        unreadable = Unknown(
+            UnknownReason.MALFORMED_INPUT, "the properties of the resource are not a mapping"
+        )
+        assert resource.unresolved == unreadable
+        assert "does not have the documented shape" in unreadable.explanation
+        for path in ("spec", "spec.replicas", ("containers", 0, "image"), ()):
+            assert resource.attribute(path) == Scalar((unreadable,)), path
+            assert resource.attribute_state(path) is ValueState.UNKNOWN, path
+        document = resource.policy_document("policy")
+        assert isinstance(document, OpaqueDocument)
+        assert document.reason is UnknownReason.MALFORMED_INPUT
+
     def test_infra_node_has_the_same_lookup(self) -> None:
         node = InfraNode(
             id="a",
@@ -390,3 +435,374 @@ class TestAttributeOnResourcesAndNodes:
         assert node.references == {}
         assert node.resolved is None
         assert attribute_value(None, {}, "anything") is None
+
+
+# -- Open containers: a key that is not listed is unknown, not absent -------------------------
+
+TRANSFORMED = Scalar((Unknown(UnknownReason.TRANSFORM, "Fn::ForEach::Topics"),))
+
+
+class TestOpenContainers:
+    OPEN = MapValue((("RoleName", text_scalar("app")),), TRANSFORMED)
+
+    def test_a_key_an_open_mapping_does_not_list_is_unknown(self) -> None:
+        assert self.OPEN.get("Policies") == TRANSFORMED
+        assert lookup(self.OPEN, "Policies") == TRANSFORMED
+        assert state_of(lookup(self.OPEN, "Policies.0.PolicyDocument")) is ValueState.UNKNOWN
+
+    def test_a_key_a_closed_mapping_does_not_list_is_absent(self) -> None:
+        closed = MapValue(self.OPEN.entries)
+        assert closed.get("Policies") is None
+        assert state_of(lookup(closed, "Policies")) is ValueState.ABSENT
+
+    def test_what_an_open_mapping_lists_keeps_its_own_state(self) -> None:
+        assert self.OPEN.keys() == ("RoleName",)
+        assert state_of(lookup(self.OPEN, "RoleName")) is ValueState.KNOWN
+
+    def test_an_open_container_is_never_known_as_a_whole(self) -> None:
+        assert state_of(self.OPEN) is ValueState.UNKNOWN
+        assert state_of(MapValue((("a", self.OPEN),))) is ValueState.UNKNOWN
+        assert state_of(ListValue((text_scalar("a"),), OVER_BUDGET)) is ValueState.UNKNOWN
+        assert state_of(ListValue((text_scalar("a"),))) is ValueState.KNOWN
+
+    def test_an_index_past_the_items_of_an_open_list_is_unknown(self) -> None:
+        cut = ListValue((text_scalar("a"),), OVER_BUDGET)
+        assert lookup(cut, "0") == text_scalar("a")
+        assert lookup(cut, "1") == OVER_BUDGET
+        assert lookup(cut, (7, "deeper")) == OVER_BUDGET
+        assert lookup(cut, "-1") is None
+        assert lookup(ListValue((text_scalar("a"),)), "1") is None
+
+    def test_the_rest_of_an_open_list_is_its_last_member(self) -> None:
+        cut = ListValue((text_scalar("a"), text_scalar("b")), OVER_BUDGET)
+        assert elements(cut) == (
+            Element(text_scalar("a"), True),
+            Element(text_scalar("b"), True),
+            Element(OVER_BUDGET, True),
+        )
+
+    def test_what_the_rest_reads_is_read_by_the_container(self) -> None:
+        rest = Scalar((Unknown(UnknownReason.TRANSFORM, "macro", (BUCKET_ARN,)),))
+        value = MapValue((("a", Scalar((ROLE_REF,))),), rest)
+        assert reads_of(value) == (ROLE_REF, BUCKET_ARN)
+        assert collect_references(MapValue((("Inner", value),))) == {
+            ("Inner",): (BUCKET_ARN,),
+            ("Inner", "a"): (ROLE_REF,),
+        }
+        assert size_of(value) > size_of(MapValue(value.entries))
+
+    def test_a_value_cut_short_by_the_budget_is_open_not_shorter(self) -> None:
+        data = {f"k{index}": index for index in range(50)}
+        for limit in range(51):
+            value = literal_value(data, ResolutionBudget(limit))
+            for key in data:
+                assert state_of(lookup(value, key)) is not ValueState.ABSENT, (limit, key)
+        members = list(range(50))
+        for limit in range(51):
+            value = literal_value(members, ResolutionBudget(limit))
+            for index in range(50):
+                assert state_of(lookup(value, (index,))) is not ValueState.ABSENT, (limit, index)
+
+    def test_the_budget_reason_is_carried_by_what_was_cut(self) -> None:
+        value = literal_value({"a": {"b": 1, "c": 2}, "d": 3}, ResolutionBudget(3))
+        assert lookup(value, "a.b") == text_scalar("1")
+        for path in ("a.c", "d"):
+            found = lookup(value, path)
+            assert isinstance(found, Scalar)
+            (unknown,) = found.segments
+            assert isinstance(unknown, Unknown) and unknown.reason is UnknownReason.BUDGET
+
+
+# -- A resource that is unknown as a whole ------------------------------------------------------
+
+
+class TestWholeUnknown:
+    def test_every_attribute_of_a_resource_that_is_unknown_as_a_whole_is_unknown(self) -> None:
+        resolved = unknown_map(UnknownReason.TRANSFORM, "AWS::Include", (BUCKET_ARN,))
+        resource = ParsedResource(
+            resource_type="aws_iam_role",
+            address="Role",
+            name="Role",
+            provider="aws",
+            properties={"Fn::Transform": {"Name": "AWS::Include"}},
+            resolved=resolved,
+            references=collect_references(resolved),
+        )
+        unresolved = resource.unresolved
+        assert unresolved == Unknown(UnknownReason.TRANSFORM, "AWS::Include", (BUCKET_ARN,))
+        assert "transform" in unresolved.explanation and "AWS::Include" in unresolved.explanation
+        for path in ("Policies", "Policies.0.PolicyDocument.Statement", "AssumeRolePolicyDocument"):
+            assert resource.attribute_state(path) is ValueState.UNKNOWN, path
+        # What it reads as written is kept, at the path of the resource itself
+        assert resource.references == {(): (BUCKET_ARN,)}
+
+    def test_a_resource_with_resolved_properties_is_not_unknown_as_a_whole(self) -> None:
+        assert whole_unknown(None) is None
+        assert whole_unknown(MapValue()) is None
+        assert whole_unknown(MapValue((("a", text_scalar("x")),))) is None
+        # Open, but with entries: only what it does not list is unknown
+        assert whole_unknown(MapValue((("a", text_scalar("x")),), TRANSFORMED)) is None
+
+    def test_the_state_is_readable_on_a_graph_node(self) -> None:
+        node = InfraNode(
+            id="Role",
+            resource_type="aws_iam_role",
+            name="Role",
+            category=NodeCategory.IAM,
+            trust_zone=TrustZone.MANAGEMENT,
+            resolved=unknown_map(UnknownReason.BUDGET),
+            truncated=True,
+        )
+        assert node.unresolved == Unknown(UnknownReason.BUDGET)
+        assert node.attribute_state("anything.at.all") is ValueState.UNKNOWN
+
+
+# -- Reads: identity apart from certainty, unknown reach, what was not followed ----------------
+
+MEMORY = 'aws_bedrockagentcore_memory.agent["billing"]'
+OWN = NodeAttribute(MEMORY, "", Access.OBJECT, Certainty.CONDITIONAL)
+REACH = AnyInstance(
+    "aws_bedrockagentcore_memory.agent",
+    (MEMORY, 'aws_bedrockagentcore_memory.agent["support"]'),
+)
+LOCAL = Unfollowed(UnknownReason.LOCAL_VALUE, "local.role_arn")
+
+
+class TestReads:
+    def test_the_key_of_a_reference_leaves_its_certainty_out(self) -> None:
+        definite = NodeAttribute("Bucket", "Arn", Access.GET_ATT)
+        conditional = NodeAttribute("Bucket", "Arn", Access.GET_ATT, Certainty.CONDITIONAL)
+        assert definite != conditional
+        assert definite.key == conditional.key == NodeKey("Bucket", "Arn", Access.GET_ATT)
+        assert len({definite, conditional}) == 2
+        assert len({definite.key, conditional.key}) == 1
+        by_key = {read.key: read.certainty for read in (conditional, definite)}
+        assert by_key == {NodeKey("Bucket", "Arn", Access.GET_ATT): Certainty.DEFINITE}
+
+    def test_the_key_tells_a_ref_from_another_attribute_of_the_same_node(self) -> None:
+        assert ROLE_REF.key != NodeAttribute("Role", "Arn", Access.GET_ATT).key
+        assert ROLE_REF.key.address == "Role"
+
+    def test_strongest_keeps_one_read_per_key_and_the_surest_of_them(self) -> None:
+        definite = NodeAttribute("Bucket", "Arn", Access.GET_ATT)
+        assert strongest([weaken(definite), ROLE_REF, definite, REACH, LOCAL, REACH]) == (
+            definite,
+            ROLE_REF,
+            REACH,
+            LOCAL,
+        )
+        assert strongest([definite, weaken(definite)]) == (definite,)
+        assert weaken(REACH) is REACH and weaken(LOCAL) is LOCAL
+
+    def test_unknown_reach_is_equal_by_its_instances_and_hashed_by_its_block(self) -> None:
+        same = AnyInstance(REACH.block, tuple(REACH.addresses))
+        other = AnyInstance(REACH.block, (MEMORY,))
+        assert same == REACH and hash(same) == hash(REACH)
+        assert other != REACH and hash(other) == hash(REACH)
+
+    def test_reads_of_a_value_keep_what_node_attributes_leave_out(self) -> None:
+        value = Scalar((Unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (OWN, REACH, LOCAL)),))
+        assert reads_of(value) == (OWN, REACH, LOCAL)
+        assert node_attributes(value) == (OWN,)
+        assert collect_references(MapValue((("role_arn", value),))) == {
+            ("role_arn",): (OWN, REACH, LOCAL)
+        }
+
+    def test_a_resource_lists_its_unknown_reach(self) -> None:
+        resource = ParsedResource(
+            resource_type="aws_iam_role_policy",
+            address='aws_iam_role_policy.agent["billing"]',
+            name="agent",
+            provider="aws",
+            references={("policy",): (OWN, REACH), ("role",): (ROLE_REF,), ("x",): (REACH,)},
+        )
+        assert resource.unknown_reach() == (REACH,)
+        assert ParsedResource("t", "a", "a", "p").unknown_reach() == ()
+
+    def test_an_unknown_part_explains_itself(self) -> None:
+        plain = Unknown(UnknownReason.BUDGET)
+        assert plain.explanation == UnknownReason.BUDGET.explanation
+        detailed = Unknown(UnknownReason.PARAMETER, "Stage")
+        assert detailed.explanation.endswith("(Stage)")
+
+
+# -- A value that stands for one node: definite only where the input proves it ------------------
+
+
+class TestNodeScope:
+    def test_a_cloudformation_reference_that_is_the_whole_value_is_definite(self) -> None:
+        assert node_scope(Scalar((BUCKET_ARN,))) == NodeScope(BUCKET_ARN, Certainty.DEFINITE)
+
+    def test_a_reference_under_a_condition_is_conditional(self) -> None:
+        conditional = NodeAttribute("Bucket", "Arn", Access.GET_ATT, Certainty.CONDITIONAL)
+        assert node_scope(Scalar((conditional,))) == NodeScope(conditional, Certainty.CONDITIONAL)
+
+    def test_a_terraform_value_that_reads_one_node_is_never_definite(self) -> None:
+        # aws_s3_bucket.data.arn and "${substr(aws_s3_bucket.data.arn, 0, 13)}*" are the
+        # same reads in a plan, and the second one is every bucket
+        read = NodeAttribute("aws_s3_bucket.data", "arn", Access.ATTRIBUTE, Certainty.DEFINITE)
+        for reason in (UnknownReason.EXPRESSION_NOT_IN_PLAN, UnknownReason.NO_UNKNOWN_MARKS):
+            scope = node_scope(Scalar((Unknown(reason, "", (read,)),)))
+            assert scope == NodeScope(read, Certainty.CONDITIONAL), reason
+
+    def test_unknown_reach_comes_with_the_scope(self) -> None:
+        value = Scalar((Unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (OWN, REACH)),))
+        assert node_scope(value) == NodeScope(OWN, Certainty.CONDITIONAL, (REACH,))
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            None,
+            text_scalar("arn:aws:s3:::example"),
+            Scalar((BUCKET_ARN, Literal("/*"))),
+            Scalar((Unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (BUCKET_ARN, ROLE_REF)),)),
+            Scalar((Unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (BUCKET_ARN, LOCAL)),)),
+            Scalar((Unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (REACH,)),)),
+            Scalar((Unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN),)),
+            Scalar((Unknown(UnknownReason.UNSUPPORTED_INTRINSIC, "Fn::Select", (BUCKET_ARN,)),)),
+            Scalar((Unknown(UnknownReason.PARAMETER, "Stage"),)),
+            ListValue((Scalar((BUCKET_ARN,)),)),
+            Choice((Scalar((BUCKET_ARN,)), None)),
+        ],
+        ids=[
+            "absent",
+            "text",
+            "a_node_and_more_text",
+            "two_nodes",
+            "a_node_and_a_read_that_was_not_followed",
+            "only_unknown_reach",
+            "computed",
+            "a_function_over_a_node",
+            "parameter",
+            "list",
+            "choice",
+        ],
+    )
+    def test_what_is_not_one_node(self, value: Any) -> None:
+        assert node_scope(value) is None
+
+
+# -- Policy documents: one way to read them, with where they come from --------------------------
+
+POLICY = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "s3:GetObject"}]}
+POLICY_TREE = MapValue(
+    (
+        ("Version", text_scalar("2012-10-17")),
+        (
+            "Statement",
+            ListValue(
+                (
+                    MapValue(
+                        (("Effect", text_scalar("Allow")), ("Action", text_scalar("s3:GetObject")))
+                    ),
+                )
+            ),
+        ),
+    )
+)
+COMPUTED_POLICY = Scalar((Unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (BUCKET_ARN,)),))
+RECOVERED = RecoveredDocument(POLICY_TREE, "data.aws_iam_policy_document.read", "assumed unchanged")
+
+
+class TestPolicyDocument:
+    def test_text_that_is_known_is_a_rendered_document(self) -> None:
+        document = policy_document(text_scalar(json.dumps(POLICY)))
+        assert document == RenderedDocument(POLICY_TREE)
+        assert document.provenance is Provenance.RENDERED
+        assert document.certainty is Certainty.DEFINITE
+
+    def test_a_mapping_the_template_states_is_a_rendered_document_with_its_segments(self) -> None:
+        tree = MapValue(
+            (("Statement", ListValue((MapValue((("Resource", Scalar((BUCKET_ARN,))),)),))),)
+        )
+        document = policy_document(tree)
+        assert isinstance(document, RenderedDocument)
+        assert document.document is tree
+        assert lookup(document.document, "Statement.0.Resource") == Scalar((BUCKET_ARN,))
+
+    def test_a_recovered_document_is_handed_over_as_assumed_never_as_definite(self) -> None:
+        document = policy_document(COMPUTED_POLICY, RECOVERED)
+        assert document is RECOVERED
+        assert document.provenance is Provenance.RECOVERED_ASSUMED
+        assert document.certainty is Certainty.CONDITIONAL
+        assert document.assumption == "assumed unchanged"
+        assert document.source == "data.aws_iam_policy_document.read"
+
+    def test_text_the_input_holds_wins_over_a_recovered_document(self) -> None:
+        other = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "s3:*"}]}
+        document = policy_document(text_scalar(json.dumps(other)), RECOVERED)
+        assert isinstance(document, RenderedDocument)
+        assert lookup(document.document, "Statement.0.Action") == text_scalar("s3:*")
+
+    def test_an_unknown_value_without_a_recovered_document_is_opaque_with_its_reason(self) -> None:
+        document = policy_document(COMPUTED_POLICY)
+        assert document == OpaqueDocument(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (BUCKET_ARN,))
+        assert document.provenance is Provenance.OPAQUE
+        assert document.explanation == UnknownReason.EXPRESSION_NOT_IN_PLAN.explanation
+
+    @pytest.mark.parametrize(
+        ("value", "reason"),
+        [
+            (text_scalar("not json"), UnknownReason.MALFORMED_POLICY),
+            (text_scalar('["a", "list"]'), UnknownReason.MALFORMED_POLICY),
+            (text_scalar(""), UnknownReason.MALFORMED_POLICY),
+            (ListValue((POLICY_TREE,)), UnknownReason.MALFORMED_POLICY),
+            (Choice((POLICY_TREE, None)), UnknownReason.CONDITION),
+            (Scalar((Literal('{"Resource": "'), BUCKET_ARN, Literal('"}'))), None),
+            (OVER_BUDGET, UnknownReason.BUDGET),
+        ],
+        ids=[
+            "not_json",
+            "json_list",
+            "empty",
+            "list",
+            "choice",
+            "text_around_a_reference",
+            "budget",
+        ],
+    )
+    def test_what_cannot_be_read_as_a_document_is_opaque(self, value: Any, reason: Any) -> None:
+        document = policy_document(value)
+        assert isinstance(document, OpaqueDocument)
+        assert document.explanation
+        if reason is not None:
+            assert document.reason is reason
+
+    def test_an_opaque_document_keeps_what_the_value_reads(self) -> None:
+        document = policy_document(Scalar((Literal('{"Resource": "'), BUCKET_ARN, Literal('"}'))))
+        assert isinstance(document, OpaqueDocument)
+        assert document.reads == (BUCKET_ARN,)
+
+    def test_an_attribute_that_is_not_set_holds_no_document(self) -> None:
+        assert policy_document(None) is None
+        assert policy_document(None, RECOVERED) is None
+
+    def test_resources_and_nodes_read_documents_the_same_way(self) -> None:
+        resolved = MapValue(
+            (("policy", COMPUTED_POLICY), ("trust", text_scalar(json.dumps(POLICY))))
+        )
+        resource = ParsedResource(
+            resource_type="aws_iam_role_policy",
+            address="aws_iam_role_policy.read",
+            name="read",
+            provider="aws",
+            resolved=resolved,
+            recovered_policies={("policy",): RECOVERED},
+        )
+        node = InfraNode(
+            id="aws_iam_role_policy.read",
+            resource_type="aws_iam_role_policy",
+            name="read",
+            category=NodeCategory.IAM,
+            trust_zone=TrustZone.MANAGEMENT,
+            resolved=resolved,
+            recovered_policies={("policy",): RECOVERED},
+        )
+        for owner in (resource, node):
+            assert owner.policy_document("policy") is RECOVERED
+            assert owner.policy_document(("policy",)) is RECOVERED
+            assert owner.policy_document("trust") == RenderedDocument(POLICY_TREE)
+            assert owner.policy_document("missing") is None
+            # The assumed document is not part of the resolved properties
+            assert owner.attribute_state("policy") is ValueState.UNKNOWN
+            assert owner.attribute_state("policy.Statement.0.Action") is ValueState.UNKNOWN

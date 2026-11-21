@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import pytest
+
 from threatcode.engine.rules.loader import Rule
-from threatcode.engine.rules.matcher import evaluate_condition, matches_rule
+from threatcode.engine.rules.matcher import could_not_be_read, evaluate_condition, matches_rule
+from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode, NodeCategory, TrustZone
+from threatcode.ir.values import UnknownReason, unknown_map
+from threatcode.parsers.cloudformation import CloudFormationParser
 
 
 def _make_node(resource_type: str = "aws_s3_bucket", **props: object) -> InfraNode:
@@ -130,6 +135,58 @@ class TestEvaluateCondition:
         node = _make_node(acl="private")
         assert evaluate_condition({"acl": "private"}, node) is True
         assert evaluate_condition({"acl": "public"}, node) is False
+
+
+class TestNodesThatCouldNotBeRead:
+    """A rule fires on what the input shows, never on properties that could not be read."""
+
+    ABSENCE = _make_rule("aws_s3_bucket", {"server_side_encryption": {"not_exists": True}})
+
+    def test_no_rule_matches_a_node_whose_properties_are_not_a_mapping(self) -> None:
+        template = {
+            "Resources": {
+                "Unreadable": {"Type": "AWS::S3::Bucket", "Properties": [{"BucketName": "x"}]},
+                "Empty": {"Type": "AWS::S3::Bucket"},
+            }
+        }
+        graph = InfraGraph.from_parsed(CloudFormationParser().parse(template))
+        unreadable, empty = graph.get_node("Unreadable"), graph.get_node("Empty")
+        assert unreadable is not None and empty is not None
+        # Both have no raw properties; only one of them shows that nothing is set
+        assert unreadable.properties == {} and empty.properties == {}
+        assert matches_rule(self.ABSENCE, empty) is True
+        assert matches_rule(self.ABSENCE, unreadable) is False
+
+    def test_the_reason_is_the_one_the_parser_gave(self) -> None:
+        template = {"Resources": {"Unreadable": {"Type": "AWS::S3::Bucket", "Properties": 7}}}
+        graph = InfraGraph.from_parsed(CloudFormationParser().parse(template))
+        node = graph.get_node("Unreadable")
+        assert node is not None
+        unreadable = could_not_be_read(node)
+        assert unreadable is not None
+        assert unreadable.reason is UnknownReason.MALFORMED_INPUT
+        assert unreadable.detail == "Properties is not a mapping"
+
+    def test_a_node_that_was_read_could_be_read(self) -> None:
+        assert could_not_be_read(_make_node()) is None
+        assert could_not_be_read(_make_node(acl="private")) is None
+
+    @pytest.mark.parametrize(
+        "reason",
+        [reason for reason in UnknownReason if reason is not UnknownReason.MALFORMED_INPUT],
+        ids=lambda reason: reason.value,
+    )
+    def test_a_node_that_is_unknown_for_another_reason_is_matched_as_before(
+        self, reason: UnknownReason
+    ) -> None:
+        # What a macro may rewrite, or the budget did not reach, is still matched on as
+        # it is stated: that is the behaviour rules had before, and changing it belongs
+        # to three-valued rules
+        node = _make_node()
+        node.resolved = unknown_map(reason, "why")
+        assert node.unresolved is not None
+        assert could_not_be_read(node) is None
+        assert matches_rule(self.ABSENCE, node) is True
 
 
 class TestMatchesRule:

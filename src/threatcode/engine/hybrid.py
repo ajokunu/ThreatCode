@@ -8,11 +8,12 @@ from typing import TYPE_CHECKING
 
 from threatcode.engine.mitre import BOUNDARY_TACTICS, BOUNDARY_TECHNIQUES, tactics_for_techniques
 from threatcode.engine.rules.loader import Rule, load_all_rules
-from threatcode.engine.rules.matcher import matches_rule
+from threatcode.engine.rules.matcher import could_not_be_read, matches_rule
 from threatcode.engine.stride import StrideCategory
 from threatcode.exceptions import LLMError
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode
+from threatcode.ir.values import Unknown
 from threatcode.models.report import ThreatReport
 from threatcode.models.threat import Severity, Threat, ThreatSource
 
@@ -23,6 +24,10 @@ if TYPE_CHECKING:
     from threatcode.engine.llm.client import BaseLLMClient
 
 logger = logging.getLogger(__name__)
+
+# The rule id of the finding for a resource whose properties could not be read, so that
+# no rule could be evaluated on it. It is not a rule of the rule files.
+NOT_EVALUABLE_RULE_ID = "RESOURCE_NOT_EVALUABLE"
 
 
 class HybridEngine:
@@ -89,9 +94,18 @@ class HybridEngine:
         return report
 
     def _run_rules(self, graph: InfraGraph) -> list[Threat]:
-        """Evaluate all rules against all nodes."""
+        """Evaluate all rules against all nodes.
+
+        A node whose properties could not be read is not matched against any rule. It
+        gets one finding that says so, so that it does not drop out of the result: a
+        resource nothing was evaluated on is not a clean resource.
+        """
         threats: list[Threat] = []
         for node in graph.nodes.values():
+            unreadable = could_not_be_read(node)
+            if unreadable is not None:
+                threats.append(_not_evaluable_threat(node, unreadable))
+                continue
             for rule in self._rules:
                 if matches_rule(rule, node):
                     threat = _rule_to_threat(rule, node)
@@ -225,6 +239,35 @@ def _rule_to_threat(rule: Rule, node: InfraNode) -> Threat:
         metadata=rule.metadata,
         mitre_techniques=techniques,
         mitre_tactics=tactics,
+    )
+
+
+def _not_evaluable_threat(node: InfraNode, unreadable: Unknown) -> Threat:
+    """The finding for a node no rule could be evaluated on.
+
+    A gap in what was checked has no STRIDE category of its own; it carries the one the
+    threat model falls back to.
+    """
+    return Threat(
+        id=_hash_id(f"{NOT_EVALUABLE_RULE_ID}_{node.id}"),
+        title="Resource could not be evaluated",
+        description=(
+            f"The properties of {node.id} could not be read "
+            f"({unreadable.detail or unreadable.reason.explanation}). No rule was evaluated "
+            "on this resource, so the absence of other findings on it says nothing about "
+            "what it sets."
+        ),
+        stride_category=StrideCategory.INFORMATION_DISCLOSURE.value,
+        severity=Severity.INFO,
+        source=ThreatSource.RULE,
+        resource_type=node.resource_type,
+        resource_address=node.id,
+        mitigation=(
+            "Correct the input so that the properties of the resource are a mapping of "
+            "property names to values, then scan again."
+        ),
+        rule_id=NOT_EVALUABLE_RULE_ID,
+        metadata={"reason": unreadable.reason.value, "detail": unreadable.detail},
     )
 
 
