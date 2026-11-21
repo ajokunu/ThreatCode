@@ -109,15 +109,19 @@ for entry in manifest.files:
 problems = snapshots.verify_snapshot()
 assert not problems, problems
 registry = facts.load_facts()
-assert len(registry.verified) >= 70, len(registry.verified)
+summary = registry.summary()
+assert summary.verified >= 70, summary.verified
+assert summary.checks >= 180, summary.checks
 assert validators.check_fact_evidence() == []
 gateway = "AWS::BedrockAgentCore::Gateway"
 assert snapshots.classify_enum_value(gateway, "AuthorizerType", "NONE").value == "known"
 assert snapshots.is_known_action("bedrock-agentcore:InvokeAgentRuntimeCommand")
 assert snapshots.managed_policy("AdministratorAccess").policy is not None
+operation = snapshots.iam_operation("bedrock-agentcore", "CreateAgentRuntime")
+assert operation is not None and "iam:PassRole" in operation.action_names
 print(
     f"AgentCore data read from the installed package: {len(manifest.files)} snapshot files "
-    f"of {manifest.retrieved}, {len(registry)} facts ({len(registry.verified)} verified)"
+    f"of {manifest.retrieved}; {summary.describe()}"
 )
 PY
 

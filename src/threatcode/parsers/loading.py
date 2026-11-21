@@ -7,6 +7,10 @@ formatters) therefore only ever see a plain tree: ``dict`` with ``str`` keys, ``
 ``str``, ``int``, ``float``, ``bool`` and ``None``, with no object shared between two
 places. ``load_yaml`` is the one call that does all of it for YAML text.
 
+Rule files and the configuration file are not input in that sense: they are read by
+``safe_load_yaml``, which builds what ``yaml.safe_load`` builds and resolves merge keys
+the way input does.
+
 Four properties of YAML make that necessary:
 
 - CloudFormation templates use short-form intrinsic function tags such as ``!Ref`` and
@@ -27,7 +31,10 @@ Four properties of YAML make that necessary:
     every copied pair against the node budget and stops the load when it is spent.
 
   Merge keys are the only place where PyYAML's safe constructor builds more than the
-  text spells out; everything else it constructs once per node and shares.
+  text spells out; everything else it constructs once per node and shares. They are
+  also the one place where PyYAML releases within the supported range disagree on what
+  a document means (6.0.4 changed which merged mapping wins), so the loader resolves
+  them itself and gives every document one meaning; see ``MergeBudgetLoader``.
 - A ``%TAG`` directive gives a tag handle a prefix, and PyYAML's parser writes that
   prefix out in front of every tag that uses the handle, a new string for each node. One
   long prefix and many short tagged nodes cost the length of the one times the number
@@ -186,22 +193,27 @@ _SET_TAG: Final = "tag:yaml.org,2002:set"
 _BUDGET_REASON: Final = "which is the limit that guards against alias bombs"
 
 
-class CloudFormationLoader(yaml.SafeLoader):
-    """``yaml.SafeLoader`` plus the CloudFormation short-form tags and a merge-key budget.
+class MergeBudgetLoader(yaml.SafeLoader):
+    """``yaml.SafeLoader`` with merge keys (``<<``) resolved here, under the node budget.
 
-    The format of an input is detected from its parsed content, so every YAML input is
-    read with this loader, not only CloudFormation templates.
+    Merge keys are the one thing this loader does differently from ``yaml.SafeLoader``,
+    for two reasons:
 
-    It differs from ``yaml.SafeLoader`` in what it builds in two ways, both described in
-    the module docstring: the keys of a mapping are text, and a ``!!set`` is the sorted
-    list of its members. It refuses a tag that is not allowlisted, an integer written
-    with more than ``MAX_INTEGER_LENGTH`` characters, a ``%TAG`` prefix of more than
-    ``MAX_TAG_PREFIX_LENGTH`` characters, and merges past the budget.
+    - The budget. PyYAML up to 6.0.3 copies the pairs of every merged mapping without a
+      limit, so a merge bomb costs time and memory that double with every level.
+    - One meaning on every PyYAML. PyYAML 6.0.4 changed how its own
+      ``SafeConstructor.flatten_mapping`` resolves merges: it drops a merged pair whose
+      key is the same string object as one merged before, and it no longer puts the
+      first mapping of a list last. With ``<<: [*x, *y]`` a key that both mappings have
+      now takes its value from ``y`` (from ``x`` when the key is a single character,
+      because CPython shares those strings), where the YAML merge key specification and
+      PyYAML up to 6.0.3 take it from ``x``. ``flatten_mapping`` below replaces PyYAML's
+      method, so what a file means never depends on the PyYAML release that is installed:
+      a mapping's own keys win over merged ones, the first mapping of a list wins over
+      the ones after it, and of two merge keys in one mapping the later one wins.
 
-    The constructors are registered on this class alone. PyYAML copies the constructor
-    table of the parent class the first time a subclass registers one, so
-    ``yaml.SafeLoader``, which the rule loader and the config loader use, keeps rejecting
-    these tags like any other unknown tag.
+    ``CloudFormationLoader`` adds everything else that input needs. This class on its own
+    reads the files ThreatCode is configured with; see ``safe_load_yaml``.
 
     Args:
         stream: The YAML text.
@@ -225,30 +237,14 @@ class CloudFormationLoader(yaml.SafeLoader):
         self._max_merged_pairs = node_budget(len(stream)) if max_nodes is None else max_nodes
         self._merged_pairs = 0
 
-    def scan_tag_directive_prefix(self, start_mark: yaml.Mark) -> str:
-        """Scan the prefix of a ``%TAG`` directive, and refuse one that is too long.
-
-        This wraps the method of PyYAML's scanner. Refused here, at the directive, the
-        prefix is never joined to the tag of a node; see ``MAX_TAG_PREFIX_LENGTH``.
-        """
-        prefix: str = super().scan_tag_directive_prefix(start_mark)
-        if len(prefix) > MAX_TAG_PREFIX_LENGTH:
-            raise yaml.scanner.ScannerError(
-                "while scanning a directive",
-                start_mark,
-                f"a %TAG prefix of {len(prefix):,} characters; the loader accepts prefixes "
-                f"of up to {MAX_TAG_PREFIX_LENGTH:,} characters",
-                self.get_mark(),
-            )
-        return prefix
-
     def flatten_mapping(self, node: yaml.MappingNode) -> None:
         """Resolve the merge keys (``<<``) of a mapping node, under the node budget.
 
         A merge copies the pairs of the merged mappings in front of the mapping's own
         pairs, so its own keys win and, between merged mappings, the first one listed
-        wins. The result is the same as ``SafeConstructor.flatten_mapping`` gives, which
-        this replaces, with two differences in how it gets there:
+        wins. The result is the same as ``SafeConstructor.flatten_mapping``, which this
+        replaces, gave up to PyYAML 6.0.3 (6.0.4 resolves merges differently; see the
+        class docstring), with two differences in how it gets there:
 
         - Every pair a merge copies is charged against the budget before it is copied.
           A mapping that merges an alias twice is twice as long as its target, so
@@ -301,6 +297,56 @@ class CloudFormationLoader(yaml.SafeLoader):
                 )
         node.value = merged + node.value
 
+    def _pairs_to_merge(self, source: yaml.MappingNode) -> list[tuple[yaml.Node, yaml.Node]]:
+        """Return the pairs of a merged mapping, charged against the budget."""
+        self.flatten_mapping(source)
+        pairs: list[tuple[yaml.Node, yaml.Node]] = source.value
+        self._merged_pairs += len(pairs)
+        if self._merged_pairs > self._max_merged_pairs:
+            raise ParseError(
+                f"input holds more than {self._max_merged_pairs:,} values once YAML merge "
+                f"keys are resolved, {_BUDGET_REASON}"
+            )
+        return pairs
+
+
+class CloudFormationLoader(MergeBudgetLoader):
+    """``MergeBudgetLoader`` plus the CloudFormation short-form tags and the input limits.
+
+    The format of an input is detected from its parsed content, so every YAML input is
+    read with this loader, not only CloudFormation templates.
+
+    It differs from ``yaml.SafeLoader`` in what it builds in two ways, both described in
+    the module docstring: the keys of a mapping are text, and a ``!!set`` is the sorted
+    list of its members. It refuses a tag that is not allowlisted, an integer written
+    with more than ``MAX_INTEGER_LENGTH`` characters, a ``%TAG`` prefix of more than
+    ``MAX_TAG_PREFIX_LENGTH`` characters, and merges past the budget.
+
+    The constructors are registered on this class alone. PyYAML copies the constructor
+    table of the parent class the first time a subclass registers one, so
+    ``yaml.SafeLoader`` and ``MergeBudgetLoader``, which reads rule files and the
+    configuration file, keep rejecting these tags like any other unknown tag.
+
+    The arguments are those of ``MergeBudgetLoader``.
+    """
+
+    def scan_tag_directive_prefix(self, start_mark: yaml.Mark) -> str:
+        """Scan the prefix of a ``%TAG`` directive, and refuse one that is too long.
+
+        This wraps the method of PyYAML's scanner. Refused here, at the directive, the
+        prefix is never joined to the tag of a node; see ``MAX_TAG_PREFIX_LENGTH``.
+        """
+        prefix: str = super().scan_tag_directive_prefix(start_mark)
+        if len(prefix) > MAX_TAG_PREFIX_LENGTH:
+            raise yaml.scanner.ScannerError(
+                "while scanning a directive",
+                start_mark,
+                f"a %TAG prefix of {len(prefix):,} characters; the loader accepts prefixes "
+                f"of up to {MAX_TAG_PREFIX_LENGTH:,} characters",
+                self.get_mark(),
+            )
+        return prefix
+
     def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Hashable, Any]:
         """Build a mapping whose keys are text.
 
@@ -327,18 +373,6 @@ class CloudFormationLoader(yaml.SafeLoader):
                 key = _plain_key(_hashable(key, node, key_node))
             mapping[key] = self.construct_object(value_node, deep=deep)
         return mapping
-
-    def _pairs_to_merge(self, source: yaml.MappingNode) -> list[tuple[yaml.Node, yaml.Node]]:
-        """Return the pairs of a merged mapping, charged against the budget."""
-        self.flatten_mapping(source)
-        pairs: list[tuple[yaml.Node, yaml.Node]] = source.value
-        self._merged_pairs += len(pairs)
-        if self._merged_pairs > self._max_merged_pairs:
-            raise ParseError(
-                f"input holds more than {self._max_merged_pairs:,} values once YAML merge "
-                f"keys are resolved, {_BUDGET_REASON}"
-            )
-        return pairs
 
 
 def _node_kind(node: yaml.Node) -> str:
@@ -456,6 +490,34 @@ CloudFormationLoader.add_constructor(_INT_TAG, _construct_int)
 CloudFormationLoader.add_constructor(_SET_TAG, _construct_set)
 # The constructor registered under None is the fallback for a tag with no constructor
 CloudFormationLoader.add_constructor(None, _reject_unknown_tag)
+
+
+def safe_load_yaml(content: str, *, source_name: str | None = None) -> Any:
+    """Load the one document of a YAML text as ``yaml.safe_load`` does, merges aside.
+
+    This is how ThreatCode reads the files it is configured with: rule files and
+    ``.threatcode.yml``. The result is what ``yaml.safe_load`` builds, with the types
+    PyYAML gives it, and no tag beyond the standard ones is accepted. Merge keys are
+    resolved by ``MergeBudgetLoader``, so they mean the same on every supported PyYAML
+    and a merge bomb is refused instead of expanded.
+
+    It is not the way to read input that is scanned; that is ``load_yaml``, which also
+    bounds aliases, nesting, integers and tag prefixes.
+
+    Args:
+        content: The YAML text.
+        source_name: What error messages call the text; normally the file name.
+
+    Raises:
+        yaml.YAMLError: The text is not valid YAML, uses a tag ``yaml.safe_load``
+            refuses, or holds more than one document.
+        ParseError: Its merge keys copy more pairs than the node budget for its length.
+    """
+    loader = MergeBudgetLoader(content, source_name=source_name)
+    try:
+        return loader.get_single_data()
+    finally:
+        loader.dispose()
 
 
 def load_yaml(content: str, *, source_name: str | None = None) -> list[Any]:

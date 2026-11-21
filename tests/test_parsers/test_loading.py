@@ -12,9 +12,13 @@ from typing import Any
 
 import pytest
 import yaml
+from packaging.requirements import Requirement
+from packaging.version import Version
 
+from threatcode.config import load_config
 from threatcode.engine.rules.loader import load_rules_from_file
 from threatcode.exceptions import (
+    ConfigError,
     MalformedInputError,
     ParseError,
     RuleLoadError,
@@ -28,9 +32,11 @@ from threatcode.parsers.loading import (
     MAX_TAG_PREFIX_LENGTH,
     MIN_NODE_BUDGET,
     CloudFormationLoader,
+    MergeBudgetLoader,
     load_yaml,
     load_yaml_documents,
     node_budget,
+    safe_load_yaml,
     to_plain_tree,
 )
 
@@ -64,6 +70,13 @@ EXPECTED_TAGS = {
     "!ValueOf": "Fn::ValueOf",
     "!ValueOfAll": "Fn::ValueOfAll",
 }
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
+
+REPO = Path(__file__).resolve().parents[2]
 
 # A budget no test input comes near, for tests that are about something else
 AMPLE = 10_000_000
@@ -236,7 +249,7 @@ class TestCloudFormationTags:
 
 
 class TestSafeLoaderIsUntouched:
-    """The rule and config loaders share yaml.SafeLoader; it must keep rejecting the tags."""
+    """Rule and config files are read with yaml.SafeLoader's tables, which reject the tags."""
 
     def test_nothing_is_registered_on_safe_loader(self) -> None:
         for tag in CFN_TAGS:
@@ -365,7 +378,7 @@ class TestAliasBomb:
 
 
 # Documents that use merge keys the way real files do, and the odd corners of the
-# feature. The loader resolves merge keys itself; each must load as PyYAML loads it.
+# feature. The loader resolves merge keys itself; MERGE_RESULTS says what each loads as.
 MERGE_DOCUMENTS = {
     "one_mapping": "base: &b {a: 1, b: 2}\nderived: {<<: *b, b: 3, c: 4}\n",
     "own_key_wins_wherever_the_merge_is": "base: &b {a: 1}\nderived: {a: 2, <<: *b}\n",
@@ -391,7 +404,73 @@ MERGE_DOCUMENTS = {
     "merges_itself_twice_in_a_list": "a: &a {<<: [*a, *a], k: v}\n",
     "merge_bomb_below_the_budget": "m0: &m0 {k: v}\n"
     + "".join(f"m{n}: &m{n} {{<<: [*m{n - 1}, *m{n - 1}]}}\n" for n in range(1, 9)),
+    # The same shapes with keys of more than one character. PyYAML 6.0.4 tells merged
+    # keys apart by the identity of their text, which CPython shares for one character
+    # and for nothing longer, so it loads these differently from the ones above.
+    "list_first_mapping_wins_long_keys": (
+        "x: &x {port: 1, host: 1}\ny: &y {host: 2, path: 2}\n"
+        "z: {<<: [*x, *y], name: 4}\nw: {<<: [*y, *x]}\n"
+    ),
+    "inline_list_long_keys": "z: {<<: [{mode: strict, level: 1}, {mode: lax, level: 2, top: 3}]}\n",
+    "two_merge_keys_long_keys": "x: &x {mode: 1}\ny: &y {mode: 2, top: 2}\nz: {<<: *x, <<: *y}\n",
+    "quoted_and_plain_key_are_one_key": "x: &x {'mode': 1}\ny: &y {mode: 2}\nz: {<<: [*x, *y]}\n",
 }
+
+# What each document loads as, with its keys in the order they must have. Written out,
+# not taken from the PyYAML that is installed: PyYAML 6.0.4 resolves merges differently
+# from 6.0.3 and from the merge key specification (https://yaml.org/type/merge.html),
+# and what a scanned file means must not depend on that.
+MERGE_RESULTS: dict[str, dict[str, Any]] = {
+    "one_mapping": {"base": {"a": 1, "b": 2}, "derived": {"a": 1, "b": 3, "c": 4}},
+    "own_key_wins_wherever_the_merge_is": {"base": {"a": 1}, "derived": {"a": 2}},
+    "list_first_mapping_wins": {
+        "x": {"a": 1, "b": 1},
+        "y": {"b": 2, "c": 2},
+        "z": {"b": 1, "c": 2, "a": 1, "d": 4},
+        "w": {"a": 1, "b": 2, "c": 2},
+    },
+    "chain": {
+        "a": {"k": 1},
+        "b": {"k": 1, "l": 2},
+        "c": {"k": 1, "l": 2, "m": 3},
+        "d": {"k": 0, "l": 2, "m": 3},
+    },
+    "inline_mapping": {"d": {"a": 1, "b": 3}},
+    "two_merge_keys": {"x": {"a": 1}, "y": {"a": 2, "b": 2}, "z": {"a": 2, "b": 2, "c": 3}},
+    "empty_merges": {"e": {}, "d": {"a": 1}, "f": {"a": 1}, "g": {}},
+    "block_style": {
+        "defaults": {"restart": "always", "environment": {"LOG": "info"}},
+        "web": {"restart": "always", "environment": {"LOG": "info"}, "image": "web"},
+        "worker": {"restart": "never", "environment": {"LOG": "info"}, "image": "worker"},
+    },
+    "nested_in_a_list": {"base": {"a": 1}, "items": [{"a": 1, "n": 1}, {"a": 1, "n": 2}]},
+    "merge_inside_a_merged_mapping": {
+        "inner": {"a": 1},
+        "outer": {"a": 1, "sub": {"a": 1, "b": 2}},
+        "use": {"a": 1, "sub": {"a": 1, "b": 2}},
+    },
+    "value_key": {"m": {"=": 1, "a": 2}},
+    "quoted_merge_key_is_an_ordinary_key": {"base": {"a": 1}, "d": {"<<": {"a": 1}}},
+    "merges_itself": {"a": {"k": "v"}},
+    "merges_itself_twice_in_a_list": {"a": {"k": "v"}},
+    "merge_bomb_below_the_budget": {f"m{n}": {"k": "v"} for n in range(9)},
+    "list_first_mapping_wins_long_keys": {
+        "x": {"port": 1, "host": 1},
+        "y": {"host": 2, "path": 2},
+        "z": {"host": 1, "path": 2, "port": 1, "name": 4},
+        "w": {"port": 1, "host": 2, "path": 2},
+    },
+    "inline_list_long_keys": {"z": {"mode": "strict", "level": 1, "top": 3}},
+    "two_merge_keys_long_keys": {
+        "x": {"mode": 1},
+        "y": {"mode": 2, "top": 2},
+        "z": {"mode": 2, "top": 2},
+    },
+    "quoted_and_plain_key_are_one_key": {"x": {"mode": 1}, "y": {"mode": 2}, "z": {"mode": 1}},
+}
+
+# The last PyYAML release whose own merges follow the merge key specification
+LAST_PYYAML_WITH_SPECIFIED_MERGES = Version("6.0.3")
 
 
 class TestMergeKeys:
@@ -454,13 +533,49 @@ class TestMergeKeys:
         assert len(loaded) == 301
         assert loaded["s299"] == loaded["defaults"]
 
+    def test_every_merge_document_has_a_written_out_result(self) -> None:
+        assert sorted(MERGE_RESULTS) == sorted(MERGE_DOCUMENTS)
+
     @pytest.mark.parametrize("name", sorted(MERGE_DOCUMENTS))
-    def test_merges_load_as_pyyaml_loads_them(self, name: str) -> None:
+    def test_merges_load_as_written_out(self, name: str) -> None:
         text = MERGE_DOCUMENTS[name]
-        expected = yaml.safe_load(text)
+        expected = MERGE_RESULTS[name]
         assert load_yaml_documents(text) == [expected]
         # Key order is part of the result: it decides the order of everything downstream
         assert _key_orders(load_yaml_documents(text)[0]) == _key_orders(expected)
+        assert load_yaml(text) == [expected]
+
+    @pytest.mark.skipif(
+        Version(yaml.__version__) > LAST_PYYAML_WITH_SPECIFIED_MERGES,
+        reason="PyYAML after 6.0.3 resolves merge keys differently; the loader does not follow",
+    )
+    @pytest.mark.parametrize("name", sorted(MERGE_DOCUMENTS))
+    def test_merges_load_as_pyyaml_up_to_6_0_3_loads_them(self, name: str) -> None:
+        text = MERGE_DOCUMENTS[name]
+        expected = yaml.safe_load(text)
+        assert load_yaml_documents(text) == [expected]
+        assert _key_orders(load_yaml_documents(text)[0]) == _key_orders(expected)
+
+    def test_merges_never_go_through_pyyaml(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # PyYAML's own method is what changed in 6.0.4. With it gone, every document
+        # still loads to the same result, so no PyYAML release can change one.
+        def refuse(self: object, node: object) -> None:
+            raise AssertionError("PyYAML resolved a merge key")
+
+        monkeypatch.setattr(yaml.constructor.SafeConstructor, "flatten_mapping", refuse)
+        for name, text in MERGE_DOCUMENTS.items():
+            assert load_yaml(text) == [MERGE_RESULTS[name]], name
+            assert safe_load_yaml(text) == MERGE_RESULTS[name], name
+        assert load_yaml("s: !!set {b, a}\n") == [{"s": ["a", "b"]}]
+        assert safe_load_yaml("s: !!set {b, a}\n") == {"s": {"a", "b"}}
+
+    def test_first_listed_mapping_wins_whatever_the_length_of_the_key(self) -> None:
+        # The case PyYAML 6.0.4 gets wrong: it gives "lax", the value of the mapping
+        # listed last, for this key and "strict" for a key of one character
+        for key in ("m", "mode"):
+            text = f"z: {{<<: [{{{key}: strict}}, {{{key}: lax}}]}}\n"
+            assert load_yaml(text) == [{"z": {key: "strict"}}]
+            assert safe_load_yaml(text) == {"z": {key: "strict"}}
 
     @pytest.mark.parametrize(
         ("text", "found"),
@@ -495,6 +610,165 @@ def _key_orders(value: Any) -> Any:
     if isinstance(value, list):
         return [_key_orders(item) for item in value]
     return None
+
+
+class TestSafeLoadYaml:
+    """How rule files and the configuration file are read: ``yaml.safe_load``, merges aside."""
+
+    def test_builds_what_safe_load_builds(self) -> None:
+        text = "day: 2012-10-17\n1: [x, {y: 1.5}]\ns: !!set {a}\nb: !!binary aGk=\nn: ~\n"
+        loaded = safe_load_yaml(text)
+        assert loaded == yaml.safe_load(text)
+        # The types PyYAML gives, not those of the plain tree
+        assert [type(value).__name__ for value in loaded.values()] == [
+            "date",
+            "list",
+            "set",
+            "bytes",
+            "NoneType",
+        ]
+        assert 1 in loaded
+
+    def test_text_without_a_document_is_none(self) -> None:
+        assert safe_load_yaml("") is None
+        assert safe_load_yaml("# only a comment\n") is None
+
+    def test_a_second_document_is_refused_as_safe_load_refuses_it(self) -> None:
+        with pytest.raises(yaml.composer.ComposerError, match="expected a single document"):
+            safe_load_yaml("a: 1\n---\nb: 2\n")
+
+    @pytest.mark.parametrize("tag", sorted(EXPECTED_TAGS))
+    def test_cloudformation_tags_are_refused(self, tag: str) -> None:
+        with pytest.raises(yaml.constructor.ConstructorError, match=tag):
+            safe_load_yaml(f"value: {tag} x\n")
+
+    def test_nothing_is_registered_on_the_merge_budget_loader(self) -> None:
+        assert MergeBudgetLoader.yaml_constructors is yaml.SafeLoader.yaml_constructors
+        assert issubclass(CloudFormationLoader, MergeBudgetLoader)
+
+    def test_merge_bomb_is_refused(self) -> None:
+        started = time.process_time()
+        with pytest.raises(ParseError, match="merge keys are resolved.*alias bombs"):
+            safe_load_yaml(_merge_bomb())
+        assert time.process_time() - started < 1.0
+
+    def test_errors_name_the_source(self) -> None:
+        with pytest.raises(yaml.YAMLError, match="rules.yml"):
+            safe_load_yaml("a: [\n", source_name="rules.yml")
+
+
+_RULE_BODY = (
+    "    description: A rule\n"
+    "    resource_type: aws_s3_bucket\n"
+    "    condition:\n"
+    "      acl:\n"
+    "        equals: public-read\n"
+)
+
+
+class TestRuleAndConfigFiles:
+    """Merge keys in a rule file or the configuration file: one meaning, and a budget.
+
+    Both files were read by ``yaml.safe_load``, whose merges PyYAML 6.0.4 changed and
+    PyYAML up to 6.0.3 expands without a limit.
+    """
+
+    def test_rule_file_merge_means_the_same_on_every_pyyaml(self, tmp_path: Path) -> None:
+        rule_file = tmp_path / "rules.yml"
+        rule_file.write_text(
+            "strict: &strict {severity: high, stride_category: tampering}\n"
+            "lax: &lax {severity: low, title: From the second block}\n"
+            "rules:\n"
+            "  - <<: [*strict, *lax]\n"
+            "    id: MERGED_RULE\n" + _RULE_BODY,
+            encoding="utf-8",
+        )
+        (rule,) = load_rules_from_file(rule_file)
+        # The first mapping listed wins; what only the second one has is still merged
+        assert (rule.severity, rule.title) == ("high", "From the second block")
+
+    def test_rule_file_merge_bomb_is_refused(self, tmp_path: Path) -> None:
+        rule_file = tmp_path / "rules.yml"
+        rule_file.write_text(_merge_bomb() + "rules: []\n", encoding="utf-8")
+        started = time.process_time()
+        with pytest.raises(RuleLoadError, match="merge keys are resolved.*alias bombs"):
+            load_rules_from_file(rule_file)
+        assert time.process_time() - started < 1.0
+
+    def test_rule_file_errors_name_the_file_not_a_placeholder(self, tmp_path: Path) -> None:
+        rule_file = tmp_path / "rules.yml"
+        rule_file.write_text("rules: [\n", encoding="utf-8")
+        with pytest.raises(RuleLoadError) as excinfo:
+            load_rules_from_file(rule_file)
+        assert "<unicode string>" not in str(excinfo.value)
+        assert str(rule_file) in str(excinfo.value)
+
+    def test_config_file_merge_means_the_same_on_every_pyyaml(self, tmp_path: Path) -> None:
+        config_file = tmp_path / "config.yml"
+        config_file.write_text(
+            "llm:\n  <<: [{max_tokens: 1000}, {max_tokens: 2000, temperature: 0.5}]\n",
+            encoding="utf-8",
+        )
+        config = load_config(config_file)
+        assert (config.llm.max_tokens, config.llm.temperature) == (1000, 0.5)
+
+    def test_config_file_merge_bomb_is_refused(self, tmp_path: Path) -> None:
+        config_file = tmp_path / "config.yml"
+        config_file.write_text(_merge_bomb() + "no_llm: true\n", encoding="utf-8")
+        with pytest.raises(ConfigError, match="merge keys are resolved.*alias bombs"):
+            load_config(config_file)
+
+    def test_discovered_config_file_merge_bomb_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The file a scanned checkout can bring along, read without being asked for
+        (tmp_path / ".threatcode.yml").write_text(
+            _merge_bomb() + "no_llm: true\n", encoding="utf-8"
+        )
+        monkeypatch.chdir(tmp_path)
+        started = time.process_time()
+        with pytest.raises(ConfigError, match="merge keys are resolved.*alias bombs"):
+            load_config(None)
+        assert time.process_time() - started < 1.0
+
+
+class TestSupportedPyYamlReleases:
+    """CI runs the suite on both ends of the PyYAML range that pyproject.toml allows."""
+
+    def test_ci_pins_the_bounds_of_pyproject(self) -> None:
+        project = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
+        (allowed,) = (
+            requirement
+            for requirement in map(Requirement, project["project"]["dependencies"])
+            if requirement.name.lower() == "pyyaml"
+        )
+        bounds = {spec.operator: spec.version for spec in allowed.specifier}
+        assert sorted(bounds) == ["<", ">="], "the test reads a range of the form >=low,<high"
+
+        workflow = yaml.safe_load((REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+        job = workflow["jobs"]["pyyaml-bounds"]
+        pins = {
+            row["bound"]: Requirement(row["pyyaml"]) for row in job["strategy"]["matrix"]["include"]
+        }
+        assert sorted(pins) == ["lowest", "newest"]
+        assert all(pin.name.lower() == "pyyaml" for pin in pins.values())
+        assert str(pins["lowest"].specifier) == f"=={bounds['>=']}"
+        assert str(pins["newest"].specifier) == f"<{bounds['<']}"
+
+        commands = [step["run"] for step in job["steps"] if "run" in step]
+        assert any("pip install" in command and "matrix.pyyaml" in command for command in commands)
+        # The whole suite, which holds this file: no path that would leave the loader out
+        assert "pytest -q" in commands
+        assert any("yaml.__version__" in command for command in commands)
+
+    def test_installed_pyyaml_is_one_that_pyproject_allows(self) -> None:
+        project = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
+        (allowed,) = (
+            requirement
+            for requirement in map(Requirement, project["project"]["dependencies"])
+            if requirement.name.lower() == "pyyaml"
+        )
+        assert allowed.specifier.contains(yaml.__version__)
 
 
 class TestLoadYaml:

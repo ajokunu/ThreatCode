@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from threatcode.agentcore import _data, facts, snapshots
-from threatcode.agentcore.snapshots import EnumMatch, ManagedPolicyStatus
+from threatcode.agentcore.snapshots import ActionScoping, EnumMatch, ManagedPolicyStatus
 
 if TYPE_CHECKING:
     from importlib.abc import Traversable
@@ -273,6 +273,33 @@ class TestCloudFormation:
         assert classify("not a type", "", "X") is EnumMatch.UNKNOWN
         assert EnumMatch.UNKNOWN is not EnumMatch.KNOWN
 
+    @pytest.mark.parametrize("path", [None, 7, "", ".", "a..b", (), ("a", ""), ("a", 7), b"Name"])
+    def test_what_is_not_a_property_path(self, path: object) -> None:
+        # classify_enum_value promises never to raise: a path of None is unknown, like any other
+        assert snapshots.classify_enum_value(GATEWAY, path, "X") is EnumMatch.UNKNOWN  # type: ignore[arg-type]
+        assert snapshots.classify_enum_value(None, path, "X") is EnumMatch.UNKNOWN  # type: ignore[arg-type]
+        # the lookups raise the loader's own error, which is still a ValueError
+        for lookup in (snapshots.property_info, snapshots.has_property, snapshots.enum_values):
+            with pytest.raises(snapshots.PropertyPathError, match="not a property path") as caught:
+                lookup(GATEWAY, path)  # type: ignore[arg-type]
+            assert isinstance(caught.value, snapshots.SnapshotError)
+            assert isinstance(caught.value, _data.AgentCoreDataError)
+            assert isinstance(caught.value, ValueError)
+
+    def test_required_properties(self) -> None:
+        assert set(snapshots.required_properties(RUNTIME)) == {
+            "AgentRuntimeName",
+            "AgentRuntimeArtifact",
+            "RoleArn",
+        }
+        # the role is optional on a code interpreter and on a browser
+        for type_name in (INTERPRETER, BROWSER):
+            assert set(snapshots.required_properties(type_name)) == {"Name", "NetworkConfiguration"}
+            assert snapshots.has_property(type_name, "ExecutionRoleArn")
+        assert "ExecutionRoleArn" in snapshots.required_properties(AC + "Harness")
+        with pytest.raises(snapshots.UnknownResourceTypeError):
+            snapshots.required_properties("AWS::EC2::Instance")
+
     def test_a_type_that_is_not_vendored_is_a_clear_error(self) -> None:
         with pytest.raises(
             snapshots.UnknownResourceTypeError, match="AWS::EC2::Instance is not vendored"
@@ -284,6 +311,8 @@ class TestCloudFormation:
             snapshots.return_values("aws_instance")
         with pytest.raises(ValueError, match="not a property path"):
             snapshots.has_property(RUNTIME, "")
+        with pytest.raises(snapshots.UnknownResourceTypeError):
+            snapshots.has_property(None, "Name")  # type: ignore[arg-type]
 
     def test_ref_returns_the_primary_identifier(self) -> None:
         assert snapshots.ref_returns(GATEWAY) == ("GatewayIdentifier",)
@@ -344,13 +373,6 @@ class TestIam:
         assert action.qualified_name == "bedrock-agentcore:InvokeAgentRuntimeCommand"
         assert action.resource_types == ("runtime", "runtime-endpoint")
         assert "IsWrite" in action.annotations
-        prefix = "arn:${Partition}:bedrock-agentcore:${Region}:${Account}:runtime/${RuntimeId}"
-        assert snapshots.action_arn_formats("bedrock-agentcore:InvokeAgentRuntimeCommand") == (
-            prefix,
-            prefix + "/runtime-endpoint/${Name}",
-        )
-        assert snapshots.action_arn_formats("ecr:GetAuthorizationToken") == ()
-        assert snapshots.action_arn_formats("ecr:NoSuchAction") == ()
         memory = snapshots.iam_resource_type("bedrock-agentcore", "memory")
         assert memory is not None and memory.arn_formats[0].endswith(":memory/${MemoryId}")
         assert snapshots.iam_resource_type("bedrock-agentcore", "nope") is None
@@ -358,12 +380,151 @@ class TestIam:
         assert len(snapshots.iam_actions("bedrock-agentcore")) > 200
         assert len(snapshots.iam_resource_types("bedrock-agentcore")) > 30
 
+    def test_an_unknown_action_is_told_apart_from_one_that_takes_only_a_wildcard(self) -> None:
+        scoped = snapshots.action_scope("bedrock-agentcore:InvokeAgentRuntimeCommand")
+        prefix = "arn:${Partition}:bedrock-agentcore:${Region}:${Account}:runtime/${RuntimeId}"
+        assert scoped.scoping is ActionScoping.RESOURCE_TYPES and scoped.known
+        assert [resource.name for resource in scoped.resource_types] == [
+            "runtime",
+            "runtime-endpoint",
+        ]
+        assert scoped.arn_formats == (prefix, prefix + "/runtime-endpoint/${Name}")
+
+        wildcard = snapshots.action_scope("ecr:GetAuthorizationToken")
+        assert wildcard.scoping is ActionScoping.WILDCARD_ONLY and wildcard.known
+        assert wildcard.resource_types == () and wildcard.arn_formats == ()
+
+        unknown = snapshots.action_scope("ecr:NoSuchAction")
+        assert unknown.scoping is ActionScoping.UNKNOWN and not unknown.known
+        assert unknown.resource_types == () and unknown.arn_formats == ()
+        # the two that used to look alike
+        assert unknown != wildcard and unknown.scoping is not wildcard.scoping
+
+        # spelt as AWS spells it when known, as asked when not
+        assert snapshots.action_scope("IAM:passrole").action == "iam:PassRole"
+        assert unknown.action == "ecr:NoSuchAction"
+        assert not hasattr(snapshots, "action_arn_formats")
+        assert not hasattr(snapshots, "action_resource_types")
+
+    def test_every_action_is_scoped_one_way_or_the_other(self) -> None:
+        counts = {scoping: 0 for scoping in ActionScoping}
+        for service in snapshots.iam_services():
+            for action in snapshots.iam_actions(service):
+                scope = snapshots.action_scope(action.qualified_name)
+                counts[scope.scoping] += 1
+                assert bool(scope.resource_types) == (
+                    scope.scoping is ActionScoping.RESOURCE_TYPES
+                ), action.qualified_name
+                # every resource type an action names is one the service defines
+                assert [resource.name for resource in scope.resource_types] == list(
+                    action.resource_types
+                )
+        assert counts[ActionScoping.UNKNOWN] == 0
+        assert counts[ActionScoping.WILDCARD_ONLY] > 50
+        assert counts[ActionScoping.RESOURCE_TYPES] > 500
+
+    def test_an_operation_knows_the_actions_that_authorize_it(self) -> None:
+        create = snapshots.iam_operation("bedrock-agentcore", "CreateCodeInterpreter")
+        assert create is not None
+        assert create.action_names == (
+            "bedrock-agentcore:CreateCodeInterpreter",
+            "bedrock-agentcore:TagResource",
+            "iam:PassRole",
+        )
+        assert create.passed_to_services() == ("bedrock-agentcore.amazonaws.com",)
+        (pass_role,) = (a for a in create.authorized_actions if a.qualified_name == "iam:PassRole")
+        assert pass_role.context == (("iam:PassedToService", ("bedrock-agentcore.amazonaws.com",)),)
+
+        invoke = snapshots.iam_operation("bedrock-agentcore", "InvokeCodeInterpreter")
+        assert invoke is not None and invoke.passed_to_services() == ()
+        assert invoke.action_names == (
+            "bedrock-agentcore:InvokeCodeInterpreter",
+            "bedrock-agentcore:StartCodeInterpreterSession",
+        )
+        # an action without an API operation of its name, and a name that is neither
+        assert (
+            snapshots.iam_operation("bedrock-agentcore", "ConnectBrowserAutomationStream") is None
+        )
+        assert snapshots.is_known_action("bedrock-agentcore:ConnectBrowserAutomationStream")
+        assert snapshots.iam_operation("bedrock-agentcore", "createcodeinterpreter") is None
+        assert snapshots.iam_operation("bedrock-agentcore", "NoSuchOperation") is None
+        operations = snapshots.iam_operations("bedrock-agentcore")
+        assert len(operations) > 200
+        assert [op.name for op in operations] == sorted(op.name for op in operations)
+        with pytest.raises(snapshots.UnknownServiceError, match="'logs' is not vendored"):
+            snapshots.iam_operation("logs", "PutLogEvents")
+
+    def test_an_operation_without_published_actions_says_so(self) -> None:
+        """An empty list is the reference being silent, which must not read as "needs none"."""
+        published = snapshots.iam_operation("bedrock-agentcore", "CreateCodeInterpreter")
+        assert published is not None and published.actions_published
+        silent = [
+            op
+            for service in snapshots.iam_services()
+            for op in snapshots.iam_operations(service)
+            if not op.authorized_actions
+        ]
+        assert silent, "the vendored reference has operations without authorizing actions"
+        for op in silent:
+            assert not op.actions_published and op.action_names == (), op.name
+            assert op.passed_to_services() == (), op.name
+        built = snapshots.IamOperation("sts", "Made", ())
+        assert not built.actions_published
+        documented = " ".join((snapshots.IamOperation.__doc__ or "").split())
+        assert "It is not a statement that a call needs no permission" in documented
+
+    def test_every_authorizing_action_of_a_vendored_service_is_a_known_action(self) -> None:
+        for service in snapshots.iam_services():
+            for op in snapshots.iam_operations(service):
+                for authorized in op.authorized_actions:
+                    if authorized.service in snapshots.iam_services():
+                        assert snapshots.is_known_action(authorized.qualified_name), (
+                            f"{service} {op.name}: {authorized.qualified_name}"
+                        )
+
     def test_a_service_that_is_not_vendored_is_a_clear_error(self) -> None:
         with pytest.raises(snapshots.UnknownServiceError, match="'logs' is not vendored"):
             snapshots.is_known_action("logs:PutLogEvents")
-        for malformed in ("InvokeAgentRuntime", "bedrock-agentcore:*", "s3:Get?bject", ":x", "s3:"):
-            with pytest.raises(ValueError, match="not an IAM action"):
-                snapshots.iam_action(malformed)
+        with pytest.raises(snapshots.UnknownServiceError, match="'logs' is not vendored"):
+            snapshots.action_scope("logs:PutLogEvents")
+        for malformed in (
+            "InvokeAgentRuntime",
+            "bedrock-agentcore:*",
+            "s3:Get?bject",
+            ":x",
+            "s3:",
+            None,
+            7,
+        ):
+            for lookup in (snapshots.iam_action, snapshots.action_scope, snapshots.is_known_action):
+                with pytest.raises(snapshots.ActionNameError, match="not an IAM action") as caught:
+                    lookup(malformed)  # type: ignore[arg-type]
+                assert isinstance(caught.value, snapshots.SnapshotError)
+                assert isinstance(caught.value, ValueError)
+
+    def test_an_action_that_names_an_undefined_resource_type_is_a_corrupt_snapshot(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        real = snapshots._snapshot_json
+        broken = json.loads(json.dumps(real("iam/sts.json")))
+        broken["Actions"][0]["Resources"] = [{"Name": "no-such-resource-type"}]
+
+        def read(path: str) -> dict[str, object]:
+            return broken if path == "iam/sts.json" else real(path)
+
+        monkeypatch.setattr(snapshots, "_snapshot_json", read)
+        snapshots._service.cache_clear()
+        try:
+            with pytest.raises(snapshots.SnapshotError, match="which the file does not define"):
+                snapshots.iam_actions("sts")
+            del broken["Actions"][0]["Resources"]
+            del broken["Operations"]
+            with pytest.raises(snapshots.SnapshotError, match="has no Operations list"):
+                snapshots.iam_actions("sts")
+        finally:
+            monkeypatch.undo()
+            snapshots._service.cache_clear()
+        assert snapshots.is_known_action("sts:AssumeRole")
 
 
 class TestManagedPolicies:
@@ -427,7 +588,33 @@ class TestManagedPolicies:
         assert lookup.status is ManagedPolicyStatus.UNKNOWN
         assert lookup.policy is None and lookup.has_deny is None
 
-    def test_the_index_is_complete_and_agrees_with_the_documents(self) -> None:
+    @pytest.mark.parametrize(
+        "name",
+        [
+            # AWS managed policies that the reference guide does not list. The first three
+            # hold Deny statements; the last was deprecated.
+            "IAMAuditRootUserCredentials",
+            "S3UnlockBucketPolicy",
+            "arn:aws:iam::aws:policy/root-task/SQSUnlockQueuePolicy",
+            "AWSLambdaReadOnlyAccess",
+        ],
+    )
+    def test_the_index_is_not_every_aws_managed_policy(self, name: str) -> None:
+        """Unknown says nothing: not "customer managed", not "no Deny".
+
+        If AWS adds one of these to its reference guide, a refresh puts it in the index
+        and this test asks for another example.
+        """
+        lookup = snapshots.managed_policy(name)
+        assert lookup.status is ManagedPolicyStatus.UNKNOWN
+        assert lookup.has_deny is None and lookup.has_deny is not False
+        doc = " ".join((snapshots.managed_policy.__doc__ or "").split())
+        assert "not a list of every AWS managed policy" in doc
+        assert 'never as "customer managed", "grants nothing" or "holds no Deny"' in doc
+        for duty in ("no reach that can be reported as definite", "at most conditional"):
+            assert duty in doc
+
+    def test_the_index_agrees_with_the_documents(self) -> None:
         names = snapshots.managed_policy_names()
         assert len(names) >= 1600 and len(set(names)) == len(names)
         with_deny = [name for name in names if snapshots.managed_policy(name).has_deny]

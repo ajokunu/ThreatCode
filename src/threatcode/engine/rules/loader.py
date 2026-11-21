@@ -12,7 +12,8 @@ import yaml
 
 from threatcode.constants import VALID_SEVERITIES, VALID_STRIDE_CATEGORIES
 from threatcode.engine.mitre import TECHNIQUE_DB
-from threatcode.exceptions import RuleLoadError
+from threatcode.exceptions import ParseError, RuleLoadError
+from threatcode.parsers.loading import safe_load_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -55,8 +56,10 @@ def load_rules_from_file(path: Path) -> list[Rule]:
 
     try:
         content = path.read_text(encoding="utf-8")
-        data = yaml.safe_load(content)
-    except (OSError, yaml.YAMLError) as e:
+        # yaml.safe_load, with merge keys resolved the same way on every PyYAML release
+        # and under a budget; a merge bomb raises ParseError
+        data = safe_load_yaml(content, source_name=str(path))
+    except (OSError, yaml.YAMLError, ParseError) as e:
         raise RuleLoadError(f"Failed to load rule file {path}: {e}") from e
 
     if not isinstance(data, dict) or "rules" not in data:
@@ -144,16 +147,28 @@ def load_rules_from_file(path: Path) -> list[Rule]:
     return rules
 
 
+BUILTIN_RULES_DIR = Path(__file__).parent / "builtin"
+
+
+def builtin_rule_files(directory: Path | None = None) -> list[Path]:
+    """Every built-in rule file, in the order the rules are loaded.
+
+    ``directory`` is the directory to look in; the default is the one that ships
+    with ThreatCode. This is the one place that says which files are rule files, so
+    anything that inspects the built-in rules sees the files the engine loads.
+    """
+    directory = BUILTIN_RULES_DIR if directory is None else directory
+    return sorted(directory.rglob("*.yml")) if directory.exists() else []
+
+
 def load_builtin_rules() -> list[Rule]:
     """Load all built-in rule files from the builtin/ directory."""
-    builtin_dir = Path(__file__).parent / "builtin"
     rules: list[Rule] = []
-    if builtin_dir.exists():
-        for path in sorted(builtin_dir.rglob("*.yml")):
-            # Log SHA-256 checksums for integrity verification (uses stat, not full read)
-            file_size = path.stat().st_size
-            logger.debug("Loading built-in rules: %s (%d bytes)", path.name, file_size)
-            rules.extend(load_rules_from_file(path))
+    for path in builtin_rule_files():
+        # Log SHA-256 checksums for integrity verification (uses stat, not full read)
+        file_size = path.stat().st_size
+        logger.debug("Loading built-in rules: %s (%d bytes)", path.name, file_size)
+        rules.extend(load_rules_from_file(path))
     return rules
 
 

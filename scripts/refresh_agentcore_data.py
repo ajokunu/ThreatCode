@@ -10,7 +10,8 @@ ThreatCode reads and stores next to a manifest:
   the CloudFormation template reference documents for the same types;
 - the IAM service reference (actions, resource types, condition keys);
 - AWS managed policies, from the AWS managed policy reference: the full
-  document of a short list, and for every policy whether it holds a Deny.
+  document of a short list, and for every policy the reference lists whether
+  it holds a Deny. The reference does not list every AWS managed policy.
 
 Usage::
 
@@ -82,7 +83,10 @@ TRANSFORMS: dict[str, str] = {
         "required, primaryIdentifier, readOnlyProperties, writeOnlyProperties and "
         "createOnlyProperties; inside property schemas only type, enum, const, default, "
         "pattern, $ref, items, properties, patternProperties, additionalProperties, required, "
-        "oneOf, anyOf and allOf are kept. Descriptions and handler metadata are dropped. "
+        "oneOf, anyOf and allOf are kept. Everything else is dropped: descriptions, handler "
+        "metadata, tagging, and additionalIdentifiers, which the analysis does not read (it "
+        "takes what Ref returns from primaryIdentifier and the template reference page, and "
+        "the Fn::GetAtt attributes from readOnlyProperties). "
         "Stored as canonical JSON (sorted keys, no insignificant whitespace, one trailing newline)."
     ),
     "cfn-return-values-v1": (
@@ -90,10 +94,12 @@ TRANSFORMS: dict[str, str] = {
         "reference page shows for Ref (null when the page shows none) and the attribute names "
         "it lists for Fn::GetAtt. No prose is stored. Canonical JSON."
     ),
-    "iam-service-v1": (
+    "iam-service-v2": (
         "IAM service reference reduced to Name, ServiceName, Version, Actions (Name, Resources, "
-        "ActionConditionKeys, Annotations), Resources (Name, ARNFormats, ConditionKeys) and "
-        "ConditionKeys (Name, Types). Operations and SupportedBy are dropped. Canonical JSON."
+        "ActionConditionKeys, Annotations), Resources (Name, ARNFormats, ConditionKeys), "
+        "ConditionKeys (Name, Types) and Operations (Name, AuthorizedActions with Service, Name "
+        "and Context), which say which IAM actions authorize an API operation. The SDK method "
+        "names of an operation and SupportedBy are dropped. Canonical JSON."
     ),
     "managed-policy-v1": (
         "One AWS managed policy as the managed policy reference page gives it: name, arn, "
@@ -101,8 +107,11 @@ TRANSFORMS: dict[str, str] = {
         "Canonical JSON."
     ),
     "managed-policy-index-v1": (
-        "The name of every AWS managed policy in the managed policy reference, split by whether "
-        "the document of its default version holds a statement with Effect Deny. Canonical JSON."
+        "The names of the AWS managed policies that the managed policy reference lists, split "
+        "by whether the document of the default version holds a statement with Effect Deny. "
+        "The reference is not a list of every AWS managed policy: it leaves out deprecated "
+        "policies and some others, so a name that is absent here is unknown, not customer "
+        "managed. Canonical JSON."
     ),
 }
 
@@ -432,6 +441,30 @@ def _named(items: Any, what: str) -> list[dict[str, Any]]:
     return list(items)
 
 
+def _reduce_iam_operations(operations: Any, what: str) -> list[dict[str, Any]]:
+    """Each API operation with the IAM actions that authorize it; SDK method names are dropped."""
+    reduced: list[dict[str, Any]] = []
+    for operation in _named(operations, what):
+        authorized: list[dict[str, Any]] = []
+        for action in _named(operation.get("AuthorizedActions"), what):
+            if not isinstance(action.get("Service"), str):
+                raise RefreshError(f"{what}: operation {operation['Name']} has an odd action")
+            kept: dict[str, Any] = {"Name": action["Name"], "Service": action["Service"]}
+            context = action.get("Context")
+            if context:
+                if not isinstance(context, dict) or not all(
+                    isinstance(values, list) and all(isinstance(value, str) for value in values)
+                    for values in context.values()
+                ):
+                    raise RefreshError(
+                        f"{what}: operation {operation['Name']} has an unreadable Context"
+                    )
+                kept["Context"] = context
+            authorized.append(kept)
+        reduced.append({"Name": operation["Name"], "AuthorizedActions": authorized})
+    return reduced
+
+
 def reduce_iam_service(raw: bytes, service: str) -> dict[str, Any]:
     what = f"IAM service reference for {service}"
     data = _load_json_object(raw, what)
@@ -465,6 +498,7 @@ def reduce_iam_service(raw: bytes, service: str) -> dict[str, Any]:
         "Actions": actions,
         "Resources": resources_out,
         "ConditionKeys": condition_keys,
+        "Operations": _reduce_iam_operations(data.get("Operations"), what),
     }
     for key in ("ServiceName", "Version"):
         if isinstance(data.get(key), str):
@@ -549,7 +583,7 @@ def parse_managed_policy_names(toc_raw: bytes, list_page_raw: bytes) -> list[str
         difference = sorted(listed ^ set(names))[:10]
         raise RefreshError(
             "the managed policy list page and the table of contents name different policies, "
-            f"so the index would not be complete: {', '.join(difference)}"
+            f"so the index would not hold all the reference lists: {', '.join(difference)}"
         )
     return sorted(names)
 
@@ -671,11 +705,11 @@ def _build_iam(fetch: Fetch, plan: Plan) -> list[StoredFile]:
                 data=canonical_json(reduce_iam_service(raw, service)),
                 kind="iam-service-reference",
                 describes=(
-                    f"IAM actions, resource types with ARN formats and condition keys of the "
-                    f"{service} service prefix"
+                    f"IAM actions, resource types with ARN formats, condition keys and API "
+                    f"operations with their authorizing actions of the {service} service prefix"
                 ),
                 source_url=url,
-                transform="iam-service-v1",
+                transform="iam-service-v2",
                 upstream_sha256=sha256_hex(raw),
             )
         )
@@ -729,9 +763,10 @@ def _build_managed_policies(fetch: Fetch, plan: Plan) -> list[StoredFile]:
             data=canonical_json(index),
             kind="managed-policy-index",
             describes=(
-                f"All {len(pages)} AWS managed policies in the managed policy reference, split "
-                "by whether the default version holds a Deny statement; read from each "
-                "policy's own page on the retrieval date"
+                f"The {len(pages)} AWS managed policies that the managed policy reference "
+                "lists, split by whether the default version holds a Deny statement; read "
+                "from each policy's own page on the retrieval date. Not every AWS managed "
+                "policy: the reference leaves out deprecated policies and some others"
             ),
             source_url=MANAGED_POLICY_URL + "toc-contents.json",
             transform="managed-policy-index-v1",

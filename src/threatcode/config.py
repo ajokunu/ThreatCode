@@ -14,10 +14,10 @@ import sys
 from pathlib import Path
 from typing import Any, Literal
 
-import yaml
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from threatcode.exceptions import ConfigError
+from threatcode.parsers.loading import safe_load_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +115,9 @@ def load_config(config_path: Path | None = None) -> ThreatCodeConfig:
 def _load_from_file(path: Path, *, trusted: bool = False) -> ThreatCodeConfig:
     try:
         content = path.read_text(encoding="utf-8")
-        data: dict[str, Any] = yaml.safe_load(content) or {}
+        # yaml.safe_load, with merge keys resolved the same way on every PyYAML release
+        # and under a budget: an auto-discovered file comes from the directory scanned
+        data: dict[str, Any] = safe_load_yaml(content, source_name=str(path)) or {}
     except Exception as e:
         raise ConfigError(f"Failed to load config from {path}: {e}") from e
 

@@ -6,6 +6,7 @@ import ast
 import hashlib
 import io
 import json
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -65,7 +66,21 @@ STS_REFERENCE = {
         {"Name": "role", "ARNFormats": ["arn:${Partition}:iam::${Account}:role/${RoleName}"]}
     ],
     "ConditionKeys": [{"Name": "sts:ExternalId", "Types": ["String"]}],
-    "Operations": [{"Name": "AssumeRole", "SDK": [{"Name": "sts", "Method": "assume_role"}]}],
+    "Operations": [
+        {
+            "Name": "AssumeRole",
+            "AuthorizedActions": [
+                {"Name": "AssumeRole", "Service": "sts"},
+                {
+                    "Name": "PassRole",
+                    "Service": "iam",
+                    "Context": {"iam:PassedToService": ["sts.amazonaws.com"]},
+                },
+            ],
+            "SDK": [{"Name": "sts", "Method": "assume_role", "Package": "Boto3"}],
+        },
+        {"Name": "GetCallerIdentity", "SDK": [{"Name": "sts", "Method": "get_caller_identity"}]},
+    ],
 }
 ALLOW_ALL = {
     "Version": "2012-10-17",
@@ -334,8 +349,24 @@ class TestWrite:
             "AWS::IAM::Role": {"ref_example": None, "getatt": ["Arn"]},
         }
         sts = json.loads((data / "iam/sts.json").read_text())
-        assert "Operations" not in sts and "SupportedBy" not in sts["Actions"][0]
+        assert "SupportedBy" not in sts["Actions"][0]
         assert sts["Actions"][0]["Resources"] == [{"Name": "role"}]
+        # Operations keep what authorizes a call and lose the SDK method names
+        assert sts["Operations"] == [
+            {
+                "Name": "AssumeRole",
+                "AuthorizedActions": [
+                    {"Name": "AssumeRole", "Service": "sts"},
+                    {
+                        "Name": "PassRole",
+                        "Service": "iam",
+                        "Context": {"iam:PassedToService": ["sts.amazonaws.com"]},
+                    },
+                ],
+            },
+            {"Name": "GetCallerIdentity", "AuthorizedActions": []},
+        ]
+        assert "SDK" not in (data / "iam/sts.json").read_text()
         assert json.loads((data / "managed_policies/index.json").read_text()) == {
             "allow_only": ["PolicyA"],
             "has_deny": ["PolicyB"],
@@ -473,7 +504,41 @@ class TestFailures:
         toc, _ = _policy_listing(["PolicyA"])
         runner.upstream.put(f"{POLICY_DIR}/toc-contents.json", toc)
         code, _, err = runner("--check")
-        assert code == 2 and "the index would not be complete" in err and "PolicyB" in err
+        assert code == 2 and "would not hold all the reference lists" in err and "PolicyB" in err
+
+    @pytest.mark.parametrize(
+        "operations",
+        [
+            [{"AuthorizedActions": []}],
+            [{"Name": "AssumeRole", "AuthorizedActions": [{"Name": "AssumeRole"}]}],
+            [{"Name": "AssumeRole", "AuthorizedActions": ["sts:AssumeRole"]}],
+            [
+                {
+                    "Name": "AssumeRole",
+                    "AuthorizedActions": [
+                        {"Name": "PassRole", "Service": "iam", "Context": {"k": "not a list"}}
+                    ],
+                }
+            ],
+            {"AssumeRole": []},
+        ],
+    )
+    def test_operations_in_a_shape_the_script_does_not_read_are_an_error(
+        self, runner: Runner, operations: Any
+    ) -> None:
+        runner.upstream.sts["Operations"] = operations
+        runner.upstream.write()
+        before = runner.stored()
+        code, out, err = runner("--check")
+        assert code == 2 and out == "" and "IAM service reference for sts" in err
+        assert runner.stored() == before
+
+    def test_a_service_without_operations_stores_an_empty_list(self, runner: Runner) -> None:
+        del runner.upstream.sts["Operations"]
+        runner.upstream.write()
+        assert runner("--date", "2026-11-20")[0] == 0
+        sts = json.loads((runner.data_dir / "iam/sts.json").read_text())
+        assert sts["Operations"] == []
 
     def test_a_policy_page_without_a_document_is_an_error(self, runner: Runner) -> None:
         runner.upstream.put(
@@ -534,6 +599,51 @@ class TestScript:
             == REPO / "src" / "threatcode" / "agentcore" / "data" / "snapshots"
         )
         assert {name for name, _ in snapshots.manifest().transforms} <= set(refresh.TRANSFORMS)
+
+    def test_the_shipped_manifest_says_what_the_script_says(self, refresh: ModuleType) -> None:
+        """The manifest is written by the script; its wording may not be edited apart from it."""
+        manifest = snapshots.manifest()
+        used = {entry.transform for entry in manifest.files}
+        assert dict(manifest.transforms) == {name: refresh.TRANSFORMS[name] for name in used}
+        assert used == set(refresh.TRANSFORMS), "a transform nothing uses is left in the script"
+
+    def test_what_is_kept_and_what_is_dropped_is_written_down(self, refresh: ModuleType) -> None:
+        schema, iam = refresh.TRANSFORMS["cfn-schema-v1"], refresh.TRANSFORMS["iam-service-v2"]
+        # dropped, and said so, with the reason
+        assert "additionalIdentifiers" in schema and "which the analysis does not read" in schema
+        for path in ("cloudformation/aws-bedrockagentcore-browsercustom.json", "iam/sts.json"):
+            assert b"additionalIdentifiers" not in snapshots.read_snapshot_file(path)
+        # kept: which actions authorize an operation
+        assert "Operations (Name, AuthorizedActions" in iam and "SDK" in iam
+        for service in snapshots.iam_services():
+            stored = json.loads(snapshots.read_snapshot_file(f"iam/{service}.json"))
+            assert isinstance(stored["Operations"], list) and stored["Operations"], service
+            assert all(set(op) == {"Name", "AuthorizedActions"} for op in stored["Operations"])
+
+    def test_the_managed_policy_index_does_not_claim_to_be_complete(
+        self, refresh: ModuleType
+    ) -> None:
+        (index,) = (
+            entry for entry in snapshots.manifest().files if entry.kind == "managed-policy-index"
+        )
+        transform = refresh.TRANSFORMS["managed-policy-index-v1"]
+        for text in (index.describes, transform):
+            lowered = text.lower()
+            assert "all " not in lowered and "every aws managed policy in" not in lowered, text
+        assert "Not every AWS managed policy" in index.describes
+        assert "not a list of every AWS managed policy" in transform
+        assert "unknown, not customer managed" in transform
+        assert (
+            f"The {len(snapshots.managed_policy_names())} AWS managed policies" in index.describes
+        )
+
+    def test_the_changelog_does_not_claim_the_index_is_complete(self) -> None:
+        """The release notes describe the index as the reference's list, as the manifest does."""
+        changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
+        assert re.search(r"\ball [\d,]+ AWS managed policies", changelog) is None
+        assert "AWS managed policies that AWS's managed policy reference lists" in changelog
+        assert "is not a list of every AWS managed policy" in changelog
+        assert "a policy that is not in the index is unknown" in changelog
 
     def test_the_shipped_files_are_in_the_scripts_canonical_form(self, refresh: ModuleType) -> None:
         for entry in snapshots.manifest().files:

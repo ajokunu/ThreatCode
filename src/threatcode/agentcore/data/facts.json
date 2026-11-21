@@ -1,5 +1,5 @@
 {
- "format": 1,
+ "format": 2,
  "facts": [
   {
    "id": "cfn.agentcore.type-count",
@@ -806,18 +806,59 @@
    ]
   },
   {
-   "id": "cfn.ref.runtime-sources-disagree",
-   "claim": "For Runtime, CodeInterpreterCustom and BrowserCustom the two AWS sources disagree on Ref: the schema's primary identifier is the id, the template reference page shows an ARN.",
-   "status": "verified",
-   "source": "https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-bedrockagentcore-runtime.html",
-   "evidence": "Return values, Ref: example is a runtime ARN; schema primaryIdentifier is /properties/AgentRuntimeId",
-   "checked": "2026-11-20",
-   "used_by": [
-    "step 5: reference resolution",
-    "step 7: normalization",
-    "step 8: scoped by reference"
+   "id": "cfn.ref.runtime-value",
+   "claim": "What Ref returns for a Runtime, a CodeInterpreterCustom or a BrowserCustom is not settled: the resource id, as the schema's primary identifier says, or the ARN, as the template reference pages say.",
+   "status": "unresolved",
+   "reason": "No AWS source read so far settles it, and no deployed stack was inspected. One stack with an output of Ref on each type settles it (step 9, the live lab). Until then a Ref to one of these types identifies the resource, and its text is either the id or the ARN.",
+   "alternatives": [
+    {
+     "answer": "the resource id (AgentRuntimeId, CodeInterpreterId, BrowserId)",
+     "references": [
+      {
+       "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+       "evidence": "primaryIdentifier of the three schemas is the id property; the ARN is a read-only property",
+       "checked": "2026-11-21"
+      },
+      {
+       "source": "https://github.com/aws-cloudformation/cfn-lint/blob/e00c456097f3b4e9b573cada734bd3250ebe244d/src/cfnlint/schema/_ref.py",
+       "evidence": "class Ref takes what Ref returns from the schema's primaryIdentifier",
+       "checked": "2026-11-21"
+      },
+      {
+       "source": "https://github.com/aws/aws-cdk/blob/3bd350bd1da34749a38aeff3df72147cf340dc71/tools/%40aws-cdk/spec2cdk/lib/cdk/reference-props.ts",
+       "evidence": "cfnRefComponents: cfnRefIdentifier, else primaryIdentifier",
+       "checked": "2026-11-21"
+      }
+     ]
+    },
+    {
+     "answer": "the ARN",
+     "references": [
+      {
+       "source": "https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-bedrockagentcore-runtime.html",
+       "evidence": "Return values, Ref: returns the ARN of the agent runtime; the example is an ARN",
+       "checked": "2026-11-21"
+      },
+      {
+       "source": "https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-bedrockagentcore-codeinterpretercustom.html",
+       "evidence": "Return values, Ref: returns the ARN of the custom code interpreter",
+       "checked": "2026-11-21"
+      },
+      {
+       "source": "https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-bedrockagentcore-browsercustom.html",
+       "evidence": "Return values, Ref: returns the ARN of the custom browser",
+       "checked": "2026-11-21"
+      }
+     ]
+    }
    ],
-   "note": "Until a deployed stack settles it, a Ref to one of these types identifies the node but its text is either the id or the ARN. Use Fn::GetAtt attributes for a definite form. BrowserProfile has the same conflict.",
+   "used_by": [
+    "step 5: reference resolution treats a Ref to one of these types as id or ARN",
+    "step 7: normalization",
+    "step 8: a grant scoped by Ref to one of these types is not definite",
+    "step 9: the live lab can settle it"
+   ],
+   "note": "Fn::GetAtt gives a definite form: AgentRuntimeArn and AgentRuntimeId, CodeInterpreterArn and CodeInterpreterId, BrowserArn and BrowserId. BrowserProfile has the same conflict. The CDK file also records that Ref can differ from the primary identifier for some types, which is why the schema alone does not settle it.",
    "checks": [
     {
      "kind": "cfn-ref",
@@ -850,16 +891,31 @@
       "ProfileId"
      ],
      "sources_agree": false
+    },
+    {
+     "kind": "cfn-getatt",
+     "type": "AWS::BedrockAgentCore::Runtime",
+     "attributes": [
+      "AgentRuntimeArn",
+      "AgentRuntimeId"
+     ]
+    },
+    {
+     "kind": "cfn-getatt",
+     "type": "AWS::BedrockAgentCore::CodeInterpreterCustom",
+     "attributes": [
+      "CodeInterpreterArn",
+      "CodeInterpreterId"
+     ]
+    },
+    {
+     "kind": "cfn-getatt",
+     "type": "AWS::BedrockAgentCore::BrowserCustom",
+     "attributes": [
+      "BrowserArn",
+      "BrowserId"
+     ]
     }
-   ]
-  },
-  {
-   "id": "cfn.ref.runtime-value",
-   "claim": "Ref on a Runtime, CodeInterpreterCustom or BrowserCustom returns one known value.",
-   "status": "dropped",
-   "reason": "The resource type schema says the id, the template reference page says the ARN, and no AWS page checked on 2026-11-20 settles it. It needs one deployed stack, which this step may not create.",
-   "used_by": [
-    "step 8: a grant scoped by Ref to a runtime is definite"
    ]
   },
   {
@@ -1273,6 +1329,196 @@
    ]
   },
   {
+   "id": "iam.agentcore.memory-ingestion",
+   "claim": "IngestData writes content into a memory's long-term extraction without storing a short-term event; it is a data-plane write on the memory resource type, as are StartMemoryExtractionJob and UpdateMemoryRecordExpirySpecification, and UpdateMemory and DeleteMemory change or remove the memory itself.",
+   "status": "verified",
+   "source": "https://servicereference.us-east-1.amazonaws.com/v1/bedrock-agentcore/bedrock-agentcore.json",
+   "evidence": "Actions[IngestData].Resources and Annotations, and the same fields of the other four actions",
+   "checked": "2026-11-21",
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/long-term-ingest-data.html",
+     "evidence": "opening sentence and section When to use IngestData",
+     "checked": "2026-11-21"
+    }
+   ],
+   "used_by": [
+    "design 5: capability memory.write lists these next to the actions of iam.agentcore.memory-actions",
+    "step 8: capability catalog"
+   ],
+   "note": "Content ingested this way cannot be read back with GetEvent, ListEvents or ListSessions; it shows up as long-term memory records. BatchCreateMemoryRecords and BatchUpdateMemoryRecords are also authorized by UpdateMemoryRecordExpirySpecification.",
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:IngestData",
+     "resources": [
+      "memory"
+     ],
+     "annotations": [
+      "IsDataPlane",
+      "IsWrite"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:StartMemoryExtractionJob",
+     "resources": [
+      "memory"
+     ],
+     "annotations": [
+      "IsDataPlane",
+      "IsWrite"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:UpdateMemoryRecordExpirySpecification",
+     "resources": [
+      "memory"
+     ],
+     "annotations": [
+      "IsDataPlane",
+      "IsWrite"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:UpdateMemory",
+     "resources": [
+      "memory"
+     ],
+     "annotations": [
+      "IsWrite"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:DeleteMemory",
+     "resources": [
+      "memory"
+     ],
+     "annotations": [
+      "IsWrite"
+     ]
+    },
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "IngestData",
+     "actions": [
+      "bedrock-agentcore:IngestData"
+     ]
+    },
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "BatchCreateMemoryRecords",
+     "actions": [
+      "bedrock-agentcore:BatchCreateMemoryRecords",
+      "bedrock-agentcore:UpdateMemoryRecordExpirySpecification"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "iam.agentcore.browser-sessions",
+   "claim": "StartBrowserSession applies to the browser (AWS-owned), browser-custom and browser-profile resource types; ConnectBrowserAutomationStream and ConnectBrowserLiveViewStream, which open the streams of a session, list no resource type, so only * scopes them.",
+   "status": "verified",
+   "source": "https://servicereference.us-east-1.amazonaws.com/v1/bedrock-agentcore/bedrock-agentcore.json",
+   "evidence": "Actions[StartBrowserSession].Resources; Actions[ConnectBrowserAutomationStream] has no Resources",
+   "checked": "2026-11-21",
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/browser-resource-session-management.html",
+     "evidence": "section Permissions: the policy lists StartBrowserSession and ConnectBrowserAutomationStream",
+     "checked": "2026-11-21"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/browser-invoke.html",
+     "evidence": "opening paragraph: InvokeBrowser gives operating system-level control over a browser session; the page names no IAM permission",
+     "checked": "2026-11-21"
+    }
+   ],
+   "used_by": [
+    "design 5: a capability for driving a custom browser needs StartBrowserSession and ConnectBrowserAutomationStream",
+    "step 8: capability catalog"
+   ],
+   "note": "AWS's example policy scopes all browser actions to browser/*, but the service reference gives ConnectBrowserAutomationStream no resource type, so a statement that names only a browser-custom ARN may not grant it. The AWS-owned browser has no customer role; only browser-custom can lend one. A session can also be driven through the InvokeBrowser API (mouse, keyboard, screenshots). The service reference lists that operation without an authorizing action and has no action of that name, so which permission a call needs is not published; the check fails the day AWS adds the action.",
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:StartBrowserSession",
+     "resources": [
+      "browser",
+      "browser-custom",
+      "browser-profile"
+     ],
+     "annotations": [
+      "IsDataPlane",
+      "IsWrite"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:ConnectBrowserAutomationStream",
+     "resources": []
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:ConnectBrowserLiveViewStream",
+     "resources": []
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:StopBrowserSession",
+     "resources": [
+      "browser",
+      "browser-custom"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:GetBrowserSession",
+     "resources": [
+      "browser",
+      "browser-custom"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:UpdateBrowserStream",
+     "resources": [
+      "browser",
+      "browser-custom"
+     ]
+    },
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "StartBrowserSession",
+     "actions": [
+      "bedrock-agentcore:StartBrowserSession"
+     ]
+    },
+    {
+     "kind": "iam-resource",
+     "service": "bedrock-agentcore",
+     "name": "browser-custom",
+     "arn": "arn:${Partition}:bedrock-agentcore:${Region}:${Account}:browser-custom/${BrowserId}"
+    },
+    {
+     "kind": "iam-resource",
+     "service": "bedrock-agentcore",
+     "name": "browser",
+     "arn": "arn:${Partition}:bedrock-agentcore:${Region}:aws:browser/${BrowserId}"
+    },
+    {
+     "kind": "iam-no-action",
+     "action": "bedrock-agentcore:InvokeBrowser"
+    }
+   ]
+  },
+  {
    "id": "iam.agentcore.workload-tokens",
    "claim": "GetWorkloadAccessToken, GetWorkloadAccessTokenForJWT and GetWorkloadAccessTokenForUserId apply to workload-identity and workload-identity-directory; the ForUserId action has the condition key bedrock-agentcore:userid.",
    "status": "verified",
@@ -1489,6 +1735,136 @@
      "resources": [
       "harness",
       "harness-endpoint"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "iam.agentcore.operation-actions",
+   "claim": "AWS's service reference says which IAM actions authorize each API operation: creating a runtime, a harness, a code interpreter, a browser or a gateway needs iam:PassRole to bedrock-agentcore.amazonaws.com; CreateHarness also needs CreateAgentRuntime; InvokeCodeInterpreter also needs StartCodeInterpreterSession; InvokeHarness also needs InvokeAgentRuntime.",
+   "status": "verified",
+   "source": "https://servicereference.us-east-1.amazonaws.com/v1/bedrock-agentcore/bedrock-agentcore.json",
+   "evidence": "Operations[CreateAgentRuntime].AuthorizedActions and the same field of the other seven operations",
+   "checked": "2026-11-21",
+   "used_by": [
+    "design 3: iam:PassRole is a conjunction with a create action and the service the role trusts",
+    "design 5: capabilities iam.pass_role_create, interpreter.invoke and runtime.invoke",
+    "step 8: capability catalog"
+   ],
+   "note": "AWS lists every action a call can need; iam:PassRole applies when the request passes a role and TagResource when it passes tags. No operation stands behind InvokeAgentRuntimeCommandShell or the browser stream actions, so the reference says nothing about what else they need.",
+   "checks": [
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "CreateAgentRuntime",
+     "actions": [
+      "bedrock-agentcore:CreateAgentRuntime",
+      "bedrock-agentcore:CreateAgentRuntimeEndpoint",
+      "bedrock-agentcore:PassCapacityProvider",
+      "bedrock-agentcore:TagResource",
+      "iam:PassRole"
+     ],
+     "passed_to_service": "bedrock-agentcore.amazonaws.com"
+    },
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "CreateHarness",
+     "actions": [
+      "bedrock-agentcore:CreateAgentRuntime",
+      "bedrock-agentcore:CreateHarness",
+      "bedrock-agentcore:CreateMemory",
+      "bedrock-agentcore:GetMemory",
+      "bedrock-agentcore:TagResource",
+      "iam:PassRole"
+     ],
+     "passed_to_service": "bedrock-agentcore.amazonaws.com"
+    },
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "CreateCodeInterpreter",
+     "actions": [
+      "bedrock-agentcore:CreateCodeInterpreter",
+      "bedrock-agentcore:TagResource",
+      "iam:PassRole"
+     ],
+     "passed_to_service": "bedrock-agentcore.amazonaws.com"
+    },
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "CreateBrowser",
+     "actions": [
+      "bedrock-agentcore:CreateBrowser",
+      "bedrock-agentcore:TagResource",
+      "iam:PassRole"
+     ],
+     "passed_to_service": "bedrock-agentcore.amazonaws.com"
+    },
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "CreateGateway",
+     "actions": [
+      "bedrock-agentcore:CreateGateway",
+      "bedrock-agentcore:SynchronizeGatewayTargets",
+      "bedrock-agentcore:TagResource",
+      "iam:PassRole"
+     ],
+     "passed_to_service": "bedrock-agentcore.amazonaws.com"
+    },
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "InvokeCodeInterpreter",
+     "actions": [
+      "bedrock-agentcore:InvokeCodeInterpreter",
+      "bedrock-agentcore:StartCodeInterpreterSession"
+     ]
+    },
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "InvokeHarness",
+     "actions": [
+      "bedrock-agentcore:InvokeAgentRuntime",
+      "bedrock-agentcore:InvokeHarness"
+     ]
+    },
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "InvokeAgentRuntime",
+     "actions": [
+      "bedrock-agentcore:InvokeAgentRuntime",
+      "bedrock-agentcore:InvokeAgentRuntimeForUser"
+     ]
+    },
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "InvokeAgentRuntimeCommand",
+     "actions": [
+      "bedrock-agentcore:InvokeAgentRuntimeCommand"
+     ]
+    },
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "UpdateAgentRuntime",
+     "actions": [
+      "bedrock-agentcore:PassCapacityProvider",
+      "bedrock-agentcore:UpdateAgentRuntime",
+      "iam:PassRole"
+     ],
+     "passed_to_service": "bedrock-agentcore.amazonaws.com"
+    },
+    {
+     "kind": "iam-action",
+     "action": "iam:PassRole",
+     "resources": [
+      "role"
      ]
     }
    ]
@@ -1781,7 +2157,7 @@
    "checked": "2026-11-20",
    "used_by": [
     "design 5: every agent is assumed injected and holds its role",
-    "design 6: sandbox mode with an execution role"
+    "design 6: an execution role on a code interpreter or a custom browser, whatever the network mode"
    ]
   },
   {
@@ -1792,7 +2168,7 @@
    "evidence": "list of network modes, item Sandbox mode",
    "checked": "2026-11-20",
    "used_by": [
-    "design 6: sandbox mode with an execution role"
+    "design 6: an execution role on a code interpreter or a custom browser, whatever the network mode"
    ]
   },
   {
@@ -2156,13 +2532,25 @@
   },
   {
    "id": "research.unit42.sandbox-dns",
-   "claim": "Unit 42 (2026-04-07) showed that a Sandbox mode code interpreter could resolve arbitrary public domains, which gives a DNS channel in and out.",
-   "status": "verified",
+   "claim": "Unit 42 (2026-04-07) showed that a Sandbox mode code interpreter could resolve arbitrary public domains, which gave a DNS channel in and out.",
+   "status": "superseded",
    "source": "https://unit42.paloaltonetworks.com/bypass-of-aws-sandbox-network-isolation-mode/",
    "evidence": "section Proof of Concept: Exploiting the DNS Egress Vector",
    "checked": "2026-11-20",
    "used_by": [
-    "design 6: sandbox mode with an execution role"
+    "history only: design 6's rule on an execution role attached to a code interpreter rests on research.beyondtrust.existing-resource-permissions, not on a DNS channel"
+   ],
+   "published": "2026-04-07",
+   "superseded_on": "2026-04-15",
+   "reason": "AWS remediated DNS tunneling from Sandbox mode code interpreters on 2026-04-15, after BeyondTrust's public disclosure. The DNS channel is history, not a current exposure of Sandbox mode.",
+   "references": [
+    {
+     "source": "https://web.archive.org/web/20260520005142/https://www.beyondtrust.com/blog/entry/pwning-aws-agentcore-code-interpreter",
+     "evidence": "Responsible Disclosure Timeline, row April 15th, 2026; update note at the top",
+     "checked": "2026-11-21",
+     "published": "2026-03-16",
+     "access": "Read from the Wayback Machine capture of 2026-05-20; beyondtrust.com refuses automated fetching."
+    }
    ]
   },
   {
@@ -2246,18 +2634,643 @@
    "id": "research.runtime-command.no-published-chain",
    "claim": "No published attack chain uses InvokeAgentRuntimeCommand.",
    "status": "dropped",
-   "reason": "A negative that no source states. BeyondTrust's AgentCore articles could not be read: beyondtrust.com answered 403 to curl and to the fetch tool, and the Wayback Machine holds no copy.",
+   "reason": "False since 2026-06-15: BeyondTrust's 'Mapping Every Privilege Escalation Path in AWS AgentCore' publishes a chain that uses InvokeAgentRuntimeCommand (facts research.beyondtrust.existing-resource-permissions and research.beyondtrust.runtime-command-root).",
    "used_by": [
-    "design 5: capability runtime.exec is tagged docs-derived"
+    "design 5: capability runtime.exec may not be described as unpublished"
    ]
   },
   {
-   "id": "research.beyondtrust.findings",
-   "claim": "BeyondTrust's AgentCore findings (code interpreter privilege escalation, sandbox breakout, SDK command injection).",
-   "status": "dropped",
-   "reason": "beyondtrust.com answered 403 to automated requests on 2026-11-20 and the Wayback Machine holds no copy of the three articles, so no rule or capability may cite them until someone reads them.",
+   "id": "research.beyondtrust.sandbox-dns",
+   "claim": "BeyondTrust (2026-03-16) showed that Sandbox mode let a code interpreter make public DNS queries, enough for command and control, a reverse shell and exfiltration with the interpreter's IAM role.",
+   "status": "superseded",
+   "source": "https://web.archive.org/web/20260520005142/https://www.beyondtrust.com/blog/entry/pwning-aws-agentcore-code-interpreter",
+   "evidence": "Key Findings: public DNS queries remain allowed, followed by what an attacker could do",
+   "checked": "2026-11-21",
+   "published": "2026-03-16",
+   "access": "Read from the Wayback Machine capture of 2026-05-20; beyondtrust.com refuses automated fetching.",
+   "superseded_on": "2026-04-15",
+   "reason": "AWS remediated DNS tunneling from Sandbox mode code interpreters on 2026-04-15, after BeyondTrust's public disclosure. The DNS channel is history, not a current exposure of Sandbox mode.",
+   "references": [
+    {
+     "source": "https://web.archive.org/web/20260520005142/https://www.beyondtrust.com/blog/entry/pwning-aws-agentcore-code-interpreter",
+     "evidence": "Responsible Disclosure Timeline, row April 15th, 2026; update note at the top",
+     "checked": "2026-11-21",
+     "published": "2026-03-16",
+     "access": "Read from the Wayback Machine capture of 2026-05-20; beyondtrust.com refuses automated fetching."
+    }
+   ],
    "used_by": [
-    "design 6: references"
+    "history only: see research.beyondtrust.sandbox-dns-remediated"
+   ]
+  },
+  {
+   "id": "research.beyondtrust.sandbox-dns-remediated",
+   "claim": "AWS remediated DNS tunneling from Sandbox mode code interpreters on 2026-04-15; DNS-based exfiltration from Sandbox mode is no longer possible.",
+   "status": "verified",
+   "source": "https://web.archive.org/web/20260520005142/https://www.beyondtrust.com/blog/entry/pwning-aws-agentcore-code-interpreter",
+   "evidence": "Responsible Disclosure Timeline, row April 15th, 2026; update note at the top",
+   "checked": "2026-11-21",
+   "published": "2026-03-16",
+   "access": "Read from the Wayback Machine capture of 2026-05-20; beyondtrust.com refuses automated fetching.",
+   "used_by": [
+    "design 6: the rule on a code interpreter with an execution role must not claim a DNS channel in Sandbox mode",
+    "docs: timeline of the published research"
+   ],
+   "note": "The page was updated on 2026-04-22. Its FAQ still says AWS did not fix the issue; that text predates the update. AWS describes Sandbox mode as limited external network access (fact aws.code-interpreter.sandbox-egress)."
+  },
+  {
+   "id": "research.beyondtrust.agentcore-service-principal",
+   "claim": "An AgentCore execution role trusts the service principal bedrock-agentcore.amazonaws.com, which Code Interpreter, Runtime and Gateway all use, so a role written for one of them can be attached to another.",
+   "status": "verified",
+   "source": "https://web.archive.org/web/20260520005142/https://www.beyondtrust.com/blog/entry/pwning-aws-agentcore-code-interpreter",
+   "evidence": "section Likelihood and Impact, first paragraph",
+   "checked": "2026-11-21",
+   "published": "2026-03-16",
+   "access": "Read from the Wayback Machine capture of 2026-05-20; beyondtrust.com refuses automated fetching.",
+   "references": [
+    {
+     "source": "https://servicereference.us-east-1.amazonaws.com/v1/bedrock-agentcore/bedrock-agentcore.json",
+     "evidence": "Operations[CreateCodeInterpreter].AuthorizedActions: iam:PassRole with Context iam:PassedToService",
+     "checked": "2026-11-21"
+    }
+   ],
+   "used_by": [
+    "design 3: iam:PassRole needs the role to trust the service",
+    "design 6: one role shared by several agents; an over-privileged role on a code interpreter"
+   ],
+   "checks": [
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "CreateCodeInterpreter",
+     "actions": [
+      "bedrock-agentcore:CreateCodeInterpreter",
+      "bedrock-agentcore:TagResource",
+      "iam:PassRole"
+     ],
+     "passed_to_service": "bedrock-agentcore.amazonaws.com"
+    },
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "CreateAgentRuntime",
+     "actions": [
+      "bedrock-agentcore:CreateAgentRuntime",
+      "bedrock-agentcore:CreateAgentRuntimeEndpoint",
+      "bedrock-agentcore:PassCapacityProvider",
+      "bedrock-agentcore:TagResource",
+      "iam:PassRole"
+     ],
+     "passed_to_service": "bedrock-agentcore.amazonaws.com"
+    },
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "CreateGateway",
+     "actions": [
+      "bedrock-agentcore:CreateGateway",
+      "bedrock-agentcore:SynchronizeGatewayTargets",
+      "bedrock-agentcore:TagResource",
+      "iam:PassRole"
+     ],
+     "passed_to_service": "bedrock-agentcore.amazonaws.com"
+    },
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "CreateBrowser",
+     "actions": [
+      "bedrock-agentcore:CreateBrowser",
+      "bedrock-agentcore:TagResource",
+      "iam:PassRole"
+     ],
+     "passed_to_service": "bedrock-agentcore.amazonaws.com"
+    }
+   ]
+  },
+  {
+   "id": "research.beyondtrust.sdk-install-packages",
+   "claim": "install_packages() of the bedrock-agentcore Python SDK passed package names to a shell in the Code Interpreter session: CVE-2026-12530 (1.1.3 to 1.6.0) and CVE-2026-16796 (up to 1.18.0), fixed in 1.18.1. With an execution role attached, the injected command read the role's credentials.",
+   "status": "verified",
+   "source": "https://web.archive.org/web/20261012234629/https://www.beyondtrust.com/blog/entry/amazon-bedrock-agentcore-python-sdk-rce-cves",
+   "evidence": "Key Findings, all three paragraphs; Responsible Disclosure Timeline",
+   "checked": "2026-11-21",
+   "published": "2026-09-28",
+   "access": "Read from the Wayback Machine capture of 2026-10-12; beyondtrust.com refuses automated fetching.",
+   "references": [
+    {
+     "source": "https://aws.amazon.com/security/security-bulletins/2026-044-aws/",
+     "evidence": "CVE-2026-12530: impacted versions >= 1.1.3 and < 1.6.1, addressed in 1.6.1",
+     "checked": "2026-11-21"
+    },
+    {
+     "source": "https://aws.amazon.com/security/security-bulletins/2026-065-aws/",
+     "evidence": "CVE-2026-16796: impacted versions < 1.18.1, addressed in 1.18.1",
+     "checked": "2026-11-21"
+    }
+   ],
+   "used_by": [
+    "design 5: whoever controls an agent's input is assumed to run code in the code interpreter it uses",
+    "docs: references and known limits"
+   ],
+   "note": "The attacker needs no AWS permission, only input that reaches install_packages(), for example through prompt injection. A scan of IaC does not see the SDK version."
+  },
+  {
+   "id": "research.beyondtrust.microvm-credentials",
+   "claim": "Runtime, Harness, Code Interpreter and Custom Browser each run in a Firecracker microVM, and the execution role's credentials are served by a token-based metadata service at 169.254.169.254, so any code that runs in the microVM can read them.",
+   "status": "verified",
+   "source": "https://www.beyondtrust.com/blog/entry/aws-agentcore-privilege-escalation",
+   "evidence": "passage on the shared architecture of the four resource types: Firecracker microVM, metadata service at 169.254.169.254",
+   "checked": "2026-11-20",
+   "published": "2026-06-15",
+   "access": "Read interactively in a browser by the project's orchestrator on 2026-11-20, because the page refuses automated fetching and the Wayback Machine holds no copy of it (looked for again on 2026-11-21). Section titles were not recorded: the evidence names the permissions table, or the passage by its subject.",
+   "used_by": [
+    "design 5: every agent is assumed injected and holds its role",
+    "design 5: a role attached to a code interpreter or a custom browser is exposed to whoever runs code in it"
+   ],
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-credentials-management.html",
+     "evidence": "section MicroVM Metadata Service (MMDS), first paragraph and the Important note",
+     "checked": "2026-11-21"
+    },
+    {
+     "source": "https://web.archive.org/web/20261012234629/https://www.beyondtrust.com/blog/entry/amazon-bedrock-agentcore-python-sdk-rce-cves",
+     "evidence": "section How AgentCore Code Interpreter Runs Your Code, second and third paragraph",
+     "checked": "2026-11-21",
+     "published": "2026-09-28",
+     "access": "Read from the Wayback Machine capture of 2026-10-12; beyondtrust.com refuses automated fetching."
+    }
+   ],
+   "note": "AWS's page names Browser, Code Interpreter and Runtime and says the credentials are reachable in every network mode; it does not name the harness, which AWS describes as built on Runtime. The archived write-up confirms the address and the session token for the code interpreter.",
+   "checks": [
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Runtime",
+     "path": "RoleArn"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Harness",
+     "path": "ExecutionRoleArn"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::CodeInterpreterCustom",
+     "path": "ExecutionRoleArn"
+    },
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::BrowserCustom",
+     "path": "ExecutionRoleArn"
+    }
+   ]
+  },
+  {
+   "id": "research.beyondtrust.existing-resource-permissions",
+   "claim": "For an existing resource these permissions are enough to obtain its role's credentials: Runtime, InvokeAgentRuntimeCommand; Harness, InvokeAgentRuntimeCommand against the harness ARN; Code Interpreter, StartCodeInterpreterSession plus InvokeCodeInterpreter; Custom Browser, StartBrowserSession plus ConnectBrowserAutomationStream.",
+   "status": "verified",
+   "source": "https://www.beyondtrust.com/blog/entry/aws-agentcore-privilege-escalation",
+   "evidence": "permissions table, rows for an existing Runtime, Harness, Code Interpreter and Custom Browser",
+   "checked": "2026-11-20",
+   "published": "2026-06-15",
+   "access": "Read interactively in a browser by the project's orchestrator on 2026-11-20, because the page refuses automated fetching and the Wayback Machine holds no copy of it (looked for again on 2026-11-21). Section titles were not recorded: the evidence names the permissions table, or the passage by its subject.",
+   "used_by": [
+    "design 5: capabilities runtime.exec (runtime and harness), interpreter.invoke (two actions) and a browser capability (two actions) are assume hops",
+    "design 6: a role attached to a code interpreter or a custom browser, whatever the network mode",
+    "fixture runtime_shell"
+   ],
+   "references": [
+    {
+     "source": "https://servicereference.us-east-1.amazonaws.com/v1/bedrock-agentcore/bedrock-agentcore.json",
+     "evidence": "Operations[InvokeCodeInterpreter].AuthorizedActions; Actions[InvokeAgentRuntimeCommand].Resources",
+     "checked": "2026-11-21"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-security-best-practices.html",
+     "evidence": "passage on the managed harness: built on AgentCore Runtime, no further security layer in front of the microVM",
+     "checked": "2026-11-21"
+    }
+   ],
+   "note": "Caveat on the harness: the vendored IAM service reference scopes InvokeAgentRuntimeCommand to the runtime and runtime-endpoint resource types and not to harness, so 'against the harness ARN' rests on the write-up alone. A Harness exposes the ARN of the runtime it runs on. ConnectBrowserAutomationStream lists no resource type. The same action names are in the service reference; AWS itself lists StartCodeInterpreterSession for InvokeCodeInterpreter.",
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:InvokeAgentRuntimeCommand",
+     "resources": [
+      "runtime",
+      "runtime-endpoint"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:StartCodeInterpreterSession",
+     "resources": [
+      "code-interpreter",
+      "code-interpreter-custom"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:InvokeCodeInterpreter",
+     "resources": [
+      "code-interpreter",
+      "code-interpreter-custom"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:StartBrowserSession",
+     "resources": [
+      "browser",
+      "browser-custom",
+      "browser-profile"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:ConnectBrowserAutomationStream",
+     "resources": []
+    },
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "InvokeCodeInterpreter",
+     "actions": [
+      "bedrock-agentcore:InvokeCodeInterpreter",
+      "bedrock-agentcore:StartCodeInterpreterSession"
+     ]
+    },
+    {
+     "kind": "cfn-getatt",
+     "type": "AWS::BedrockAgentCore::Harness",
+     "attributes": [
+      "Environment.AgentCoreRuntimeEnvironment.AgentRuntimeArn"
+     ]
+    },
+    {
+     "kind": "iam-resource",
+     "service": "bedrock-agentcore",
+     "name": "harness",
+     "arn": "arn:${Partition}:bedrock-agentcore:${Region}:${Account}:harness/${HarnessId}"
+    }
+   ]
+  },
+  {
+   "id": "research.beyondtrust.new-resource-permissions",
+   "claim": "To create a resource with a chosen role and obtain that role's credentials: Runtime, iam:PassRole plus CreateAgentRuntime, CreateAgentRuntimeEndpoint, CreateWorkloadIdentity, InvokeAgentRuntimeCommand; Harness, iam:PassRole plus CreateHarness, CreateAgentRuntime, CreateAgentRuntimeEndpoint, CreateWorkloadIdentity, GetAgentRuntime, InvokeAgentRuntimeCommand; Code Interpreter, iam:PassRole plus CreateCodeInterpreter, StartCodeInterpreterSession, InvokeCodeInterpreter; Custom Browser, iam:PassRole plus CreateBrowser, StartBrowserSession, ConnectBrowserAutomationStream.",
+   "status": "verified",
+   "source": "https://www.beyondtrust.com/blog/entry/aws-agentcore-privilege-escalation",
+   "evidence": "permissions table, rows for a new Runtime, Harness, Code Interpreter and Custom Browser",
+   "checked": "2026-11-20",
+   "published": "2026-06-15",
+   "access": "Read interactively in a browser by the project's orchestrator on 2026-11-20, because the page refuses automated fetching and the Wayback Machine holds no copy of it (looked for again on 2026-11-21). Section titles were not recorded: the evidence names the permissions table, or the passage by its subject.",
+   "used_by": [
+    "design 5: capability iam.pass_role_create is one conjunction per resource type",
+    "fixture passrole_privesc"
+   ],
+   "references": [
+    {
+     "source": "https://servicereference.us-east-1.amazonaws.com/v1/bedrock-agentcore/bedrock-agentcore.json",
+     "evidence": "Operations[CreateAgentRuntime], [CreateHarness], [CreateCodeInterpreter] and [CreateBrowser]: AuthorizedActions",
+     "checked": "2026-11-21"
+    }
+   ],
+   "note": "AWS's service reference agrees on iam:PassRole and the create action for all four, and on CreateAgentRuntimeEndpoint for a runtime. It does not list CreateWorkloadIdentity or GetAgentRuntime, which the write-up found necessary, and it lists CreateMemory and GetMemory for CreateHarness, PassCapacityProvider for a runtime and TagResource for all, which apply to some requests only.",
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "iam:PassRole",
+     "resources": [
+      "role"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:CreateAgentRuntime",
+     "resources": []
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:CreateAgentRuntimeEndpoint",
+     "resources": [
+      "runtime"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:CreateWorkloadIdentity",
+     "resources": [
+      "workload-identity",
+      "workload-identity-directory"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:InvokeAgentRuntimeCommand",
+     "resources": [
+      "runtime",
+      "runtime-endpoint"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:CreateHarness",
+     "resources": []
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:GetAgentRuntime",
+     "resources": [
+      "runtime"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:CreateCodeInterpreter",
+     "resources": []
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:StartCodeInterpreterSession",
+     "resources": [
+      "code-interpreter",
+      "code-interpreter-custom"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:InvokeCodeInterpreter",
+     "resources": [
+      "code-interpreter",
+      "code-interpreter-custom"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:CreateBrowser",
+     "resources": []
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:StartBrowserSession",
+     "resources": [
+      "browser",
+      "browser-custom",
+      "browser-profile"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:ConnectBrowserAutomationStream",
+     "resources": []
+    },
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "CreateAgentRuntime",
+     "actions": [
+      "bedrock-agentcore:CreateAgentRuntime",
+      "bedrock-agentcore:CreateAgentRuntimeEndpoint",
+      "bedrock-agentcore:PassCapacityProvider",
+      "bedrock-agentcore:TagResource",
+      "iam:PassRole"
+     ],
+     "passed_to_service": "bedrock-agentcore.amazonaws.com"
+    },
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "CreateHarness",
+     "actions": [
+      "bedrock-agentcore:CreateAgentRuntime",
+      "bedrock-agentcore:CreateHarness",
+      "bedrock-agentcore:CreateMemory",
+      "bedrock-agentcore:GetMemory",
+      "bedrock-agentcore:TagResource",
+      "iam:PassRole"
+     ],
+     "passed_to_service": "bedrock-agentcore.amazonaws.com"
+    },
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "CreateCodeInterpreter",
+     "actions": [
+      "bedrock-agentcore:CreateCodeInterpreter",
+      "bedrock-agentcore:TagResource",
+      "iam:PassRole"
+     ],
+     "passed_to_service": "bedrock-agentcore.amazonaws.com"
+    },
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "CreateBrowser",
+     "actions": [
+      "bedrock-agentcore:CreateBrowser",
+      "bedrock-agentcore:TagResource",
+      "iam:PassRole"
+     ],
+     "passed_to_service": "bedrock-agentcore.amazonaws.com"
+    }
+   ]
+  },
+  {
+   "id": "research.beyondtrust.runtime-command-root",
+   "claim": "InvokeAgentRuntimeCommand runs as root in the runtime microVM beside the agent process, so the agent, the model and its guardrails are bypassed.",
+   "status": "verified",
+   "source": "https://www.beyondtrust.com/blog/entry/aws-agentcore-privilege-escalation",
+   "evidence": "passage on InvokeAgentRuntimeCommand: the command runs as root, beside the agent process",
+   "checked": "2026-11-20",
+   "published": "2026-06-15",
+   "access": "Read interactively in a browser by the project's orchestrator on 2026-11-20, because the page refuses automated fetching and the Wayback Machine holds no copy of it (looked for again on 2026-11-21). Section titles were not recorded: the evidence names the permissions table, or the passage by its subject.",
+   "used_by": [
+    "design 5: capability runtime.exec is an assume hop that does not pass through the agent",
+    "fixture runtime_shell"
+   ],
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-execute-command.html",
+     "evidence": "opening paragraph: the command runs in the container, filesystem and environment of the agent",
+     "checked": "2026-11-21"
+    }
+   ],
+   "note": "AWS's page confirms the same container and access to the credentials configured there (fact aws.runtime.command-exec); it does not say which user the command runs as, so 'as root' rests on the write-up alone.",
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:InvokeAgentRuntimeCommand",
+     "resources": [
+      "runtime",
+      "runtime-endpoint"
+     ],
+     "annotations": [
+      "IsWrite"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "research.beyondtrust.jwt-runtime-not-reachable",
+   "claim": "Only runtimes that use IAM inbound auth are reachable through InvokeAgentRuntimeCommand with IAM permissions; a runtime configured for JWT inbound auth rejects the call.",
+   "status": "verified",
+   "source": "https://www.beyondtrust.com/blog/entry/aws-agentcore-privilege-escalation",
+   "evidence": "passage on the Runtime path: IAM inbound auth is needed, a runtime with JWT inbound auth rejects the call",
+   "checked": "2026-11-20",
+   "published": "2026-06-15",
+   "access": "Read interactively in a browser by the project's orchestrator on 2026-11-20, because the page refuses automated fetching and the Wayback Machine holds no copy of it (looked for again on 2026-11-21). Section titles were not recorded: the evidence names the permissions table, or the passage by its subject.",
+   "used_by": [
+    "design 4: _tc.inbound_auth of a runtime gates the IAM invoke and exec paths",
+    "design 5: capabilities runtime.invoke and runtime.exec do not apply to a runtime with a JWT authorizer"
+   ],
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-oauth.html",
+     "evidence": "note under JWT Bearer Token Authentication: a runtime supports IAM SigV4 or JWT inbound auth, not both",
+     "checked": "2026-11-21"
+    }
+   ],
+   "note": "AWS states that a runtime has one inbound auth type; that a JWT runtime rejects the command call is the write-up's observation. A runtime declares a JWT authorizer with AuthorizerConfiguration.CustomJWTAuthorizer (fact cfn.runtime.inbound-auth-shape).",
+   "checks": [
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Runtime",
+     "path": "AuthorizerConfiguration.CustomJWTAuthorizer"
+    },
+    {
+     "kind": "cfn-required",
+     "type": "AWS::BedrockAgentCore::Runtime",
+     "property": "AuthorizerConfiguration",
+     "required": false
+    }
+   ]
+  },
+  {
+   "id": "research.beyondtrust.role-optional",
+   "claim": "The execution role is optional on a Code Interpreter and on a Custom Browser; without one there are no credentials to expose.",
+   "status": "verified",
+   "source": "https://www.beyondtrust.com/blog/entry/aws-agentcore-privilege-escalation",
+   "evidence": "passages on Code Interpreter and Custom Browser: the execution role is optional",
+   "checked": "2026-11-20",
+   "published": "2026-06-15",
+   "access": "Read interactively in a browser by the project's orchestrator on 2026-11-20, because the page refuses automated fetching and the Wayback Machine holds no copy of it (looked for again on 2026-11-21). Section titles were not recorded: the evidence names the permissions table, or the passage by its subject.",
+   "used_by": [
+    "design 6: the rule on a code interpreter or browser with an execution role fires only when a role is set",
+    "docs: mitigation, run a code interpreter without an execution role"
+   ],
+   "references": [
+    {
+     "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+     "evidence": "required of the CodeInterpreterCustom and BrowserCustom schemas lists Name and NetworkConfiguration only",
+     "checked": "2026-11-21"
+    },
+    {
+     "source": "https://web.archive.org/web/20261012234629/https://www.beyondtrust.com/blog/entry/amazon-bedrock-agentcore-python-sdk-rce-cves",
+     "evidence": "Recommendations, third item: prefer an interpreter with no execution role",
+     "checked": "2026-11-21",
+     "published": "2026-09-28",
+     "access": "Read from the Wayback Machine capture of 2026-10-12; beyondtrust.com refuses automated fetching."
+    }
+   ],
+   "note": "A Runtime and a Harness must have a role. The AWS-owned code interpreter aws.codeinterpreter.v1 has no role and cannot be given one.",
+   "checks": [
+    {
+     "kind": "cfn-required",
+     "type": "AWS::BedrockAgentCore::CodeInterpreterCustom",
+     "property": "ExecutionRoleArn",
+     "required": false
+    },
+    {
+     "kind": "cfn-required",
+     "type": "AWS::BedrockAgentCore::BrowserCustom",
+     "property": "ExecutionRoleArn",
+     "required": false
+    },
+    {
+     "kind": "cfn-required",
+     "type": "AWS::BedrockAgentCore::Runtime",
+     "property": "RoleArn",
+     "required": true
+    },
+    {
+     "kind": "cfn-required",
+     "type": "AWS::BedrockAgentCore::Harness",
+     "property": "ExecutionRoleArn",
+     "required": true
+    }
+   ]
+  },
+  {
+   "id": "research.beyondtrust.detection",
+   "claim": "By default CloudTrail logs only the create calls and the PassRole they trigger; the invoke and session actions need CloudTrail data events for AWS::BedrockAgentCore::Runtime, RuntimeEndpoint, CodeInterpreterCustom and BrowserCustom. A log group /aws/bedrock-agentcore/runtimes/<runtimeId>-DEFAULT is created automatically and records command bodies; a Code Interpreter has no log group by default.",
+   "status": "verified",
+   "source": "https://www.beyondtrust.com/blog/entry/aws-agentcore-privilege-escalation",
+   "evidence": "detection section: CloudTrail data events and log groups for the four resource types",
+   "checked": "2026-11-20",
+   "published": "2026-06-15",
+   "access": "Read interactively in a browser by the project's orchestrator on 2026-11-20, because the page refuses automated fetching and the Wayback Machine holds no copy of it (looked for again on 2026-11-21). Section titles were not recorded: the evidence names the permissions table, or the passage by its subject.",
+   "used_by": [
+    "step 10 and docs: detection and mitigation notes next to each path"
+   ],
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/awscloudtrail/latest/userguide/logging-data-events-with-cloudtrail.html",
+     "evidence": "introduction: data events are not logged by default; table rows for Runtime, Runtime-Endpoint, Code-Interpreter-Custom and Browser-Custom",
+     "checked": "2026-11-21"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-execute-command.html",
+     "evidence": "Security considerations: the request ID and the input command go to the agent's CloudWatch Logs log group",
+     "checked": "2026-11-21"
+    },
+    {
+     "source": "https://web.archive.org/web/20261012234629/https://www.beyondtrust.com/blog/entry/amazon-bedrock-agentcore-python-sdk-rce-cves",
+     "evidence": "section Detection: CloudTrail data events and Observability application logs, both off by default",
+     "checked": "2026-11-21",
+     "published": "2026-09-28",
+     "access": "Read from the Wayback Machine capture of 2026-10-12; beyondtrust.com refuses automated fetching."
+    }
+   ],
+   "note": "The CloudTrail user guide lists all four as data event resource types. The IAM service reference marks InvokeAgentRuntimeCommand, StartCodeInterpreterSession, InvokeCodeInterpreter and StartBrowserSession as data-plane actions. The name of the log group and the missing log group of a code interpreter rest on the write-up alone.",
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:InvokeAgentRuntimeCommand",
+     "annotations": [
+      "IsDataPlane"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:StartCodeInterpreterSession",
+     "annotations": [
+      "IsDataPlane"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:InvokeCodeInterpreter",
+     "annotations": [
+      "IsDataPlane"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:StartBrowserSession",
+     "annotations": [
+      "IsDataPlane"
+     ]
+    },
+    {
+     "kind": "cfn-types",
+     "types": [
+      "AWS::BedrockAgentCore::Runtime",
+      "AWS::BedrockAgentCore::RuntimeEndpoint",
+      "AWS::BedrockAgentCore::CodeInterpreterCustom",
+      "AWS::BedrockAgentCore::BrowserCustom"
+     ]
+    }
    ]
   }
  ]

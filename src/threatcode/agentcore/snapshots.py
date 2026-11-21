@@ -8,10 +8,12 @@ questions about that data and never reaches for the network:
 - CloudFormation: does a resource type have a property path, which enum values
   does the schema allow there, what does ``Ref`` return and which attributes
   does ``Fn::GetAtt`` offer;
-- IAM: is an action known for its service, and which resource types and ARN
-  formats does it apply to;
+- IAM: is an action known for its service, which resource types and ARN
+  formats does it apply to, and which actions authorize an API operation;
 - AWS managed policies: the document of a vendored policy, or for any other
-  policy whether the index says its current version holds a Deny.
+  policy in the index whether its current version holds a Deny. The index is
+  the list of AWS's managed policy reference guide, which is not every AWS
+  managed policy; see ``managed_policy`` for what "unknown" obliges a caller to.
 
 Property paths are dotted, with ``*`` for the items of a list and the values
 of a map, for example ``NetworkConfiguration.NetworkMode`` or
@@ -48,7 +50,8 @@ _TYPE_NAME_RE = re.compile(r"[A-Za-z0-9]+::[A-Za-z0-9]+::[A-Za-z0-9]+")
 
 
 class SnapshotError(AgentCoreDataError):
-    """The vendored snapshot is missing, corrupt or does not match its manifest."""
+    """The vendored snapshot is missing, corrupt or does not match its manifest, or it was
+    asked a question it cannot read (see the subclasses)."""
 
 
 class UnknownResourceTypeError(SnapshotError):
@@ -57,6 +60,14 @@ class UnknownResourceTypeError(SnapshotError):
 
 class UnknownServiceError(SnapshotError):
     """The IAM service prefix is not part of the vendored snapshot."""
+
+
+class PropertyPathError(SnapshotError, ValueError):
+    """What was passed as a property path is not one: not text, not a sequence of names."""
+
+
+class ActionNameError(SnapshotError, ValueError):
+    """What was passed as an IAM action is not of the form ``service:Action``."""
 
 
 # ---------------------------------------------------------------------------
@@ -283,10 +294,15 @@ def _schema(type_name: str) -> dict[str, Any]:
 
 
 def _split_path(path: str | Sequence[str]) -> tuple[str, ...]:
-    parts = tuple(path.split(".")) if isinstance(path, str) else tuple(path)
+    if isinstance(path, str):
+        parts: tuple[object, ...] = tuple(path.split("."))
+    elif isinstance(path, Sequence) and not isinstance(path, (bytes, bytearray)):
+        parts = tuple(path)
+    else:
+        parts = ()
     if not parts or any(not isinstance(part, str) or not part for part in parts):
-        raise ValueError(f"not a property path: {path!r}")
-    return parts
+        raise PropertyPathError(f"not a property path: {path!r}")
+    return tuple(str(part) for part in parts)
 
 
 def _deref(node: Any, definitions: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -348,7 +364,9 @@ def _nodes_at(type_name: str, path: str | Sequence[str]) -> list[dict[str, Any]]
 def property_info(type_name: str, path: str | Sequence[str]) -> PropertyInfo | None:
     """What the schema of ``type_name`` says at ``path``; None when there is no such path.
 
-    Raises ``UnknownResourceTypeError`` when the type is not vendored.
+    Raises ``UnknownResourceTypeError`` when the type is not vendored and
+    ``PropertyPathError`` when ``path`` is not a property path. Both are ``SnapshotError``;
+    the second is also a ``ValueError``.
     """
     nodes = _nodes_at(type_name, path)
     if not nodes:
@@ -400,12 +418,17 @@ def enum_values(type_name: str, path: str | Sequence[str]) -> tuple[JsonScalar, 
 
 
 def classify_enum_value(type_name: str, path: str | Sequence[str], value: object) -> EnumMatch:
-    """Classify a value found in a template. Never raises for unknown input."""
-    if not has_resource_type(type_name):
+    """Classify a value found in a template.
+
+    Never raises for input the snapshot cannot answer about: a type that is not vendored
+    or not text, a path that is not a property path (None included), a value of any type.
+    All of these are ``UNKNOWN``.
+    """
+    if not isinstance(type_name, str) or not has_resource_type(type_name):
         return EnumMatch.UNKNOWN
     try:
         info = property_info(type_name, path)
-    except ValueError:
+    except PropertyPathError:
         return EnumMatch.UNKNOWN
     if info is None:
         return EnumMatch.UNKNOWN
@@ -413,6 +436,16 @@ def classify_enum_value(type_name: str, path: str | Sequence[str], value: object
         return EnumMatch.UNCONSTRAINED
     known = any(type(member) is type(value) and member == value for member in info.enum)
     return EnumMatch.KNOWN if known else EnumMatch.UNKNOWN
+
+
+def required_properties(type_name: str) -> tuple[str, ...]:
+    """The top-level properties a template must set, as the schema's ``required`` lists them.
+
+    A property that is not listed is optional: a resource may be declared without it.
+    Raises ``UnknownResourceTypeError`` when the type is not vendored.
+    """
+    required = _schema(type_name).get("required")
+    return tuple(str(name) for name in required) if isinstance(required, list) else ()
 
 
 def _dotted(pointer: object) -> str:
@@ -519,10 +552,105 @@ class IamAction:
 
 
 @dataclass(frozen=True)
+class AuthorizedAction:
+    """One IAM action that authorizes an API operation."""
+
+    service: str
+    name: str
+    context: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    """Condition context AWS states with the action, for example
+    ``("iam:PassedToService", ("bedrock-agentcore.amazonaws.com",))`` on ``iam:PassRole``."""
+
+    @property
+    def qualified_name(self) -> str:
+        return f"{self.service}:{self.name}"
+
+
+@dataclass(frozen=True)
+class IamOperation:
+    """An API operation and the IAM actions that authorize a call of it.
+
+    AWS lists every action a call can need. Some apply only to some requests:
+    ``iam:PassRole`` when the request passes a role, ``TagResource`` when it passes tags.
+
+    For some operations the reference names no authorizing action at all, for example
+    ``InvokeBrowser`` of ``bedrock-agentcore``. Their ``authorized_actions`` is empty
+    and ``actions_published`` is False. That is the reference being silent. It is not
+    a statement that a call needs no permission.
+    """
+
+    service: str
+    name: str
+    authorized_actions: tuple[AuthorizedAction, ...]
+    """Empty when the reference names none; see ``actions_published``."""
+
+    @property
+    def actions_published(self) -> bool:
+        """Whether the reference names at least one action that authorizes the operation.
+
+        False means "not published": the snapshot cannot say what a call needs, so a
+        caller must treat the operation as unknown, not as open to everyone.
+        """
+        return bool(self.authorized_actions)
+
+    @property
+    def action_names(self) -> tuple[str, ...]:
+        """The qualified names of the authorizing actions, sorted."""
+        return tuple(sorted(action.qualified_name for action in self.authorized_actions))
+
+    def passed_to_services(self) -> tuple[str, ...]:
+        """The service principals AWS names for ``iam:PassRole`` on this operation."""
+        found: list[str] = []
+        for action in self.authorized_actions:
+            if action.qualified_name == "iam:PassRole":
+                for key, values in action.context:
+                    if key == "iam:PassedToService":
+                        found.extend(value for value in values if value not in found)
+        return tuple(found)
+
+
+class ActionScoping(str, Enum):
+    """What a policy can put in ``Resource`` for an action, as far as the snapshot knows."""
+
+    UNKNOWN = "unknown"
+    """The action is not in the vendored reference, so the snapshot cannot say. It may be
+    newer than the snapshot, or misspelt."""
+    WILDCARD_ONLY = "wildcard-only"
+    """The action is known and the reference lists no resource type for it: only ``*``
+    scopes it."""
+    RESOURCE_TYPES = "resource-types"
+    """The action is known and can be scoped to the resource types listed."""
+
+
+@dataclass(frozen=True)
+class ActionScope:
+    """The resource types an IAM action applies to; see ``action_scope``."""
+
+    action: str
+    """The action as AWS spells it when it is known, otherwise as it was asked for."""
+    scoping: ActionScoping
+    resource_types: tuple[IamResourceType, ...] = ()
+    """Empty unless ``scoping`` is ``RESOURCE_TYPES``."""
+
+    @property
+    def known(self) -> bool:
+        return self.scoping is not ActionScoping.UNKNOWN
+
+    @property
+    def arn_formats(self) -> tuple[str, ...]:
+        """Every ARN format of the resource types, without repeats."""
+        formats: list[str] = []
+        for resource in self.resource_types:
+            formats.extend(fmt for fmt in resource.arn_formats if fmt not in formats)
+        return tuple(formats)
+
+
+@dataclass(frozen=True)
 class _Service:
     name: str
     actions: Mapping[str, IamAction]
     resources: Mapping[str, IamResourceType]
+    operations: Mapping[str, IamOperation]
     condition_keys: tuple[str, ...]
 
 
@@ -572,13 +700,46 @@ def _service(service: str) -> _Service:
         )
         for raw in data.get("Resources") or []
     }
-    return _Service(key, actions, resources, _names(data.get("ConditionKeys")))
+    for action in actions.values():
+        undefined = [name for name in action.resource_types if name not in resources]
+        if undefined:
+            raise SnapshotError(
+                f"iam/{key}.json: {action.qualified_name} names the resource type "
+                f"{', '.join(undefined)}, which the file does not define"
+            )
+    listed = data.get("Operations")
+    if not isinstance(listed, list):
+        raise SnapshotError(
+            f"iam/{key}.json has no Operations list; regenerate the snapshot with "
+            "scripts/refresh_agentcore_data.py"
+        )
+    operations = {
+        str(raw["Name"]): IamOperation(
+            service=key,
+            name=str(raw["Name"]),
+            authorized_actions=tuple(
+                AuthorizedAction(
+                    service=str(entry["Service"]),
+                    name=str(entry["Name"]),
+                    context=tuple(
+                        sorted(
+                            (str(name), tuple(str(value) for value in values))
+                            for name, values in (entry.get("Context") or {}).items()
+                        )
+                    ),
+                )
+                for entry in raw.get("AuthorizedActions") or []
+            ),
+        )
+        for raw in listed
+    }
+    return _Service(key, actions, resources, operations, _names(data.get("ConditionKeys")))
 
 
 def _split_action(action: str) -> tuple[str, str]:
     service, separator, name = action.partition(":") if isinstance(action, str) else ("", "", "")
     if not separator or not service or not name or "*" in action or "?" in action:
-        raise ValueError(
+        raise ActionNameError(
             f"not an IAM action of the form service:Action without wildcards: {action!r}"
         )
     return service, name
@@ -589,8 +750,8 @@ def iam_action(action: str) -> IamAction | None:
 
     Returns None when the service is vendored and has no such action. Raises
     ``UnknownServiceError`` when the service is not vendored, because the
-    snapshot then cannot answer, and ``ValueError`` for a wildcard or a name
-    without a service prefix.
+    snapshot then cannot answer, and ``ActionNameError`` (a ``SnapshotError`` and
+    a ``ValueError``) for a wildcard or a name without a service prefix.
     """
     service, name = _split_action(action)
     return _service(service).actions.get(name.lower())
@@ -619,23 +780,42 @@ def iam_condition_keys(service: str) -> tuple[str, ...]:
     return _service(service).condition_keys
 
 
-def action_resource_types(action: str) -> tuple[IamResourceType, ...]:
-    """The resource types ``service:Action`` applies to; empty for an unknown action."""
+def action_scope(action: str) -> ActionScope:
+    """Which resource types ``service:Action`` applies to.
+
+    The three answers are told apart by ``ActionScope.scoping``: an action the
+    vendored reference does not list is ``UNKNOWN``, never "applies to ``*``
+    only", which is what ``WILDCARD_ONLY`` says of an action that is listed
+    without resource types. Raises as ``iam_action`` does.
+    """
     entry = iam_action(action)
     if entry is None:
-        return ()
-    service = _service(entry.service)
-    return tuple(
-        service.resources[name] for name in entry.resource_types if name in service.resources
+        return ActionScope(action, ActionScoping.UNKNOWN)
+    if not entry.resource_types:
+        return ActionScope(entry.qualified_name, ActionScoping.WILDCARD_ONLY)
+    resources = _service(entry.service).resources
+    return ActionScope(
+        entry.qualified_name,
+        ActionScoping.RESOURCE_TYPES,
+        tuple(resources[name] for name in entry.resource_types),
     )
 
 
-def action_arn_formats(action: str) -> tuple[str, ...]:
-    """Every ARN format ``service:Action`` can be scoped to; empty when it takes ``*`` only."""
-    formats: list[str] = []
-    for resource in action_resource_types(action):
-        formats.extend(fmt for fmt in resource.arn_formats if fmt not in formats)
-    return tuple(formats)
+def iam_operation(service: str, name: str) -> IamOperation | None:
+    """One API operation of a vendored service, with the IAM actions that authorize it.
+
+    Returns None when the reference of the service lists no such operation, which is
+    the case for actions that no API operation of that name stands behind, such as
+    ``ConnectBrowserAutomationStream``. An operation that is listed without authorizing
+    actions is returned with ``actions_published`` False. Raises ``UnknownServiceError``
+    when the service is not vendored.
+    """
+    return _service(service).operations.get(name)
+
+
+def iam_operations(service: str) -> tuple[IamOperation, ...]:
+    """Every API operation of a vendored service, sorted by name."""
+    return tuple(sorted(_service(service).operations.values(), key=lambda op: op.name))
 
 
 # ---------------------------------------------------------------------------
@@ -649,7 +829,9 @@ class ManagedPolicyStatus(str, Enum):
     INDEXED = "indexed"
     """Only the name is known, with whether the document holds a Deny."""
     UNKNOWN = "unknown"
-    """Not an AWS managed policy the snapshot knows: customer managed, retired or newer."""
+    """The snapshot knows nothing about the policy. It may be customer managed, newer than
+    the snapshot, or an AWS managed policy that the reference guide does not list. It says
+    nothing about what the policy allows or denies."""
 
 
 @dataclass(frozen=True)
@@ -678,7 +860,8 @@ class ManagedPolicyLookup:
     status: ManagedPolicyStatus
     policy: ManagedPolicy | None
     has_deny: bool | None
-    """Whether the current version holds a Deny statement; None when the policy is unknown."""
+    """Whether the current version holds a Deny statement. None when the policy is unknown:
+    it may hold one, so None must not be read as False."""
     index_date: str
     """The day the index and the documents were read from AWS."""
 
@@ -703,7 +886,11 @@ def managed_policy_index_date() -> str:
 
 
 def managed_policy_names() -> tuple[str, ...]:
-    """Every AWS managed policy the index knows, sorted."""
+    """The AWS managed policies the index knows, sorted.
+
+    These are the policies of AWS's managed policy reference guide on the day in
+    ``managed_policy_index_date``, not every AWS managed policy; see ``managed_policy``.
+    """
     return tuple(sorted(_managed_policy_index()))
 
 
@@ -752,6 +939,23 @@ def managed_policy(name_or_arn: str) -> ManagedPolicyLookup:
     A policy that is vendored comes with its document. One that is only in the
     index comes with ``has_deny``. Anything else, including the ARN of a
     customer managed policy, is ``UNKNOWN`` with ``has_deny`` None.
+
+    The index is not a list of every AWS managed policy. It holds the policies
+    that AWS's managed policy reference guide lists on the retrieval date. The
+    guide leaves out policies AWS has deprecated, which stay attached where
+    they already are, and a few that AWS keeps out of it, among them the
+    root-task policies (``IAMAuditRootUserCredentials`` and four more), which
+    hold Deny statements. A public tracker of the IAM API listed 63 names more
+    than the guide on 2026-11-21.
+
+    So a caller must read ``UNKNOWN`` as "the statements cannot be seen", never
+    as "customer managed", "grants nothing" or "holds no Deny":
+
+    - the policy contributes no reach that can be reported as definite, and the
+      role it is attached to is reported as not fully evaluated;
+    - what the role's other policies allow is at most conditional, because the
+      unseen policy may deny it;
+    - ``has_deny`` is None, which is not False.
     """
     date = managed_policy_index_date()
     unknown = ManagedPolicyLookup(str(name_or_arn), ManagedPolicyStatus.UNKNOWN, None, None, date)

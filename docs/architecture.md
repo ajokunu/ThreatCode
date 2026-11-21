@@ -253,7 +253,7 @@ ExtractedImage (temp filesystem)
 ## Security Architecture
 
 - **No `eval()` anywhere** — rule conditions use explicit Python comparison functions
-- **Safe YAML loaders only** - `yaml.safe_load` for rules and config, a `SafeLoader` subclass with an allowlist of CloudFormation short-form tags for scanned input; no arbitrary Python object deserialization
+- **Safe YAML loaders only** - the standard tags of `yaml.safe_load` for rules and config, with merge keys resolved by ThreatCode under a budget, and a `SafeLoader` subclass with an allowlist of CloudFormation short-form tags for scanned input; no arbitrary Python object deserialization
 - **Sandboxed rule loading** — symlinks blocked, 1 MB size limit, 1000 rule cap
 - **SSRF protection** - all HTTP calls (LLM, registry) validate resolved IPs against private/loopback ranges (the `ollama` and `local` LLM providers can opt in to local addresses with `llm.allow_local_network`)
 - **Redaction pipeline** — sensitive values stripped before LLM calls; reversible mapping maintained

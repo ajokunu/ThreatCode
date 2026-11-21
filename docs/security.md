@@ -13,7 +13,8 @@ The rule condition evaluator uses explicit Python comparison functions for every
 ### YAML `safe_load` Only
 
 All YAML parsing uses PyYAML's safe loaders, so there is no arbitrary Python object deserialization.
-Rule and config files are read with `yaml.safe_load()`.
+Rule and config files are read with the standard tags of `yaml.safe_load()` and nothing more.
+ThreatCode resolves their merge keys (`<<`) itself, under a budget, so a rule file means the same on every supported PyYAML release and a merge bomb is rejected.
 Scanned input is read with a `SafeLoader` subclass that adds an exact allowlist of CloudFormation short-form tags such as `!Ref` and `!GetAtt`, and rejects every other tag.
 
 ### Rule File Sandboxing
