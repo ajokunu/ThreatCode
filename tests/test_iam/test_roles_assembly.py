@@ -236,6 +236,40 @@ class TestTemplateRole:
         assert labels(role) == ["Extra#PolicyDocument"]
         assert role.evaluable
 
+    @staticmethod
+    def _named_by(role_name: str, named: str) -> RoleModel:
+        return model(
+            template_graph(
+                {
+                    "Role": cfn_role(RoleName=role_name),
+                    "Extra": {
+                        "Type": "AWS::IAM::Policy",
+                        "Properties": {
+                            "PolicyName": "x",
+                            "Roles": [named],
+                            "PolicyDocument": document(READ),
+                        },
+                    },
+                }
+            )
+        )
+
+    @pytest.mark.parametrize("blank", ["", " ", "  ", "\t", "\n ", " \r\n\t"])
+    def test_blank_text_names_no_role(self, blank: str) -> None:
+        """NORMALIZE-FIX2: equal blank text says nothing about which role is meant."""
+        assert labels(self._named_by(blank, blank)) == []
+
+    @pytest.mark.parametrize(
+        ("role_name", "named", "attached"),
+        [(" agent", " agent", True), ("agent ", "agent ", True), (" agent", "agent", False)],
+    )
+    def test_text_around_a_name_is_part_of_it(
+        self, role_name: str, named: str, attached: bool
+    ) -> None:
+        assert labels(self._named_by(role_name, named)) == (
+            ["Extra#PolicyDocument"] if attached else []
+        )
+
 
 class TestManagedPolicies:
     def role(self, *arns: object, **sections: Any) -> RoleModel:

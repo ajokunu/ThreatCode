@@ -1494,22 +1494,40 @@ FACTS: tuple[DerivedFact, ...] = (
                     "outside string literals, split the text into policies at each ; outside "
                     "strings, parentheses and braces, and drop @annotations in front of a "
                     "policy. A policy is recognized when it is permit or forbid, followed by a "
-                    "parenthesized scope of three comma-separated parts that start with "
-                    "principal, action and resource, each the word alone or the word followed "
-                    "by ==, in or is (action: == or in), followed by any number of when { } "
-                    "and unless { } clauses and nothing else. A policy whose first part is "
-                    "exactly principal and whose second part is exactly action opens "
-                    "everything; the resource part may be constrained. A forbid that opens "
-                    "everything and has no clause takes back such a permit when its resource "
-                    "part is exactly resource or the same text as the permit's, white space "
-                    "outside strings aside. true when every policy is recognized and a permit "
-                    "that opens everything and has no clause is not taken back: it allows every "
-                    "call no other forbid names. false when every policy is recognized and "
-                    "every permit that opens everything is taken back, or there is none. "
-                    "unknown otherwise: a permit that opens everything is left only under a "
-                    "clause, which is not evaluated (when { true }), or a Definition.Policy "
-                    "statement, which is Dogwood, a superset of Cedar, and is read the same "
-                    "way, holds anything this grammar does not recognize"
+                    "parenthesized scope that the Cedar scope grammar allows "
+                    "(docs.cedarpolicy.com/policies/syntax-grammar.html), followed by any "
+                    "number of when { } and unless { } clauses that each hold something, and "
+                    "nothing else. The scope is principal, action and resource in that order, "
+                    "separated by commas, each the word alone, == Entity or in Entity, "
+                    "principal and resource also is Path with or without in Entity, and "
+                    "action also in [Entity, ...]; an identifier is no reserved word, and a "
+                    "string holds only the escapes of the grammar (\\n \\r \\t \\0 \\\\ \\' "
+                    '\\" \\xHH of an ASCII character, \\u{...} of a Unicode scalar value). '
+                    "A scope that holds a template slot (?principal, ?resource) is not "
+                    "recognized, nor is a policy with white space other than ASCII. Parts are "
+                    "compared by their tokens, white space and comments dropped and string "
+                    "escapes decoded, not by their text. A policy whose principal and action "
+                    "are the words alone opens everything; the resource part may be "
+                    "constrained. A forbid that opens everything takes back a permit that "
+                    "does when its resource part is resource alone or the same tokens as the "
+                    "permit's; it takes nothing of the permit back when the permit's resource "
+                    "part is resource alone and its own is not, or when the two share no "
+                    "entity for certain: both tell an entity type (== by its entity, is by its "
+                    "path) and the types differ, or both are == of entities with different "
+                    "ids; otherwise it may take the permit back, which the entities and their "
+                    'hierarchy decide (resource in G::"a" holds G::"a"). A forbid that names '
+                    "a narrower principal or action takes nothing of the permit back. true "
+                    "when every policy is recognized and a permit that opens everything and "
+                    "has no clause is left that no forbid takes back or may take back: it "
+                    "allows every call no other forbid names. false when every policy is "
+                    "recognized and every permit that opens everything is taken back by a "
+                    "forbid with no clause, or there is none. unknown otherwise: a permit that "
+                    "opens everything is left only under a clause, which is not evaluated "
+                    "(when { true }), or beside a forbid that may take it back, under a clause "
+                    "or on a resource that may hold the permit's; or the statement holds "
+                    "anything this grammar does not recognize, as a Definition.Policy "
+                    "statement may, which is Dogwood, a superset of Cedar, and is read the "
+                    "same way"
                 ),
                 terraform_pages=_page(Kind.POLICY),
             ),
@@ -1517,7 +1535,9 @@ FACTS: tuple[DerivedFact, ...] = (
         unknown=(
             "The statement is given by a parameter or a computed value, is not set, or holds "
             "text the recognizer does not know, or its only permits that open everything have "
-            "a when or unless clause, which is not evaluated."
+            "a when or unless clause, which is not evaluated, or stand beside a forbid that "
+            "may take them back: one under a clause, or one on a resource that may hold "
+            "theirs."
         ),
         facts=("cfn.policy.definition", "aws.policy.default-deny"),
         pages=(
@@ -1628,18 +1648,36 @@ FACTS: tuple[DerivedFact, ...] = (
         type=FactType.TRI_STATE,
         meaning=(
             "Every statement that lets the AgentCore service assume the role carries a "
-            "condition on the source account or on the source ARN."
+            "condition that pins the source account or the source ARN."
         ),
         derivations=_role(
             _TRUST_READINGS,
-            f"Take the Allow statements of the trust policy whose service principal is "
-            f"{AGENTCORE_SERVICE_PRINCIPAL}. true when each has a Condition on aws:SourceAccount "
-            "or aws:SourceArn; false when at least one has neither; unknown when there is no "
-            "such statement. A condition on either key counts whatever its operator and its "
-            "value, which are not judged: the value AWS documents for aws:SourceArn ends in a "
-            "wildcard, so true says that the account is pinned, not that one resource is",
+            f"Take the Allow statements of the trust policy that let the AgentCore service "
+            f"({AGENTCORE_SERVICE_PRINCIPAL}) assume the role, as threatcode.iam.trust answers "
+            "for that service. true when each has a Condition clause that pins "
+            "aws:SourceAccount or aws:SourceArn (ConditionClause.restricts): its operator is "
+            "StringEquals, StringEqualsIgnoreCase, StringLike, ArnEquals or ArnLike, not in "
+            "an IfExists or ForAllValues form, which hold when the key is absent, and every "
+            "one of its values limits the key to chosen text: any text under an equality "
+            "operator, and under a pattern operator text with no wildcard or an ARN pattern "
+            "with no wildcard before its fifth colon, the one that ends the account field. "
+            "false when one of them has no clause that "
+            "pins either key and its conditions were all read; unknown when a clause may "
+            "pin and that cannot be told (a value that may be a policy variable or a "
+            "wildcard), or when no statement lets the service in. Worked out for each way "
+            "the conditions of the template (Fn::If) inside the trust policy can fall, up "
+            "to 64 (RolePolicy.alternatives): true or false only when every way gives that "
+            "answer, so a way in which the service is not let in makes it unknown; beyond "
+            "64 ways it is read on the one policy over them. A pattern on aws:SourceArn "
+            "counts when it fixes the account: the value AWS documents for aws:SourceArn "
+            "ends in a wildcard, so true says that the account is pinned, not that one "
+            "resource is",
         ),
-        unknown="The trust policy cannot be read, or it does not name the AgentCore service.",
+        unknown=(
+            "The trust policy cannot be read, it does not let the AgentCore service in, a "
+            "clause may pin the source and that cannot be told, the ways the conditions of "
+            "the template can fall do not agree, or the evaluator met one of its limits."
+        ),
         facts=("aws.execution-role.trust-policy",),
         carrier=Carrier.IAM_ROLE,
         deriver=Deriver.GRAPH,
@@ -1757,21 +1795,24 @@ OTHER_FACTS: tuple[DerivedFact, ...] = (
         ),
         derivations=_role(
             _POLICY_DOCUMENT_READINGS,
-            "true when an Allow statement of a document the resource itself holds lists "
-            "the action *, in string or list form, alone or beside other actions, and the "
-            "input does not make that wildcard depend on a condition of the template; a "
-            "statement whose Resource or Condition such a condition chooses counts all the "
-            "same. false when every such document was read in full and no statement does; "
-            "an Allow with NotAction * allows nothing and leaves it false. Written on the "
-            "resource where the statement lives: a policy resource, and a role for its "
-            "inline policies",
+            "Worked out for each document the resource itself holds in each way the "
+            "conditions of the template (Fn::If) inside it can fall, up to 64 "
+            "(RolePolicy.alternatives). true when, for one such document, every way has an "
+            "Allow statement that lists the action *, in string or list form, alone or "
+            "beside other actions; the fact is about the actions, and the Resource and "
+            "Condition of that statement play no part. false when every such document was "
+            "read in full and no way of any of them has such a statement; an Allow with "
+            "NotAction * allows nothing and leaves it false. Beyond 64 ways a document is "
+            "read as one policy over them, on which only a statement that no condition of "
+            "the template touches can make the fact true. Written on the resource where the "
+            "statement lives: a policy resource, and a role for its inline policies",
         ),
         unknown=(
             "A document the resource holds is opaque or was not read in full, an action of "
-            "an Allow statement is not known and may be *, the wildcard stands in one "
-            "branch of an Fn::If and not in the other, or an Allow statement names its "
-            "actions by NotAction, which is every action but the listed ones and is not "
-            "judged."
+            "an Allow statement is not known and may be *, the wildcard is there in some "
+            "ways the conditions of the template can fall and not in others, an Allow "
+            "statement names its actions by NotAction, which is every action but the listed "
+            "ones and is not judged, or the evaluator met one of its limits."
         ),
         facts=(),
         carrier=Carrier.IAM_POLICY_HOLDER,
@@ -1790,14 +1831,21 @@ OTHER_FACTS: tuple[DerivedFact, ...] = (
             "Asked once for each of sts:AssumeRole, sts:AssumeRoleWithWebIdentity and "
             "sts:AssumeRoleWithSAML, of a caller that is nobody in particular. true when "
             "for one of them an Allow statement without a Condition names everyone: the "
-            'principal * or {"AWS": "*"} for each of the three, {"Service": "*"} for '
-            'sts:AssumeRole, and {"Federated": "*"} for the two federated actions. false '
-            "when the trust policy was read and no statement lets anyone in by any of the "
-            "three. Written on every IAM role",
+            'principal * or {"AWS": "*"} for each of the three, and {"Federated": "*"} for '
+            'the two federated actions; {"Service": "*"} lets nobody in, since IAM takes no '
+            "such service principal. false when the trust policy was read and no statement "
+            "lets anyone in by any of the three. Worked out for the trust policy in each way "
+            "the conditions of the template (Fn::If) inside it can fall, up to 64 "
+            "(RolePolicy.alternatives): true or false only when every way gives that "
+            "answer; beyond 64 ways it is read as one policy over them, on which a statement "
+            "that a condition of the template touches cannot make it true. Written on every "
+            "IAM role",
         ),
         unknown=(
             "The trust policy cannot be read, it names a wildcard principal only under a "
-            "condition, or a principal of it is not known and may be the wildcard."
+            "condition, a principal of it is not known and may be the wildcard, the ways the "
+            "conditions of the template can fall do not agree, or the evaluator met one of "
+            "its limits."
         ),
         facts=(),
         carrier=Carrier.IAM_ROLE,

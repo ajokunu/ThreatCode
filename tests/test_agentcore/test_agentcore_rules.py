@@ -31,6 +31,7 @@ from threatcode.engine.rules.loader import (
     load_rules_from_file,
 )
 from threatcode.engine.rules.matcher import matches_rule
+from threatcode.iam.roles import MAX_ALTERNATIVES
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode
 from threatcode.parsers.base import ParsedOutput, ParsedResource
@@ -1024,7 +1025,42 @@ class TestReviewedRules:
         assert "tied to the account, not to one resource" in text
         assert "so a role written for one can be attached to another" not in text
         (derivation,) = tc_facts.fact("trust_has_source_condition").derivations
-        assert "whatever its operator and its value" in derivation.rule
+        # The clause is judged by ConditionClause.restricts: operator, IfExists and values
+        assert "ConditionClause.restricts" in derivation.rule
+        assert "whatever its operator and its value" not in derivation.rule
+        assert "at least one has neither" not in derivation.rule
+        assert "not judged" not in derivation.rule
+
+    @pytest.mark.parametrize(
+        "name", ["grants_all_actions", "trust_allows_anyone", "trust_has_source_condition"]
+    )
+    def test_the_role_fact_texts_say_they_are_worked_out_per_way(self, name: str) -> None:
+        """ROLES-FIX2: each fact is definite only when every way of the document agrees."""
+        (derivation,) = tc_facts.fact(name).derivations
+        assert "each way the conditions of the template (Fn::If)" in derivation.rule
+        assert f"up to {MAX_ALTERNATIVES} (RolePolicy.alternatives)" in derivation.rule
+        assert f"Beyond {MAX_ALTERNATIVES} ways".lower() in derivation.rule.lower()
+        assert "ways" in tc_facts.fact(name).unknown
+
+    def test_the_cedar_fact_text_says_how_policies_are_compared(self) -> None:
+        """NORMALIZE-FIX2 and the cleanup round: grammar, tokens, and forbids that may cover."""
+        (derivation,) = tc_facts.fact("permits_everything").derivations
+        for phrase in (
+            "Cedar scope grammar",
+            "template slot",
+            "white space other than ASCII",
+            "clauses that each hold something",
+            "compared by their tokens",
+            "string escapes decoded, not by their text",
+            "share no entity for certain",
+            "may take it back, under a clause or on a resource that may hold the permit's",
+        ):
+            assert phrase in derivation.rule, phrase
+        assert "same text as the permit's" not in derivation.rule
+
+    def test_open_trust_text_takes_no_service_wildcard(self) -> None:
+        (derivation,) = tc_facts.fact("trust_allows_anyone").derivations
+        assert '{"Service": "*"} lets nobody in' in derivation.rule
 
     def test_the_public_network_rules_rate_what_aws_states(self) -> None:
         severity = {rule_id: BY_ID[rule_id].severity for rule_id in EXPECTED if "PUBLIC" in rule_id}

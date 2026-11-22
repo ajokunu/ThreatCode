@@ -1011,17 +1011,27 @@ def cedar_permits_everything(text: str) -> str:
     A policy whose principal and action are the words alone opens everything to
     everyone. A permit that does so is a permit for everything with no clause; with a
     clause it is one exactly when the clause holds, which is not evaluated. A forbid
-    that does so takes back everything such a permit allows when its resource is
-    ``resource`` alone or the same tokens as the permit's: with no clause it takes it
-    back, and with a clause it may, which is not told either. A forbid that names a
-    narrower principal, action or other resources takes nothing of the permit back.
+    that does so is held against such a permit by its resource (``_Forbids``):
+
+    - it takes back everything the permit allows when its resource is ``resource``
+      alone or the same tokens as the permit's, string escapes decoded: with no clause
+      it takes it back, and with a clause it may, which is not told either;
+    - it takes nothing of the permit back when the two resources share no entity for
+      certain (``_Forbids.may_share``), and when the permit's resource is ``resource``
+      alone, since a request may name an entity of any type in no hierarchy, which no
+      narrower resource holds;
+    - otherwise it may take back all the permit allows, which the entities and their
+      hierarchy decide (``resource in G::"a"`` holds ``G::"a"`` itself), and those are
+      not in the statement: the permit is left untold.
+
+    A forbid that names a narrower principal or action takes nothing of the permit back.
 
     True when every policy is recognized and a permit for everything with no clause
     is left that no forbid may take back: the policy lets every caller make every call
     that no other forbid names. False when every policy is recognized and no permit
     opens everything to everyone, or each one that does is taken back. Unknown
-    otherwise: such a permit is left only under a clause or beside a forbid of it
-    under a clause, or the text holds anything that is not recognized, since a
+    otherwise: such a permit is left only under a clause or beside a forbid that may
+    take it back, or the text holds anything that is not recognized, since a
     statement may be Dogwood, a superset of Cedar, in which such text can change what
     the recognized policies beside it mean.
     """
@@ -1034,25 +1044,106 @@ def cedar_permits_everything(text: str) -> str:
         if found is None:
             return UNKNOWN
         recognized.append(found)
-    # The resources on which a forbid of every principal and every action takes back
-    # everything: with no clause, or under one, which is not evaluated
-    taken_back: set[tuple[str, ...]] = set()
-    maybe_taken_back: set[tuple[str, ...]] = set()
+    forbids = _Forbids()
     for policy in recognized:
         if not policy.permit and policy.opens_everything:
-            (maybe_taken_back if policy.clauses else taken_back).add(policy.resource)
+            forbids.add(policy.resource, clause=policy.clauses > 0)
     untold = False
     for policy in recognized:
         if not (policy.permit and policy.opens_everything):
             continue
-        covering = {_EVERY_RESOURCE, policy.resource}
-        if covering & taken_back:
+        against = forbids.against(policy.resource)
+        if against is _Against.TAKEN_BACK:
             continue
-        if policy.clauses or covering & maybe_taken_back:
+        if policy.clauses or against is _Against.MAY_TAKE_BACK:
             untold = True
             continue
         return tc_facts.TRUE
     return UNKNOWN if untold else tc_facts.FALSE
+
+
+class _Against(Enum):
+    """What the forbids of every principal and every action do to one such permit."""
+
+    TAKEN_BACK = "taken back"
+    MAY_TAKE_BACK = "may take back"
+    LEFT = "left"
+
+
+@dataclass(frozen=True)
+class _Resource:
+    """The resource part of a scope, its string escapes decoded.
+
+    ``operator`` is ``""`` for ``resource`` alone, else ``==``, ``in``, ``is`` or
+    ``is in``. ``entity_type`` is the entity type of every resource the part holds when
+    the part tells it (``==`` by its entity, ``is`` by its path) and None when it does
+    not (``resource`` alone, ``in``). ``entity`` is the type and the decoded id of the
+    entity after ``==`` or ``in``.
+    """
+
+    operator: str
+    entity_type: tuple[str, ...] | None
+    entity: tuple[tuple[str, ...], str] | None
+
+
+_EVERY_RESOURCE: Final = _Resource("", None, None)
+
+
+class _Forbids:
+    """The resources of the forbids of every principal and every action in a statement.
+
+    Indexed so that holding every permit against every forbid takes one look per permit.
+    """
+
+    def __init__(self) -> None:
+        # The resources of a forbid with no clause, and of one with a clause
+        self.taken_back: set[_Resource] = set()
+        self.maybe_taken_back: set[_Resource] = set()
+        # Of the forbids whose resource is not ``resource`` alone: whether one does not
+        # tell the entity type, the types that ``is`` tells, and those ``==`` tells
+        self.untyped = False
+        self.is_types: set[tuple[str, ...]] = set()
+        self.equal_types: set[tuple[str, ...]] = set()
+        self.narrower = False
+
+    def add(self, resource: _Resource, *, clause: bool) -> None:
+        (self.maybe_taken_back if clause else self.taken_back).add(resource)
+        if resource == _EVERY_RESOURCE:
+            return
+        self.narrower = True
+        if resource.entity_type is None:
+            self.untyped = True
+        elif resource.operator == "==":
+            self.equal_types.add(resource.entity_type)
+        else:
+            self.is_types.add(resource.entity_type)
+
+    def against(self, permitted: _Resource) -> _Against:
+        if _EVERY_RESOURCE in self.taken_back or permitted in self.taken_back:
+            return _Against.TAKEN_BACK
+        if _EVERY_RESOURCE in self.maybe_taken_back or permitted in self.maybe_taken_back:
+            return _Against.MAY_TAKE_BACK
+        if permitted != _EVERY_RESOURCE and self.may_share(permitted):
+            return _Against.MAY_TAKE_BACK
+        return _Against.LEFT
+
+    def may_share(self, permitted: _Resource) -> bool:
+        """Whether a forbid of another narrower resource may hold an entity the permit does.
+
+        Two resource parts share no entity for certain in two cases only. Both tell an
+        entity type and the types differ: ``is`` holds the entities of exactly that type
+        and ``==`` the one entity, whose type is its path, so ``A::G`` and ``G`` differ
+        (https://docs.cedarpolicy.com/policies/syntax-operators.html, ``is``). Or both
+        are ``==`` of entities with the same type and different decoded ids: ``==`` is
+        one entity. A part that does not tell the type (``in``) shares with every
+        other, as the hierarchy is in the entities, and ``in`` holds its entity itself.
+        """
+        if permitted.entity_type is None:
+            return self.narrower
+        if self.untyped or permitted.entity_type in self.is_types:
+            return True
+        # A forbid of the same entity is the same resource, which ``against`` decided
+        return permitted.operator != "==" and permitted.entity_type in self.equal_types
 
 
 def _cedar_policies(text: str) -> list[str] | None:
@@ -1145,24 +1236,37 @@ def _closing(text: str, start: int) -> int:
 # so a scope that holds one is not recognized.
 _SCOPE_TOKEN: Final = re.compile(
     r"[ \t\n\r\f\v]*(?:(?P<word>[A-Za-z_][A-Za-z0-9_]*)|(?P<mark>::|==|,|\[|\])"
-    r'|(?P<text>"(?:[^"\\]|\\(?:[nrt0\\\'"]|u\{[0-9A-Fa-f]{1,6}\}))*"))'
+    r'|(?P<text>"(?:[^"\\]|\\.)*"))',
+    re.DOTALL,
 )
-_UNICODE_ESCAPE: Final = re.compile(r"\\(?:u\{([0-9A-Fa-f]+)\}|.)", re.DOTALL)
+# The escapes of a string literal as the grammar gives them: Rust's, that is \" \\ \n \r
+# \t \0, \' as Rust has it, \xHH of an ASCII character and \u{...} of one to six hex digits
+_ESCAPE: Final = re.compile(r"\\(?:u\{([0-9A-Fa-f]{1,6})\}|x([0-7][0-9A-Fa-f])|(.))", re.DOTALL)
+_ESCAPED: Final = MappingProxyType(
+    {"n": "\n", "r": "\r", "t": "\t", "0": "\0", "\\": "\\", "'": "'", '"': '"'}
+)
 _IDENTIFIER: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _RESERVED: Final = frozenset(
     {"true", "false", "if", "then", "else", "in", "like", "has", "is", "__cedar"}
 )
-_EVERY_RESOURCE: Final = ("resource",)
+_STRING: Final = '"'
 
 
 def _scope_tokens(scope: str) -> tuple[str, ...] | None:
-    """The tokens of a scope, white space dropped; None when it holds any other text."""
+    """The tokens of a scope, white space dropped; None when it holds any other text.
+
+    A string literal is ``"`` and its decoded text, so that two literals that name the
+    same id are the same token; one that does not decode makes the scope none.
+    """
     tokens: list[str] = []
     position = 0
     while (token := _SCOPE_TOKEN.match(scope, position)) is not None:
         text = token.group(token.lastgroup or 0)
-        if token.lastgroup == "text" and not _scalar_values_only(text):
-            return None
+        if token.lastgroup == "text":
+            decoded = _decoded(text[1:-1])
+            if decoded is None:
+                return None
+            text = _STRING + decoded
         tokens.append(text)
         position = token.end()
     if scope[position:].strip(_SPACE):
@@ -1170,15 +1274,33 @@ def _scope_tokens(scope: str) -> tuple[str, ...] | None:
     return tuple(tokens)
 
 
-def _scalar_values_only(literal: str) -> bool:
-    """Whether every ``\\u{...}`` escape of a string literal is a Unicode scalar value."""
-    for escape in _UNICODE_ESCAPE.finditer(literal):
-        digits = escape.group(1)
-        if digits is not None:
-            code = int(digits, 16)
+def _decoded(body: str) -> str | None:
+    """The text a string literal holds between its quotes; None when it does not decode.
+
+    That is an escape the grammar does not give, or ``\\u{...}`` of no Unicode scalar
+    value (above U+10FFFF, or a surrogate).
+    """
+    pieces: list[str] = []
+    position = 0
+    # Each backslash begins an escape; ``(.)`` takes the one the grammar does not give
+    for escape in _ESCAPE.finditer(body):
+        unicode, ascii_code, other = escape.groups()
+        if unicode is not None:
+            code = int(unicode, 16)
             if code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
-                return False
-    return True
+                return None
+            char = chr(code)
+        elif ascii_code is not None:
+            char = chr(int(ascii_code, 16))
+        elif other in _ESCAPED:
+            char = _ESCAPED[other]
+        else:
+            return None
+        pieces.append(body[position : escape.start()])
+        pieces.append(char)
+        position = escape.end()
+    pieces.append(body[position:])
+    return "".join(pieces)
 
 
 def _at(tokens: tuple[str, ...], position: int) -> str:
@@ -1264,9 +1386,9 @@ class _CedarPolicy:
     permit: bool
     # The principal and the action are the words alone: the scope names every one
     opens_everything: bool
-    # The tokens of the third part of the scope: the same resources whatever the white
-    # space and the comments between them
-    resource: tuple[str, ...]
+    # The third part of the scope: the same resources whatever the white space and the
+    # comments between its tokens and however its strings are escaped
+    resource: _Resource
     clauses: int
 
 
@@ -1302,9 +1424,34 @@ def _recognize(policy: str) -> _CedarPolicy | None:
     return _CedarPolicy(
         permit=effect.group(1) == _PERMIT,
         opens_everything=parts[0] == _SCOPE[:1] and parts[1] == _SCOPE[1:2],
-        resource=parts[2],
+        resource=_resource(parts[2]),
         clauses=clauses,
     )
+
+
+def _resource(part: tuple[str, ...]) -> _Resource:
+    """The resource part of a scope from its tokens, which ``_scope`` read by the grammar."""
+    words = part[1:]
+    if not words:
+        return _EVERY_RESOURCE
+    operator, rest = words[0], words[1:]
+    if operator == "is":
+        if "in" not in rest:
+            return _Resource("is", _path(rest), None)
+        split = rest.index("in")
+        entity = _entity(rest[split + 1 :])
+        return _Resource("is in", _path(rest[:split]), entity)
+    entity = _entity(rest)
+    return _Resource(operator, entity[0] if operator == "==" else None, entity)
+
+
+def _path(tokens: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(token for token in tokens if token != "::")
+
+
+def _entity(tokens: tuple[str, ...]) -> tuple[tuple[str, ...], str]:
+    """The type and the decoded id of an Entity's tokens."""
+    return _path(tokens[:-1]), tokens[-1][len(_STRING) :]
 
 
 # -- allows_any_principal -----------------------------------------------------------------
