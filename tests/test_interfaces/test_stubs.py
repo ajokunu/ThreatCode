@@ -1,71 +1,25 @@
-"""Every function another stream implements says so, by name, until that stream lands.
+"""Every function another stream implements said so, by name, until that stream landed.
 
-A stream that implements a function removes its row here and adds its own tests.
+While the streams were built in parallel, a function another stream owed raised
+``NotImplementedError("stream NAME: ...")`` and was listed here. Every stream has landed,
+so the list is empty, and what is left to hold is that no such stub comes back.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any
+from pathlib import Path
 
-import pytest
+import threatcode
 
-from threatcode.agentcore import access
-from threatcode.models.threat import HopKind, ReachCertainty
-
-NOTHING: Any = None
-
-STUBS: list[tuple[str, str, Callable[[], object]]] = [
-    ("ACCESS", "grant_scope", lambda: access.grant_scope(NOTHING, NOTHING)),
-    ("ACCESS", "own_targets", lambda: access.own_targets(NOTHING, NOTHING)),
-    ("ACCESS", "role_is_shared", lambda: access.role_is_shared(NOTHING, ())),
-    (
-        "ACCESS",
-        "gate_state",
-        lambda: access.gate_state(access.Gate.TARGET_HAS_EXECUTION_ROLE, NOTHING),
-    ),
-    (
-        "ACCESS",
-        "is_direct_finding",
-        lambda: access.is_direct_finding(
-            own=False,
-            hop=HopKind.INFLUENCE,
-            certainty=ReachCertainty.DEFINITE,
-            scope=access.GrantScope.UNSCOPED,
-            shared=False,
-        ),
-    ),
-    (
-        "ACCESS",
-        "is_escalation_finding",
-        lambda: access.is_escalation_finding(
-            own=False, hop=HopKind.INFLUENCE, certainty=ReachCertainty.DEFINITE, without=None
-        ),
-    ),
-    (
-        "ACCESS",
-        "is_unscoped_grant_finding",
-        lambda: access.is_unscoped_grant_finding(
-            certainty=ReachCertainty.DEFINITE,
-            scope=access.GrantScope.UNSCOPED,
-            reached_from_entry=True,
-        ),
-    ),
-    ("ACCESS", "entry_points", lambda: access.entry_points(NOTHING, NOTHING)),
-    ("ACCESS", "targets", lambda: access.targets(NOTHING, NOTHING)),
-    ("ACCESS", "analysis_premises", lambda: access.analysis_premises(NOTHING)),
-    ("ACCESS", "analyze", lambda: access.analyze(NOTHING, NOTHING, NOTHING)),
-    ("ACCESS", "threats", lambda: access.threats(NOTHING, NOTHING, NOTHING)),
-]
+SOURCE = Path(threatcode.__file__).resolve().parent
 
 
-@pytest.mark.parametrize(
-    ("stream", "call"),
-    [(stream, call) for stream, _, call in STUBS],
-    ids=[f"{stream}-{name}" for stream, name, _ in STUBS],
-)
-def test_a_function_of_another_stream_names_the_stream(
-    stream: str, call: Callable[[], object]
-) -> None:
-    with pytest.raises(NotImplementedError, match=rf"^stream {stream}: "):
-        call()
+def test_no_function_is_left_to_another_stream() -> None:
+    left = [
+        f"{path.relative_to(SOURCE)}:{number}"
+        for path in sorted(SOURCE.rglob("*.py"))
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if "NotImplementedError" in line
+    ]
+
+    assert left == []

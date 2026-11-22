@@ -7,6 +7,7 @@ import logging
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
+from threatcode.agentcore import access_phase
 from threatcode.engine.mitre import BOUNDARY_TACTICS, BOUNDARY_TECHNIQUES, tactics_for_techniques
 from threatcode.engine.rules.loader import Rule, load_all_rules
 from threatcode.engine.rules.matcher import could_not_be_read, matches_rule
@@ -82,6 +83,10 @@ class HybridEngine:
         for t in boundary_threats:
             report.add(t)
 
+        # >>> stream ACCESS: what every agent can reach, hop by hop (agentcore.access)
+        access_threats = access_phase.run(graph, report)
+        # <<< stream ACCESS
+
         # Phase 3: LLM-augmented analysis (if client available)
         llm_threats: list[Threat] = []
         if self._llm_client is not None:
@@ -96,11 +101,12 @@ class HybridEngine:
                 logger.exception("LLM analysis failed - returning rule-based results only")
 
         logger.info(
-            "Analysis complete: total_threats=%d (rule=%d, boundary=%d, llm=%d)",
+            "Analysis complete: total_threats=%d (rule=%d, boundary=%d, path=%d, llm=%d)",
             len(report.threats),
             len(rule_threats),
             len(boundary_threats),
-            len(report.threats) - len(rule_threats) - len(boundary_threats),
+            len(access_threats),
+            len(report.threats) - len(rule_threats) - len(boundary_threats) - len(access_threats),
         )
 
         return report
