@@ -200,7 +200,7 @@ class Prober:
             check=False,
         )
         if done.returncode != 0:
-            text = done.stderr.decode("utf-8", "replace").strip()
+            text = common.safe_text(done.stderr.decode("utf-8", "replace")).strip()
             raise CorpusError(f"git {arguments[0]} failed: {common.tail(text, 300)}")
         return done.stdout
 

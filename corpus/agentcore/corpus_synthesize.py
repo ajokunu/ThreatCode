@@ -18,9 +18,10 @@ project did not write, so both run only in a container, never on the host:
 - two ``docker run`` per unit, one after the other, sharing one work volume. The work
   volume is a tmpfs with a fixed size, kept mounted between the two runs by an idle
   holder container that runs nothing of the sample;
-- the ``deps`` run installs dependencies. Its network reaches DNS and TCP 443 on
-  public IPv4 addresses and nothing else: the entry script closes it down as root and
-  then drops root and every capability before any tool starts (``container/entry.sh``);
+- the ``deps`` run installs dependencies. Beyond its own loopback interface, its
+  network reaches DNS at the configured resolvers and TCP 443 on public IPv4 addresses
+  and nothing else: the entry script closes it down as root and then drops root and
+  every capability before any tool starts (``container/entry.sh``);
 - the ``synth`` run executes the sample with ``--network none``;
 - the only host directory mounted is the clone of the one repository, read-only. What
   a container leaves for the host is copied out of the work volume as a stream that
@@ -93,6 +94,10 @@ CONTAINER_OUTPUT: Final = "synth"
 OUTCOME_FILE: Final = "outcome.json"
 MAX_OUTCOME_BYTES: Final = 200_000
 MAX_INPUT_BYTES: Final = 100_000_000
+# How deep and how long a path of the container's output may be; a deeper or longer
+# member is left out, like a link. Scanner input lies a few levels down.
+MAX_MEMBER_DEPTH: Final = 64
+MAX_MEMBER_PATH: Final = 1000
 # Which image tags and image ids passed the self-test, in the cache.
 SELFTEST_RECORD: Final = "selftest-passed.json"
 # The empty client configuration the docker CLI runs with, in the cache.
@@ -320,19 +325,54 @@ class _Capped:
         return chunk
 
 
-def _make_directories(base: Path, parts: Sequence[str]) -> Path:
-    """``base/parts...`` as real directories, refusing anything that is not one."""
-    current = base
-    for part in parts:
-        current = current / part
-        try:
-            status = os.lstat(current)
-        except FileNotFoundError:
-            os.mkdir(current, 0o755)
-            continue
-        if not stat.S_ISDIR(status.st_mode):
-            raise OSError(f"{part!r} is not a directory")
-    return current
+class _Directories:
+    """The directories of one extraction below ``base``, each checked or made once.
+
+    Every directory is looked at with ``lstat`` the first time a member names it and
+    remembered in a tree of its parts, so a member costs one step per part of its
+    path and a deep tree is not checked again for every file in it.
+    """
+
+    def __init__(self, base: Path) -> None:
+        self.root: tuple[Path, dict[str, Any]] = (base, {})
+
+    def make(self, parts: Sequence[str]) -> Path:
+        """``base/parts...`` as real directories, refusing anything that is not one."""
+        current, children = self.root
+        for part in parts:
+            node = children.get(part)
+            if node is None:
+                path = current / part
+                try:
+                    status = os.lstat(path)
+                except FileNotFoundError:
+                    os.mkdir(path, 0o755)
+                else:
+                    if not stat.S_ISDIR(status.st_mode):
+                        raise OSError(f"{part!r} is not a directory")
+                node = children[part] = (path, {})
+            current, children = node
+        return current
+
+
+def _member_parts(name: str) -> tuple[str, ...] | None:
+    """The parts of a member's path below the output directory, or ``None`` when the
+    member is left out: outside the directory, unsafe, unprintable, too deep or too long.
+
+    A name that is not valid UTF-8 comes out of ``tarfile`` with lone surrogates, and
+    ``is_safe_text`` refuses those as it refuses controls and bidirectional overrides.
+    """
+    parts = PurePosixPath(name).parts
+    if not parts or parts[0] != VOLUME_OUTPUT or len(parts) == 1:
+        return None
+    relative = "/".join(parts[1:])
+    if not common.is_safe_relative_path(relative) or relative == ".":
+        return None
+    if not common.is_safe_name(relative) or len(relative) > MAX_MEMBER_PATH:
+        return None
+    if len(parts) - 1 > MAX_MEMBER_DEPTH or any(len(part.encode()) > 255 for part in parts):
+        return None
+    return parts[1:]
 
 
 def extract_output(stream: IO[bytes], destination: Path, limits: Limits) -> str | None:
@@ -341,11 +381,13 @@ def extract_output(stream: IO[bytes], destination: Path, limits: Limits) -> str 
     The stream is what ``docker cp`` makes of the output directory in the work
     volume, and its names and contents are the container's. Only directories and
     regular files at safe relative paths are written, each new, through no link;
-    links, devices and anything else are left out. Returns why the output was refused
-    as a whole, or ``None``.
+    links, devices, files over ``MAX_INPUT_BYTES``, names that are not printable text
+    and paths of more than ``MAX_MEMBER_DEPTH`` parts are left out. Returns why the
+    output was refused as a whole, or ``None``.
     """
     destination.mkdir(parents=True, exist_ok=True)
     capped = _Capped(stream, limits.output_bytes)
+    directories = _Directories(destination)
     entries = 0
     try:
         with tarfile.open(fileobj=capped, mode="r|") as archive:  # type: ignore[call-overload]
@@ -353,16 +395,13 @@ def extract_output(stream: IO[bytes], destination: Path, limits: Limits) -> str 
                 entries += 1
                 if entries > limits.output_entries:
                     return f"the container's output holds more than {limits.output_entries} entries"
-                parts = PurePosixPath(member.name).parts
-                if not parts or parts[0] != VOLUME_OUTPUT or len(parts) == 1:
-                    continue
-                relative = "/".join(parts[1:])
-                if not common.is_safe_relative_path(relative) or relative == ".":
+                parts = _member_parts(member.name)
+                if parts is None:
                     continue
                 if member.isdir():
-                    _make_directories(destination, parts[1:])
+                    directories.make(parts)
                 elif member.isreg() and member.size <= MAX_INPUT_BYTES:
-                    parent = _make_directories(destination, parts[1:-1])
+                    parent = directories.make(parts[:-1])
                     source = archive.extractfile(member)
                     if source is None:
                         continue
@@ -429,7 +468,9 @@ def read_container_outcome(output: Path) -> tuple[Any, str | None]:
     try:
         descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         with os.fdopen(descriptor, "rb") as handle:
-            return json.loads(handle.read(MAX_OUTCOME_BYTES + 1).decode("utf-8")), None
+            text = handle.read(MAX_OUTCOME_BYTES + 1).decode("utf-8")
+        # where the container's text enters: nothing unprintable goes further
+        return common.safe_json(json.loads(text)), None
     except (OSError, ValueError, RecursionError) as error:
         return None, f"the outcome file is not JSON ({type(error).__name__})"
 
@@ -565,7 +606,8 @@ def one_line(text: object, limit: int = 2000) -> str:
     An error text says what failed and does not quote the sample: the line of source
     that a runtime prints in front of an exception is taken out.
     """
-    plain = "".join(_PLAIN.get(char, char) for char in str(text) if not _is_pictograph(char))
+    printable = common.safe_text(str(text))
+    plain = "".join(_PLAIN.get(char, char) for char in printable if not _is_pictograph(char))
     return _SOURCE_PART.sub("", " ".join(plain.split()))[:limit]
 
 
@@ -846,13 +888,26 @@ class Docker:
 # -- Synthesis ---------------------------------------------------------------------------------
 
 
-def write_outcome(cache: Cache, unit: Unit, outcome: Mapping[str, Any]) -> None:
+def write_outcome(cache: Cache, unit: Unit, outcome: Mapping[str, Any]) -> dict[str, Any]:
+    """Record ``outcome`` in the cache and return what was recorded.
+
+    An outcome that the manifest would refuse, or that holds text that could not be
+    written or printed, is never cached: a failed outcome that says so is recorded in
+    its place, so that no later run or ``record`` can trip over it.
+    """
+    recorded = dict(outcome)
+    if recorded_outcome_errors(recorded, unit):
+        recorded = failed_outcome("the runner made an outcome that is not valid for this unit")
+        image = (outcome.get("tools") or {}).get("image") if isinstance(outcome, dict) else None
+        if isinstance(image, str) and common.is_safe_text(image):
+            recorded["tools"] = {"image": image}
     directory = cache.output(unit)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / OUTCOME_FILE
     if path.is_symlink():
         path.unlink()
-    path.write_text(json.dumps(outcome, indent=2) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(recorded, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return recorded
 
 
 @functools.lru_cache(maxsize=1)
@@ -946,9 +1001,7 @@ def synthesize_unit(
             unit; then no outcome is recorded.
     """
     if unit.method == common.METHOD_AS_IS:
-        outcome = as_is_outcome(unit, repo, cache)
-        write_outcome(cache, unit, outcome)
-        return outcome
+        return write_outcome(cache, unit, as_is_outcome(unit, repo, cache))
 
     directory = cache.output(unit)
     if directory.exists():
@@ -956,9 +1009,8 @@ def synthesize_unit(
     directory.mkdir(parents=True)
     output = directory / CONTAINER_OUTPUT
     if not cache.worktree(repo).is_dir():
-        outcome = failed_outcome("the repository is not in the cache: run corpus_fetch.py")
-        write_outcome(cache, unit, outcome)
-        return outcome
+        missing = failed_outcome("the repository is not in the cache: run corpus_fetch.py")
+        return write_outcome(cache, unit, missing)
 
     deps, synth = unit_commands(unit, repo, cache, image, limits)
     log = []
@@ -973,7 +1025,7 @@ def synthesize_unit(
             if finished.code == 125:
                 raise CorpusError(
                     f"docker could not start the {phase} container: "
-                    + common.tail(finished.text.strip(), 300)
+                    + one_line(common.tail(finished.text.strip(), 300))
                 )
             try:
                 copied = docker.copy_out(holder, output, limits)
@@ -988,9 +1040,9 @@ def synthesize_unit(
                 break
     outcome = result or failed_outcome("the container left no outcome")
     outcome.setdefault("tools", {})["image"] = image
-    (directory / "docker.log").write_text("\n".join(log), encoding="utf-8")
-    write_outcome(cache, unit, outcome)
-    return outcome
+    # the console of the container, kept for reading: printable, like every text it gave
+    (directory / "docker.log").write_text(common.safe_text("\n".join(log)), encoding="utf-8")
+    return write_outcome(cache, unit, outcome)
 
 
 @contextlib.contextmanager
@@ -1105,7 +1157,7 @@ def run_units(
                         f"the runner failed on this unit ({type(error).__name__})"
                     )
                     outcome["tools"] = {"image": image}
-                    write_outcome(cache, unit, outcome)
+                    outcome = write_outcome(cache, unit, outcome)
                 how = f"{time.monotonic() - started:.0f}s"
             counts[outcome["state"]] = counts.get(outcome["state"], 0) + 1
             why = outcome.get("reason") or outcome.get("error") or ""
@@ -1130,14 +1182,29 @@ def record(manifest: Manifest, cache: Cache) -> tuple[int, int]:
                 missing += 1
                 continue
             have += 1
-            entry["outcome"] = {
-                key: one_line(outcome[key]) if key in ("reason", "error") else outcome[key]
-                for key in ("state", "date", "inputs", "reason", "error", "notes", "tools")
-                if key in outcome
-            }
+            entry["outcome"] = recorded_form(outcome)
     checked = common.parse_manifest(data, manifest.path)
     manifest.path.write_text(common.render_manifest(checked.data), encoding="utf-8")
     return have, missing
+
+
+def recorded_form(outcome: Mapping[str, Any]) -> dict[str, Any]:
+    """An outcome as the manifest holds it: every text that came from a container is
+    one short line, whatever the cache held."""
+    entry: dict[str, Any] = {
+        key: outcome[key] for key in ("state", "date", "inputs") if key in outcome
+    }
+    for key in ("reason", "error"):
+        if key in outcome:
+            entry[key] = one_line(outcome[key]) or "no text was given"
+    if "notes" in outcome:
+        notes = [one_line(note, 300) for note in outcome["notes"]]
+        entry["notes"] = [note for note in notes if note][:10]
+    if "tools" in outcome:
+        entry["tools"] = {
+            one_line(key, 40): one_line(value, 200) for key, value in outcome["tools"].items()
+        }
+    return entry
 
 
 def status(manifest: Manifest, cache: Cache) -> str:

@@ -102,7 +102,7 @@ def scanner_version(scanner: Sequence[str]) -> str:
     if done.returncode != 0:
         text = done.stderr.decode("utf-8", "replace").strip()
         raise CorpusError(f"the scanner {list(scanner)} does not run: {common.tail(text, 300)}")
-    return done.stdout.decode("utf-8", "replace").strip()
+    return common.safe_text(done.stdout.decode("utf-8", "replace")).strip()
 
 
 def is_plain_file(path: Path, base: Path) -> bool:
@@ -149,13 +149,14 @@ def scan_input(scanner: Sequence[str], path: Path, workdir: Path) -> dict[str, A
         return {"status": "error", "error": f"the scanner could not be started: {error}"}
     result: dict[str, Any] = {"exit_code": done.returncode}
     try:
-        report = json.loads(report_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        # where text of a downloaded repository enters: the report echoes its names
+        report = common.safe_json(json.loads(report_path.read_text(encoding="utf-8")))
+    except (OSError, ValueError, RecursionError):
         report = None
     if isinstance(report, dict) and isinstance(report.get("threats"), list):
         result.update(status=SCANNED, report=report)
     else:
-        text = done.stderr.decode("utf-8", "replace").strip()
+        text = common.safe_text(done.stderr.decode("utf-8", "replace")).strip()
         result.update(status="error", error=common.tail(text, 1000) or "no report was written")
     return result
 
@@ -309,9 +310,14 @@ def summarize(results: Sequence[Mapping[str, Any]], scanner: str = "") -> dict[s
     }
 
 
+def _cell(value: object) -> str:
+    """A table cell: printable, on one line, with no ``|`` that would end it early."""
+    return " ".join(common.safe_text(str(value)).split()).replace("|", "\\|")
+
+
 def _table(header: Sequence[str], rows: Sequence[Sequence[object]]) -> list[str]:
     lines = ["| " + " | ".join(header) + " |", "|" + "|".join(" --- " for _ in header) + "|"]
-    lines += ["| " + " | ".join(str(cell) for cell in row) + " |" for row in rows]
+    lines += ["| " + " | ".join(_cell(cell) for cell in row) + " |" for row in rows]
     return lines
 
 

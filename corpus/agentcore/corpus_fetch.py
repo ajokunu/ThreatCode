@@ -174,7 +174,7 @@ class Fetcher:
         except OSError as error:
             raise CorpusError(f"git could not be started: {error}") from error
         if finished.returncode != 0:
-            text = finished.stderr.decode("utf-8", "replace").strip()
+            text = common.safe_text(finished.stderr.decode("utf-8", "replace")).strip()
             raise CorpusError(f"git {arguments[0]} failed: {common.tail(text, 600)}")
         return finished.stdout.decode("utf-8", "replace").strip()
 
