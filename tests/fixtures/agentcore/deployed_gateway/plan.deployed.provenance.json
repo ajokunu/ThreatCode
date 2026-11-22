@@ -1,0 +1,26 @@
+{
+  "generated_by": "tests/test_agentcore/test_access_deployed.py",
+  "date": "2026-11-22",
+  "terraform_version": "1.17.2",
+  "provider": {
+    "source": "registry.terraform.io/hashicorp/aws",
+    "version": "6.73.0"
+  },
+  "source": "tests/fixtures/agentcore/anonymous_gateway",
+  "derived_from": [
+    "tests/fixtures/agentcore/anonymous_gateway/plan.json",
+    "tests/fixtures/agentcore/deployed_gateway/deployed.json"
+  ],
+  "commands": [
+    "terraform init -input=false",
+    "terraform validate",
+    "terraform plan -refresh=false -input=false -lock=false -out=tfplan",
+    "terraform show -json tfplan",
+    "python3 -m json.tool --indent 2 --no-ensure-ascii"
+  ],
+  "varies_between_runs": {
+    "timestamp": "the time the plan was made",
+    "relevant_attributes": "the order of its entries; the entries themselves are the same"
+  },
+  "note": "Not printed by Terraform. scripts/regen_terraform_fixtures.sh plans offline from the .tf sources alone, without a state, so every plan it makes creates every resource; it made the plan of anonymous_gateway, with the commands above. This plan over the deployed gateway is derived from that plan and from deployed.json, the values the deployed resources hold, written by hand and made up: the gateway, its role and the role's policy are no-op with those values in prior_state, and the target the change creates knows the id of the gateway. tests/test_agentcore/test_access_deployed.py holds this file to that derivation and writes it with THREATCODE_UPDATE_GOLDEN=1. Nothing was deployed and no AWS API was called."
+}

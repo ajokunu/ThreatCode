@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 import pytest
@@ -160,6 +161,25 @@ class TestUnscopedGrant:
             self.grant(evidence=())
         with pytest.raises(ValueError, match="no entry acts with"):
             self.grant(agents=())
+
+    def test_a_conditional_finding_says_what_it_rests_on(self) -> None:
+        """On the finding itself, or on a statement it cites: never on nothing."""
+        with pytest.raises(ValueError, match="says what it rests on"):
+            self.grant(certainty=ReachCertainty.CONDITIONAL)
+
+        own = self.grant(certainty=ReachCertainty.CONDITIONAL, assumptions=(GATE,))
+        cited = dataclasses.replace(evidence(), assumptions=(GATE,))
+        by_its_statement = self.grant(certainty=ReachCertainty.CONDITIONAL, evidence=(cited,))
+
+        assert own.to_metadata()["assumptions"] == [GATE.to_dict()]
+        # What a statement rests on is on its evidence entry and is not repeated
+        assert "assumptions" not in by_its_statement.to_metadata()
+        assert by_its_statement.to_metadata()["evidence"][0]["assumptions"] == [GATE.to_dict()]
+
+    def test_a_definite_finding_rests_on_nothing(self) -> None:
+        with pytest.raises(ValueError, match="rests on no assumption"):
+            self.grant(assumptions=(GATE,))
+        assert "assumptions" not in self.grant().to_metadata()
 
 
 def test_an_analysis_of_a_graph_without_agents_is_empty() -> None:

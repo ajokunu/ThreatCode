@@ -1752,17 +1752,27 @@ OTHER_FACTS: tuple[DerivedFact, ...] = (
         name="grants_all_actions",
         type=FactType.TRI_STATE,
         meaning=(
-            "An identity policy document the resource itself holds allows the action * "
-            "alone in one statement."
+            "An identity policy document the resource itself holds allows every action: "
+            "one of its Allow statements lists the action *."
         ),
         derivations=_role(
             _POLICY_DOCUMENT_READINGS,
-            "true when an Allow statement of a document the resource itself holds has the "
-            "action * alone, in string or list form; false when every such document was "
-            "read in full and none has. Written on the resource where the statement "
-            "lives: a policy resource, and a role for its inline policies",
+            "true when an Allow statement of a document the resource itself holds lists "
+            "the action *, in string or list form, alone or beside other actions, and the "
+            "input does not make that wildcard depend on a condition of the template; a "
+            "statement whose Resource or Condition such a condition chooses counts all the "
+            "same. false when every such document was read in full and no statement does; "
+            "an Allow with NotAction * allows nothing and leaves it false. Written on the "
+            "resource where the statement lives: a policy resource, and a role for its "
+            "inline policies",
         ),
-        unknown="A document the resource holds is opaque, or its actions are not all known.",
+        unknown=(
+            "A document the resource holds is opaque or was not read in full, an action of "
+            "an Allow statement is not known and may be *, the wildcard stands in one "
+            "branch of an Fn::If and not in the other, or an Allow statement names its "
+            "actions by NotAction, which is every action but the listed ones and is not "
+            "judged."
+        ),
         facts=(),
         carrier=Carrier.IAM_POLICY_HOLDER,
         deriver=Deriver.GRAPH,
@@ -1771,16 +1781,23 @@ OTHER_FACTS: tuple[DerivedFact, ...] = (
     DerivedFact(
         name="trust_allows_anyone",
         type=FactType.TRI_STATE,
-        meaning="The trust policy of the role lets anyone assume it, whatever the request.",
+        meaning=(
+            "The trust policy of the role lets anyone assume it, by one of the three "
+            "actions that assume a role, whatever the request."
+        ),
         derivations=_role(
             _TRUST_READINGS,
-            "true when the trust policy has an Allow statement without a Condition for the "
-            "principal *; false when the trust policy was read and no statement trusts "
-            "anyone. Written on every IAM role",
+            "Asked once for each of sts:AssumeRole, sts:AssumeRoleWithWebIdentity and "
+            "sts:AssumeRoleWithSAML, of a caller that is nobody in particular. true when "
+            "for one of them an Allow statement without a Condition names everyone: the "
+            'principal * or {"AWS": "*"} for each of the three, {"Service": "*"} for '
+            'sts:AssumeRole, and {"Federated": "*"} for the two federated actions. false '
+            "when the trust policy was read and no statement lets anyone in by any of the "
+            "three. Written on every IAM role",
         ),
         unknown=(
-            "The trust policy cannot be read, or it names a wildcard principal only under a "
-            "condition."
+            "The trust policy cannot be read, it names a wildcard principal only under a "
+            "condition, or a principal of it is not known and may be the wildcard."
         ),
         facts=(),
         carrier=Carrier.IAM_ROLE,

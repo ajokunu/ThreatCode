@@ -28,6 +28,8 @@ compare with the intent, so a wrong analysis cannot be recorded into a passing s
 
 from __future__ import annotations
 
+import copy
+import functools
 import json
 import os
 from pathlib import Path
@@ -38,6 +40,8 @@ import pytest
 from tests.test_agentcore import test_normalize_support as support
 from tests.test_agentcore.test_normalize_support import FIXTURES, FORMS, NAMES
 from threatcode.agentcore import capabilities
+from threatcode.engine.hybrid import HybridEngine
+from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import NotEvaluableKind, ThreatReport
 from threatcode.models.threat import (
     PATH_RULE_PREFIX,
@@ -50,6 +54,7 @@ from threatcode.models.threat import (
     lower_severity,
     path_rule_id,
 )
+from threatcode.parsers.terraform_plan import TerraformPlanParser
 
 UPDATE = os.environ.get("THREATCODE_UPDATE_GOLDEN") == "1"
 ABSENT = "absent"
@@ -66,6 +71,7 @@ PATH_COUNTS: dict[str, tuple[int, int]] = {
     "browser_role": (1, 0),
     "computed_policy": (0, 0),
     "conditional_allow": (10, 10),
+    "deployed_stack": (1, 1),
     "explicit_deny": (9, 10),
     "hardened_gateway": (0, 0),
     "harness": (1, 1),
@@ -200,8 +206,8 @@ def test_the_number_of_paths_is_the_one_written_here(name: str) -> None:
 
 def test_every_fixture_has_a_count() -> None:
     assert sorted(PATH_COUNTS) == sorted(NAMES)
-    assert sum(cloudformation for cloudformation, _ in PATH_COUNTS.values()) == 43
-    assert sum(terraform for _, terraform in PATH_COUNTS.values()) == 45
+    assert sum(cloudformation for cloudformation, _ in PATH_COUNTS.values()) == 44
+    assert sum(terraform for _, terraform in PATH_COUNTS.values()) == 46
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -210,12 +216,135 @@ def test_the_two_templates_say_the_same(name: str) -> None:
     assert _under_the_address_map(name, "json") == _under_the_address_map(name, "yaml")
 
 
-def test_a_plan_proves_no_path() -> None:
-    """Every role binding of a plan is known only after apply: no path from one is definite."""
-    for name in NAMES:
+# -- What a plan proves --------------------------------------------------------------------
+#
+# A plan that creates its resources knows none of their ARNs: each is known only after
+# apply, so what names a resource is a read and never text, and no path from such a plan
+# is definite. A plan over deployed infrastructure, the usual plan in CI, states the ARNs
+# and the policy text of everything that is deployed already. A path from it is definite
+# when every value it rests on is such text, and only then.
+
+# The one fixture whose plan is made over deployed infrastructure
+DEPLOYED = "deployed_stack"
+RUNTIME_TYPE = "aws_bedrockagentcore_agent_runtime"
+
+# Every value the path of the deployed fixture rests on: the attributes that hold it, by
+# resource. A provider computes some values twice (the ARN of a secret is its id as
+# well, and a role that exists states its inline policy beside the policy resource),
+# and such a value is known only after apply in both places or in neither.
+RESTS_ON: dict[str, tuple[tuple[str, str], ...]] = {
+    "the role the operations agent runs as": ((f"{RUNTIME_TYPE}.ops", "role_arn"),),
+    "the role the ledger agent runs as": ((f"{RUNTIME_TYPE}.ledger", "role_arn"),),
+    "the policy of the operations agent": (("aws_iam_role_policy.ops", "policy"),),
+    "the role that policy is attached to": (("aws_iam_role_policy.ops", "role"),),
+    "the policy of the ledger agent": (
+        ("aws_iam_role_policy.ledger", "policy"),
+        ("aws_iam_role.ledger", "inline_policy"),
+    ),
+    "the ARN of the ledger agent": ((f"{RUNTIME_TYPE}.ledger", "agent_runtime_arn"),),
+    "the ARN of the secret": (
+        ("aws_secretsmanager_secret.ledger", "arn"),
+        ("aws_secretsmanager_secret.ledger", "id"),
+    ),
+}
+
+
+def _changes(name: str) -> list[dict[str, Any]]:
+    plan = json.loads((FIXTURES / name / FORMS["terraform"]).read_text(encoding="utf-8"))
+    changes: list[dict[str, Any]] = plan["resource_changes"]
+    return changes
+
+
+def _creates_everything(name: str) -> bool:
+    """Whether the plan of a fixture creates every resource it manages: nothing is deployed.
+
+    A data source is no resource of the stack: where its inputs are known only after
+    apply, the plan lists it as read then.
+    """
+    return all(
+        change["change"]["actions"] == ["create"]
+        for change in _changes(name)
+        if change["mode"] == "managed"
+    )
+
+
+def _known_only_after_apply(plan: dict[str, Any], address: str, attribute: str) -> dict[str, Any]:
+    """The plan with one attribute of one resource known only after apply.
+
+    As Terraform writes such an attribute: marked in ``after_unknown`` and left out of
+    ``after`` and of the planned values.
+    """
+    changed = copy.deepcopy(plan)
+    marked = 0
+    for change in changed["resource_changes"]:
+        if change["address"] == address:
+            del change["change"]["after"][attribute]
+            change["change"]["after_unknown"][attribute] = True
+            marked += 1
+    for resource in changed["planned_values"]["root_module"]["resources"]:
+        if resource["address"] == address:
+            del resource["values"][attribute]
+            marked += 1
+    assert marked == 2, (address, attribute)
+    return changed
+
+
+def _scanned_plan(plan: dict[str, Any]) -> list[Threat]:
+    graph = InfraGraph.from_parsed(TerraformPlanParser().parse(plan))
+    report = _engine().analyze(graph, input_file="plan.json")
+    return [threat for threat in report.threats if threat.path is not None]
+
+
+@functools.cache
+def _engine() -> HybridEngine:
+    """One engine for the plans that are changed here: loading the rules is most of a scan."""
+    return HybridEngine()
+
+
+def test_a_plan_that_creates_its_resources_proves_no_path() -> None:
+    """Where every ARN is known only after apply, no path is definite."""
+    creating = [name for name in NAMES if _creates_everything(name)]
+
+    assert sorted(set(NAMES) - set(creating)) == [DEPLOYED]
+    for name in creating:
         for threat in _path_threats(name, "terraform"):
             assert threat.path is not None
             assert threat.path.certainty is ReachCertainty.CONDITIONAL, (name, threat.id)
+
+
+def test_a_plan_over_deployed_infrastructure_proves_a_path_whose_values_are_known_text() -> None:
+    """The path is definite, assumes nothing, and cites every resource by its text."""
+    (threat,) = _path_threats(DEPLOYED, "terraform")
+    path = threat.path
+
+    assert path is not None and path.certainty is ReachCertainty.DEFINITE
+    cited = [grant for hop in path.hops for grant in hop.evidence]
+    assert len(cited) == 3
+    for hop in path.hops:
+        assert hop.certainty is ReachCertainty.DEFINITE and not hop.assumptions
+    for grant in cited:
+        assert not grant.assumptions
+        # Text the plan states: no reference stands in it, and nothing computed
+        assert grant.resource.startswith("arn:aws:") and "<" not in grant.resource
+
+
+@pytest.mark.parametrize("value", sorted(RESTS_ON))
+def test_a_path_is_not_definite_once_a_value_it_rests_on_is_known_only_after_apply(
+    value: str,
+) -> None:
+    """Each value the path rests on, in turn: without its text nothing is proven."""
+    plan = support.loaded(DEPLOYED, FORMS["terraform"])
+    # The path is there and definite before the value is taken away
+    assert [t.path.certainty for t in _scanned_plan(plan) if t.path is not None] == [
+        ReachCertainty.DEFINITE
+    ]
+
+    for address, attribute in RESTS_ON[value]:
+        plan = _known_only_after_apply(plan, address, attribute)
+
+    for threat in _scanned_plan(plan):
+        assert threat.path is not None
+        assert threat.path.certainty is ReachCertainty.CONDITIONAL, threat.description
 
 
 @pytest.mark.parametrize(("name", "form"), CASES, ids=CASE_IDS)

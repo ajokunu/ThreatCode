@@ -4,7 +4,10 @@ Every use of ``threatcode.iam`` by the analysis is in this module, so that a cha
 that package is a change here and nowhere else. It holds four things:
 
 - ``shape_of``: how a resource pattern is written (everything, a glob, literal text,
-  anchored to a node by reference, or not known), from ``iam.classify_resource``.
+  anchored to a node, or not known), from ``iam.classify_resource``. A pattern is
+  anchored to a node by a reference to it, and just as much by the text of its ARN
+  where the input states that text (``StatedArns``): a plan over infrastructure that
+  is deployed already holds no reference to a deployed resource, it holds its ARN.
 - ``Questions``: the questions of one analysis (``listed``, ``decide``, ``trusts``),
   each counted in ``operations``, each answered as ``Cited`` statements with the
   evidence and the assumptions a report needs.
@@ -99,6 +102,7 @@ __all__ = [
     "PatternKind",
     "PatternShape",
     "Questions",
+    "StatedArns",
     "StepBudget",
     "account_of",
     "in_own_account",
@@ -160,19 +164,85 @@ class PatternShape:
     node and nothing else; an anchored pattern that is not exact names what lies under
     the node (its ARN followed by ``/`` or ``:`` and more) and never the node itself.
 
+    A pattern is anchored to a node when it is a reference to the ARN of the node, or
+    the text the input states for that ARN, alone or followed by a sub-resource
+    (``StatedArns``). The two are the same grant, and nothing that reads a shape can
+    tell them apart.
+
     A ``GLOB`` has a ``node`` too when it begins as one node of the input does: its one
-    node reference stands before every wildcard, as in the ARN of a bucket followed by
-    ``*``. Whatever such a pattern matches starts with the text up to that reference.
-    It is still a glob: whether that text is the ARN of the node, so that the pattern
-    is confined to the node and what continues its ARN, is for the matcher to say
-    (``Questions.confined_to``), and it may match a second resource whose ARN starts
-    the same way.
+    node reference, or the stated text of the node's ARN, stands before every wildcard,
+    as in the ARN of a bucket followed by ``*``. Whatever such a pattern matches starts
+    with the text up to there. It is still a glob: whether that text is the ARN of the
+    node, so that the pattern is confined to the node and what continues its ARN, is
+    for the matcher to say (``Questions.confined_to``), and it may match a second
+    resource whose ARN starts the same way.
     """
 
     kind: PatternKind
     node: str = ""
     exact: bool = False
 
+
+# What can follow the ARN of a resource in the ARN of something that lies under it
+_SEPARATORS: Final = frozenset("/:")
+_WILDCARDS: Final = frozenset("*?")
+
+
+class StatedArns:
+    """The nodes whose ARN the input states as text, by that text.
+
+    A template names a resource of its own by reference. A plan over infrastructure
+    that is deployed already knows the ARN of everything that exists, and a policy of
+    the same plan that reads such an ARN holds its text and no reference. Text that is
+    the stated ARN of a node names that node, exactly as a reference does: an ARN is
+    the ARN of one resource. This table is what lets every reader of a pattern see
+    that (``shape_of``).
+
+    Where several nodes state one ARN (``Questions.same_resource``) the text stands
+    for the first of them by address; the others are that resource too, and a question
+    about any of them keeps what is anchored to the first.
+    """
+
+    def __init__(self, by_text: Mapping[str, str] | None = None) -> None:
+        self._by_text: dict[str, str] = {}
+        for text in sorted(by_text or {}):
+            if text and not _WILDCARDS.intersection(text):
+                # Text that would be read as a wildcard names no one resource
+                self._by_text[text] = (by_text or {})[text]
+        self._lengths = tuple(sorted({len(text) for text in self._by_text}))
+
+    def __bool__(self) -> bool:
+        return bool(self._by_text)
+
+    def node(self, text: str) -> str:
+        """The node whose stated ARN is exactly ``text``; empty when there is none."""
+        return self._by_text.get(text, "")
+
+    def holders(self, text: str) -> tuple[tuple[str, str], ...]:
+        """The nodes whose stated ARN ``text`` begins with, each with what follows it.
+
+        The shortest ARN first. An ARN counts only where it ends in ``text``: at the
+        end of the text, before a separator of an ARN (``/`` or ``:``), or before a
+        wildcard. Text that merely starts with the same characters is the ARN of
+        something else: ``runtime/a-0123456789x`` is not under ``runtime/a-0123456789``.
+
+        The prefixes that are looked up are those as long as some stated ARN, so the
+        cost follows the number of distinct lengths in the table and not the length of
+        the text.
+        """
+        found: list[tuple[str, str]] = []
+        for length in self._lengths:
+            if length > len(text):
+                break
+            if length < len(text) and text[length] not in _SEPARATORS | _WILDCARDS:
+                continue
+            node = self._by_text.get(text[:length])
+            if node is not None:
+                found.append((node, text[length:]))
+        return tuple(found)
+
+
+_NOTHING_STATED: Final = StatedArns()
 
 # iam.ScopeKind by value, so that the kinds the second IAM fix round adds are read
 # without a change here: every kind that names one node by reference is anchored
@@ -189,8 +259,16 @@ _PLAIN_KINDS: Final[Mapping[str, PatternKind]] = MappingProxyType(
 _NOT_KNOWN: Final = PatternShape(PatternKind.UNKNOWN)
 
 
-def shape_of(pattern: PolicyValue) -> PatternShape:
-    """Say how a resource pattern is written. A pure function of the pattern."""
+def shape_of(pattern: PolicyValue, stated: StatedArns = _NOTHING_STATED) -> PatternShape:
+    """Say how a resource pattern is written. A pure function of its arguments.
+
+    ``stated`` are the ARNs the input states as text. A pattern that is such a text,
+    or begins with one, is read as the same pattern written with a reference to that
+    node is: anchored to the node when the ARN stands alone or is followed by a
+    sub-resource, and a glob that begins as the node when a wildcard follows it.
+    Without the table, text names no node of the input. The analysis reads every
+    pattern with the table of its input (``Questions.shape``).
+    """
     scope = iam.classify_resource(pattern)
     kind = scope.kind.value
     if kind in _ANCHORED_KINDS:
@@ -205,9 +283,35 @@ def shape_of(pattern: PolicyValue) -> PatternShape:
     plain = _PLAIN_KINDS.get(kind)
     if plain is None:
         return _NOT_KNOWN
+    if plain is PatternKind.EVERYTHING:
+        return PatternShape(plain)
+    by_text = _stated_shape(pattern, stated) if stated else None
+    if by_text is not None:
+        return by_text
     if plain is PatternKind.GLOB:
         return PatternShape(plain, _begins_as(pattern))
     return PatternShape(plain)
+
+
+def _stated_shape(pattern: PolicyValue, stated: StatedArns) -> PatternShape | None:
+    """The shape of text that begins with the stated ARN of a node; None for any other.
+
+    Of the nodes whose ARN the text begins with, the one with the longest ARN is the
+    one the text is about: a policy lies under its engine, and its ARN begins with the
+    ARN of the engine.
+    """
+    written = pattern.text
+    if written is None:
+        return None
+    holders = stated.holders(written)
+    if not holders:
+        return None
+    node, rest = holders[-1]
+    if not rest:
+        return PatternShape(PatternKind.ANCHORED, node, exact=True)
+    if rest[0] in _SEPARATORS:
+        return PatternShape(PatternKind.ANCHORED, node, exact=False)
+    return PatternShape(PatternKind.GLOB, node)
 
 
 def _begins_as(pattern: PolicyValue) -> str:
@@ -518,26 +622,35 @@ _Anchor = tuple[frozenset[str], "bool | None"]
 _NOTHING_SEALED: Final[frozenset[str]] = frozenset()
 
 
-def _anchor_of(pattern: PolicyValue, sealed: frozenset[str] = _NOTHING_SEALED) -> _Anchor | None:
+def _anchor_of(
+    pattern: PolicyValue,
+    sealed: frozenset[str] = _NOTHING_SEALED,
+    stated: StatedArns = _NOTHING_STATED,
+) -> _Anchor | None:
     """What a pattern is anchored to; None for one that may match other resources.
 
-    A pattern the classifier anchors to one node, and one that is nothing but text
-    without a wildcard and references to several nodes: the ARN of a resource that
-    lies under another, written with the ids of both.
+    A pattern the classifier anchors to one node, by reference or by the text the
+    input states for its ARN (``stated``), and one that is nothing but text without a
+    wildcard and references to several nodes: the ARN of a resource that lies under
+    another, written with the ids of both.
 
     ``sealed`` are the nodes whose ARN no ARN of another resource begins with
-    (``Questions.no_arn_begins_as``). The ARN reference of such a node followed by a
-    wildcard matches that node and what lies under it, and nothing of any other node,
-    so it is anchored like a reference. For any other node such a pattern stays a
-    glob: a second resource may have an ARN that starts the same way.
+    (``Questions.no_arn_begins_as``). The ARN of such a node, as a reference or as its
+    stated text, followed by a wildcard matches that node and what lies under it, and
+    nothing of any other node, so it is anchored like a reference. For any other node
+    such a pattern stays a glob: a second resource may have an ARN that starts the
+    same way.
     """
-    shape = shape_of(pattern)
+    shape = shape_of(pattern, stated)
     if shape.kind is PatternKind.ANCHORED:
         return frozenset({shape.node}), shape.exact
     if shape.kind is PatternKind.GLOB and shape.node in sealed:
         first = pattern.segments[0]
         named = None if isinstance(first, Known) else split_node_reference(first.ref)
-        if named is not None and named == (shape.node, ARN):
+        # A pattern that is text and nothing else got its node from the stated ARNs:
+        # it begins with the whole ARN of the node, as one that begins with the ARN
+        # reference does
+        if pattern.is_known or (named is not None and named == (shape.node, ARN)):
             return frozenset({shape.node}), None
     if shape.kind is not PatternKind.UNKNOWN:
         return None
@@ -620,7 +733,12 @@ class _RoleView:
     without one excludes nothing.
     """
 
-    def __init__(self, role: RoleModel, sealed: frozenset[str] = _NOTHING_SEALED) -> None:
+    def __init__(
+        self,
+        role: RoleModel,
+        sealed: frozenset[str] = _NOTHING_SEALED,
+        stated: StatedArns = _NOTHING_STATED,
+    ) -> None:
         self.full = role.policy_set()
         self._anchors: dict[int, tuple[tuple[_Anchor | None, ...] | None, ...]] = {}
         anchored: set[str] = set()
@@ -630,7 +748,7 @@ class _RoleView:
             per_statement: list[tuple[_Anchor | None, ...] | None] = []
             for statement in document.statements:
                 anchors = tuple(
-                    _anchor_of(pattern, sealed) for pattern in statement.resources or ()
+                    _anchor_of(pattern, sealed, stated) for pattern in statement.resources or ()
                 )
                 if any(anchor is not None for anchor in anchors):
                     for anchor in anchors:
@@ -1040,6 +1158,8 @@ class Questions:
         self._proposed: dict[tuple[str, str], tuple[tuple[iam.Assumption, ...], ...]] = {}
         self._same: dict[str, frozenset[str]] = {}
         self._sealed: frozenset[str] = _NOTHING_SEALED
+        self._stated: StatedArns = _NOTHING_STATED
+        self._shapes: dict[PolicyValue, PatternShape] = {}
         self._confined: dict[tuple[PolicyValue, PolicyValue], bool] = {}
         self._names: dict[tuple[PolicyValue, PolicyValue, bool], iam.Tri] = {}
         self.operations = 0
@@ -1049,7 +1169,7 @@ class Questions:
     def _view(self, role: RoleModel) -> _RoleView:
         view = self._views.get(role.address)
         if view is None:
-            view = _RoleView(role, self._sealed)
+            view = _RoleView(role, self._sealed, self._stated)
             self._views[role.address] = view
         return view
 
@@ -1108,9 +1228,16 @@ class Questions:
         resources of one type. Only an ARN that is stated in full counts, text and the
         references of the deployment: an ARN that holds the node's own reference is
         that node's and no other's.
+
+        The ARNs that are text and nothing else are kept as well (``stated``): a plan
+        over deployed infrastructure states the ARN of what exists, and a template
+        that of a resource whose ARN is its stated name and no account or region. A
+        pattern that holds such a text is read as a reference to the node is
+        (``shape``). To be said before the first question.
         """
         place = frozenset({PARTITION_REFERENCE, REGION_REFERENCE, ACCOUNT_REFERENCE})
         groups: dict[PolicyValue, list[str]] = {}
+        by_text: dict[str, str] = {}
         for address in sorted(arns):
             value = self.read(arns[address])
             stated = any(isinstance(part, Known) for part in value.segments) and all(
@@ -1118,12 +1245,36 @@ class Questions:
             )
             if stated:
                 groups.setdefault(value, []).append(address)
+            if value.text:
+                # All of it is text: a pattern that holds this text names this node
+                by_text.setdefault(value.text, address)
         self._same = {
             address: frozenset(group) - {address}
             for group in groups.values()
             if len(group) > 1
             for address in group
         }
+        self._stated = StatedArns(by_text)
+        self._shapes.clear()
+        self._views.clear()
+
+    @property
+    def stated(self) -> StatedArns:
+        """The nodes whose ARN the input states as text; see ``same_resource``."""
+        return self._stated
+
+    def shape(self, pattern: PolicyValue) -> PatternShape:
+        """How a pattern is written, read with the ARNs the input states as text.
+
+        ``shape_of`` with the table of this analysis. Every part of the analysis reads
+        a pattern through this, so that text which is the ARN of a node of the input
+        is anchored to that node wherever a reference would be.
+        """
+        found = self._shapes.get(pattern)
+        if found is None:
+            found = shape_of(pattern, self._stated)
+            self._shapes[pattern] = found
+        return found
 
     def no_arn_begins_as(self, nodes: Iterable[str]) -> None:
         """Say of which nodes no other resource has an ARN that begins with theirs.
@@ -1178,7 +1329,9 @@ class Questions:
         An ARN that ends in characters AWS adds to the name the input states (the
         suffix of a secret, ``GENERATED_SUFFIX``) is continued by whatever stands for
         those characters: ``secret:name-??????`` and ``secret:name-*`` are confined to
-        the secret of that name.
+        the secret of that name. ``arn`` is the ARN written out
+        (``NodeArns.spelled``), which shows where those characters start; that holds
+        for an ARN the input states as text as for one it does not.
 
         False means "not proven", and that is the answer for an ARN that is not known
         well enough to say what begins with it.
@@ -1187,8 +1340,12 @@ class Questions:
         found = self._confined.get(key)
         if found is None:
             found = False
+            # What AWS added to a stated name is cut before the ARN is read and after
+            # it: a plan that states the whole ARN binds those characters to their
+            # text, and a template leaves them the reference they are
+            stem = PolicyValue(_before_the_suffix(arn))
             for texts in self._readings(pattern):
-                whole = _read(arn, texts, pattern=False)
+                whole = _read(stem, texts, pattern=False)
                 if iam.has_wildcard(whole):
                     # Text that would be read as a wildcard names no one resource
                     continue
@@ -1492,7 +1649,7 @@ class Questions:
                 if assumption.kind is AssumptionKind.COMPUTED_READ
             }
             for pattern in grant.resources or ():
-                shape = shape_of(pattern)
+                shape = self.shape(pattern)
                 if shape.kind is not PatternKind.ANCHORED or shape.node != node or not shape.exact:
                     continue
                 if iam.classify_resource(pattern).reference not in computed:

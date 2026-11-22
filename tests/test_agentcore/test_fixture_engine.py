@@ -807,8 +807,10 @@ class TestADirectoryOfFixtures:
             want[f"{name}/template.json"] = template
             want[f"{name}/template.yml"] = template
             want[f"{name}/plan.json"] = plan
+        # The anonymous gateway once more, as a plan over the gateway that is deployed
+        want["deployed_gateway/plan.deployed.json"] = 1
         assert found == +want
-        assert sum(found.values()) == 131
+        assert sum(found.values()) == 135
 
     def test_what_was_not_evaluated_names_its_file(self, result: dict[str, Any]) -> None:
         entries = result["misconfig"]["not_evaluable"]
@@ -849,3 +851,122 @@ class TestADirectoryOfFixtures:
         assert {entry["reason"] for entry in gaps} == {"role_reference_unknown"}
         assert len(gaps) == 2
         assert sum(f["rule_id"] == "AGENTCORE_ROLE_NOT_EVALUABLE" for f in findings) == 2
+
+
+# -- A resource whose address or type is not text ----------------------------------------------
+#
+# Terraform writes the address and the type of a resource as text. An input can state
+# anything there. A parser keeps such a resource, and it cannot become a node of the
+# graph: the scan must end with an error that says so, in every output format, and never
+# with a traceback or with a report that reads as clean.
+
+SCAN_FORMATS: tuple[str, ...] = next(
+    tuple(parameter.type.choices)  # type: ignore[attr-defined]
+    for parameter in cli.commands["scan"].params  # type: ignore[attr-defined]
+    if parameter.name == "output_format"
+)
+NOT_TEXT: dict[str, Any] = {
+    "a number": 7,
+    "a list": ["aws_iam_role", "agent"],
+    "an object": {"type": "aws_iam_role", "name": "agent"},
+    "null": None,
+    "a boolean": True,
+}
+STATED = [(field_, found) for field_ in ("address", "type") for found in NOT_TEXT]
+
+
+def plan_with(field_: str, value: Any, address: str = "aws_iam_role.agent") -> dict[str, Any]:
+    """The plan of the shared role fixture with one field of one planned resource changed."""
+    plan = support.loaded(SHARED, PLAN)
+    (resource,) = [
+        item
+        for item in plan["planned_values"]["root_module"]["resources"]
+        if item["address"] == address
+    ]
+    resource[field_] = value
+    return plan
+
+
+class TestAnAddressOrATypeThatIsNotText:
+    def test_every_format_of_scan_is_covered_here(self) -> None:
+        assert set(SCAN_FORMATS) >= {"json", "sarif", "markdown", "bitbucket", "matrix", "diagram"}
+
+    @pytest.mark.parametrize("output_format", SCAN_FORMATS)
+    @pytest.mark.parametrize(("field_", "found"), STATED, ids=[f"{f}-{v}" for f, v in STATED])
+    def test_scan_ends_with_an_error_and_writes_no_report(
+        self,
+        capsys: pytest.CaptureFixture[str],
+        tmp_path: Path,
+        field_: str,
+        found: str,
+        output_format: str,
+    ) -> None:
+        plan = tmp_path / "plan.json"
+        plan.write_text(json.dumps(plan_with(field_, NOT_TEXT[found])), encoding="utf-8")
+        written = tmp_path / "report.out"
+
+        code, stdout, stderr = run(
+            capsys, "scan", str(plan), "--no-llm", "-f", output_format, "-o", str(written)
+        )
+
+        # An error before the scan could run: not 0, which is a clean scan, and not 3,
+        # which is a report that lists what it left out
+        assert code == 1
+        assert f"The {field_} of a resource" in stderr and f"is not text but {found}" in stderr
+        assert "ParseError" in stderr
+        assert "Traceback" not in stderr and "TypeError" not in stderr
+        assert stdout == ""
+        assert not written.exists()
+
+    @pytest.mark.parametrize(
+        "address", ["aws_iam_role.agent", "aws_bedrockagentcore_memory.billing"]
+    )
+    @pytest.mark.parametrize("found", sorted(NOT_TEXT))
+    def test_the_graph_refuses_the_resource_whatever_it_is(self, address: str, found: str) -> None:
+        """A role, which the role pass sorts, and a memory, which it does not."""
+        from threatcode.exceptions import ParseError
+
+        unchanged = TerraformPlanParser().parse(support.loaded(SHARED, PLAN))
+        parsed = TerraformPlanParser().parse(plan_with("address", NOT_TEXT[found], address))
+        # The parser keeps the resource: what it holds can still be read
+        assert len(parsed.resources) == len(unchanged.resources)
+        assert [r.address for r in parsed.resources if not isinstance(r.address, str)] == [
+            NOT_TEXT[found]
+        ]
+
+        with pytest.raises(ParseError, match=f"is not text but {found}"):
+            InfraGraph.from_parsed(parsed)
+
+    def test_the_error_names_the_type_of_a_resource_without_an_address(self) -> None:
+        from threatcode.exceptions import ParseError
+
+        parsed = TerraformPlanParser().parse(plan_with("address", 7))
+
+        with pytest.raises(ParseError, match=r"The address of a resource \(aws_iam_role\)"):
+            InfraGraph.from_parsed(parsed)
+
+    def test_a_directory_scan_lists_the_file_as_failed(
+        self, capsys: pytest.CaptureFixture[str], tmp_path: Path
+    ) -> None:
+        """``threatcode fs``: the file was not analyzed, and the result says so."""
+        (tmp_path / "plan.json").write_text(
+            json.dumps(plan_with("address", ["a", "b"])), encoding="utf-8"
+        )
+        output = tmp_path / "result.json"
+
+        code, _, _ = run(
+            capsys, "fs", str(tmp_path), "--scanners", "misconfig", "--no-llm", "-o", str(output)
+        )
+
+        result = json.loads(output.read_text(encoding="utf-8"))["misconfig"]
+        assert code != 0
+        failed = [Path(entry["source_file"]).name for entry in result["failed_files"]]
+        assert failed == ["plan.json"]
+        assert "is not text but a list" in result["failed_files"][0]["error"]
+        assert result["findings"] == []
+
+    def test_text_is_taken_as_it_is(self) -> None:
+        """The control: the same plan with nothing changed builds its graph."""
+        graph = InfraGraph.from_parsed(TerraformPlanParser().parse(support.loaded(SHARED, PLAN)))
+
+        assert "aws_iam_role.agent" in graph.nodes

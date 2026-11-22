@@ -80,6 +80,7 @@ __all__ = [
     "open_gateway_targets",
     "resource_policies",
     "spelled",
+    "stated_identity",
     "while_it_exists",
 ]
 
@@ -356,6 +357,8 @@ _PARENT_FACTS: Final[Mapping[str, str]] = _parent_facts()
 # characters AWS adds, and the property that states that name in either dialect. The
 # id of a secret is its name and six characters (identity table: ``name-suffix``).
 _SUFFIXED: Final[Mapping[str, tuple[str, ...]]] = {"secretsmanager:Secret": ("Name", "name")}
+# How many characters AWS adds to the name of a secret, after the hyphen
+_SUFFIX_LENGTH: Final = 6
 # The property that states the path of a role or a managed policy, in either dialect
 _PATH_PROPERTIES: Final = ("Path", "path")
 # The IAM resource types whose ARN holds a path, and the text the path follows
@@ -425,7 +428,11 @@ class RoleArns:
     reference for those characters (``access_iam.GENERATED_SUFFIX``), so that a grant
     on ``secret:<name>-??????``, the way AWS documents to name one secret, is seen to
     be a grant on that secret. A secret whose name the input does not state as text
-    keeps one reference for its whole id.
+    keeps one reference for its whole id. Where a plan states the whole ARN of a
+    secret that exists, it is written the same way, the stated name and that
+    reference, and ``bindings`` binds the reference to the characters the ARN ends
+    in: the ARN reads as the text the plan states, and the same grant is seen to be a
+    grant on that secret there too.
 
     Two things are not written out, and such a node keeps the one reference it has:
     the ARN of a role or managed policy whose path the input does not state as text,
@@ -459,12 +466,20 @@ class RoleArns:
             name = _stated_name(node)
             if name is not None:
                 found.append(Binding(iam_roles.node_reference(node.id, iam_roles.NAME), name))
+            added = self._stated_suffix(node, iam_roles.node_arn(node))
+            if added is not None:
+                reference = iam_roles.node_reference(node.id, GENERATED_SUFFIX)
+                found.append(Binding(reference, added[1]))
         return tuple(found)
 
     def _write_out(self, node: InfraNode) -> PolicyValue:
         arn = iam_roles.node_arn(node)
         if arn.is_known:
-            return arn
+            added = self._stated_suffix(node, arn)
+            if added is None:
+                return arn
+            shape = iam_roles.AttributeShape(GENERATED_SUFFIX, literal=True, colons=0)
+            return PolicyValue.of(added[0], iam_roles.node_attribute_segment(node.id, shape))
         resource = self._resource_type(node)
         if not resource:
             return arn
@@ -520,6 +535,29 @@ class RoleArns:
                     parts.extend([f"{text}-", suffix] if segment == own else [segment])
                 return PolicyValue.of(*parts)
         return written
+
+    @classmethod
+    def _stated_suffix(cls, node: InfraNode, arn: PolicyValue) -> tuple[str, str] | None:
+        """A stated ARN cut before the characters AWS added to the stated name of the node.
+
+        The text up to and with the hyphen, and the characters after it. None for an
+        ARN that is not text, for a type AWS adds nothing to, and for an ARN that does
+        not end in the stated name, a hyphen and that many letters or digits: nothing
+        is cut on a guess.
+        """
+        stated = arn.text
+        properties = _SUFFIXED.get(cls._resource_type(node))
+        if stated is None or properties is None:
+            return None
+        head, added = stated[:-_SUFFIX_LENGTH], stated[-_SUFFIX_LENGTH:]
+        if len(added) != _SUFFIX_LENGTH or not (added.isascii() and added.isalnum()):
+            return None
+        for name in properties:
+            value = node.attribute((name,))
+            text = value.text if isinstance(value, ir.Scalar) else None
+            if text and head.endswith(f":{text}-"):
+                return head, added
+        return None
 
     @staticmethod
     def _resource_type(node: InfraNode) -> str:
@@ -643,13 +681,44 @@ def _reading_paths(fact: str, kind: model.Kind, graph: InfraGraph) -> tuple[str,
     )
 
 
-def _names(node: InfraNode, paths: Sequence[str], graph: InfraGraph) -> ForwardedTo | None:
-    """How surely the property of a node that names another node is that node.
+def stated_identity(node: InfraNode) -> frozenset[str]:
+    """The texts the input states for what identifies a node: its ARN, its id, its name.
+
+    A plan over infrastructure that is deployed already states them; a plan that
+    creates the node, and a template, state at most the name. A property of another
+    resource that holds one of these texts names this node, exactly as a reference to
+    the attribute does: the text of an ARN or an id that AWS made is the text of no
+    other resource.
+    """
+    names: list[str] = list(_name_properties(node.resource_type))
+    row = identity.plan_identity(node.resource_type)
+    if row is not None:
+        names.extend(name for name, _ in row.attributes)
+    found: set[str] = set()
+    for name in dict.fromkeys(names):
+        value = node.attribute((name,))
+        text = value.text if isinstance(value, ir.Scalar) else None
+        if text:
+            found.add(text)
+    return frozenset(found)
+
+
+def _names(
+    node: InfraNode, paths: Sequence[str], named: InfraNode, graph: InfraGraph
+) -> ForwardedTo | None:
+    """How surely the property of a node that names another node is the node ``named``.
 
     The fact holds the address the normalizer read; whether the value is that node for
-    certain is what the resolved value says: a CloudFormation reference is, a Terraform
-    value that is unknown at plan time only reads the node. None when no property
-    of ``paths`` holds one value that stands for one node.
+    certain is what the resolved value says:
+
+    - a CloudFormation reference to the node is the node;
+    - a Terraform value that is unknown at plan time only reads the node, which is an
+      assumption (``ConvertedValue.assumptions``);
+    - text is the node when it is what the input states for the node's id, ARN or name
+      (``stated_identity``): a plan over a gateway that is deployed already knows the
+      id of the gateway, and a target that reads it holds that text and no reference.
+
+    None when no property of ``paths`` holds one value that stands for that node.
     """
     for path in paths:
         value = node.attribute(tuple(path.split(".")))
@@ -659,7 +728,12 @@ def _names(node: InfraNode, paths: Sequence[str], graph: InfraGraph) -> Forwarde
         if len(converted.value.segments) != 1:
             continue
         segment = converted.value.segments[0]
-        if isinstance(segment, Known) or iam_roles.split_node_reference(segment.ref) is None:
+        if isinstance(segment, Known):
+            if segment.text in stated_identity(named):
+                return ForwardedTo(node.id)
+            continue
+        referred = iam_roles.split_node_reference(segment.ref)
+        if referred is None or referred[0] != named.id:
             continue
         return ForwardedTo(node.id, converted.assumptions)
     return None
@@ -672,12 +746,15 @@ def open_gateway_targets(graph: InfraGraph, gateway: str) -> tuple[ForwardedTo, 
     gateway, or none, is not listed: an unknown gateway is unknown reach, and the
     analysis reports paths, not guesses.
     """
+    entry = graph.nodes.get(gateway)
+    if entry is None:
+        return ()
     paths = _reading_paths(GATEWAY, model.Kind.GATEWAY_TARGET, graph)
     found: list[ForwardedTo] = []
-    for address, node in sorted(graph.nodes.items()):
+    for _, node in sorted(graph.nodes.items()):
         if kind_of(node) != GATEWAY_TARGET or facts_of(node).get(GATEWAY) != gateway:
             continue
-        named = _names(node, paths, graph)
+        named = _names(node, paths, entry, graph)
         if named is not None:
             found.append(named)
     return tuple(found)
