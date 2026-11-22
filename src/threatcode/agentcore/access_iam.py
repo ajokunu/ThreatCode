@@ -78,6 +78,7 @@ from threatcode.iam.roles import (
     REGION_REFERENCE,
     RoleModel,
     RolePolicy,
+    node_reference,
     split_node_reference,
     written_attribute,
 )
@@ -94,6 +95,7 @@ __all__ = [
     "ASSUME_ROLE",
     "EVERY_RESOURCE",
     "GENERATED_SUFFIX",
+    "GENERATED_SUFFIX_LENGTH",
     "ROLE_STEP_BUDGET",
     "CallerPin",
     "Cited",
@@ -134,6 +136,8 @@ EVERY_RESOURCE: Final = PolicyValue.known("*")
 # ``secret:name-??????`` is the way AWS documents to name one secret
 # (``access_adapters.RoleArns``, ``Questions.confined_to``).
 GENERATED_SUFFIX: Final = written_attribute("generated-suffix")
+# How many characters AWS adds to the name of a secret, after the hyphen
+GENERATED_SUFFIX_LENGTH: Final = 6
 
 # Raised by every question when the evaluator runs out of steps or meets a value over
 # its size cap. The role it was asked about is not evaluable.
@@ -680,12 +684,15 @@ class _Asked:
     a sub-resource of the node (its ARN followed by a suffix), not the node itself.
     ``same`` are the other nodes the input states the very same ARN for: one resource
     under several addresses, so a pattern anchored to any of them is about it.
+    ``suffix`` is set for a node whose ARN ends in characters AWS adds to its name:
+    the reference that stands for those characters (``GENERATED_SUFFIX``).
     """
 
     node: str = ""
     parents: frozenset[str] = frozenset()
     under: bool = False
     same: frozenset[str] = frozenset()
+    suffix: Segment | None = None
 
     def keeps(self, anchor: _Anchor) -> bool:
         """Whether a pattern that names the nodes of ``anchor`` can match what is asked about."""
@@ -717,6 +724,9 @@ class _View:
     policies: iam.PolicySet
     positions: _Positions = _NO_POSITIONS
     exclusions: Mapping[tuple[str, int], tuple[PolicyValue, ...]] = MappingProxyType({})
+    # By each pattern that is asked with the suffix reference of the node in place of
+    # the question marks that stand for it, the pattern as the input writes it
+    written: Mapping[PolicyValue, PolicyValue] = MappingProxyType({})
 
     @functools.cached_property
     def references(self) -> frozenset[str]:
@@ -740,6 +750,8 @@ class _RoleView:
         stated: StatedArns = _NOTHING_STATED,
     ) -> None:
         self.full = role.policy_set()
+        # Whether a pattern of the role writes out the characters AWS adds to a name
+        self._marks = False
         self._anchors: dict[int, tuple[tuple[_Anchor | None, ...] | None, ...]] = {}
         anchored: set[str] = set()
         for document in self._documents():
@@ -758,6 +770,11 @@ class _RoleView:
                 else:
                     per_statement.append(None)
             self._anchors[id(document)] = tuple(per_statement)
+            self._marks = self._marks or any(
+                _ends_in_marks(pattern)
+                for statement in document.statements
+                for pattern in statement.resources or ()
+            )
         self.anchored = frozenset(anchored)
         self._views: dict[_Asked, _View] = {}
         self._full = _View(self.full)
@@ -772,12 +789,14 @@ class _RoleView:
         return (*self.full.identity, *((boundary,) if boundary is not None else ()))
 
     def view(self, asked: _Asked) -> _View:
-        if not self.anchored:
+        suffix = asked.suffix if self._marks else None
+        if not self.anchored and suffix is None:
             return self._full
         # Questions that differ only in nodes no pattern is anchored to see the same policies
         same = asked.same & self.anchored
         node = asked.node if asked.node in self.anchored or same else ""
-        key = _Asked(node, asked.parents & self.anchored, asked.under and bool(node), same)
+        under = asked.under and bool(node)
+        key = _Asked(node, asked.parents & self.anchored, under, same, suffix)
         view = self._views.get(key)
         if view is None:
             view = self._build(key)
@@ -787,14 +806,16 @@ class _RoleView:
     def _build(self, asked: _Asked) -> _View:
         positions: dict[str, tuple[int, ...]] = {}
         exclusions: dict[tuple[str, int], tuple[PolicyValue, ...]] = {}
+        written: dict[PolicyValue, PolicyValue] = {}
         identity = tuple(
-            self._filtered(document, asked, positions, exclusions)
+            self._filtered(document, asked, positions, exclusions, written)
             for document in self.full.identity
         )
         boundary = self.full.boundary
         if boundary is not None:
-            boundary = self._filtered(boundary, asked, positions, exclusions)
-        return _View(iam.PolicySet(identity, boundary, self.full.caller), positions, exclusions)
+            boundary = self._filtered(boundary, asked, positions, exclusions, written)
+        policies = iam.PolicySet(identity, boundary, self.full.caller)
+        return _View(policies, positions, exclusions, written)
 
     def _filtered(
         self,
@@ -802,6 +823,7 @@ class _RoleView:
         asked: _Asked,
         positions: dict[str, tuple[int, ...]],
         exclusions: dict[tuple[str, int], tuple[PolicyValue, ...]],
+        written: dict[PolicyValue, PolicyValue],
     ) -> PolicyDocument:
         anchors = self._anchors.get(id(document))
         if anchors is None or not isinstance(document, Policy):
@@ -810,6 +832,8 @@ class _RoleView:
         original: list[int] = []
         for index, (statement, names) in enumerate(zip(document.statements, anchors)):
             narrowed = statement if names is None else _without_others(statement, names, asked)
+            if narrowed is not None and asked.suffix is not None:
+                narrowed = _with_the_suffix(narrowed, asked.suffix, written)
             if narrowed is not None:
                 if statement.not_resource and not narrowed.not_resource:
                     exclusions[(document.source, index)] = statement.resources or ()
@@ -845,6 +869,46 @@ def _without_others(
     if statement.not_resource:
         return replace(statement, resources=(EVERY_RESOURCE,), not_resource=False)
     return None
+
+
+_MARKS: Final = "?" * GENERATED_SUFFIX_LENGTH
+
+
+def _ends_in_marks(pattern: PolicyValue) -> bool:
+    """Whether a pattern ends in the question marks that stand for a generated suffix."""
+    last = pattern.segments[-1] if pattern.segments else None
+    return isinstance(last, Known) and last.text.endswith(_MARKS)
+
+
+def _with_the_suffix(
+    statement: Statement, suffix: Segment, written: dict[PolicyValue, PolicyValue]
+) -> Statement:
+    """The statement as it reads for a resource whose ARN ends in ``suffix``.
+
+    AWS adds ``GENERATED_SUFFIX_LENGTH`` characters to the name of a secret, and a
+    policy names one secret by its name and that many question marks. A pattern
+    ``X??????`` matches an ARN that ends in those characters exactly when ``X``
+    matches what stands before them, whatever the characters are. The matcher knows a
+    reference as text of no known length, so it cannot see that. For a question about
+    one such resource the question marks are therefore written as the reference that
+    stands for its characters, which says the same thing in a form the matcher can
+    decide: for an Allow, a Deny and an exclusion alike. ``written`` collects, by
+    each pattern that was changed, the pattern as the input has it.
+    """
+    resources = statement.resources or ()
+    if not any(_ends_in_marks(pattern) for pattern in resources):
+        return statement
+    changed: list[PolicyValue] = []
+    for pattern in resources:
+        if not _ends_in_marks(pattern):
+            changed.append(pattern)
+            continue
+        last = pattern.segments[-1]
+        head = last.text[: -len(_MARKS)] if isinstance(last, Known) else ""
+        as_asked = PolicyValue.of(*pattern.segments[:-1], *([head] if head else []), suffix)
+        written[as_asked] = pattern
+        changed.append(as_asked)
+    return replace(statement, resources=tuple(changed))
 
 
 # -- The caller pin of a resource policy -------------------------------------------------------
@@ -1157,10 +1221,11 @@ class Questions:
         self._raw: dict[tuple[str, str], tuple[iam.Grant, ...]] = {}
         self._proposed: dict[tuple[str, str], tuple[tuple[iam.Assumption, ...], ...]] = {}
         self._same: dict[str, frozenset[str]] = {}
+        self._suffixes: dict[str, Segment | None] = {}
         self._sealed: frozenset[str] = _NOTHING_SEALED
         self._stated: StatedArns = _NOTHING_STATED
         self._shapes: dict[PolicyValue, PatternShape] = {}
-        self._confined: dict[tuple[PolicyValue, PolicyValue], bool] = {}
+        self._confined: dict[tuple[PolicyValue, PolicyValue, frozenset[str], bool], bool] = {}
         self._names: dict[tuple[PolicyValue, PolicyValue, bool], iam.Tri] = {}
         self.operations = 0
 
@@ -1290,11 +1355,31 @@ class Questions:
         self._sealed = frozenset(nodes)
         self._views.clear()
 
+    def is_sealed(self, node: str) -> bool:
+        """Whether no other resource has an ARN that begins with that of ``node``."""
+        return node in self._sealed
+
     def _about(self, node: str, parents: frozenset[str], under: bool) -> _Asked:
         """What a question about a node is about, as far as anchored patterns go."""
         if not node:
             return _NOTHING_ASKED
-        return _Asked(node, parents, under, self._same.get(node, frozenset()))
+        return _Asked(node, parents, under, self._same.get(node, frozenset()), self._suffix(node))
+
+    def _suffix(self, node: str) -> Segment | None:
+        """The reference for the characters AWS adds to the name of ``node``; None for most.
+
+        Read from what the premises bind the ARN of the node to: the ARN written out
+        ends in that reference where the input states the name and AWS adds to it
+        (``access_adapters.RoleArns``).
+        """
+        if node not in self._suffixes:
+            bound = self._texts.get(node_reference(node, ARN))
+            last = bound.segments[-1] if isinstance(bound, PolicyValue) and bound.segments else None
+            named = (
+                None if last is None or isinstance(last, Known) else split_node_reference(last.ref)
+            )
+            self._suffixes[node] = last if named == (node, GENERATED_SUFFIX) else None
+        return self._suffixes[node]
 
     def _readings(self, pattern: PolicyValue) -> Iterable[Mapping[str, PolicyValue | str]]:
         """What a pattern may be read under: the bindings, then each place it writes out.
@@ -1310,47 +1395,76 @@ class Questions:
         for assumed in proposed_assumptions((pattern,), self._bound):
             yield {**self._texts, **{entry.ref: entry.text for entry in assumed}}
 
-    def confined_to(self, pattern: PolicyValue, arn: PolicyValue, budget: StepBudget) -> bool:
-        """Whether a pattern provably matches nothing but one resource and what continues its ARN.
+    def confined_to(
+        self,
+        pattern: PolicyValue,
+        arn: PolicyValue,
+        budget: StepBudget,
+        *,
+        continued: frozenset[str] = frozenset(),
+        sealed: bool = False,
+    ) -> bool:
+        """Whether a pattern provably matches nothing but one resource and what lies under it.
 
-        ``arn`` is the ARN of a node of the input. True when every ARN the pattern can
-        match begins with that ARN: the pattern is the ARN itself, the ARN followed by
-        a sub-resource, or the ARN followed by a wildcard, however it is written: by
-        reference, spelled out around the id of the node, or as the text the input
-        states for it. Such a grant was written for that node, and is scoped to it as
-        a reference to the node is.
+        ``arn`` is the ARN of that resource: a node of the input, or a resource the
+        input does not create that a statement names by text. True when everything
+        the pattern can match lies inside that one resource:
 
-        It is asked of the matcher (``iam.arn_covers``: the ARN followed by ``*`` covers
-        the pattern), under the bindings of the analysis, and for a pattern that writes
-        out a partition, a region or an account also on the assumption that the input
-        is deployed there (``_readings``): a pattern that reaches the node only under
-        that assumption is confined to it under the same one.
+        - the pattern is the ARN itself, however it is written: by reference, spelled
+          out around the id of the node, or as the text the input states for it;
+        - or it is the ARN followed by a character that starts the ARN of something
+          under a resource of that kind, and anything after it. ``continued`` are
+          those characters (``access_adapters.continued_by``): ``/`` for a bucket,
+          whose objects are ``<bucket>/<key>``, ``:`` for a function, whose versions
+          are ``<function>:<version>``, and none for a kind nothing lies under;
+        - or, for a resource whose id no id of its type begins (``sealed``), the ARN
+          followed by anything.
+
+        A pattern that merely begins as the ARN does is none of these: the ARN of a
+        bucket followed by ``*`` also names every bucket whose name begins with that
+        name, and it is a wildcard grant.
 
         An ARN that ends in characters AWS adds to the name the input states (the
-        suffix of a secret, ``GENERATED_SUFFIX``) is continued by whatever stands for
-        those characters: ``secret:name-??????`` and ``secret:name-*`` are confined to
-        the secret of that name. ``arn`` is the ARN written out
-        (``NodeArns.spelled``), which shows where those characters start; that holds
-        for an ARN the input states as text as for one it does not.
+        suffix of a secret, ``GENERATED_SUFFIX``) is one resource exactly when those
+        characters are there: the stated name followed by a hyphen and
+        ``GENERATED_SUFFIX_LENGTH`` characters, as ``secret:name-??????`` writes them
+        or as the full ARN does. ``secret:name-*`` and ``secret:name*`` also name
+        ``name-replica-AbCdEf`` and are wildcards. ``arn`` is the ARN written out
+        (``NodeArns.spelled``), which shows where those characters start.
+
+        It is asked of the matcher (``iam.arn_covers``), under the bindings of the
+        analysis, and for a pattern that writes out a partition, a region or an
+        account also on the assumption that the input is deployed there
+        (``_readings``): a pattern that reaches the resource only under that
+        assumption is confined to it under the same one.
 
         False means "not proven", and that is the answer for an ARN that is not known
-        well enough to say what begins with it.
+        well enough to say what lies inside it.
         """
-        key = (pattern, arn)
+        key = (pattern, arn, continued, sealed)
         found = self._confined.get(key)
         if found is None:
             found = False
-            # What AWS added to a stated name is cut before the ARN is read and after
-            # it: a plan that states the whole ARN binds those characters to their
-            # text, and a template leaves them the reference they are
-            stem = PolicyValue(_before_the_suffix(arn))
+            # What AWS added to a stated name is cut before the ARN is read: a plan
+            # that states the whole ARN binds those characters to their text, and a
+            # template leaves them the reference they are. Either way they are
+            # GENERATED_SUFFIX_LENGTH characters, which is what the pattern has to say
+            stem = _before_the_suffix(arn)
+            added = "?" * GENERATED_SUFFIX_LENGTH if len(stem) != len(arn.segments) else ""
             for texts in self._readings(pattern):
-                whole = _read(stem, texts, pattern=False)
+                whole = _read(PolicyValue(stem), texts, pattern=False)
                 if iam.has_wildcard(whole):
                     # Text that would be read as a wildcard names no one resource
                     continue
-                outer = PolicyValue((*_before_the_suffix(whole), Known("*")))
-                if iam.arn_covers(outer, _read(pattern, texts, pattern=True), budget=budget):
+                inside = [added, *(f"{added}{start}*" for start in sorted(continued))]
+                if sealed and not added:
+                    inside.append("*")
+                within = [PolicyValue.of(*whole.segments, more) for more in inside]
+                if added:
+                    # And the ARN as it stands, with the reference for those characters
+                    within.append(_read(arn, texts, pattern=False))
+                written = _read(pattern, texts, pattern=True)
+                if any(iam.arn_covers(outer, written, budget=budget) for outer in within):
                     found = True
                     break
             self._confined[key] = found
@@ -1610,10 +1724,13 @@ class Questions:
                     continue
                 holder = assumed_role
             grant = _original(grant, view.positions)
-            patterns = grant.matched
+            # A pattern is cited as the input writes it, not as it was asked
+            patterns = tuple(view.written.get(pattern, pattern) for pattern in grant.matched)
             excluded = grant.not_resource
             if excluded:
-                patterns = grant.resources or ()
+                patterns = tuple(
+                    view.written.get(pattern, pattern) for pattern in grant.resources or ()
+                )
             elif grant.statement.index is not None and holder is role:
                 # An exclusion that was asked as "every resource" is cited as it is written
                 written = view.exclusions.get((grant.statement.policy, grant.statement.index))
@@ -1732,6 +1849,49 @@ class Questions:
             if now < allowed:
                 answer = iam.Tri.MAYBE
         return answer
+
+    def allowed_but_for_trust(
+        self,
+        role: RoleModel,
+        action: str,
+        resource: PolicyValue,
+        budget: StepBudget,
+        *,
+        node: str = "",
+        parents: frozenset[str] = frozenset(),
+        under: bool = False,
+    ) -> bool:
+        """Whether the role's own policies allow ``action`` on ``resource``, the trust policy aside.
+
+        For ``sts:AssumeRole`` on a role whose trust policy could not be read. The
+        question is put without that policy, as it is for a role the input does not
+        create; the answer is then conditional at best, because the trust policy has to
+        allow the request as well. True when that is all an Allow statement of the role
+        is short of: it has no Condition, no Deny or boundary may take it away, it
+        rests on no assumption, and its policy proves what it says. Then the trust
+        policy is the one thing the request still needs. False means "not shown".
+        """
+        asked = self._about(node, parents, under)
+        view = self._view(role).view(asked)
+        best = self._decision(role, view, action, resource, budget)
+        if best is None or best.certainty is not iam.Certainty.CONDITIONAL:
+            return False
+        for grant in best.grants:
+            policy = role.policy(grant.statement.policy)
+            if (
+                grant.statement.slot in _OWN_SLOTS
+                and policy is not None
+                and policy.certainty_cap is ReachCertainty.DEFINITE
+                and not grant.conditions
+                and not grant.condition_unresolved
+                and not grant.assumptions
+                and not grant.assumed
+                and not grant.delegated
+                and grant.limited_by
+                and all(not ref.policy and ref.slot not in _OWN_SLOTS for ref in grant.limited_by)
+            ):
+                return True
+        return False
 
     def trusts(self, role: RoleModel, service: str, budget: StepBudget) -> tuple[Cited, ...] | None:
         """Whether the trust policy of ``role`` lets the service principal assume it.

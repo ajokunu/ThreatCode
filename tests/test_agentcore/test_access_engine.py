@@ -48,7 +48,8 @@ def graph_of(*resources: ParsedResource) -> InfraGraph:
 def wired(monkeypatch: pytest.MonkeyPatch, stack: Stack) -> InfraGraph:
     """The graph of a stack with the parts of the other streams stood in for."""
     monkeypatch.setattr(access_adapters, "default_catalog", lambda: CATALOG)
-    monkeypatch.setattr(access_adapters, "RoleArns", stack.arns)
+    # The engine hands the ARNs the nodes of the graph; the stand-in has no use for them
+    monkeypatch.setattr(access_adapters, "RoleArns", lambda _nodes=None: stack.arns())
     graph = stack.graph()
     # What stream ROLES adds to a graph
     graph.roles = stack.roles()  # type: ignore[attr-defined]

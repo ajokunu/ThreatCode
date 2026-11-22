@@ -1715,10 +1715,20 @@ class TestExternalTargets:
 
         analysis = run(stack)
 
+        # One resource named by text is a named resource: someone gave this agent this
+        # secret. It is listed, and it is no finding about the agent or about the role
         target = f"external:aws_secretsmanager_secret:{outside}"
-        assert paths_of(analysis) == {direct("Agent", target, "access", "secrets.read")}
-        # One resource named by text is a named resource: no role-level finding
+        assert ("secrets.read", target, "definite") in reach_of(analysis, "Agent")
+        assert paths_of(analysis) == set()
         assert unscoped_of(analysis) == set()
+
+        # On a role two agents run as it is a path for each, as a grant on a node is
+        stack.runtime("Second", "Role")
+        shared = run(stack)
+        assert paths_of(shared) == {
+            direct(agent, target, "access", "secrets.read") for agent in ("Agent", "Second")
+        }
+        assert unscoped_of(shared) == set()
 
     def test_a_resource_that_may_be_in_another_account_is_reached_at_most_conditionally(
         self,
@@ -1728,6 +1738,7 @@ class TestExternalTargets:
         outside = f"arn:aws:secretsmanager:{LITERAL_REGION}:999999999999:secret:partner-AbCdEf"
         stack.role("Role", [allow("secretsmanager:GetSecretValue", [outside])])
         stack.runtime("Agent", "Role")
+        stack.runtime("Second", "Role")
 
         analysis = run(stack)
 
@@ -1735,7 +1746,8 @@ class TestExternalTargets:
         # of another account is reached only if its own policy allows it as well
         target = f"external:aws_secretsmanager_secret:{outside}"
         assert paths_of(analysis) == {
-            direct("Agent", target, "access", "secrets.read", "conditional")
+            direct(agent, target, "access", "secrets.read", "conditional")
+            for agent in ("Agent", "Second")
         }
         # The evaluator is told the account the ARN names, and says so of the grant
         hop = analysis.paths[0].hops[0]
@@ -1748,10 +1760,11 @@ class TestExternalTargets:
         stack = Stack()
         stack.role("Role", [allow("s3:GetObject", ["arn:aws:s3:::partner-data"])])
         stack.runtime("Agent", "Role")
+        stack.runtime("Second", "Role")
 
         analysis = run(stack)
 
-        assert [path.certainty for path in analysis.paths] == [ReachCertainty.CONDITIONAL]
+        assert [path.certainty for path in analysis.paths] == [ReachCertainty.CONDITIONAL] * 2
 
     def test_a_scope_that_is_a_parameter_is_one_target_of_unknown_certainty(self) -> None:
         from threatcode.iam.roles import parameter_segment

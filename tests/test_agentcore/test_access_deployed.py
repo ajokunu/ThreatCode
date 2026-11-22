@@ -743,6 +743,107 @@ class TestAPolicyUnderItsEngine:
         assert not [row for row in rows(report) if row[2] == RULE]
 
 
+def created(values: dict[str, Any], *unknown: str, **expressions: Any) -> Resource:
+    """A resource the plan creates: the attributes in ``unknown`` are known after apply."""
+    return {"values": values, "unknown": dict.fromkeys(unknown, True), "expressions": expressions}
+
+
+def new_rule(*, engine_known: bool = True) -> Resource:
+    """A policy the plan adds to the engine; it has no id and no ARN yet."""
+    values = {"name": "rule", "policy_engine_id": "guard-0123456789"} if engine_known else {}
+    unknown = (
+        ("policy_arn", "policy_id")
+        if engine_known
+        else ("policy_arn", "policy_id", "policy_engine_id")
+    )
+    return created(
+        {"name": "rule", **values},
+        *unknown,
+        policy_engine_id=reads("aws_bedrockagentcore_policy_engine.guard.policy_engine_id"),
+    )
+
+
+def stack_that_adds_a_rule(
+    *statements: dict[str, Any], engine: Resource | None = None
+) -> dict[str, Any]:
+    """The stack with its engine deployed and the policy in it still to be created."""
+    resources = {
+        "aws_iam_role.agent": role("agent"),
+        "aws_iam_role_policy.agent": role_policy("agent", *statements),
+        "aws_bedrockagentcore_agent_runtime.agent": runtime("agent"),
+        **engine_and_policy(),
+        RULE: new_rule(engine_known=engine is None),
+    }
+    if engine is not None:
+        resources[GUARD] = engine
+    return plan_over(resources)
+
+
+class TestAPolicyAddedToADeployedEngine:
+    """A resource that is created under one that exists has an ARN that begins as the other's.
+
+    The plan states the ARN of the engine, and the policy names the engine by the id
+    the plan states. Its own ARN is not known, and it will be the ARN of the engine,
+    ``/policy/`` and an id: the same account, region and partition. So a grant written
+    with the text of the engine's ARN on what lies under the engine covers the new
+    policy for certain, exactly as it covers a policy that exists, and a grant on
+    another engine provably does not.
+    """
+
+    def test_its_arn_is_the_stated_arn_of_the_engine_and_its_own_id(self) -> None:
+        graph = InfraGraph.from_parsed(TerraformPlanParser().parse(stack_that_adds_a_rule()))
+
+        assert graph.nodes[RULE].properties[TC_KEY]["policy_engine"] == GUARD
+        written = access_adapters.RoleArns(graph.nodes).spelled(graph.nodes[RULE])
+        assert str(written) == f"{ENGINE_ARN}/policy/<node:{RULE}#id>"
+        # Without the nodes nothing says what the engine's ARN is: a reference stands for its id
+        assert f"<node:{GUARD}#id>" in str(access_adapters.RoleArns().spelled(graph.nodes[RULE]))
+
+    @pytest.mark.parametrize("under", ["/policy/*", "/*", "*"])
+    def test_a_grant_on_what_lies_under_the_engine_reaches_it_as_it_reaches_one_that_exists(
+        self, engine: HybridEngine, under: str
+    ) -> None:
+        grant = {
+            "Effect": "Allow",
+            "Action": UPDATE_POLICY,
+            "Resource": [ENGINE_ARN, f"{ENGINE_ARN}{under}"],
+        }
+
+        added = scan_plan(engine, stack_that_adds_a_rule(grant))
+        existing = scan_plan(engine, stack(grant))
+
+        assert (AGENT, "control.tamper", RULE, "definite", 1, False) in rows(added)
+        assert (f"{PATH_RULE_PREFIX}CONTROL_TAMPER", AGENT, RULE, "definite") in findings(added)
+        assert rows(added) == rows(existing)
+        assert findings(added) == findings(existing)
+
+    def test_a_grant_on_another_engine_s_policies_does_not_reach_it(
+        self, engine: HybridEngine
+    ) -> None:
+        other = f"{AGENTCORE}policy-engine/other-0123456789"
+        grant = {"Effect": "Allow", "Action": UPDATE_POLICY, "Resource": [other, f"{other}/*"]}
+
+        report = scan_plan(engine, stack_that_adds_a_rule(grant))
+
+        assert not [row for row in rows(report) if row[2] == RULE]
+
+    def test_under_an_engine_that_is_created_too_nothing_is_certain(
+        self, engine: HybridEngine
+    ) -> None:
+        """The ARN of the engine is not in the plan, so text proves nothing about it."""
+        grant = {
+            "Effect": "Allow",
+            "Action": UPDATE_POLICY,
+            "Resource": [ENGINE_ARN, f"{ENGINE_ARN}/policy/*"],
+        }
+        guard = created({"name": "guard"}, "policy_engine_arn", "policy_engine_id")
+
+        report = scan_plan(engine, stack_that_adds_a_rule(grant, engine=guard))
+
+        assert not [row for row in rows(report) if row[2] == RULE and row[3] == "definite"]
+        assert not [found for found in findings(report) if RULE in found and "definite" in found]
+
+
 # -- A secret that exists, named as AWS documents it ---------------------------------------------
 
 SECRET = "aws_secretsmanager_secret.ledger"
@@ -774,11 +875,12 @@ class TestASecretThatExistsNamedByItsName:
 
     ``secret:<name>-??????`` is how AWS documents to name one secret. A template knows
     the name and not the characters; a plan over a secret that exists states the whole
-    ARN. In both, a grant on the name and whatever stands for those characters is a
-    grant on that secret and no wildcard grant of the role.
+    ARN. In both, a grant on the name and six characters, each written out or as a
+    question mark, is a grant on that secret and no wildcard grant of the role. A star
+    in their place is one: ``name-*`` also names ``name-archive-AbCdEf``.
     """
 
-    @pytest.mark.parametrize("suffix", ["-Q2v8Lm", "-??????", "-*", "-Q2v8L?"])
+    @pytest.mark.parametrize("suffix", ["-Q2v8Lm", "-??????", "-Q2v8L?"])
     def test_a_grant_on_the_name_and_its_suffix_is_a_grant_on_the_secret(
         self, engine: HybridEngine, suffix: str
     ) -> None:
@@ -797,7 +899,9 @@ class TestASecretThatExistsNamedByItsName:
         ledger = "aws_bedrockagentcore_agent_runtime.ledger"
         assert (ledger, "secrets.read", SECRET, "definite", 1, True) in rows(report)
 
-    @pytest.mark.parametrize("resource", [f"{SECRET_STEM}*", f"{SECRET_STEM[:-4]}*"])
+    @pytest.mark.parametrize(
+        "resource", [f"{SECRET_STEM}*", f"{SECRET_STEM[:-4]}*", f"{SECRET_STEM}-*"]
+    )
     def test_a_glob_that_can_name_another_secret_is_a_wildcard_grant(
         self, engine: HybridEngine, resource: str
     ) -> None:

@@ -1086,7 +1086,8 @@ class TestAnArnSomebodyTyped:
 
         external = f"{access.EXTERNAL_TARGET_PREFIX}aws_ecr_repository:{self.TYPED}"
         assert self.reach(report) == [("App", "unknown"), (external, "conditional")]
-        assert set(paths(report)) == {("Agent", external, "image.pull")}
+        # One repository named by text, on a role one agent runs as: listed, no finding
+        assert set(paths(report)) == set()
 
     def test_a_node_of_another_name_is_never_reached(self) -> None:
         for report in (scan(self.stack(RepositoryName="team/app")), scan(self.stack())):

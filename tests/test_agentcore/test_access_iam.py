@@ -745,25 +745,38 @@ def _form(resource: str, service: str = AC) -> PolicyValue:
 
 
 class TestWhatAPatternIsConfinedTo:
-    """``Questions.confined_to``: the grants written for one node, however spelled (F7)."""
+    """``Questions.confined_to``: everything the pattern can match lies inside one resource.
+
+    The ARN itself, or the ARN and a character that starts what lies under a resource
+    of that kind. A pattern that merely begins as the ARN does also names the
+    resources whose names begin so, and is a wildcard.
+    """
 
     BUCKET = PolicyValue.of(
         "arn:", PARTITION, ":s3:::", Unresolved("node:Data#name", 0, True, True)
     )
     TEXT = "arn:aws:s3:::agent-data"
     NAMED = iam.Binding("node:Data#name", "agent-data")
+    # What the ARN formats say starts something under a bucket: its objects
+    OBJECTS = frozenset({"/"})
 
     @pytest.mark.parametrize(
         ("written", "confined"),
         [
             (BUCKET, True),
             (under(BUCKET, "/*"), True),
-            (under(BUCKET, "*"), True),
             (under(BUCKET, "/reports/q1.csv"), True),
+            (under(BUCKET, "/reports/*"), True),
             (PolicyValue.known(TEXT), True),
             (PolicyValue.known(TEXT + "/*"), True),
-            (PolicyValue.known(TEXT + "*"), True),
-            (PolicyValue.known(TEXT + "-archive/*"), True),
+            (PolicyValue.known(TEXT + "/?"), True),
+            # The nearest forms that are not: each also names another bucket
+            (under(BUCKET, "*"), False),
+            (under(BUCKET, "?"), False),
+            (under(BUCKET, "-archive/*"), False),
+            (under(BUCKET, ":*"), False),
+            (PolicyValue.known(TEXT + "*"), False),
+            (PolicyValue.known(TEXT + "-archive/*"), False),
             (PolicyValue.known("arn:aws:s3:::agent-*"), False),
             (PolicyValue.known("arn:aws:s3:::agent-dat?"), False),
             (PolicyValue.known("arn:aws:s3:::other"), False),
@@ -778,13 +791,34 @@ class TestWhatAPatternIsConfinedTo:
     ) -> None:
         asking = _asking(self.NAMED)
 
-        assert asking.confined_to(written, self.BUCKET, StepBudget()) is confined
+        found = asking.confined_to(written, self.BUCKET, StepBudget(), continued=self.OBJECTS)
+
+        assert found is confined
+
+    def test_under_a_kind_nothing_lies_under_only_the_arn_itself_is_confined(self) -> None:
+        asking = _asking(self.NAMED)
+
+        assert asking.confined_to(PolicyValue.known(self.TEXT), self.BUCKET, StepBudget())
+        assert not asking.confined_to(under(self.BUCKET, "/*"), self.BUCKET, StepBudget())
+        assert not asking.confined_to(under(self.BUCKET, "*"), self.BUCKET, StepBudget())
+
+    def test_a_resource_whose_id_begins_no_other_is_confined_by_a_star_too(self) -> None:
+        asking = _asking(self.NAMED)
+
+        assert asking.confined_to(under(self.BUCKET, "*"), self.BUCKET, StepBudget(), sealed=True)
+        assert not asking.confined_to(
+            PolicyValue.known("arn:aws:s3:::agent-*"), self.BUCKET, StepBudget(), sealed=True
+        )
 
     def test_text_does_not_name_a_node_whose_name_the_input_does_not_state(self) -> None:
         asking = _asking()
 
-        assert not asking.confined_to(PolicyValue.known(self.TEXT), self.BUCKET, StepBudget())
-        assert asking.confined_to(under(self.BUCKET, "*"), self.BUCKET, StepBudget())
+        assert not asking.confined_to(
+            PolicyValue.known(self.TEXT), self.BUCKET, StepBudget(), continued=self.OBJECTS
+        )
+        assert asking.confined_to(
+            under(self.BUCKET, "/*"), self.BUCKET, StepBudget(), continued=self.OBJECTS
+        )
 
     def test_a_pattern_that_writes_out_a_place_is_confined_if_the_input_is_there(self) -> None:
         function = PolicyValue.of(
@@ -792,17 +826,79 @@ class TestWhatAPatternIsConfinedTo:
         )
         typed = "arn:aws:lambda:us-east-1:123456789012:function:helper"
         asking = _asking()
+        versions = frozenset({":"})
 
-        assert asking.confined_to(PolicyValue.known(typed), function, StepBudget())
-        assert asking.confined_to(PolicyValue.known(typed + ":*"), function, StepBudget())
-        assert not asking.confined_to(
-            PolicyValue.known(typed.replace("helper", "help*")), function, StepBudget()
-        )
+        def confined(written: str) -> bool:
+            return asking.confined_to(
+                PolicyValue.known(written), function, StepBudget(), continued=versions
+            )
+
+        assert confined(typed)
+        assert confined(typed + ":*")
+        assert confined(typed + ":7")
+        # ``helper-two`` and ``helper/x`` are other functions, or none
+        assert not confined(typed + "*")
+        assert not confined(typed + "-*")
+        assert not confined(typed + "/*")
+        assert not confined(typed.replace("helper", "help*"))
+
+    SECRET = PolicyValue.of(
+        "arn:",
+        PARTITION,
+        ":secretsmanager:",
+        REGION,
+        ":",
+        ACCOUNT,
+        ":secret:prod/db-",
+        Unresolved("node:Vault#attr:generated-suffix", 0, True, True),
+    )
+    STEM = "arn:aws:secretsmanager:us-east-1:123456789012:secret:prod/db"
+
+    @pytest.mark.parametrize(
+        ("suffix", "confined"),
+        [
+            ("-??????", True),
+            ("-AbCdEf", True),
+            ("-AbCd??", True),
+            # Each of these also names ``prod/db-replica-AbCdEf`` or ``prod/dbx-AbCdEf``
+            ("-*", False),
+            ("*", False),
+            ("-?????*", False),
+            ("-???????", False),
+            ("-?????", False),
+            ("-replica-??????", False),
+            ("", False),
+        ],
+    )
+    def test_a_secret_is_its_name_and_the_six_characters_aws_adds(
+        self, suffix: str, confined: bool
+    ) -> None:
+        asking = _asking()
+
+        found = asking.confined_to(PolicyValue.known(self.STEM + suffix), self.SECRET, StepBudget())
+
+        assert found is confined
+
+    def test_a_reference_to_the_suffix_is_the_secret_itself(self) -> None:
+        assert _asking().confined_to(self.SECRET, self.SECRET, StepBudget())
 
     def test_an_arn_whose_text_would_read_as_a_wildcard_confines_nothing(self) -> None:
-        asking = _asking(iam.Binding("node:Data#name", "agent-*"))
+        """A name the input states as ``agent-*`` is no one bucket: nothing is confined to it.
 
-        assert not asking.confined_to(under(self.BUCKET, "/*"), self.BUCKET, StepBudget())
+        Without the check the ARN ``agent-*`` and ``/*`` would cover the objects of
+        every bucket whose name begins with ``agent-``, and each would count as
+        written for this node.
+        """
+        asking = _asking(iam.Binding("node:Data#name", "agent-*"))
+        objects = PolicyValue.known("arn:aws:s3:::agent-x/*")
+
+        assert not asking.confined_to(objects, self.BUCKET, StepBudget(), continued=self.OBJECTS)
+        assert not asking.confined_to(
+            under(self.BUCKET, "/*"), self.BUCKET, StepBudget(), continued=self.OBJECTS
+        )
+        # The same pattern is confined to the bucket that is named as it writes
+        named = _asking(iam.Binding("node:Data#name", "agent-x"))
+        assert named.confined_to(objects, self.BUCKET, StepBudget(), continued=self.OBJECTS)
 
 
 class TestWhatAPatternNames:

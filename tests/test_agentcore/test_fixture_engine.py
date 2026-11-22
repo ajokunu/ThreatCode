@@ -454,9 +454,24 @@ class TestManyAgents:
         assert set(per_entry) == {radius.agent for radius in uncut.blast_radius}
         assert min(per_entry.values()) > MAX_PATH_THREATS_PER_ENTRY
 
-    def test_each_agent_raises_the_first_paths_by_order_and_no_more(
+    def test_each_agent_raises_its_most_severe_paths_in_order_and_no_more(
         self, report: ThreatReport, uncut: access.AccessAnalysis
     ) -> None:
+        catalog = access_adapters.default_catalog()
+
+        def most_severe_first(every: list[Any]) -> list[Any]:
+            """By severity, certainty and length; among equals the capabilities take turns."""
+            turns: Counter[tuple[str, int, int]] = Counter()
+            weighed = []
+            for position, path in enumerate(every):
+                capability = catalog.get(path.capability)
+                assert capability is not None
+                order = path.order_key()
+                turns[(path.capability, order[0], order[1])] += 1
+                turn = turns[(path.capability, order[0], order[1])]
+                weighed.append(((-capability.severity.rank, order[0], order[1], turn), position))
+            return [every[position] for _, position in sorted(weighed)]
+
         found = path_threats(report)
         assert len(found) == self.AGENTS * MAX_PATH_THREATS_PER_ENTRY
         by_entry: dict[str, list[Any]] = {}
@@ -466,7 +481,8 @@ class TestManyAgents:
         for radius in uncut.blast_radius:
             every = [path for path in uncut.paths if path.entry == radius.agent]
             assert every == sorted(every, key=lambda path: path.order_key())
-            assert by_entry[radius.agent] == every[:MAX_PATH_THREATS_PER_ENTRY]
+            kept = most_severe_first(every)[:MAX_PATH_THREATS_PER_ENTRY]
+            assert by_entry[radius.agent] == sorted(kept, key=lambda path: path.order_key())
 
     def test_what_is_cut_is_counted_and_the_entry_says_so(
         self, report: ThreatReport, uncut: access.AccessAnalysis
