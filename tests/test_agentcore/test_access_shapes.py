@@ -15,6 +15,7 @@ from typing import Any
 from tests.test_agentcore.test_access_fakes import (
     AC,
     ACCOUNT,
+    CATALOG,
     COMPUTED,
     ENDPOINT,
     EXEC,
@@ -29,6 +30,7 @@ from tests.test_agentcore.test_access_fakes import (
     Cap,
     Catalog,
     Stack,
+    _Binding,
     actions,
     allow,
     catalog_of,
@@ -44,6 +46,7 @@ from tests.test_agentcore.test_access_fakes import (
     under,
     unscoped_of,
 )
+from threatcode.agentcore import access
 from threatcode.agentcore.access import AccessAnalysis
 from threatcode.iam.policy import PolicyValue
 from threatcode.models.report import EntryKind, NotEvaluableReason
@@ -280,9 +283,8 @@ class TestScopedRoles:
             ("image.pull", "BillingRepo", "definite"),
             ("memory.read", "BillingMemory", "definite"),
             ("memory.write", "BillingMemory", "definite"),
-            # The AWS-owned interpreter, written out in full: something the stack does
-            # not create. Whether it has a role is not known, so the hop is conditional.
-            ("interpreter.invoke", INTERPRETER_EXTERNAL, "conditional"),
+            # The AWS-owned interpreter, written out in full, is no custom interpreter:
+            # its ARN has another form, so it is no target of the capability
         }
         assert analysis.blast_radius[0].roles == ("BillingRole",)
 
@@ -1413,6 +1415,97 @@ class TestWhatAGainedRoleAdds:
         assert len(analysis.paths) == 1 and len(analysis.paths[0].hops) == 2
 
 
+class TestEqualWays:
+    """Two ways to one end that are equally sure and equally long (review finding F9).
+
+    One of them is reported: the first by the order of the paths. Neither is held
+    against the other, so the path is never lost to the tie, and which one is reported
+    does not depend on the order in which the input states its resources.
+    """
+
+    def stack(self, tools: tuple[str, ...] = ("ToolA", "ToolB"), *, also: bool = False) -> Stack:
+        stack = Stack()
+        stack.secret("Secret")
+        for tool in tools:
+            stack.role(
+                f"{tool}Role", [allow("secretsmanager:GetSecretValue", [stack.arn("Secret")])]
+            )
+            stack.interpreter(tool, f"{tool}Role")
+        statements = [allow(SESSION, [pattern(AC, "code-interpreter-custom/*")])]
+        if also:
+            statements.append(
+                allow(
+                    "secretsmanager:GetSecretValue",
+                    [stack.arn("Secret")],
+                    Condition={"StringEquals": {"aws:ResourceTag/team": "a"}},
+                )
+            )
+        stack.role("AgentRole", statements)
+        stack.runtime("Agent", "AgentRole")
+        return stack
+
+    def through(self, tool: str) -> object:
+        return expected(
+            "Agent",
+            "Secret",
+            ("Agent", tool, "assume", "interpreter.invoke"),
+            (tool, "Secret", "access", "secrets.read"),
+        )
+
+    def test_two_equal_interpreters_to_one_secret_are_one_path(self) -> None:
+        analysis = run(self.stack())
+
+        assert paths_of(analysis) == {self.through("ToolA")}
+
+    def test_the_first_by_the_order_of_the_paths_is_reported_wherever_it_is_stated(self) -> None:
+        for tools in (("ToolA", "ToolB"), ("ToolB", "ToolA")):
+            stack = self.stack(tools)
+            for order in (None, sorted(stack._resources), sorted(stack._resources, reverse=True)):
+                analysis = access.analyze(
+                    stack.graph(order), stack.roles(), CATALOG, arns=stack.arns()
+                )
+
+                assert paths_of(analysis) == {self.through("ToolA")}, (tools, order)
+
+    def test_three_equal_ways_are_still_one_path(self) -> None:
+        analysis = run(self.stack(("ToolC", "ToolA", "ToolB")))
+
+        assert paths_of(analysis) == {self.through("ToolA")}
+
+    def test_both_ways_are_listed_in_the_blast_radius_and_one_carries_the_threat(self) -> None:
+        analysis = run(self.stack())
+        (radius,) = analysis.blast_radius
+
+        rows = {
+            (row.role, row.hops, bool(row.threat_id))
+            for row in radius.reach
+            if row.target == "Secret"
+        }
+        assert rows == {("ToolARole", 2, True), ("ToolBRole", 2, False)}
+
+    def test_equal_ways_that_add_to_a_less_sure_direct_reach_are_one_path_too(self) -> None:
+        # The agent reads the secret itself under a condition; each tool reads it for certain
+        analysis = run(self.stack(also=True))
+
+        assert paths_of(analysis) == {self.through("ToolA")}
+
+    def test_a_resource_with_two_roles_is_one_path_through_the_first_role(self) -> None:
+        stack = self.stack(("Tool",))
+        # The input does not settle which of two roles the tool runs as
+        stack.role("OtherRole", [allow("secretsmanager:GetSecretValue", [stack.arn("Secret")])])
+        stack._bindings.append(_Binding("Tool", "OtherRole"))
+
+        analysis = run(stack)
+
+        (path,) = analysis.paths
+        assert [hop.destination for hop in path.hops] == ["Tool", "Secret"]
+        assert {entry.role for entry in path.hops[-1].evidence} == {"OtherRole"}
+        (radius,) = analysis.blast_radius
+        assert {
+            (row.role, bool(row.threat_id)) for row in radius.reach if row.target == "Secret"
+        } == {("OtherRole", True), ("ToolRole", False)}
+
+
 class TestWhatACapabilityNeedsElsewhere:
     def stack(self, token: dict[str, object]) -> Stack:
         stack = Stack()
@@ -1476,8 +1569,35 @@ class TestAnArnTheInputStatesAsText:
 
         # The node, once: the same text is not also something the input does not create
         assert reach_of(analysis, "Agent") == {("secrets.read", "Orders", "definite")}
-        # Named by text and not by reference, so it is a finding for an agent it is not the own of
-        assert paths_of(analysis) == {direct("Agent", "Orders", "access", "secrets.read")}
+        # A grant on exactly that node, as one by reference is: inventory (finding F7)
+        assert paths_of(analysis) == set()
+        assert unscoped_of(analysis) == set()
+
+    def test_the_same_grant_on_a_shared_role_is_a_finding_for_both_agents(self) -> None:
+        stack = self.stack()
+        stack.runtime("Other", "Role")
+
+        analysis = run(stack)
+
+        assert paths_of(analysis) == {
+            direct("Agent", "Orders", "access", "secrets.read"),
+            direct("Other", "Orders", "access", "secrets.read"),
+        }
+
+    def test_the_same_grant_by_reference_says_the_same(self) -> None:
+        by_text = self.stack()
+        by_reference = Stack()
+        by_reference.secret("Orders")
+        by_reference.role(
+            "Role", [allow("secretsmanager:GetSecretValue", [by_reference.arn("Orders")])]
+        )
+        by_reference.runtime("Agent", "Role")
+
+        one, other = run(by_text), run(by_reference)
+
+        assert paths_of(one) == paths_of(other) == set()
+        assert reach_of(one, "Agent") == reach_of(other, "Agent")
+        assert unscoped_of(one) == unscoped_of(other) == set()
 
     def test_a_literal_arn_of_another_resource_is_still_an_external_target(self) -> None:
         stack = self.stack()
@@ -1658,5 +1778,15 @@ class TestExternalTargets:
 
         analysis = run(stack)
 
+        # The ARN of a runtime is a runtime: one target of that kind
         targets = {target for _, target, _ in reach_of(analysis, "Agent")}
-        assert f"external:runtime/harness:{outside}" in targets
+        assert f"external:runtime:{outside}" in targets
+        assert not {target for target in targets if target.startswith("external:runtime/")}
+
+        # A scope whose text is not known may be either kind: it is named by both
+        from threatcode.iam.roles import parameter_segment
+
+        scope = PolicyValue((parameter_segment("AgentArn"),))
+        stack.role("Role", [allow(EXEC, [scope])])
+        unknown = reach_of(run(stack), "Agent")
+        assert ("runtime.exec", "external:runtime/harness:<param:AgentArn>", "unknown") in unknown

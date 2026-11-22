@@ -1495,7 +1495,7 @@
       },
       {
         "confidence": 1.0,
-        "description": "The role AgentRoleF4A42D6B holds interpreter.invoke through a grant that is not confined to named resources: bedrock-agentcore:StartCodeInterpreterSession on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:aws:code-interpreter/* (statement 4 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); bedrock-agentcore:InvokeCodeInterpreter on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:aws:code-interpreter/* (statement 4 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). Start a session on a custom code interpreter and run code in it, which reads the interpreter's execution role's credentials. It is the role of BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
+        "description": "The role AgentRoleF4A42D6B holds interpreter.invoke through a grant that is not confined to named resources: bedrock-agentcore:StartCodeInterpreterSession on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/* (statement 4 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); bedrock-agentcore:InvokeCodeInterpreter on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/* (statement 4 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). Start a session on a custom code interpreter and run code in it, which reads the interpreter's execution role's credentials. It is the role of BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
         "id": "2bdb7ad7ddd2",
         "metadata": {
           "agents": [
@@ -1510,7 +1510,7 @@
               "assumptions": [],
               "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
               "provenance": "rendered",
-              "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:aws:code-interpreter/*",
+              "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/*",
               "role": "AgentRoleF4A42D6B",
               "sid": "BedrockAgentCoreCodeInterpreter",
               "statement_index": 4
@@ -1520,7 +1520,7 @@
               "assumptions": [],
               "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
               "provenance": "rendered",
-              "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:aws:code-interpreter/*",
+              "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/*",
               "role": "AgentRoleF4A42D6B",
               "sid": "BedrockAgentCoreCodeInterpreter",
               "statement_index": 4

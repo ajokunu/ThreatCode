@@ -20,13 +20,14 @@
 **Severity:** High | **Resource:** `SupportAgentRole7C2DC47A` | **Source:** path
 **MITRE ATT&CK:** T1606
 
-The role SupportAgentRole7C2DC47A holds identity.mint_user_token through a grant that is not confined to named resources: bedrock-agentcore:GetWorkloadAccessTokenForUserId on arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/support_agent-* \(statement 8 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument\). Issue a workload access token for a user id the caller supplies, and so act as any user of the workload. It is the role of SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
+The role SupportAgentRole7C2DC47A holds identity.mint_user_token through a grant that is not confined to named resources: bedrock-agentcore:GetWorkloadAccessTokenForUserId on arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/support_agent-* \(statement 8 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument\); bedrock-agentcore:GetWorkloadAccessTokenForUserId on arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default \(statement 8 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument\). Issue a workload access token for a user id the caller supplies, and so act as any user of the workload. It is the role of SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
 
 **Agents that act with this role:** `SupportAgentRuntime36676EF7`
 
 | Action | Resource | Role | Policy | Statement |
 | --- | --- | --- | --- | --- |
 | `bedrock-agentcore:GetWorkloadAccessTokenForUserId` | `arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/support_agent-*` | `SupportAgentRole7C2DC47A` | `SupportAgentRole7C2DC47A#Policies.0.PolicyDocument` | 8 `GetAgentAccessToken` |
+| `bedrock-agentcore:GetWorkloadAccessTokenForUserId` | `arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default` | `SupportAgentRole7C2DC47A` | `SupportAgentRole7C2DC47A#Policies.0.PolicyDocument` | 8 `GetAgentAccessToken` |
 
 > **Mitigation:** Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.
 

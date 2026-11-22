@@ -25,6 +25,16 @@ what an update that names a role needs (``with_pass_role``), a target the source
 not settle (``Capability.assumed``), the resource policy of a target, and a target
 that the input creates only under a condition.
 
+Two questions about a pattern are put to the IAM matcher and to nothing else, so that
+neither rests on how a pattern happens to be spelled:
+
+- whether a pattern that matched a node is confined to that node (``_Asked._scope_of``):
+  a literal ARN that names the node and the ARN of the node followed by a wildcard are
+  grants on that node, as a reference to it is;
+- whether a wildcard can name a target of a capability at all (``_unscoped``): the
+  role-level finding is raised for the capabilities whose targets the pattern can
+  name, in every place the capability asks on, and for no other.
+
 A role that the evaluator cannot finish (``EVALUATION_LIMIT``) or that the analysis
 fails on (``ANALYSIS_ERROR``) keeps what was worked out before the failure and says
 that it is not the whole of it.
@@ -55,7 +65,9 @@ from threatcode.agentcore.access import (
 from threatcode.agentcore.access_adapters import (
     AttachedPolicies,
     NodeArns,
+    arn_format_of,
     cut_above,
+    spelled,
     while_it_exists,
 )
 from threatcode.agentcore.access_iam import (
@@ -89,12 +101,16 @@ from threatcode.models.threat import (
     weakest_certainty,
 )
 
-__all__ = ["Held", "RoleReach", "RoleReaches", "WildcardHold"]
+__all__ = ["Held", "RoleReach", "RoleReaches", "WildcardHold", "external_kind"]
 
 _DETAIL_LENGTH: Final = 200
 _WILDCARD_KINDS: Final = (PatternKind.EVERYTHING, PatternKind.GLOB)
+# What can be confined to one node without being a reference to it: text, and a glob
+_CONFINABLE_KINDS: Final = (PatternKind.LITERAL, PatternKind.GLOB)
 _WIDE_KINDS: Final = (PatternKind.EVERYTHING, PatternKind.GLOB, PatternKind.LITERAL)
 _ROLE_KIND: Final = "aws_iam_role"
+# The IAM resource type of a role, as the vendored service reference names it
+_IAM_ROLE: Final = "iam:role"
 
 
 @dataclass(frozen=True)
@@ -165,6 +181,19 @@ class _Answer:
 
 
 @dataclass(frozen=True)
+class _Form:
+    """The ARN of a resource the input does not name, in one place a capability asks on.
+
+    ``shared`` says that the place is what a target lies under: a directory of workload
+    identities, a token vault, a policy engine. One such resource holds many targets,
+    so naming it by text confines a grant to no one target.
+    """
+
+    arn: PolicyValue
+    shared: bool = False
+
+
+@dataclass(frozen=True)
 class _Side:
     """What a capability needs beside its target, for one role: the way that holds best."""
 
@@ -230,6 +259,9 @@ class _Asked:
         # The literal patterns that matched a node: they name that node, not something
         # the input does not create
         self.named: set[str] = set()
+        # The patterns that are confined to a node they matched: grants on that node,
+        # however they are spelled, and no wildcard grants of the role
+        self.confined: set[PolicyValue] = set()
 
     def listed(self, action: str) -> tuple[Cited, ...]:
         found = self._listed.get(action)
@@ -254,10 +286,15 @@ class _Asked:
         target: Target,
         where: _Where,
         *,
+        arn: PolicyValue | None = None,
         assumed_role: RoleModel | None = None,
         unlisted: PathAssumption | None = None,
     ) -> _Answer | None:
-        """The answer for ``action`` on one place of ``target``."""
+        """The answer for ``action`` on one place of ``target``.
+
+        ``arn`` is the ARN of a target that is a node: what a pattern has to be confined
+        to for the grant to count as one written for that node.
+        """
         key = (action, target.address, where.key, unlisted is not None)
         if key in self._answers:
             return self._answers[key]
@@ -272,7 +309,7 @@ class _Asked:
             assumed_role=assumed_role,
             resource_account=where.account,
         )
-        answer = self._best(action, cited, target, unlisted)
+        answer = self._best(action, cited, target, unlisted, arn)
         self._answers[key] = answer
         return answer
 
@@ -284,7 +321,7 @@ class _Asked:
         if key in self._elsewhere:
             return self._elsewhere[key]
         cited = self.questions.decide(self.role, action, resource, self.budget)
-        answer = self._best(action, cited, None, unlisted)
+        answer = self._best(action, cited, None, unlisted, None)
         self._elsewhere[key] = answer
         return answer
 
@@ -319,6 +356,7 @@ class _Asked:
         cited: tuple[Cited, ...] | None,
         target: Target | None,
         unlisted: PathAssumption | None,
+        arn: PolicyValue | None,
     ) -> _Answer | None:
         """The statement to cite: the surest, of those the widest, of those the first.
 
@@ -331,7 +369,7 @@ class _Asked:
         """
         best: _Answer | None = None
         for entry in sorted(cited or (), key=lambda found: found.order):
-            scope, shown = _scope_of(entry, target)
+            scope, shown = self._scope_of(entry, target, arn)
             if entry.certainty is not ReachCertainty.UNKNOWN and target is not None:
                 self._note_named(entry, target)
             certainty = entry.certainty
@@ -356,36 +394,54 @@ class _Asked:
             if shape_of(pattern).kind is PatternKind.LITERAL:
                 self.named.add(str(pattern))
 
+    def is_confined(self, pattern: PolicyValue, arn: PolicyValue) -> bool:
+        """Whether text or a glob covers nothing but the node of ``arn`` and what continues it.
+
+        The matcher says (``Questions.confined_to``). A pattern that is confined to a
+        node is remembered: it is a grant on that node and no wildcard grant.
+        """
+        if shape_of(pattern).kind not in _CONFINABLE_KINDS:
+            return False
+        if not self.questions.confined_to(pattern, arn, self.budget):
+            return False
+        self.confined.add(pattern)
+        return True
+
+    def _scope_of(
+        self, entry: Cited, target: Target | None, arn: PolicyValue | None
+    ) -> tuple[GrantScope, str]:
+        """The scope of a cited statement seen from a target, and the pattern to show."""
+        if entry.not_resource:
+            return GrantScope.UNSCOPED, f"NotResource: {_shown(entry.patterns)}"
+        if entry.resource_less:
+            # A statement of the target's own trust policy is about the target and nothing else
+            return GrantScope.TARGET, ""
+        if target is None:
+            return GrantScope.UNSCOPED, _shown(entry.patterns[:1])
+        widest: GrantScope | None = None
+        shown = ""
+        for pattern in entry.patterns:
+            # Text or a glob that the matcher proves to cover this node and nothing
+            # beside it is a grant on this node, as a reference to it is
+            confined = arn is not None and self.is_confined(pattern, arn)
+            scope = grant_scope(pattern, target, confined=confined)
+            if scope is None:
+                # A pattern that matched although it is anchored to another node names
+                # what lies under a parent of the target: every policy of an engine,
+                # not this policy alone
+                scope = GrantScope.UNSCOPED
+            if widest is None or scope.width > widest.width:
+                widest, shown = scope, str(pattern)
+        if widest is None:
+            return GrantScope.UNDETERMINED, ""
+        return widest, shown
+
 
 def _on_everything(entry: Cited) -> bool:
     """Whether a cited statement names every resource: a pattern of it is ``*``."""
     if entry.not_resource:
         return False
     return any(shape_of(pattern).kind is PatternKind.EVERYTHING for pattern in entry.patterns)
-
-
-def _scope_of(entry: Cited, target: Target | None) -> tuple[GrantScope, str]:
-    """The scope of a cited statement seen from a target, and the pattern to show."""
-    if entry.not_resource:
-        return GrantScope.UNSCOPED, f"NotResource: {_shown(entry.patterns)}"
-    if entry.resource_less:
-        # A statement of the target's own trust policy is about the target and nothing else
-        return GrantScope.TARGET, ""
-    if target is None:
-        return GrantScope.UNSCOPED, _shown(entry.patterns[:1])
-    widest: GrantScope | None = None
-    shown = ""
-    for pattern in entry.patterns:
-        # A pattern that matched although it is anchored to another node names what lies
-        # under a parent of the target: every policy of an engine, not this policy alone
-        scope = grant_scope(pattern, target)
-        if scope is None:
-            scope = GrantScope.UNSCOPED
-        if widest is None or scope.width > widest.width:
-            widest, shown = scope, str(pattern)
-    if widest is None:
-        return GrantScope.UNDETERMINED, ""
-    return widest, shown
 
 
 _GATE_TEXTS: Final[Mapping[Gate, str]] = {
@@ -430,6 +486,7 @@ class RoleReaches:
         self._children: dict[str, dict[str, list[Target]]] = {}
         self._by_spelling: dict[PolicyValue, str] | None = None
         self._trusting: dict[PolicyValue, list[str]] | None = None
+        self._forms_of: dict[tuple[str, str], tuple[_Form, ...] | None] = {}
         self._reach: dict[str, RoleReach] = {}
 
     def of(self, role: RoleModel) -> RoleReach:
@@ -666,13 +723,12 @@ class RoleReaches:
         arn = self._resource(target) if literal is None else literal
         account = account_of(literal) if literal is not None else None
         for place in capability.places(target.resource_kind):
-            found.append(self._where(place, target, arn, node, parents, account))
+            found.append(self._where(place, arn, node, parents, account))
         return found
 
     def _where(
         self,
         place: Place,
-        target: Target,
         arn: PolicyValue,
         node: str,
         parents: frozenset[str],
@@ -714,9 +770,12 @@ class RoleReaches:
         the permission to pass that role where the catalog does not let it count.
         """
         assumed = self._roles.get(target.address) if _is_assume(action) else None
+        arn = self._resource(target) if target.kind is TargetKind.NODE else None
         answers: list[_Answer] = []
         for where in wheres:
-            answer = asked.on(action, target, where, assumed_role=assumed, unlisted=group.unlisted)
+            answer = asked.on(
+                action, target, where, arn=arn, assumed_role=assumed, unlisted=group.unlisted
+            )
             if answer is None:
                 return None
             answers.append(answer)
@@ -858,9 +917,9 @@ class RoleReaches:
         """One target for each scope that names something the input does not create.
 
         A literal ARN that matched no node and has the form of a target of the
-        capability is asked about like a node, as the resource it names. A scope whose
-        text is not known, and that names no node either, is one target of unknown
-        certainty.
+        capability (``external_kind``) is asked about like a node, as the resource it
+        names. A scope whose text is not known, and that names no node either, is one
+        target of unknown certainty.
         """
         literal: dict[str, PolicyValue] = {}
         unknown: dict[str, PolicyValue] = {}
@@ -885,7 +944,7 @@ class RoleReaches:
         for text in sorted(literal):
             if not text or text in asked.named:
                 continue
-            named = capability.kind_of_arn(text)
+            named = external_kind(capability, literal[text], asked.questions, asked.budget)
             if named is None:
                 # A resource of another type: an action of the capability lists it and
                 # acts on something else
@@ -919,7 +978,8 @@ class RoleReaches:
         """The capability held through wildcard grants on every action it needs, if it is.
 
         For one of its kinds: the surest. A group of actions is held by a wildcard when
-        a statement that is not confined to named resources allows one of its actions.
+        statements that are not confined to named resources allow one of its actions in
+        every place the capability asks on, on resources of that kind (``_unscoped``).
         """
         if side.certainty is ReachCertainty.UNKNOWN:
             return None
@@ -930,35 +990,150 @@ class RoleReaches:
                 best = found
         return best
 
+    def _forms(self, capability: Capability, kind: str) -> tuple[_Form, ...] | None:
+        """The ARN of a resource of a kind the input does not name, in each place asked on.
+
+        ``Capability.probe`` written out for every place of the kind: the resource
+        itself, what lies under it, what it lies under. None when the catalog knows no
+        ARN format for the kind.
+        """
+        key = (capability.id, kind)
+        if key not in self._forms_of:
+            probe = capability.probe(kind)
+            forms: tuple[_Form, ...] | None = None
+            if probe is not None:
+                found: dict[PolicyValue, _Form] = {}
+                for place in capability.places(kind):
+                    form = self._where(place, probe, "", frozenset(), None).resource
+                    found.setdefault(form, _Form(form, place.relation is Relation.ABOVE))
+                forms = tuple(found.values())
+            self._forms_of[key] = forms
+        return self._forms_of[key]
+
+    def _confined_to_a_node(self, asked: _Asked, pattern: PolicyValue) -> bool:
+        """Whether a glob is a grant on one node of the input and no wildcard grant.
+
+        One that matched a node and is confined to it was found when the node was asked
+        about. One that begins as a node does is held against that node here, so that
+        the answer does not depend on whether a hop to the node exists.
+        """
+        if pattern in asked.confined:
+            return True
+        node = self._nodes.get(shape_of(pattern).node)
+        return node is not None and asked.is_confined(pattern, self._arns.arn(node))
+
+    def _covering(
+        self, asked: _Asked, cited: Cited, form: _Form | None
+    ) -> tuple[ReachCertainty, GrantEvidence] | None:
+        """How surely a statement grants its action on unnamed resources of the form ``form``.
+
+        None when it does not: no pattern of it is a wildcard, every wildcard of it is
+        confined to a node of the input, or none can name a resource of that form. A
+        wildcard that provably names a resource of the form counts as the statement
+        does. One of which that cannot be told counts as conditional, and the evidence
+        says so (``Questions.names``). ``form`` is None when no ARN format is known:
+        only ``*`` is known to cover such a resource.
+
+        Where the form is that of what a target lies under (``_Form.shared``), a
+        literal ARN of that form counts as well: one directory, vault or engine named
+        by text holds every target under it, so it confines the grant to no one target.
+
+        An exclusion (``NotResource``) grants its action on everything it does not
+        name: it counts as it stands unless an excluded pattern covers every resource
+        of the form, which takes the whole kind out.
+        """
+        questions, budget = asked.questions, asked.budget
+        if cited.not_resource:
+            if form is not None and any(
+                questions.covers(pattern, form.arn, budget, excluded=True)
+                for pattern in cited.patterns
+            ):
+                return None
+            return cited.certainty, cited.evidence(f"NotResource: {_shown(cited.patterns)}")
+        undecided: PolicyValue | None = None
+        for pattern in cited.patterns:
+            kind = shape_of(pattern).kind
+            if kind is PatternKind.EVERYTHING:
+                return cited.certainty, cited.evidence(str(pattern))
+            if kind is PatternKind.LITERAL:
+                if form is not None and form.shared and questions.is_a(pattern, form.arn, budget):
+                    return cited.certainty, cited.evidence(str(pattern))
+                continue
+            if kind is not PatternKind.GLOB or self._confined_to_a_node(asked, pattern):
+                continue
+            named = Tri.MAYBE if form is None else questions.names(pattern, form.arn, budget)
+            if named is Tri.YES:
+                return cited.certainty, cited.evidence(str(pattern))
+            if named is Tri.MAYBE and undecided is None:
+                undecided = pattern
+        if undecided is None:
+            return None
+        certainty = weakest_certainty((cited.certainty, ReachCertainty.CONDITIONAL))
+        evidence = cited.evidence(str(undecided))
+        resting = tuple(dict.fromkeys((*evidence.assumptions, _may_name(undecided))))
+        return certainty, replace(evidence, assumptions=resting)
+
+    def _unscoped(
+        self, asked: _Asked, action: str, forms: Sequence[_Form] | None
+    ) -> tuple[ReachCertainty, tuple[GrantEvidence, ...], tuple[Cited, ...]] | None:
+        """The wildcard grants through which a role holds one action on unnamed resources.
+
+        ``forms`` are the ARN forms the action is asked on (``_forms``), and the action
+        has to be granted on each of them, by the same statement or by several: for
+        each form the surest statement, and of equally sure ones the first. The answer
+        is the weakest certainty among them, the statements as evidence, and the
+        statements themselves. None when a form is covered by no such grant.
+        """
+        certainties: list[ReachCertainty] = []
+        evidence: list[GrantEvidence] = []
+        statements: list[Cited] = []
+        for form in forms if forms is not None else (None,):
+            best: tuple[ReachCertainty, GrantEvidence, Cited] | None = None
+            for cited in sorted(asked.listed(action), key=lambda found: found.order):
+                if cited.certainty is ReachCertainty.UNKNOWN:
+                    continue
+                covering = self._covering(asked, cited, form)
+                if covering is not None and (best is None or covering[0].rank > best[0].rank):
+                    best = (*covering, cited)
+            if best is None:
+                return None
+            certainties.append(best[0])
+            evidence.append(best[1])
+            statements.append(best[2])
+        return _weakest(certainties), _unique(evidence), tuple(dict.fromkeys(statements))
+
     def _wildcard_on(
         self, asked: _Asked, capability: Capability, kind: str, side: _Side
     ) -> WildcardHold | None:
+        forms = self._forms(capability, kind)
         certainties: list[ReachCertainty] = [side.certainty]
         evidence: list[GrantEvidence | None] = []
         for group in capability.needs(kind):
-            chosen: tuple[Cited, str, ReachCertainty] | None = None
+            chosen: tuple[ReachCertainty, tuple[GrantEvidence, ...]] | None = None
             for action in asked.allows(group):
-                found = _widest(asked.listed(action))
+                found = self._unscoped(asked, action, forms)
                 if found is None:
                     continue
-                cited, shown = found
-                certainty = cited.certainty
+                certainty, cited_as, statements = found
                 conditional = (
                     # A scoped grant of an action without a resource type, and an
                     # update that names a role without a wildcard to pass it
-                    (group.unlisted is not None and not _on_everything(cited))
-                    or (action in group.with_pass_role and _widest(asked.listed(PASS_ROLE)) is None)
+                    (group.unlisted is not None and not all(map(_on_everything, statements)))
+                    or (
+                        action in group.with_pass_role
+                        and self._unscoped(asked, PASS_ROLE, _role_forms()) is None
+                    )
                 )
                 if conditional:
                     if action in group.with_pass_role and group.without_pass_role is None:
                         continue
                     certainty = weakest_certainty((certainty, ReachCertainty.CONDITIONAL))
-                if chosen is None or certainty.rank > chosen[2].rank:
-                    chosen = (cited, shown, certainty)
+                if chosen is None or certainty.rank > chosen[0].rank:
+                    chosen = (certainty, cited_as)
             if chosen is None:
                 return None
-            certainties.append(chosen[2])
-            evidence.append(chosen[0].evidence(chosen[1]))
+            certainties.append(chosen[0])
+            evidence.extend(chosen[1])
         if capability.assumed(kind) is not None:
             certainties.append(ReachCertainty.CONDITIONAL)
         if not evidence:
@@ -966,6 +1141,51 @@ class RoleReaches:
         return WildcardHold(
             capability.id, _weakest(certainties), _unique((*evidence, *side.evidence))
         )
+
+
+_ROLE_FORMS: list[tuple[_Form, ...] | None] = []
+
+
+def _role_forms() -> tuple[_Form, ...] | None:
+    """The ARN of a role the input does not name; None when the reference has no format."""
+    if not _ROLE_FORMS:
+        try:
+            _ROLE_FORMS.append((_Form(spelled(arn_format_of(_IAM_ROLE))),))
+        except LookupError:
+            _ROLE_FORMS.append(None)
+    return _ROLE_FORMS[0]
+
+
+def _may_name(pattern: PolicyValue) -> PathAssumption:
+    """Why a wildcard of which it cannot be told whether it names a kind is conditional."""
+    return PathAssumption(
+        AssumptionKind.REFERENCE_VALUE,
+        str(pattern),
+        f"Whether the pattern {pattern} can name a resource of this kind cannot be told "
+        "from the pattern; it is taken to name one.",
+    )
+
+
+def external_kind(
+    capability: Capability, literal: PolicyValue, questions: Questions, budget: StepBudget
+) -> str | None:
+    """The kind of target a literal ARN is, when the capability applies to such a resource.
+
+    A statement that names a resource by text which is no node of the input reaches
+    something the input does not create. It is a target of the capability only when it
+    can be the ARN of a resource of one of the capability's kinds: the first kind
+    whose ARN form (``Capability.probe``) the matcher does not rule out for it. The
+    ARN of a gateway is no memory, and the ARN of a workload identity directory is no
+    workload identity. The text is compared as the evaluator reads it, so an ARN that
+    a template writes with the partition, region and account of the stack is read as
+    the same ARN typed out is. A kind the catalog knows no ARN format for cannot be
+    ruled out. None for text that is no target of the capability.
+    """
+    for kind in capability.target_kinds:
+        probe = capability.probe(kind)
+        if probe is None or questions.names(literal, probe, budget) is not Tri.NO:
+            return kind
+    return None
 
 
 def _scope(answers: Sequence[_Answer]) -> GrantScope:
@@ -999,21 +1219,3 @@ def _anchors(listed: Sequence[Cited]) -> set[str] | None:
             else:
                 named.update(references_in(pattern))
     return named
-
-
-def _widest(listed: Sequence[Cited]) -> tuple[Cited, str] | None:
-    """The surest statement that is not confined to named resources, and its pattern."""
-    best: tuple[Cited, str] | None = None
-    for cited in sorted(listed, key=lambda found: found.order):
-        if cited.certainty is ReachCertainty.UNKNOWN:
-            continue
-        if cited.not_resource:
-            shown = f"NotResource: {_shown(cited.patterns)}"
-        else:
-            wild = [p for p in cited.patterns if shape_of(p).kind in _WILDCARD_KINDS]
-            if not wild:
-                continue
-            shown = str(wild[0])
-        if best is None or cited.certainty.rank > best[0].certainty.rank:
-            best = (cited, shown)
-    return best

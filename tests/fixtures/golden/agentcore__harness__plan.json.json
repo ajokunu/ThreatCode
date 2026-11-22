@@ -115,7 +115,7 @@
             "capability": "runtime.exec",
             "certainty": "conditional",
             "hops": 1,
-            "own": true,
+            "own": false,
             "role": "aws_iam_role.coordinator",
             "target": "aws_bedrockagentcore_harness.research",
             "threat_id": ""

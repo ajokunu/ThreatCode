@@ -262,7 +262,7 @@
       },
       {
         "confidence": 1.0,
-        "description": "The role SupportAgentRole7C2DC47A holds identity.mint_user_token through a grant that is not confined to named resources: bedrock-agentcore:GetWorkloadAccessTokenForUserId on arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/support_agent-* (statement 8 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument). Issue a workload access token for a user id the caller supplies, and so act as any user of the workload. It is the role of SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
+        "description": "The role SupportAgentRole7C2DC47A holds identity.mint_user_token through a grant that is not confined to named resources: bedrock-agentcore:GetWorkloadAccessTokenForUserId on arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/support_agent-* (statement 8 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument); bedrock-agentcore:GetWorkloadAccessTokenForUserId on arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default (statement 8 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument). Issue a workload access token for a user id the caller supplies, and so act as any user of the workload. It is the role of SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
         "id": "0c413efbbe99",
         "metadata": {
           "agents": [
@@ -280,6 +280,16 @@
               "policy": "SupportAgentRole7C2DC47A#Policies.0.PolicyDocument",
               "provenance": "rendered",
               "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/support_agent-*",
+              "role": "SupportAgentRole7C2DC47A",
+              "sid": "GetAgentAccessToken",
+              "statement_index": 8
+            },
+            {
+              "action": "bedrock-agentcore:GetWorkloadAccessTokenForUserId",
+              "assumptions": [],
+              "policy": "SupportAgentRole7C2DC47A#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default",
               "role": "SupportAgentRole7C2DC47A",
               "sid": "GetAgentAccessToken",
               "statement_index": 8

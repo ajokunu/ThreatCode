@@ -322,7 +322,7 @@
       },
       {
         "confidence": 0.6,
-        "description": "The role aws_iam_role.support holds identity.mint_user_token through a grant that is not confined to named resources: bedrock-agentcore:GetWorkloadAccessTokenForUserId on arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/support_agent-* (statement 8 of aws_iam_role_policy.support#policy). Issue a workload access token for a user id the caller supplies, and so act as any user of the workload. It is the role of aws_bedrockagentcore_agent_runtime.support, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.support; it is taken to be exactly the name of that resource, which a plan cannot show.",
+        "description": "The role aws_iam_role.support holds identity.mint_user_token through a grant that is not confined to named resources: bedrock-agentcore:GetWorkloadAccessTokenForUserId on arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/support_agent-* (statement 8 of aws_iam_role_policy.support#policy); bedrock-agentcore:GetWorkloadAccessTokenForUserId on arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default (statement 8 of aws_iam_role_policy.support#policy). Issue a workload access token for a user id the caller supplies, and so act as any user of the workload. It is the role of aws_bedrockagentcore_agent_runtime.support, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.support; it is taken to be exactly the name of that resource, which a plan cannot show.",
         "id": "98c31f1467f5",
         "metadata": {
           "agents": [
@@ -346,6 +346,22 @@
               "policy": "aws_iam_role_policy.support#policy",
               "provenance": "rendered",
               "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/support_agent-*",
+              "role": "aws_iam_role.support",
+              "sid": "GetAgentAccessToken",
+              "statement_index": 8
+            },
+            {
+              "action": "bedrock-agentcore:GetWorkloadAccessTokenForUserId",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.support#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.support; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.support#policy",
+              "provenance": "rendered",
+              "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default",
               "role": "aws_iam_role.support",
               "sid": "GetAgentAccessToken",
               "statement_index": 8

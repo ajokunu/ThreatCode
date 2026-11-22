@@ -272,7 +272,8 @@ class TestGrantScope:
             (PolicyValue.known("arn:aws:bedrock-agentcore:*:*:runtime/*"), GrantScope.UNSCOPED),
             (PolicyValue.known("arn:aws:s3:::bucket"), GrantScope.UNSCOPED),
             (pattern(AC, "runtime/agent-1"), GrantScope.UNSCOPED),
-            # A wildcard right after the reference also covers names that start the same way
+            # A wildcard right after the reference is a glob until the matcher says that
+            # it is confined to the node (``confined``)
             (under(ARN, "*"), GrantScope.UNSCOPED),
             (PolicyValue((parameter_segment("RuntimeArn"),)), GrantScope.UNDETERMINED),
             (PolicyValue.unresolved(import_reference("shared-runtime")), GrantScope.UNDETERMINED),
@@ -285,6 +286,32 @@ class TestGrantScope:
     )
     def test_against_a_node(self, written: PolicyValue, scope: GrantScope | None) -> None:
         assert grant_scope(written, self.NODE) is scope
+
+    @pytest.mark.parametrize(
+        "written",
+        [
+            PolicyValue.known("arn:aws:s3:::bucket"),
+            PolicyValue.known("arn:aws:s3:::bucket/*"),
+            pattern(AC, "runtime/agent-1"),
+            pattern(AC, "runtime/agent-1*"),
+            under(ARN, "*"),
+        ],
+    )
+    def test_text_or_a_glob_that_is_confined_to_the_node_is_scoped_to_it(
+        self, written: PolicyValue
+    ) -> None:
+        """What the matcher proves of the pattern is the caller's to say (finding F7)."""
+        assert grant_scope(written, self.NODE) is GrantScope.UNSCOPED
+        assert grant_scope(written, self.NODE, confined=True) is GrantScope.TARGET
+        # Text that names something the input does not create is an external scope
+        assert grant_scope(written, self.OUTSIDE, confined=True) is GrantScope.UNSCOPED
+
+    def test_confined_says_nothing_of_a_star_a_reference_or_what_cannot_be_told(self) -> None:
+        unknown = PolicyValue((parameter_segment("RuntimeArn"),))
+
+        assert grant_scope(PolicyValue.known("*"), self.NODE, confined=True) is GrantScope.UNSCOPED
+        assert grant_scope(self.OTHER, self.NODE, confined=True) is None
+        assert grant_scope(unknown, self.NODE, confined=True) is GrantScope.UNDETERMINED
 
     def test_a_pattern_anchored_to_a_node_grants_nothing_on_an_external_target(self) -> None:
         assert grant_scope(self.ARN, self.OUTSIDE) is None
@@ -518,6 +545,54 @@ class TestOwnTargets:
         assert own_targets(EntryPoint("Elsewhere", EntryKind.RUNTIME), self.graph()) == {
             "Elsewhere"
         }
+
+    @staticmethod
+    def referring(entry_kind: str, *named: tuple[str, str | None]) -> InfraGraph:
+        """An entry of a kind that refers to each of ``named``: an address and its kind."""
+        entry = ParsedResource(
+            "x",
+            "Entry",
+            "Entry",
+            "aws",
+            {TC_KEY: {"kind": entry_kind}},
+            references={
+                ("Names", index): (NodeAttribute(address, "Arn", Access.GET_ATT),)
+                for index, (address, _) in enumerate(named)
+            },
+        )
+        others = [
+            resource(address, None if kind is None else {"kind": kind})
+            for address, kind in named
+            if address != "Entry"
+        ]
+        return graph_of(entry, *others)
+
+    @pytest.mark.parametrize("entry_kind", ["runtime", "harness", "gateway"])
+    @pytest.mark.parametrize("other", sorted(access.NOT_OWNED_KINDS))
+    def test_another_agent_or_gateway_is_never_its_own(self, entry_kind: str, other: str) -> None:
+        graph = self.referring(entry_kind, ("Other", other), ("Memory", "memory"))
+
+        own = own_targets(EntryPoint("Entry", EntryKind(entry_kind)), graph)
+
+        # The worker a coordinator names is another agent; the memory it names is its own
+        assert own == {"Entry", "Memory"}
+
+    @pytest.mark.parametrize(
+        "kind", ["memory", "code_interpreter", "browser", "policy_engine", "gateway_target", None]
+    )
+    def test_anything_else_it_refers_to_is_its_own(self, kind: str | None) -> None:
+        graph = self.referring("runtime", ("Named", kind))
+
+        assert own_targets(EntryPoint("Entry", EntryKind.RUNTIME), graph) == {"Entry", "Named"}
+
+    def test_the_kinds_that_are_never_owned_are_the_kinds_of_an_entry(self) -> None:
+        assert access.NOT_OWNED_KINDS == {"runtime", "harness", "gateway"}
+        assert access.NOT_OWNED_KINDS == {kind.value for kind in EntryKind}
+
+    def test_an_entry_owns_itself_although_it_is_of_such_a_kind(self) -> None:
+        graph = self.referring("runtime", ("Entry", "runtime"))
+
+        assert own_targets(EntryPoint("Entry", EntryKind.RUNTIME), graph) == {"Entry"}
 
 
 class TestSharedRole:

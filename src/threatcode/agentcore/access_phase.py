@@ -8,16 +8,50 @@ whose properties could not be read (the engine reports those as
 
 For a graph without an AgentCore entry point the analysis finds nothing and asks
 nothing, so the phase changes a report only where a resource was not evaluated.
+
+The phase never raises, and a failure inside it never reads as a clean result. It has
+four stages, and each is held by itself:
+
+1. The analysis (the catalog, the roles of the graph, the premises, the walk). When it
+   fails as a whole, no agent of the input was analyzed: every entry point is listed
+   with an empty blast radius that is marked ``truncated`` and with a gap of the reason
+   ``ANALYSIS_ERROR`` that names the error. Should even the entry points not be
+   readable, every runtime, harness and gateway of the graph is listed that way.
+2. The findings, each written by itself (``access_threats.render_each``): one that
+   cannot be written leaves a gap for its entry or its role and takes no other with it.
+3. The resources that were not evaluated, each read by itself: one the check fails on
+   is itself listed as not evaluated.
+4. The report: the threats are added, the blast radius is set and the gaps are merged
+   into ``ThreatReport.not_evaluable``.
+
+``ANALYSIS_ERROR`` is of the class of reasons that make a scan incomplete
+(``NotEvaluableClass.INPUT_NOT_ANALYZED``): the input holds the agent and it was not
+analyzed. So such a scan ends with the scan-incomplete exit code, shows a finding of
+severity info for each agent concerned, and keeps every finding of the phases before
+it and of the stages that did not fail.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Final
+
 from threatcode.agentcore import access_adapters as adapters
-from threatcode.agentcore.access import analyze, threats
+from threatcode.agentcore import access_threats
+from threatcode.agentcore.access import (
+    AccessAnalysis,
+    CapabilityCatalog,
+    EntryPoint,
+    analyze,
+    entry_points,
+)
 from threatcode.agentcore.access_paths import merge_gaps
 from threatcode.engine.rules.matcher import could_not_be_read
 from threatcode.ir.graph import InfraGraph
+from threatcode.ir.nodes import InfraNode
 from threatcode.models.report import (
+    AgentBlastRadius,
+    EntryKind,
     NotEvaluable,
     NotEvaluableKind,
     NotEvaluableReason,
@@ -27,51 +61,141 @@ from threatcode.models.threat import Threat
 
 __all__ = ["resource_gaps", "run"]
 
+_DETAIL_LENGTH: Final = 200
+# What a gap is filed under when not even the agents of the input can be named
+_WHOLE_INPUT: Final = "(every agent of the input)"
+_ENTRY_KINDS: Final[Mapping[str, EntryKind]] = {kind.value: kind for kind in EntryKind}
+
+
+def _detail(error: BaseException) -> str:
+    text = f"{type(error).__name__}: {error}"
+    return text if len(text) <= _DETAIL_LENGTH else text[: _DETAIL_LENGTH - 3] + "..."
+
+
+def _resource_gap(address: str, node: InfraNode) -> list[NotEvaluable]:
+    """What says that one resource was not evaluated; empty for one that was."""
+    found: list[NotEvaluable] = []
+    unreadable = could_not_be_read(node)
+    if unreadable is not None:
+        found.append(
+            NotEvaluable(
+                address,
+                NotEvaluableKind.RESOURCE,
+                NotEvaluableReason.PROPERTIES_UNREADABLE,
+                unreadable.detail or unreadable.reason.explanation,
+            )
+        )
+    problem = adapters.normalization_problem(node)
+    if problem is not None:
+        found.append(
+            NotEvaluable(
+                address,
+                NotEvaluableKind.RESOURCE,
+                NotEvaluableReason.NORMALIZATION_FAILED,
+                problem,
+            )
+        )
+    return found
+
 
 def resource_gaps(graph: InfraGraph) -> list[NotEvaluable]:
     """The resources of a graph that were not evaluated, in the order of their addresses.
 
     A resource whose properties could not be read, which is what the engine reports as
     ``RESOURCE_NOT_EVALUABLE``, and a resource that carries the problem fact of the
-    normalizer.
+    normalizer. A resource on which the check itself fails was not evaluated either:
+    it is listed with the reason ``PROPERTIES_UNREADABLE`` and the error. Never raises.
     """
     found: list[NotEvaluable] = []
     for address, node in sorted(graph.nodes.items()):
-        unreadable = could_not_be_read(node)
-        if unreadable is not None:
+        try:
+            found.extend(_resource_gap(address, node))
+        except Exception as error:
             found.append(
                 NotEvaluable(
                     address,
                     NotEvaluableKind.RESOURCE,
                     NotEvaluableReason.PROPERTIES_UNREADABLE,
-                    unreadable.detail or unreadable.reason.explanation,
+                    f"the resource could not be checked: {_detail(error)}",
                 )
             )
-        problem = adapters.normalization_problem(node)
-        if problem is not None:
-            found.append(
-                NotEvaluable(
-                    address,
-                    NotEvaluableKind.RESOURCE,
-                    NotEvaluableReason.NORMALIZATION_FAILED,
-                    problem,
-                )
-            )
+    return found
+
+
+def _entries(graph: InfraGraph) -> tuple[EntryPoint, ...]:
+    """The entry points of a graph for a report about an analysis that failed.
+
+    Those the analysis would have started from. When they cannot be read either,
+    every runtime, harness and gateway of the graph: an agent too many is listed as not
+    analyzed sooner than one too few. A node whose kind cannot be read is not listed
+    here; ``resource_gaps`` reads every node by itself and lists it.
+    """
+    try:
+        return entry_points(graph, adapters.graph_roles(graph))
+    except Exception:
+        found: list[EntryPoint] = []
+        for address, node in sorted(graph.nodes.items()):
+            try:
+                kind = _ENTRY_KINDS.get(adapters.kind_of(node) or "")
+            except Exception:
+                continue
+            if kind is not None:
+                found.append(EntryPoint(address, kind))
+        return tuple(found)
+
+
+def _not_analyzed(graph: InfraGraph, error: BaseException) -> AccessAnalysis:
+    """What stands in for the analysis when it failed as a whole.
+
+    Every entry point with an empty blast radius that is marked ``truncated``, and one
+    gap per entry that says the analysis failed and why. No path and no role-level
+    finding: nothing was worked out. A graph without an entry point gives an empty
+    result, as an analysis of it does: there was nothing to analyze.
+    """
+    entries = _entries(graph)
+    gaps = tuple(
+        access_threats.failure(entry.address, "the access analysis", error) for entry in entries
+    )
+    radii = tuple(
+        AgentBlastRadius(entry.address, entry.kind, truncated=True, not_evaluable=(gap,))
+        for entry, gap in zip(entries, gaps)
+    )
+    return AccessAnalysis(entries=entries, not_evaluable=gaps, blast_radius=radii)
+
+
+def _run(graph: InfraGraph, report: ThreatReport) -> list[Threat]:
+    catalog: CapabilityCatalog = adapters.EmptyCatalog()
+    try:
+        catalog = adapters.default_catalog()
+        analysis = analyze(graph, adapters.graph_roles(graph), catalog)
+    except Exception as error:
+        # A defect, or an input the analysis does not account for: every agent of the
+        # input is reported as not analyzed, and the scan is incomplete
+        analysis = _not_analyzed(graph, error)
+    found, listed = access_threats.render_each(analysis, catalog, graph)
+    for threat in found:
+        report.add(threat)
+    report.agent_blast_radius = list(analysis.blast_radius)
+    report.not_evaluable = list(merge_gaps((*report.not_evaluable, *listed, *resource_gaps(graph))))
     return found
 
 
 def run(graph: InfraGraph, report: ThreatReport) -> list[Threat]:
     """Run the access analysis on ``graph`` and put what it finds on ``report``.
 
-    Returns the threats it added, in the order of ``access.threats``.
+    Returns the threats it added, in the order of ``access.threats``. Never raises: the
+    module docstring says what a failure of each stage leaves on the report.
     """
-    catalog = adapters.default_catalog()
-    analysis = analyze(graph, adapters.graph_roles(graph), catalog)
-    found = threats(analysis, catalog, graph)
-    for threat in found:
-        report.add(threat)
-    report.agent_blast_radius = list(analysis.blast_radius)
-    report.not_evaluable = list(
-        merge_gaps((*report.not_evaluable, *analysis.not_evaluable, *resource_gaps(graph)))
-    )
-    return found
+    before = len(report.threats)
+    try:
+        return _run(graph, report)
+    except Exception as error:
+        # Nothing above is meant to raise. Should it, the scan must still not read as
+        # complete: the agents are listed with no more than their names need
+        gaps = list(report.not_evaluable)
+        try:
+            gaps.extend(_not_analyzed(graph, error).not_evaluable)
+        except Exception as failed:
+            gaps.append(access_threats.failure(_WHOLE_INPUT, "the access phase", failed))
+        report.not_evaluable = gaps
+        return report.threats[before:]
