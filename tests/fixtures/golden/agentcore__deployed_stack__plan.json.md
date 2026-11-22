@@ -1,14 +1,14 @@
 # ThreatCode Threat Model Report
 
 **Scanned resources:** 8
-**Total threats:** 15
+**Total threats:** 13
 **Timestamp:** 2026-01-01T00:00:00+00:00
 
 ## Summary
 
 | Severity | Count |
 |----------|-------|
-| :orange_circle: High | 5 |
+| :orange_circle: High | 3 |
 | :yellow_circle: Medium | 8 |
 | :white_circle: Info | 2 |
 
@@ -22,36 +22,6 @@
 The resource policy has an Allow statement for the principal "*" with no condition, and the resource it is attached to authenticates callers with SigV4. The resource side then accepts any IAM principal, of any account, whose own policies allow the action. On a resource with OAuth inbound auth a wildcard principal is required and callers are authenticated by their token first; this rule does not fire there.
 
 > **Mitigation:** Name the accounts or roles that may call the resource, or keep the wildcard and add a condition that narrows the caller, such as aws:PrincipalOrgID or aws:PrincipalArn.
-
-### :orange_circle: Agent reaches a resource that is not its own \(runtime.exec\)
-
-**Severity:** High | **Resource:** `aws_bedrockagentcore_agent_runtime.ops` | **Source:** path
-**MITRE ATT&CK:** T1651, T1552.005
-
-aws_bedrockagentcore_agent_runtime.ops is an agent and is taken to be prompt-injected. Whoever controls it can use runtime.exec on aws_bedrockagentcore_agent_runtime.ledger, which is not its own. Run a shell command inside another agent's runtime, beside the agent and past its model and guardrails, and read its execution role's credentials there. Hops: 1. aws_bedrockagentcore_agent_runtime.ops -\> aws_bedrockagentcore_agent_runtime.ledger: runtime.exec \(assume, definite\), allowed by bedrock-agentcore:InvokeAgentRuntimeCommand on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P \(statement 0 of aws_iam_role_policy.ops#policy\); bedrock-agentcore:InvokeAgentRuntimeCommand on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P/runtime-endpoint/* \(statement 0 of aws_iam_role_policy.ops#policy\).
-
-**Attack path** `49e6cfe153ce` (definite, 1 hop): `aws_bedrockagentcore_agent_runtime.ops` -> `aws_bedrockagentcore_agent_runtime.ledger`
-
-| Hop | From | To | Kind | Capability | Certainty | Allowed by |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | `aws_bedrockagentcore_agent_runtime.ops` | `aws_bedrockagentcore_agent_runtime.ledger` | assume | `runtime.exec` | definite | `bedrock-agentcore:InvokeAgentRuntimeCommand` on `arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P`, statement 0 `RunCommandsInLedgerAgent` of `aws_iam_role_policy.ops#policy`; `bedrock-agentcore:InvokeAgentRuntimeCommand` on `arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P/runtime-endpoint/*`, statement 0 `RunCommandsInLedgerAgent` of `aws_iam_role_policy.ops#policy` |
-
-> **Mitigation:** Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.
-
-### :orange_circle: Role of an agent holds a grant on a wildcard \(runtime.exec\)
-
-**Severity:** High | **Resource:** `aws_iam_role.ops` | **Source:** path
-**MITRE ATT&CK:** T1651, T1552.005
-
-The role aws_iam_role.ops holds runtime.exec through a grant that is not confined to named resources: bedrock-agentcore:InvokeAgentRuntimeCommand on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P/runtime-endpoint/* \(statement 0 of aws_iam_role_policy.ops#policy\). Run a shell command inside another agent's runtime, beside the agent and past its model and guardrails, and read its execution role's credentials there. It is the role of aws_bedrockagentcore_agent_runtime.ops, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
-
-**Agents that act with this role:** `aws_bedrockagentcore_agent_runtime.ops`
-
-| Action | Resource | Role | Policy | Statement |
-| --- | --- | --- | --- | --- |
-| `bedrock-agentcore:InvokeAgentRuntimeCommand` | `arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P/runtime-endpoint/*` | `aws_iam_role.ops` | `aws_iam_role_policy.ops#policy` | 0 `RunCommandsInLedgerAgent` |
-
-> **Mitigation:** Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.
 
 ## Information Disclosure
 
@@ -190,6 +160,6 @@ What each agent can reach if it is prompt-injected, or called by anyone when it 
 
 | Capability | Target | Certainty | Role | Hops | Finding |
 | --- | --- | --- | --- | --- | --- |
-| `runtime.exec` | `aws_bedrockagentcore_agent_runtime.ledger` | definite | `aws_iam_role.ops` | 1 | `49e6cfe153ce` |
+| `runtime.exec` | `aws_bedrockagentcore_agent_runtime.ledger` | definite | `aws_iam_role.ops` | 1 | - |
 | `runtime.exec` | `aws_bedrockagentcore_agent_runtime.ops` | unknown | `aws_iam_role.ops` | 1 | own resource |
 | `secrets.read` | `aws_secretsmanager_secret.ledger` | definite | `aws_iam_role.ledger` | 2 | `fbd73af6d102` |
