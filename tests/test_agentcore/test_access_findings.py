@@ -504,7 +504,9 @@ class TestWhatAWildcardCanName:
         # And it says why
         for threat in report.threats:
             if threat.rule_id.startswith(UNSCOPED_GRANT_RULE_PREFIX):
-                texts = [a["text"] for e in threat.metadata["evidence"] for a in e["assumptions"]]
+                # The open point is about the finding and stands on it, as the open
+                # points of the capability catalog do
+                texts = [entry["text"] for entry in threat.metadata["assumptions"]]
                 assert any("cannot be told from the pattern" in text for text in texts)
                 assert "It holds if:" in threat.description
 
@@ -577,6 +579,8 @@ class TestALiteralArnOfAnotherType:
                 Notes=memory(),
                 Role=role(allow("bedrock-agentcore:*", named)),
                 Agent=runtime("Role"),
+                # One resource named by text is a path only on a role that is shared
+                Second=runtime("Role"),
             ),
         )
 
@@ -618,14 +622,30 @@ class TestAGrantWrittenForOneNode:
 
     SPELLINGS = [
         (sub("${Data.Arn}/*"), ""),
-        (sub("${Data.Arn}*"), ""),
         ({"Fn::Join": ["", [get_att("Data", "Arn"), "/*"]]}, ""),
         (sub("arn:${AWS::Partition}:s3:::${Data}/*"), ""),
         ("arn:aws:s3:::agent-data/*", "agent-data"),
-        ("arn:aws:s3:::agent-data*", "agent-data"),
         (sub("arn:${AWS::Partition}:s3:::agent-data/*"), "agent-data"),
     ]
-    IDS = ["arn/*", "arn*", "join", "name/*", "text/*", "text*", "sub-text/*"]
+    IDS = ["arn/*", "join", "name/*", "text/*", "sub-text/*"]
+
+    @pytest.mark.parametrize(
+        ("resource", "name", "certainty"),
+        [
+            # Whether the name the stack gives the bucket begins another is not known
+            (sub("${Data.Arn}*"), "", CONDITIONAL),
+            ("arn:aws:s3:::agent-data*", "agent-data", DEFINITE),
+        ],
+        ids=["arn*", "text*"],
+    )
+    def test_the_arn_of_a_bucket_and_a_star_is_a_wildcard_grant(
+        self, engine: HybridEngine, resource: object, name: str, certainty: str
+    ) -> None:
+        """It names every bucket whose name begins as this one's does, in the input or not."""
+        report = scan(engine, self.objects(resource, name=name))
+
+        assert paths(report) == {("Agent", "Data", "data.read", 1, DEFINITE)}
+        assert unscoped(report) == {("Role", "data.read", certainty)}
 
     @pytest.mark.parametrize(("resource", "name"), SPELLINGS, ids=IDS)
     def test_the_objects_of_one_bucket_are_inventory_however_the_arn_is_spelled(
@@ -680,9 +700,12 @@ class TestAGrantWrittenForOneNode:
             ),
         )
 
-        # Written for one bucket, it provably covers the other: that reach is the finding
-        assert paths(report) == {("Agent", "Archive", "data.read", 1, DEFINITE)}
-        assert unscoped(report) == set()
+        # It provably covers both, and every other bucket whose name begins so
+        assert paths(report) == {
+            ("Agent", "Archive", "data.read", 1, DEFINITE),
+            ("Agent", "Data", "data.read", 1, DEFINITE),
+        }
+        assert unscoped(report) == {("Role", "data.read", DEFINITE)}
 
     def test_a_bucket_it_cannot_be_told_of_is_listed_as_unknown_and_is_no_path(
         self, engine: HybridEngine
@@ -697,7 +720,7 @@ class TestAGrantWrittenForOneNode:
             ),
         )
 
-        assert paths(report) == set()
+        assert paths(report) == {("Agent", "Data", "data.read", 1, DEFINITE)}
         assert reach(report, "Agent") == {
             ("data.read", "Data", DEFINITE, False),
             ("data.read", "Other", UNKNOWN, False),
@@ -720,22 +743,29 @@ class TestAGrantWrittenForOneNode:
         assert unscoped(report) == set()
         assert reach(report, "Agent") == {("image.pull", "App", CONDITIONAL, False)}
 
-    def test_a_typed_arn_of_something_the_input_does_not_create_is_a_path(
-        self, engine: HybridEngine
+    @pytest.mark.parametrize("shared", [False, True], ids=["one-agent", "two-agents"])
+    def test_a_typed_arn_of_something_the_input_does_not_create_is_one_resource(
+        self, engine: HybridEngine, shared: bool
     ) -> None:
+        """Listed for the agent; a path only where two agents run as the role."""
         typed = "arn:aws:ecr:us-east-1:123456789012:repository/team/elsewhere"
+        more = {"Second": runtime("Role")} if shared else {}
         report = scan(
             engine,
             template(
                 App=repository("team/app"),
                 Role=role(allow(PULL, typed), TOKEN),
                 Agent=runtime("Role"),
+                **more,
             ),
         )
 
-        assert {(target, capability) for _, target, capability, _, _ in paths(report)} == {
-            (f"external:aws_ecr_repository:{typed}", "image.pull")
+        outside = f"external:aws_ecr_repository:{typed}"
+        assert ("image.pull", outside, CONDITIONAL, False) in reach(report, "Agent")
+        assert {(entry, target) for entry, target, _, _, _ in paths(report)} == {
+            (agent, outside) for agent in (("Agent", "Second") if shared else ())
         }
+        assert unscoped(report) == set()
 
     def test_a_glob_that_begins_as_a_gated_out_node_is_no_wildcard_grant_either(
         self, engine: HybridEngine
@@ -1102,12 +1132,11 @@ class TestASecretNamedByItsName:
     @pytest.mark.parametrize(
         ("suffix", "certainty"),
         [
-            ("-*", DEFINITE),
-            # That the added characters are six is not known to the matcher: listed, not proven
-            ("-??????", UNKNOWN),
+            # The six characters AWS adds, each by a question mark: that secret and no other
+            ("-??????", DEFINITE),
         ],
     )
-    def test_the_name_and_a_wildcard_for_the_suffix_is_a_grant_on_that_secret(
+    def test_the_name_and_six_question_marks_is_a_grant_on_that_secret(
         self, engine: HybridEngine, suffix: str, certainty: str
     ) -> None:
         report = scan(engine, self.reading(sub(SECRETS + "service/credentials" + suffix)))
@@ -1116,8 +1145,17 @@ class TestASecretNamedByItsName:
         assert unscoped(report) == set()
         assert reach(report, "Agent") == {("secrets.read", "Vault", certainty, False)}
 
+    @pytest.mark.parametrize("suffix", ["-*", "-?????*", "-???????"])
+    def test_a_star_for_the_suffix_also_names_other_secrets(
+        self, engine: HybridEngine, suffix: str
+    ) -> None:
+        """``name-*`` is ``name-replica-AbCdEf`` as well: a wildcard grant of the role."""
+        report = scan(engine, self.reading(sub(SECRETS + "service/credentials" + suffix)))
+
+        assert {capability for _, capability, _ in unscoped(report)} == {"secrets.read"}
+
     def test_it_says_the_same_as_a_reference_to_the_secret(self, engine: HybridEngine) -> None:
-        by_name = scan(engine, self.reading(sub(SECRETS + "service/credentials-*")))
+        by_name = scan(engine, self.reading(sub(SECRETS + "service/credentials-??????")))
         by_reference = scan(engine, self.reading(ref("Vault")))
 
         assert reach(by_name, "Agent") == reach(by_reference, "Agent")
@@ -1125,7 +1163,7 @@ class TestASecretNamedByItsName:
         assert unscoped(by_name) == unscoped(by_reference) == set()
 
     def test_on_a_shared_role_it_is_a_path(self, engine: HybridEngine) -> None:
-        resource = sub(SECRETS + "service/credentials-*")
+        resource = sub(SECRETS + "service/credentials-??????")
         report = scan(engine, self.reading(resource, Second=runtime("Role")))
 
         assert paths(report) == {
@@ -1149,8 +1187,11 @@ class TestASecretNamedByItsName:
         report = scan(engine, self.reading(resource, Backup=secret("service/credentials-backup")))
 
         # The star for the suffix of one secret runs on into the name of the other
-        assert paths(report) == {("Agent", "Backup", "secrets.read", 1, DEFINITE)}
-        assert ("secrets.read", "Vault", DEFINITE, False) in reach(report, "Agent")
+        assert paths(report) == {
+            ("Agent", "Backup", "secrets.read", 1, DEFINITE),
+            ("Agent", "Vault", "secrets.read", 1, DEFINITE),
+        }
+        assert {capability for _, capability, _ in unscoped(report)} == {"secrets.read"}
 
     def test_a_secret_of_another_name_is_not_reached(self, engine: HybridEngine) -> None:
         report = scan(engine, self.reading(sub(SECRETS + "billing/credentials-*")))

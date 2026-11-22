@@ -94,7 +94,7 @@ others:
    document and a Terraform computed read are at best conditional. Every conditional
    answer names why (``PathAssumption``). A policy that could not be read adds nothing
    to the reach: its role is listed as not evaluated in full, which says that what is
-   listed is a lower bound.
+   listed is a lower bound ("What could not be read" below).
 5. A role whose evaluation raises ``iam.MatchLimitError`` is not evaluable
    (``EVALUATION_LIMIT``); any other error on one role is ``ANALYSIS_ERROR``. Neither
    stops the analysis, and neither is reported as a role that reaches nothing.
@@ -145,6 +145,41 @@ Only ``ASSUME`` hops are followed, to at most ``MAX_ASSUME_DEPTH`` of them. An
 that is a role. Each role is entered once per entry, by its best path
 (``AttackPath.order_key``): the surest, then the shortest.
 
+What could not be read
+======================
+
+Nothing the analysis depends on and cannot read is dropped without a word, and nothing
+is reported as definite on it. A hop that such a policy decides is not decided: that
+is "not evaluated", never "absent".
+
+- An identity policy or the permissions boundary of a role an entry acts with: the
+  evaluator takes it to allow and to deny anything, so every other grant of the role is
+  conditional at most, and the role is listed as not evaluated in full.
+- The trust policy of a role an entry could gain by a hop that the trust policy
+  decides: ``sts:AssumeRole``, or creating a resource that runs as the role, which
+  needs the role to trust the service. The hop is of unknown certainty and is not
+  followed, and the role is listed with the hop it leaves open and with whether
+  everything else the hop needs holds for certain. Such a policy may name any role,
+  and a role that is named needs no grant of its own, so a role whose trust policy
+  could not be read is asked about for every role that is evaluated
+  (``access_reach.RoleReaches._trusted_by``).
+- A resource policy on a target: the hop into the target is conditional, and the role
+  that takes it is listed.
+- A target of an open gateway whose gateway the input does not settle: reach of
+  unknown certainty (``access_adapters.ForwardedTo.undecided``).
+
+What class the gap is of follows from whether the input holds the document
+(``access_adapters.stated_but_unreadable``). Text that is no JSON, a document that is
+no policy and one AWS would refuse are input that is there and was not analyzed: the
+role is filed under ``access_adapters.UNREADABLE_REASON``, which makes the scan
+incomplete. A document that is decided when the input is deployed (a parameter, a
+value known after apply, text built around references) keeps the reason the role
+assembly gave it, which is reported and leaves the scan complete. A document in which
+anything is decided outside the input counts as the second kind, also when AWS would
+refuse what the input does state of it: the first is claimed only where the input
+proves it. Each policy is one entry per role it leaves open, however many paths it
+concerns, and the entry names the policy, the entry points and the hops.
+
 What is a finding
 =================
 
@@ -167,13 +202,28 @@ reaches only what every one of them reaches. What a capability needs elsewhere, 
 the permission to pass the role an update names, say nothing about which resources it
 reaches and have no part in the scope.
 
-A statement is scoped to a node when its pattern covers that node and what continues
-its ARN, and nothing else (``grant_scope``). How the ARN is spelled does not matter: a
-reference to the node, the ARN as the text the input states for it, the ARN written
-out around the name of the node, and each of them followed by a sub-resource or a
-wildcard are the same least-privilege grant. Whether a pattern that is not a reference
-is confined in that way is asked of the IAM matcher
+A statement is scoped to one resource when everything its pattern can match lies
+inside that resource (``grant_scope``): its ARN, or its ARN and a character that
+starts the ARN of what lies under a resource of that kind. Which characters those are
+is read from the ARN formats of the vendored service reference
+(``access_adapters.continued_by``): ``/`` after a bucket, whose objects are
+``<bucket>/<key>``, ``:`` after a function, nothing after a secret, a role or a
+repository, where ``<role>/more`` is another role. How the ARN is spelled does not
+matter: a reference to the node, the text the input states for it, the ARN written
+out around its name. A pattern that merely begins as the ARN does (the ARN of a bucket
+and ``*``) also names every resource whose name begins so, and is a wildcard; the one
+exception is a kind whose ids never begin one another (``SEALED_KINDS``). A secret is
+its stated name, a hyphen and the six characters AWS adds: ``name-??????`` is that
+secret, and ``name-*`` also names ``name-replica-AbCdEf``. Whether a pattern that is
+not a reference is confined in that way is asked of the IAM matcher
 (``access_iam.Questions.confined_to``), never read off the text.
+
+The one resource may be a node of the input or a resource the input does not create
+that a statement names by text, alone or with what lies under it
+(``arn:aws:s3:::their-bucket/*``). Either way the grant was written for that resource:
+it is listed in the blast radius, it raises no role-level finding, and it is a path
+only where two or more agents run as the role. A scope that cannot be resolved to one
+resource (a parameter, an import) is reach of unknown certainty.
 
 A reach of unknown certainty is never a path threat. Beside the paths, a grant that is
 not confined to named resources (``*``, a glob, an exclusion) raises one finding per
@@ -194,19 +244,22 @@ across colons (``access_iam.Questions.names``):
   that names what lies under a resource when the resource itself is asked about, and
   for one that is no ARN at all.
 
-A glob that is confined to one node of the input, such as the ARN of a bucket followed
-by ``*``, is a grant on that node and no wildcard grant. A grant on one resource that
-is named by text raises no role-level finding either; the reach to a resource the
-input does not create is a path like any other. A role-level finding that is
-conditional says what it rests on, as a path does: what a statement rests on is on
-the statement it cites, and an open point of the capability catalog (an action
-without a resource type that is granted on less than ``*``, an update that names a
-role without a wildcard to pass it, a kind of target no source settles) is on the
-finding (``UnscopedGrant.assumptions``). Every role that was not evaluated in
-full raises one finding of severity info and one ``NotEvaluable`` entry per reason.
+A glob that is confined to one resource, such as the ARN of a bucket followed by
+``/*``, is a grant on that resource and no wildcard grant, and so is one resource that
+is named by text. A role-level finding that is conditional says what it rests on, as a
+path does: what a statement rests on is on the statement it cites, and what is open
+about the finding itself is on the finding (``UnscopedGrant.assumptions``): a pattern
+of which it cannot be told whether it names a resource of the kind, and an open point
+of the capability catalog (an action without a resource type that is granted on less
+than ``*``, an update that names a role without a wildcard to pass it, a kind of
+target no source settles). Every role that was not evaluated in full raises one
+finding of severity info and one ``NotEvaluable`` entry per reason.
 
-Per entry at most ``MAX_PATH_THREATS_PER_ENTRY`` paths become threats, the first by
-``AttackPath.order_key``, and at most ``MAX_LISTED_REACH_PER_ENTRY`` reaches are listed
+Per entry at most ``MAX_PATH_THREATS_PER_ENTRY`` paths become threats: the most severe
+capabilities first, then the surest paths, then the shortest, and among equals the
+capabilities take turns, so that a cap keeps the one path that reads a secret beside
+the many that run a command in another agent. At most ``MAX_LISTED_REACH_PER_ENTRY``
+reaches are listed
 one by one, the ones a threat reports first. What is not listed is counted per role
 and capability (``AggregatedReach``), and the entry's blast radius is marked
 ``truncated`` when a cap cut something; the same mark is set when the depth cap
@@ -356,7 +409,9 @@ METADATA_CERTAINTY: Final = "certainty"
 METADATA_EVIDENCE: Final = "evidence"
 METADATA_AGENTS: Final = "agents"
 # PathClass.UNSCOPED_GRANT, only where the finding rests on something its statements do
-# not say of themselves: those assumptions as PathAssumption.to_dict()
+# not say of themselves: those assumptions as PathAssumption.to_dict(). Among them is
+# every open point about what the finding is: an open point of the capability catalog,
+# and a pattern of which it cannot be told whether it names a resource of the kind
 METADATA_ASSUMPTIONS: Final = "assumptions"
 # PathClass.ROLE_NOT_EVALUABLE: the gaps of the role as NotEvaluable.to_dict()
 METADATA_REASONS: Final = "reasons"
@@ -682,13 +737,13 @@ NOT_OWNED_KINDS: Final = frozenset(kind.value for kind in EntryKind)
 class GrantScope(str, Enum):
     """What a resource pattern of a grant covers, seen from one target it reaches."""
 
-    # The pattern covers nothing but the target and what continues its ARN: it is
-    # anchored to the target by reference, or it is text or a glob that the matcher
-    # proves to be confined to the target. The grant was written for exactly this node.
+    # The pattern covers nothing but the target and what lies under it: it is anchored
+    # to the target by reference, or it is text or a glob that the matcher proves to
+    # be confined to the target. The grant was written for exactly this resource,
+    # which is a node of the input or one resource outside it that is named by text.
     TARGET = "target"
-    # The pattern can cover resources other than the target: `*`, a wildcard that is
-    # not confined to the target, or text that names something the input does not
-    # create (an external scope)
+    # The pattern can cover resources other than the target: `*`, or a wildcard that
+    # can name more than one resource
     UNSCOPED = "unscoped"
     # Part of the pattern is not known (a parameter, an import, an unknown value), so
     # what it covers cannot be said: reach of unknown certainty
@@ -728,14 +783,16 @@ def grant_scope(
     - the pattern is anchored the same way to another node: None, it grants nothing on
       this target. That holds for an external target too, which is no node;
     - the pattern is text or a glob that is confined to the target: ``TARGET``.
-      ``confined`` says so, and the caller sets it when the matcher proves that the
-      pattern matches nothing but the ARN of the target and ARNs that continue it
-      (``access_iam.Questions.confined_to``): a literal ARN that names the node, by
-      the text the input states for it or spelled out around its name, and the ARN of
-      the node followed by a wildcard, as in the ARN of a bucket and ``*``. A grant
-      written for one node is scoped to it however the ARN is spelled. It counts for
-      a node only: text that names something the input does not create is an external
-      scope;
+      ``confined`` says so, and the caller sets it when the matcher proves that
+      everything the pattern can match lies inside the one resource the target is
+      (``access_iam.Questions.confined_to``): its ARN, by the text the input states
+      for it or spelled out around its name, and its ARN followed by what starts a
+      resource under it, as the objects of one bucket. A grant written for one
+      resource is scoped to it however the ARN is spelled, and whether the resource
+      is a node of the input or one the input does not create and a statement names
+      by text: someone gave this role this one resource. A pattern that merely begins
+      as the ARN does (the ARN of a bucket and ``*``) also names other resources and
+      is a wildcard;
     - everything, any other glob, or any other literal text: ``UNSCOPED``;
     - a pattern the classifier cannot tell: ``UNDETERMINED``.
 
@@ -750,7 +807,7 @@ def grant_scope(
         return None
     if shape.kind is PatternKind.UNKNOWN:
         return GrantScope.UNDETERMINED
-    if confined and target.kind is TargetKind.NODE and shape.kind in _CONFINABLE_KINDS:
+    if confined and shape.kind in _CONFINABLE_KINDS:
         return GrantScope.TARGET
     return GrantScope.UNSCOPED
 
@@ -947,12 +1004,13 @@ class UnscopedGrant:
     of the entries that act with the role, sorted.
 
     A conditional finding says what it rests on, as a path does. What a statement
-    rests on (a Condition, a Deny that may apply, a pattern of which it cannot be told
-    whether it names the kind) is on its evidence entry. ``assumptions`` are what the
-    finding rests on beyond its statements: the open points of the capability catalog
-    (an action that lists no resource type and is granted on less than ``*``, an
-    update that names a role without the permission to pass it, a kind of target no
-    source settles). A definite finding rests on nothing and has none.
+    rests on (a Condition, a Deny that may apply) is on its evidence entry.
+    ``assumptions`` are what the finding rests on beyond what its statements say of
+    themselves: a pattern of which it cannot be told whether it names a resource of
+    the kind, and the open points of the capability catalog (an action that lists no
+    resource type and is granted on less than ``*``, an update that names a role
+    without the permission to pass it, a kind of target no source settles). A definite
+    finding rests on nothing and has none.
     """
 
     role: str
@@ -998,7 +1056,9 @@ class AccessAnalysis:
     target and capability, sorted by entry and then by ``AttackPath.order_key``.
     ``unscoped`` are the role-level findings, sorted by role and capability.
     ``not_evaluable`` lists the roles that were not evaluated in full, one entry per
-    role and reason, sorted. ``blast_radius`` has one entry per entry point, in the
+    role and reason, sorted: the roles the entries act with, and the roles a hop could
+    not be decided for because their trust policy could not be read. ``blast_radius``
+    has one entry per entry point, in the
     order of ``entries``. ``operations`` counts the questions put to the IAM evaluator
     (``grants``, ``decide``, ``trust``); the scaling test asserts on it.
     """
@@ -1110,7 +1170,7 @@ def analysis_premises(graph: InfraGraph, *, arns: NodeArns | None = None) -> Pre
     references and for the partition when it is not bound; never for a node reference,
     a parameter or an import.
     """
-    source: NodeArns = arns if arns is not None else adapters.RoleArns()
+    source: NodeArns = arns if arns is not None else adapters.RoleArns(graph.nodes)
     bindings: dict[str, Binding] = {}
     partition = deployment_partition(graph)
     if partition is not None:

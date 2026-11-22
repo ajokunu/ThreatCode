@@ -303,8 +303,10 @@ class TestGrantScope:
         """What the matcher proves of the pattern is the caller's to say (finding F7)."""
         assert grant_scope(written, self.NODE) is GrantScope.UNSCOPED
         assert grant_scope(written, self.NODE, confined=True) is GrantScope.TARGET
-        # Text that names something the input does not create is an external scope
-        assert grant_scope(written, self.OUTSIDE, confined=True) is GrantScope.UNSCOPED
+        # One resource the input does not create, named by text, is one resource as a
+        # node is: a grant confined to it was written for it
+        assert grant_scope(written, self.OUTSIDE) is GrantScope.UNSCOPED
+        assert grant_scope(written, self.OUTSIDE, confined=True) is GrantScope.TARGET
 
     def test_confined_says_nothing_of_a_star_a_reference_or_what_cannot_be_told(self) -> None:
         unknown = PolicyValue((parameter_segment("RuntimeArn"),))

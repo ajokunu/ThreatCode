@@ -28,9 +28,10 @@ that the input creates only under a condition.
 Two questions about a pattern are put to the IAM matcher and to nothing else, so that
 neither rests on how a pattern happens to be spelled:
 
-- whether a pattern that matched a node is confined to that node (``_Asked._scope_of``):
-  a literal ARN that names the node and the ARN of the node followed by a wildcard are
-  grants on that node, as a reference to it is;
+- whether a pattern that matched a resource is confined to it (``_Asked._scope_of``):
+  a literal ARN that names it, and that ARN followed by what starts a resource under
+  it, are grants on that one resource, as a reference to a node is, whether the
+  resource is a node of the input or one the input does not create;
 - whether a wildcard can name a target of a capability at all (``_unscoped``): the
   role-level finding is raised for the capabilities whose targets the pattern can
   name, in every place the capability asks on, and for no other.
@@ -38,12 +39,18 @@ neither rests on how a pattern happens to be spelled:
 A role that the evaluator cannot finish (``EVALUATION_LIMIT``) or that the analysis
 fails on (``ANALYSIS_ERROR``) keeps what was worked out before the failure and says
 that it is not the whole of it.
+
+A hold that depends on a policy which could not be read says so (``Held.unread``): the
+trust policy of the role it would gain leaves it at unknown certainty, and a resource
+policy on its target leaves it conditional. It is never dropped for that, so that
+whoever walks over the holds can list what was not evaluated.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from enum import Enum
 from typing import Final
 
 from threatcode.agentcore.access import (
@@ -66,7 +73,9 @@ from threatcode.agentcore.access_adapters import (
     AttachedPolicies,
     NodeArns,
     arn_format_of,
+    continued_by,
     cut_above,
+    kind_of,
     spelled,
     while_it_exists,
 )
@@ -87,8 +96,8 @@ from threatcode.agentcore.access_iam import (
     trusted_principals,
 )
 from threatcode.iam.match import Tri
-from threatcode.iam.policy import PolicyValue
-from threatcode.iam.roles import RoleAssembly, RoleModel
+from threatcode.iam.policy import Known, OpaquePolicy, PolicyValue
+from threatcode.iam.roles import RoleAssembly, RoleModel, RolePolicy
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode
 from threatcode.models.report import NotEvaluable, NotEvaluableKind, NotEvaluableReason
@@ -100,7 +109,15 @@ from threatcode.models.threat import (
     weakest_certainty,
 )
 
-__all__ = ["Held", "RoleReach", "RoleReaches", "WildcardHold", "external_kind"]
+__all__ = [
+    "Held",
+    "RoleReach",
+    "RoleReaches",
+    "Unread",
+    "UnreadKind",
+    "WildcardHold",
+    "external_kind",
+]
 
 _DETAIL_LENGTH: Final = 200
 _WILDCARD_KINDS: Final = (PatternKind.EVERYTHING, PatternKind.GLOB)
@@ -112,6 +129,31 @@ _ROLE_KIND: Final = "aws_iam_role"
 _IAM_ROLE: Final = "iam:role"
 
 
+class UnreadKind(str, Enum):
+    """Which policy a hold depends on could not be read."""
+
+    # The trust policy of the role the hold would gain: whether that role trusts the
+    # caller, or the service it is passed to, is not known, so the hold is not decided
+    TRUST = "trust policy"
+    # A resource policy on the target, which the input states and which could not be
+    # read: it may deny the request, so the hold is conditional
+    RESOURCE_POLICY = "resource policy"
+
+
+@dataclass(frozen=True)
+class Unread:
+    """A policy that a hold depends on and that could not be read.
+
+    The hold is never dropped for it, and never definite on it. ``policy`` is the
+    policy. For ``TRUST``, ``but_for`` says how surely everything else the hold needs
+    holds: definite means that the policy is the one thing left open.
+    """
+
+    kind: UnreadKind
+    policy: RolePolicy
+    but_for: ReachCertainty = ReachCertainty.UNKNOWN
+
+
 @dataclass(frozen=True)
 class Held:
     """A role holds a capability on a target.
@@ -121,6 +163,11 @@ class Held:
     grants on the target. ``evidence`` lists the statements, one per action and
     resource asked; it is empty exactly when the certainty is unknown, which is
     inventory and cites nothing. ``assumptions`` are those of the gates.
+
+    ``unread`` are the policies the hold depends on that could not be read. A hold
+    that the trust policy of its target leaves open is of unknown certainty, and
+    whoever walks over it lists that role as not evaluated: a hop that cannot be
+    decided is neither a path nor absent.
     """
 
     capability: Capability
@@ -129,6 +176,7 @@ class Held:
     scope: GrantScope
     evidence: tuple[GrantEvidence, ...] = ()
     assumptions: tuple[PathAssumption, ...] = ()
+    unread: tuple[Unread, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -168,7 +216,8 @@ class _Answer:
     itself: an open point of the catalog, a resource policy that may deny. ``beside``
     marks an answer about another resource than the target (the role an update names):
     it says nothing about which targets the capability reaches and has no part in the
-    scope of the hop.
+    scope of the hop. ``unread`` are the policies the answer depends on that could not
+    be read (``Unread``).
     """
 
     action: str
@@ -177,6 +226,13 @@ class _Answer:
     evidence: GrantEvidence | None
     assumptions: tuple[PathAssumption, ...] = ()
     beside: bool = False
+    unread: tuple[Unread, ...] = ()
+
+    @property
+    def but_for(self) -> ReachCertainty:
+        """How sure the answer is once a trust policy that could not be read allows it."""
+        open_trust = [part.but_for for part in self.unread if part.kind is UnreadKind.TRUST]
+        return weakest_certainty(open_trust) if open_trust else self.certainty
 
     def under(self, assumption: PathAssumption) -> _Answer:
         """The answer where it holds only under ``assumption``: conditional at most."""
@@ -315,8 +371,37 @@ class _Asked:
             resource_account=where.account,
         )
         answer = self._best(action, cited, target, unlisted, arn)
+        if (
+            cited is not None
+            and assumed_role is not None
+            and isinstance(assumed_role.trust.document, OpaquePolicy)
+            and (answer is None or answer.certainty is ReachCertainty.UNKNOWN)
+        ):
+            # Only the trust policy of the role, which could not be read, says whether
+            # the role lets this one in: not decided, and never "not allowed"
+            answer = self._open_trust(action, assumed_role, where)
         self._answers[key] = answer
         return answer
+
+    def _open_trust(self, action: str, assumed_role: RoleModel, where: _Where) -> _Answer:
+        """The answer for assuming a role whose trust policy could not be read.
+
+        Unknown, with the policy named. It says as well whether the role that asks
+        allows the request for its part, so that the trust policy is the one thing left
+        open (``Questions.allowed_but_for_trust``).
+        """
+        proven = self.questions.allowed_but_for_trust(
+            self.role,
+            action,
+            where.resource,
+            self.budget,
+            node=where.node,
+            parents=where.parents,
+            under=where.under,
+        )
+        but_for = ReachCertainty.DEFINITE if proven else ReachCertainty.UNKNOWN
+        part = Unread(UnreadKind.TRUST, assumed_role.trust, but_for)
+        return _Answer(action, ReachCertainty.UNKNOWN, GrantScope.TARGET, None, unread=(part,))
 
     def elsewhere(
         self, action: str, resource: PolicyValue, unlisted: PathAssumption | None = None
@@ -399,15 +484,25 @@ class _Asked:
             if self.questions.shape(pattern).kind is PatternKind.LITERAL:
                 self.named.add(str(pattern))
 
-    def is_confined(self, pattern: PolicyValue, arn: PolicyValue) -> bool:
-        """Whether text or a glob covers nothing but the node of ``arn`` and what continues it.
+    def is_confined(
+        self, pattern: PolicyValue, arn: PolicyValue, kind: str, node: str = ""
+    ) -> bool:
+        """Whether text or a glob covers nothing but the resource of ``arn`` and what lies under it.
 
-        The matcher says (``Questions.confined_to``). A pattern that is confined to a
-        node is remembered: it is a grant on that node and no wildcard grant.
+        The matcher says (``Questions.confined_to``), with what the ARN formats say
+        lies under a resource of ``kind``. ``node`` is the address of the resource
+        when it is a node of the input. A pattern that is confined to one resource is
+        remembered: it is a grant on that resource and no wildcard grant.
         """
         if self.questions.shape(pattern).kind not in _CONFINABLE_KINDS:
             return False
-        if not self.questions.confined_to(pattern, arn, self.budget):
+        if not self.questions.confined_to(
+            pattern,
+            arn,
+            self.budget,
+            continued=continued_by(kind),
+            sealed=bool(node) and self.questions.is_sealed(node),
+        ):
             return False
         self.confined.add(pattern)
         return True
@@ -428,7 +523,10 @@ class _Asked:
         for pattern in entry.patterns:
             # Text or a glob that the matcher proves to cover this node and nothing
             # beside it is a grant on this node, as a reference to it is
-            confined = arn is not None and self.is_confined(pattern, arn)
+            node = target.address if target.kind is TargetKind.NODE else ""
+            confined = arn is not None and self.is_confined(
+                pattern, arn, target.resource_kind, node
+            )
             scope = grant_scope(
                 pattern, target, confined=confined, shape=self.questions.shape(pattern)
             )
@@ -495,6 +593,7 @@ class RoleReaches:
         self._children: dict[str, dict[str, list[Target]]] = {}
         self._by_spelling: dict[PolicyValue, str] | None = None
         self._trusting: dict[PolicyValue, list[str]] | None = None
+        self._trust_unread: list[str] = []
         self._forms_of: dict[tuple[str, str], tuple[_Form, ...] | None] = {}
         self._reach: dict[str, RoleReach] = {}
 
@@ -614,14 +713,16 @@ class RoleReaches:
         """The other nodes the ARN of a node names: the policy engine of a policy.
 
         By reference, where the ARN is written out around the id of the node above;
-        and by text, where the input states the ARN and it continues the stated ARN of
-        another node.
+        and by text, where the input states the ARN, or the part of it before the
+        node's own id, and that text continues the stated ARN of another node.
         """
         found = self._related.get(address)
         if found is None:
             written = self._written_out(address)
             above = set(references_in(written))
-            stated = self._questions.read(written).text
+            read = self._questions.read(written)
+            first = read.segments[0] if read.segments else None
+            stated = first.text if isinstance(first, Known) else ""
             if stated:
                 above.update(node for node, rest in self._questions.stated.holders(stated) if rest)
             found = frozenset(above - {address})
@@ -659,13 +760,22 @@ class RoleReaches:
         return index
 
     def _trusted_by(self, role: RoleModel) -> list[str]:
-        """The roles whose trust policy names ``role`` by the reference of its ARN."""
+        """The roles whose trust policy names ``role``, or may name it.
+
+        Those whose trust policy names it by the reference of its ARN, and every other
+        role whose trust policy could not be read: such a policy may name any role, and
+        a role that is named needs no grant of its own. So each of them is asked about,
+        and the answer is "not decided" (``_Asked._open_trust``), never silence.
+        """
         if self._trusting is None:
             self._trusting = {}
             for other in self._roles.roles:
+                if isinstance(other.trust.document, OpaquePolicy):
+                    self._trust_unread.append(other.address)
                 for principal in trusted_principals(other.trust.document):
                     self._trusting.setdefault(principal, []).append(other.address)
-        return self._trusting.get(role.arn, [])
+        named = self._trusting.get(role.arn, [])
+        return [*named, *(other for other in self._trust_unread if other != role.address)]
 
     def _candidates(self, asked: _Asked, capability: Capability, kind: str) -> list[Target]:
         """The node targets of a kind the role's statements for the capability can be about.
@@ -787,8 +897,11 @@ class RoleReaches:
         action: str,
         target: Target,
         wheres: Sequence[_Where],
+        literal: PolicyValue | None = None,
     ) -> list[_Answer] | None:
         """The answers for one action: on every place it is asked for the target.
+
+        ``literal`` is the ARN of a target the input does not create.
 
         None when the action does not hold on the target: a place it is not allowed
         on, a resource policy that denies it, or an update that names a role without
@@ -797,7 +910,7 @@ class RoleReaches:
         assumed = self._roles.get(target.address) if _is_assume(action) else None
         # What a pattern has to be confined to: the ARN written out, which shows what
         # of it AWS added to a stated name
-        arn = self._written_out(target.address) if target.kind is TargetKind.NODE else None
+        arn = self._written_out(target.address) if target.kind is TargetKind.NODE else literal
         answers: list[_Answer] = []
         for where in wheres:
             answer = asked.on(
@@ -826,6 +939,13 @@ class RoleReaches:
             if admitted is Tri.MAYBE:
                 gate = PathAssumption(AssumptionKind.GATE, target.address, _RESOURCE_POLICY_TEXT)
                 answers[0] = answers[0].under(gate)
+                # One the input states and that could not be read is among the reasons
+                unread = tuple(
+                    Unread(UnreadKind.RESOURCE_POLICY, policy)
+                    for policy in self._policies.unreadable_on(target.address)
+                )
+                if unread:
+                    answers[0] = replace(answers[0], unread=(*answers[0].unread, *unread))
         return answers
 
     def _pass_role(self, asked: _Asked, target: Target) -> _Answer | None:
@@ -873,7 +993,7 @@ class RoleReaches:
         for group in capability.needs(target.resource_kind):
             best: list[_Answer] | None = None
             for action in asked.allows(group):
-                unit = self._unit(asked, capability, group, action, target, wheres)
+                unit = self._unit(asked, capability, group, action, target, wheres, literal)
                 if unit is not None and (best is None or _rank(unit) > _rank(best)):
                     best = unit
             if best is None:
@@ -882,10 +1002,8 @@ class RoleReaches:
         if not answers:
             return None
 
-        certainties = [answer.certainty for answer in answers]
         evidence: list[GrantEvidence | None] = [answer.evidence for answer in answers]
         assumptions = [entry for answer in answers for entry in answer.assumptions]
-        certainties.append(side.certainty)
         evidence.extend(side.evidence)
         assumptions.extend(side.assumptions)
         service = capability.passes_role_to
@@ -893,11 +1011,12 @@ class RoleReaches:
             trust = self._trust(asked, target, service)
             if trust is None:
                 return None
-            certainties.append(trust.certainty)
+            answers.append(trust)
             evidence.append(trust.evidence)
 
         gate_certainty, gate_assumptions = gates
-        certainties.append(gate_certainty)
+        # What the hold needs beside the answers about its actions
+        certainties = [side.certainty, gate_certainty]
         assumptions.extend(gate_assumptions)
         # What no source settles about a target of this kind, and a target that is
         # there only under a condition of the template: conditional at most
@@ -909,22 +1028,36 @@ class RoleReaches:
                 certainties.append(ReachCertainty.CONDITIONAL)
                 assumptions.append(assumption)
 
-        certainty = _weakest(certainties)
+        certainty = _weakest((*certainties, *(answer.certainty for answer in answers)))
         scope = _scope(answers)
+        unread = tuple(dict.fromkeys(part for answer in answers for part in answer.unread))
         if certainty is ReachCertainty.UNKNOWN:
-            return Held(capability, target, certainty, scope)
+            # A trust policy that could not be read leaves the hold open. How surely
+            # everything else holds is the weakest of the rest, with each answer that
+            # policy keeps open counted as it would be if the policy allowed it
+            rest = _weakest((*certainties, *(answer.but_for for answer in answers)))
+            unread = tuple(
+                replace(part, but_for=rest) if part.kind is UnreadKind.TRUST else part
+                for part in unread
+            )
+            return Held(capability, target, certainty, scope, unread=unread)
         resting: tuple[PathAssumption, ...] = ()
         if certainty is ReachCertainty.CONDITIONAL:
             resting = tuple(dict.fromkeys(assumptions))
-        return Held(capability, target, certainty, scope, _unique(evidence), resting)
+        return Held(capability, target, certainty, scope, _unique(evidence), resting, unread)
 
     def _trust(self, asked: _Asked, target: Target, service: str) -> _Answer | None:
         """Whether the role that is passed trusts the service; None when it does not."""
         model = self._roles.get(target.address)
-        unknown = _Answer(ASSUME_ROLE, ReachCertainty.UNKNOWN, GrantScope.TARGET, None)
+        unknown = _Answer(ASSUME_ROLE, ReachCertainty.UNKNOWN, GrantScope.TARGET, None, beside=True)
         if model is None:
             # Nothing is known of the trust policy of a role the input does not create
             return unknown
+        if isinstance(model.trust.document, OpaquePolicy):
+            # It may trust the service: not decided. Were it to trust it for certain,
+            # this leg of the hop would be certain
+            part = Unread(UnreadKind.TRUST, model.trust, ReachCertainty.DEFINITE)
+            return replace(unknown, unread=(part,))
         cited = self._questions.trusts(model, service, asked.budget)
         if cited is None:
             return None
@@ -934,7 +1067,9 @@ class RoleReaches:
                 best = entry
         if best is None or best.certainty is ReachCertainty.UNKNOWN:
             return unknown
-        return _Answer(ASSUME_ROLE, best.certainty, GrantScope.TARGET, best.evidence(""))
+        return _Answer(
+            ASSUME_ROLE, best.certainty, GrantScope.TARGET, best.evidence(""), beside=True
+        )
 
     # -- what the input does not create -------------------------------------------------------
 
@@ -961,9 +1096,16 @@ class RoleReaches:
                 if cited.not_resource:
                     continue
                 for pattern in cited.patterns:
-                    kind = asked.questions.shape(pattern).kind
+                    shape = asked.questions.shape(pattern)
+                    kind = shape.kind
                     if kind is PatternKind.LITERAL:
                         literal.setdefault(str(pattern), pattern)
+                    elif kind is PatternKind.GLOB:
+                        # A glob that stays inside one resource the input does not
+                        # create is a grant on that resource, and no wildcard grant
+                        one = self._one_outside(asked, capability, kinds, pattern)
+                        if one is not None:
+                            literal.setdefault(str(one), one)
                     elif kind is PatternKind.UNKNOWN and not references_in(pattern):
                         # One that names a node was asked about that node
                         unknown.setdefault(str(pattern), pattern)
@@ -996,6 +1138,46 @@ class RoleReaches:
                     Held(capability, target, ReachCertainty.UNKNOWN, GrantScope.UNDETERMINED)
                 )
         return held
+
+    def _one_outside(
+        self, asked: _Asked, capability: Capability, kinds: Sequence[str], pattern: PolicyValue
+    ) -> PolicyValue | None:
+        """The one resource the input does not create that a glob is confined to; None for none.
+
+        A glob that names what lies under one resource names that resource by the text
+        before it: ``arn:aws:s3:::their-bucket/*`` is the objects of one bucket. The
+        resource is the text of the pattern up to a character that starts something
+        under a resource of the kind (``continued_by``), where that text holds no
+        wildcard, is the ARN of a resource of the kind (``Questions.is_a``), and the
+        pattern is confined to it (``Questions.confined_to``). ``other-*/*`` names no
+        one bucket and stays a wildcard.
+        """
+        read = asked.questions.read(pattern)
+        last = read.segments[-1] if read.segments else None
+        if not isinstance(last, Known):
+            return None
+        before = read.segments[:-1]
+        marks = [last.text.find(mark) for mark in "*?" if mark in last.text]
+        if not marks or any(not isinstance(part, Known) and not part.ref for part in before):
+            return None
+        head = last.text[: min(marks)]
+        for kind in kinds:
+            form = capability.probe(kind)
+            starts = continued_by(kind)
+            if form is None or not starts:
+                continue
+            for cut, char in enumerate(head):
+                if char not in starts:
+                    continue
+                one = PolicyValue.of(*before, head[:cut])
+                if self._node_spelled(one):
+                    # A node of the input, which was asked about as that node
+                    return None
+                if asked.questions.is_a(one, form, asked.budget) and asked.is_confined(
+                    pattern, one, kind
+                ):
+                    return one
+        return None
 
     # -- the role-level grant -----------------------------------------------------------------
 
@@ -1047,11 +1229,14 @@ class RoleReaches:
         if pattern in asked.confined:
             return True
         node = self._nodes.get(asked.questions.shape(pattern).node)
-        return node is not None and asked.is_confined(pattern, self._written_out(node.id))
+        if node is None:
+            return False
+        kind = kind_of(node) or node.resource_type
+        return asked.is_confined(pattern, self._written_out(node.id), kind, node.id)
 
     def _covering(
         self, asked: _Asked, cited: Cited, form: _Form | None
-    ) -> tuple[ReachCertainty, GrantEvidence] | None:
+    ) -> tuple[ReachCertainty, GrantEvidence, PathAssumption | None] | None:
         """How surely a statement grants its action on unnamed resources of the form ``form``.
 
         None when it does not: no pattern of it is a wildcard, every wildcard of it is
@@ -1076,46 +1261,57 @@ class RoleReaches:
                 for pattern in cited.patterns
             ):
                 return None
-            return cited.certainty, cited.evidence(f"NotResource: {_shown(cited.patterns)}")
+            return cited.certainty, cited.evidence(f"NotResource: {_shown(cited.patterns)}"), None
         undecided: PolicyValue | None = None
         for pattern in cited.patterns:
             kind = questions.shape(pattern).kind
             if kind is PatternKind.EVERYTHING:
-                return cited.certainty, cited.evidence(str(pattern))
+                return cited.certainty, cited.evidence(str(pattern)), None
             if kind is PatternKind.LITERAL:
                 if form is not None and form.shared and questions.is_a(pattern, form.arn, budget):
-                    return cited.certainty, cited.evidence(str(pattern))
+                    return cited.certainty, cited.evidence(str(pattern)), None
                 continue
             if kind is not PatternKind.GLOB or self._confined_to_a_node(asked, pattern):
                 continue
             named = Tri.MAYBE if form is None else questions.names(pattern, form.arn, budget)
             if named is Tri.YES:
-                return cited.certainty, cited.evidence(str(pattern))
+                return cited.certainty, cited.evidence(str(pattern)), None
             if named is Tri.MAYBE and undecided is None:
                 undecided = pattern
         if undecided is None:
             return None
+        # The open point is about what the finding is, not about what the statement
+        # says of itself: it goes on the finding, beside the open points of the catalog
         certainty = weakest_certainty((cited.certainty, ReachCertainty.CONDITIONAL))
-        evidence = cited.evidence(str(undecided))
-        resting = tuple(dict.fromkeys((*evidence.assumptions, _may_name(undecided))))
-        return certainty, replace(evidence, assumptions=resting)
+        return certainty, cited.evidence(str(undecided)), _may_name(undecided)
 
     def _unscoped(
         self, asked: _Asked, action: str, forms: Sequence[_Form] | None
-    ) -> tuple[ReachCertainty, tuple[GrantEvidence, ...], tuple[Cited, ...]] | None:
+    ) -> (
+        tuple[
+            ReachCertainty,
+            tuple[GrantEvidence, ...],
+            tuple[Cited, ...],
+            tuple[PathAssumption, ...],
+        ]
+        | None
+    ):
         """The wildcard grants through which a role holds one action on unnamed resources.
 
         ``forms`` are the ARN forms the action is asked on (``_forms``), and the action
         has to be granted on each of them, by the same statement or by several: for
         each form the surest statement, and of equally sure ones the first. The answer
-        is the weakest certainty among them, the statements as evidence, and the
-        statements themselves. None when a form is covered by no such grant.
+        is the weakest certainty among them, the statements as evidence, the
+        statements themselves, and the patterns of which it could not be told whether
+        they name such a resource, as what the answer rests on. None when a form is
+        covered by no such grant.
         """
         certainties: list[ReachCertainty] = []
         evidence: list[GrantEvidence] = []
         statements: list[Cited] = []
+        undecided: list[PathAssumption] = []
         for form in forms if forms is not None else (None,):
-            best: tuple[ReachCertainty, GrantEvidence, Cited] | None = None
+            best: tuple[ReachCertainty, GrantEvidence, PathAssumption | None, Cited] | None = None
             for cited in sorted(asked.listed(action), key=lambda found: found.order):
                 if cited.certainty is ReachCertainty.UNKNOWN:
                     continue
@@ -1126,8 +1322,15 @@ class RoleReaches:
                 return None
             certainties.append(best[0])
             evidence.append(best[1])
-            statements.append(best[2])
-        return _weakest(certainties), _unique(evidence), tuple(dict.fromkeys(statements))
+            statements.append(best[3])
+            if best[2] is not None:
+                undecided.append(best[2])
+        return (
+            _weakest(certainties),
+            _unique(evidence),
+            tuple(dict.fromkeys(statements)),
+            tuple(dict.fromkeys(undecided)),
+        )
 
     def _wildcard_on(
         self, asked: _Asked, capability: Capability, kind: str, side: _Side
@@ -1152,8 +1355,8 @@ class RoleReaches:
                 found = self._unscoped(asked, action, forms)
                 if found is None:
                     continue
-                certainty, cited_as, statements = found
-                reasons: list[PathAssumption] = []
+                certainty, cited_as, statements, undecided = found
+                reasons: list[PathAssumption] = list(undecided)
                 if group.unlisted is not None and not all(
                     _on_everything(cited, asked.questions) for cited in statements
                 ):
