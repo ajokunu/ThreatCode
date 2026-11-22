@@ -1,0 +1,623 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+              "name": "AgentcoreRuntimeInPublicNetworkMode",
+              "shortDescription": {
+                "text": "AgentCore runtime in PUBLIC network mode"
+              },
+              "fullDescription": {
+                "text": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads."
+              },
+              "help": {
+                "text": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.",
+                "markdown": "**Mitigation**: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1567",
+                  "owasp-agentic-top-10/ASI01"
+                ]
+              }
+            },
+            {
+              "id": "SM_NO_ROTATION",
+              "name": "SecretsManagerSecretWithoutRotation",
+              "shortDescription": {
+                "text": "Secrets Manager secret without rotation"
+              },
+              "fullDescription": {
+                "text": "The secret does not have automatic rotation configured. Stale secrets increase the window of compromise."
+              },
+              "help": {
+                "text": "Enable automatic rotation with an appropriate Lambda function.",
+                "markdown": "**Mitigation**: Enable automatic rotation with an appropriate Lambda function."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1528"
+                ]
+              }
+            },
+            {
+              "id": "SM_NO_KMS_KEY",
+              "name": "SecretsManagerSecretWithoutCustomKmsKey",
+              "shortDescription": {
+                "text": "Secrets Manager secret without custom KMS key"
+              },
+              "fullDescription": {
+                "text": "The secret uses the default AWS-managed encryption key instead of a customer-managed KMS key for encryption."
+              },
+              "help": {
+                "text": "Specify a customer-managed KMS key for secret encryption.",
+                "markdown": "**Mitigation**: Specify a customer-managed KMS key for secret encryption."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1530"
+                ]
+              }
+            },
+            {
+              "id": "SM_NO_RESOURCE_POLICY",
+              "name": "SecretsManagerSecretWithoutResourcePolicy",
+              "shortDescription": {
+                "text": "Secrets Manager secret without resource policy"
+              },
+              "fullDescription": {
+                "text": "The secret does not have a resource-based policy attached. Without a policy, access is governed only by IAM identity policies."
+              },
+              "help": {
+                "text": "Attach a resource-based policy to restrict secret access.",
+                "markdown": "**Mitigation**: Attach a resource-based policy to restrict secret access."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1078"
+                ]
+              }
+            },
+            {
+              "id": "75b43f8aa291",
+              "name": "TrustBoundaryCrossing:Private>Management",
+              "shortDescription": {
+                "text": "Trust boundary crossing: private -> management"
+              },
+              "fullDescription": {
+                "text": "Data flows from aws_bedrockagentcore_agent_runtime.ledger (private zone) to aws_iam_role_policy.ledger (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "aec226ffbc59",
+              "name": "TrustBoundaryCrossing:Private>Management",
+              "shortDescription": {
+                "text": "Trust boundary crossing: private -> management"
+              },
+              "fullDescription": {
+                "text": "Data flows from aws_bedrockagentcore_agent_runtime.ledger (private zone) to aws_iam_role.ledger (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "a2e8d9668a5d",
+              "name": "TrustBoundaryCrossing:Private>Management",
+              "shortDescription": {
+                "text": "Trust boundary crossing: private -> management"
+              },
+              "fullDescription": {
+                "text": "Data flows from aws_bedrockagentcore_agent_runtime.ops (private zone) to aws_iam_role_policy.ops (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "fd626d229d39",
+              "name": "TrustBoundaryCrossing:Private>Management",
+              "shortDescription": {
+                "text": "Trust boundary crossing: private -> management"
+              },
+              "fullDescription": {
+                "text": "Data flows from aws_bedrockagentcore_agent_runtime.ops (private zone) to aws_iam_role.ops (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "022fe839da70",
+              "name": "TrustBoundaryCrossing:Management>Private",
+              "shortDescription": {
+                "text": "Trust boundary crossing: management -> private"
+              },
+              "fullDescription": {
+                "text": "Data flows from aws_iam_role_policy.ledger (management zone) to aws_secretsmanager_secret.ledger (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "6a2ebbfa3acc",
+              "name": "TrustBoundaryCrossing:Management>Private",
+              "shortDescription": {
+                "text": "Trust boundary crossing: management -> private"
+              },
+              "fullDescription": {
+                "text": "Data flows from aws_iam_role_policy.ops (management zone) to aws_bedrockagentcore_agent_runtime.ledger (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 0,
+          "level": "note",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] AgentCore runtime in PUBLIC network mode\n\nA hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.\n\nResource: aws_bedrockagentcore_agent_runtime.ledger (aws_bedrockagentcore_agent_runtime)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_bedrockagentcore_agent_runtime.ledger",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.ledger",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 0,
+          "level": "note",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] AgentCore runtime in PUBLIC network mode\n\nA hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.\n\nResource: aws_bedrockagentcore_agent_runtime.ops (aws_bedrockagentcore_agent_runtime)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_bedrockagentcore_agent_runtime.ops",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.ops",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        },
+        {
+          "ruleId": "SM_NO_ROTATION",
+          "ruleIndex": 1,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Secrets Manager secret without rotation\n\nThe secret does not have automatic rotation configured. Stale secrets increase the window of compromise.\n\nResource: aws_secretsmanager_secret.ledger (aws_secretsmanager_secret)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_secretsmanager_secret.ledger",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_secretsmanager_secret.ledger",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_secretsmanager_secret"
+          }
+        },
+        {
+          "ruleId": "SM_NO_KMS_KEY",
+          "ruleIndex": 2,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Secrets Manager secret without custom KMS key\n\nThe secret uses the default AWS-managed encryption key instead of a customer-managed KMS key for encryption.\n\nResource: aws_secretsmanager_secret.ledger (aws_secretsmanager_secret)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_secretsmanager_secret.ledger",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_secretsmanager_secret.ledger",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_secretsmanager_secret"
+          }
+        },
+        {
+          "ruleId": "SM_NO_RESOURCE_POLICY",
+          "ruleIndex": 3,
+          "level": "note",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Secrets Manager secret without resource policy\n\nThe secret does not have a resource-based policy attached. Without a policy, access is governed only by IAM identity policies.\n\nResource: aws_secretsmanager_secret.ledger (aws_secretsmanager_secret)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_secretsmanager_secret.ledger",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_secretsmanager_secret.ledger",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_secretsmanager_secret"
+          }
+        },
+        {
+          "ruleId": "75b43f8aa291",
+          "ruleIndex": 4,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: private -> management\n\nData flows from aws_bedrockagentcore_agent_runtime.ledger (private zone) to aws_iam_role_policy.ledger (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: aws_bedrockagentcore_agent_runtime.ledger (aws_bedrockagentcore_agent_runtime)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_bedrockagentcore_agent_runtime.ledger",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.ledger",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        },
+        {
+          "ruleId": "aec226ffbc59",
+          "ruleIndex": 5,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: private -> management\n\nData flows from aws_bedrockagentcore_agent_runtime.ledger (private zone) to aws_iam_role.ledger (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: aws_bedrockagentcore_agent_runtime.ledger (aws_bedrockagentcore_agent_runtime)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_bedrockagentcore_agent_runtime.ledger",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.ledger",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        },
+        {
+          "ruleId": "a2e8d9668a5d",
+          "ruleIndex": 6,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: private -> management\n\nData flows from aws_bedrockagentcore_agent_runtime.ops (private zone) to aws_iam_role_policy.ops (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: aws_bedrockagentcore_agent_runtime.ops (aws_bedrockagentcore_agent_runtime)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_bedrockagentcore_agent_runtime.ops",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.ops",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        },
+        {
+          "ruleId": "fd626d229d39",
+          "ruleIndex": 7,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: private -> management\n\nData flows from aws_bedrockagentcore_agent_runtime.ops (private zone) to aws_iam_role.ops (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: aws_bedrockagentcore_agent_runtime.ops (aws_bedrockagentcore_agent_runtime)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_bedrockagentcore_agent_runtime.ops",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.ops",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        },
+        {
+          "ruleId": "022fe839da70",
+          "ruleIndex": 8,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: management -> private\n\nData flows from aws_iam_role_policy.ledger (management zone) to aws_secretsmanager_secret.ledger (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: aws_iam_role_policy.ledger (aws_iam_role_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_iam_role_policy.ledger",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_iam_role_policy.ledger",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role_policy"
+          }
+        },
+        {
+          "ruleId": "6a2ebbfa3acc",
+          "ruleIndex": 9,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: management -> private\n\nData flows from aws_iam_role_policy.ops (management zone) to aws_bedrockagentcore_agent_runtime.ledger (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: aws_iam_role_policy.ops (aws_iam_role_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_iam_role_policy.ops",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_iam_role_policy.ops",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role_policy"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

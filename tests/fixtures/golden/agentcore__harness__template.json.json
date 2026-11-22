@@ -1,0 +1,356 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "CoordinatorAgentRuntime299F3FD0",
+      "source_zone": "private",
+      "target": "CoordinatorAgentRoleDefaultPolicy66964DA8",
+      "target_zone": "management",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "CoordinatorAgentRole972DAA17": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "CoordinatorAgentRoleDefaultPolicy66964DA8": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "CoordinatorAgentRuntime299F3FD0": {
+      "category": "serverless",
+      "trust_zone": "private"
+    },
+    "ResearchApiKey1F5AD557": {
+      "category": "unknown",
+      "trust_zone": "private"
+    },
+    "ResearchHarness13395DD3": {
+      "category": "serverless",
+      "trust_zone": "private"
+    },
+    "ResearchHarnessRoleC1A4002D": {
+      "category": "iam",
+      "trust_zone": "management"
+    }
+  },
+  "report": {
+    "agent_blast_radius": [
+      {
+        "agent": "CoordinatorAgentRuntime299F3FD0",
+        "aggregated": [],
+        "kind": "runtime",
+        "not_evaluable": [],
+        "reach": [
+          {
+            "capability": "runtime.exec",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": true,
+            "role": "CoordinatorAgentRole972DAA17",
+            "target": "ResearchHarness13395DD3",
+            "threat_id": ""
+          },
+          {
+            "capability": "secrets.read",
+            "certainty": "conditional",
+            "hops": 2,
+            "own": false,
+            "role": "ResearchHarnessRoleC1A4002D",
+            "target": "ResearchApiKey1F5AD557",
+            "threat_id": "d5eb7aceb2c9"
+          }
+        ],
+        "roles": [
+          "CoordinatorAgentRole972DAA17",
+          "ResearchHarnessRoleC1A4002D"
+        ],
+        "truncated": false
+      },
+      {
+        "agent": "ResearchHarness13395DD3",
+        "aggregated": [],
+        "kind": "harness",
+        "not_evaluable": [],
+        "reach": [
+          {
+            "capability": "secrets.read",
+            "certainty": "definite",
+            "hops": 1,
+            "own": false,
+            "role": "ResearchHarnessRoleC1A4002D",
+            "target": "ResearchApiKey1F5AD557",
+            "threat_id": ""
+          }
+        ],
+        "roles": [
+          "ResearchHarnessRoleC1A4002D"
+        ],
+        "truncated": false
+      }
+    ],
+    "input_file": "tests/fixtures/agentcore/harness/template.json",
+    "scanned_resources": 6,
+    "summary": {
+      "high": 1,
+      "info": 1,
+      "low": 1,
+      "medium": 3
+    },
+    "threats": [
+      {
+        "confidence": 1.0,
+        "description": "The secret does not have automatic rotation configured. Stale secrets increase the window of compromise.\n",
+        "id": "b6a8b808b79c",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0006"
+            ],
+            "techniques": [
+              "T1528"
+            ]
+          }
+        },
+        "mitigation": "Enable automatic rotation with an appropriate Lambda function.\n",
+        "mitre_tactics": [
+          "TA0006"
+        ],
+        "mitre_techniques": [
+          "T1528"
+        ],
+        "resource_address": "ResearchApiKey1F5AD557",
+        "resource_type": "aws_secretsmanager_secret",
+        "rule_id": "SM_NO_ROTATION",
+        "severity": "high",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "Secrets Manager secret without rotation"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The secret uses the default AWS-managed encryption key instead of a customer-managed KMS key for encryption.\n",
+        "id": "fbae278396bf",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0009"
+            ],
+            "techniques": [
+              "T1530"
+            ]
+          }
+        },
+        "mitigation": "Specify a customer-managed KMS key for secret encryption.\n",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1530"
+        ],
+        "resource_address": "ResearchApiKey1F5AD557",
+        "resource_type": "aws_secretsmanager_secret",
+        "rule_id": "SM_NO_KMS_KEY",
+        "severity": "medium",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "Secrets Manager secret without custom KMS key"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The secret does not have a resource-based policy attached. Without a policy, access is governed only by IAM identity policies.\n",
+        "id": "82d5a440f0ca",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0004"
+            ],
+            "techniques": [
+              "T1078"
+            ]
+          }
+        },
+        "mitigation": "Attach a resource-based policy to restrict secret access.\n",
+        "mitre_tactics": [
+          "TA0004"
+        ],
+        "mitre_techniques": [
+          "T1078"
+        ],
+        "resource_address": "ResearchApiKey1F5AD557",
+        "resource_type": "aws_secretsmanager_secret",
+        "rule_id": "SM_NO_RESOURCE_POLICY",
+        "severity": "low",
+        "source": "rule",
+        "stride_category": "elevation_of_privilege",
+        "title": "Secrets Manager secret without resource policy"
+      },
+      {
+        "confidence": 1.0,
+        "description": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.\n",
+        "id": "0f58d8bf5517",
+        "metadata": {
+          "facts": [
+            "cfn.runtime.network-mode",
+            "cfn.harness.shape",
+            "tf.runtime.arguments",
+            "aws.network.vpc-mode-no-internet-by-default",
+            "aws.mmds.credentials"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0010"
+            ],
+            "techniques": [
+              "T1567"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI01"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-vpc.html",
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-credentials-management.html"
+          ]
+        },
+        "mitigation": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n",
+        "mitre_tactics": [
+          "TA0010"
+        ],
+        "mitre_techniques": [
+          "T1567"
+        ],
+        "resource_address": "CoordinatorAgentRuntime299F3FD0",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+        "severity": "info",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "AgentCore runtime in PUBLIC network mode"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from CoordinatorAgentRuntime299F3FD0 (private zone) to CoordinatorAgentRoleDefaultPolicy66964DA8 (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "4f572f575e65",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "CoordinatorAgentRuntime299F3FD0",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: private -> management"
+      },
+      {
+        "confidence": 0.6,
+        "description": "CoordinatorAgentRuntime299F3FD0 is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on ResearchApiKey1F5AD557, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. CoordinatorAgentRuntime299F3FD0 -> ResearchHarness13395DD3: runtime.exec (assume, conditional), allowed by bedrock-agentcore:InvokeAgentRuntimeCommand on <node:ResearchHarness13395DD3#arn> (statement 0 of CoordinatorAgentRoleDefaultPolicy66964DA8#PolicyDocument). 2. ResearchHarness13395DD3 -> ResearchApiKey1F5AD557: secrets.read (access, definite), allowed by secretsmanager:GetSecretValue on <node:ResearchApiKey1F5AD557#arn> (statement 1 of ResearchHarnessRoleC1A4002D#Policies.0.PolicyDocument). It holds if: A command is authorized against the ARN of the harness. The service reference lists the command actions for a runtime and its endpoint only; one write-up reports that the harness ARN is accepted.",
+        "id": "d5eb7aceb2c9",
+        "metadata": {
+          "capability": "secrets.read",
+          "caveats": [
+            "A secret encrypted with a customer managed key also needs kms:Decrypt on the key, which the catalog does not ask for."
+          ],
+          "certainty": "conditional",
+          "facts": [
+            "iam.escalation-actions",
+            "research.zenity.default-role-hardened"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1555.006"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI03"
+            ]
+          },
+          "path_class": "path",
+          "provenance": "docs-derived",
+          "summary": "Read the value of a secret in Secrets Manager."
+        },
+        "mitigation": "Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.",
+        "mitre_tactics": [
+          "TA0006"
+        ],
+        "mitre_techniques": [
+          "T1555.006"
+        ],
+        "path": {
+          "capability": "secrets.read",
+          "certainty": "conditional",
+          "entry": "CoordinatorAgentRuntime299F3FD0",
+          "hops": [
+            {
+              "assumptions": [
+                {
+                  "kind": "open_question",
+                  "subject": "command-on-harness-arn",
+                  "text": "A command is authorized against the ARN of the harness. The service reference lists the command actions for a runtime and its endpoint only; one write-up reports that the harness ARN is accepted."
+                }
+              ],
+              "capability": "runtime.exec",
+              "certainty": "conditional",
+              "destination": "ResearchHarness13395DD3",
+              "evidence": [
+                {
+                  "action": "bedrock-agentcore:InvokeAgentRuntimeCommand",
+                  "assumptions": [],
+                  "policy": "CoordinatorAgentRoleDefaultPolicy66964DA8#PolicyDocument",
+                  "provenance": "rendered",
+                  "resource": "<node:ResearchHarness13395DD3#arn>",
+                  "role": "CoordinatorAgentRole972DAA17",
+                  "sid": "RunCommandsInResearchHarness",
+                  "statement_index": 0
+                }
+              ],
+              "kind": "assume",
+              "source": "CoordinatorAgentRuntime299F3FD0"
+            },
+            {
+              "assumptions": [],
+              "capability": "secrets.read",
+              "certainty": "definite",
+              "destination": "ResearchApiKey1F5AD557",
+              "evidence": [
+                {
+                  "action": "secretsmanager:GetSecretValue",
+                  "assumptions": [],
+                  "policy": "ResearchHarnessRoleC1A4002D#Policies.0.PolicyDocument",
+                  "provenance": "rendered",
+                  "resource": "<node:ResearchApiKey1F5AD557#arn>",
+                  "role": "ResearchHarnessRoleC1A4002D",
+                  "sid": "ReadSearchApiKey",
+                  "statement_index": 1
+                }
+              ],
+              "kind": "access",
+              "source": "ResearchHarness13395DD3"
+            }
+          ],
+          "target": "ResearchApiKey1F5AD557"
+        },
+        "resource_address": "CoordinatorAgentRuntime299F3FD0",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "severity": "medium",
+        "source": "path",
+        "stride_category": "information_disclosure",
+        "title": "Agent reaches a resource that is not its own (secrets.read)"
+      }
+    ],
+    "total_threats": 6
+  }
+}

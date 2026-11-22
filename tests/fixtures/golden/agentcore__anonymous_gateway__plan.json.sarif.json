@@ -1,0 +1,495 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "AGENTCORE_GATEWAY_NO_AUTH",
+              "name": "AgentcoreGatewayWithNoInboundAuthentication",
+              "shortDescription": {
+                "text": "AgentCore gateway with no inbound authentication"
+              },
+              "fullDescription": {
+                "text": "The gateway's authorizer type is NONE. It performs no inbound authentication or authorization: requests can be unauthenticated and any caller is forwarded to the targets. Unless a policy engine, an interceptor Lambda function or the target itself enforces authorization, anyone who can reach the gateway URL can use its tools with the credentials the gateway holds for them."
+              },
+              "help": {
+                "text": "Use CUSTOM_JWT or AWS_IAM inbound authorization. Where NONE is intended, for example in front of a runtime that validates the token itself, make sure every target enforces authorization, and deny creating NONE gateways elsewhere with the bedrock-agentcore:GatewayAuthorizerType condition key.",
+                "markdown": "**Mitigation**: Use CUSTOM_JWT or AWS_IAM inbound authorization. Where NONE is intended, for example in front of a runtime that validates the token itself, make sure every target enforces authorization, and deny creating NONE gateways elsewhere with the bedrock-agentcore:GatewayAuthorizerType condition key."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/spoofing",
+                  "source/rule",
+                  "mitre/T1190",
+                  "owasp-agentic-top-10/ASI03"
+                ]
+              }
+            },
+            {
+              "id": "AGENTCORE_GATEWAY_NO_POLICY_ENGINE",
+              "name": "AgentcoreGatewayWithoutAPolicyEngine",
+              "shortDescription": {
+                "text": "AgentCore gateway without a policy engine"
+              },
+              "fullDescription": {
+                "text": "No policy engine is attached to the gateway. A policy engine is where the gateway itself decides per tool call who may call which tool with which input. Without one, every caller the gateway lets in can call every tool of every target unless an interceptor Lambda function or the target decides otherwise; this rule does not look at interceptors. On a gateway that offloads authorization (NONE or AUTHENTICATE_ONLY) a policy engine is one of the three places AWS names for enforcing it."
+              },
+              "help": {
+                "text": "Attach a policy engine in ENFORCE mode with policies that permit only the tool calls each caller needs. An enforcing engine denies by default. Where an interceptor Lambda function already authorizes every call, this finding can be accepted.",
+                "markdown": "**Mitigation**: Attach a policy engine in ENFORCE mode with policies that permit only the tool calls each caller needs. An enforcing engine denies by default. Where an interceptor Lambda function already authorizes every call, this finding can be accepted."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1548",
+                  "owasp-agentic-top-10/ASI02"
+                ]
+              }
+            },
+            {
+              "id": "AGENTCORE_GATEWAY_NO_CMK",
+              "name": "AgentcoreGatewayNotEncryptedWithACustomerManagedKey",
+              "shortDescription": {
+                "text": "AgentCore gateway not encrypted with a customer managed key"
+              },
+              "fullDescription": {
+                "text": "The gateway names no KMS key, so its data at rest is encrypted with a key the service manages. The data is encrypted either way; without a customer managed key the account cannot control who may use the key, rotate it on its own schedule, disable it, or audit its use."
+              },
+              "help": {
+                "text": "Set the gateway's KMS key ARN to a customer managed key whose key policy allows the gateway service role.",
+                "markdown": "**Mitigation**: Set the gateway's KMS key ARN to a customer managed key whose key policy allows the gateway service role."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1530",
+                  "owasp-agentic-top-10/ASI03"
+                ]
+              }
+            },
+            {
+              "id": "AGENTCORE_TARGET_REMOTE_MCP_SERVER",
+              "name": "AgentcoreGatewayTargetIsARemoteMcpServer",
+              "shortDescription": {
+                "text": "AgentCore gateway target is a remote MCP server"
+              },
+              "fullDescription": {
+                "text": "The target is an MCP server reached at an endpoint URL. The gateway fetches the tools from that server with tools/list, when the target is created, updated or synchronized, or at invocation in DYNAMIC listing mode, and every tool result comes from it. So whoever operates or compromises the server decides what the agent reads as tool descriptions and tool output. A static tool schema on the target pins the descriptions; the results still come from the server."
+              },
+              "help": {
+                "text": "Add only MCP servers whose operator you trust, pin the endpoint to a server you control where you can, give the target a static tool schema so that the server cannot change its tool descriptions, authenticate to it with OAuth instead of leaving outbound authorization off, and restrict with a policy engine which of its tools may be called.",
+                "markdown": "**Mitigation**: Add only MCP servers whose operator you trust, pin the endpoint to a server you control where you can, give the target a static tool schema so that the server cannot change its tool descriptions, authenticate to it with OAuth instead of leaving outbound authorization off, and restrict with a policy engine which of its tools may be called."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule",
+                  "mitre/T1199",
+                  "mitre/T1195.002",
+                  "owasp-agentic-top-10/ASI04"
+                ]
+              }
+            },
+            {
+              "id": "AGENTCORE_TARGET_GATEWAY_ROLE_CREDENTIALS",
+              "name": "AgentcoreGatewayTargetUsesTheGateway'sExecutionRole",
+              "shortDescription": {
+                "text": "AgentCore gateway target uses the gateway's execution role"
+              },
+              "fullDescription": {
+                "text": "The target is called with the gateway's execution role (GATEWAY_IAM_ROLE), although a target of its type can be called with the caller's own identity. That one role is shared by every target configured this way, and its permissions are the upper bound of what any caller the gateway lets in can do through it, whoever the caller is. The rule fires on an AgentCore runtime, an MCP server and an OpenAPI target. It does not fire on a Lambda function, which takes no other credential, nor on a target type for which AWS lists no mode that carries the caller."
+              },
+              "help": {
+                "text": "Forward the caller's identity where the target can authorize it: caller IAM credentials (CALLER_IAM_CREDENTIALS) or token passthrough (JWT_PASSTHROUGH) for an AgentCore runtime, OAuth with the authorization code or token exchange grant for an MCP server or an OpenAPI target. Otherwise scope the gateway role to exactly what its targets need and use a separate gateway for targets that need more.",
+                "markdown": "**Mitigation**: Forward the caller's identity where the target can authorize it: caller IAM credentials (CALLER_IAM_CREDENTIALS) or token passthrough (JWT_PASSTHROUGH) for an AgentCore runtime, OAuth with the authorization code or token exchange grant for an MCP server or an OpenAPI target. Otherwise scope the gateway role to exactly what its targets need and use a separate gateway for targets that need more."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1078.004",
+                  "owasp-agentic-top-10/ASI03"
+                ]
+              }
+            },
+            {
+              "id": "61d06923df44",
+              "name": "TrustBoundaryCrossing:Internet>Management",
+              "shortDescription": {
+                "text": "Trust boundary crossing: internet -> management"
+              },
+              "fullDescription": {
+                "text": "Data flows from aws_bedrockagentcore_gateway.tools (internet zone) to aws_iam_role.gateway (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "AGENTCORE_PATH_GATEWAY_INVOKE",
+              "name": "AgentAttackPathGatewayInvoke",
+              "shortDescription": {
+                "text": "Agent attack path: gateway invoke"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (gateway invoke). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/path",
+                  "mitre/T1078.004",
+                  "owasp-agentic-top-10/ASI02",
+                  "owasp-agentic-top-10/ASI07"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "AGENTCORE_GATEWAY_NO_AUTH",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "[SPOOFING] AgentCore gateway with no inbound authentication\n\nThe gateway's authorizer type is NONE. It performs no inbound authentication or authorization: requests can be unauthenticated and any caller is forwarded to the targets. Unless a policy engine, an interceptor Lambda function or the target itself enforces authorization, anyone who can reach the gateway URL can use its tools with the credentials the gateway holds for them.\n\nResource: aws_bedrockagentcore_gateway.tools (aws_bedrockagentcore_gateway)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_bedrockagentcore_gateway.tools",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_bedrockagentcore_gateway.tools",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "spoofing",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_gateway"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_GATEWAY_NO_POLICY_ENGINE",
+          "ruleIndex": 1,
+          "level": "note",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] AgentCore gateway without a policy engine\n\nNo policy engine is attached to the gateway. A policy engine is where the gateway itself decides per tool call who may call which tool with which input. Without one, every caller the gateway lets in can call every tool of every target unless an interceptor Lambda function or the target decides otherwise; this rule does not look at interceptors. On a gateway that offloads authorization (NONE or AUTHENTICATE_ONLY) a policy engine is one of the three places AWS names for enforcing it.\n\nResource: aws_bedrockagentcore_gateway.tools (aws_bedrockagentcore_gateway)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_bedrockagentcore_gateway.tools",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_bedrockagentcore_gateway.tools",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_gateway"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_GATEWAY_NO_CMK",
+          "ruleIndex": 2,
+          "level": "note",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] AgentCore gateway not encrypted with a customer managed key\n\nThe gateway names no KMS key, so its data at rest is encrypted with a key the service manages. The data is encrypted either way; without a customer managed key the account cannot control who may use the key, rotate it on its own schedule, disable it, or audit its use.\n\nResource: aws_bedrockagentcore_gateway.tools (aws_bedrockagentcore_gateway)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_bedrockagentcore_gateway.tools",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_bedrockagentcore_gateway.tools",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_gateway"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_TARGET_REMOTE_MCP_SERVER",
+          "ruleIndex": 3,
+          "level": "note",
+          "message": {
+            "text": "[TAMPERING] AgentCore gateway target is a remote MCP server\n\nThe target is an MCP server reached at an endpoint URL. The gateway fetches the tools from that server with tools/list, when the target is created, updated or synchronized, or at invocation in DYNAMIC listing mode, and every tool result comes from it. So whoever operates or compromises the server decides what the agent reads as tool descriptions and tool output. A static tool schema on the target pins the descriptions; the results still come from the server.\n\nResource: aws_bedrockagentcore_gateway_target.partner_tools (aws_bedrockagentcore_gateway_target)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_bedrockagentcore_gateway_target.partner_tools",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_bedrockagentcore_gateway_target.partner_tools",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_gateway_target"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_TARGET_GATEWAY_ROLE_CREDENTIALS",
+          "ruleIndex": 4,
+          "level": "note",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] AgentCore gateway target uses the gateway's execution role\n\nThe target is called with the gateway's execution role (GATEWAY_IAM_ROLE), although a target of its type can be called with the caller's own identity. That one role is shared by every target configured this way, and its permissions are the upper bound of what any caller the gateway lets in can do through it, whoever the caller is. The rule fires on an AgentCore runtime, an MCP server and an OpenAPI target. It does not fire on a Lambda function, which takes no other credential, nor on a target type for which AWS lists no mode that carries the caller.\n\nResource: aws_bedrockagentcore_gateway_target.partner_tools (aws_bedrockagentcore_gateway_target)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_bedrockagentcore_gateway_target.partner_tools",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_bedrockagentcore_gateway_target.partner_tools",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_gateway_target"
+          }
+        },
+        {
+          "ruleId": "61d06923df44",
+          "ruleIndex": 5,
+          "level": "error",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: internet -> management\n\nData flows from aws_bedrockagentcore_gateway.tools (internet zone) to aws_iam_role.gateway (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: aws_bedrockagentcore_gateway.tools (aws_bedrockagentcore_gateway)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_bedrockagentcore_gateway.tools",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_bedrockagentcore_gateway.tools",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_gateway"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_GATEWAY_INVOKE",
+          "ruleIndex": 6,
+          "level": "note",
+          "message": {
+            "text": "[TAMPERING] Agent reaches a resource that is not its own (gateway.invoke)\n\naws_bedrockagentcore_gateway.tools accepts requests from anyone. Whoever controls it can use gateway.invoke on aws_bedrockagentcore_gateway_target.partner_tools. Call the tools of a gateway, with the credentials the gateway holds for them. Hops: 1. aws_bedrockagentcore_gateway.tools -> aws_bedrockagentcore_gateway_target.partner_tools: gateway.invoke (influence, conditional), no grant is needed: aws_bedrockagentcore_gateway.tools has no inbound auth: it forwards the request of anyone to its targets, and no credentials are needed. It holds if: The value is known only after apply and reads aws_bedrockagentcore_gateway.tools; it is taken to be exactly the id of that resource, which a plan cannot show.\n\nResource: aws_bedrockagentcore_gateway.tools (aws_bedrockagentcore_gateway)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_bedrockagentcore_gateway.tools",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_bedrockagentcore_gateway.tools",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "tampering",
+            "source": "path",
+            "confidence": 0.6,
+            "resource_type": "aws_bedrockagentcore_gateway",
+            "entry": "aws_bedrockagentcore_gateway.tools",
+            "target": "aws_bedrockagentcore_gateway_target.partner_tools",
+            "capability": "gateway.invoke",
+            "certainty": "conditional"
+          },
+          "codeFlows": [
+            {
+              "message": {
+                "text": "aws_bedrockagentcore_gateway.tools reaches aws_bedrockagentcore_gateway_target.partner_tools in 1 hop (gateway.invoke, conditional)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "fullyQualifiedName": "aws_bedrockagentcore_gateway.tools",
+                            "kind": "resource"
+                          }
+                        ],
+                        "message": {
+                          "text": "Entry: taken to be under the control of an attacker"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "fullyQualifiedName": "aws_bedrockagentcore_gateway_target.partner_tools",
+                            "kind": "resource"
+                          }
+                        ],
+                        "message": {
+                          "text": "influence: gateway.invoke on aws_bedrockagentcore_gateway_target.partner_tools (conditional; no grant is needed, aws_bedrockagentcore_gateway.tools takes requests from anyone)"
+                        }
+                      },
+                      "kinds": [
+                        "influence"
+                      ],
+                      "executionOrder": 1,
+                      "properties": {
+                        "source": "aws_bedrockagentcore_gateway.tools",
+                        "destination": "aws_bedrockagentcore_gateway_target.partner_tools",
+                        "kind": "influence",
+                        "capability": "gateway.invoke",
+                        "certainty": "conditional",
+                        "evidence": [],
+                        "assumptions": [
+                          {
+                            "kind": "computed_read",
+                            "subject": "node:aws_bedrockagentcore_gateway.tools#id",
+                            "text": "The value is known only after apply and reads aws_bedrockagentcore_gateway.tools; it is taken to be exactly the id of that resource, which a plan cannot show."
+                          }
+                        ],
+                        "open_access": {
+                          "resource": "aws_bedrockagentcore_gateway.tools",
+                          "fact": "inbound_auth",
+                          "value": "none",
+                          "text": "aws_bedrockagentcore_gateway.tools has no inbound auth: it forwards the request of anyone to its targets, and no credentials are needed."
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

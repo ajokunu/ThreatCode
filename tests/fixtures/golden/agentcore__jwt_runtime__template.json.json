@@ -1,0 +1,284 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "OpsAgentRuntime344B97ED",
+      "source_zone": "private",
+      "target": "OpsAgentRoleDefaultPolicy5478E692",
+      "target_zone": "management",
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "LedgerAgentRole2038EEEA": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "LedgerAgentRuntime7D389B8C": {
+      "category": "serverless",
+      "trust_zone": "private"
+    },
+    "LedgerCredentials25B26841": {
+      "category": "unknown",
+      "trust_zone": "private"
+    },
+    "OpsAgentRole123AD4A9": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "OpsAgentRoleDefaultPolicy5478E692": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "OpsAgentRuntime344B97ED": {
+      "category": "serverless",
+      "trust_zone": "private"
+    }
+  },
+  "report": {
+    "agent_blast_radius": [
+      {
+        "agent": "LedgerAgentRuntime7D389B8C",
+        "aggregated": [],
+        "kind": "runtime",
+        "not_evaluable": [],
+        "reach": [
+          {
+            "capability": "secrets.read",
+            "certainty": "definite",
+            "hops": 1,
+            "own": true,
+            "role": "LedgerAgentRole2038EEEA",
+            "target": "LedgerCredentials25B26841",
+            "threat_id": ""
+          }
+        ],
+        "roles": [
+          "LedgerAgentRole2038EEEA"
+        ],
+        "truncated": false
+      },
+      {
+        "agent": "OpsAgentRuntime344B97ED",
+        "aggregated": [],
+        "kind": "runtime",
+        "not_evaluable": [],
+        "reach": [],
+        "roles": [
+          "OpsAgentRole123AD4A9"
+        ],
+        "truncated": false
+      }
+    ],
+    "input_file": "tests/fixtures/agentcore/jwt_runtime/template.json",
+    "scanned_resources": 6,
+    "summary": {
+      "high": 1,
+      "info": 2,
+      "low": 1,
+      "medium": 2
+    },
+    "threats": [
+      {
+        "confidence": 1.0,
+        "description": "The secret does not have automatic rotation configured. Stale secrets increase the window of compromise.\n",
+        "id": "1fc25f317b69",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0006"
+            ],
+            "techniques": [
+              "T1528"
+            ]
+          }
+        },
+        "mitigation": "Enable automatic rotation with an appropriate Lambda function.\n",
+        "mitre_tactics": [
+          "TA0006"
+        ],
+        "mitre_techniques": [
+          "T1528"
+        ],
+        "resource_address": "LedgerCredentials25B26841",
+        "resource_type": "aws_secretsmanager_secret",
+        "rule_id": "SM_NO_ROTATION",
+        "severity": "high",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "Secrets Manager secret without rotation"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The secret uses the default AWS-managed encryption key instead of a customer-managed KMS key for encryption.\n",
+        "id": "0ed80763a29e",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0009"
+            ],
+            "techniques": [
+              "T1530"
+            ]
+          }
+        },
+        "mitigation": "Specify a customer-managed KMS key for secret encryption.\n",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1530"
+        ],
+        "resource_address": "LedgerCredentials25B26841",
+        "resource_type": "aws_secretsmanager_secret",
+        "rule_id": "SM_NO_KMS_KEY",
+        "severity": "medium",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "Secrets Manager secret without custom KMS key"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The secret does not have a resource-based policy attached. Without a policy, access is governed only by IAM identity policies.\n",
+        "id": "57470919460c",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0004"
+            ],
+            "techniques": [
+              "T1078"
+            ]
+          }
+        },
+        "mitigation": "Attach a resource-based policy to restrict secret access.\n",
+        "mitre_tactics": [
+          "TA0004"
+        ],
+        "mitre_techniques": [
+          "T1078"
+        ],
+        "resource_address": "LedgerCredentials25B26841",
+        "resource_type": "aws_secretsmanager_secret",
+        "rule_id": "SM_NO_RESOURCE_POLICY",
+        "severity": "low",
+        "source": "rule",
+        "stride_category": "elevation_of_privilege",
+        "title": "Secrets Manager secret without resource policy"
+      },
+      {
+        "confidence": 1.0,
+        "description": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.\n",
+        "id": "114be9a40c1f",
+        "metadata": {
+          "facts": [
+            "cfn.runtime.network-mode",
+            "cfn.harness.shape",
+            "tf.runtime.arguments",
+            "aws.network.vpc-mode-no-internet-by-default",
+            "aws.mmds.credentials"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0010"
+            ],
+            "techniques": [
+              "T1567"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI01"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-vpc.html",
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-credentials-management.html"
+          ]
+        },
+        "mitigation": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n",
+        "mitre_tactics": [
+          "TA0010"
+        ],
+        "mitre_techniques": [
+          "T1567"
+        ],
+        "resource_address": "LedgerAgentRuntime7D389B8C",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+        "severity": "info",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "AgentCore runtime in PUBLIC network mode"
+      },
+      {
+        "confidence": 1.0,
+        "description": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.\n",
+        "id": "2ffc53f55dbc",
+        "metadata": {
+          "facts": [
+            "cfn.runtime.network-mode",
+            "cfn.harness.shape",
+            "tf.runtime.arguments",
+            "aws.network.vpc-mode-no-internet-by-default",
+            "aws.mmds.credentials"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0010"
+            ],
+            "techniques": [
+              "T1567"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI01"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-vpc.html",
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-credentials-management.html"
+          ]
+        },
+        "mitigation": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n",
+        "mitre_tactics": [
+          "TA0010"
+        ],
+        "mitre_techniques": [
+          "T1567"
+        ],
+        "resource_address": "OpsAgentRuntime344B97ED",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+        "severity": "info",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "AgentCore runtime in PUBLIC network mode"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from OpsAgentRuntime344B97ED (private zone) to OpsAgentRoleDefaultPolicy5478E692 (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "92703a78da72",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "OpsAgentRuntime344B97ED",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: private -> management"
+      }
+    ],
+    "total_threats": 6
+  }
+}

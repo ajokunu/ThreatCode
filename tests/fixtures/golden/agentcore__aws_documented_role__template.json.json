@@ -1,0 +1,402 @@
+{
+  "edges": [],
+  "nodes": {
+    "PaymentsServiceRepository7A07563C": {
+      "category": "unknown",
+      "trust_zone": "private"
+    },
+    "SupportAgentRepository8AE66C91": {
+      "category": "unknown",
+      "trust_zone": "private"
+    },
+    "SupportAgentRole7C2DC47A": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "SupportAgentRuntime36676EF7": {
+      "category": "serverless",
+      "trust_zone": "private"
+    }
+  },
+  "report": {
+    "agent_blast_radius": [
+      {
+        "agent": "SupportAgentRuntime36676EF7",
+        "aggregated": [],
+        "kind": "runtime",
+        "not_evaluable": [],
+        "reach": [
+          {
+            "capability": "image.pull",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": false,
+            "role": "SupportAgentRole7C2DC47A",
+            "target": "PaymentsServiceRepository7A07563C",
+            "threat_id": "7a3b4cbd0980"
+          },
+          {
+            "capability": "image.pull",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": true,
+            "role": "SupportAgentRole7C2DC47A",
+            "target": "SupportAgentRepository8AE66C91",
+            "threat_id": ""
+          }
+        ],
+        "roles": [
+          "SupportAgentRole7C2DC47A"
+        ],
+        "truncated": false
+      }
+    ],
+    "input_file": "tests/fixtures/agentcore/aws_documented_role/template.json",
+    "scanned_resources": 4,
+    "summary": {
+      "high": 1,
+      "info": 1,
+      "low": 1,
+      "medium": 2
+    },
+    "threats": [
+      {
+        "confidence": 1.0,
+        "description": "The role is allowed bedrock-agentcore:GetWorkloadAccessTokenForUserId. The action issues a workload access token for a user id that the caller supplies, with no identity provider verifying it, so an agent that runs as the role can act as any user of the workload. AWS's documented execution role grants the action and AWS says to deny it in production where JWTs are available.\n",
+        "id": "d61354938d99",
+        "metadata": {
+          "facts": [
+            "aws.execution-role.user-id-token",
+            "aws.execution-role.documented",
+            "iam.agentcore.workload-tokens"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0006"
+            ],
+            "techniques": [
+              "T1606"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI03"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-permissions.html"
+          ]
+        },
+        "mitigation": "Remove the action, or add an explicit Deny for it, and obtain user tokens with GetWorkloadAccessTokenForJWT. Where it is needed, limit it with the bedrock-agentcore:userid condition key.\n",
+        "mitre_tactics": [
+          "TA0006"
+        ],
+        "mitre_techniques": [
+          "T1606"
+        ],
+        "resource_address": "SupportAgentRole7C2DC47A",
+        "resource_type": "aws_iam_role",
+        "rule_id": "AGENTCORE_ROLE_USER_ID_TOKEN",
+        "severity": "medium",
+        "source": "rule",
+        "stride_category": "spoofing",
+        "title": "AgentCore execution role may mint workload tokens for any user id"
+      },
+      {
+        "confidence": 1.0,
+        "description": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.\n",
+        "id": "1259d12377b4",
+        "metadata": {
+          "facts": [
+            "cfn.runtime.network-mode",
+            "cfn.harness.shape",
+            "tf.runtime.arguments",
+            "aws.network.vpc-mode-no-internet-by-default",
+            "aws.mmds.credentials"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0010"
+            ],
+            "techniques": [
+              "T1567"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI01"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-vpc.html",
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-credentials-management.html"
+          ]
+        },
+        "mitigation": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n",
+        "mitre_tactics": [
+          "TA0010"
+        ],
+        "mitre_techniques": [
+          "T1567"
+        ],
+        "resource_address": "SupportAgentRuntime36676EF7",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+        "severity": "info",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "AgentCore runtime in PUBLIC network mode"
+      },
+      {
+        "confidence": 0.6,
+        "description": "SupportAgentRuntime36676EF7 is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on PaymentsServiceRepository7A07563C, which is not its own. Pull another agent's container image, with its code and whatever is baked in. Hops: 1. SupportAgentRuntime36676EF7 -> PaymentsServiceRepository7A07563C: image.pull (access, conditional), allowed by ecr:BatchGetImage on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument); ecr:GetAuthorizationToken on * (statement 5 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument). It holds if: The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
+        "id": "7a3b4cbd0980",
+        "metadata": {
+          "capability": "image.pull",
+          "certainty": "conditional",
+          "facts": [
+            "iam.ecr.pull",
+            "aws.execution-role.documented",
+            "research.unit42.wildcard-role",
+            "research.mitigant.four-statements"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1530"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI04",
+              "ASI03"
+            ]
+          },
+          "path_class": "path",
+          "provenance": "docs-derived",
+          "summary": "Pull another agent's container image, with its code and whatever is baked in."
+        },
+        "mitigation": "Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1530"
+        ],
+        "path": {
+          "capability": "image.pull",
+          "certainty": "conditional",
+          "entry": "SupportAgentRuntime36676EF7",
+          "hops": [
+            {
+              "assumptions": [],
+              "capability": "image.pull",
+              "certainty": "conditional",
+              "destination": "PaymentsServiceRepository7A07563C",
+              "evidence": [
+                {
+                  "action": "ecr:BatchGetImage",
+                  "assumptions": [
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::Region",
+                      "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::AccountId",
+                      "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                    }
+                  ],
+                  "policy": "SupportAgentRole7C2DC47A#Policies.0.PolicyDocument",
+                  "provenance": "rendered",
+                  "resource": "arn:aws:ecr:us-east-1:123456789012:repository/*",
+                  "role": "SupportAgentRole7C2DC47A",
+                  "sid": "ECRImageAccess",
+                  "statement_index": 0
+                },
+                {
+                  "action": "ecr:GetDownloadUrlForLayer",
+                  "assumptions": [
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::Region",
+                      "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::AccountId",
+                      "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                    }
+                  ],
+                  "policy": "SupportAgentRole7C2DC47A#Policies.0.PolicyDocument",
+                  "provenance": "rendered",
+                  "resource": "arn:aws:ecr:us-east-1:123456789012:repository/*",
+                  "role": "SupportAgentRole7C2DC47A",
+                  "sid": "ECRImageAccess",
+                  "statement_index": 0
+                },
+                {
+                  "action": "ecr:GetAuthorizationToken",
+                  "assumptions": [],
+                  "policy": "SupportAgentRole7C2DC47A#Policies.0.PolicyDocument",
+                  "provenance": "rendered",
+                  "resource": "*",
+                  "role": "SupportAgentRole7C2DC47A",
+                  "sid": "ECRTokenAccess",
+                  "statement_index": 5
+                }
+              ],
+              "kind": "access",
+              "source": "SupportAgentRuntime36676EF7"
+            }
+          ],
+          "target": "PaymentsServiceRepository7A07563C"
+        },
+        "resource_address": "SupportAgentRuntime36676EF7",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+        "severity": "low",
+        "source": "path",
+        "stride_category": "information_disclosure",
+        "title": "Agent reaches a resource that is not its own (image.pull)"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The role SupportAgentRole7C2DC47A holds identity.mint_user_token through a grant that is not confined to named resources: bedrock-agentcore:GetWorkloadAccessTokenForUserId on arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/support_agent-* (statement 8 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument). Issue a workload access token for a user id the caller supplies, and so act as any user of the workload. It is the role of SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
+        "id": "0c413efbbe99",
+        "metadata": {
+          "agents": [
+            "SupportAgentRuntime36676EF7"
+          ],
+          "capability": "identity.mint_user_token",
+          "caveats": [
+            "The action is asked for on the workload identity and on its directory, as AWS's documented execution role grants it. The workload identity of a runtime is created with the runtime, so a template seldom declares it."
+          ],
+          "certainty": "definite",
+          "evidence": [
+            {
+              "action": "bedrock-agentcore:GetWorkloadAccessTokenForUserId",
+              "assumptions": [],
+              "policy": "SupportAgentRole7C2DC47A#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/support_agent-*",
+              "role": "SupportAgentRole7C2DC47A",
+              "sid": "GetAgentAccessToken",
+              "statement_index": 8
+            }
+          ],
+          "facts": [
+            "iam.agentcore.workload-tokens",
+            "aws.execution-role.user-id-token"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1606"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI03"
+            ]
+          },
+          "path_class": "unscoped_grant",
+          "provenance": "docs-derived",
+          "summary": "Issue a workload access token for a user id the caller supplies, and so act as any user of the workload."
+        },
+        "mitigation": "Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.",
+        "mitre_tactics": [
+          "TA0006"
+        ],
+        "mitre_techniques": [
+          "T1606"
+        ],
+        "resource_address": "SupportAgentRole7C2DC47A",
+        "resource_type": "aws_iam_role",
+        "rule_id": "AGENTCORE_UNSCOPED_IDENTITY_MINT_USER_TOKEN",
+        "severity": "high",
+        "source": "path",
+        "stride_category": "elevation_of_privilege",
+        "title": "Role of an agent holds a grant on a wildcard (identity.mint_user_token)"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The role SupportAgentRole7C2DC47A holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument); ecr:GetAuthorizationToken on * (statement 5 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument). Pull another agent's container image, with its code and whatever is baked in. It is the role of SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
+        "id": "a0cc3a1e1ef6",
+        "metadata": {
+          "agents": [
+            "SupportAgentRuntime36676EF7"
+          ],
+          "capability": "image.pull",
+          "certainty": "definite",
+          "evidence": [
+            {
+              "action": "ecr:BatchGetImage",
+              "assumptions": [],
+              "policy": "SupportAgentRole7C2DC47A#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:aws:ecr:us-east-1:123456789012:repository/*",
+              "role": "SupportAgentRole7C2DC47A",
+              "sid": "ECRImageAccess",
+              "statement_index": 0
+            },
+            {
+              "action": "ecr:GetDownloadUrlForLayer",
+              "assumptions": [],
+              "policy": "SupportAgentRole7C2DC47A#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:aws:ecr:us-east-1:123456789012:repository/*",
+              "role": "SupportAgentRole7C2DC47A",
+              "sid": "ECRImageAccess",
+              "statement_index": 0
+            },
+            {
+              "action": "ecr:GetAuthorizationToken",
+              "assumptions": [],
+              "policy": "SupportAgentRole7C2DC47A#Policies.0.PolicyDocument",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "SupportAgentRole7C2DC47A",
+              "sid": "ECRTokenAccess",
+              "statement_index": 5
+            }
+          ],
+          "facts": [
+            "iam.ecr.pull",
+            "aws.execution-role.documented",
+            "research.unit42.wildcard-role",
+            "research.mitigant.four-statements"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1530"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI04",
+              "ASI03"
+            ]
+          },
+          "path_class": "unscoped_grant",
+          "provenance": "docs-derived",
+          "summary": "Pull another agent's container image, with its code and whatever is baked in."
+        },
+        "mitigation": "Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1530"
+        ],
+        "resource_address": "SupportAgentRole7C2DC47A",
+        "resource_type": "aws_iam_role",
+        "rule_id": "AGENTCORE_UNSCOPED_IMAGE_PULL",
+        "severity": "medium",
+        "source": "path",
+        "stride_category": "elevation_of_privilege",
+        "title": "Role of an agent holds a grant on a wildcard (image.pull)"
+      }
+    ],
+    "total_threats": 5
+  }
+}

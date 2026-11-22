@@ -1,0 +1,359 @@
+{
+  "edges": [],
+  "nodes": {
+    "AnalystAgentRole85A8FD92": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "AnalystAgentRuntime39057D25": {
+      "category": "serverless",
+      "trust_zone": "private"
+    },
+    "ScratchInterpreter12966D98": {
+      "category": "serverless",
+      "trust_zone": "private"
+    },
+    "WarehouseCredentials2C08DF26": {
+      "category": "unknown",
+      "trust_zone": "private"
+    },
+    "WarehouseInterpreter1BCF0702": {
+      "category": "serverless",
+      "trust_zone": "private"
+    },
+    "WarehouseInterpreterRole6CB89783": {
+      "category": "iam",
+      "trust_zone": "management"
+    }
+  },
+  "report": {
+    "agent_blast_radius": [
+      {
+        "agent": "AnalystAgentRuntime39057D25",
+        "aggregated": [],
+        "kind": "runtime",
+        "not_evaluable": [],
+        "reach": [
+          {
+            "capability": "interpreter.invoke",
+            "certainty": "definite",
+            "hops": 1,
+            "own": true,
+            "role": "AnalystAgentRole85A8FD92",
+            "target": "WarehouseInterpreter1BCF0702",
+            "threat_id": ""
+          },
+          {
+            "capability": "secrets.read",
+            "certainty": "definite",
+            "hops": 2,
+            "own": false,
+            "role": "WarehouseInterpreterRole6CB89783",
+            "target": "WarehouseCredentials2C08DF26",
+            "threat_id": "843f29fce9e2"
+          }
+        ],
+        "roles": [
+          "AnalystAgentRole85A8FD92",
+          "WarehouseInterpreterRole6CB89783"
+        ],
+        "truncated": false
+      }
+    ],
+    "input_file": "tests/fixtures/agentcore/interpreter_role/template.json",
+    "scanned_resources": 6,
+    "summary": {
+      "high": 2,
+      "info": 1,
+      "low": 1,
+      "medium": 2
+    },
+    "threats": [
+      {
+        "confidence": 1.0,
+        "description": "The secret does not have automatic rotation configured. Stale secrets increase the window of compromise.\n",
+        "id": "8c8c8023511c",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0006"
+            ],
+            "techniques": [
+              "T1528"
+            ]
+          }
+        },
+        "mitigation": "Enable automatic rotation with an appropriate Lambda function.\n",
+        "mitre_tactics": [
+          "TA0006"
+        ],
+        "mitre_techniques": [
+          "T1528"
+        ],
+        "resource_address": "WarehouseCredentials2C08DF26",
+        "resource_type": "aws_secretsmanager_secret",
+        "rule_id": "SM_NO_ROTATION",
+        "severity": "high",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "Secrets Manager secret without rotation"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The secret uses the default AWS-managed encryption key instead of a customer-managed KMS key for encryption.\n",
+        "id": "791af910105f",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0009"
+            ],
+            "techniques": [
+              "T1530"
+            ]
+          }
+        },
+        "mitigation": "Specify a customer-managed KMS key for secret encryption.\n",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1530"
+        ],
+        "resource_address": "WarehouseCredentials2C08DF26",
+        "resource_type": "aws_secretsmanager_secret",
+        "rule_id": "SM_NO_KMS_KEY",
+        "severity": "medium",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "Secrets Manager secret without custom KMS key"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The secret does not have a resource-based policy attached. Without a policy, access is governed only by IAM identity policies.\n",
+        "id": "4da53e8e728f",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0004"
+            ],
+            "techniques": [
+              "T1078"
+            ]
+          }
+        },
+        "mitigation": "Attach a resource-based policy to restrict secret access.\n",
+        "mitre_tactics": [
+          "TA0004"
+        ],
+        "mitre_techniques": [
+          "T1078"
+        ],
+        "resource_address": "WarehouseCredentials2C08DF26",
+        "resource_type": "aws_secretsmanager_secret",
+        "rule_id": "SM_NO_RESOURCE_POLICY",
+        "severity": "low",
+        "source": "rule",
+        "stride_category": "elevation_of_privilege",
+        "title": "Secrets Manager secret without resource policy"
+      },
+      {
+        "confidence": 1.0,
+        "description": "An execution role is attached to the code interpreter. Code that runs in a session reads the role's credentials from the microVM metadata service, in every network mode. So the role belongs to anyone allowed bedrock-agentcore:StartCodeInterpreterSession and InvokeCodeInterpreter on this interpreter, and to anyone whose input ends up as code in a session that an agent starts. The role is optional: without one there are no credentials to expose. A role whose reference is computed at plan time counts as attached: a Terraform plan leaves the argument unknown only when the configuration assigns it.\n",
+        "id": "bbdec50d3cc2",
+        "metadata": {
+          "facts": [
+            "cfn.execution-role-properties",
+            "research.beyondtrust.existing-resource-permissions",
+            "research.beyondtrust.role-optional",
+            "research.beyondtrust.microvm-credentials",
+            "research.beyondtrust.detection",
+            "aws.mmds.credentials"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0006",
+              "TA0002"
+            ],
+            "techniques": [
+              "T1552.005",
+              "T1059"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI05",
+              "ASI03"
+            ]
+          },
+          "references": [
+            "https://www.beyondtrust.com/blog/entry/aws-agentcore-privilege-escalation",
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-credentials-management.html"
+          ]
+        },
+        "mitigation": "Run the code interpreter without an execution role. If the code must call AWS, give the role only that, grant the two session actions on this interpreter to the agents that use it and to no one else, and log CloudTrail data events for AWS::BedrockAgentCore::CodeInterpreterCustom.\n",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0002"
+        ],
+        "mitre_techniques": [
+          "T1552.005",
+          "T1059"
+        ],
+        "resource_address": "WarehouseInterpreter1BCF0702",
+        "resource_type": "aws_bedrockagentcore_code_interpreter",
+        "rule_id": "AGENTCORE_CODE_INTERPRETER_EXECUTION_ROLE",
+        "severity": "medium",
+        "source": "rule",
+        "stride_category": "elevation_of_privilege",
+        "title": "Execution role attached to an AgentCore code interpreter"
+      },
+      {
+        "confidence": 1.0,
+        "description": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.\n",
+        "id": "f92381d53e90",
+        "metadata": {
+          "facts": [
+            "cfn.runtime.network-mode",
+            "cfn.harness.shape",
+            "tf.runtime.arguments",
+            "aws.network.vpc-mode-no-internet-by-default",
+            "aws.mmds.credentials"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0010"
+            ],
+            "techniques": [
+              "T1567"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI01"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-vpc.html",
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-credentials-management.html"
+          ]
+        },
+        "mitigation": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n",
+        "mitre_tactics": [
+          "TA0010"
+        ],
+        "mitre_techniques": [
+          "T1567"
+        ],
+        "resource_address": "AnalystAgentRuntime39057D25",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+        "severity": "info",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "AgentCore runtime in PUBLIC network mode"
+      },
+      {
+        "confidence": 1.0,
+        "description": "AnalystAgentRuntime39057D25 is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on WarehouseCredentials2C08DF26, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. AnalystAgentRuntime39057D25 -> WarehouseInterpreter1BCF0702: interpreter.invoke (assume, definite), allowed by bedrock-agentcore:StartCodeInterpreterSession on <node:WarehouseInterpreter1BCF0702#arn> (statement 0 of AnalystAgentRole85A8FD92#Policies.0.PolicyDocument); bedrock-agentcore:InvokeCodeInterpreter on <node:WarehouseInterpreter1BCF0702#arn> (statement 0 of AnalystAgentRole85A8FD92#Policies.0.PolicyDocument). 2. WarehouseInterpreter1BCF0702 -> WarehouseCredentials2C08DF26: secrets.read (access, definite), allowed by secretsmanager:GetSecretValue on <node:WarehouseCredentials2C08DF26#arn> (statement 0 of WarehouseInterpreterRole6CB89783#Policies.0.PolicyDocument).",
+        "id": "843f29fce9e2",
+        "metadata": {
+          "capability": "secrets.read",
+          "caveats": [
+            "A secret encrypted with a customer managed key also needs kms:Decrypt on the key, which the catalog does not ask for."
+          ],
+          "certainty": "definite",
+          "facts": [
+            "iam.escalation-actions",
+            "research.zenity.default-role-hardened"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1555.006"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI03"
+            ]
+          },
+          "path_class": "path",
+          "provenance": "docs-derived",
+          "summary": "Read the value of a secret in Secrets Manager."
+        },
+        "mitigation": "Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.",
+        "mitre_tactics": [
+          "TA0006"
+        ],
+        "mitre_techniques": [
+          "T1555.006"
+        ],
+        "path": {
+          "capability": "secrets.read",
+          "certainty": "definite",
+          "entry": "AnalystAgentRuntime39057D25",
+          "hops": [
+            {
+              "assumptions": [],
+              "capability": "interpreter.invoke",
+              "certainty": "definite",
+              "destination": "WarehouseInterpreter1BCF0702",
+              "evidence": [
+                {
+                  "action": "bedrock-agentcore:StartCodeInterpreterSession",
+                  "assumptions": [],
+                  "policy": "AnalystAgentRole85A8FD92#Policies.0.PolicyDocument",
+                  "provenance": "rendered",
+                  "resource": "<node:WarehouseInterpreter1BCF0702#arn>",
+                  "role": "AnalystAgentRole85A8FD92",
+                  "sid": "UseInterpreters",
+                  "statement_index": 0
+                },
+                {
+                  "action": "bedrock-agentcore:InvokeCodeInterpreter",
+                  "assumptions": [],
+                  "policy": "AnalystAgentRole85A8FD92#Policies.0.PolicyDocument",
+                  "provenance": "rendered",
+                  "resource": "<node:WarehouseInterpreter1BCF0702#arn>",
+                  "role": "AnalystAgentRole85A8FD92",
+                  "sid": "UseInterpreters",
+                  "statement_index": 0
+                }
+              ],
+              "kind": "assume",
+              "source": "AnalystAgentRuntime39057D25"
+            },
+            {
+              "assumptions": [],
+              "capability": "secrets.read",
+              "certainty": "definite",
+              "destination": "WarehouseCredentials2C08DF26",
+              "evidence": [
+                {
+                  "action": "secretsmanager:GetSecretValue",
+                  "assumptions": [],
+                  "policy": "WarehouseInterpreterRole6CB89783#Policies.0.PolicyDocument",
+                  "provenance": "rendered",
+                  "resource": "<node:WarehouseCredentials2C08DF26#arn>",
+                  "role": "WarehouseInterpreterRole6CB89783",
+                  "sid": "ReadWarehouseCredentials",
+                  "statement_index": 0
+                }
+              ],
+              "kind": "access",
+              "source": "WarehouseInterpreter1BCF0702"
+            }
+          ],
+          "target": "WarehouseCredentials2C08DF26"
+        },
+        "resource_address": "AnalystAgentRuntime39057D25",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "severity": "high",
+        "source": "path",
+        "stride_category": "information_disclosure",
+        "title": "Agent reaches a resource that is not its own (secrets.read)"
+      }
+    ],
+    "total_threats": 6
+  }
+}

@@ -1,0 +1,358 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_gateway.tools",
+      "source_zone": "dmz",
+      "target": "aws_kms_key.gateway",
+      "target_zone": "private",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_gateway.tools",
+      "source_zone": "dmz",
+      "target": "aws_bedrockagentcore_policy_engine.tools",
+      "target_zone": "management",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_gateway.tools",
+      "source_zone": "dmz",
+      "target": "aws_iam_role.gateway",
+      "target_zone": "management",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_gateway_target.partner_tools",
+      "source_zone": "internet",
+      "target": "aws_bedrockagentcore_gateway.tools",
+      "target_zone": "dmz",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_policy.allow_order_lookup",
+      "source_zone": "management",
+      "target": "aws_bedrockagentcore_gateway.tools",
+      "target_zone": "dmz",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_bedrockagentcore_policy.allow_order_lookup",
+      "source_zone": null,
+      "target": "aws_bedrockagentcore_policy_engine.tools",
+      "target_zone": null,
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_policy_engine.tools",
+      "source_zone": "management",
+      "target": "aws_kms_key.gateway",
+      "target_zone": "private",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.gateway",
+      "source_zone": null,
+      "target": "aws_iam_role.gateway",
+      "target_zone": null,
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "aws_bedrockagentcore_gateway.tools": {
+      "category": "network",
+      "trust_zone": "dmz"
+    },
+    "aws_bedrockagentcore_gateway_target.partner_tools": {
+      "category": "network",
+      "trust_zone": "internet"
+    },
+    "aws_bedrockagentcore_policy.allow_order_lookup": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "aws_bedrockagentcore_policy_engine.tools": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "aws_iam_role.gateway": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "aws_iam_role_policy.gateway": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "aws_kms_key.gateway": {
+      "category": "unknown",
+      "trust_zone": "private"
+    }
+  },
+  "report": {
+    "input_file": "tests/fixtures/agentcore/hardened_gateway/plan.json",
+    "scanned_resources": 7,
+    "summary": {
+      "low": 3,
+      "medium": 6
+    },
+    "threats": [
+      {
+        "confidence": 1.0,
+        "description": "The target is an MCP server reached at an endpoint URL. The gateway fetches the tools from that server with tools/list, when the target is created, updated or synchronized, or at invocation in DYNAMIC listing mode, and every tool result comes from it. So whoever operates or compromises the server decides what the agent reads as tool descriptions and tool output. A static tool schema on the target pins the descriptions; the results still come from the server.\n",
+        "id": "11db7280649d",
+        "metadata": {
+          "facts": [
+            "cfn.gateway-target.mcp-kinds",
+            "tf.gateway-target.target-kinds",
+            "aws.gateway.mcp-server-tool-sync"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0001"
+            ],
+            "techniques": [
+              "T1199",
+              "T1195.002"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI04"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-target-MCPservers.html",
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-outbound-auth.html"
+          ]
+        },
+        "mitigation": "Add only MCP servers whose operator you trust, pin the endpoint to a server you control where you can, give the target a static tool schema so that the server cannot change its tool descriptions, authenticate to it with OAuth instead of leaving outbound authorization off, and restrict with a policy engine which of its tools may be called.\n",
+        "mitre_tactics": [
+          "TA0001"
+        ],
+        "mitre_techniques": [
+          "T1199",
+          "T1195.002"
+        ],
+        "resource_address": "aws_bedrockagentcore_gateway_target.partner_tools",
+        "resource_type": "aws_bedrockagentcore_gateway_target",
+        "rule_id": "AGENTCORE_TARGET_REMOTE_MCP_SERVER",
+        "severity": "low",
+        "source": "rule",
+        "stride_category": "tampering",
+        "title": "AgentCore gateway target is a remote MCP server"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The target is called with the gateway's execution role (GATEWAY_IAM_ROLE), although a target of its type can be called with the caller's own identity. That one role is shared by every target configured this way, and its permissions are the upper bound of what any caller the gateway lets in can do through it, whoever the caller is. The rule fires on an AgentCore runtime, an MCP server and an OpenAPI target. It does not fire on a Lambda function, which takes no other credential, nor on a target type for which AWS lists no mode that carries the caller.\n",
+        "id": "63a6ee477e95",
+        "metadata": {
+          "facts": [
+            "cfn.gateway-target.credential-provider-type",
+            "tf.gateway-target.credential-blocks",
+            "aws.gateway.role-shared-by-targets",
+            "aws.gateway.outbound-auth-by-target"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0004"
+            ],
+            "techniques": [
+              "T1078.004"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI03"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-outbound-auth.html"
+          ]
+        },
+        "mitigation": "Forward the caller's identity where the target can authorize it: caller IAM credentials (CALLER_IAM_CREDENTIALS) or token passthrough (JWT_PASSTHROUGH) for an AgentCore runtime, OAuth with the authorization code or token exchange grant for an MCP server or an OpenAPI target. Otherwise scope the gateway role to exactly what its targets need and use a separate gateway for targets that need more.\n",
+        "mitre_tactics": [
+          "TA0004"
+        ],
+        "mitre_techniques": [
+          "T1078.004"
+        ],
+        "resource_address": "aws_bedrockagentcore_gateway_target.partner_tools",
+        "resource_type": "aws_bedrockagentcore_gateway_target",
+        "rule_id": "AGENTCORE_TARGET_GATEWAY_ROLE_CREDENTIALS",
+        "severity": "low",
+        "source": "rule",
+        "stride_category": "elevation_of_privilege",
+        "title": "AgentCore gateway target uses the gateway's execution role"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The KMS key does not have deletion window configured to prevent accidental deletion.\n",
+        "id": "03d37e2a57c1",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0040"
+            ],
+            "techniques": [
+              "T1485"
+            ]
+          }
+        },
+        "mitigation": "Set deletion_window_in_days to at least 7 days.\n",
+        "mitre_tactics": [
+          "TA0040"
+        ],
+        "mitre_techniques": [
+          "T1485"
+        ],
+        "resource_address": "aws_kms_key.gateway",
+        "resource_type": "aws_kms_key",
+        "rule_id": "KMS_NO_DELETION_PROTECTION",
+        "severity": "low",
+        "source": "rule",
+        "stride_category": "denial_of_service",
+        "title": "KMS key without deletion protection"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_gateway.tools (dmz zone) to aws_kms_key.gateway (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "148cd860e803",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_gateway.tools",
+        "resource_type": "aws_bedrockagentcore_gateway",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: dmz -> private"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_gateway.tools (dmz zone) to aws_bedrockagentcore_policy_engine.tools (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "3a1a0b49fff7",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_gateway.tools",
+        "resource_type": "aws_bedrockagentcore_gateway",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: dmz -> management"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_gateway.tools (dmz zone) to aws_iam_role.gateway (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "61d06923df44",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_gateway.tools",
+        "resource_type": "aws_bedrockagentcore_gateway",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: dmz -> management"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_gateway_target.partner_tools (internet zone) to aws_bedrockagentcore_gateway.tools (dmz zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "ae4a17b3d536",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_gateway_target.partner_tools",
+        "resource_type": "aws_bedrockagentcore_gateway_target",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: internet -> dmz"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_policy.allow_order_lookup (management zone) to aws_bedrockagentcore_gateway.tools (dmz zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "02fd437e68fb",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_policy.allow_order_lookup",
+        "resource_type": "aws_bedrockagentcore_policy",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: management -> dmz"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_policy_engine.tools (management zone) to aws_kms_key.gateway (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "844cbe3bbd71",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_policy_engine.tools",
+        "resource_type": "aws_bedrockagentcore_policy_engine",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: management -> private"
+      }
+    ],
+    "total_threats": 9
+  }
+}

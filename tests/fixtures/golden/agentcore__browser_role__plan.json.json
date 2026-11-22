@@ -1,0 +1,565 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.assistant",
+      "source_zone": "private",
+      "target": "aws_iam_role_policy.assistant",
+      "target_zone": "management",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_bedrockagentcore_agent_runtime.assistant",
+      "source_zone": null,
+      "target": "aws_bedrockagentcore_browser.portal",
+      "target_zone": null,
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_bedrockagentcore_agent_runtime.assistant",
+      "source_zone": null,
+      "target": "aws_bedrockagentcore_browser.research",
+      "target_zone": null,
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.assistant",
+      "source_zone": "private",
+      "target": "aws_iam_role.assistant",
+      "target_zone": "management",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_browser.portal",
+      "source_zone": "private",
+      "target": "aws_iam_role.portal_browser",
+      "target_zone": "management",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role_policy.assistant",
+      "source_zone": "management",
+      "target": "aws_bedrockagentcore_browser.portal",
+      "target_zone": "private",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role_policy.assistant",
+      "source_zone": "management",
+      "target": "aws_bedrockagentcore_browser.research",
+      "target_zone": "private",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.assistant",
+      "source_zone": null,
+      "target": "aws_iam_role.assistant",
+      "target_zone": null,
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role_policy.portal_browser",
+      "source_zone": "management",
+      "target": "aws_secretsmanager_secret.portal_login",
+      "target_zone": "private",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.portal_browser",
+      "source_zone": null,
+      "target": "aws_iam_role.portal_browser",
+      "target_zone": null,
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "aws_bedrockagentcore_agent_runtime.assistant": {
+      "category": "serverless",
+      "trust_zone": "private"
+    },
+    "aws_bedrockagentcore_browser.portal": {
+      "category": "serverless",
+      "trust_zone": "private"
+    },
+    "aws_bedrockagentcore_browser.research": {
+      "category": "serverless",
+      "trust_zone": "private"
+    },
+    "aws_iam_role.assistant": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "aws_iam_role.portal_browser": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "aws_iam_role_policy.assistant": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "aws_iam_role_policy.portal_browser": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "aws_secretsmanager_secret.portal_login": {
+      "category": "unknown",
+      "trust_zone": "private"
+    }
+  },
+  "report": {
+    "agent_blast_radius": [
+      {
+        "agent": "aws_bedrockagentcore_agent_runtime.assistant",
+        "aggregated": [],
+        "kind": "runtime",
+        "not_evaluable": [],
+        "reach": [
+          {
+            "capability": "browser.drive",
+            "certainty": "unknown",
+            "hops": 1,
+            "own": false,
+            "role": "aws_iam_role.assistant",
+            "target": "external:browser:<unknown:data.aws_iam_policy_document.assistant#0>",
+            "threat_id": ""
+          },
+          {
+            "capability": "browser.drive",
+            "certainty": "unknown",
+            "hops": 1,
+            "own": false,
+            "role": "aws_iam_role.assistant",
+            "target": "external:browser:<unknown:data.aws_iam_policy_document.assistant#1>",
+            "threat_id": ""
+          }
+        ],
+        "roles": [
+          "aws_iam_role.assistant"
+        ],
+        "truncated": false
+      }
+    ],
+    "input_file": "tests/fixtures/agentcore/browser_role/plan.json",
+    "scanned_resources": 8,
+    "summary": {
+      "high": 1,
+      "info": 1,
+      "low": 3,
+      "medium": 8
+    },
+    "threats": [
+      {
+        "confidence": 1.0,
+        "description": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.\n",
+        "id": "a96c0d5d7afd",
+        "metadata": {
+          "facts": [
+            "cfn.runtime.network-mode",
+            "cfn.harness.shape",
+            "tf.runtime.arguments",
+            "aws.network.vpc-mode-no-internet-by-default",
+            "aws.mmds.credentials"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0010"
+            ],
+            "techniques": [
+              "T1567"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI01"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-vpc.html",
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-credentials-management.html"
+          ]
+        },
+        "mitigation": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n",
+        "mitre_tactics": [
+          "TA0010"
+        ],
+        "mitre_techniques": [
+          "T1567"
+        ],
+        "resource_address": "aws_bedrockagentcore_agent_runtime.assistant",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+        "severity": "info",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "AgentCore runtime in PUBLIC network mode"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The custom browser runs in PUBLIC network mode, which lets it access public internet resources. In VPC mode it would have no internet access by default and could reach only what the VPC lets it reach. A browser reads pages an attacker can write, and the execution role's credentials, if a role is attached, are readable in the microVM in every network mode.\n",
+        "id": "8c79e43640c7",
+        "metadata": {
+          "facts": [
+            "cfn.browser.schema",
+            "tf.interpreter-and-browser.arguments",
+            "aws.browser.public-network",
+            "aws.network.vpc-mode-no-internet-by-default",
+            "aws.mmds.credentials"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0010"
+            ],
+            "techniques": [
+              "T1567"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI02"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/browser-resource-session-management.html",
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-vpc.html",
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-credentials-management.html"
+          ]
+        },
+        "mitigation": "Where the browser only needs internal sites, or a fixed set of sites, run it in VPC mode behind egress controls. Attach no execution role unless a feature you use needs one.\n",
+        "mitre_tactics": [
+          "TA0010"
+        ],
+        "mitre_techniques": [
+          "T1567"
+        ],
+        "resource_address": "aws_bedrockagentcore_browser.portal",
+        "resource_type": "aws_bedrockagentcore_browser",
+        "rule_id": "AGENTCORE_BROWSER_PUBLIC_NETWORK",
+        "severity": "low",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "AgentCore browser in PUBLIC network mode"
+      },
+      {
+        "confidence": 1.0,
+        "description": "An execution role is attached to the custom browser. Its credentials are served by the metadata service of the browser's microVM, in every network mode. Anyone allowed bedrock-agentcore:StartBrowserSession and ConnectBrowserAutomationStream can drive a session and obtain them. The role is optional: without one there are no credentials to expose. A role whose reference is computed at plan time counts as attached: a Terraform plan leaves the argument unknown only when the configuration assigns it.\n",
+        "id": "5bf0b561af93",
+        "metadata": {
+          "facts": [
+            "cfn.execution-role-properties",
+            "research.beyondtrust.existing-resource-permissions",
+            "research.beyondtrust.role-optional",
+            "research.beyondtrust.microvm-credentials",
+            "research.beyondtrust.detection",
+            "aws.mmds.credentials"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0006"
+            ],
+            "techniques": [
+              "T1552.005"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI03"
+            ]
+          },
+          "references": [
+            "https://www.beyondtrust.com/blog/entry/aws-agentcore-privilege-escalation",
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-credentials-management.html"
+          ]
+        },
+        "mitigation": "Run the browser without an execution role where you can. Otherwise give the role only what the browser needs, restrict the session actions to the agents that use it, and log CloudTrail data events for AWS::BedrockAgentCore::BrowserCustom.\n",
+        "mitre_tactics": [
+          "TA0006"
+        ],
+        "mitre_techniques": [
+          "T1552.005"
+        ],
+        "resource_address": "aws_bedrockagentcore_browser.portal",
+        "resource_type": "aws_bedrockagentcore_browser",
+        "rule_id": "AGENTCORE_BROWSER_EXECUTION_ROLE",
+        "severity": "medium",
+        "source": "rule",
+        "stride_category": "elevation_of_privilege",
+        "title": "Execution role attached to an AgentCore browser"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The custom browser runs in PUBLIC network mode, which lets it access public internet resources. In VPC mode it would have no internet access by default and could reach only what the VPC lets it reach. A browser reads pages an attacker can write, and the execution role's credentials, if a role is attached, are readable in the microVM in every network mode.\n",
+        "id": "22edf3801f8b",
+        "metadata": {
+          "facts": [
+            "cfn.browser.schema",
+            "tf.interpreter-and-browser.arguments",
+            "aws.browser.public-network",
+            "aws.network.vpc-mode-no-internet-by-default",
+            "aws.mmds.credentials"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0010"
+            ],
+            "techniques": [
+              "T1567"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI02"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/browser-resource-session-management.html",
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-vpc.html",
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-credentials-management.html"
+          ]
+        },
+        "mitigation": "Where the browser only needs internal sites, or a fixed set of sites, run it in VPC mode behind egress controls. Attach no execution role unless a feature you use needs one.\n",
+        "mitre_tactics": [
+          "TA0010"
+        ],
+        "mitre_techniques": [
+          "T1567"
+        ],
+        "resource_address": "aws_bedrockagentcore_browser.research",
+        "resource_type": "aws_bedrockagentcore_browser",
+        "rule_id": "AGENTCORE_BROWSER_PUBLIC_NETWORK",
+        "severity": "low",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "AgentCore browser in PUBLIC network mode"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The secret does not have automatic rotation configured. Stale secrets increase the window of compromise.\n",
+        "id": "096de905b74a",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0006"
+            ],
+            "techniques": [
+              "T1528"
+            ]
+          }
+        },
+        "mitigation": "Enable automatic rotation with an appropriate Lambda function.\n",
+        "mitre_tactics": [
+          "TA0006"
+        ],
+        "mitre_techniques": [
+          "T1528"
+        ],
+        "resource_address": "aws_secretsmanager_secret.portal_login",
+        "resource_type": "aws_secretsmanager_secret",
+        "rule_id": "SM_NO_ROTATION",
+        "severity": "high",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "Secrets Manager secret without rotation"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The secret uses the default AWS-managed encryption key instead of a customer-managed KMS key for encryption.\n",
+        "id": "c197db71c713",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0009"
+            ],
+            "techniques": [
+              "T1530"
+            ]
+          }
+        },
+        "mitigation": "Specify a customer-managed KMS key for secret encryption.\n",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1530"
+        ],
+        "resource_address": "aws_secretsmanager_secret.portal_login",
+        "resource_type": "aws_secretsmanager_secret",
+        "rule_id": "SM_NO_KMS_KEY",
+        "severity": "medium",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "Secrets Manager secret without custom KMS key"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The secret does not have a resource-based policy attached. Without a policy, access is governed only by IAM identity policies.\n",
+        "id": "3023bfd3c534",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0004"
+            ],
+            "techniques": [
+              "T1078"
+            ]
+          }
+        },
+        "mitigation": "Attach a resource-based policy to restrict secret access.\n",
+        "mitre_tactics": [
+          "TA0004"
+        ],
+        "mitre_techniques": [
+          "T1078"
+        ],
+        "resource_address": "aws_secretsmanager_secret.portal_login",
+        "resource_type": "aws_secretsmanager_secret",
+        "rule_id": "SM_NO_RESOURCE_POLICY",
+        "severity": "low",
+        "source": "rule",
+        "stride_category": "elevation_of_privilege",
+        "title": "Secrets Manager secret without resource policy"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_agent_runtime.assistant (private zone) to aws_iam_role_policy.assistant (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "670617c9421b",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_agent_runtime.assistant",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: private -> management"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_agent_runtime.assistant (private zone) to aws_iam_role.assistant (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "02fb07d5b411",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_agent_runtime.assistant",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: private -> management"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_browser.portal (private zone) to aws_iam_role.portal_browser (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "a7ff55bb46eb",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_browser.portal",
+        "resource_type": "aws_bedrockagentcore_browser",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: private -> management"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_iam_role_policy.assistant (management zone) to aws_bedrockagentcore_browser.portal (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "e6b6a5aeeb9e",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_iam_role_policy.assistant",
+        "resource_type": "aws_iam_role_policy",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: management -> private"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_iam_role_policy.assistant (management zone) to aws_bedrockagentcore_browser.research (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "234dffa50fd9",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_iam_role_policy.assistant",
+        "resource_type": "aws_iam_role_policy",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: management -> private"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_iam_role_policy.portal_browser (management zone) to aws_secretsmanager_secret.portal_login (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "f28b53a079bd",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_iam_role_policy.portal_browser",
+        "resource_type": "aws_iam_role_policy",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: management -> private"
+      }
+    ],
+    "total_threats": 13
+  }
+}

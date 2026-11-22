@@ -1,0 +1,611 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1136 1280" width="1136" height="1280" font-family="&quot;Inter&quot;, &quot;Segoe UI&quot;, system-ui, sans-serif">
+<defs><style>.node { cursor: pointer; }.node:hover rect, .node:hover ellipse, .node:hover polygon { stroke-width: 2.5; stroke: #475569; }.edge { cursor: pointer; }.edge:hover { stroke-width: 3 !important; opacity: 0.9; }.threat-row:hover rect { opacity: 0.8; }.tooltip { display: none; }.node:hover .tooltip, .edge:hover .tooltip { display: block; }.attack-path-marker { pointer-events: none; }</style><filter id="shadow" x="-4%" y="-4%" width="108%" height="116%"><feDropShadow dx="0" dy="1" stdDeviation="2" flood-opacity="0.08"/></filter><filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="1136" height="1280"><feGaussianBlur stdDeviation="2" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter><marker id="arrow-dependency" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker><marker id="arrow-containment" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#64748b"/></marker><marker id="arrow-network_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#3b82f6"/></marker><marker id="arrow-iam_binding" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="arrow-data_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#22c55e"/></marker><marker id="arrow-boundary" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#ef4444"/></marker><marker id="arrow-attack-path" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#dc2626"/></marker></defs>
+<rect x="0" y="0" width="1136" height="1280" fill="#ffffff"/>
+<rect x="0" y="0" width="1136" height="44" fill="#1e293b" rx="0"/><text x="16" y="27" fill="#ffffff" font-size="14" font-weight="600">ThreatCode Threat Model</text><text x="1120" y="27" fill="#94a3b8" font-size="11" text-anchor="end">12 resources · 23 threats · 2026-01-01T00:00:00</text>
+<g class="summary-bar">
+<rect x="0" y="44" width="1136" height="32" fill="#f1f5f9"/>
+<line x1="0" y1="76" x2="1136" y2="76" stroke="#e2e8f0" stroke-width="1"/>
+<rect x="16" y="54" width="55" height="18" rx="9" fill="#f97316" opacity="0.15"/>
+<circle cx="26" cy="63" r="3" fill="#f97316"/>
+<text x="33" y="67" fill="#f97316" font-size="10" font-weight="600">3 High</text>
+<rect x="79" y="54" width="74" height="18" rx="9" fill="#eab308" opacity="0.15"/>
+<circle cx="89" cy="63" r="3" fill="#eab308"/>
+<text x="96" y="67" fill="#eab308" font-size="10" font-weight="600">11 Medium</text>
+<rect x="162" y="54" width="48" height="18" rx="9" fill="#3b82f6" opacity="0.15"/>
+<circle cx="172" cy="63" r="3" fill="#3b82f6"/>
+<text x="178" y="67" fill="#3b82f6" font-size="10" font-weight="600">7 Low</text>
+<rect x="218" y="54" width="55" height="18" rx="9" fill="#94a3b8" opacity="0.15"/>
+<circle cx="228" cy="63" r="3" fill="#94a3b8"/>
+<text x="235" y="67" fill="#94a3b8" font-size="10" font-weight="600">2 Info</text>
+<text x="1120" y="67" fill="#64748b" font-size="9" text-anchor="end">Total: 23 threats across 5 STRIDE categories</text>
+</g>
+<g class="zone-private"><rect x="0" y="96" width="1136" height="228" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/><text x="12" y="120" fill="#93c5fd" font-size="10" font-weight="600" letter-spacing="0.5">PRIVATE</text></g>
+<g class="zone-data"><rect x="0" y="324" width="1136" height="134" fill="#f0fdf4" stroke="#86efac" stroke-width="1"/><text x="12" y="348" fill="#86efac" font-size="10" font-weight="600" letter-spacing="0.5">DATA</text></g>
+<g class="zone-management"><rect x="0" y="458" width="1136" height="134" fill="#faf5ff" stroke="#c4b5fd" stroke-width="1"/><text x="12" y="482" fill="#c4b5fd" font-size="10" font-weight="600" letter-spacing="0.5">MANAGEMENT</text></g>
+<g class="edge-group">
+<path d="M392.0,190.0 L392.0,210.0 Q392.0,216.0 386.0,216.0 L305.0,216.0 Q299.0,216.0 299.0,222.0 L299.0,420.0 Q299.0,426.0 293.0,426.0 L192.0,426.0 Q186.0,426.0 186.0,432.0 L186.0,498.0" fill="none" stroke="#ef4444" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-boundary)" filter="url(#glow)" class="edge" data-type="dependency" data-boundary="true"/>
+<title>Trust boundary crossing: private → management
+Data should be encrypted, authenticated, and validated</title>
+</g>
+<g class="edge-group">
+<path d="M578.0,190.0 L578.0,468.0 Q578.0,474.0 572.0,474.0 L212.0,474.0 Q206.0,474.0 206.0,480.0 L206.0,498.0" fill="none" stroke="#ef4444" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-boundary)" filter="url(#glow)" class="edge" data-type="dependency" data-boundary="true"/>
+<title>Trust boundary crossing: private → management
+Data should be encrypted, authenticated, and validated</title>
+</g>
+<g class="edge-group">
+<path d="M598.0,190.0 L598.0,198.0 Q598.0,204.0 604.0,204.0 L964.0,204.0 Q970.0,204.0 970.0,198.0 L970.0,190.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>Dependency: aws_ssm_parameter.runtime_arn[&quot;billing&quot;] → module.agent[&quot;billing&quot;].aws_bedrockagentcore_agent_runtime.this</title>
+</g>
+<g class="edge-group">
+<path d="M794.0,190.0 L794.0,204.0 Q794.0,210.0 788.0,210.0 L604.0,210.0 Q598.0,210.0 598.0,216.0 L598.0,498.0" fill="none" stroke="#ef4444" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-boundary)" filter="url(#glow)" class="edge" data-type="dependency" data-boundary="true"/>
+<title>Trust boundary crossing: private → management
+Data should be encrypted, authenticated, and validated</title>
+</g>
+<g class="edge-group">
+<path d="M774.0,190.0 L774.0,194.0 Q774.0,198.0 770.0,198.0 L202.0,198.0 Q196.0,198.0 196.0,204.0 L196.0,230.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>Dependency: aws_ssm_parameter.runtime_arn[&quot;support&quot;] → module.agent[&quot;support&quot;].aws_bedrockagentcore_agent_runtime.this</title>
+</g>
+<g class="edge-group">
+<path d="M990.0,190.0 L990.0,478.0 Q990.0,484.0 984.0,484.0 L232.0,484.0 Q226.0,484.0 226.0,490.0 L226.0,498.0" fill="none" stroke="#ef4444" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-boundary)" filter="url(#glow)" class="edge" data-type="dependency" data-boundary="true"/>
+<title>Trust boundary crossing: private → management
+Data should be encrypted, authenticated, and validated</title>
+</g>
+<g class="edge-group">
+<path d="M206.0,364.0 L206.0,346.0 Q206.0,340.0 212.0,340.0 L283.0,340.0 Q289.0,340.0 289.0,334.0 L289.0,216.0 Q289.0,210.0 283.0,210.0 L192.0,210.0 Q186.0,210.0 186.0,204.0 L186.0,190.0" fill="none" stroke="#ef4444" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-boundary)" filter="url(#glow)" class="edge" data-type="dependency" data-boundary="true"/>
+<title>Trust boundary crossing: data → private
+Data should be encrypted, authenticated, and validated</title>
+</g>
+<g class="edge-group">
+<path d="M402.0,498.0 L402.0,442.0 Q402.0,436.0 396.0,436.0 L202.0,436.0 Q196.0,436.0 196.0,430.0 L196.0,418.0" fill="none" stroke="#ef4444" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-boundary)" filter="url(#glow)" class="edge" data-type="dependency" data-boundary="true"/>
+<title>Trust boundary crossing: management → data
+Data should be encrypted, authenticated, and validated</title>
+</g>
+<g class="edge-group">
+<path d="M312.0,525.0 L276.0,525.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>Dependency: module.agent[&quot;billing&quot;].module.role.aws_iam_role_policy.memory → module.agent[&quot;billing&quot;].module.role.aws_iam_role.this</title>
+</g>
+<g class="edge-group">
+<path d="M196.0,284.0 L196.0,296.0 Q196.0,302.0 202.0,302.0 L572.0,302.0 Q578.0,302.0 578.0,308.0 L578.0,498.0" fill="none" stroke="#ef4444" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-boundary)" filter="url(#glow)" class="edge" data-type="dependency" data-boundary="true"/>
+<title>Trust boundary crossing: private → management
+Data should be encrypted, authenticated, and validated</title>
+</g>
+<g class="edge-group">
+<path d="M392.0,364.0 L392.0,210.0 Q392.0,204.0 386.0,204.0 L212.0,204.0 Q206.0,204.0 206.0,198.0 L206.0,190.0" fill="none" stroke="#ef4444" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-boundary)" filter="url(#glow)" class="edge" data-type="dependency" data-boundary="true"/>
+<title>Trust boundary crossing: data → private
+Data should be encrypted, authenticated, and validated</title>
+</g>
+<g class="edge-group">
+<path d="M784.0,498.0 L784.0,432.0 Q784.0,426.0 778.0,426.0 L396.0,426.0 Q392.0,426.0 392.0,422.0 L392.0,418.0" fill="none" stroke="#ef4444" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow-boundary)" filter="url(#glow)" class="edge" data-type="dependency" data-boundary="true"/>
+<title>Trust boundary crossing: management → data
+Data should be encrypted, authenticated, and validated</title>
+</g>
+<g class="edge-group">
+<path d="M704.0,525.0 L668.0,525.0" fill="none" stroke="#94a3b8" stroke-width="1" stroke-linejoin="round" marker-end="url(#arrow-dependency)" class="edge" data-type="dependency" data-boundary="false"/>
+<title>Dependency: module.agent[&quot;support&quot;].module.role.aws_iam_role_policy.memory → module.agent[&quot;support&quot;].module.role.aws_iam_role.this</title>
+</g>
+<g class="node" data-id="aws_kms_key.memory" filter="url(#shadow)">
+<rect x="116" y="136" width="160" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="196" y="157" fill="#94a3b8" font-size="8" text-anchor="middle">aws_kms_key</text>
+<text x="196" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">memory</text>
+<title>aws_kms_key.memory
+Zone: PRIVATE | Category: unknown
+
+1 threats:
+  LOW - KMS key without deletion protection (Denial of Service)</title>
+<circle cx="266" cy="132" r="7" fill="#3b82f6"/><text x="266" y="136" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">1</text>
+</g>
+<g class="node" data-id="aws_ssm_parameter.billing_role_arn" filter="url(#shadow)">
+<rect x="312" y="136" width="160" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="392" y="157" fill="#94a3b8" font-size="8" text-anchor="middle">aws_ssm_parameter</text>
+<text x="392" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">billing_role_arn</text>
+<title>aws_ssm_parameter.billing_role_arn
+Zone: PRIVATE | Category: unknown
+
+4 threats:
+  HIGH - SSM parameter not encrypted (Info Disclosure)
+  MEDIUM - Trust boundary crossing: private -&gt; management (Tampering)
+  LOW - SSM parameter without description (Repudiation)
+  LOW - SSM parameter without allowed pattern (Tampering)</title>
+<circle cx="462" cy="132" r="7" fill="#f97316"/><text x="462" y="136" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">4</text>
+</g>
+<g class="node" data-id="aws_ssm_parameter.runtime_arn[&quot;billing&quot;]" filter="url(#shadow)">
+<rect x="508" y="136" width="160" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="588" y="157" fill="#94a3b8" font-size="8" text-anchor="middle">aws_ssm_parameter</text>
+<text x="588" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">runtime_arn[&quot;billing&quot;]</text>
+<title>aws_ssm_parameter.runtime_arn[&quot;billing&quot;]
+Zone: PRIVATE | Category: unknown
+
+4 threats:
+  HIGH - SSM parameter not encrypted (Info Disclosure)
+  MEDIUM - Trust boundary crossing: private -&gt; management (Tampering)
+  LOW - SSM parameter without description (Repudiation)
+  LOW - SSM parameter without allowed pattern (Tampering)</title>
+<circle cx="658" cy="132" r="7" fill="#f97316"/><text x="658" y="136" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">4</text>
+</g>
+<g class="node" data-id="aws_ssm_parameter.runtime_arn[&quot;support&quot;]" filter="url(#shadow)">
+<rect x="704" y="136" width="160" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="784" y="157" fill="#94a3b8" font-size="8" text-anchor="middle">aws_ssm_parameter</text>
+<text x="784" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">runtime_arn[&quot;support&quot;]</text>
+<title>aws_ssm_parameter.runtime_arn[&quot;support&quot;]
+Zone: PRIVATE | Category: unknown
+
+4 threats:
+  HIGH - SSM parameter not encrypted (Info Disclosure)
+  MEDIUM - Trust boundary crossing: private -&gt; management (Tampering)
+  LOW - SSM parameter without description (Repudiation)
+  LOW - SSM parameter without allowed pattern (Tampering)</title>
+<circle cx="854" cy="132" r="7" fill="#f97316"/><text x="854" y="136" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">4</text>
+</g>
+<g class="node" data-id="module.agent[&quot;billing&quot;].aws_bedrockagentcore_agent_runtime.this" filter="url(#shadow)">
+<rect x="900" y="136" width="160" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="980" y="157" fill="#94a3b8" font-size="8" text-anchor="middle">aws_bedrockagentcor...</text>
+<text x="980" y="173" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">this</text>
+<title>module.agent[&quot;billing&quot;].aws_bedrockagentcore_agent_runtime.this
+Zone: PRIVATE | Category: serverless
+
+2 threats:
+  MEDIUM - Trust boundary crossing: private -&gt; management (Tampering)
+  INFO - AgentCore runtime in PUBLIC network mode (Info Disclosure)</title>
+<circle cx="1050" cy="132" r="7" fill="#eab308"/><text x="1050" y="136" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" data-id="module.agent[&quot;support&quot;].aws_bedrockagentcore_agent_runtime.this" filter="url(#shadow)">
+<rect x="116" y="230" width="160" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="196" y="251" fill="#94a3b8" font-size="8" text-anchor="middle">aws_bedrockagentcor...</text>
+<text x="196" y="267" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">this</text>
+<title>module.agent[&quot;support&quot;].aws_bedrockagentcore_agent_runtime.this
+Zone: PRIVATE | Category: serverless
+
+2 threats:
+  MEDIUM - Trust boundary crossing: private -&gt; management (Tampering)
+  INFO - AgentCore runtime in PUBLIC network mode (Info Disclosure)</title>
+<circle cx="266" cy="226" r="7" fill="#eab308"/><text x="266" y="230" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">2</text>
+</g>
+<g class="node" data-id="module.agent[&quot;billing&quot;].aws_bedrockagentcore_memory.this" filter="url(#shadow)">
+<rect x="116" y="370" width="160" height="42" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="196" cy="370" rx="80.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="196" cy="412" rx="80.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="196" y="385" fill="#94a3b8" font-size="8" text-anchor="middle">aws_bedrockagentcor...</text>
+<text x="196" y="401" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">this</text>
+<title>module.agent[&quot;billing&quot;].aws_bedrockagentcore_memory.this
+Zone: DATA | Category: database
+
+1 threats:
+  MEDIUM - Trust boundary crossing: data -&gt; private (Tampering)</title>
+<circle cx="266" cy="360" r="7" fill="#eab308"/><text x="266" y="364" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">1</text>
+</g>
+<g class="node" data-id="module.agent[&quot;support&quot;].aws_bedrockagentcore_memory.this" filter="url(#shadow)">
+<rect x="312" y="370" width="160" height="42" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="392" cy="370" rx="80.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><ellipse cx="392" cy="412" rx="80.0" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="392" y="385" fill="#94a3b8" font-size="8" text-anchor="middle">aws_bedrockagentcor...</text>
+<text x="392" y="401" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">this</text>
+<title>module.agent[&quot;support&quot;].aws_bedrockagentcore_memory.this
+Zone: DATA | Category: database
+
+1 threats:
+  MEDIUM - Trust boundary crossing: data -&gt; private (Tampering)</title>
+<circle cx="462" cy="360" r="7" fill="#eab308"/><text x="462" y="364" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">1</text>
+</g>
+<g class="node" data-id="module.agent[&quot;billing&quot;].module.role.aws_iam_role.this" filter="url(#shadow)">
+<rect x="116" y="498" width="160" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="119" y="501" width="154" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="196" y="519" fill="#94a3b8" font-size="8" text-anchor="middle">aws_iam_role</text>
+<text x="196" y="535" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">this</text>
+<title>module.agent[&quot;billing&quot;].module.role.aws_iam_role.this
+Zone: MANAGEMENT | Category: iam
+
+1 threats:
+  MEDIUM - AgentCore execution role trust policy without source conditions (Spoofing)</title>
+<circle cx="266" cy="494" r="7" fill="#eab308"/><text x="266" y="498" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">1</text>
+</g>
+<g class="node" data-id="module.agent[&quot;billing&quot;].module.role.aws_iam_role_policy.memory" filter="url(#shadow)">
+<rect x="312" y="498" width="160" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="315" y="501" width="154" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="392" y="519" fill="#94a3b8" font-size="8" text-anchor="middle">aws_iam_role_policy</text>
+<text x="392" y="535" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">memory</text>
+<title>module.agent[&quot;billing&quot;].module.role.aws_iam_role_policy.memory
+Zone: MANAGEMENT | Category: iam
+
+1 threats:
+  MEDIUM - Trust boundary crossing: management -&gt; data (Tampering)</title>
+<circle cx="462" cy="494" r="7" fill="#eab308"/><text x="462" y="498" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">1</text>
+</g>
+<g class="node" data-id="module.agent[&quot;support&quot;].module.role.aws_iam_role.this" filter="url(#shadow)">
+<rect x="508" y="498" width="160" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="511" y="501" width="154" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="588" y="519" fill="#94a3b8" font-size="8" text-anchor="middle">aws_iam_role</text>
+<text x="588" y="535" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">this</text>
+<title>module.agent[&quot;support&quot;].module.role.aws_iam_role.this
+Zone: MANAGEMENT | Category: iam
+
+1 threats:
+  MEDIUM - AgentCore execution role trust policy without source conditions (Spoofing)</title>
+<circle cx="658" cy="494" r="7" fill="#eab308"/><text x="658" y="498" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">1</text>
+</g>
+<g class="node" data-id="module.agent[&quot;support&quot;].module.role.aws_iam_role_policy.memory" filter="url(#shadow)">
+<rect x="704" y="498" width="160" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="707" y="501" width="154" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="784" y="519" fill="#94a3b8" font-size="8" text-anchor="middle">aws_iam_role_policy</text>
+<text x="784" y="535" fill="#1e293b" font-size="11" font-weight="600" text-anchor="middle">memory</text>
+<title>module.agent[&quot;support&quot;].module.role.aws_iam_role_policy.memory
+Zone: MANAGEMENT | Category: iam
+
+1 threats:
+  MEDIUM - Trust boundary crossing: management -&gt; data (Tampering)</title>
+<circle cx="854" cy="494" r="7" fill="#eab308"/><text x="854" y="498" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">1</text>
+</g>
+<g class="edge-overlays">
+<g class="edge-label-group"><title>Trust boundary crossing: private → management
+Data should be encrypted, authenticated, and validated</title><rect class="edge-label-bg" x="686.4" y="476.0" width="127.2" height="16.0" rx="3" fill="#ffffff" stroke="#fca5a5" stroke-width="1"/><text x="750.0" y="487.2" fill="#dc2626" font-size="9" font-weight="600" text-anchor="middle" class="edge-label">PRIVATE → MANAGEMENT</text></g>
+<g class="edge-label-group"><title>Trust boundary crossing: private → management
+Data should be encrypted, authenticated, and validated</title><rect class="edge-label-bg" x="444.4" y="466.0" width="127.2" height="16.0" rx="3" fill="#ffffff" stroke="#fca5a5" stroke-width="1"/><text x="508.0" y="477.2" fill="#dc2626" font-size="9" font-weight="600" text-anchor="middle" class="edge-label">PRIVATE → MANAGEMENT</text></g>
+<g class="edge-label-group"><title>Trust boundary crossing: private → management
+Data should be encrypted, authenticated, and validated</title><rect class="edge-label-bg" x="412.4" y="294.0" width="127.2" height="16.0" rx="3" fill="#ffffff" stroke="#fca5a5" stroke-width="1"/><text x="476.0" y="305.2" fill="#dc2626" font-size="9" font-weight="600" text-anchor="middle" class="edge-label">PRIVATE → MANAGEMENT</text></g>
+<g class="edge-label-group"><title>Trust boundary crossing: private → management
+Data should be encrypted, authenticated, and validated</title><rect class="edge-label-bg" x="235.4" y="331.0" width="127.2" height="16.0" rx="3" fill="#ffffff" stroke="#fca5a5" stroke-width="1"/><text x="299.0" y="342.2" fill="#dc2626" font-size="9" font-weight="600" text-anchor="middle" class="edge-label">PRIVATE → MANAGEMENT</text></g>
+<g class="edge-label-group"><title>Trust boundary crossing: private → management
+Data should be encrypted, authenticated, and validated</title><rect class="edge-label-bg" x="534.4" y="236.0" width="127.2" height="16.0" rx="3" fill="#ffffff" stroke="#fca5a5" stroke-width="1"/><text x="598.0" y="247.2" fill="#dc2626" font-size="9" font-weight="600" text-anchor="middle" class="edge-label">PRIVATE → MANAGEMENT</text></g>
+<g class="edge-label-group"><title>Trust boundary crossing: management → data
+Data should be encrypted, authenticated, and validated</title><rect class="edge-label-bg" x="605.6" y="418.0" width="112.8" height="16.0" rx="3" fill="#ffffff" stroke="#fca5a5" stroke-width="1"/><text x="662.0" y="429.2" fill="#dc2626" font-size="9" font-weight="600" text-anchor="middle" class="edge-label">MANAGEMENT → DATA</text></g>
+<g class="edge-label-group"><title>Trust boundary crossing: data → private
+Data should be encrypted, authenticated, and validated</title><rect class="edge-label-bg" x="243.1" y="289.0" width="91.8" height="16.0" rx="3" fill="#ffffff" stroke="#fca5a5" stroke-width="1"/><text x="289.0" y="300.2" fill="#dc2626" font-size="9" font-weight="600" text-anchor="middle" class="edge-label">DATA → PRIVATE</text></g>
+<g class="edge-label-group"><title>Trust boundary crossing: data → private
+Data should be encrypted, authenticated, and validated</title><rect class="edge-label-bg" x="296.1" y="196.0" width="91.8" height="16.0" rx="3" fill="#ffffff" stroke="#fca5a5" stroke-width="1"/><text x="342.0" y="207.2" fill="#dc2626" font-size="9" font-weight="600" text-anchor="middle" class="edge-label">DATA → PRIVATE</text></g>
+<g class="edge-label-group"><title>Trust boundary crossing: management → data
+Data should be encrypted, authenticated, and validated</title><rect class="edge-label-bg" x="265.6" y="428.0" width="112.8" height="16.0" rx="3" fill="#ffffff" stroke="#fca5a5" stroke-width="1"/><text x="322.0" y="439.2" fill="#dc2626" font-size="9" font-weight="600" text-anchor="middle" class="edge-label">MANAGEMENT → DATA</text></g>
+</g>
+
+<g class="threat-table">
+<text x="16" y="610" fill="#1e293b" font-size="12" font-weight="600">Threat Findings</text>
+<rect x="16" y="620" width="1104" height="28" rx="4" fill="#1e293b"/>
+<text x="24" y="638" fill="#ffffff" font-size="9" font-weight="600">Severity</text>
+<text x="90" y="638" fill="#ffffff" font-size="9" font-weight="600">Resource</text>
+<text x="277" y="638" fill="#ffffff" font-size="9" font-weight="600">Threat</text>
+<text x="497" y="638" fill="#ffffff" font-size="9" font-weight="600">Description</text>
+<text x="734" y="638" fill="#ffffff" font-size="9" font-weight="600">ATT&amp;CK Technique</text>
+<text x="938" y="638" fill="#ffffff" font-size="9" font-weight="600">STRIDE Category</text>
+<text x="1070" y="638" fill="#ffffff" font-size="9" font-weight="600">Source</text>
+<g class="threat-row"><rect x="16" y="648" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="660" r="3" fill="#f97316"/>
+<text x="36" y="662" fill="#f97316" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="662" fill="#475569" font-size="9">aws_ssm_parameter.billing_role...</text>
+<text x="277" y="662" fill="#1e293b" font-size="9">SSM parameter not encrypted</text>
+<text x="497" y="662" fill="#64748b" font-size="8" class="threat-desc">The SSM parameter is stored as a String inst...</text>
+<text x="734" y="662" fill="#7c3aed" font-size="8" class="threat-mitre">T1552.001: Unsecured Credentials: Cre...</text>
+<text x="938" y="662" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1070" y="662" fill="#94a3b8" font-size="9">rule</text>
+<title>SSM parameter not encrypted: The SSM parameter is stored as a String instead of SecureString. Parameter values are visible in plaintext to anyone with read access.
+
+Mitigation: Use SecureString type for sensitive parameter values.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="668" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="680" r="3" fill="#f97316"/>
+<text x="36" y="682" fill="#f97316" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="682" fill="#475569" font-size="9">aws_ssm_parameter.runtime_arn[...</text>
+<text x="277" y="682" fill="#1e293b" font-size="9">SSM parameter not encrypted</text>
+<text x="497" y="682" fill="#64748b" font-size="8" class="threat-desc">The SSM parameter is stored as a String inst...</text>
+<text x="734" y="682" fill="#7c3aed" font-size="8" class="threat-mitre">T1552.001: Unsecured Credentials: Cre...</text>
+<text x="938" y="682" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1070" y="682" fill="#94a3b8" font-size="9">rule</text>
+<title>SSM parameter not encrypted: The SSM parameter is stored as a String instead of SecureString. Parameter values are visible in plaintext to anyone with read access.
+
+Mitigation: Use SecureString type for sensitive parameter values.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="688" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="700" r="3" fill="#f97316"/>
+<text x="36" y="702" fill="#f97316" font-size="9" font-weight="600">HIGH</text>
+<text x="90" y="702" fill="#475569" font-size="9">aws_ssm_parameter.runtime_arn[...</text>
+<text x="277" y="702" fill="#1e293b" font-size="9">SSM parameter not encrypted</text>
+<text x="497" y="702" fill="#64748b" font-size="8" class="threat-desc">The SSM parameter is stored as a String inst...</text>
+<text x="734" y="702" fill="#7c3aed" font-size="8" class="threat-mitre">T1552.001: Unsecured Credentials: Cre...</text>
+<text x="938" y="702" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1070" y="702" fill="#94a3b8" font-size="9">rule</text>
+<title>SSM parameter not encrypted: The SSM parameter is stored as a String instead of SecureString. Parameter values are visible in plaintext to anyone with read access.
+
+Mitigation: Use SecureString type for sensitive parameter values.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="708" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="720" r="3" fill="#eab308"/>
+<text x="36" y="722" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="722" fill="#475569" font-size="9">module.agent[&quot;billing&quot;].module...</text>
+<text x="277" y="722" fill="#1e293b" font-size="9">AgentCore execution role trust polic...</text>
+<text x="497" y="722" fill="#64748b" font-size="8" class="threat-desc">The trust policy lets the AgentCore service ...</text>
+<text x="734" y="722" fill="#7c3aed" font-size="8" class="threat-mitre">T1078.004: Valid Accounts: Cloud Acco...</text>
+<text x="938" y="722" fill="#64748b" font-size="9">Spoofing</text>
+<text x="1070" y="722" fill="#94a3b8" font-size="9">rule</text>
+<title>AgentCore execution role trust policy without source conditions: The trust policy lets the AgentCore service assume the role in a statement that has neither a condition on aws:SourceAccount nor one on aws:SourceArn. The trust policy AWS documents carries both, and they are what keeps the service from assuming the role for a resource of another account. A condition on either key counts as a pin here, whatever its value: the value AWS documents for aws:SourceArn ends in a wildcard and covers every AgentCore resource of the account and Region, so a role that passes this rule is tied to the account, not to one resource.
+
+Mitigation: Add a StringEquals condition on aws:SourceAccount for this account and an ArnLike condition on aws:SourceArn, as AWS documents. To tie the role to one resource, name that resource&#x27;s ARN in aws:SourceArn in place of the documented wildcard.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="728" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="740" r="3" fill="#eab308"/>
+<text x="36" y="742" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="742" fill="#475569" font-size="9">module.agent[&quot;support&quot;].module...</text>
+<text x="277" y="742" fill="#1e293b" font-size="9">AgentCore execution role trust polic...</text>
+<text x="497" y="742" fill="#64748b" font-size="8" class="threat-desc">The trust policy lets the AgentCore service ...</text>
+<text x="734" y="742" fill="#7c3aed" font-size="8" class="threat-mitre">T1078.004: Valid Accounts: Cloud Acco...</text>
+<text x="938" y="742" fill="#64748b" font-size="9">Spoofing</text>
+<text x="1070" y="742" fill="#94a3b8" font-size="9">rule</text>
+<title>AgentCore execution role trust policy without source conditions: The trust policy lets the AgentCore service assume the role in a statement that has neither a condition on aws:SourceAccount nor one on aws:SourceArn. The trust policy AWS documents carries both, and they are what keeps the service from assuming the role for a resource of another account. A condition on either key counts as a pin here, whatever its value: the value AWS documents for aws:SourceArn ends in a wildcard and covers every AgentCore resource of the account and Region, so a role that passes this rule is tied to the account, not to one resource.
+
+Mitigation: Add a StringEquals condition on aws:SourceAccount for this account and an ArnLike condition on aws:SourceArn, as AWS documents. To tie the role to one resource, name that resource&#x27;s ARN in aws:SourceArn in place of the documented wildcard.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="748" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="760" r="3" fill="#eab308"/>
+<text x="36" y="762" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="762" fill="#475569" font-size="9">aws_ssm_parameter.billing_role...</text>
+<text x="277" y="762" fill="#1e293b" font-size="9">Trust boundary crossing: private -&gt; ...</text>
+<text x="497" y="762" fill="#64748b" font-size="8" class="threat-desc">Data flows from aws_ssm_parameter.billing_ro...</text>
+<text x="734" y="762" fill="#7c3aed" font-size="8" class="threat-mitre">T1040: Network Sniffing, T1557: Adver...</text>
+<text x="938" y="762" fill="#64748b" font-size="9">Tampering</text>
+<text x="1070" y="762" fill="#94a3b8" font-size="9">boundary</text>
+<title>Trust boundary crossing: private -&gt; management: Data flows from aws_ssm_parameter.billing_role_arn (private zone) to module.agent[&quot;billing&quot;].module.role.aws_iam_role.this (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.
+Mitigation: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.</title>
+</g>
+<g class="threat-row"><rect x="16" y="768" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="780" r="3" fill="#eab308"/>
+<text x="36" y="782" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="782" fill="#475569" font-size="9">aws_ssm_parameter.runtime_arn[...</text>
+<text x="277" y="782" fill="#1e293b" font-size="9">Trust boundary crossing: private -&gt; ...</text>
+<text x="497" y="782" fill="#64748b" font-size="8" class="threat-desc">Data flows from aws_ssm_parameter.runtime_ar...</text>
+<text x="734" y="782" fill="#7c3aed" font-size="8" class="threat-mitre">T1040: Network Sniffing, T1557: Adver...</text>
+<text x="938" y="782" fill="#64748b" font-size="9">Tampering</text>
+<text x="1070" y="782" fill="#94a3b8" font-size="9">boundary</text>
+<title>Trust boundary crossing: private -&gt; management: Data flows from aws_ssm_parameter.runtime_arn[&quot;billing&quot;] (private zone) to module.agent[&quot;billing&quot;].module.role.aws_iam_role.this (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.
+Mitigation: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.</title>
+</g>
+<g class="threat-row"><rect x="16" y="788" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="800" r="3" fill="#eab308"/>
+<text x="36" y="802" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="802" fill="#475569" font-size="9">aws_ssm_parameter.runtime_arn[...</text>
+<text x="277" y="802" fill="#1e293b" font-size="9">Trust boundary crossing: private -&gt; ...</text>
+<text x="497" y="802" fill="#64748b" font-size="8" class="threat-desc">Data flows from aws_ssm_parameter.runtime_ar...</text>
+<text x="734" y="802" fill="#7c3aed" font-size="8" class="threat-mitre">T1040: Network Sniffing, T1557: Adver...</text>
+<text x="938" y="802" fill="#64748b" font-size="9">Tampering</text>
+<text x="1070" y="802" fill="#94a3b8" font-size="9">boundary</text>
+<title>Trust boundary crossing: private -&gt; management: Data flows from aws_ssm_parameter.runtime_arn[&quot;support&quot;] (private zone) to module.agent[&quot;support&quot;].module.role.aws_iam_role.this (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.
+Mitigation: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.</title>
+</g>
+<g class="threat-row"><rect x="16" y="808" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="820" r="3" fill="#eab308"/>
+<text x="36" y="822" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="822" fill="#475569" font-size="9">module.agent[&quot;billing&quot;].aws_be...</text>
+<text x="277" y="822" fill="#1e293b" font-size="9">Trust boundary crossing: private -&gt; ...</text>
+<text x="497" y="822" fill="#64748b" font-size="8" class="threat-desc">Data flows from module.agent[&quot;billing&quot;].aws_...</text>
+<text x="734" y="822" fill="#7c3aed" font-size="8" class="threat-mitre">T1040: Network Sniffing, T1557: Adver...</text>
+<text x="938" y="822" fill="#64748b" font-size="9">Tampering</text>
+<text x="1070" y="822" fill="#94a3b8" font-size="9">boundary</text>
+<title>Trust boundary crossing: private -&gt; management: Data flows from module.agent[&quot;billing&quot;].aws_bedrockagentcore_agent_runtime.this (private zone) to module.agent[&quot;billing&quot;].module.role.aws_iam_role.this (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.
+Mitigation: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.</title>
+</g>
+<g class="threat-row"><rect x="16" y="828" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="840" r="3" fill="#eab308"/>
+<text x="36" y="842" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="842" fill="#475569" font-size="9">module.agent[&quot;billing&quot;].aws_be...</text>
+<text x="277" y="842" fill="#1e293b" font-size="9">Trust boundary crossing: data -&gt; pri...</text>
+<text x="497" y="842" fill="#64748b" font-size="8" class="threat-desc">Data flows from module.agent[&quot;billing&quot;].aws_...</text>
+<text x="734" y="842" fill="#7c3aed" font-size="8" class="threat-mitre">T1040: Network Sniffing, T1557: Adver...</text>
+<text x="938" y="842" fill="#64748b" font-size="9">Tampering</text>
+<text x="1070" y="842" fill="#94a3b8" font-size="9">boundary</text>
+<title>Trust boundary crossing: data -&gt; private: Data flows from module.agent[&quot;billing&quot;].aws_bedrockagentcore_memory.this (data zone) to aws_kms_key.memory (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.
+Mitigation: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.</title>
+</g>
+<g class="threat-row"><rect x="16" y="848" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="860" r="3" fill="#eab308"/>
+<text x="36" y="862" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="862" fill="#475569" font-size="9">module.agent[&quot;billing&quot;].module...</text>
+<text x="277" y="862" fill="#1e293b" font-size="9">Trust boundary crossing: management ...</text>
+<text x="497" y="862" fill="#64748b" font-size="8" class="threat-desc">Data flows from module.agent[&quot;billing&quot;].modu...</text>
+<text x="734" y="862" fill="#7c3aed" font-size="8" class="threat-mitre">T1040: Network Sniffing, T1557: Adver...</text>
+<text x="938" y="862" fill="#64748b" font-size="9">Tampering</text>
+<text x="1070" y="862" fill="#94a3b8" font-size="9">boundary</text>
+<title>Trust boundary crossing: management -&gt; data: Data flows from module.agent[&quot;billing&quot;].module.role.aws_iam_role_policy.memory (management zone) to module.agent[&quot;billing&quot;].aws_bedrockagentcore_memory.this (data zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.
+Mitigation: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.</title>
+</g>
+<g class="threat-row"><rect x="16" y="868" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="880" r="3" fill="#eab308"/>
+<text x="36" y="882" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="882" fill="#475569" font-size="9">module.agent[&quot;support&quot;].aws_be...</text>
+<text x="277" y="882" fill="#1e293b" font-size="9">Trust boundary crossing: private -&gt; ...</text>
+<text x="497" y="882" fill="#64748b" font-size="8" class="threat-desc">Data flows from module.agent[&quot;support&quot;].aws_...</text>
+<text x="734" y="882" fill="#7c3aed" font-size="8" class="threat-mitre">T1040: Network Sniffing, T1557: Adver...</text>
+<text x="938" y="882" fill="#64748b" font-size="9">Tampering</text>
+<text x="1070" y="882" fill="#94a3b8" font-size="9">boundary</text>
+<title>Trust boundary crossing: private -&gt; management: Data flows from module.agent[&quot;support&quot;].aws_bedrockagentcore_agent_runtime.this (private zone) to module.agent[&quot;support&quot;].module.role.aws_iam_role.this (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.
+Mitigation: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.</title>
+</g>
+<g class="threat-row"><rect x="16" y="888" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="900" r="3" fill="#eab308"/>
+<text x="36" y="902" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="902" fill="#475569" font-size="9">module.agent[&quot;support&quot;].aws_be...</text>
+<text x="277" y="902" fill="#1e293b" font-size="9">Trust boundary crossing: data -&gt; pri...</text>
+<text x="497" y="902" fill="#64748b" font-size="8" class="threat-desc">Data flows from module.agent[&quot;support&quot;].aws_...</text>
+<text x="734" y="902" fill="#7c3aed" font-size="8" class="threat-mitre">T1040: Network Sniffing, T1557: Adver...</text>
+<text x="938" y="902" fill="#64748b" font-size="9">Tampering</text>
+<text x="1070" y="902" fill="#94a3b8" font-size="9">boundary</text>
+<title>Trust boundary crossing: data -&gt; private: Data flows from module.agent[&quot;support&quot;].aws_bedrockagentcore_memory.this (data zone) to aws_kms_key.memory (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.
+Mitigation: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.</title>
+</g>
+<g class="threat-row"><rect x="16" y="908" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="920" r="3" fill="#eab308"/>
+<text x="36" y="922" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="922" fill="#475569" font-size="9">module.agent[&quot;support&quot;].module...</text>
+<text x="277" y="922" fill="#1e293b" font-size="9">Trust boundary crossing: management ...</text>
+<text x="497" y="922" fill="#64748b" font-size="8" class="threat-desc">Data flows from module.agent[&quot;support&quot;].modu...</text>
+<text x="734" y="922" fill="#7c3aed" font-size="8" class="threat-mitre">T1040: Network Sniffing, T1557: Adver...</text>
+<text x="938" y="922" fill="#64748b" font-size="9">Tampering</text>
+<text x="1070" y="922" fill="#94a3b8" font-size="9">boundary</text>
+<title>Trust boundary crossing: management -&gt; data: Data flows from module.agent[&quot;support&quot;].module.role.aws_iam_role_policy.memory (management zone) to module.agent[&quot;support&quot;].aws_bedrockagentcore_memory.this (data zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.
+Mitigation: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.</title>
+</g>
+<g class="threat-row"><rect x="16" y="928" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="940" r="3" fill="#3b82f6"/>
+<text x="36" y="942" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="942" fill="#475569" font-size="9">aws_kms_key.memory</text>
+<text x="277" y="942" fill="#1e293b" font-size="9">KMS key without deletion protection</text>
+<text x="497" y="942" fill="#64748b" font-size="8" class="threat-desc">The KMS key does not have deletion window co...</text>
+<text x="734" y="942" fill="#7c3aed" font-size="8" class="threat-mitre">T1485: Data Destruction</text>
+<text x="938" y="942" fill="#64748b" font-size="9">Denial of Service</text>
+<text x="1070" y="942" fill="#94a3b8" font-size="9">rule</text>
+<title>KMS key without deletion protection: The KMS key does not have deletion window configured to prevent accidental deletion.
+
+Mitigation: Set deletion_window_in_days to at least 7 days.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="948" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="960" r="3" fill="#3b82f6"/>
+<text x="36" y="962" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="962" fill="#475569" font-size="9">aws_ssm_parameter.billing_role...</text>
+<text x="277" y="962" fill="#1e293b" font-size="9">SSM parameter without description</text>
+<text x="497" y="962" fill="#64748b" font-size="8" class="threat-desc">The SSM parameter lacks a description. Witho...</text>
+<text x="734" y="962" fill="#7c3aed" font-size="8" class="threat-mitre">T1078: Valid Accounts</text>
+<text x="938" y="962" fill="#64748b" font-size="9">Repudiation</text>
+<text x="1070" y="962" fill="#94a3b8" font-size="9">rule</text>
+<title>SSM parameter without description: The SSM parameter lacks a description. Without descriptions, the purpose and owner of parameters is unclear.
+
+Mitigation: Add a description to document the parameter&#x27;s purpose and owner.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="968" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="980" r="3" fill="#3b82f6"/>
+<text x="36" y="982" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="982" fill="#475569" font-size="9">aws_ssm_parameter.billing_role...</text>
+<text x="277" y="982" fill="#1e293b" font-size="9">SSM parameter without allowed pattern</text>
+<text x="497" y="982" fill="#64748b" font-size="8" class="threat-desc">The SSM parameter does not define an allowed...</text>
+<text x="734" y="982" fill="#7c3aed" font-size="8" class="threat-mitre">T1565.001: Data Manipulation: Stored ...</text>
+<text x="938" y="982" fill="#64748b" font-size="9">Tampering</text>
+<text x="1070" y="982" fill="#94a3b8" font-size="9">rule</text>
+<title>SSM parameter without allowed pattern: The SSM parameter does not define an allowed pattern constraint. Invalid values could be stored without validation.
+
+Mitigation: Define an allowed_pattern to validate parameter values.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="988" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="1000" r="3" fill="#3b82f6"/>
+<text x="36" y="1002" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1002" fill="#475569" font-size="9">aws_ssm_parameter.runtime_arn[...</text>
+<text x="277" y="1002" fill="#1e293b" font-size="9">SSM parameter without description</text>
+<text x="497" y="1002" fill="#64748b" font-size="8" class="threat-desc">The SSM parameter lacks a description. Witho...</text>
+<text x="734" y="1002" fill="#7c3aed" font-size="8" class="threat-mitre">T1078: Valid Accounts</text>
+<text x="938" y="1002" fill="#64748b" font-size="9">Repudiation</text>
+<text x="1070" y="1002" fill="#94a3b8" font-size="9">rule</text>
+<title>SSM parameter without description: The SSM parameter lacks a description. Without descriptions, the purpose and owner of parameters is unclear.
+
+Mitigation: Add a description to document the parameter&#x27;s purpose and owner.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1008" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="1020" r="3" fill="#3b82f6"/>
+<text x="36" y="1022" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1022" fill="#475569" font-size="9">aws_ssm_parameter.runtime_arn[...</text>
+<text x="277" y="1022" fill="#1e293b" font-size="9">SSM parameter without allowed pattern</text>
+<text x="497" y="1022" fill="#64748b" font-size="8" class="threat-desc">The SSM parameter does not define an allowed...</text>
+<text x="734" y="1022" fill="#7c3aed" font-size="8" class="threat-mitre">T1565.001: Data Manipulation: Stored ...</text>
+<text x="938" y="1022" fill="#64748b" font-size="9">Tampering</text>
+<text x="1070" y="1022" fill="#94a3b8" font-size="9">rule</text>
+<title>SSM parameter without allowed pattern: The SSM parameter does not define an allowed pattern constraint. Invalid values could be stored without validation.
+
+Mitigation: Define an allowed_pattern to validate parameter values.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1028" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="1040" r="3" fill="#3b82f6"/>
+<text x="36" y="1042" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1042" fill="#475569" font-size="9">aws_ssm_parameter.runtime_arn[...</text>
+<text x="277" y="1042" fill="#1e293b" font-size="9">SSM parameter without description</text>
+<text x="497" y="1042" fill="#64748b" font-size="8" class="threat-desc">The SSM parameter lacks a description. Witho...</text>
+<text x="734" y="1042" fill="#7c3aed" font-size="8" class="threat-mitre">T1078: Valid Accounts</text>
+<text x="938" y="1042" fill="#64748b" font-size="9">Repudiation</text>
+<text x="1070" y="1042" fill="#94a3b8" font-size="9">rule</text>
+<title>SSM parameter without description: The SSM parameter lacks a description. Without descriptions, the purpose and owner of parameters is unclear.
+
+Mitigation: Add a description to document the parameter&#x27;s purpose and owner.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1048" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="1060" r="3" fill="#3b82f6"/>
+<text x="36" y="1062" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1062" fill="#475569" font-size="9">aws_ssm_parameter.runtime_arn[...</text>
+<text x="277" y="1062" fill="#1e293b" font-size="9">SSM parameter without allowed pattern</text>
+<text x="497" y="1062" fill="#64748b" font-size="8" class="threat-desc">The SSM parameter does not define an allowed...</text>
+<text x="734" y="1062" fill="#7c3aed" font-size="8" class="threat-mitre">T1565.001: Data Manipulation: Stored ...</text>
+<text x="938" y="1062" fill="#64748b" font-size="9">Tampering</text>
+<text x="1070" y="1062" fill="#94a3b8" font-size="9">rule</text>
+<title>SSM parameter without allowed pattern: The SSM parameter does not define an allowed pattern constraint. Invalid values could be stored without validation.
+
+Mitigation: Define an allowed_pattern to validate parameter values.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1068" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="1080" r="3" fill="#94a3b8"/>
+<text x="36" y="1082" fill="#94a3b8" font-size="9" font-weight="600">INFO</text>
+<text x="90" y="1082" fill="#475569" font-size="9">module.agent[&quot;billing&quot;].aws_be...</text>
+<text x="277" y="1082" fill="#1e293b" font-size="9">AgentCore runtime in PUBLIC network ...</text>
+<text x="497" y="1082" fill="#64748b" font-size="8" class="threat-desc">A hardening recommendation. The runtime or h...</text>
+<text x="734" y="1082" fill="#7c3aed" font-size="8" class="threat-mitre">T1567: Exfiltration Over Web Service</text>
+<text x="938" y="1082" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1070" y="1082" fill="#94a3b8" font-size="9">rule</text>
+<title>AgentCore runtime in PUBLIC network mode: A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC&#x27;s subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account&#x27;s network controls applies. Code in the microVM can read the execution role&#x27;s credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.
+
+Mitigation: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.
+</title>
+</g>
+<g class="threat-row"><rect x="16" y="1088" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="1100" r="3" fill="#94a3b8"/>
+<text x="36" y="1102" fill="#94a3b8" font-size="9" font-weight="600">INFO</text>
+<text x="90" y="1102" fill="#475569" font-size="9">module.agent[&quot;support&quot;].aws_be...</text>
+<text x="277" y="1102" fill="#1e293b" font-size="9">AgentCore runtime in PUBLIC network ...</text>
+<text x="497" y="1102" fill="#64748b" font-size="8" class="threat-desc">A hardening recommendation. The runtime or h...</text>
+<text x="734" y="1102" fill="#7c3aed" font-size="8" class="threat-mitre">T1567: Exfiltration Over Web Service</text>
+<text x="938" y="1102" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="1070" y="1102" fill="#94a3b8" font-size="9">rule</text>
+<title>AgentCore runtime in PUBLIC network mode: A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC&#x27;s subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account&#x27;s network controls applies. Code in the microVM can read the execution role&#x27;s credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.
+
+Mitigation: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.
+</title>
+</g>
+</g>
+<g class="legend">
+<rect x="0" y="1120" width="1136" height="140" fill="#f8fafc"/>
+<line x1="0" y1="1120" x2="1136" y2="1120" stroke="#e2e8f0" stroke-width="1"/>
+<text x="24" y="1140" fill="#1e293b" font-size="10" font-weight="600">Node Shapes</text>
+<rect x="24" y="1151" width="18" height="12" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="48" y="1161" fill="#64748b" font-size="9">Process (compute, serverless, container)</text>
+<rect x="24" y="1174" width="18" height="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<ellipse cx="33" cy="1174" rx="9" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<ellipse cx="33" cy="1182" rx="9" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="48" y="1181" fill="#64748b" font-size="9">Data Store (storage, database)</text>
+<polygon points="33.0,1192.0 42.0,1198.0 33.0,1204.0 24.0,1198.0" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="48" y="1201" fill="#64748b" font-size="9">Data Flow (network, cdn, messaging)</text>
+<rect x="24" y="1211" width="18" height="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<rect x="26" y="1213" width="14" height="8" fill="none" stroke="#cbd5e1" stroke-width="0.8"/>
+<text x="48" y="1221" fill="#64748b" font-size="9">External Entity (IAM)</text>
+<text x="244" y="1140" fill="#1e293b" font-size="10" font-weight="600">Edge Types</text>
+<line x1="244" y1="1158" x2="274" y2="1158" stroke="#94a3b8" stroke-width="1"/>
+<polygon points="274,1155.0 280,1158.0 274,1161.0" fill="#94a3b8"/>
+<text x="286" y="1161" fill="#64748b" font-size="9">Dependency</text>
+<line x1="244" y1="1174" x2="274" y2="1174" stroke="#64748b" stroke-width="1.5"/>
+<polygon points="274,1171.0 280,1174.0 274,1177.0" fill="#64748b"/>
+<text x="286" y="1177" fill="#64748b" font-size="9">Containment</text>
+<line x1="244" y1="1190" x2="274" y2="1190" stroke="#3b82f6" stroke-width="1" stroke-dasharray="4,3"/>
+<polygon points="274,1187.0 280,1190.0 274,1193.0" fill="#3b82f6"/>
+<text x="286" y="1193" fill="#64748b" font-size="9">Network Flow</text>
+<line x1="244" y1="1206" x2="274" y2="1206" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2"/>
+<polygon points="274,1203.0 280,1206.0 274,1209.0" fill="#f97316"/>
+<text x="286" y="1209" fill="#64748b" font-size="9">IAM Binding</text>
+<line x1="244" y1="1222" x2="274" y2="1222" stroke="#22c55e" stroke-width="1.5"/>
+<polygon points="274,1219.0 280,1222.0 274,1225.0" fill="#22c55e"/>
+<text x="286" y="1225" fill="#64748b" font-size="9">Data Flow</text>
+<line x1="244" y1="1238" x2="274" y2="1238" stroke="#ef4444" stroke-width="2" filter="url(#glow)"/>
+<polygon points="274,1235.0 280,1238.0 274,1241.0" fill="#ef4444"/>
+<text x="286" y="1241" fill="#ef4444" font-size="9" font-weight="600">Trust Boundary Crossing</text>
+<text x="464" y="1140" fill="#1e293b" font-size="10" font-weight="600">Severity Badges</text>
+<circle cx="470" cy="1158" r="5" fill="#ef4444"/>
+<text x="480" y="1161" fill="#64748b" font-size="9">Critical</text>
+<circle cx="470" cy="1174" r="5" fill="#f97316"/>
+<text x="480" y="1177" fill="#64748b" font-size="9">High</text>
+<circle cx="470" cy="1190" r="5" fill="#eab308"/>
+<text x="480" y="1193" fill="#64748b" font-size="9">Medium</text>
+<circle cx="470" cy="1206" r="5" fill="#3b82f6"/>
+<text x="480" y="1209" fill="#64748b" font-size="9">Low</text>
+<text x="464" y="1228" fill="#94a3b8" font-size="8">Badge number = threat count on resource</text>
+<text x="1120" y="1252" fill="#cbd5e1" font-size="9" text-anchor="end">Generated by ThreatCode</text>
+</g>
+</svg>

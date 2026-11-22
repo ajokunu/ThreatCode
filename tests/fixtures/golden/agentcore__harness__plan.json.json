@@ -1,0 +1,577 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.coordinator",
+      "source_zone": "private",
+      "target": "aws_iam_role_policy.coordinator",
+      "target_zone": "management",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_bedrockagentcore_agent_runtime.coordinator",
+      "source_zone": null,
+      "target": "aws_bedrockagentcore_harness.research",
+      "target_zone": null,
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.coordinator",
+      "source_zone": "private",
+      "target": "aws_iam_role.coordinator",
+      "target_zone": "management",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_harness.research",
+      "source_zone": "private",
+      "target": "aws_iam_role_policy.research_harness",
+      "target_zone": "management",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_harness.research",
+      "source_zone": "private",
+      "target": "aws_iam_role.research_harness",
+      "target_zone": "management",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role_policy.coordinator",
+      "source_zone": "management",
+      "target": "aws_bedrockagentcore_harness.research",
+      "target_zone": "private",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.coordinator",
+      "source_zone": null,
+      "target": "aws_iam_role.coordinator",
+      "target_zone": null,
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role_policy.research_harness",
+      "source_zone": "management",
+      "target": "aws_secretsmanager_secret.research",
+      "target_zone": "private",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.research_harness",
+      "source_zone": null,
+      "target": "aws_iam_role.research_harness",
+      "target_zone": null,
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "aws_bedrockagentcore_agent_runtime.coordinator": {
+      "category": "serverless",
+      "trust_zone": "private"
+    },
+    "aws_bedrockagentcore_harness.research": {
+      "category": "serverless",
+      "trust_zone": "private"
+    },
+    "aws_iam_role.coordinator": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "aws_iam_role.research_harness": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "aws_iam_role_policy.coordinator": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "aws_iam_role_policy.research_harness": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "aws_secretsmanager_secret.research": {
+      "category": "unknown",
+      "trust_zone": "private"
+    }
+  },
+  "report": {
+    "agent_blast_radius": [
+      {
+        "agent": "aws_bedrockagentcore_agent_runtime.coordinator",
+        "aggregated": [],
+        "kind": "runtime",
+        "not_evaluable": [],
+        "reach": [
+          {
+            "capability": "runtime.exec",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": true,
+            "role": "aws_iam_role.coordinator",
+            "target": "aws_bedrockagentcore_harness.research",
+            "threat_id": ""
+          },
+          {
+            "capability": "secrets.read",
+            "certainty": "conditional",
+            "hops": 2,
+            "own": false,
+            "role": "aws_iam_role.research_harness",
+            "target": "aws_secretsmanager_secret.research",
+            "threat_id": "d51dd30be1be"
+          }
+        ],
+        "roles": [
+          "aws_iam_role.coordinator",
+          "aws_iam_role.research_harness"
+        ],
+        "truncated": false
+      },
+      {
+        "agent": "aws_bedrockagentcore_harness.research",
+        "aggregated": [],
+        "kind": "harness",
+        "not_evaluable": [],
+        "reach": [
+          {
+            "capability": "secrets.read",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": false,
+            "role": "aws_iam_role.research_harness",
+            "target": "aws_secretsmanager_secret.research",
+            "threat_id": ""
+          }
+        ],
+        "roles": [
+          "aws_iam_role.research_harness"
+        ],
+        "truncated": false
+      }
+    ],
+    "input_file": "tests/fixtures/agentcore/harness/plan.json",
+    "scanned_resources": 7,
+    "summary": {
+      "high": 1,
+      "info": 1,
+      "low": 1,
+      "medium": 8
+    },
+    "threats": [
+      {
+        "confidence": 1.0,
+        "description": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.\n",
+        "id": "6633de99cd89",
+        "metadata": {
+          "facts": [
+            "cfn.runtime.network-mode",
+            "cfn.harness.shape",
+            "tf.runtime.arguments",
+            "aws.network.vpc-mode-no-internet-by-default",
+            "aws.mmds.credentials"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0010"
+            ],
+            "techniques": [
+              "T1567"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI01"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-vpc.html",
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-credentials-management.html"
+          ]
+        },
+        "mitigation": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n",
+        "mitre_tactics": [
+          "TA0010"
+        ],
+        "mitre_techniques": [
+          "T1567"
+        ],
+        "resource_address": "aws_bedrockagentcore_agent_runtime.coordinator",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+        "severity": "info",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "AgentCore runtime in PUBLIC network mode"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The secret does not have automatic rotation configured. Stale secrets increase the window of compromise.\n",
+        "id": "d08365ef108b",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0006"
+            ],
+            "techniques": [
+              "T1528"
+            ]
+          }
+        },
+        "mitigation": "Enable automatic rotation with an appropriate Lambda function.\n",
+        "mitre_tactics": [
+          "TA0006"
+        ],
+        "mitre_techniques": [
+          "T1528"
+        ],
+        "resource_address": "aws_secretsmanager_secret.research",
+        "resource_type": "aws_secretsmanager_secret",
+        "rule_id": "SM_NO_ROTATION",
+        "severity": "high",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "Secrets Manager secret without rotation"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The secret uses the default AWS-managed encryption key instead of a customer-managed KMS key for encryption.\n",
+        "id": "87adc1fc2b85",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0009"
+            ],
+            "techniques": [
+              "T1530"
+            ]
+          }
+        },
+        "mitigation": "Specify a customer-managed KMS key for secret encryption.\n",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1530"
+        ],
+        "resource_address": "aws_secretsmanager_secret.research",
+        "resource_type": "aws_secretsmanager_secret",
+        "rule_id": "SM_NO_KMS_KEY",
+        "severity": "medium",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "Secrets Manager secret without custom KMS key"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The secret does not have a resource-based policy attached. Without a policy, access is governed only by IAM identity policies.\n",
+        "id": "a30e720189c4",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0004"
+            ],
+            "techniques": [
+              "T1078"
+            ]
+          }
+        },
+        "mitigation": "Attach a resource-based policy to restrict secret access.\n",
+        "mitre_tactics": [
+          "TA0004"
+        ],
+        "mitre_techniques": [
+          "T1078"
+        ],
+        "resource_address": "aws_secretsmanager_secret.research",
+        "resource_type": "aws_secretsmanager_secret",
+        "rule_id": "SM_NO_RESOURCE_POLICY",
+        "severity": "low",
+        "source": "rule",
+        "stride_category": "elevation_of_privilege",
+        "title": "Secrets Manager secret without resource policy"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_agent_runtime.coordinator (private zone) to aws_iam_role_policy.coordinator (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "ad571c4a0266",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_agent_runtime.coordinator",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: private -> management"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_agent_runtime.coordinator (private zone) to aws_iam_role.coordinator (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "15d3127b6524",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_agent_runtime.coordinator",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: private -> management"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_harness.research (private zone) to aws_iam_role_policy.research_harness (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "dd7da83f49a4",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_harness.research",
+        "resource_type": "aws_bedrockagentcore_harness",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: private -> management"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_harness.research (private zone) to aws_iam_role.research_harness (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "19ae947d3b86",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_harness.research",
+        "resource_type": "aws_bedrockagentcore_harness",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: private -> management"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_iam_role_policy.coordinator (management zone) to aws_bedrockagentcore_harness.research (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "223b2ebf98de",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_iam_role_policy.coordinator",
+        "resource_type": "aws_iam_role_policy",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: management -> private"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_iam_role_policy.research_harness (management zone) to aws_secretsmanager_secret.research (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "bef2c271ed50",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_iam_role_policy.research_harness",
+        "resource_type": "aws_iam_role_policy",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: management -> private"
+      },
+      {
+        "confidence": 0.6,
+        "description": "aws_bedrockagentcore_agent_runtime.coordinator is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on aws_secretsmanager_secret.research, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. aws_bedrockagentcore_agent_runtime.coordinator -> aws_bedrockagentcore_harness.research: runtime.exec (assume, conditional), allowed by bedrock-agentcore:InvokeAgentRuntimeCommand on <node:aws_bedrockagentcore_harness.research#arn> (statement 0 of aws_iam_role_policy.coordinator#policy). 2. aws_bedrockagentcore_harness.research -> aws_secretsmanager_secret.research: secrets.read (access, conditional), allowed by secretsmanager:GetSecretValue on <node:aws_secretsmanager_secret.research#arn> (statement 1 of aws_iam_role_policy.research_harness#policy). It holds if: The value is known only after apply and reads aws_iam_role.coordinator; it is taken to be exactly the ARN of that resource, which a plan cannot show. A command is authorized against the ARN of the harness. The service reference lists the command actions for a runtime and its endpoint only; one write-up reports that the harness ARN is accepted. assumed to be the document of data.aws_iam_policy_document.coordinator, unchanged: the plan records that the attribute reads this data source, not the expression, so a function applied to the document or a different instance of the data source cannot be ruled out The value is known only after apply and reads aws_bedrockagentcore_harness.research; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.coordinator; it is taken to be exactly the name of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.research_harness; it is taken to be exactly the ARN of that resource, which a plan cannot show. assumed to be the document of data.aws_iam_policy_document.research_harness, unchanged: the plan records that the attribute reads this data source, not the expression, so a function applied to the document or a different instance of the data source cannot be ruled out The value is known only after apply and reads aws_secretsmanager_secret.research; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.research_harness; it is taken to be exactly the name of that resource, which a plan cannot show.",
+        "id": "d51dd30be1be",
+        "metadata": {
+          "capability": "secrets.read",
+          "caveats": [
+            "A secret encrypted with a customer managed key also needs kms:Decrypt on the key, which the catalog does not ask for."
+          ],
+          "certainty": "conditional",
+          "facts": [
+            "iam.escalation-actions",
+            "research.zenity.default-role-hardened"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1555.006"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI03"
+            ]
+          },
+          "path_class": "path",
+          "provenance": "docs-derived",
+          "summary": "Read the value of a secret in Secrets Manager."
+        },
+        "mitigation": "Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.",
+        "mitre_tactics": [
+          "TA0006"
+        ],
+        "mitre_techniques": [
+          "T1555.006"
+        ],
+        "path": {
+          "capability": "secrets.read",
+          "certainty": "conditional",
+          "entry": "aws_bedrockagentcore_agent_runtime.coordinator",
+          "hops": [
+            {
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.coordinator#arn",
+                  "text": "The value is known only after apply and reads aws_iam_role.coordinator; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                },
+                {
+                  "kind": "open_question",
+                  "subject": "command-on-harness-arn",
+                  "text": "A command is authorized against the ARN of the harness. The service reference lists the command actions for a runtime and its endpoint only; one write-up reports that the harness ARN is accepted."
+                }
+              ],
+              "capability": "runtime.exec",
+              "certainty": "conditional",
+              "destination": "aws_bedrockagentcore_harness.research",
+              "evidence": [
+                {
+                  "action": "bedrock-agentcore:InvokeAgentRuntimeCommand",
+                  "assumptions": [
+                    {
+                      "kind": "recovered_document",
+                      "subject": "data.aws_iam_policy_document.coordinator",
+                      "text": "assumed to be the document of data.aws_iam_policy_document.coordinator, unchanged: the plan records that the attribute reads this data source, not the expression, so a function applied to the document or a different instance of the data source cannot be ruled out"
+                    },
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_bedrockagentcore_harness.research#arn",
+                      "text": "The value is known only after apply and reads aws_bedrockagentcore_harness.research; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                    },
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_iam_role.coordinator#name",
+                      "text": "The value is known only after apply and reads aws_iam_role.coordinator; it is taken to be exactly the name of that resource, which a plan cannot show."
+                    }
+                  ],
+                  "policy": "aws_iam_role_policy.coordinator#policy",
+                  "provenance": "recovered_assumed",
+                  "resource": "<node:aws_bedrockagentcore_harness.research#arn>",
+                  "role": "aws_iam_role.coordinator",
+                  "sid": "RunCommandsInResearchHarness",
+                  "statement_index": 0
+                }
+              ],
+              "kind": "assume",
+              "source": "aws_bedrockagentcore_agent_runtime.coordinator"
+            },
+            {
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.research_harness#arn",
+                  "text": "The value is known only after apply and reads aws_iam_role.research_harness; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                }
+              ],
+              "capability": "secrets.read",
+              "certainty": "conditional",
+              "destination": "aws_secretsmanager_secret.research",
+              "evidence": [
+                {
+                  "action": "secretsmanager:GetSecretValue",
+                  "assumptions": [
+                    {
+                      "kind": "recovered_document",
+                      "subject": "data.aws_iam_policy_document.research_harness",
+                      "text": "assumed to be the document of data.aws_iam_policy_document.research_harness, unchanged: the plan records that the attribute reads this data source, not the expression, so a function applied to the document or a different instance of the data source cannot be ruled out"
+                    },
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_secretsmanager_secret.research#arn",
+                      "text": "The value is known only after apply and reads aws_secretsmanager_secret.research; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                    },
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_iam_role.research_harness#name",
+                      "text": "The value is known only after apply and reads aws_iam_role.research_harness; it is taken to be exactly the name of that resource, which a plan cannot show."
+                    }
+                  ],
+                  "policy": "aws_iam_role_policy.research_harness#policy",
+                  "provenance": "recovered_assumed",
+                  "resource": "<node:aws_secretsmanager_secret.research#arn>",
+                  "role": "aws_iam_role.research_harness",
+                  "sid": "ReadSearchApiKey",
+                  "statement_index": 1
+                }
+              ],
+              "kind": "access",
+              "source": "aws_bedrockagentcore_harness.research"
+            }
+          ],
+          "target": "aws_secretsmanager_secret.research"
+        },
+        "resource_address": "aws_bedrockagentcore_agent_runtime.coordinator",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "severity": "medium",
+        "source": "path",
+        "stride_category": "information_disclosure",
+        "title": "Agent reaches a resource that is not its own (secrets.read)"
+      }
+    ],
+    "total_threats": 11
+  }
+}

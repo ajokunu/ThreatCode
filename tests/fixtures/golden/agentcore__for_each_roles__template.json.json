@@ -1,0 +1,276 @@
+{
+  "edges": [],
+  "nodes": {
+    "BillingMemory": {
+      "category": "database",
+      "trust_zone": "data"
+    },
+    "BillingRole": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "BillingRuntime": {
+      "category": "serverless",
+      "trust_zone": "private"
+    },
+    "SupportMemory": {
+      "category": "database",
+      "trust_zone": "data"
+    },
+    "SupportRole": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "SupportRuntime": {
+      "category": "serverless",
+      "trust_zone": "private"
+    }
+  },
+  "report": {
+    "agent_blast_radius": [
+      {
+        "agent": "BillingRuntime",
+        "aggregated": [],
+        "kind": "runtime",
+        "not_evaluable": [],
+        "reach": [
+          {
+            "capability": "memory.read",
+            "certainty": "definite",
+            "hops": 1,
+            "own": true,
+            "role": "BillingRole",
+            "target": "BillingMemory",
+            "threat_id": ""
+          },
+          {
+            "capability": "memory.write",
+            "certainty": "definite",
+            "hops": 1,
+            "own": true,
+            "role": "BillingRole",
+            "target": "BillingMemory",
+            "threat_id": ""
+          }
+        ],
+        "roles": [
+          "BillingRole"
+        ],
+        "truncated": false
+      },
+      {
+        "agent": "SupportRuntime",
+        "aggregated": [],
+        "kind": "runtime",
+        "not_evaluable": [],
+        "reach": [
+          {
+            "capability": "memory.read",
+            "certainty": "definite",
+            "hops": 1,
+            "own": true,
+            "role": "SupportRole",
+            "target": "SupportMemory",
+            "threat_id": ""
+          },
+          {
+            "capability": "memory.write",
+            "certainty": "definite",
+            "hops": 1,
+            "own": true,
+            "role": "SupportRole",
+            "target": "SupportMemory",
+            "threat_id": ""
+          }
+        ],
+        "roles": [
+          "SupportRole"
+        ],
+        "truncated": false
+      }
+    ],
+    "input_file": "tests/fixtures/agentcore/for_each_roles/template.json",
+    "scanned_resources": 6,
+    "summary": {
+      "info": 2,
+      "low": 2
+    },
+    "threats": [
+      {
+        "confidence": 1.0,
+        "description": "The memory names no KMS key, so the conversations and the records extracted from them are encrypted with a key the service manages. The data is encrypted either way; without a customer managed key the account cannot use a key policy as a second barrier in front of what agents remember about their users, nor audit or revoke the key's use.\n",
+        "id": "4c28eaf2c130",
+        "metadata": {
+          "facts": [
+            "cfn.encryption-key-properties",
+            "tf.memory-and-engine.encryption",
+            "aws.memory.default-service-key"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0009"
+            ],
+            "techniques": [
+              "T1530"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI06"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/storage-encryption.html"
+          ]
+        },
+        "mitigation": "Set the memory's encryption key ARN to a customer managed key. The key cannot be changed after the memory is created.\n",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1530"
+        ],
+        "resource_address": "BillingMemory",
+        "resource_type": "aws_bedrockagentcore_memory",
+        "rule_id": "AGENTCORE_MEMORY_NO_CMK",
+        "severity": "low",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "AgentCore memory not encrypted with a customer managed key"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The memory names no KMS key, so the conversations and the records extracted from them are encrypted with a key the service manages. The data is encrypted either way; without a customer managed key the account cannot use a key policy as a second barrier in front of what agents remember about their users, nor audit or revoke the key's use.\n",
+        "id": "059ec524e2ed",
+        "metadata": {
+          "facts": [
+            "cfn.encryption-key-properties",
+            "tf.memory-and-engine.encryption",
+            "aws.memory.default-service-key"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0009"
+            ],
+            "techniques": [
+              "T1530"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI06"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/storage-encryption.html"
+          ]
+        },
+        "mitigation": "Set the memory's encryption key ARN to a customer managed key. The key cannot be changed after the memory is created.\n",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1530"
+        ],
+        "resource_address": "SupportMemory",
+        "resource_type": "aws_bedrockagentcore_memory",
+        "rule_id": "AGENTCORE_MEMORY_NO_CMK",
+        "severity": "low",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "AgentCore memory not encrypted with a customer managed key"
+      },
+      {
+        "confidence": 1.0,
+        "description": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.\n",
+        "id": "b6b8a0f3e257",
+        "metadata": {
+          "facts": [
+            "cfn.runtime.network-mode",
+            "cfn.harness.shape",
+            "tf.runtime.arguments",
+            "aws.network.vpc-mode-no-internet-by-default",
+            "aws.mmds.credentials"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0010"
+            ],
+            "techniques": [
+              "T1567"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI01"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-vpc.html",
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-credentials-management.html"
+          ]
+        },
+        "mitigation": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n",
+        "mitre_tactics": [
+          "TA0010"
+        ],
+        "mitre_techniques": [
+          "T1567"
+        ],
+        "resource_address": "BillingRuntime",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+        "severity": "info",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "AgentCore runtime in PUBLIC network mode"
+      },
+      {
+        "confidence": 1.0,
+        "description": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.\n",
+        "id": "08a2bd42cfe1",
+        "metadata": {
+          "facts": [
+            "cfn.runtime.network-mode",
+            "cfn.harness.shape",
+            "tf.runtime.arguments",
+            "aws.network.vpc-mode-no-internet-by-default",
+            "aws.mmds.credentials"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0010"
+            ],
+            "techniques": [
+              "T1567"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI01"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-vpc.html",
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-credentials-management.html"
+          ]
+        },
+        "mitigation": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n",
+        "mitre_tactics": [
+          "TA0010"
+        ],
+        "mitre_techniques": [
+          "T1567"
+        ],
+        "resource_address": "SupportRuntime",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+        "severity": "info",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "AgentCore runtime in PUBLIC network mode"
+      }
+    ],
+    "total_threats": 4
+  }
+}

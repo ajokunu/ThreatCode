@@ -1,0 +1,2638 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.billing",
+      "source_zone": "private",
+      "target": "aws_iam_role_policy.agent",
+      "target_zone": "management",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_bedrockagentcore_agent_runtime.billing",
+      "source_zone": null,
+      "target": "aws_ecr_repository.billing",
+      "target_zone": null,
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.billing",
+      "source_zone": "private",
+      "target": "aws_bedrockagentcore_memory.billing",
+      "target_zone": "data",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.billing",
+      "source_zone": "private",
+      "target": "aws_iam_role.agent",
+      "target_zone": "management",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.support",
+      "source_zone": "private",
+      "target": "aws_iam_role_policy.agent",
+      "target_zone": "management",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_bedrockagentcore_agent_runtime.support",
+      "source_zone": null,
+      "target": "aws_ecr_repository.support",
+      "target_zone": null,
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.support",
+      "source_zone": "private",
+      "target": "aws_bedrockagentcore_memory.support",
+      "target_zone": "data",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.support",
+      "source_zone": "private",
+      "target": "aws_iam_role.agent",
+      "target_zone": "management",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_code_interpreter.reports",
+      "source_zone": "private",
+      "target": "aws_iam_role.reports_interpreter",
+      "target_zone": "management",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role.agent",
+      "source_zone": null,
+      "target": "aws_iam_policy.agent_boundary",
+      "target_zone": null,
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.agent",
+      "source_zone": null,
+      "target": "aws_iam_role.agent",
+      "target_zone": null,
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_iam_role_policy.reports_interpreter",
+      "source_zone": "management",
+      "target": "aws_secretsmanager_secret.warehouse",
+      "target_zone": "private",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.reports_interpreter",
+      "source_zone": null,
+      "target": "aws_iam_role.reports_interpreter",
+      "target_zone": null,
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "aws_bedrockagentcore_agent_runtime.billing": {
+      "category": "serverless",
+      "trust_zone": "private"
+    },
+    "aws_bedrockagentcore_agent_runtime.support": {
+      "category": "serverless",
+      "trust_zone": "private"
+    },
+    "aws_bedrockagentcore_code_interpreter.reports": {
+      "category": "serverless",
+      "trust_zone": "private"
+    },
+    "aws_bedrockagentcore_memory.billing": {
+      "category": "database",
+      "trust_zone": "data"
+    },
+    "aws_bedrockagentcore_memory.support": {
+      "category": "database",
+      "trust_zone": "data"
+    },
+    "aws_ecr_repository.billing": {
+      "category": "unknown",
+      "trust_zone": "private"
+    },
+    "aws_ecr_repository.support": {
+      "category": "unknown",
+      "trust_zone": "private"
+    },
+    "aws_iam_policy.agent_boundary": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "aws_iam_role.agent": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "aws_iam_role.reports_interpreter": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "aws_iam_role_policy.agent": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "aws_iam_role_policy.reports_interpreter": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "aws_secretsmanager_secret.warehouse": {
+      "category": "unknown",
+      "trust_zone": "private"
+    }
+  },
+  "report": {
+    "agent_blast_radius": [
+      {
+        "agent": "aws_bedrockagentcore_agent_runtime.billing",
+        "aggregated": [],
+        "kind": "runtime",
+        "not_evaluable": [
+          {
+            "address": "aws_iam_role.agent",
+            "detail": "the permissions boundary aws_iam_policy.agent_boundary#policy rests on an assumption, so what it leaves out is not certain to be denied",
+            "kind": "role",
+            "reason": "boundary_opaque",
+            "reason_class": "outside_the_input"
+          }
+        ],
+        "reach": [
+          {
+            "capability": "image.pull",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": true,
+            "role": "aws_iam_role.agent",
+            "target": "aws_ecr_repository.billing",
+            "threat_id": ""
+          },
+          {
+            "capability": "image.pull",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": false,
+            "role": "aws_iam_role.agent",
+            "target": "aws_ecr_repository.support",
+            "threat_id": "74a59516b8df"
+          },
+          {
+            "capability": "interpreter.invoke",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": false,
+            "role": "aws_iam_role.agent",
+            "target": "aws_bedrockagentcore_code_interpreter.reports",
+            "threat_id": ""
+          },
+          {
+            "capability": "memory.read",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": true,
+            "role": "aws_iam_role.agent",
+            "target": "aws_bedrockagentcore_memory.billing",
+            "threat_id": ""
+          },
+          {
+            "capability": "memory.read",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": false,
+            "role": "aws_iam_role.agent",
+            "target": "aws_bedrockagentcore_memory.support",
+            "threat_id": "da0014aedfd9"
+          },
+          {
+            "capability": "memory.write",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": true,
+            "role": "aws_iam_role.agent",
+            "target": "aws_bedrockagentcore_memory.billing",
+            "threat_id": ""
+          },
+          {
+            "capability": "memory.write",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": false,
+            "role": "aws_iam_role.agent",
+            "target": "aws_bedrockagentcore_memory.support",
+            "threat_id": "fce6d0e70fa3"
+          },
+          {
+            "capability": "runtime.invoke",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": true,
+            "role": "aws_iam_role.agent",
+            "target": "aws_bedrockagentcore_agent_runtime.billing",
+            "threat_id": ""
+          },
+          {
+            "capability": "runtime.invoke",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": false,
+            "role": "aws_iam_role.agent",
+            "target": "aws_bedrockagentcore_agent_runtime.support",
+            "threat_id": "8d6058582433"
+          },
+          {
+            "capability": "secrets.read",
+            "certainty": "conditional",
+            "hops": 2,
+            "own": false,
+            "role": "aws_iam_role.reports_interpreter",
+            "target": "aws_secretsmanager_secret.warehouse",
+            "threat_id": "ad9604ee6621"
+          }
+        ],
+        "roles": [
+          "aws_iam_role.agent",
+          "aws_iam_role.reports_interpreter"
+        ],
+        "truncated": false
+      },
+      {
+        "agent": "aws_bedrockagentcore_agent_runtime.support",
+        "aggregated": [],
+        "kind": "runtime",
+        "not_evaluable": [
+          {
+            "address": "aws_iam_role.agent",
+            "detail": "the permissions boundary aws_iam_policy.agent_boundary#policy rests on an assumption, so what it leaves out is not certain to be denied",
+            "kind": "role",
+            "reason": "boundary_opaque",
+            "reason_class": "outside_the_input"
+          }
+        ],
+        "reach": [
+          {
+            "capability": "image.pull",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": false,
+            "role": "aws_iam_role.agent",
+            "target": "aws_ecr_repository.billing",
+            "threat_id": "af6de2189922"
+          },
+          {
+            "capability": "image.pull",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": true,
+            "role": "aws_iam_role.agent",
+            "target": "aws_ecr_repository.support",
+            "threat_id": ""
+          },
+          {
+            "capability": "interpreter.invoke",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": false,
+            "role": "aws_iam_role.agent",
+            "target": "aws_bedrockagentcore_code_interpreter.reports",
+            "threat_id": ""
+          },
+          {
+            "capability": "memory.read",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": false,
+            "role": "aws_iam_role.agent",
+            "target": "aws_bedrockagentcore_memory.billing",
+            "threat_id": "080d1353b42a"
+          },
+          {
+            "capability": "memory.read",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": true,
+            "role": "aws_iam_role.agent",
+            "target": "aws_bedrockagentcore_memory.support",
+            "threat_id": ""
+          },
+          {
+            "capability": "memory.write",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": false,
+            "role": "aws_iam_role.agent",
+            "target": "aws_bedrockagentcore_memory.billing",
+            "threat_id": "8f329e4eb3c7"
+          },
+          {
+            "capability": "memory.write",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": true,
+            "role": "aws_iam_role.agent",
+            "target": "aws_bedrockagentcore_memory.support",
+            "threat_id": ""
+          },
+          {
+            "capability": "runtime.invoke",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": false,
+            "role": "aws_iam_role.agent",
+            "target": "aws_bedrockagentcore_agent_runtime.billing",
+            "threat_id": "6730c635b3cc"
+          },
+          {
+            "capability": "runtime.invoke",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": true,
+            "role": "aws_iam_role.agent",
+            "target": "aws_bedrockagentcore_agent_runtime.support",
+            "threat_id": ""
+          },
+          {
+            "capability": "secrets.read",
+            "certainty": "conditional",
+            "hops": 2,
+            "own": false,
+            "role": "aws_iam_role.reports_interpreter",
+            "target": "aws_secretsmanager_secret.warehouse",
+            "threat_id": "d21954dd50d9"
+          }
+        ],
+        "roles": [
+          "aws_iam_role.agent",
+          "aws_iam_role.reports_interpreter"
+        ],
+        "truncated": false
+      }
+    ],
+    "input_file": "tests/fixtures/agentcore/permissions_boundary/plan.json",
+    "not_evaluable": [
+      {
+        "address": "aws_iam_role.agent",
+        "detail": "the permissions boundary aws_iam_policy.agent_boundary#policy rests on an assumption, so what it leaves out is not certain to be denied",
+        "kind": "role",
+        "reason": "boundary_opaque",
+        "reason_class": "outside_the_input"
+      }
+    ],
+    "scanned_resources": 13,
+    "summary": {
+      "high": 1,
+      "info": 3,
+      "low": 9,
+      "medium": 20
+    },
+    "threats": [
+      {
+        "confidence": 1.0,
+        "description": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.\n",
+        "id": "cc0d94b7c49b",
+        "metadata": {
+          "facts": [
+            "cfn.runtime.network-mode",
+            "cfn.harness.shape",
+            "tf.runtime.arguments",
+            "aws.network.vpc-mode-no-internet-by-default",
+            "aws.mmds.credentials"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0010"
+            ],
+            "techniques": [
+              "T1567"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI01"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-vpc.html",
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-credentials-management.html"
+          ]
+        },
+        "mitigation": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n",
+        "mitre_tactics": [
+          "TA0010"
+        ],
+        "mitre_techniques": [
+          "T1567"
+        ],
+        "resource_address": "aws_bedrockagentcore_agent_runtime.billing",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+        "severity": "info",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "AgentCore runtime in PUBLIC network mode"
+      },
+      {
+        "confidence": 1.0,
+        "description": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.\n",
+        "id": "601b22712437",
+        "metadata": {
+          "facts": [
+            "cfn.runtime.network-mode",
+            "cfn.harness.shape",
+            "tf.runtime.arguments",
+            "aws.network.vpc-mode-no-internet-by-default",
+            "aws.mmds.credentials"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0010"
+            ],
+            "techniques": [
+              "T1567"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI01"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-vpc.html",
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-credentials-management.html"
+          ]
+        },
+        "mitigation": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n",
+        "mitre_tactics": [
+          "TA0010"
+        ],
+        "mitre_techniques": [
+          "T1567"
+        ],
+        "resource_address": "aws_bedrockagentcore_agent_runtime.support",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+        "severity": "info",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "AgentCore runtime in PUBLIC network mode"
+      },
+      {
+        "confidence": 1.0,
+        "description": "An execution role is attached to the code interpreter. Code that runs in a session reads the role's credentials from the microVM metadata service, in every network mode. So the role belongs to anyone allowed bedrock-agentcore:StartCodeInterpreterSession and InvokeCodeInterpreter on this interpreter, and to anyone whose input ends up as code in a session that an agent starts. The role is optional: without one there are no credentials to expose. A role whose reference is computed at plan time counts as attached: a Terraform plan leaves the argument unknown only when the configuration assigns it.\n",
+        "id": "348f1bfce65e",
+        "metadata": {
+          "facts": [
+            "cfn.execution-role-properties",
+            "research.beyondtrust.existing-resource-permissions",
+            "research.beyondtrust.role-optional",
+            "research.beyondtrust.microvm-credentials",
+            "research.beyondtrust.detection",
+            "aws.mmds.credentials"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0006",
+              "TA0002"
+            ],
+            "techniques": [
+              "T1552.005",
+              "T1059"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI05",
+              "ASI03"
+            ]
+          },
+          "references": [
+            "https://www.beyondtrust.com/blog/entry/aws-agentcore-privilege-escalation",
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-credentials-management.html"
+          ]
+        },
+        "mitigation": "Run the code interpreter without an execution role. If the code must call AWS, give the role only that, grant the two session actions on this interpreter to the agents that use it and to no one else, and log CloudTrail data events for AWS::BedrockAgentCore::CodeInterpreterCustom.\n",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0002"
+        ],
+        "mitre_techniques": [
+          "T1552.005",
+          "T1059"
+        ],
+        "resource_address": "aws_bedrockagentcore_code_interpreter.reports",
+        "resource_type": "aws_bedrockagentcore_code_interpreter",
+        "rule_id": "AGENTCORE_CODE_INTERPRETER_EXECUTION_ROLE",
+        "severity": "medium",
+        "source": "rule",
+        "stride_category": "elevation_of_privilege",
+        "title": "Execution role attached to an AgentCore code interpreter"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The memory names no KMS key, so the conversations and the records extracted from them are encrypted with a key the service manages. The data is encrypted either way; without a customer managed key the account cannot use a key policy as a second barrier in front of what agents remember about their users, nor audit or revoke the key's use.\n",
+        "id": "84fff874886a",
+        "metadata": {
+          "facts": [
+            "cfn.encryption-key-properties",
+            "tf.memory-and-engine.encryption",
+            "aws.memory.default-service-key"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0009"
+            ],
+            "techniques": [
+              "T1530"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI06"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/storage-encryption.html"
+          ]
+        },
+        "mitigation": "Set the memory's encryption key ARN to a customer managed key. The key cannot be changed after the memory is created.\n",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1530"
+        ],
+        "resource_address": "aws_bedrockagentcore_memory.billing",
+        "resource_type": "aws_bedrockagentcore_memory",
+        "rule_id": "AGENTCORE_MEMORY_NO_CMK",
+        "severity": "low",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "AgentCore memory not encrypted with a customer managed key"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The memory names no KMS key, so the conversations and the records extracted from them are encrypted with a key the service manages. The data is encrypted either way; without a customer managed key the account cannot use a key policy as a second barrier in front of what agents remember about their users, nor audit or revoke the key's use.\n",
+        "id": "3356821089b3",
+        "metadata": {
+          "facts": [
+            "cfn.encryption-key-properties",
+            "tf.memory-and-engine.encryption",
+            "aws.memory.default-service-key"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0009"
+            ],
+            "techniques": [
+              "T1530"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI06"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/storage-encryption.html"
+          ]
+        },
+        "mitigation": "Set the memory's encryption key ARN to a customer managed key. The key cannot be changed after the memory is created.\n",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1530"
+        ],
+        "resource_address": "aws_bedrockagentcore_memory.support",
+        "resource_type": "aws_bedrockagentcore_memory",
+        "rule_id": "AGENTCORE_MEMORY_NO_CMK",
+        "severity": "low",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "AgentCore memory not encrypted with a customer managed key"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Two or more AgentCore resources run as this role. The role has to hold what each of them needs, so an attacker who controls one agent, or who can run code in one code interpreter that uses the role, gets the permissions that were granted for all the others.\n",
+        "id": "56ecd4673488",
+        "metadata": {
+          "facts": [
+            "cfn.execution-role-properties",
+            "research.beyondtrust.agentcore-service-principal"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0004"
+            ],
+            "techniques": [
+              "T1078.004"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI03",
+              "ASI08"
+            ]
+          },
+          "references": [
+            "https://www.beyondtrust.com/blog/entry/aws-agentcore-privilege-escalation",
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-permissions.html"
+          ]
+        },
+        "mitigation": "Give each runtime, harness, gateway, code interpreter and browser its own role, scoped to its own resources, and pin each role to its resource with an aws:SourceArn condition in the trust policy.\n",
+        "mitre_tactics": [
+          "TA0004"
+        ],
+        "mitre_techniques": [
+          "T1078.004"
+        ],
+        "resource_address": "aws_iam_role.agent",
+        "resource_type": "aws_iam_role",
+        "rule_id": "AGENTCORE_ROLE_SHARED",
+        "severity": "medium",
+        "source": "rule",
+        "stride_category": "elevation_of_privilege",
+        "title": "One execution role shared by several AgentCore resources"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The secret does not have automatic rotation configured. Stale secrets increase the window of compromise.\n",
+        "id": "053a7f80d565",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0006"
+            ],
+            "techniques": [
+              "T1528"
+            ]
+          }
+        },
+        "mitigation": "Enable automatic rotation with an appropriate Lambda function.\n",
+        "mitre_tactics": [
+          "TA0006"
+        ],
+        "mitre_techniques": [
+          "T1528"
+        ],
+        "resource_address": "aws_secretsmanager_secret.warehouse",
+        "resource_type": "aws_secretsmanager_secret",
+        "rule_id": "SM_NO_ROTATION",
+        "severity": "high",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "Secrets Manager secret without rotation"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The secret uses the default AWS-managed encryption key instead of a customer-managed KMS key for encryption.\n",
+        "id": "76883f526bab",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0009"
+            ],
+            "techniques": [
+              "T1530"
+            ]
+          }
+        },
+        "mitigation": "Specify a customer-managed KMS key for secret encryption.\n",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1530"
+        ],
+        "resource_address": "aws_secretsmanager_secret.warehouse",
+        "resource_type": "aws_secretsmanager_secret",
+        "rule_id": "SM_NO_KMS_KEY",
+        "severity": "medium",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "Secrets Manager secret without custom KMS key"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The secret does not have a resource-based policy attached. Without a policy, access is governed only by IAM identity policies.\n",
+        "id": "4012dfad78ca",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0004"
+            ],
+            "techniques": [
+              "T1078"
+            ]
+          }
+        },
+        "mitigation": "Attach a resource-based policy to restrict secret access.\n",
+        "mitre_tactics": [
+          "TA0004"
+        ],
+        "mitre_techniques": [
+          "T1078"
+        ],
+        "resource_address": "aws_secretsmanager_secret.warehouse",
+        "resource_type": "aws_secretsmanager_secret",
+        "rule_id": "SM_NO_RESOURCE_POLICY",
+        "severity": "low",
+        "source": "rule",
+        "stride_category": "elevation_of_privilege",
+        "title": "Secrets Manager secret without resource policy"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_agent_runtime.billing (private zone) to aws_iam_role_policy.agent (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "49fe0a5e39ac",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_agent_runtime.billing",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: private -> management"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_agent_runtime.billing (private zone) to aws_bedrockagentcore_memory.billing (data zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "36e147e8adff",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_agent_runtime.billing",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: private -> data"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_agent_runtime.billing (private zone) to aws_iam_role.agent (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "fba0bf3d665d",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_agent_runtime.billing",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: private -> management"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_agent_runtime.support (private zone) to aws_iam_role_policy.agent (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "ee214c6ab594",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_agent_runtime.support",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: private -> management"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_agent_runtime.support (private zone) to aws_bedrockagentcore_memory.support (data zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "7153b92899d1",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_agent_runtime.support",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: private -> data"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_agent_runtime.support (private zone) to aws_iam_role.agent (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "01578efebf52",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_agent_runtime.support",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: private -> management"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_code_interpreter.reports (private zone) to aws_iam_role.reports_interpreter (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "6f18efec4057",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_code_interpreter.reports",
+        "resource_type": "aws_bedrockagentcore_code_interpreter",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: private -> management"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_iam_role_policy.reports_interpreter (management zone) to aws_secretsmanager_secret.warehouse (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "9a939de66183",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_iam_role_policy.reports_interpreter",
+        "resource_type": "aws_iam_role_policy",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: management -> private"
+      },
+      {
+        "confidence": 0.6,
+        "description": "aws_bedrockagentcore_agent_runtime.billing is an agent and is taken to be prompt-injected. Whoever controls it can use runtime.invoke on aws_bedrockagentcore_agent_runtime.support, which is not its own. Invoke another agent's runtime, which then acts on input the caller chose. Hops: 1. aws_bedrockagentcore_agent_runtime.billing -> aws_bedrockagentcore_agent_runtime.support: runtime.invoke (influence, conditional), allowed by bedrock-agentcore:InvokeAgentRuntime on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/* (statement 2 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
+        "id": "8d6058582433",
+        "metadata": {
+          "capability": "runtime.invoke",
+          "caveats": [
+            "InvokeAgentRuntimeForUser is needed in addition only when the caller passes a user id, and InvokeAgentRuntimeWithWebSocketStream is a second way in whose requirements the service reference does not publish. Neither is counted, so a role that holds only one of them is not reported.",
+            "Invoking a harness (InvokeHarness together with InvokeAgentRuntime) is not in the catalog: the runtime a harness runs on is not named in a template."
+          ],
+          "certainty": "conditional",
+          "facts": [
+            "iam.agentcore.runtime-invoke",
+            "aws.runtime.endpoint-authorization",
+            "research.unit42.wildcard-role",
+            "research.mitigant.four-statements"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1078.004"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI07",
+              "ASI03"
+            ]
+          },
+          "path_class": "path",
+          "provenance": "docs-derived",
+          "summary": "Invoke another agent's runtime, which then acts on input the caller chose."
+        },
+        "mitigation": "Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.",
+        "mitre_tactics": [
+          "TA0001",
+          "TA0003",
+          "TA0004",
+          "TA0005"
+        ],
+        "mitre_techniques": [
+          "T1078.004"
+        ],
+        "path": {
+          "capability": "runtime.invoke",
+          "certainty": "conditional",
+          "entry": "aws_bedrockagentcore_agent_runtime.billing",
+          "hops": [
+            {
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.agent#arn",
+                  "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                }
+              ],
+              "capability": "runtime.invoke",
+              "certainty": "conditional",
+              "destination": "aws_bedrockagentcore_agent_runtime.support",
+              "evidence": [
+                {
+                  "action": "bedrock-agentcore:InvokeAgentRuntime",
+                  "assumptions": [
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_iam_role.agent#name",
+                      "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                    },
+                    {
+                      "kind": "limited_by",
+                      "subject": "aws_iam_role.agent#permissions_boundary",
+                      "text": "The permissions boundary of the role has to allow the request as well."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::Region",
+                      "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::AccountId",
+                      "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                    }
+                  ],
+                  "policy": "aws_iam_role_policy.agent#policy",
+                  "provenance": "rendered",
+                  "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/*",
+                  "role": "aws_iam_role.agent",
+                  "sid": "BedrockAgentCoreRuntime",
+                  "statement_index": 2
+                }
+              ],
+              "kind": "influence",
+              "source": "aws_bedrockagentcore_agent_runtime.billing"
+            }
+          ],
+          "target": "aws_bedrockagentcore_agent_runtime.support"
+        },
+        "resource_address": "aws_bedrockagentcore_agent_runtime.billing",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_PATH_RUNTIME_INVOKE",
+        "severity": "low",
+        "source": "path",
+        "stride_category": "tampering",
+        "title": "Agent reaches a resource that is not its own (runtime.invoke)"
+      },
+      {
+        "confidence": 0.6,
+        "description": "aws_bedrockagentcore_agent_runtime.billing is an agent and is taken to be prompt-injected. Whoever controls it can use memory.read on aws_bedrockagentcore_memory.support, which is not its own. Read the conversations and the extracted records another agent keeps. Hops: 1. aws_bedrockagentcore_agent_runtime.billing -> aws_bedrockagentcore_memory.support: memory.read (access, conditional), allowed by bedrock-agentcore:GetEvent on arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/* (statement 3 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
+        "id": "da0014aedfd9",
+        "metadata": {
+          "capability": "memory.read",
+          "certainty": "conditional",
+          "facts": [
+            "iam.agentcore.memory-actions",
+            "research.unit42.wildcard-role",
+            "research.mitigant.four-statements"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1213"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI06",
+              "ASI03"
+            ]
+          },
+          "path_class": "path",
+          "provenance": "docs-derived",
+          "summary": "Read the conversations and the extracted records another agent keeps."
+        },
+        "mitigation": "Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1213"
+        ],
+        "path": {
+          "capability": "memory.read",
+          "certainty": "conditional",
+          "entry": "aws_bedrockagentcore_agent_runtime.billing",
+          "hops": [
+            {
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.agent#arn",
+                  "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                }
+              ],
+              "capability": "memory.read",
+              "certainty": "conditional",
+              "destination": "aws_bedrockagentcore_memory.support",
+              "evidence": [
+                {
+                  "action": "bedrock-agentcore:GetEvent",
+                  "assumptions": [
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_iam_role.agent#name",
+                      "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                    },
+                    {
+                      "kind": "limited_by",
+                      "subject": "aws_iam_role.agent#permissions_boundary",
+                      "text": "The permissions boundary of the role has to allow the request as well."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::Region",
+                      "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::AccountId",
+                      "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                    }
+                  ],
+                  "policy": "aws_iam_role_policy.agent#policy",
+                  "provenance": "rendered",
+                  "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/*",
+                  "role": "aws_iam_role.agent",
+                  "sid": "BedrockAgentCoreMemory",
+                  "statement_index": 3
+                }
+              ],
+              "kind": "access",
+              "source": "aws_bedrockagentcore_agent_runtime.billing"
+            }
+          ],
+          "target": "aws_bedrockagentcore_memory.support"
+        },
+        "resource_address": "aws_bedrockagentcore_agent_runtime.billing",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_PATH_MEMORY_READ",
+        "severity": "medium",
+        "source": "path",
+        "stride_category": "information_disclosure",
+        "title": "Agent reaches a resource that is not its own (memory.read)"
+      },
+      {
+        "confidence": 0.6,
+        "description": "aws_bedrockagentcore_agent_runtime.billing is an agent and is taken to be prompt-injected. Whoever controls it can use memory.write on aws_bedrockagentcore_memory.support, which is not its own. Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted. Hops: 1. aws_bedrockagentcore_agent_runtime.billing -> aws_bedrockagentcore_memory.support: memory.write (influence, conditional), allowed by bedrock-agentcore:CreateEvent on arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/* (statement 3 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
+        "id": "fce6d0e70fa3",
+        "metadata": {
+          "capability": "memory.write",
+          "caveats": [
+            "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records; it is not asked for."
+          ],
+          "certainty": "conditional",
+          "facts": [
+            "iam.agentcore.memory-actions",
+            "iam.agentcore.memory-ingestion",
+            "research.unit42.wildcard-role",
+            "research.mitigant.four-statements"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1565.001"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI06"
+            ]
+          },
+          "path_class": "path",
+          "provenance": "docs-derived",
+          "summary": "Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted."
+        },
+        "mitigation": "Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.",
+        "mitre_tactics": [
+          "TA0040"
+        ],
+        "mitre_techniques": [
+          "T1565.001"
+        ],
+        "path": {
+          "capability": "memory.write",
+          "certainty": "conditional",
+          "entry": "aws_bedrockagentcore_agent_runtime.billing",
+          "hops": [
+            {
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.agent#arn",
+                  "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                }
+              ],
+              "capability": "memory.write",
+              "certainty": "conditional",
+              "destination": "aws_bedrockagentcore_memory.support",
+              "evidence": [
+                {
+                  "action": "bedrock-agentcore:CreateEvent",
+                  "assumptions": [
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_iam_role.agent#name",
+                      "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                    },
+                    {
+                      "kind": "limited_by",
+                      "subject": "aws_iam_role.agent#permissions_boundary",
+                      "text": "The permissions boundary of the role has to allow the request as well."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::Region",
+                      "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::AccountId",
+                      "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                    }
+                  ],
+                  "policy": "aws_iam_role_policy.agent#policy",
+                  "provenance": "rendered",
+                  "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/*",
+                  "role": "aws_iam_role.agent",
+                  "sid": "BedrockAgentCoreMemory",
+                  "statement_index": 3
+                }
+              ],
+              "kind": "influence",
+              "source": "aws_bedrockagentcore_agent_runtime.billing"
+            }
+          ],
+          "target": "aws_bedrockagentcore_memory.support"
+        },
+        "resource_address": "aws_bedrockagentcore_agent_runtime.billing",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_PATH_MEMORY_WRITE",
+        "severity": "medium",
+        "source": "path",
+        "stride_category": "tampering",
+        "title": "Agent reaches a resource that is not its own (memory.write)"
+      },
+      {
+        "confidence": 0.6,
+        "description": "aws_bedrockagentcore_agent_runtime.billing is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on aws_ecr_repository.support, which is not its own. Pull another agent's container image, with its code and whatever is baked in. Hops: 1. aws_bedrockagentcore_agent_runtime.billing -> aws_ecr_repository.support: image.pull (access, conditional), allowed by ecr:BatchGetImage on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of aws_iam_role_policy.agent#policy); ecr:GetDownloadUrlForLayer on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of aws_iam_role_policy.agent#policy); ecr:GetAuthorizationToken on * (statement 1 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
+        "id": "74a59516b8df",
+        "metadata": {
+          "capability": "image.pull",
+          "certainty": "conditional",
+          "facts": [
+            "iam.ecr.pull",
+            "aws.execution-role.documented",
+            "research.unit42.wildcard-role",
+            "research.mitigant.four-statements"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1530"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI04",
+              "ASI03"
+            ]
+          },
+          "path_class": "path",
+          "provenance": "docs-derived",
+          "summary": "Pull another agent's container image, with its code and whatever is baked in."
+        },
+        "mitigation": "Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1530"
+        ],
+        "path": {
+          "capability": "image.pull",
+          "certainty": "conditional",
+          "entry": "aws_bedrockagentcore_agent_runtime.billing",
+          "hops": [
+            {
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.agent#arn",
+                  "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                }
+              ],
+              "capability": "image.pull",
+              "certainty": "conditional",
+              "destination": "aws_ecr_repository.support",
+              "evidence": [
+                {
+                  "action": "ecr:BatchGetImage",
+                  "assumptions": [
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_iam_role.agent#name",
+                      "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                    },
+                    {
+                      "kind": "limited_by",
+                      "subject": "aws_iam_role.agent#permissions_boundary",
+                      "text": "The permissions boundary of the role has to allow the request as well."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::Region",
+                      "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::AccountId",
+                      "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                    }
+                  ],
+                  "policy": "aws_iam_role_policy.agent#policy",
+                  "provenance": "rendered",
+                  "resource": "arn:aws:ecr:us-east-1:123456789012:repository/*",
+                  "role": "aws_iam_role.agent",
+                  "sid": "ECRImageAccess",
+                  "statement_index": 0
+                },
+                {
+                  "action": "ecr:GetDownloadUrlForLayer",
+                  "assumptions": [
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_iam_role.agent#name",
+                      "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                    },
+                    {
+                      "kind": "limited_by",
+                      "subject": "aws_iam_role.agent#permissions_boundary",
+                      "text": "The permissions boundary of the role has to allow the request as well."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::Region",
+                      "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::AccountId",
+                      "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                    }
+                  ],
+                  "policy": "aws_iam_role_policy.agent#policy",
+                  "provenance": "rendered",
+                  "resource": "arn:aws:ecr:us-east-1:123456789012:repository/*",
+                  "role": "aws_iam_role.agent",
+                  "sid": "ECRImageAccess",
+                  "statement_index": 0
+                },
+                {
+                  "action": "ecr:GetAuthorizationToken",
+                  "assumptions": [
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_iam_role.agent#name",
+                      "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                    },
+                    {
+                      "kind": "limited_by",
+                      "subject": "aws_iam_role.agent#permissions_boundary",
+                      "text": "The permissions boundary of the role has to allow the request as well."
+                    }
+                  ],
+                  "policy": "aws_iam_role_policy.agent#policy",
+                  "provenance": "rendered",
+                  "resource": "*",
+                  "role": "aws_iam_role.agent",
+                  "sid": "ECRTokenAccess",
+                  "statement_index": 1
+                }
+              ],
+              "kind": "access",
+              "source": "aws_bedrockagentcore_agent_runtime.billing"
+            }
+          ],
+          "target": "aws_ecr_repository.support"
+        },
+        "resource_address": "aws_bedrockagentcore_agent_runtime.billing",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+        "severity": "low",
+        "source": "path",
+        "stride_category": "information_disclosure",
+        "title": "Agent reaches a resource that is not its own (image.pull)"
+      },
+      {
+        "confidence": 0.6,
+        "description": "aws_bedrockagentcore_agent_runtime.billing is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on aws_secretsmanager_secret.warehouse, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. aws_bedrockagentcore_agent_runtime.billing -> aws_bedrockagentcore_code_interpreter.reports: interpreter.invoke (assume, conditional), allowed by bedrock-agentcore:StartCodeInterpreterSession on arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/* (statement 4 of aws_iam_role_policy.agent#policy); bedrock-agentcore:InvokeCodeInterpreter on arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/* (statement 4 of aws_iam_role_policy.agent#policy). 2. aws_bedrockagentcore_code_interpreter.reports -> aws_secretsmanager_secret.warehouse: secrets.read (access, conditional), allowed by secretsmanager:GetSecretValue on <node:aws_secretsmanager_secret.warehouse#arn> (statement 0 of aws_iam_role_policy.reports_interpreter#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out. The value is known only after apply and reads aws_iam_role.reports_interpreter; it is taken to be exactly the ARN of that resource, which a plan cannot show. assumed to be the document of data.aws_iam_policy_document.reports_interpreter, unchanged: the plan records that the attribute reads this data source, not the expression, so a function applied to the document or a different instance of the data source cannot be ruled out The value is known only after apply and reads aws_secretsmanager_secret.warehouse; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.reports_interpreter; it is taken to be exactly the name of that resource, which a plan cannot show.",
+        "id": "ad9604ee6621",
+        "metadata": {
+          "capability": "secrets.read",
+          "caveats": [
+            "A secret encrypted with a customer managed key also needs kms:Decrypt on the key, which the catalog does not ask for."
+          ],
+          "certainty": "conditional",
+          "facts": [
+            "iam.escalation-actions",
+            "research.zenity.default-role-hardened"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1555.006"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI03"
+            ]
+          },
+          "path_class": "path",
+          "provenance": "docs-derived",
+          "summary": "Read the value of a secret in Secrets Manager."
+        },
+        "mitigation": "Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.",
+        "mitre_tactics": [
+          "TA0006"
+        ],
+        "mitre_techniques": [
+          "T1555.006"
+        ],
+        "path": {
+          "capability": "secrets.read",
+          "certainty": "conditional",
+          "entry": "aws_bedrockagentcore_agent_runtime.billing",
+          "hops": [
+            {
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.agent#arn",
+                  "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                }
+              ],
+              "capability": "interpreter.invoke",
+              "certainty": "conditional",
+              "destination": "aws_bedrockagentcore_code_interpreter.reports",
+              "evidence": [
+                {
+                  "action": "bedrock-agentcore:StartCodeInterpreterSession",
+                  "assumptions": [
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_iam_role.agent#name",
+                      "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                    },
+                    {
+                      "kind": "limited_by",
+                      "subject": "aws_iam_role.agent#permissions_boundary",
+                      "text": "The permissions boundary of the role has to allow the request as well."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::Region",
+                      "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::AccountId",
+                      "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                    }
+                  ],
+                  "policy": "aws_iam_role_policy.agent#policy",
+                  "provenance": "rendered",
+                  "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/*",
+                  "role": "aws_iam_role.agent",
+                  "sid": "BedrockAgentCoreCodeInterpreter",
+                  "statement_index": 4
+                },
+                {
+                  "action": "bedrock-agentcore:InvokeCodeInterpreter",
+                  "assumptions": [
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_iam_role.agent#name",
+                      "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                    },
+                    {
+                      "kind": "limited_by",
+                      "subject": "aws_iam_role.agent#permissions_boundary",
+                      "text": "The permissions boundary of the role has to allow the request as well."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::Region",
+                      "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::AccountId",
+                      "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                    }
+                  ],
+                  "policy": "aws_iam_role_policy.agent#policy",
+                  "provenance": "rendered",
+                  "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/*",
+                  "role": "aws_iam_role.agent",
+                  "sid": "BedrockAgentCoreCodeInterpreter",
+                  "statement_index": 4
+                }
+              ],
+              "kind": "assume",
+              "source": "aws_bedrockagentcore_agent_runtime.billing"
+            },
+            {
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.reports_interpreter#arn",
+                  "text": "The value is known only after apply and reads aws_iam_role.reports_interpreter; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                }
+              ],
+              "capability": "secrets.read",
+              "certainty": "conditional",
+              "destination": "aws_secretsmanager_secret.warehouse",
+              "evidence": [
+                {
+                  "action": "secretsmanager:GetSecretValue",
+                  "assumptions": [
+                    {
+                      "kind": "recovered_document",
+                      "subject": "data.aws_iam_policy_document.reports_interpreter",
+                      "text": "assumed to be the document of data.aws_iam_policy_document.reports_interpreter, unchanged: the plan records that the attribute reads this data source, not the expression, so a function applied to the document or a different instance of the data source cannot be ruled out"
+                    },
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_secretsmanager_secret.warehouse#arn",
+                      "text": "The value is known only after apply and reads aws_secretsmanager_secret.warehouse; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                    },
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_iam_role.reports_interpreter#name",
+                      "text": "The value is known only after apply and reads aws_iam_role.reports_interpreter; it is taken to be exactly the name of that resource, which a plan cannot show."
+                    }
+                  ],
+                  "policy": "aws_iam_role_policy.reports_interpreter#policy",
+                  "provenance": "recovered_assumed",
+                  "resource": "<node:aws_secretsmanager_secret.warehouse#arn>",
+                  "role": "aws_iam_role.reports_interpreter",
+                  "sid": "ReadWarehouseCredentials",
+                  "statement_index": 0
+                }
+              ],
+              "kind": "access",
+              "source": "aws_bedrockagentcore_code_interpreter.reports"
+            }
+          ],
+          "target": "aws_secretsmanager_secret.warehouse"
+        },
+        "resource_address": "aws_bedrockagentcore_agent_runtime.billing",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "severity": "medium",
+        "source": "path",
+        "stride_category": "information_disclosure",
+        "title": "Agent reaches a resource that is not its own (secrets.read)"
+      },
+      {
+        "confidence": 0.6,
+        "description": "aws_bedrockagentcore_agent_runtime.support is an agent and is taken to be prompt-injected. Whoever controls it can use runtime.invoke on aws_bedrockagentcore_agent_runtime.billing, which is not its own. Invoke another agent's runtime, which then acts on input the caller chose. Hops: 1. aws_bedrockagentcore_agent_runtime.support -> aws_bedrockagentcore_agent_runtime.billing: runtime.invoke (influence, conditional), allowed by bedrock-agentcore:InvokeAgentRuntime on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/* (statement 2 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
+        "id": "6730c635b3cc",
+        "metadata": {
+          "capability": "runtime.invoke",
+          "caveats": [
+            "InvokeAgentRuntimeForUser is needed in addition only when the caller passes a user id, and InvokeAgentRuntimeWithWebSocketStream is a second way in whose requirements the service reference does not publish. Neither is counted, so a role that holds only one of them is not reported.",
+            "Invoking a harness (InvokeHarness together with InvokeAgentRuntime) is not in the catalog: the runtime a harness runs on is not named in a template."
+          ],
+          "certainty": "conditional",
+          "facts": [
+            "iam.agentcore.runtime-invoke",
+            "aws.runtime.endpoint-authorization",
+            "research.unit42.wildcard-role",
+            "research.mitigant.four-statements"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1078.004"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI07",
+              "ASI03"
+            ]
+          },
+          "path_class": "path",
+          "provenance": "docs-derived",
+          "summary": "Invoke another agent's runtime, which then acts on input the caller chose."
+        },
+        "mitigation": "Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.",
+        "mitre_tactics": [
+          "TA0001",
+          "TA0003",
+          "TA0004",
+          "TA0005"
+        ],
+        "mitre_techniques": [
+          "T1078.004"
+        ],
+        "path": {
+          "capability": "runtime.invoke",
+          "certainty": "conditional",
+          "entry": "aws_bedrockagentcore_agent_runtime.support",
+          "hops": [
+            {
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.agent#arn",
+                  "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                }
+              ],
+              "capability": "runtime.invoke",
+              "certainty": "conditional",
+              "destination": "aws_bedrockagentcore_agent_runtime.billing",
+              "evidence": [
+                {
+                  "action": "bedrock-agentcore:InvokeAgentRuntime",
+                  "assumptions": [
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_iam_role.agent#name",
+                      "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                    },
+                    {
+                      "kind": "limited_by",
+                      "subject": "aws_iam_role.agent#permissions_boundary",
+                      "text": "The permissions boundary of the role has to allow the request as well."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::Region",
+                      "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::AccountId",
+                      "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                    }
+                  ],
+                  "policy": "aws_iam_role_policy.agent#policy",
+                  "provenance": "rendered",
+                  "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/*",
+                  "role": "aws_iam_role.agent",
+                  "sid": "BedrockAgentCoreRuntime",
+                  "statement_index": 2
+                }
+              ],
+              "kind": "influence",
+              "source": "aws_bedrockagentcore_agent_runtime.support"
+            }
+          ],
+          "target": "aws_bedrockagentcore_agent_runtime.billing"
+        },
+        "resource_address": "aws_bedrockagentcore_agent_runtime.support",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_PATH_RUNTIME_INVOKE",
+        "severity": "low",
+        "source": "path",
+        "stride_category": "tampering",
+        "title": "Agent reaches a resource that is not its own (runtime.invoke)"
+      },
+      {
+        "confidence": 0.6,
+        "description": "aws_bedrockagentcore_agent_runtime.support is an agent and is taken to be prompt-injected. Whoever controls it can use memory.read on aws_bedrockagentcore_memory.billing, which is not its own. Read the conversations and the extracted records another agent keeps. Hops: 1. aws_bedrockagentcore_agent_runtime.support -> aws_bedrockagentcore_memory.billing: memory.read (access, conditional), allowed by bedrock-agentcore:GetEvent on arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/* (statement 3 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
+        "id": "080d1353b42a",
+        "metadata": {
+          "capability": "memory.read",
+          "certainty": "conditional",
+          "facts": [
+            "iam.agentcore.memory-actions",
+            "research.unit42.wildcard-role",
+            "research.mitigant.four-statements"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1213"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI06",
+              "ASI03"
+            ]
+          },
+          "path_class": "path",
+          "provenance": "docs-derived",
+          "summary": "Read the conversations and the extracted records another agent keeps."
+        },
+        "mitigation": "Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1213"
+        ],
+        "path": {
+          "capability": "memory.read",
+          "certainty": "conditional",
+          "entry": "aws_bedrockagentcore_agent_runtime.support",
+          "hops": [
+            {
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.agent#arn",
+                  "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                }
+              ],
+              "capability": "memory.read",
+              "certainty": "conditional",
+              "destination": "aws_bedrockagentcore_memory.billing",
+              "evidence": [
+                {
+                  "action": "bedrock-agentcore:GetEvent",
+                  "assumptions": [
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_iam_role.agent#name",
+                      "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                    },
+                    {
+                      "kind": "limited_by",
+                      "subject": "aws_iam_role.agent#permissions_boundary",
+                      "text": "The permissions boundary of the role has to allow the request as well."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::Region",
+                      "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::AccountId",
+                      "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                    }
+                  ],
+                  "policy": "aws_iam_role_policy.agent#policy",
+                  "provenance": "rendered",
+                  "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/*",
+                  "role": "aws_iam_role.agent",
+                  "sid": "BedrockAgentCoreMemory",
+                  "statement_index": 3
+                }
+              ],
+              "kind": "access",
+              "source": "aws_bedrockagentcore_agent_runtime.support"
+            }
+          ],
+          "target": "aws_bedrockagentcore_memory.billing"
+        },
+        "resource_address": "aws_bedrockagentcore_agent_runtime.support",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_PATH_MEMORY_READ",
+        "severity": "medium",
+        "source": "path",
+        "stride_category": "information_disclosure",
+        "title": "Agent reaches a resource that is not its own (memory.read)"
+      },
+      {
+        "confidence": 0.6,
+        "description": "aws_bedrockagentcore_agent_runtime.support is an agent and is taken to be prompt-injected. Whoever controls it can use memory.write on aws_bedrockagentcore_memory.billing, which is not its own. Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted. Hops: 1. aws_bedrockagentcore_agent_runtime.support -> aws_bedrockagentcore_memory.billing: memory.write (influence, conditional), allowed by bedrock-agentcore:CreateEvent on arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/* (statement 3 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
+        "id": "8f329e4eb3c7",
+        "metadata": {
+          "capability": "memory.write",
+          "caveats": [
+            "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records; it is not asked for."
+          ],
+          "certainty": "conditional",
+          "facts": [
+            "iam.agentcore.memory-actions",
+            "iam.agentcore.memory-ingestion",
+            "research.unit42.wildcard-role",
+            "research.mitigant.four-statements"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1565.001"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI06"
+            ]
+          },
+          "path_class": "path",
+          "provenance": "docs-derived",
+          "summary": "Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted."
+        },
+        "mitigation": "Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.",
+        "mitre_tactics": [
+          "TA0040"
+        ],
+        "mitre_techniques": [
+          "T1565.001"
+        ],
+        "path": {
+          "capability": "memory.write",
+          "certainty": "conditional",
+          "entry": "aws_bedrockagentcore_agent_runtime.support",
+          "hops": [
+            {
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.agent#arn",
+                  "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                }
+              ],
+              "capability": "memory.write",
+              "certainty": "conditional",
+              "destination": "aws_bedrockagentcore_memory.billing",
+              "evidence": [
+                {
+                  "action": "bedrock-agentcore:CreateEvent",
+                  "assumptions": [
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_iam_role.agent#name",
+                      "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                    },
+                    {
+                      "kind": "limited_by",
+                      "subject": "aws_iam_role.agent#permissions_boundary",
+                      "text": "The permissions boundary of the role has to allow the request as well."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::Region",
+                      "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::AccountId",
+                      "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                    }
+                  ],
+                  "policy": "aws_iam_role_policy.agent#policy",
+                  "provenance": "rendered",
+                  "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/*",
+                  "role": "aws_iam_role.agent",
+                  "sid": "BedrockAgentCoreMemory",
+                  "statement_index": 3
+                }
+              ],
+              "kind": "influence",
+              "source": "aws_bedrockagentcore_agent_runtime.support"
+            }
+          ],
+          "target": "aws_bedrockagentcore_memory.billing"
+        },
+        "resource_address": "aws_bedrockagentcore_agent_runtime.support",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_PATH_MEMORY_WRITE",
+        "severity": "medium",
+        "source": "path",
+        "stride_category": "tampering",
+        "title": "Agent reaches a resource that is not its own (memory.write)"
+      },
+      {
+        "confidence": 0.6,
+        "description": "aws_bedrockagentcore_agent_runtime.support is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on aws_ecr_repository.billing, which is not its own. Pull another agent's container image, with its code and whatever is baked in. Hops: 1. aws_bedrockagentcore_agent_runtime.support -> aws_ecr_repository.billing: image.pull (access, conditional), allowed by ecr:BatchGetImage on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of aws_iam_role_policy.agent#policy); ecr:GetDownloadUrlForLayer on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of aws_iam_role_policy.agent#policy); ecr:GetAuthorizationToken on * (statement 1 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
+        "id": "af6de2189922",
+        "metadata": {
+          "capability": "image.pull",
+          "certainty": "conditional",
+          "facts": [
+            "iam.ecr.pull",
+            "aws.execution-role.documented",
+            "research.unit42.wildcard-role",
+            "research.mitigant.four-statements"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1530"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI04",
+              "ASI03"
+            ]
+          },
+          "path_class": "path",
+          "provenance": "docs-derived",
+          "summary": "Pull another agent's container image, with its code and whatever is baked in."
+        },
+        "mitigation": "Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1530"
+        ],
+        "path": {
+          "capability": "image.pull",
+          "certainty": "conditional",
+          "entry": "aws_bedrockagentcore_agent_runtime.support",
+          "hops": [
+            {
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.agent#arn",
+                  "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                }
+              ],
+              "capability": "image.pull",
+              "certainty": "conditional",
+              "destination": "aws_ecr_repository.billing",
+              "evidence": [
+                {
+                  "action": "ecr:BatchGetImage",
+                  "assumptions": [
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_iam_role.agent#name",
+                      "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                    },
+                    {
+                      "kind": "limited_by",
+                      "subject": "aws_iam_role.agent#permissions_boundary",
+                      "text": "The permissions boundary of the role has to allow the request as well."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::Region",
+                      "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::AccountId",
+                      "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                    }
+                  ],
+                  "policy": "aws_iam_role_policy.agent#policy",
+                  "provenance": "rendered",
+                  "resource": "arn:aws:ecr:us-east-1:123456789012:repository/*",
+                  "role": "aws_iam_role.agent",
+                  "sid": "ECRImageAccess",
+                  "statement_index": 0
+                },
+                {
+                  "action": "ecr:GetDownloadUrlForLayer",
+                  "assumptions": [
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_iam_role.agent#name",
+                      "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                    },
+                    {
+                      "kind": "limited_by",
+                      "subject": "aws_iam_role.agent#permissions_boundary",
+                      "text": "The permissions boundary of the role has to allow the request as well."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::Region",
+                      "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::AccountId",
+                      "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                    }
+                  ],
+                  "policy": "aws_iam_role_policy.agent#policy",
+                  "provenance": "rendered",
+                  "resource": "arn:aws:ecr:us-east-1:123456789012:repository/*",
+                  "role": "aws_iam_role.agent",
+                  "sid": "ECRImageAccess",
+                  "statement_index": 0
+                },
+                {
+                  "action": "ecr:GetAuthorizationToken",
+                  "assumptions": [
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_iam_role.agent#name",
+                      "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                    },
+                    {
+                      "kind": "limited_by",
+                      "subject": "aws_iam_role.agent#permissions_boundary",
+                      "text": "The permissions boundary of the role has to allow the request as well."
+                    }
+                  ],
+                  "policy": "aws_iam_role_policy.agent#policy",
+                  "provenance": "rendered",
+                  "resource": "*",
+                  "role": "aws_iam_role.agent",
+                  "sid": "ECRTokenAccess",
+                  "statement_index": 1
+                }
+              ],
+              "kind": "access",
+              "source": "aws_bedrockagentcore_agent_runtime.support"
+            }
+          ],
+          "target": "aws_ecr_repository.billing"
+        },
+        "resource_address": "aws_bedrockagentcore_agent_runtime.support",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
+        "severity": "low",
+        "source": "path",
+        "stride_category": "information_disclosure",
+        "title": "Agent reaches a resource that is not its own (image.pull)"
+      },
+      {
+        "confidence": 0.6,
+        "description": "aws_bedrockagentcore_agent_runtime.support is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on aws_secretsmanager_secret.warehouse, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. aws_bedrockagentcore_agent_runtime.support -> aws_bedrockagentcore_code_interpreter.reports: interpreter.invoke (assume, conditional), allowed by bedrock-agentcore:StartCodeInterpreterSession on arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/* (statement 4 of aws_iam_role_policy.agent#policy); bedrock-agentcore:InvokeCodeInterpreter on arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/* (statement 4 of aws_iam_role_policy.agent#policy). 2. aws_bedrockagentcore_code_interpreter.reports -> aws_secretsmanager_secret.warehouse: secrets.read (access, conditional), allowed by secretsmanager:GetSecretValue on <node:aws_secretsmanager_secret.warehouse#arn> (statement 0 of aws_iam_role_policy.reports_interpreter#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out. The value is known only after apply and reads aws_iam_role.reports_interpreter; it is taken to be exactly the ARN of that resource, which a plan cannot show. assumed to be the document of data.aws_iam_policy_document.reports_interpreter, unchanged: the plan records that the attribute reads this data source, not the expression, so a function applied to the document or a different instance of the data source cannot be ruled out The value is known only after apply and reads aws_secretsmanager_secret.warehouse; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.reports_interpreter; it is taken to be exactly the name of that resource, which a plan cannot show.",
+        "id": "d21954dd50d9",
+        "metadata": {
+          "capability": "secrets.read",
+          "caveats": [
+            "A secret encrypted with a customer managed key also needs kms:Decrypt on the key, which the catalog does not ask for."
+          ],
+          "certainty": "conditional",
+          "facts": [
+            "iam.escalation-actions",
+            "research.zenity.default-role-hardened"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1555.006"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI03"
+            ]
+          },
+          "path_class": "path",
+          "provenance": "docs-derived",
+          "summary": "Read the value of a secret in Secrets Manager."
+        },
+        "mitigation": "Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.",
+        "mitre_tactics": [
+          "TA0006"
+        ],
+        "mitre_techniques": [
+          "T1555.006"
+        ],
+        "path": {
+          "capability": "secrets.read",
+          "certainty": "conditional",
+          "entry": "aws_bedrockagentcore_agent_runtime.support",
+          "hops": [
+            {
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.agent#arn",
+                  "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                }
+              ],
+              "capability": "interpreter.invoke",
+              "certainty": "conditional",
+              "destination": "aws_bedrockagentcore_code_interpreter.reports",
+              "evidence": [
+                {
+                  "action": "bedrock-agentcore:StartCodeInterpreterSession",
+                  "assumptions": [
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_iam_role.agent#name",
+                      "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                    },
+                    {
+                      "kind": "limited_by",
+                      "subject": "aws_iam_role.agent#permissions_boundary",
+                      "text": "The permissions boundary of the role has to allow the request as well."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::Region",
+                      "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::AccountId",
+                      "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                    }
+                  ],
+                  "policy": "aws_iam_role_policy.agent#policy",
+                  "provenance": "rendered",
+                  "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/*",
+                  "role": "aws_iam_role.agent",
+                  "sid": "BedrockAgentCoreCodeInterpreter",
+                  "statement_index": 4
+                },
+                {
+                  "action": "bedrock-agentcore:InvokeCodeInterpreter",
+                  "assumptions": [
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_iam_role.agent#name",
+                      "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                    },
+                    {
+                      "kind": "limited_by",
+                      "subject": "aws_iam_role.agent#permissions_boundary",
+                      "text": "The permissions boundary of the role has to allow the request as well."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::Region",
+                      "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                    },
+                    {
+                      "kind": "reference_value",
+                      "subject": "pseudo:AWS::AccountId",
+                      "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                    }
+                  ],
+                  "policy": "aws_iam_role_policy.agent#policy",
+                  "provenance": "rendered",
+                  "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/*",
+                  "role": "aws_iam_role.agent",
+                  "sid": "BedrockAgentCoreCodeInterpreter",
+                  "statement_index": 4
+                }
+              ],
+              "kind": "assume",
+              "source": "aws_bedrockagentcore_agent_runtime.support"
+            },
+            {
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.reports_interpreter#arn",
+                  "text": "The value is known only after apply and reads aws_iam_role.reports_interpreter; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                }
+              ],
+              "capability": "secrets.read",
+              "certainty": "conditional",
+              "destination": "aws_secretsmanager_secret.warehouse",
+              "evidence": [
+                {
+                  "action": "secretsmanager:GetSecretValue",
+                  "assumptions": [
+                    {
+                      "kind": "recovered_document",
+                      "subject": "data.aws_iam_policy_document.reports_interpreter",
+                      "text": "assumed to be the document of data.aws_iam_policy_document.reports_interpreter, unchanged: the plan records that the attribute reads this data source, not the expression, so a function applied to the document or a different instance of the data source cannot be ruled out"
+                    },
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_secretsmanager_secret.warehouse#arn",
+                      "text": "The value is known only after apply and reads aws_secretsmanager_secret.warehouse; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                    },
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_iam_role.reports_interpreter#name",
+                      "text": "The value is known only after apply and reads aws_iam_role.reports_interpreter; it is taken to be exactly the name of that resource, which a plan cannot show."
+                    }
+                  ],
+                  "policy": "aws_iam_role_policy.reports_interpreter#policy",
+                  "provenance": "recovered_assumed",
+                  "resource": "<node:aws_secretsmanager_secret.warehouse#arn>",
+                  "role": "aws_iam_role.reports_interpreter",
+                  "sid": "ReadWarehouseCredentials",
+                  "statement_index": 0
+                }
+              ],
+              "kind": "access",
+              "source": "aws_bedrockagentcore_code_interpreter.reports"
+            }
+          ],
+          "target": "aws_secretsmanager_secret.warehouse"
+        },
+        "resource_address": "aws_bedrockagentcore_agent_runtime.support",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "severity": "medium",
+        "source": "path",
+        "stride_category": "information_disclosure",
+        "title": "Agent reaches a resource that is not its own (secrets.read)"
+      },
+      {
+        "confidence": 0.6,
+        "description": "The role aws_iam_role.agent holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of aws_iam_role_policy.agent#policy); ecr:GetDownloadUrlForLayer on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of aws_iam_role_policy.agent#policy); ecr:GetAuthorizationToken on * (statement 1 of aws_iam_role_policy.agent#policy). Pull another agent's container image, with its code and whatever is baked in. It is the role of aws_bedrockagentcore_agent_runtime.billing, aws_bedrockagentcore_agent_runtime.support, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well.",
+        "id": "9e5b8e36047d",
+        "metadata": {
+          "agents": [
+            "aws_bedrockagentcore_agent_runtime.billing",
+            "aws_bedrockagentcore_agent_runtime.support"
+          ],
+          "capability": "image.pull",
+          "certainty": "conditional",
+          "evidence": [
+            {
+              "action": "ecr:BatchGetImage",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.agent#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                },
+                {
+                  "kind": "limited_by",
+                  "subject": "aws_iam_role.agent#permissions_boundary",
+                  "text": "The permissions boundary of the role has to allow the request as well."
+                }
+              ],
+              "policy": "aws_iam_role_policy.agent#policy",
+              "provenance": "rendered",
+              "resource": "arn:aws:ecr:us-east-1:123456789012:repository/*",
+              "role": "aws_iam_role.agent",
+              "sid": "ECRImageAccess",
+              "statement_index": 0
+            },
+            {
+              "action": "ecr:GetDownloadUrlForLayer",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.agent#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                },
+                {
+                  "kind": "limited_by",
+                  "subject": "aws_iam_role.agent#permissions_boundary",
+                  "text": "The permissions boundary of the role has to allow the request as well."
+                }
+              ],
+              "policy": "aws_iam_role_policy.agent#policy",
+              "provenance": "rendered",
+              "resource": "arn:aws:ecr:us-east-1:123456789012:repository/*",
+              "role": "aws_iam_role.agent",
+              "sid": "ECRImageAccess",
+              "statement_index": 0
+            },
+            {
+              "action": "ecr:GetAuthorizationToken",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.agent#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                },
+                {
+                  "kind": "limited_by",
+                  "subject": "aws_iam_role.agent#permissions_boundary",
+                  "text": "The permissions boundary of the role has to allow the request as well."
+                }
+              ],
+              "policy": "aws_iam_role_policy.agent#policy",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "aws_iam_role.agent",
+              "sid": "ECRTokenAccess",
+              "statement_index": 1
+            }
+          ],
+          "facts": [
+            "iam.ecr.pull",
+            "aws.execution-role.documented",
+            "research.unit42.wildcard-role",
+            "research.mitigant.four-statements"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1530"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI04",
+              "ASI03"
+            ]
+          },
+          "path_class": "unscoped_grant",
+          "provenance": "docs-derived",
+          "summary": "Pull another agent's container image, with its code and whatever is baked in."
+        },
+        "mitigation": "Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1530"
+        ],
+        "resource_address": "aws_iam_role.agent",
+        "resource_type": "aws_iam_role",
+        "rule_id": "AGENTCORE_UNSCOPED_IMAGE_PULL",
+        "severity": "low",
+        "source": "path",
+        "stride_category": "elevation_of_privilege",
+        "title": "Role of an agent holds a grant on a wildcard (image.pull)"
+      },
+      {
+        "confidence": 0.6,
+        "description": "The role aws_iam_role.agent holds interpreter.invoke through a grant that is not confined to named resources: bedrock-agentcore:StartCodeInterpreterSession on arn:aws:bedrock-agentcore:us-east-1:aws:code-interpreter/* (statement 4 of aws_iam_role_policy.agent#policy); bedrock-agentcore:InvokeCodeInterpreter on arn:aws:bedrock-agentcore:us-east-1:aws:code-interpreter/* (statement 4 of aws_iam_role_policy.agent#policy). Start a session on a custom code interpreter and run code in it, which reads the interpreter's execution role's credentials. It is the role of aws_bedrockagentcore_agent_runtime.billing, aws_bedrockagentcore_agent_runtime.support, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well.",
+        "id": "ea2c434540ef",
+        "metadata": {
+          "agents": [
+            "aws_bedrockagentcore_agent_runtime.billing",
+            "aws_bedrockagentcore_agent_runtime.support"
+          ],
+          "capability": "interpreter.invoke",
+          "certainty": "conditional",
+          "evidence": [
+            {
+              "action": "bedrock-agentcore:StartCodeInterpreterSession",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.agent#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                },
+                {
+                  "kind": "limited_by",
+                  "subject": "aws_iam_role.agent#permissions_boundary",
+                  "text": "The permissions boundary of the role has to allow the request as well."
+                }
+              ],
+              "policy": "aws_iam_role_policy.agent#policy",
+              "provenance": "rendered",
+              "resource": "arn:aws:bedrock-agentcore:us-east-1:aws:code-interpreter/*",
+              "role": "aws_iam_role.agent",
+              "sid": "BedrockAgentCoreCodeInterpreter",
+              "statement_index": 4
+            },
+            {
+              "action": "bedrock-agentcore:InvokeCodeInterpreter",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.agent#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                },
+                {
+                  "kind": "limited_by",
+                  "subject": "aws_iam_role.agent#permissions_boundary",
+                  "text": "The permissions boundary of the role has to allow the request as well."
+                }
+              ],
+              "policy": "aws_iam_role_policy.agent#policy",
+              "provenance": "rendered",
+              "resource": "arn:aws:bedrock-agentcore:us-east-1:aws:code-interpreter/*",
+              "role": "aws_iam_role.agent",
+              "sid": "BedrockAgentCoreCodeInterpreter",
+              "statement_index": 4
+            }
+          ],
+          "facts": [
+            "iam.agentcore.code-interpreter",
+            "iam.agentcore.operation-actions",
+            "research.beyondtrust.existing-resource-permissions",
+            "research.beyondtrust.role-optional",
+            "research.mitigant.four-statements",
+            "aws.mmds.credentials"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1059",
+              "T1552.005"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI05",
+              "ASI03"
+            ]
+          },
+          "path_class": "unscoped_grant",
+          "provenance": "docs-derived",
+          "summary": "Start a session on a custom code interpreter and run code in it, which reads the interpreter's execution role's credentials."
+        },
+        "mitigation": "Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.",
+        "mitre_tactics": [
+          "TA0002",
+          "TA0006"
+        ],
+        "mitre_techniques": [
+          "T1059",
+          "T1552.005"
+        ],
+        "resource_address": "aws_iam_role.agent",
+        "resource_type": "aws_iam_role",
+        "rule_id": "AGENTCORE_UNSCOPED_INTERPRETER_INVOKE",
+        "severity": "medium",
+        "source": "path",
+        "stride_category": "elevation_of_privilege",
+        "title": "Role of an agent holds a grant on a wildcard (interpreter.invoke)"
+      },
+      {
+        "confidence": 0.6,
+        "description": "The role aws_iam_role.agent holds memory.read through a grant that is not confined to named resources: bedrock-agentcore:GetEvent on arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/* (statement 3 of aws_iam_role_policy.agent#policy). Read the conversations and the extracted records another agent keeps. It is the role of aws_bedrockagentcore_agent_runtime.billing, aws_bedrockagentcore_agent_runtime.support, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well.",
+        "id": "f3f1eb596fdd",
+        "metadata": {
+          "agents": [
+            "aws_bedrockagentcore_agent_runtime.billing",
+            "aws_bedrockagentcore_agent_runtime.support"
+          ],
+          "capability": "memory.read",
+          "certainty": "conditional",
+          "evidence": [
+            {
+              "action": "bedrock-agentcore:GetEvent",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.agent#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                },
+                {
+                  "kind": "limited_by",
+                  "subject": "aws_iam_role.agent#permissions_boundary",
+                  "text": "The permissions boundary of the role has to allow the request as well."
+                }
+              ],
+              "policy": "aws_iam_role_policy.agent#policy",
+              "provenance": "rendered",
+              "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/*",
+              "role": "aws_iam_role.agent",
+              "sid": "BedrockAgentCoreMemory",
+              "statement_index": 3
+            }
+          ],
+          "facts": [
+            "iam.agentcore.memory-actions",
+            "research.unit42.wildcard-role",
+            "research.mitigant.four-statements"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1213"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI06",
+              "ASI03"
+            ]
+          },
+          "path_class": "unscoped_grant",
+          "provenance": "docs-derived",
+          "summary": "Read the conversations and the extracted records another agent keeps."
+        },
+        "mitigation": "Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1213"
+        ],
+        "resource_address": "aws_iam_role.agent",
+        "resource_type": "aws_iam_role",
+        "rule_id": "AGENTCORE_UNSCOPED_MEMORY_READ",
+        "severity": "medium",
+        "source": "path",
+        "stride_category": "elevation_of_privilege",
+        "title": "Role of an agent holds a grant on a wildcard (memory.read)"
+      },
+      {
+        "confidence": 0.6,
+        "description": "The role aws_iam_role.agent holds memory.write through a grant that is not confined to named resources: bedrock-agentcore:CreateEvent on arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/* (statement 3 of aws_iam_role_policy.agent#policy). Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted. It is the role of aws_bedrockagentcore_agent_runtime.billing, aws_bedrockagentcore_agent_runtime.support, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well.",
+        "id": "ff71ffdbe208",
+        "metadata": {
+          "agents": [
+            "aws_bedrockagentcore_agent_runtime.billing",
+            "aws_bedrockagentcore_agent_runtime.support"
+          ],
+          "capability": "memory.write",
+          "caveats": [
+            "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records; it is not asked for."
+          ],
+          "certainty": "conditional",
+          "evidence": [
+            {
+              "action": "bedrock-agentcore:CreateEvent",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.agent#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                },
+                {
+                  "kind": "limited_by",
+                  "subject": "aws_iam_role.agent#permissions_boundary",
+                  "text": "The permissions boundary of the role has to allow the request as well."
+                }
+              ],
+              "policy": "aws_iam_role_policy.agent#policy",
+              "provenance": "rendered",
+              "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/*",
+              "role": "aws_iam_role.agent",
+              "sid": "BedrockAgentCoreMemory",
+              "statement_index": 3
+            }
+          ],
+          "facts": [
+            "iam.agentcore.memory-actions",
+            "iam.agentcore.memory-ingestion",
+            "research.unit42.wildcard-role",
+            "research.mitigant.four-statements"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1565.001"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI06"
+            ]
+          },
+          "path_class": "unscoped_grant",
+          "provenance": "docs-derived",
+          "summary": "Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted."
+        },
+        "mitigation": "Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.",
+        "mitre_tactics": [
+          "TA0040"
+        ],
+        "mitre_techniques": [
+          "T1565.001"
+        ],
+        "resource_address": "aws_iam_role.agent",
+        "resource_type": "aws_iam_role",
+        "rule_id": "AGENTCORE_UNSCOPED_MEMORY_WRITE",
+        "severity": "medium",
+        "source": "path",
+        "stride_category": "elevation_of_privilege",
+        "title": "Role of an agent holds a grant on a wildcard (memory.write)"
+      },
+      {
+        "confidence": 0.6,
+        "description": "The role aws_iam_role.agent holds runtime.invoke through a grant that is not confined to named resources: bedrock-agentcore:InvokeAgentRuntime on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/* (statement 2 of aws_iam_role_policy.agent#policy). Invoke another agent's runtime, which then acts on input the caller chose. It is the role of aws_bedrockagentcore_agent_runtime.billing, aws_bedrockagentcore_agent_runtime.support, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well.",
+        "id": "c96e779c3843",
+        "metadata": {
+          "agents": [
+            "aws_bedrockagentcore_agent_runtime.billing",
+            "aws_bedrockagentcore_agent_runtime.support"
+          ],
+          "capability": "runtime.invoke",
+          "caveats": [
+            "InvokeAgentRuntimeForUser is needed in addition only when the caller passes a user id, and InvokeAgentRuntimeWithWebSocketStream is a second way in whose requirements the service reference does not publish. Neither is counted, so a role that holds only one of them is not reported.",
+            "Invoking a harness (InvokeHarness together with InvokeAgentRuntime) is not in the catalog: the runtime a harness runs on is not named in a template."
+          ],
+          "certainty": "conditional",
+          "evidence": [
+            {
+              "action": "bedrock-agentcore:InvokeAgentRuntime",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.agent#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                },
+                {
+                  "kind": "limited_by",
+                  "subject": "aws_iam_role.agent#permissions_boundary",
+                  "text": "The permissions boundary of the role has to allow the request as well."
+                }
+              ],
+              "policy": "aws_iam_role_policy.agent#policy",
+              "provenance": "rendered",
+              "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/*",
+              "role": "aws_iam_role.agent",
+              "sid": "BedrockAgentCoreRuntime",
+              "statement_index": 2
+            }
+          ],
+          "facts": [
+            "iam.agentcore.runtime-invoke",
+            "aws.runtime.endpoint-authorization",
+            "research.unit42.wildcard-role",
+            "research.mitigant.four-statements"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1078.004"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI07",
+              "ASI03"
+            ]
+          },
+          "path_class": "unscoped_grant",
+          "provenance": "docs-derived",
+          "summary": "Invoke another agent's runtime, which then acts on input the caller chose."
+        },
+        "mitigation": "Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.",
+        "mitre_tactics": [
+          "TA0001",
+          "TA0003",
+          "TA0004",
+          "TA0005"
+        ],
+        "mitre_techniques": [
+          "T1078.004"
+        ],
+        "resource_address": "aws_iam_role.agent",
+        "resource_type": "aws_iam_role",
+        "rule_id": "AGENTCORE_UNSCOPED_RUNTIME_INVOKE",
+        "severity": "low",
+        "source": "path",
+        "stride_category": "elevation_of_privilege",
+        "title": "Role of an agent holds a grant on a wildcard (runtime.invoke)"
+      },
+      {
+        "confidence": 1.0,
+        "description": "What the role aws_iam_role.agent allows could not be worked out in full: boundary opaque (the permissions boundary aws_iam_policy.agent_boundary#policy rests on an assumption, so what it leaves out is not certain to be denied). What is reported about the agents that act with it is a lower bound, and the absence of a path through it says nothing.",
+        "id": "be26382d45b0",
+        "metadata": {
+          "path_class": "role_not_evaluable",
+          "reasons": [
+            {
+              "address": "aws_iam_role.agent",
+              "detail": "the permissions boundary aws_iam_policy.agent_boundary#policy rests on an assumption, so what it leaves out is not certain to be denied",
+              "kind": "role",
+              "reason": "boundary_opaque",
+              "reason_class": "outside_the_input"
+            }
+          ]
+        },
+        "mitigation": "Give the scanner the policies it could not read: write them into the same input, attach AWS managed policies whose documents are known, or scan the plan after the values it lacks are known.",
+        "mitre_tactics": [],
+        "mitre_techniques": [],
+        "resource_address": "aws_iam_role.agent",
+        "resource_type": "aws_iam_role",
+        "rule_id": "AGENTCORE_ROLE_NOT_EVALUABLE",
+        "severity": "info",
+        "source": "path",
+        "stride_category": "information_disclosure",
+        "title": "Role of an agent could not be evaluated in full"
+      }
+    ],
+    "total_threats": 33
+  }
+}

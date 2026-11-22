@@ -1,0 +1,1124 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "KMS_NO_DELETION_PROTECTION",
+              "name": "KmsKeyWithoutDeletionProtection",
+              "shortDescription": {
+                "text": "KMS key without deletion protection"
+              },
+              "fullDescription": {
+                "text": "The KMS key does not have deletion window configured to prevent accidental deletion."
+              },
+              "help": {
+                "text": "Set deletion_window_in_days to at least 7 days.",
+                "markdown": "**Mitigation**: Set deletion_window_in_days to at least 7 days."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/denial_of_service",
+                  "source/rule",
+                  "mitre/T1485"
+                ]
+              }
+            },
+            {
+              "id": "SSM_UNENCRYPTED_PARAMETER",
+              "name": "SsmParameterNotEncrypted",
+              "shortDescription": {
+                "text": "SSM parameter not encrypted"
+              },
+              "fullDescription": {
+                "text": "The SSM parameter is stored as a String instead of SecureString. Parameter values are visible in plaintext to anyone with read access."
+              },
+              "help": {
+                "text": "Use SecureString type for sensitive parameter values.",
+                "markdown": "**Mitigation**: Use SecureString type for sensitive parameter values."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1552.001"
+                ]
+              }
+            },
+            {
+              "id": "SSM_NO_DESCRIPTION",
+              "name": "SsmParameterWithoutDescription",
+              "shortDescription": {
+                "text": "SSM parameter without description"
+              },
+              "fullDescription": {
+                "text": "The SSM parameter lacks a description. Without descriptions, the purpose and owner of parameters is unclear."
+              },
+              "help": {
+                "text": "Add a description to document the parameter's purpose and owner.",
+                "markdown": "**Mitigation**: Add a description to document the parameter's purpose and owner."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/repudiation",
+                  "source/rule",
+                  "mitre/T1078"
+                ]
+              }
+            },
+            {
+              "id": "SSM_NO_ALLOWED_PATTERN",
+              "name": "SsmParameterWithoutAllowedPattern",
+              "shortDescription": {
+                "text": "SSM parameter without allowed pattern"
+              },
+              "fullDescription": {
+                "text": "The SSM parameter does not define an allowed pattern constraint. Invalid values could be stored without validation."
+              },
+              "help": {
+                "text": "Define an allowed_pattern to validate parameter values.",
+                "markdown": "**Mitigation**: Define an allowed_pattern to validate parameter values."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule",
+                  "mitre/T1565.001"
+                ]
+              }
+            },
+            {
+              "id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+              "name": "AgentcoreRuntimeInPublicNetworkMode",
+              "shortDescription": {
+                "text": "AgentCore runtime in PUBLIC network mode"
+              },
+              "fullDescription": {
+                "text": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads."
+              },
+              "help": {
+                "text": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.",
+                "markdown": "**Mitigation**: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1567",
+                  "owasp-agentic-top-10/ASI01"
+                ]
+              }
+            },
+            {
+              "id": "AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION",
+              "name": "AgentcoreExecutionRoleTrustPolicyWithoutSourceConditions",
+              "shortDescription": {
+                "text": "AgentCore execution role trust policy without source conditions"
+              },
+              "fullDescription": {
+                "text": "The trust policy lets the AgentCore service assume the role in a statement that has neither a condition on aws:SourceAccount nor one on aws:SourceArn. The trust policy AWS documents carries both, and they are what keeps the service from assuming the role for a resource of another account. A condition on either key counts as a pin here, whatever its value: the value AWS documents for aws:SourceArn ends in a wildcard and covers every AgentCore resource of the account and Region, so a role that passes this rule is tied to the account, not to one resource."
+              },
+              "help": {
+                "text": "Add a StringEquals condition on aws:SourceAccount for this account and an ArnLike condition on aws:SourceArn, as AWS documents. To tie the role to one resource, name that resource's ARN in aws:SourceArn in place of the documented wildcard.",
+                "markdown": "**Mitigation**: Add a StringEquals condition on aws:SourceAccount for this account and an ArnLike condition on aws:SourceArn, as AWS documents. To tie the role to one resource, name that resource's ARN in aws:SourceArn in place of the documented wildcard."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/spoofing",
+                  "source/rule",
+                  "mitre/T1078.004",
+                  "owasp-agentic-top-10/ASI03"
+                ]
+              }
+            },
+            {
+              "id": "389a73d26220",
+              "name": "TrustBoundaryCrossing:Private>Management",
+              "shortDescription": {
+                "text": "Trust boundary crossing: private -> management"
+              },
+              "fullDescription": {
+                "text": "Data flows from aws_ssm_parameter.billing_role_arn (private zone) to module.agent[\"billing\"].module.role.aws_iam_role.this (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "beda7222cf0f",
+              "name": "TrustBoundaryCrossing:Private>Management",
+              "shortDescription": {
+                "text": "Trust boundary crossing: private -> management"
+              },
+              "fullDescription": {
+                "text": "Data flows from aws_ssm_parameter.runtime_arn[\"billing\"] (private zone) to module.agent[\"billing\"].module.role.aws_iam_role.this (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "d303e7185cdd",
+              "name": "TrustBoundaryCrossing:Private>Management",
+              "shortDescription": {
+                "text": "Trust boundary crossing: private -> management"
+              },
+              "fullDescription": {
+                "text": "Data flows from aws_ssm_parameter.runtime_arn[\"support\"] (private zone) to module.agent[\"support\"].module.role.aws_iam_role.this (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "e4e7f2559ff9",
+              "name": "TrustBoundaryCrossing:Private>Management",
+              "shortDescription": {
+                "text": "Trust boundary crossing: private -> management"
+              },
+              "fullDescription": {
+                "text": "Data flows from module.agent[\"billing\"].aws_bedrockagentcore_agent_runtime.this (private zone) to module.agent[\"billing\"].module.role.aws_iam_role.this (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "05e75cb05221",
+              "name": "TrustBoundaryCrossing:Data>Private",
+              "shortDescription": {
+                "text": "Trust boundary crossing: data -> private"
+              },
+              "fullDescription": {
+                "text": "Data flows from module.agent[\"billing\"].aws_bedrockagentcore_memory.this (data zone) to aws_kms_key.memory (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "7c50a224bc37",
+              "name": "TrustBoundaryCrossing:Management>Data",
+              "shortDescription": {
+                "text": "Trust boundary crossing: management -> data"
+              },
+              "fullDescription": {
+                "text": "Data flows from module.agent[\"billing\"].module.role.aws_iam_role_policy.memory (management zone) to module.agent[\"billing\"].aws_bedrockagentcore_memory.this (data zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "e5914f58a3c1",
+              "name": "TrustBoundaryCrossing:Private>Management",
+              "shortDescription": {
+                "text": "Trust boundary crossing: private -> management"
+              },
+              "fullDescription": {
+                "text": "Data flows from module.agent[\"support\"].aws_bedrockagentcore_agent_runtime.this (private zone) to module.agent[\"support\"].module.role.aws_iam_role.this (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "87d9404823fd",
+              "name": "TrustBoundaryCrossing:Data>Private",
+              "shortDescription": {
+                "text": "Trust boundary crossing: data -> private"
+              },
+              "fullDescription": {
+                "text": "Data flows from module.agent[\"support\"].aws_bedrockagentcore_memory.this (data zone) to aws_kms_key.memory (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "5841338a2511",
+              "name": "TrustBoundaryCrossing:Management>Data",
+              "shortDescription": {
+                "text": "Trust boundary crossing: management -> data"
+              },
+              "fullDescription": {
+                "text": "Data flows from module.agent[\"support\"].module.role.aws_iam_role_policy.memory (management zone) to module.agent[\"support\"].aws_bedrockagentcore_memory.this (data zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "KMS_NO_DELETION_PROTECTION",
+          "ruleIndex": 0,
+          "level": "note",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] KMS key without deletion protection\n\nThe KMS key does not have deletion window configured to prevent accidental deletion.\n\nResource: aws_kms_key.memory (aws_kms_key)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_kms_key.memory",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_kms_key.memory",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_kms_key"
+          }
+        },
+        {
+          "ruleId": "SSM_UNENCRYPTED_PARAMETER",
+          "ruleIndex": 1,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] SSM parameter not encrypted\n\nThe SSM parameter is stored as a String instead of SecureString. Parameter values are visible in plaintext to anyone with read access.\n\nResource: aws_ssm_parameter.billing_role_arn (aws_ssm_parameter)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_ssm_parameter.billing_role_arn",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_ssm_parameter.billing_role_arn",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_ssm_parameter"
+          }
+        },
+        {
+          "ruleId": "SSM_NO_DESCRIPTION",
+          "ruleIndex": 2,
+          "level": "note",
+          "message": {
+            "text": "[REPUDIATION] SSM parameter without description\n\nThe SSM parameter lacks a description. Without descriptions, the purpose and owner of parameters is unclear.\n\nResource: aws_ssm_parameter.billing_role_arn (aws_ssm_parameter)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_ssm_parameter.billing_role_arn",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_ssm_parameter.billing_role_arn",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_ssm_parameter"
+          }
+        },
+        {
+          "ruleId": "SSM_NO_ALLOWED_PATTERN",
+          "ruleIndex": 3,
+          "level": "note",
+          "message": {
+            "text": "[TAMPERING] SSM parameter without allowed pattern\n\nThe SSM parameter does not define an allowed pattern constraint. Invalid values could be stored without validation.\n\nResource: aws_ssm_parameter.billing_role_arn (aws_ssm_parameter)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_ssm_parameter.billing_role_arn",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_ssm_parameter.billing_role_arn",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_ssm_parameter"
+          }
+        },
+        {
+          "ruleId": "SSM_UNENCRYPTED_PARAMETER",
+          "ruleIndex": 1,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] SSM parameter not encrypted\n\nThe SSM parameter is stored as a String instead of SecureString. Parameter values are visible in plaintext to anyone with read access.\n\nResource: aws_ssm_parameter.runtime_arn[\"billing\"] (aws_ssm_parameter)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_ssm_parameter.runtime_arnbilling",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_ssm_parameter.runtime_arnbilling",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_ssm_parameter"
+          }
+        },
+        {
+          "ruleId": "SSM_NO_DESCRIPTION",
+          "ruleIndex": 2,
+          "level": "note",
+          "message": {
+            "text": "[REPUDIATION] SSM parameter without description\n\nThe SSM parameter lacks a description. Without descriptions, the purpose and owner of parameters is unclear.\n\nResource: aws_ssm_parameter.runtime_arn[\"billing\"] (aws_ssm_parameter)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_ssm_parameter.runtime_arnbilling",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_ssm_parameter.runtime_arnbilling",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_ssm_parameter"
+          }
+        },
+        {
+          "ruleId": "SSM_NO_ALLOWED_PATTERN",
+          "ruleIndex": 3,
+          "level": "note",
+          "message": {
+            "text": "[TAMPERING] SSM parameter without allowed pattern\n\nThe SSM parameter does not define an allowed pattern constraint. Invalid values could be stored without validation.\n\nResource: aws_ssm_parameter.runtime_arn[\"billing\"] (aws_ssm_parameter)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_ssm_parameter.runtime_arnbilling",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_ssm_parameter.runtime_arnbilling",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_ssm_parameter"
+          }
+        },
+        {
+          "ruleId": "SSM_UNENCRYPTED_PARAMETER",
+          "ruleIndex": 1,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] SSM parameter not encrypted\n\nThe SSM parameter is stored as a String instead of SecureString. Parameter values are visible in plaintext to anyone with read access.\n\nResource: aws_ssm_parameter.runtime_arn[\"support\"] (aws_ssm_parameter)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_ssm_parameter.runtime_arnsupport",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_ssm_parameter.runtime_arnsupport",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_ssm_parameter"
+          }
+        },
+        {
+          "ruleId": "SSM_NO_DESCRIPTION",
+          "ruleIndex": 2,
+          "level": "note",
+          "message": {
+            "text": "[REPUDIATION] SSM parameter without description\n\nThe SSM parameter lacks a description. Without descriptions, the purpose and owner of parameters is unclear.\n\nResource: aws_ssm_parameter.runtime_arn[\"support\"] (aws_ssm_parameter)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_ssm_parameter.runtime_arnsupport",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_ssm_parameter.runtime_arnsupport",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_ssm_parameter"
+          }
+        },
+        {
+          "ruleId": "SSM_NO_ALLOWED_PATTERN",
+          "ruleIndex": 3,
+          "level": "note",
+          "message": {
+            "text": "[TAMPERING] SSM parameter without allowed pattern\n\nThe SSM parameter does not define an allowed pattern constraint. Invalid values could be stored without validation.\n\nResource: aws_ssm_parameter.runtime_arn[\"support\"] (aws_ssm_parameter)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_ssm_parameter.runtime_arnsupport",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_ssm_parameter.runtime_arnsupport",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_ssm_parameter"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 4,
+          "level": "note",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] AgentCore runtime in PUBLIC network mode\n\nA hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.\n\nResource: module.agent[\"billing\"].aws_bedrockagentcore_agent_runtime.this (aws_bedrockagentcore_agent_runtime)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "module.agentbilling.aws_bedrockagentcore_agent_runtime.this",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "module.agentbilling.aws_bedrockagentcore_agent_runtime.this",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION",
+          "ruleIndex": 5,
+          "level": "warning",
+          "message": {
+            "text": "[SPOOFING] AgentCore execution role trust policy without source conditions\n\nThe trust policy lets the AgentCore service assume the role in a statement that has neither a condition on aws:SourceAccount nor one on aws:SourceArn. The trust policy AWS documents carries both, and they are what keeps the service from assuming the role for a resource of another account. A condition on either key counts as a pin here, whatever its value: the value AWS documents for aws:SourceArn ends in a wildcard and covers every AgentCore resource of the account and Region, so a role that passes this rule is tied to the account, not to one resource.\n\nResource: module.agent[\"billing\"].module.role.aws_iam_role.this (aws_iam_role)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "module.agentbilling.module.role.aws_iam_role.this",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "module.agentbilling.module.role.aws_iam_role.this",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "spoofing",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 4,
+          "level": "note",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] AgentCore runtime in PUBLIC network mode\n\nA hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.\n\nResource: module.agent[\"support\"].aws_bedrockagentcore_agent_runtime.this (aws_bedrockagentcore_agent_runtime)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "module.agentsupport.aws_bedrockagentcore_agent_runtime.this",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "module.agentsupport.aws_bedrockagentcore_agent_runtime.this",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION",
+          "ruleIndex": 5,
+          "level": "warning",
+          "message": {
+            "text": "[SPOOFING] AgentCore execution role trust policy without source conditions\n\nThe trust policy lets the AgentCore service assume the role in a statement that has neither a condition on aws:SourceAccount nor one on aws:SourceArn. The trust policy AWS documents carries both, and they are what keeps the service from assuming the role for a resource of another account. A condition on either key counts as a pin here, whatever its value: the value AWS documents for aws:SourceArn ends in a wildcard and covers every AgentCore resource of the account and Region, so a role that passes this rule is tied to the account, not to one resource.\n\nResource: module.agent[\"support\"].module.role.aws_iam_role.this (aws_iam_role)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "module.agentsupport.module.role.aws_iam_role.this",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "module.agentsupport.module.role.aws_iam_role.this",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "spoofing",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role"
+          }
+        },
+        {
+          "ruleId": "389a73d26220",
+          "ruleIndex": 6,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: private -> management\n\nData flows from aws_ssm_parameter.billing_role_arn (private zone) to module.agent[\"billing\"].module.role.aws_iam_role.this (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: aws_ssm_parameter.billing_role_arn (aws_ssm_parameter)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_ssm_parameter.billing_role_arn",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_ssm_parameter.billing_role_arn",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_ssm_parameter"
+          }
+        },
+        {
+          "ruleId": "beda7222cf0f",
+          "ruleIndex": 7,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: private -> management\n\nData flows from aws_ssm_parameter.runtime_arn[\"billing\"] (private zone) to module.agent[\"billing\"].module.role.aws_iam_role.this (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: aws_ssm_parameter.runtime_arn[\"billing\"] (aws_ssm_parameter)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_ssm_parameter.runtime_arnbilling",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_ssm_parameter.runtime_arnbilling",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_ssm_parameter"
+          }
+        },
+        {
+          "ruleId": "d303e7185cdd",
+          "ruleIndex": 8,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: private -> management\n\nData flows from aws_ssm_parameter.runtime_arn[\"support\"] (private zone) to module.agent[\"support\"].module.role.aws_iam_role.this (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: aws_ssm_parameter.runtime_arn[\"support\"] (aws_ssm_parameter)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_ssm_parameter.runtime_arnsupport",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_ssm_parameter.runtime_arnsupport",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_ssm_parameter"
+          }
+        },
+        {
+          "ruleId": "e4e7f2559ff9",
+          "ruleIndex": 9,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: private -> management\n\nData flows from module.agent[\"billing\"].aws_bedrockagentcore_agent_runtime.this (private zone) to module.agent[\"billing\"].module.role.aws_iam_role.this (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: module.agent[\"billing\"].aws_bedrockagentcore_agent_runtime.this (aws_bedrockagentcore_agent_runtime)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "module.agentbilling.aws_bedrockagentcore_agent_runtime.this",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "module.agentbilling.aws_bedrockagentcore_agent_runtime.this",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        },
+        {
+          "ruleId": "05e75cb05221",
+          "ruleIndex": 10,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: data -> private\n\nData flows from module.agent[\"billing\"].aws_bedrockagentcore_memory.this (data zone) to aws_kms_key.memory (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: module.agent[\"billing\"].aws_bedrockagentcore_memory.this (aws_bedrockagentcore_memory)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "module.agentbilling.aws_bedrockagentcore_memory.this",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "module.agentbilling.aws_bedrockagentcore_memory.this",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_memory"
+          }
+        },
+        {
+          "ruleId": "7c50a224bc37",
+          "ruleIndex": 11,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: management -> data\n\nData flows from module.agent[\"billing\"].module.role.aws_iam_role_policy.memory (management zone) to module.agent[\"billing\"].aws_bedrockagentcore_memory.this (data zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: module.agent[\"billing\"].module.role.aws_iam_role_policy.memory (aws_iam_role_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "module.agentbilling.module.role.aws_iam_role_policy.memory",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "module.agentbilling.module.role.aws_iam_role_policy.memory",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role_policy"
+          }
+        },
+        {
+          "ruleId": "e5914f58a3c1",
+          "ruleIndex": 12,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: private -> management\n\nData flows from module.agent[\"support\"].aws_bedrockagentcore_agent_runtime.this (private zone) to module.agent[\"support\"].module.role.aws_iam_role.this (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: module.agent[\"support\"].aws_bedrockagentcore_agent_runtime.this (aws_bedrockagentcore_agent_runtime)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "module.agentsupport.aws_bedrockagentcore_agent_runtime.this",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "module.agentsupport.aws_bedrockagentcore_agent_runtime.this",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        },
+        {
+          "ruleId": "87d9404823fd",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: data -> private\n\nData flows from module.agent[\"support\"].aws_bedrockagentcore_memory.this (data zone) to aws_kms_key.memory (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: module.agent[\"support\"].aws_bedrockagentcore_memory.this (aws_bedrockagentcore_memory)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "module.agentsupport.aws_bedrockagentcore_memory.this",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "module.agentsupport.aws_bedrockagentcore_memory.this",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_memory"
+          }
+        },
+        {
+          "ruleId": "5841338a2511",
+          "ruleIndex": 14,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: management -> data\n\nData flows from module.agent[\"support\"].module.role.aws_iam_role_policy.memory (management zone) to module.agent[\"support\"].aws_bedrockagentcore_memory.this (data zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: module.agent[\"support\"].module.role.aws_iam_role_policy.memory (aws_iam_role_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "module.agentsupport.module.role.aws_iam_role_policy.memory",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "module.agentsupport.module.role.aws_iam_role_policy.memory",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role_policy"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

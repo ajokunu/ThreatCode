@@ -1,0 +1,1026 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+              "name": "AgentcoreRuntimeInPublicNetworkMode",
+              "shortDescription": {
+                "text": "AgentCore runtime in PUBLIC network mode"
+              },
+              "fullDescription": {
+                "text": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads."
+              },
+              "help": {
+                "text": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.",
+                "markdown": "**Mitigation**: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1567",
+                  "owasp-agentic-top-10/ASI01"
+                ]
+              }
+            },
+            {
+              "id": "AGENTCORE_GATEWAY_NO_POLICY_ENGINE",
+              "name": "AgentcoreGatewayWithoutAPolicyEngine",
+              "shortDescription": {
+                "text": "AgentCore gateway without a policy engine"
+              },
+              "fullDescription": {
+                "text": "No policy engine is attached to the gateway. A policy engine is where the gateway itself decides per tool call who may call which tool with which input. Without one, every caller the gateway lets in can call every tool of every target unless an interceptor Lambda function or the target decides otherwise; this rule does not look at interceptors. On a gateway that offloads authorization (NONE or AUTHENTICATE_ONLY) a policy engine is one of the three places AWS names for enforcing it."
+              },
+              "help": {
+                "text": "Attach a policy engine in ENFORCE mode with policies that permit only the tool calls each caller needs. An enforcing engine denies by default. Where an interceptor Lambda function already authorizes every call, this finding can be accepted.",
+                "markdown": "**Mitigation**: Attach a policy engine in ENFORCE mode with policies that permit only the tool calls each caller needs. An enforcing engine denies by default. Where an interceptor Lambda function already authorizes every call, this finding can be accepted."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1548",
+                  "owasp-agentic-top-10/ASI02"
+                ]
+              }
+            },
+            {
+              "id": "AGENTCORE_GATEWAY_NO_CMK",
+              "name": "AgentcoreGatewayNotEncryptedWithACustomerManagedKey",
+              "shortDescription": {
+                "text": "AgentCore gateway not encrypted with a customer managed key"
+              },
+              "fullDescription": {
+                "text": "The gateway names no KMS key, so its data at rest is encrypted with a key the service manages. The data is encrypted either way; without a customer managed key the account cannot control who may use the key, rotate it on its own schedule, disable it, or audit its use."
+              },
+              "help": {
+                "text": "Set the gateway's KMS key ARN to a customer managed key whose key policy allows the gateway service role.",
+                "markdown": "**Mitigation**: Set the gateway's KMS key ARN to a customer managed key whose key policy allows the gateway service role."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1530",
+                  "owasp-agentic-top-10/ASI03"
+                ]
+              }
+            },
+            {
+              "id": "SM_NO_ROTATION",
+              "name": "SecretsManagerSecretWithoutRotation",
+              "shortDescription": {
+                "text": "Secrets Manager secret without rotation"
+              },
+              "fullDescription": {
+                "text": "The secret does not have automatic rotation configured. Stale secrets increase the window of compromise."
+              },
+              "help": {
+                "text": "Enable automatic rotation with an appropriate Lambda function.",
+                "markdown": "**Mitigation**: Enable automatic rotation with an appropriate Lambda function."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1528"
+                ]
+              }
+            },
+            {
+              "id": "SM_NO_KMS_KEY",
+              "name": "SecretsManagerSecretWithoutCustomKmsKey",
+              "shortDescription": {
+                "text": "Secrets Manager secret without custom KMS key"
+              },
+              "fullDescription": {
+                "text": "The secret uses the default AWS-managed encryption key instead of a customer-managed KMS key for encryption."
+              },
+              "help": {
+                "text": "Specify a customer-managed KMS key for secret encryption.",
+                "markdown": "**Mitigation**: Specify a customer-managed KMS key for secret encryption."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1530"
+                ]
+              }
+            },
+            {
+              "id": "SM_NO_RESOURCE_POLICY",
+              "name": "SecretsManagerSecretWithoutResourcePolicy",
+              "shortDescription": {
+                "text": "Secrets Manager secret without resource policy"
+              },
+              "fullDescription": {
+                "text": "The secret does not have a resource-based policy attached. Without a policy, access is governed only by IAM identity policies."
+              },
+              "help": {
+                "text": "Attach a resource-based policy to restrict secret access.",
+                "markdown": "**Mitigation**: Attach a resource-based policy to restrict secret access."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1078"
+                ]
+              }
+            },
+            {
+              "id": "51cdd40800da",
+              "name": "TrustBoundaryCrossing:Private>Management",
+              "shortDescription": {
+                "text": "Trust boundary crossing: private -> management"
+              },
+              "fullDescription": {
+                "text": "Data flows from aws_bedrockagentcore_agent_runtime.deploy (private zone) to aws_iam_role_policy.deploy (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "b22c43fa5822",
+              "name": "TrustBoundaryCrossing:Private>Management",
+              "shortDescription": {
+                "text": "Trust boundary crossing: private -> management"
+              },
+              "fullDescription": {
+                "text": "Data flows from aws_bedrockagentcore_agent_runtime.deploy (private zone) to aws_iam_role.deploy (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "61d06923df44",
+              "name": "TrustBoundaryCrossing:Dmz>Management",
+              "shortDescription": {
+                "text": "Trust boundary crossing: dmz -> management"
+              },
+              "fullDescription": {
+                "text": "Data flows from aws_bedrockagentcore_gateway.tools (dmz zone) to aws_iam_role.gateway (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "e35768b7fe0e",
+              "name": "TrustBoundaryCrossing:Private>Dmz",
+              "shortDescription": {
+                "text": "Trust boundary crossing: private -> dmz"
+              },
+              "fullDescription": {
+                "text": "Data flows from aws_bedrockagentcore_gateway_target.order_lookup (private zone) to aws_bedrockagentcore_gateway.tools (dmz zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "15878637e87e",
+              "name": "TrustBoundaryCrossing:Management>Private",
+              "shortDescription": {
+                "text": "Trust boundary crossing: management -> private"
+              },
+              "fullDescription": {
+                "text": "Data flows from aws_iam_role_policy.deploy (management zone) to aws_lambda_function.order_lookup (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "a23039480339",
+              "name": "TrustBoundaryCrossing:Management>Private",
+              "shortDescription": {
+                "text": "Trust boundary crossing: management -> private"
+              },
+              "fullDescription": {
+                "text": "Data flows from aws_iam_role_policy.gateway (management zone) to aws_lambda_function.order_lookup (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "e8cf9204e51e",
+              "name": "TrustBoundaryCrossing:Management>Private",
+              "shortDescription": {
+                "text": "Trust boundary crossing: management -> private"
+              },
+              "fullDescription": {
+                "text": "Data flows from aws_iam_role_policy.order_lookup (management zone) to aws_secretsmanager_secret.orders (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "00d0d62126f1",
+              "name": "TrustBoundaryCrossing:Private>Management",
+              "shortDescription": {
+                "text": "Trust boundary crossing: private -> management"
+              },
+              "fullDescription": {
+                "text": "Data flows from aws_lambda_function.order_lookup (private zone) to aws_iam_role.order_lookup (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            },
+            {
+              "id": "AGENTCORE_PATH_SECRETS_READ",
+              "name": "AgentAttackPathSecretsRead",
+              "shortDescription": {
+                "text": "Agent attack path: secrets read"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (secrets read). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/path",
+                  "mitre/T1555.006",
+                  "owasp-agentic-top-10/ASI03"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 0,
+          "level": "note",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] AgentCore runtime in PUBLIC network mode\n\nA hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.\n\nResource: aws_bedrockagentcore_agent_runtime.deploy (aws_bedrockagentcore_agent_runtime)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_bedrockagentcore_agent_runtime.deploy",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.deploy",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_GATEWAY_NO_POLICY_ENGINE",
+          "ruleIndex": 1,
+          "level": "note",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] AgentCore gateway without a policy engine\n\nNo policy engine is attached to the gateway. A policy engine is where the gateway itself decides per tool call who may call which tool with which input. Without one, every caller the gateway lets in can call every tool of every target unless an interceptor Lambda function or the target decides otherwise; this rule does not look at interceptors. On a gateway that offloads authorization (NONE or AUTHENTICATE_ONLY) a policy engine is one of the three places AWS names for enforcing it.\n\nResource: aws_bedrockagentcore_gateway.tools (aws_bedrockagentcore_gateway)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_bedrockagentcore_gateway.tools",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_bedrockagentcore_gateway.tools",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_gateway"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_GATEWAY_NO_CMK",
+          "ruleIndex": 2,
+          "level": "note",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] AgentCore gateway not encrypted with a customer managed key\n\nThe gateway names no KMS key, so its data at rest is encrypted with a key the service manages. The data is encrypted either way; without a customer managed key the account cannot control who may use the key, rotate it on its own schedule, disable it, or audit its use.\n\nResource: aws_bedrockagentcore_gateway.tools (aws_bedrockagentcore_gateway)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_bedrockagentcore_gateway.tools",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_bedrockagentcore_gateway.tools",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_gateway"
+          }
+        },
+        {
+          "ruleId": "SM_NO_ROTATION",
+          "ruleIndex": 3,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Secrets Manager secret without rotation\n\nThe secret does not have automatic rotation configured. Stale secrets increase the window of compromise.\n\nResource: aws_secretsmanager_secret.orders (aws_secretsmanager_secret)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_secretsmanager_secret.orders",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_secretsmanager_secret.orders",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_secretsmanager_secret"
+          }
+        },
+        {
+          "ruleId": "SM_NO_KMS_KEY",
+          "ruleIndex": 4,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Secrets Manager secret without custom KMS key\n\nThe secret uses the default AWS-managed encryption key instead of a customer-managed KMS key for encryption.\n\nResource: aws_secretsmanager_secret.orders (aws_secretsmanager_secret)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_secretsmanager_secret.orders",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_secretsmanager_secret.orders",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_secretsmanager_secret"
+          }
+        },
+        {
+          "ruleId": "SM_NO_RESOURCE_POLICY",
+          "ruleIndex": 5,
+          "level": "note",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Secrets Manager secret without resource policy\n\nThe secret does not have a resource-based policy attached. Without a policy, access is governed only by IAM identity policies.\n\nResource: aws_secretsmanager_secret.orders (aws_secretsmanager_secret)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_secretsmanager_secret.orders",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_secretsmanager_secret.orders",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_secretsmanager_secret"
+          }
+        },
+        {
+          "ruleId": "51cdd40800da",
+          "ruleIndex": 6,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: private -> management\n\nData flows from aws_bedrockagentcore_agent_runtime.deploy (private zone) to aws_iam_role_policy.deploy (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: aws_bedrockagentcore_agent_runtime.deploy (aws_bedrockagentcore_agent_runtime)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_bedrockagentcore_agent_runtime.deploy",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.deploy",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        },
+        {
+          "ruleId": "b22c43fa5822",
+          "ruleIndex": 7,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: private -> management\n\nData flows from aws_bedrockagentcore_agent_runtime.deploy (private zone) to aws_iam_role.deploy (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: aws_bedrockagentcore_agent_runtime.deploy (aws_bedrockagentcore_agent_runtime)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_bedrockagentcore_agent_runtime.deploy",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.deploy",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        },
+        {
+          "ruleId": "61d06923df44",
+          "ruleIndex": 8,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: dmz -> management\n\nData flows from aws_bedrockagentcore_gateway.tools (dmz zone) to aws_iam_role.gateway (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: aws_bedrockagentcore_gateway.tools (aws_bedrockagentcore_gateway)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_bedrockagentcore_gateway.tools",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_bedrockagentcore_gateway.tools",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_gateway"
+          }
+        },
+        {
+          "ruleId": "e35768b7fe0e",
+          "ruleIndex": 9,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: private -> dmz\n\nData flows from aws_bedrockagentcore_gateway_target.order_lookup (private zone) to aws_bedrockagentcore_gateway.tools (dmz zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: aws_bedrockagentcore_gateway_target.order_lookup (aws_bedrockagentcore_gateway_target)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_bedrockagentcore_gateway_target.order_lookup",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_bedrockagentcore_gateway_target.order_lookup",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_gateway_target"
+          }
+        },
+        {
+          "ruleId": "15878637e87e",
+          "ruleIndex": 10,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: management -> private\n\nData flows from aws_iam_role_policy.deploy (management zone) to aws_lambda_function.order_lookup (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: aws_iam_role_policy.deploy (aws_iam_role_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_iam_role_policy.deploy",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_iam_role_policy.deploy",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role_policy"
+          }
+        },
+        {
+          "ruleId": "a23039480339",
+          "ruleIndex": 11,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: management -> private\n\nData flows from aws_iam_role_policy.gateway (management zone) to aws_lambda_function.order_lookup (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: aws_iam_role_policy.gateway (aws_iam_role_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_iam_role_policy.gateway",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_iam_role_policy.gateway",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role_policy"
+          }
+        },
+        {
+          "ruleId": "e8cf9204e51e",
+          "ruleIndex": 12,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: management -> private\n\nData flows from aws_iam_role_policy.order_lookup (management zone) to aws_secretsmanager_secret.orders (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: aws_iam_role_policy.order_lookup (aws_iam_role_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_iam_role_policy.order_lookup",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_iam_role_policy.order_lookup",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role_policy"
+          }
+        },
+        {
+          "ruleId": "00d0d62126f1",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: private -> management\n\nData flows from aws_lambda_function.order_lookup (private zone) to aws_iam_role.order_lookup (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: aws_lambda_function.order_lookup (aws_lambda_function)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_lambda_function.order_lookup",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_lambda_function.order_lookup",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_lambda_function"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_SECRETS_READ",
+          "ruleIndex": 14,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Agent reaches a resource that is not its own (secrets.read)\n\naws_bedrockagentcore_agent_runtime.deploy is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on aws_secretsmanager_secret.orders, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. aws_bedrockagentcore_agent_runtime.deploy -> aws_lambda_function.order_lookup: lambda.modify (assume, conditional), allowed by lambda:UpdateFunctionCode on <node:aws_lambda_function.order_lookup#arn> (statement 0 of aws_iam_role_policy.deploy#policy). 2. aws_lambda_function.order_lookup -> aws_secretsmanager_secret.orders: secrets.read (access, conditional), allowed by secretsmanager:GetSecretValue on <node:aws_secretsmanager_secret.orders#arn> (statement 0 of aws_iam_role_policy.order_lookup#policy). It holds if: The value is known only after apply and reads aws_iam_role.deploy; it is taken to be exactly the ARN of that resource, which a plan cannot show. assumed to be the document of data.aws_iam_policy_document.deploy, unchanged: the plan records that the attribute reads this data source, not the expression, so a function applied to the document or a different instance of the data source cannot be ruled out The value is known only after apply and reads aws_lambda_function.order_lookup; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.deploy; it is taken to be exactly the name of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.order_lookup; it is taken to be exactly the ARN of that resource, which a plan cannot show. assumed to be the document of data.aws_iam_policy_document.order_lookup, unchanged: the plan records that the attribute reads this data source, not the expression, so a function applied to the document or a different instance of the data source cannot be ruled out The value is known only after apply and reads aws_secretsmanager_secret.orders; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.order_lookup; it is taken to be exactly the name of that resource, which a plan cannot show.\n\nResource: aws_bedrockagentcore_agent_runtime.deploy (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_bedrockagentcore_agent_runtime.deploy",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.deploy",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "path",
+            "confidence": 0.6,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "entry": "aws_bedrockagentcore_agent_runtime.deploy",
+            "target": "aws_secretsmanager_secret.orders",
+            "capability": "secrets.read",
+            "certainty": "conditional"
+          },
+          "codeFlows": [
+            {
+              "message": {
+                "text": "aws_bedrockagentcore_agent_runtime.deploy reaches aws_secretsmanager_secret.orders in 2 hops (secrets.read, conditional)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "fullyQualifiedName": "aws_bedrockagentcore_agent_runtime.deploy",
+                            "kind": "resource"
+                          }
+                        ],
+                        "message": {
+                          "text": "Entry: taken to be under the control of an attacker"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "fullyQualifiedName": "aws_lambda_function.order_lookup",
+                            "kind": "resource"
+                          }
+                        ],
+                        "message": {
+                          "text": "assume: lambda.modify on aws_lambda_function.order_lookup (conditional; allowed by lambda:UpdateFunctionCode)"
+                        }
+                      },
+                      "kinds": [
+                        "assume"
+                      ],
+                      "executionOrder": 1,
+                      "properties": {
+                        "source": "aws_bedrockagentcore_agent_runtime.deploy",
+                        "destination": "aws_lambda_function.order_lookup",
+                        "kind": "assume",
+                        "capability": "lambda.modify",
+                        "certainty": "conditional",
+                        "evidence": [
+                          {
+                            "role": "aws_iam_role.deploy",
+                            "policy": "aws_iam_role_policy.deploy#policy",
+                            "provenance": "recovered_assumed",
+                            "statement_index": 0,
+                            "sid": "UpdateOrderLookupCode",
+                            "action": "lambda:UpdateFunctionCode",
+                            "resource": "<node:aws_lambda_function.order_lookup#arn>",
+                            "assumptions": [
+                              {
+                                "kind": "recovered_document",
+                                "subject": "data.aws_iam_policy_document.deploy",
+                                "text": "assumed to be the document of data.aws_iam_policy_document.deploy, unchanged: the plan records that the attribute reads this data source, not the expression, so a function applied to the document or a different instance of the data source cannot be ruled out"
+                              },
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_lambda_function.order_lookup#arn",
+                                "text": "The value is known only after apply and reads aws_lambda_function.order_lookup; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                              },
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_iam_role.deploy#name",
+                                "text": "The value is known only after apply and reads aws_iam_role.deploy; it is taken to be exactly the name of that resource, which a plan cannot show."
+                              }
+                            ]
+                          }
+                        ],
+                        "assumptions": [
+                          {
+                            "kind": "computed_read",
+                            "subject": "node:aws_iam_role.deploy#arn",
+                            "text": "The value is known only after apply and reads aws_iam_role.deploy; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "fullyQualifiedName": "aws_secretsmanager_secret.orders",
+                            "kind": "resource"
+                          }
+                        ],
+                        "message": {
+                          "text": "access: secrets.read on aws_secretsmanager_secret.orders (conditional; allowed by secretsmanager:GetSecretValue)"
+                        }
+                      },
+                      "kinds": [
+                        "access"
+                      ],
+                      "executionOrder": 2,
+                      "properties": {
+                        "source": "aws_lambda_function.order_lookup",
+                        "destination": "aws_secretsmanager_secret.orders",
+                        "kind": "access",
+                        "capability": "secrets.read",
+                        "certainty": "conditional",
+                        "evidence": [
+                          {
+                            "role": "aws_iam_role.order_lookup",
+                            "policy": "aws_iam_role_policy.order_lookup#policy",
+                            "provenance": "recovered_assumed",
+                            "statement_index": 0,
+                            "sid": "ReadOrdersDatabaseLogin",
+                            "action": "secretsmanager:GetSecretValue",
+                            "resource": "<node:aws_secretsmanager_secret.orders#arn>",
+                            "assumptions": [
+                              {
+                                "kind": "recovered_document",
+                                "subject": "data.aws_iam_policy_document.order_lookup",
+                                "text": "assumed to be the document of data.aws_iam_policy_document.order_lookup, unchanged: the plan records that the attribute reads this data source, not the expression, so a function applied to the document or a different instance of the data source cannot be ruled out"
+                              },
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_secretsmanager_secret.orders#arn",
+                                "text": "The value is known only after apply and reads aws_secretsmanager_secret.orders; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                              },
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_iam_role.order_lookup#name",
+                                "text": "The value is known only after apply and reads aws_iam_role.order_lookup; it is taken to be exactly the name of that resource, which a plan cannot show."
+                              }
+                            ]
+                          }
+                        ],
+                        "assumptions": [
+                          {
+                            "kind": "computed_read",
+                            "subject": "node:aws_iam_role.order_lookup#arn",
+                            "text": "The value is known only after apply and reads aws_iam_role.order_lookup; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}
