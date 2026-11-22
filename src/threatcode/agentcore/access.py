@@ -5,10 +5,12 @@ controls its prompt, and every gateway without inbound auth is open to anyone. T
 analysis asks what such an entry point can do with the IAM role it runs as, and with
 the roles it can gain from there, and reports the answer hop by hop.
 
-This module is the interface of that analysis: its types, its caps, the predicate that
-tells a finding from inventory, and the signatures stream ACCESS implements. The id
-recipe of an external target and the serialization of a role-level finding are
-implemented; everything else raises ``NotImplementedError`` until that stream lands.
+This module is the face of that analysis: its types, its caps, the predicates that
+tell a finding from inventory, and ``analyze`` and ``threats``. The work is done in the
+modules beside it: ``access_iam`` puts the questions to the IAM evaluator,
+``access_reach`` works out what one role holds, ``access_paths`` follows the hops from
+each entry point, ``access_threats`` writes the findings, and ``access_adapters`` is
+where the parts other streams build come in.
 
 The model
 =========
@@ -26,8 +28,9 @@ pair of nodes, reports a boundary crossing for each, and drops edges past its li
 - Capabilities come from the catalog (``CapabilityCatalog``; the real one is
   ``threatcode.agentcore.capabilities`` of stream KNOW, which this module does not
   import). A capability names the actions a principal needs, the kinds of resource it
-  applies to, whether using it gains a role (``HopKind.ASSUME``) or acts on the target
-  (``HopKind.INFLUENCE``), and its gates.
+  applies to, whether using it gains a role (``HopKind.ASSUME``), acts on another agent
+  (``HopKind.INFLUENCE``) or reads or writes a resource (``HopKind.ACCESS``), and its
+  gates.
 - Targets (``targets``): the nodes of the kinds the catalog names, and one external
   target for each scope that names something the input does not create.
 
@@ -38,19 +41,31 @@ others:
 1. For each role, once, and for each action of each capability: ``iam.grants`` lists
    the Allow statements that apply. Each resource pattern is classified
    (``grant_scope``). A pattern anchored to one node by reference reaches that node and
-   no other; a pattern that is not anchored is tested with ``iam.decide`` against the
-   targets of the capability's kinds; a pattern that names something by text which is
-   no node of the input reaches one external target.
+   no other, in an Allow and in a Deny alike: two nodes are two resources, which the
+   evaluator cannot know, so a question about a node is asked without the patterns
+   anchored to other nodes (``access_iam``). A pattern that is not anchored is tested
+   with ``iam.decide`` against the targets of the capability's kinds; a pattern that
+   names something by text which is no node of the input reaches one external target,
+   and one whose text is not known reaches one external target at unknown certainty.
 2. The ARN a target is asked about is ``threatcode.iam.roles.node_arn``, with the
    premises of ``analysis_premises``. Nothing else builds a ``PolicyValue`` for a node.
 3. A capability that needs several actions holds when each holds on the same target;
-   its certainty is that of the weakest. ``iam:PassRole`` capabilities are asked with
-   ``iam.pass_role``, and ``sts:AssumeRole`` with the trust policy of the target role
-   as the resource policy.
+   its certainty is that of the weakest. Where the target has sub-resources the
+   action has to be allowed on as well (``Capability.sub_resources``: the endpoint of
+   a runtime), it is asked on those too. What a capability needs beside its target
+   (``Capability.elsewhere``: an action that takes no resource and is granted on ``*``
+   only, an action on a resource the principal creates) is asked once per role. A
+   create-and-pass-role capability holds when ``iam:PassRole`` is allowed on the role,
+   what it needs elsewhere is allowed, and the role trusts the service; that is the
+   conjunction of ``iam.pass_role``, asked leg by leg because the capability says
+   where each action has to be allowed. ``sts:AssumeRole`` is asked with the trust
+   policy of the target role as the resource policy.
 4. The certainty of a grant is the answer of the evaluator, capped by
    ``RolePolicy.certainty_cap`` of the policy the statement is in: a recovered
    document and a Terraform computed read are at best conditional. Every conditional
-   answer names why (``PathAssumption``).
+   answer names why (``PathAssumption``). A policy that could not be read adds nothing
+   to the reach: its role is listed as not evaluated in full, which says that what is
+   listed is a lower bound.
 5. A role whose evaluation raises ``iam.MatchLimitError`` is not evaluable
    (``EVALUATION_LIMIT``); any other error on one role is ``ANALYSIS_ERROR``. Neither
    stops the analysis, and neither is reported as a role that reaches nothing.
@@ -66,14 +81,19 @@ A hop exists when the grants hold and no gate says no:
 - ``Gate.TARGET_HAS_EXECUTION_ROLE``: a code interpreter or a browser hands out a role
   only when one is attached; without one there is nothing to gain and the hop does not
   exist; not known makes it conditional.
+- ``Gate.TARGET_IS_OWN`` and ``Gate.TARGET_IS_NOT_OWN``: the capability is about the
+  entry's own resources only, or about the resources of others only. They are decided
+  per entry (``own_targets``), not from a fact of the target.
 
 The certainty of a hop is that of the weakest of: its grants, the binding of the
 source to the role it acts with (``BoundResource.certainty``; a Terraform computed
 read is conditional), its gates, and, for the first hop, the entry itself
 (``EntryPoint.certainty``).
 
-Only ``ASSUME`` hops are followed, breadth first, to at most ``MAX_ASSUME_DEPTH`` of
-them. Each role is entered once per entry, by its best path (``AttackPath.order_key``).
+Only ``ASSUME`` hops are followed, to at most ``MAX_ASSUME_DEPTH`` of them. An
+``ASSUME`` hop gains the role its destination runs as, or the destination itself when
+that is a role. Each role is entered once per entry, by its best path
+(``AttackPath.order_key``): the surest, then the shortest.
 
 What is a finding
 =================
@@ -84,28 +104,47 @@ reach is also a path threat when one of the two predicates says so:
 - ``is_direct_finding``: one hop, with the entry's own role.
 - ``is_escalation_finding``: several hops, through roles the entry gained.
 
+Gaining a role is not a finding by itself; what the gained role adds is. The one
+exception is an ``ASSUME`` hop into another agent, a shell command in its runtime or
+harness: it runs code inside that agent, past its model and its guardrails, so it is
+judged like a hop that acts on the agent, and it is followed for what the role adds as
+well.
+
+The scope of a hop (``GrantScope``) is that of the statements it cites: for one action
+the widest among the statements that allow it as surely as the answer says, and for a
+capability of several actions the narrowest of its actions, because the capability
+reaches only what every one of them reaches. What a capability needs elsewhere says
+nothing about which resources it reaches and has no part in the scope.
+
 A reach of unknown certainty is never a path threat. Beside the paths, a grant that is
-not scoped to named resources raises one finding per role and capability
-(``is_unscoped_grant_finding``), and every role that was not evaluated in full raises
+not confined to named resources (``*``, a glob, an exclusion) raises one finding per
+role and capability (``is_unscoped_grant_finding``); a grant on one resource that is
+named by text is confined to a named resource and raises none, while the reach to that
+resource is a path like any other. Every role that was not evaluated in full raises
 one finding of severity info and one ``NotEvaluable`` entry per reason.
 
 Per entry at most ``MAX_PATH_THREATS_PER_ENTRY`` paths become threats, the first by
 ``AttackPath.order_key``, and at most ``MAX_LISTED_REACH_PER_ENTRY`` reaches are listed
-one by one. What is past a cap is counted per role and capability
-(``AggregatedReach``), and the entry's blast radius is marked ``truncated``; the same
-mark is set when the depth cap stopped a traversal that had an ``ASSUME`` hop left to
-follow.
+one by one, the ones a threat reports first. What is not listed is counted per role
+and capability (``AggregatedReach``), and the entry's blast radius is marked
+``truncated`` when a cap cut something; the same mark is set when the depth cap
+stopped a traversal that had an ``ASSUME`` hop left to follow.
+
+The work is bounded as well as the output. The evaluator may take
+``access_iam.ROLE_STEP_BUDGET`` steps per role, and the hops looked at over all entries
+are capped at ``MAX_REACH_VISITS``; an entry past that cap is listed with an empty
+reach, marked ``truncated``, and reported as not evaluated (``EVALUATION_LIMIT``).
 
 Where it runs
 =============
 
-``HybridEngine.analyze`` in ``threatcode/engine/hybrid.py`` calls ``analyze`` after the
-boundary phase and before the LLM phase, with ``graph.roles`` and the real catalog,
-adds ``threats(...)`` to the report, sets ``ThreatReport.agent_blast_radius`` and
-extends ``ThreatReport.not_evaluable``. The engine also lists there every resource it
-reports as ``RESOURCE_NOT_EVALUABLE`` and every resource that carries the normalizer's
-problem fact. Stream ACCESS makes that edit, after the second step 4 fix round has
-merged.
+``HybridEngine.analyze`` in ``threatcode/engine/hybrid.py`` calls
+``access_phase.run`` after the boundary phase and before the LLM phase. That calls
+``analyze`` with ``graph.roles`` and the real catalog, adds ``threats(...)`` to the
+report, sets ``ThreatReport.agent_blast_radius`` and extends
+``ThreatReport.not_evaluable``, where it also lists every resource the engine reports
+as ``RESOURCE_NOT_EVALUABLE`` and every resource that carries the normalizer's problem
+fact.
 
 The result is deterministic: it does not depend on the order of the nodes, on the
 names of logical ids beyond their use as addresses, or on the hash seed.
@@ -113,17 +152,23 @@ names of logical ids beyond their use as addresses, or on the hash seed.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
-from threatcode.iam.evaluate import Premises
+from threatcode.agentcore import access_adapters as adapters
+from threatcode.agentcore.access_adapters import NodeArns
+from threatcode.agentcore.access_iam import EVERY_RESOURCE, PatternKind, shape_of
+from threatcode.iam.evaluate import Binding, Premises
 from threatcode.iam.match import Tri
 from threatcode.iam.policy import PolicyValue
-from threatcode.iam.roles import RoleAssembly, RoleModel
+from threatcode.iam.roles import PARTITION_REFERENCE, RoleAssembly, RoleModel
+from threatcode.ir.values import NodeAttribute
 from threatcode.models.report import AgentBlastRadius, EntryKind, NotEvaluable
 from threatcode.models.threat import (
+    AssumptionKind,
     AttackPath,
     GrantEvidence,
     HopKind,
@@ -143,6 +188,7 @@ __all__ = [
     "MAX_ASSUME_DEPTH",
     "MAX_LISTED_REACH_PER_ENTRY",
     "MAX_PATH_THREATS_PER_ENTRY",
+    "MAX_REACH_VISITS",
     "METADATA_AGENTS",
     "METADATA_CAPABILITY",
     "METADATA_CERTAINTY",
@@ -152,6 +198,7 @@ __all__ = [
     "AccessAnalysis",
     "Capability",
     "CapabilityCatalog",
+    "Elsewhere",
     "EntryPoint",
     "Gate",
     "GrantScope",
@@ -189,6 +236,14 @@ MAX_PATH_THREATS_PER_ENTRY: Final = 50
 # The most reaches listed one by one in the blast radius of one entry
 MAX_LISTED_REACH_PER_ENTRY: Final = 200
 
+# The most hops the analysis looks at, over all entries: one for each thing a role an
+# entry acts with holds. What an entry reaches is the product of its roles and their
+# targets, and with many agents on one wildcard role the sum over the entries grows
+# with the square of the input. An ordinary input stays far below this (three hundred
+# agents on one role that reaches fifteen hundred things are under half of it); past
+# it the remaining entries are listed, marked truncated and reported as not evaluated.
+MAX_REACH_VISITS: Final = 1_000_000
+
 # -- Keys of Threat.metadata on the threats of the analysis ------------------------------------
 
 # Every threat of the analysis: the PathClass value, the capability id (absent for a
@@ -209,7 +264,7 @@ METADATA_REASONS: Final = "reasons"
 
 
 class Gate(str, Enum):
-    """A fact of the target that decides whether a hop exists; see ``gate_state``."""
+    """What decides whether a hop exists; see ``gate_state``."""
 
     # The target takes IAM (SigV4) inbound auth. With JWT inbound auth the IAM invoke
     # and exec actions are rejected (fact research.beyondtrust.jwt-not-reachable).
@@ -217,6 +272,33 @@ class Gate(str, Enum):
     # The target has an execution role attached. A code interpreter or a browser
     # without one has no credentials to expose (fact research.beyondtrust.role-optional).
     TARGET_HAS_EXECUTION_ROLE = "target_has_execution_role"
+    # The target is one of the entry's own resources (``own_targets``): the capability
+    # is about what an agent can do to itself. Decided per entry, not from a fact.
+    TARGET_IS_OWN = "target_is_own"
+    # The target is not one of the entry's own resources: the capability is about what
+    # an agent can do to others. Decided per entry, not from a fact.
+    TARGET_IS_NOT_OWN = "target_is_not_own"
+
+
+@dataclass(frozen=True)
+class Elsewhere:
+    """Something a capability needs that is not asked on its target.
+
+    One of the actions ``any_of`` has to be allowed on every one of ``resources``. The
+    default, ``*``, is for an action that takes no resource type: only a statement on
+    ``*`` grants it (``ecr:GetAuthorizationToken``, a create action). A resource can
+    also be the ARN of something the principal creates as part of the hop, written
+    with an anonymous segment for the id it will get, which only a wildcard covers.
+    """
+
+    any_of: tuple[str, ...]
+    resources: tuple[PolicyValue, ...] = (EVERY_RESOURCE,)
+
+    def __post_init__(self) -> None:
+        if not self.any_of:
+            raise ValueError("a requirement names at least one action")
+        if not self.resources:
+            raise ValueError("a requirement names the resources its action is asked on")
 
 
 class Capability(Protocol):
@@ -233,7 +315,8 @@ class Capability(Protocol):
 
     @property
     def hop(self) -> HopKind:
-        """``ASSUME`` when using the capability gains the role of the target."""
+        """What using the capability gives: the role of the target (``ASSUME``), sway
+        over another agent (``INFLUENCE``), or the data of a resource (``ACCESS``)."""
         ...
 
     @property
@@ -243,7 +326,12 @@ class Capability(Protocol):
 
     @property
     def target_kinds(self) -> tuple[str, ...]:
-        """The kinds of resource the capability applies to, as the catalog names them."""
+        """The kinds of resource the capability applies to, as the catalog names them.
+
+        A kind is the ``kind`` fact of an AgentCore resource (``runtime``, ``memory``)
+        or, for any other resource, its ThreatCode resource type (``aws_iam_role``,
+        ``aws_secretsmanager_secret``). It holds no colon.
+        """
         ...
 
     @property
@@ -257,6 +345,22 @@ class Capability(Protocol):
         ...
 
     @property
+    def sub_resources(self) -> Mapping[str, tuple[str, ...]]:
+        """By target kind, the ARN suffixes the actions have to be allowed on as well.
+
+        Each action that is used is asked on the ARN of the target followed by each
+        suffix of the target's kind, for example ``/runtime-endpoint/DEFAULT`` for a
+        runtime, whose invoke and exec actions are authorized against the endpoint
+        too. Empty for most capabilities.
+        """
+        ...
+
+    @property
+    def elsewhere(self) -> tuple[Elsewhere, ...]:
+        """What the principal needs beside the target; every entry has to hold."""
+        ...
+
+    @property
     def gates(self) -> tuple[Gate, ...]:
         """What must hold of the target for the hop to exist."""
         ...
@@ -266,14 +370,19 @@ class Capability(Protocol):
         """The service principal a create-and-pass-role capability hands a role to.
 
         None for every other capability. When it is set, ``all_of`` holds
-        ``iam:PassRole`` and the create actions, the target is the role that is passed,
-        and that role has to trust the service.
+        ``iam:PassRole``, ``elsewhere`` the create actions, the target is the role that
+        is passed, and that role has to trust the service.
         """
         ...
 
     @property
     def metadata(self) -> Mapping[str, Any]:
-        """What a threat about the capability carries: owasp, mitre, references, facts."""
+        """What a threat about the capability carries: owasp, mitre, references, facts.
+
+        Three keys are read when a threat is written, each optional: ``summary`` (one
+        sentence that says what the principal can do), ``stride`` (a STRIDE category)
+        and ``mitre`` (a mapping with ``techniques`` and ``tactics``, as a rule has).
+        """
         ...
 
 
@@ -336,6 +445,9 @@ def external_target_id(resource_kind: str, scope: str) -> str:
     address stands in a path, a reach and a threat id. An address the input chose can
     start with the same prefix; ``Target.kind`` tells the two apart, the text does not.
 
+    A capability that applies to several kinds cannot tell which of them a scope it
+    does not create is; its external targets carry the kinds joined by ``/``.
+
     Raises:
         ValueError: if the kind is empty or holds a colon, or the scope is empty.
     """
@@ -376,9 +488,17 @@ class GrantScope(str, Enum):
     # what it covers cannot be said: reach of unknown certainty
     UNDETERMINED = "undetermined"
 
+    @property
+    def width(self) -> int:
+        """0 for the target alone, 1 for what cannot be said, 2 for unscoped."""
+        return _SCOPE_WIDTHS[self.value]
+
+
+_SCOPE_WIDTHS: Final = {"target": 0, "undetermined": 1, "unscoped": 2}
+
 
 def grant_scope(pattern: PolicyValue, target: Target) -> GrantScope | None:
-    """Classify one resource pattern of a grant against one target. Stream ACCESS.
+    """Classify one resource pattern of a grant against one target.
 
     The answer follows from ``iam.classify_resource(pattern)`` and
     ``threatcode.iam.roles.split_node_reference``:
@@ -387,17 +507,25 @@ def grant_scope(pattern: PolicyValue, target: Target) -> GrantScope | None:
       text around it that spells the target's own ARN, or followed by a sub-resource
       suffix: ``TARGET``;
     - the pattern is anchored the same way to another node: None, it grants nothing on
-      this target;
+      this target. That holds for an external target too, which is no node;
     - everything, a glob, or literal text: ``UNSCOPED``;
     - a pattern the classifier cannot tell: ``UNDETERMINED``.
 
-    ``NotResource`` is always ``UNSCOPED``. A pure function of its arguments.
+    ``NotResource`` is always ``UNSCOPED``; the caller knows that it has an exclusion
+    in hand, the pattern does not say. A pure function of its arguments.
     """
-    raise NotImplementedError("stream ACCESS: grant_scope")
+    shape = shape_of(pattern)
+    if shape.kind is PatternKind.ANCHORED:
+        if target.kind is TargetKind.NODE and shape.node == target.address:
+            return GrantScope.TARGET
+        return None
+    if shape.kind is PatternKind.UNKNOWN:
+        return GrantScope.UNDETERMINED
+    return GrantScope.UNSCOPED
 
 
 def own_targets(entry: EntryPoint, graph: InfraGraph) -> frozenset[str]:
-    """The addresses that are the entry's own: reach to them is inventory. Stream ACCESS.
+    """The addresses that are the entry's own: reach to them is inventory.
 
     The entry itself, and every node its properties refer to directly: each
     ``NodeAttribute`` read in ``InfraNode.references`` of the entry, definite or
@@ -407,21 +535,29 @@ def own_targets(entry: EntryPoint, graph: InfraGraph) -> frozenset[str]:
     nodes to the entry do not make them its own, and neither does a second step: what
     the entry's memory refers to is not the entry's.
     """
-    raise NotImplementedError("stream ACCESS: own_targets")
+    own = {entry.address}
+    node = graph.get_node(entry.address)
+    if node is not None:
+        for reads in node.references.values():
+            for read in reads:
+                if isinstance(read, NodeAttribute) and graph.get_node(read.address) is not None:
+                    own.add(read.address)
+    return frozenset(own)
 
 
 def role_is_shared(role: RoleModel, entries: Sequence[EntryPoint]) -> bool:
-    """Whether two or more entry points run as the role. Stream ACCESS.
+    """Whether two or more entry points run as the role.
 
     Counts the entries among ``role.bound``, with definite and conditional bindings
     alike. Resources that are no entry (a code interpreter, a Lambda function) do not
     count: the predicate is about one agent acting on what was granted to another.
     """
-    raise NotImplementedError("stream ACCESS: role_is_shared")
+    addresses = {entry.address for entry in entries}
+    return len({binding.address for binding in role.bound if binding.address in addresses}) > 1
 
 
 def gate_state(gate: Gate, target: InfraNode) -> Tri:
-    """Whether a gate holds of a target: yes, no, or cannot tell. Stream ACCESS.
+    """Whether a gate holds of a target: yes, no, or cannot tell.
 
     Read from the derived facts of the node: ``inbound_auth`` for
     ``TARGET_USES_IAM_INBOUND_AUTH`` (``aws_iam`` is yes, any other definite value is
@@ -429,50 +565,88 @@ def gate_state(gate: Gate, target: InfraNode) -> Tri:
     unknown or missing is ``MAYBE``, which makes the hop conditional with a ``GATE``
     assumption; ``NO`` means the hop does not exist. A node of a kind the gate does not
     apply to is ``YES``.
+
+    ``TARGET_IS_OWN`` and ``TARGET_IS_NOT_OWN`` are no facts of a target: whose it is
+    depends on the entry, and the traversal decides them. Here they are ``YES``.
     """
-    raise NotImplementedError("stream ACCESS: gate_state")
+    kind = adapters.kind_of(target)
+    facts = adapters.facts_of(target)
+    if gate is Gate.TARGET_USES_IAM_INBOUND_AUTH:
+        if kind not in adapters.INBOUND_AUTH_KINDS:
+            return Tri.YES
+        auth = facts.get(adapters.INBOUND_AUTH_FACT)
+        if not isinstance(auth, str) or auth not in adapters.INBOUND_AUTH_VALUES:
+            return Tri.MAYBE
+        return Tri.YES if auth == adapters.IAM_INBOUND_AUTH else Tri.NO
+    if gate is Gate.TARGET_HAS_EXECUTION_ROLE:
+        if kind not in adapters.OPTIONAL_ROLE_KINDS:
+            return Tri.YES
+        attached = facts.get(adapters.HAS_EXECUTION_ROLE_FACT)
+        if attached is True:
+            return Tri.YES
+        return Tri.NO if attached is False else Tri.MAYBE
+    return Tri.YES
 
 
 def is_direct_finding(
-    *, own: bool, hop: HopKind, certainty: ReachCertainty, scope: GrantScope, shared: bool
+    *,
+    own: bool,
+    hop: HopKind,
+    certainty: ReachCertainty,
+    scope: GrantScope,
+    shared: bool,
+    into_agent: bool = False,
 ) -> bool:
-    """Whether a reach in one hop, with the entry's own role, is a path threat. Stream ACCESS.
+    """Whether a reach in one hop, with the entry's own role, is a path threat.
 
     ``own`` says the target is one of ``own_targets``; ``hop`` is the kind of the hop;
-    ``certainty`` its certainty; ``scope`` the widest ``GrantScope`` among the grants it
-    rests on (``UNSCOPED`` over ``TARGET``); ``shared`` is ``role_is_shared`` of the
-    entry's role.
+    ``certainty`` its certainty; ``scope`` the scope of the grants it cites (the module
+    docstring says how several grants combine); ``shared`` is ``role_is_shared`` of the
+    entry's role; ``into_agent`` says that the hop runs code inside another agent: an
+    ``ASSUME`` hop whose destination is a runtime or a harness.
 
     True exactly when all of these hold:
 
     - the target is not the entry's own;
     - the certainty is definite or conditional;
-    - the hop is an ``INFLUENCE`` hop: gaining a role is not a finding by itself, what
-      the gained role adds is (``is_escalation_finding``);
+    - the hop acts on its destination (``INFLUENCE`` or ``ACCESS``), or it is an
+      ``ASSUME`` hop into another agent. Gaining any other role is not a finding by
+      itself, what the gained role adds is (``is_escalation_finding``);
     - the grant is ``UNSCOPED``, or the role is shared.
 
     So a grant written for exactly this node, on a role only this entry runs as, is
     inventory: someone gave this agent this resource. The same grant on a role two
     agents run as is a finding for the agent the resource is not the own of.
     """
-    raise NotImplementedError("stream ACCESS: is_direct_finding")
+    if own or certainty is ReachCertainty.UNKNOWN:
+        return False
+    if hop is HopKind.ASSUME and not into_agent:
+        return False
+    return scope is GrantScope.UNSCOPED or shared
 
 
 def is_escalation_finding(
-    *, own: bool, hop: HopKind, certainty: ReachCertainty, without: ReachCertainty | None
+    *,
+    own: bool,
+    hop: HopKind,
+    certainty: ReachCertainty,
+    without: ReachCertainty | None,
+    into_agent: bool = False,
 ) -> bool:
-    """Whether a reach through gained roles is a path threat. Stream ACCESS.
+    """Whether a reach through gained roles is a path threat.
 
     For a path of two or more hops. ``own``, ``hop`` and ``certainty`` are those of the
     target, the last hop and the whole path. ``without`` is the best certainty with
     which the entry reaches the same target with the same capability in fewer hops,
-    None when it does not.
+    None when it does not. ``into_agent`` is as in ``is_direct_finding``, for the last
+    hop.
 
     True exactly when all of these hold:
 
     - the target is not the entry's own;
     - the certainty of the path is definite or conditional;
-    - the last hop is an ``INFLUENCE`` hop;
+    - the last hop acts on its destination (``INFLUENCE`` or ``ACCESS``), or it is an
+      ``ASSUME`` hop into another agent;
     - the entry could not do it in fewer hops, or only less surely: ``without`` is None
       or ranks below ``certainty``.
 
@@ -481,20 +655,33 @@ def is_escalation_finding(
     A gained role that adds nothing the entry could not do raises nothing; the hop that
     gains it stays inventory.
     """
-    raise NotImplementedError("stream ACCESS: is_escalation_finding")
+    if own or certainty is ReachCertainty.UNKNOWN:
+        return False
+    if hop is HopKind.ASSUME and not into_agent:
+        return False
+    return without is None or without.rank < certainty.rank
 
 
 def is_unscoped_grant_finding(
     *, certainty: ReachCertainty, scope: GrantScope, reached_from_entry: bool
 ) -> bool:
-    """Whether a role's grant for a capability raises the role-level finding. Stream ACCESS.
+    """Whether a role's grant for a capability raises the role-level finding.
 
     True exactly when the role is one an entry acts with (its own or a gained one), the
     capability holds on a scope that is ``UNSCOPED``, and the certainty is definite or
     conditional. One finding per role and capability, whether the scope covers no node
     of the input or a thousand. A role no entry reaches raises nothing.
+
+    For this finding a scope is ``UNSCOPED`` when it is not confined to named
+    resources: ``*``, a glob or an exclusion, for every action the capability needs on
+    its target. One resource named by text is a named resource: the analysis passes
+    its scope as ``TARGET`` here, and reports the reach to it as a path.
     """
-    raise NotImplementedError("stream ACCESS: is_unscoped_grant_finding")
+    return (
+        reached_from_entry
+        and scope is GrantScope.UNSCOPED
+        and certainty is not ReachCertainty.UNKNOWN
+    )
 
 
 # -- The analysis ------------------------------------------------------------------------------
@@ -545,7 +732,7 @@ class AccessAnalysis:
     ``not_evaluable`` lists the roles that were not evaluated in full, one entry per
     role and reason, sorted. ``blast_radius`` has one entry per entry point, in the
     order of ``entries``. ``operations`` counts the questions put to the IAM evaluator
-    (``grants``, ``decide``, ``trust``, ``pass_role``); the scaling test asserts on it.
+    (``grants``, ``decide``, ``trust``); the scaling test asserts on it.
     """
 
     entries: tuple[EntryPoint, ...] = ()
@@ -556,34 +743,96 @@ class AccessAnalysis:
     operations: int = 0
 
 
+_ENTRY_KINDS: Final[Mapping[str, EntryKind]] = {kind.value: kind for kind in EntryKind}
+
+
 def entry_points(graph: InfraGraph, roles: RoleAssembly) -> tuple[EntryPoint, ...]:
-    """The entry points of a graph, sorted by address; see ``EntryPoint``. Stream ACCESS.
+    """The entry points of a graph, sorted by address; see ``EntryPoint``.
 
     Read from the derived facts of each node: its kind, and for a gateway its inbound
     auth. An entry whose role is not in ``roles`` is still an entry: it has an empty
-    reach and a ``NotEvaluable`` entry that says why.
+    reach and a ``NotEvaluable`` entry that says why. So ``roles`` decides nothing
+    here; it is taken so that the callers of the analysis pass what belongs together.
     """
-    raise NotImplementedError("stream ACCESS: entry_points")
+    found: list[EntryPoint] = []
+    for address, node in sorted(graph.nodes.items()):
+        kind = _ENTRY_KINDS.get(adapters.kind_of(node) or "")
+        if kind is None:
+            continue
+        if kind is not EntryKind.GATEWAY:
+            found.append(EntryPoint(address, kind))
+            continue
+        auth = adapters.facts_of(node).get(adapters.INBOUND_AUTH_FACT)
+        if auth == adapters.NO_INBOUND_AUTH:
+            found.append(EntryPoint(address, kind))
+        elif not isinstance(auth, str) or auth not in adapters.INBOUND_AUTH_VALUES:
+            assumption = PathAssumption(
+                AssumptionKind.GATE,
+                address,
+                "The inbound auth of the gateway is not known; it is taken to accept anyone.",
+            )
+            found.append(EntryPoint(address, kind, ReachCertainty.CONDITIONAL, (assumption,)))
+    return tuple(found)
+
+
+def _resource_kind(node: InfraNode, kinds: frozenset[str]) -> str | None:
+    """The catalog's name for what a node is, when a capability applies to it."""
+    kind = adapters.kind_of(node)
+    if kind is not None and kind in kinds:
+        return kind
+    return node.resource_type if node.resource_type in kinds else None
 
 
 def targets(graph: InfraGraph, catalog: CapabilityCatalog) -> tuple[Target, ...]:
-    """The nodes a capability of the catalog applies to, sorted by address. Stream ACCESS.
+    """The nodes a capability of the catalog applies to, sorted by address.
 
-    External targets are not listed here; they come out of the scopes of the grants.
+    A node is named by its ``kind`` fact when a capability names that kind, and by its
+    resource type otherwise. External targets are not listed here; they come out of the
+    scopes of the grants.
     """
-    raise NotImplementedError("stream ACCESS: targets")
+    kinds = frozenset(
+        kind for capability in catalog.capabilities() for kind in capability.target_kinds
+    )
+    found: list[Target] = []
+    for address, node in sorted(graph.nodes.items()):
+        kind = _resource_kind(node, kinds)
+        if kind is not None:
+            found.append(Target(address, TargetKind.NODE, kind))
+    return tuple(found)
 
 
-def analysis_premises(graph: InfraGraph) -> Premises:
-    """What every question to the evaluator may take as given. Stream ACCESS.
+# A partition, where an ARN names one. Every partition AWS has starts with "aws".
+_PARTITION: Final = re.compile(r"\barn:(aws(?:-[a-z]+)*):")
+_DEFAULT_PARTITION: Final = "aws"
+
+
+def _partitions(graph: InfraGraph) -> set[str]:
+    """The partitions the literal ARNs of the input name, wherever they stand."""
+    found: set[str] = set()
+    pending: list[object] = [node.properties for node in graph.nodes.values()]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, str):
+            if "arn:" in value:
+                found.update(_PARTITION.findall(value))
+        elif isinstance(value, Mapping):
+            pending.extend(value.values())
+        elif isinstance(value, (list, tuple)):
+            pending.extend(value)
+    return found
+
+
+def analysis_premises(graph: InfraGraph, *, arns: NodeArns | None = None) -> Premises:
+    """What every question to the evaluator may take as given.
 
     Bindings, which are facts and do not lower a certainty:
 
-    - for each node that is a target, its ARN reference bound to the composed form of
-      its ARN (the ARN format of its type with ``PARTITION_REFERENCE``,
-      ``REGION_REFERENCE`` and ``ACCOUNT_REFERENCE`` and the id or name reference of
-      the node), so that a policy that spells the ARN out matches the node as one that
-      names it by reference does;
+    - what ``arns`` knows to hold between the forms of the ARN of a node
+      (``NodeArns.bindings``; by default ``access_adapters.RoleArns``): its ARN
+      reference bound to the composed form of its ARN (the ARN format of its type with
+      ``PARTITION_REFERENCE``, ``REGION_REFERENCE`` and ``ACCOUNT_REFERENCE`` and the
+      id or name reference of the node), so that a policy that spells the ARN out
+      matches the node as one that names it by reference does;
     - ``PARTITION_REFERENCE`` bound to the one partition the literal ARNs of the input
       name, and to ``aws`` when they name none. A role can never reach a resource of
       another partition, so a statement that names another partition than the
@@ -593,33 +842,57 @@ def analysis_premises(graph: InfraGraph) -> Premises:
     Never bound: the account and the region. A literal account or region in a pattern
     matches a node only under an assumption that it is the deployment's own
     (``iam.Assumption`` on ``ACCOUNT_REFERENCE`` or ``REGION_REFERENCE``), which makes
-    the answer conditional and names the assumption. Assumptions are offered only for
-    these two references and for the partition when it is not bound; never for a node
-    reference, a parameter or an import.
+    the answer conditional and names the assumption. An assumption is a reference and
+    the text it is taken to have, and that text is the one the pattern in question
+    writes, so the assumptions are not part of what this function returns: they are
+    added per question, from the patterns of the role that is asked about
+    (``access_iam.proposed_assumptions``). They are offered only for these two
+    references and for the partition when it is not bound; never for a node reference,
+    a parameter or an import.
     """
-    raise NotImplementedError("stream ACCESS: analysis_premises")
+    source: NodeArns = arns if arns is not None else adapters.RoleArns()
+    bindings: dict[str, Binding] = {}
+    partitions = _partitions(graph)
+    if len(partitions) <= 1:
+        partition = next(iter(partitions), _DEFAULT_PARTITION)
+        bindings[PARTITION_REFERENCE] = Binding(PARTITION_REFERENCE, partition)
+    nodes = [node for _, node in sorted(graph.nodes.items())]
+    for binding in source.bindings(nodes):
+        if binding.ref:
+            bindings.setdefault(binding.ref, binding)
+    return Premises(bindings=tuple(bindings.values()))
 
 
-def analyze(graph: InfraGraph, roles: RoleAssembly, catalog: CapabilityCatalog) -> AccessAnalysis:
-    """Work out what every entry point of ``graph`` can reach. Stream ACCESS.
+def analyze(
+    graph: InfraGraph,
+    roles: RoleAssembly,
+    catalog: CapabilityCatalog,
+    *,
+    arns: NodeArns | None = None,
+) -> AccessAnalysis:
+    """Work out what every entry point of ``graph`` can reach.
 
     The module docstring is the specification: the model, how a role's reach is worked
     out, when a hop exists and how sure it is, the two finding predicates, the
-    role-level finding, the caps and what happens past them.
+    role-level finding, the caps and what happens past them. ``arns`` says what the ARN
+    of a node is; by default that is ``threatcode.iam.roles.node_arn``.
 
     It never raises for a graph the parsers can produce and a catalog that passes its
     own checks: a role it fails on is listed as not evaluable. A graph without an entry
     point gives an empty result without asking the evaluator anything. The number of
     questions to the evaluator grows linearly with the number of roles plus the number
-    of targets.
+    of targets: a role is evaluated once however many entries act with it, and a grant
+    on one node is asked about for that node only.
     """
-    raise NotImplementedError("stream ACCESS: analyze")
+    from threatcode.agentcore import access_paths
+
+    return access_paths.run(graph, roles, catalog, arns)
 
 
 def threats(
     analysis: AccessAnalysis, catalog: CapabilityCatalog, graph: InfraGraph
 ) -> list[Threat]:
-    """The threats of an analysis, in a fixed order. Stream ACCESS.
+    """The threats of an analysis, in a fixed order.
 
     Every threat has the source ``ThreatSource.PATH``, the rule id of its class
     (``path_rule_id``) and the id ``path_threat_id`` gives for what its docstring says
@@ -640,4 +913,6 @@ def threats(
     The order: paths as in ``analysis.paths``, then unscoped grants, then the roles
     that are not evaluable.
     """
-    raise NotImplementedError("stream ACCESS: threats")
+    from threatcode.agentcore import access_threats
+
+    return access_threats.render(analysis, catalog, graph)

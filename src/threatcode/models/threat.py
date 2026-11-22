@@ -180,9 +180,14 @@ class HopKind(str, Enum):
     # runtime), assumes the role, passes it to a resource it creates, or changes the
     # code of a function that runs as it. Only these hops are followed further.
     ASSUME = "assume"
-    # The principal acts on the destination and gains no role: it invokes it, reads or
-    # writes its data, pulls its image. Always the last hop of a path.
+    # The principal acts on another agent, or on what another agent acts on, and gains
+    # no role: it invokes it, writes what it remembers, changes its configuration.
+    # Always the last hop of a path.
     INFLUENCE = "influence"
+    # The principal uses the role it has in hand on a resource and gains no role: a
+    # terminal read or write of data. It reads a memory or a secret, pulls an image.
+    # Always the last hop of a path.
+    ACCESS = "access"
 
 
 class PolicyProvenance(str, Enum):

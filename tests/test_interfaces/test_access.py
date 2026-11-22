@@ -53,11 +53,14 @@ class TestCaps:
         assert MAX_PATH_THREATS_PER_ENTRY == 50
         assert MAX_LISTED_REACH_PER_ENTRY == 200
         assert MAX_LISTED_REACH_PER_ENTRY >= MAX_PATH_THREATS_PER_ENTRY
+        assert access.MAX_REACH_VISITS == 1_000_000
 
     def test_the_enumerations(self) -> None:
         assert [gate.value for gate in Gate] == [
             "target_uses_iam_inbound_auth",
             "target_has_execution_role",
+            "target_is_own",
+            "target_is_not_own",
         ]
         assert [scope.value for scope in GrantScope] == ["target", "unscoped", "undetermined"]
         assert [kind.value for kind in TargetKind] == ["node", "external"]
