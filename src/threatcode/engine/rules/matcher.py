@@ -52,8 +52,9 @@ def could_not_be_read(node: InfraNode) -> Unknown | None:
     """Why the properties of a node could not be read; None when they could.
 
     That is a node whose input held properties of the wrong shape (``Properties: [..]``).
-    It has no properties to match on, and a rule would fire on what they lack, which
-    the input does not show.
+    It has no properties to match on: rules are evaluated on it as on a node that sets
+    nothing, as they always were, and the engine reports beside their findings that
+    the node could not be evaluated (``HybridEngine``).
     """
     unresolved = node.unresolved
     if unresolved is not None and unresolved.reason is UnknownReason.MALFORMED_INPUT:
@@ -64,13 +65,11 @@ def could_not_be_read(node: InfraNode) -> Unknown | None:
 def matches_rule(rule: Rule, node: InfraNode) -> bool:
     """Check if a rule matches a given node.
 
-    No rule matches a node whose properties could not be read; see ``could_not_be_read``.
-    The engine reports such a node as not evaluable instead.
+    A node whose properties could not be read is matched on no properties, like a node
+    that sets nothing; see ``could_not_be_read``.
     """
     # Check resource type match (prefix matching)
     if not node.resource_type.startswith(rule.resource_type):
-        return False
-    if could_not_be_read(node) is not None:
         return False
     return evaluate_condition(rule.condition, node)
 

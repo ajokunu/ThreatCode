@@ -33,7 +33,8 @@ import logging
 from typing import Any
 
 from threatcode.exceptions import ParseError
-from threatcode.ir.values import budget_for
+from threatcode.ir._build import budget_for
+from threatcode.ir.values import Gap, GapReason
 from threatcode.parsers.base import BaseParser, ParsedOutput, ParsedResource
 from threatcode.parsers.terraform_addresses import PlannedInstance, planned_instance
 from threatcode.parsers.terraform_refs import MAX_MODULE_DEPTH, PlanResolver
@@ -83,6 +84,7 @@ class TerraformPlanParser(BaseParser):
                     # the resource is in ``resolved``
                     properties=values if isinstance(values, dict) else {},
                     dependencies=resolution.dependencies,
+                    dependency_certainty=resolution.dependency_certainty,
                     module=module_prefix,
                     references=resolution.references,
                     resolved=resolution.resolved,
@@ -94,35 +96,51 @@ class TerraformPlanParser(BaseParser):
         metadata: dict[str, Any] = {
             "format_version": data.get("format_version", ""),
             "terraform_version": data.get("terraform_version", ""),
+            **budget.as_metadata(),
         }
-        gaps: list[str] = []
+        gaps: list[Gap] = []
         if resolver.unmarked:
             gaps.append(
-                f"the plan holds no after_unknown for {len(resolver.unmarked)} of "
-                f"{len(resources)} resources (the first is {resolver.unmarked[0]}): what "
-                "their planned values leave out is reported as unknown, not as absent"
+                Gap(
+                    GapReason.NO_UNKNOWN_MARKS,
+                    f"the plan holds no after_unknown for {len(resolver.unmarked)} of "
+                    f"{len(resources)} resources (the first is {resolver.unmarked[0]}): what "
+                    "their planned values leave out is reported as unknown, not as absent",
+                    detail=resolver.unmarked[0],
+                    count=len(resolver.unmarked),
+                )
             )
         if resolver.unreadable:
             logger.warning(
                 "%s: the planned values of %d resource(s) are not an object (the first is "
-                "%s); they are reported as unknown and no rule is evaluated on them",
+                "%s); they are reported as unknown and as not evaluable",
                 source_path or "The Terraform plan",
                 len(resolver.unreadable),
                 resolver.unreadable[0],
             )
             gaps.append(
-                f"the planned values of {len(resolver.unreadable)} of {len(resources)} "
-                f"resources are not an object (the first is {resolver.unreadable[0]}): they "
-                "cannot be read, so these resources are reported as unknown, not as "
-                "resources that set nothing"
+                Gap(
+                    GapReason.PROPERTIES_NOT_READABLE,
+                    f"the planned values of {len(resolver.unreadable)} of {len(resources)} "
+                    f"resources are not an object (the first is {resolver.unreadable[0]}): "
+                    "they cannot be read, so these resources are reported as unknown, not as "
+                    "resources that set nothing",
+                    detail=resolver.unreadable[0],
+                    count=len(resolver.unreadable),
+                )
             )
         if skipped:
             gaps.append(
-                f"modules nested more than {MAX_MODULE_DEPTH} levels deep were not read (the "
-                f"first is {skipped[0]}): the resources in them were not analyzed"
+                Gap(
+                    GapReason.MODULES_TOO_DEEP,
+                    f"modules nested more than {MAX_MODULE_DEPTH} levels deep were not read "
+                    f"(the first is {skipped[0]}): the resources in them were not analyzed",
+                    detail=skipped[0],
+                    count=len(skipped),
+                )
             )
         if gaps:
-            metadata["resolution_gaps"] = gaps
+            metadata["resolution_gaps"] = [gap.sentence for gap in gaps]
         if resolver.truncated:
             logger.warning(
                 "%s holds more references than are followed; the resources past the limit "
@@ -136,6 +154,7 @@ class TerraformPlanParser(BaseParser):
             source_path=source_path,
             format_type="terraform_plan",
             metadata=metadata,
+            gaps=gaps,
         )
 
     def _walk_module(

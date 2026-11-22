@@ -8,6 +8,7 @@ from typing import Any
 import networkx as nx
 
 from threatcode.exceptions import ThreatCodeError
+from threatcode.ir._build import unreadable_properties
 from threatcode.ir.edges import EdgeType, InfraEdge
 from threatcode.ir.nodes import (
     InfraNode,
@@ -15,7 +16,7 @@ from threatcode.ir.nodes import (
     categorize_resource,
     infer_trust_zone,
 )
-from threatcode.ir.values import UNREADABLE_PROPERTIES
+from threatcode.ir.values import Certainty, Gap
 from threatcode.parsers.base import ParsedEdge, ParsedOutput, ParsedResource
 
 logger = logging.getLogger(__name__)
@@ -63,6 +64,9 @@ class InfraGraph:
         # the input holds that could not be resolved. The graph adds "edges_skipped",
         # the number of edges past MAX_EDGES that it did not take, when there are any.
         self.metadata: dict[str, Any] = {}
+        # What the input holds that is not in the graph, or only as unknown, each with a
+        # typed reason (ParsedOutput.gaps)
+        self.gaps: list[Gap] = []
         # How many edges were not added because the graph already held MAX_EDGES
         self.edges_skipped = 0
 
@@ -71,6 +75,7 @@ class InfraGraph:
         """Build graph from parsed IaC output."""
         graph = cls()
         graph.metadata = dict(parsed.metadata)
+        graph.gaps = list(parsed.gaps)
         for resource in parsed.resources:
             graph._add_resource(resource)
         graph._infer_edges(parsed.resources)
@@ -161,7 +166,7 @@ class InfraGraph:
             # Properties that are not a mapping cannot be read. That does not show that
             # nothing is set: the node is unknown as a whole, unless its parser already
             # said what it is.
-            resolved = UNREADABLE_PROPERTIES
+            resolved = unreadable_properties(resource.address)
         category = categorize_resource(resource.resource_type)
         trust_zone = _declared_or_inferred_zone(resource, properties)
         if resource.address in self._nodes:
@@ -189,6 +194,8 @@ class InfraGraph:
             resolved=resolved,
             recovered_policies=resource.recovered_policies,
             truncated=resource.truncated,
+            existence=resource.existence,
+            condition=resource.condition,
         )
         self._nodes[resource.address] = node
         self._graph.add_node(resource.address)
@@ -200,7 +207,12 @@ class InfraGraph:
             # Explicit dependencies
             for dep in resource.dependencies:
                 if dep in self._nodes:
-                    self._add_edge(resource.address, dep, EdgeType.DEPENDENCY)
+                    self._add_edge(
+                        resource.address,
+                        dep,
+                        EdgeType.DEPENDENCY,
+                        certainty=resource.dependency_certainty.get(dep, Certainty.DEFINITE),
+                    )
 
             # Containment: subnet → VPC, instance → subnet, etc.
             self._infer_containment(resource)
@@ -311,13 +323,25 @@ class InfraGraph:
         target: str,
         edge_type: EdgeType,
         metadata: dict[str, Any] | None = None,
+        certainty: Certainty = Certainty.DEFINITE,
     ) -> None:
-        # Deduplicate edges; a repeated edge only contributes its metadata
+        # An edge to or from a node that exists only under a condition is there only
+        # under that condition
+        if any(
+            self._nodes[address].existence is Certainty.CONDITIONAL
+            for address in (source, target)
+            if address in self._nodes
+        ):
+            certainty = Certainty.CONDITIONAL
+        # Deduplicate edges; a repeated edge only contributes its metadata, and makes
+        # the edge certain if it is
         key = (source, target, edge_type.value)
         existing = self._edge_index.get(key)
         if existing is not None:
             if metadata:
                 existing.metadata.update(metadata)
+            if certainty is Certainty.DEFINITE:
+                existing.certainty = certainty
             return
 
         if len(self._edges) >= MAX_EDGES:
@@ -333,7 +357,11 @@ class InfraGraph:
             return
 
         edge = InfraEdge(
-            source=source, target=target, edge_type=edge_type, metadata=dict(metadata or {})
+            source=source,
+            target=target,
+            edge_type=edge_type,
+            metadata=dict(metadata or {}),
+            certainty=certainty,
         )
         # Only index the edge after confirming it will be added
         self._edge_index[key] = edge

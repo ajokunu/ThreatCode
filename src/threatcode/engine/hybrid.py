@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # The rule id of the finding for a resource whose properties could not be read, so that
-# no rule could be evaluated on it. It is not a rule of the rule files.
+# the rules were evaluated on nothing. It is not a rule of the rule files.
 NOT_EVALUABLE_RULE_ID = "RESOURCE_NOT_EVALUABLE"
 
 
@@ -64,6 +64,9 @@ class HybridEngine:
         rule_threats = self._run_rules(graph)
         for t in rule_threats:
             report.add(t)
+        report.resources_not_evaluable = [
+            node.id for node in graph.nodes.values() if could_not_be_read(node) is not None
+        ]
 
         # Phase 2: Trust boundary crossing threats
         boundary_threats = self._run_boundary_analysis(graph)
@@ -96,20 +99,22 @@ class HybridEngine:
     def _run_rules(self, graph: InfraGraph) -> list[Threat]:
         """Evaluate all rules against all nodes.
 
-        A node whose properties could not be read is not matched against any rule. It
-        gets one finding that says so, so that it does not drop out of the result: a
-        resource nothing was evaluated on is not a clean resource.
+        A node whose properties could not be read has no properties to match on. The
+        rules are evaluated on it all the same, as on a node that sets nothing: that is
+        what a scan reported for such a node before properties were resolved, and no
+        finding may be lost. It gets one more finding, which says that it could not be
+        evaluated, so that what the rules say about it is not read as the whole story:
+        a resource nothing could be read of is not a resource that sets nothing.
         """
         threats: list[Threat] = []
         for node in graph.nodes.values():
-            unreadable = could_not_be_read(node)
-            if unreadable is not None:
-                threats.append(_not_evaluable_threat(node, unreadable))
-                continue
             for rule in self._rules:
                 if matches_rule(rule, node):
                     threat = _rule_to_threat(rule, node)
                     threats.append(threat)
+            unreadable = could_not_be_read(node)
+            if unreadable is not None:
+                threats.append(_not_evaluable_threat(node, unreadable))
         return threats
 
     def _run_boundary_analysis(self, graph: InfraGraph) -> list[Threat]:
@@ -243,7 +248,7 @@ def _rule_to_threat(rule: Rule, node: InfraNode) -> Threat:
 
 
 def _not_evaluable_threat(node: InfraNode, unreadable: Unknown) -> Threat:
-    """The finding for a node no rule could be evaluated on.
+    """The finding for a node whose properties could not be read.
 
     A gap in what was checked has no STRIDE category of its own; it carries the one the
     threat model falls back to.
@@ -253,9 +258,9 @@ def _not_evaluable_threat(node: InfraNode, unreadable: Unknown) -> Threat:
         title="Resource could not be evaluated",
         description=(
             f"The properties of {node.id} could not be read "
-            f"({unreadable.detail or unreadable.reason.explanation}). No rule was evaluated "
-            "on this resource, so the absence of other findings on it says nothing about "
-            "what it sets."
+            f"({unreadable.detail or unreadable.reason.explanation}). The rules were "
+            "evaluated on it as on a resource that sets nothing, so the other findings on "
+            "it, and their absence, say nothing about what it sets."
         ),
         stride_category=StrideCategory.INFORMATION_DISCLOSURE.value,
         severity=Severity.INFO,

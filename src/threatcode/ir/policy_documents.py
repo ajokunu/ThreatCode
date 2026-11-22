@@ -16,33 +16,45 @@ An attribute that holds an IAM policy reaches a consumer in one of three ways, a
   assigns it unchanged, which is the idiom. Its certainty is conditional, never
   definite, and ``assumption`` is the sentence a report can show.
 - ``OpaqueDocument``: no document can be read, with the reason.
+- ``DocumentChoice``: one of several documents, where a condition decides when the
+  input is deployed (a CloudFormation ``PolicyDocument`` under ``Fn::If``). Each option
+  is one of the three above, or None where the attribute is not set in that case.
 
 The recovered document is not part of the resolved properties of a resource: there the
-attribute is unknown, which is the fact. It can only be reached through
-``policy_document``, so it never arrives without its mark.
+attribute is unknown, which is the fact. It can only be reached through the
+``policy_document`` method of a resource or a node
+(``threatcode.ir.attributes.ResolvedAttributes``), so it never arrives without its mark.
+This module holds the types of what that method returns (``__all__``).
 """
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from enum import Enum
 from typing import ClassVar
 
+from threatcode.ir._build import parse_policy_json
 from threatcode.ir.values import (
     Certainty,
     Choice,
     MapValue,
     Read,
-    ResolutionBudget,
     Scalar,
     Unknown,
     UnknownReason,
     Value,
-    budget_for,
-    literal_value,
     reads_of,
 )
+
+__all__ = [
+    "DocumentChoice",
+    "OpaqueDocument",
+    "PolicyDocument",
+    "Provenance",
+    "RecoveredDocument",
+    "RenderedDocument",
+    "SingleDocument",
+]
 
 
 class Provenance(str, Enum):
@@ -51,6 +63,7 @@ class Provenance(str, Enum):
     RENDERED = "rendered"
     RECOVERED_ASSUMED = "recovered_assumed"
     OPAQUE = "opaque"
+    CHOICE = "choice"
 
 
 @dataclass(frozen=True)
@@ -96,10 +109,28 @@ class OpaqueDocument:
     @property
     def explanation(self) -> str:
         """Why the policy cannot be read, as one clause for a report."""
-        return Unknown(self.reason, self.detail).explanation
+        explanation = self.reason.explanation
+        return f"{explanation} ({self.detail})" if self.detail else explanation
 
 
-PolicyDocument = RenderedDocument | RecoveredDocument | OpaqueDocument
+SingleDocument = RenderedDocument | RecoveredDocument | OpaqueDocument
+
+
+@dataclass(frozen=True)
+class DocumentChoice:
+    """One of several documents; a condition decides which when the input is deployed.
+
+    ``None`` as an option means that the attribute holds no policy in that case. Which
+    option applies is not known, so nothing that only one option says is certain.
+    """
+
+    options: tuple[SingleDocument | None, ...]
+
+    provenance: ClassVar[Provenance] = Provenance.CHOICE
+    certainty: ClassVar[Certainty] = Certainty.CONDITIONAL
+
+
+PolicyDocument = RenderedDocument | RecoveredDocument | OpaqueDocument | DocumentChoice
 
 
 def policy_document(
@@ -131,22 +162,17 @@ def policy_document(
             reads_of(value),
         )
     if isinstance(value, Choice):
-        return OpaqueDocument(UnknownReason.CONDITION, "", reads_of(value))
+        options: list[SingleDocument | None] = []
+        for option in value.options:
+            document = policy_document(option, recovered)
+            if isinstance(document, DocumentChoice):
+                options.extend(document.options)
+            else:
+                options.append(document)
+        return DocumentChoice(tuple(options))
     return OpaqueDocument(
         UnknownReason.MALFORMED_POLICY, "a list where a document is expected", reads_of(value)
     )
 
 
 _MALFORMED = OpaqueDocument(UnknownReason.MALFORMED_POLICY)
-
-
-def parse_policy_json(text: str, budget: ResolutionBudget | None = None) -> MapValue | None:
-    """Read a policy document held as JSON text; None when the text is not an object."""
-    try:
-        data = json.loads(text)
-    except (ValueError, RecursionError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    value = literal_value(data, budget if budget is not None else budget_for(data))
-    return value if isinstance(value, MapValue) else None

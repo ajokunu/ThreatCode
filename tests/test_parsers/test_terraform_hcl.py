@@ -7,21 +7,25 @@ from pathlib import Path
 
 import pytest
 
+from tests.values_support import (
+    unknown,
+)
 from threatcode.exceptions import ParseError
+from threatcode.ir._build import (
+    text_scalar,
+)
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.policy_documents import OpaqueDocument, RenderedDocument
 from threatcode.ir.values import (
     ListValue,
     MapValue,
     Scalar,
-    Unknown,
     UnknownReason,
     ValueState,
-    text_scalar,
 )
 from threatcode.parsers import detect_and_parse
 from threatcode.parsers.base import ParsedResource
-from threatcode.parsers.terraform_hcl import TerraformHCLParser
+from threatcode.parsers.terraform_hcl import LiteralString, TerraformHCLParser
 
 FIXTURES_DIR = Path(__file__).parent.parent / "fixtures" / "terraform"
 
@@ -98,7 +102,7 @@ class TestExpressionsAreNotEvaluated:
         resource = resources[address]
         assert resource.attribute_state(attribute) is ValueState.UNKNOWN
         value = resource.attribute(attribute)
-        assert value == Scalar((Unknown(UnknownReason.HCL_NOT_EVALUATED),))
+        assert value == Scalar((unknown(UnknownReason.HCL_NOT_EVALUATED),))
         assert "scan the plan JSON" in UnknownReason.HCL_NOT_EVALUATED.explanation
 
     def test_plain_values_are_known(self, resources: dict[str, ParsedResource]) -> None:
@@ -111,17 +115,20 @@ class TestExpressionsAreNotEvaluated:
     def test_no_reference_is_followed(self, resources: dict[str, ParsedResource]) -> None:
         assert all(r.references == {} and r.dependencies == [] for r in resources.values())
 
-    def test_a_policy_written_as_plain_text_is_known(self, tmp_path: Path) -> None:
+    def test_a_policy_written_as_one_quoted_string_is_known(self, tmp_path: Path) -> None:
         dollar, percent = "$", "%"
+        # Doubling the first character escapes an interpolation or a directive, and a
+        # backslash escapes a quote: Terraform deploys the text they stand for
+        resource_arn = f"arn:aws:s3:::home/{dollar}{dollar}{{aws:username}}/{percent}{percent}{{x}}"
+        document = (
+            '{\\"Version\\":\\"2012-10-17\\",\\"Statement\\":[{\\"Effect\\":\\"Allow\\",'
+            '\\"Action\\":\\"s3:GetObject\\",\\"Resource\\":\\"' + resource_arn + '\\"}]}'
+        )
         source = "\n".join(
             [
                 'resource "aws_iam_policy" "literal" {',
                 '  name   = "literal"',
-                "  policy = <<POLICY",
-                '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject",',
-                # Doubling the first character escapes an interpolation or a directive
-                f'"Resource":"arn:aws:s3:::home/{dollar}{dollar}{{aws:username}}/{percent}{percent}{{x}}"}}]}}',
-                "POLICY",
+                f'  policy = "{document}"',
                 "}",
                 "",
             ]
@@ -134,28 +141,176 @@ class TestExpressionsAreNotEvaluated:
         assert isinstance(policy, Scalar) and policy.text is not None
         statement = json.loads(policy.text)["Statement"][0]
         assert statement["Resource"] == "arn:aws:s3:::home/" + dollar + "{aws:username}/%{x}"
+        rendered = resource.policy_document("policy")
+        assert isinstance(rendered, RenderedDocument)
+        assert rendered.document.get("Version") == text_scalar("2012-10-17")
+        # The raw properties are still what python-hcl2 gives: the escapes as written
+        assert resource.properties["policy"].startswith('{\\"Version\\"')
+
+    def test_a_heredoc_is_not_a_plain_literal(self, tmp_path: Path) -> None:
+        # python-hcl2 returns the body without the line end Terraform keeps, so the
+        # text is not what is deployed; a heredoc is a template, not a literal
+        source = "\n".join(
+            [
+                'resource "aws_iam_policy" "heredoc" {',
+                "  policy = <<POLICY",
+                '{"Version":"2012-10-17","Statement":[]}',
+                "POLICY",
+                "}",
+                "",
+            ]
+        )
+        path = tmp_path / "heredoc.tf"
+        path.write_text(source, encoding="utf-8")
+        (resource,) = detect_and_parse(path).resources
+        assert resource.properties["policy"] == '{"Version":"2012-10-17","Statement":[]}'
+        assert resource.attribute("policy") == Scalar((unknown(UnknownReason.HCL_NOT_EVALUATED),))
+        opaque = resource.policy_document("policy")
+        assert isinstance(opaque, OpaqueDocument)
+        assert opaque.reason is UnknownReason.HCL_NOT_EVALUATED
 
     def test_values_inside_blocks_and_lists(self) -> None:
         dollar = "$"
         properties = {
-            "tags": {"Name": "plain", "Owner": dollar + "{var.owner}"},
-            "ingress": [{"cidr_blocks": ["10.0.0.0/8", dollar + "{aws_vpc.main.cidr_block}"]}],
-            "directive": "%{ if var.enabled }on%{ endif }",
+            "tags": {"Name": LiteralString("plain"), "Owner": dollar + "{var.owner}"},
+            "ingress": [
+                {
+                    "cidr_blocks": [
+                        LiteralString("10.0.0.0/8"),
+                        dollar + "{aws_vpc.main.cidr_block}",
+                    ]
+                }
+            ],
+            "directive": LiteralString("%{ if var.enabled }on%{ endif }"),
+            "interpolated": LiteralString("name-" + dollar + "{var.stage}"),
             "count": 2,
             "unset": None,
         }
         parsed = TerraformHCLParser().parse({"resource": [{"aws_x": {"y": properties}}]})
         (resource,) = parsed.resources
-        not_evaluated = Scalar((Unknown(UnknownReason.HCL_NOT_EVALUATED),))
+        not_evaluated = Scalar((unknown(UnknownReason.HCL_NOT_EVALUATED),))
         assert resource.attribute("tags.Name") == text_scalar("plain")
         assert resource.attribute("tags.Owner") == not_evaluated
         assert resource.attribute("ingress.0.cidr_blocks.0") == text_scalar("10.0.0.0/8")
         assert resource.attribute("ingress.0.cidr_blocks.1") == not_evaluated
+        # A quoted string with a directive or an interpolation in it is a template
         assert resource.attribute("directive") == not_evaluated
+        assert resource.attribute("interpolated") == not_evaluated
         assert resource.attribute("count") == text_scalar("2")
         assert resource.attribute_state("unset") is ValueState.ABSENT
         # The raw properties are what python-hcl2 gave
         assert resource.properties is properties
+
+    def test_the_dict_alone_shows_no_literal(self) -> None:
+        # What python-hcl2 returns for `name = "web"` and for an expression whose text
+        # starts and ends with a quote is the same kind of string
+        properties = {"name": "web", "port": 443, "enabled": True, "tags": {"a": "b"}}
+        parsed = TerraformHCLParser().parse({"resource": [{"aws_x": {"y": properties}}]})
+        (resource,) = parsed.resources
+        assert resource.attribute_state("name") is ValueState.UNKNOWN
+        assert resource.attribute_state("tags.a") is ValueState.UNKNOWN
+        assert resource.attribute_state("port") is ValueState.KNOWN
+        assert resource.attribute_state("enabled") is ValueState.KNOWN
+        assert resource.attribute_state("missing") is ValueState.ABSENT
+
+
+# What the reviewer of the first fix round found, and the shapes beside it: each line is
+# an argument, with whether the file shows it to be a plain literal and its text if so
+EXPRESSIONS = [
+    ('"prod" == var.env ? "private" : "public-read"', None),
+    ('"a" == "b"', None),
+    ('"a" == "b" ? "c" : "d"', None),
+    ("var.x", None),
+    ("1 == 1 ? 2 : 3", None),
+    ("-1", None),
+    ("!true", None),
+    ('"tmpl-${var.x}"', None),
+    ('"%{ if var.on }x%{ endif }"', None),
+    ('jsonencode({ a = "b" })', None),
+    ('upper("a")', None),
+    ('"plain"', "plain"),
+    ('("paren")', "paren"),
+    ('"with \\"quotes\\" and \\\\ and \\n and \\t"', 'with "quotes" and \\ and \n and \t'),
+    ('"\\u00e9\\U00010400"', "\u00e9\U00010400"),
+    ('"esc $${var.x} %%{if} $ % $$"', "esc ${var.x} %{if} $ % $$"),
+    ('"bad \\q escape"', None),
+    ("12", "12"),
+    ("1.50", "1.5"),
+    ("2.0", "2"),
+    ("true", "true"),
+    ("false", "false"),
+]
+
+
+class TestLiteralsAreShownByTheParseTree:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def resource(cls, tmp_path_factory: pytest.TempPathFactory) -> ParsedResource:
+        lines = ['resource "aws_x" "y" {']
+        lines += [f"  a{index} = {written}" for index, (written, _) in enumerate(EXPRESSIONS)]
+        lines += [
+            '  list = ["x", var.y, "z-${var.z}", 3]',
+            '  object = { name = "n", "quoted" = "q", colon : "c" }',
+            '  computed = { (var.key) = "u", fixed = "f" }',
+            '  named = { (fixed) = "u" }',
+            "  heredoc = <<EOT",
+            "hello",
+            "EOT",
+            "  unset = null",
+            "}",
+            "",
+        ]
+        source = tmp_path_factory.mktemp("literals") / "main.tf"
+        source.write_text("\n".join(lines), encoding="utf-8")
+        (parsed,) = TerraformHCLParser().parse_file(source).resources
+        return parsed
+
+    @pytest.mark.parametrize(
+        ("index", "text"), [(index, text) for index, (_, text) in enumerate(EXPRESSIONS)]
+    )
+    def test_only_a_plain_literal_is_known(
+        self, resource: ParsedResource, index: int, text: str | None
+    ) -> None:
+        value = resource.attribute(f"a{index}")
+        if text is None:
+            assert value == Scalar((unknown(UnknownReason.HCL_NOT_EVALUATED),)), EXPRESSIONS[index]
+        else:
+            assert value == text_scalar(text), EXPRESSIONS[index]
+
+    def test_members_of_lists_and_objects(self, resource: ParsedResource) -> None:
+        assert resource.attribute_state("list.0") is ValueState.KNOWN
+        assert resource.attribute_state("list.1") is ValueState.UNKNOWN
+        assert resource.attribute_state("list.2") is ValueState.UNKNOWN
+        assert resource.attribute("list.3") == text_scalar("3")
+        assert resource.attribute("object") == MapValue(
+            (("name", text_scalar("n")), ("quoted", text_scalar("q")), ("colon", text_scalar("c")))
+        )
+
+    @pytest.mark.parametrize("name", ["computed", "named"])
+    def test_an_object_with_a_key_that_is_an_expression_is_unknown_as_a_whole(
+        self, resource: ParsedResource, name: str
+    ) -> None:
+        # python-hcl2 shows the key (var.key) as if it were the name "var.key"
+        assert resource.attribute(name) == Scalar(
+            (
+                unknown(
+                    UnknownReason.HCL_NOT_EVALUATED, "an object with a key that is an expression"
+                ),
+            )
+        )
+        assert resource.attribute_state(f"{name}.fixed") is ValueState.UNKNOWN
+        assert resource.attribute_state(f"{name}.other") is ValueState.UNKNOWN
+
+    def test_a_heredoc_and_null(self, resource: ParsedResource) -> None:
+        assert resource.attribute_state("heredoc") is ValueState.UNKNOWN
+        assert resource.attribute_state("unset") is ValueState.ABSENT
+
+    def test_the_raw_properties_are_what_python_hcl2_returns(
+        self, resource: ParsedResource
+    ) -> None:
+        assert resource.properties["a0"] == 'prod" == var.env ? "private" : "public-read'
+        assert type(resource.properties["a11"]) is str
+        assert all(type(key) is str for key in resource.properties["computed"])
 
 
 DYNAMIC_SOURCE = """
@@ -218,7 +373,7 @@ resource "aws_security_group" "plain" {
 def _generated(name: str) -> Scalar:
     """What stands for the blocks a dynamic block of that name generates."""
     detail = f'the blocks a dynamic "{name}" block generates'
-    return Scalar((Unknown(UnknownReason.HCL_NOT_EVALUATED, detail),))
+    return Scalar((unknown(UnknownReason.HCL_NOT_EVALUATED, detail),))
 
 
 @pytest.fixture(scope="module")
@@ -285,12 +440,17 @@ class TestDynamicBlocks:
     )
     def test_a_dynamic_key_of_another_shape_is_an_ordinary_attribute(self, dynamic: object) -> None:
         parsed = TerraformHCLParser().parse(
-            {"resource": [{"aws_x": {"y": {"dynamic": dynamic, "name": "y"}}}]}
+            {"resource": [{"aws_x": {"y": {"dynamic": dynamic, "name": LiteralString("y")}}}]}
         )
         (resource,) = parsed.resources
         assert resource.attribute_state("name") is ValueState.KNOWN
         assert resource.attribute_state("ingress") is ValueState.ABSENT
-        assert resource.attribute_state("dynamic") is ValueState.KNOWN
+        # An attribute like any other: known unless it holds text that is not shown to
+        # be a literal
+        holds_text = dynamic in ("text", ["ingress"])
+        assert resource.attribute_state("dynamic") is (
+            ValueState.UNKNOWN if holds_text else ValueState.KNOWN
+        )
 
     def test_a_name_that_is_not_a_list_of_blocks_is_unknown_with_its_dynamic_block(self) -> None:
         parsed = TerraformHCLParser().parse(
@@ -320,18 +480,26 @@ class TestBodiesThatAreNotAMapping:
         # show that the resource sets nothing.
         with caplog.at_level("WARNING"):
             parsed = TerraformHCLParser().parse(
-                {"resource": [{"aws_security_group": {"bad": body, "good": {"name": "web"}}}]},
+                {
+                    "resource": [
+                        {
+                            "aws_security_group": {
+                                "bad": body,
+                                "good": {"name": LiteralString("web")},
+                            }
+                        }
+                    ]
+                },
                 source_path="main.tf",
             )
         assert [record.getMessage() for record in caplog.records] == [
             "main.tf: the bodies of 1 resource(s) are not a mapping (the first is "
-            "aws_security_group.bad); they are reported as unknown and no rule is evaluated "
-            "on them"
+            "aws_security_group.bad); they are reported as unknown and as not evaluable"
         ]
         bad, good = parsed.resources
         assert bad.address == "aws_security_group.bad"
         assert bad.properties == {}
-        assert bad.unresolved == Unknown(
+        assert bad.unresolved == unknown(
             UnknownReason.MALFORMED_INPUT, "the body of the resource is not a mapping"
         )
         for path in ("name", "ingress", "ingress.0.cidr_blocks"):
@@ -364,9 +532,12 @@ class TestHclBudget:
             {
                 "aws_iam_role_policy": {
                     f"p{index}": {
-                        "name": f"p{index}",
-                        "policy": '{"Statement": [{"Effect": "Allow", "Action": "*"}]}',
-                        "tags": {"a": "b", "c": "d"},
+                        "name": LiteralString(f"p{index}"),
+                        "policy": LiteralString(
+                            '{\\"Statement\\": [{\\"Effect\\": \\"Allow\\", '
+                            '\\"Action\\": \\"*\\"}]}'
+                        ),
+                        "tags": {"a": LiteralString("b"), "c": LiteralString("d")},
                     }
                     for index in range(10)
                 }
@@ -392,7 +563,7 @@ class TestHclBudget:
                 assert resource.attribute_state(path) is not ValueState.ABSENT, (limit, path)
         last = parsed.resources[-1]
         assert last.truncated
-        assert last.unresolved == Unknown(UnknownReason.BUDGET)
+        assert last.unresolved == unknown(UnknownReason.BUDGET)
         opaque = last.policy_document("policy")
         assert isinstance(opaque, OpaqueDocument)
         assert opaque.reason is UnknownReason.BUDGET

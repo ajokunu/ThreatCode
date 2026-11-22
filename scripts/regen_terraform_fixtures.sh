@@ -23,7 +23,12 @@
 # ones on the allowlist in scripts/terraform_fixture_checks.py (aws_iam_policy_document,
 # which is computed locally). The sources are read as HCL, block by block, so quoting
 # and spacing of the labels make no difference. A data source that calls an API, a
-# remote backend or a remote module is refused. So is syntax on which the reader of the
+# remote backend or a remote module is refused. So is every function that is not on a
+# list of functions that compute from their arguments alone: file(), templatefile(),
+# fileset() and their kind would put the content of a local file into a committed
+# fixture. The provider block may hold the region and the skip_* switches and nothing
+# else (no proxy, no endpoint, no CA bundle), and no block may choose another provider.
+# Also refused is syntax on which the reader of the
 # check and Terraform could disagree about where a string ends or what it says, because
 # a block could hide there or a name could be another name to Terraform: heredocs,
 # strings that run over a line, block comments, characters that are not plain ASCII,
@@ -64,6 +69,8 @@ FIXTURES=(
   "assumed_policies|tests/fixtures/terraform_refs/assumed_policies|tests/fixtures/terraform_refs/assumed_policies/plan.json"
   "filtered_for|tests/fixtures/terraform_refs/filtered_for|tests/fixtures/terraform_refs/filtered_for/plan.json"
   "write_only|tests/fixtures/terraform_refs/write_only|tests/fixtures/terraform_refs/write_only/plan.json"
+  "dynamic_statements|tests/fixtures/terraform_refs/dynamic_statements|tests/fixtures/terraform_refs/dynamic_statements/plan.json"
+  "policy_twins|tests/fixtures/terraform_refs/policy_twins|tests/fixtures/terraform_refs/policy_twins/plan.json"
 )
 
 # Account ids that may appear in a fixture: the ones AWS documentation uses.

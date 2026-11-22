@@ -929,6 +929,239 @@ class TestSourcesAreCheckedBeforeTerraformRuns:
         assert run.calls == []
 
 
+# Functions that read something a fixture must not hold: a file, a directory, a path of
+# this machine, the clock, a random source. None is on the list of allowed functions.
+READING_FUNCTIONS = [
+    'file("/etc/hosts")',
+    'file(join("", ["/Us", "ers/", "someone", "/.aws/credentials"]))',
+    'templatefile("/etc/hosts", {})',
+    'fileset("/etc", "*")',
+    'filebase64("/etc/hosts")',
+    'filebase64sha256("/etc/hosts")',
+    'filemd5("/etc/hosts")',
+    'filesha256("/etc/hosts")',
+    'fileexists("/etc/hosts")',
+    'abspath(".")',
+    'pathexpand("~/.aws/credentials")',
+    'dirname("/etc/hosts")',
+    "timestamp()",
+    "plantimestamp()",
+    "uuid()",
+    'bcrypt("secret")',
+    'provider::aws::arn_parse("arn:aws:s3:::example")',
+    'no_such_function("x")',
+]
+
+# Where an expression can stand; "CALL" is replaced by the call
+PLACES = {
+    "argument": 'resource "aws_ssm_parameter" "p" {\n  name  = "p"\n  value = CALL\n}',
+    "nested_call": (
+        'resource "aws_ssm_parameter" "p" {\n  name  = "p"\n  value = jsonencode({ a = CALL })\n}'
+    ),
+    "list": 'resource "aws_ssm_parameter" "p" {\n  name  = "p"\n  tags  = { a = [CALL][0] }\n}',
+    "local": "locals {\n  text = CALL\n}",
+    "output": 'output "text" {\n  value = CALL\n}',
+    "variable_default": 'variable "text" {\n  default = CALL\n}',
+    "nested_block": (
+        'resource "aws_security_group" "g" {\n  ingress {\n    description = CALL\n  }\n}'
+    ),
+    "dynamic_block": (
+        'resource "aws_security_group" "g" {\n  dynamic "ingress" {\n    for_each = [1]\n'
+        "    content {\n      description = CALL\n    }\n  }\n}"
+    ),
+    "module_argument": 'module "inner" {\n  source = "./inner"\n  text   = CALL\n}',
+}
+
+
+class TestFunctionsAndNamesThatReadTheMachineAreRefused:
+    def refused(self, sandbox: Sandbox, expected: str) -> None:
+        run = sandbox.run()
+        assert run.code != 0
+        assert expected in run.stderr
+        assert run.calls == [], "Terraform must not run on sources that were refused"
+        assert not run.fixture_written
+
+    @staticmethod
+    def name_of(call: str) -> str:
+        return call.split("(", 1)[0].rsplit(":", 1)[-1]
+
+    @pytest.mark.parametrize("call", READING_FUNCTIONS)
+    def test_a_function_that_is_not_on_the_list_is_refused(
+        self, sandbox: Sandbox, call: str
+    ) -> None:
+        sandbox.write_source(SAFE_SOURCE + "\n" + PLACES["argument"].replace("CALL", call) + "\n")
+        self.refused(sandbox, f"the function {self.name_of(call)} is not allowed")
+
+    @pytest.mark.parametrize("place", sorted(PLACES))
+    def test_it_is_refused_wherever_an_expression_can_stand(
+        self, sandbox: Sandbox, place: str
+    ) -> None:
+        block = PLACES[place].replace("CALL", 'file("/etc/hosts")')
+        sandbox.write_source(SAFE_SOURCE + "\n" + block + "\n")
+        self.refused(sandbox, "the function file is not allowed")
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            # An interpolation, a directive, and an interpolation inside a call inside one
+            '"${file("/etc/hosts")}"',
+            '"before ${ file("/etc/hosts") } after"',
+            '"%{ if fileexists("/etc/hosts") }yes%{ endif }"',
+            '"${upper("${file("/etc/hosts")}")}"',
+            '"${jsonencode({ a = file("/etc/hosts") })}"',
+        ],
+        ids=["interpolation", "with_text", "directive", "nested_string", "nested_call"],
+    )
+    def test_it_is_refused_inside_the_template_of_a_string(
+        self, sandbox: Sandbox, text: str
+    ) -> None:
+        block = PLACES["argument"].replace("CALL", text)
+        sandbox.write_source(SAFE_SOURCE + "\n" + block + "\n")
+        run = sandbox.run()
+        assert run.code != 0 and run.calls == []
+        assert "is not allowed" in run.stderr and "the function file" in run.stderr
+
+    def test_it_is_refused_in_a_module_below_the_fixture(self, sandbox: Sandbox) -> None:
+        sandbox.write_source('locals {\n  text = file("/etc/hosts")\n}\n', "modules/inner/main.tf")
+        self.refused(sandbox, "modules/inner/main.tf: line 2: the function file is not allowed")
+
+    def test_the_committed_sources_check_does_not_need_terraform(self, tmp_path: Path) -> None:
+        # The check itself, without the script around it: what the reviewer found accepted
+        (tmp_path / "main.tf").write_text(
+            SAFE_SOURCE + '\noutput "leak" {\n  value = fileset("/etc", "*")\n}\n',
+            encoding="utf-8",
+        )
+        problems = checks.check_sources(tmp_path)
+        assert len(problems) == 1 and "the function fileset is not allowed" in problems[0]
+
+    @pytest.mark.parametrize(
+        "expression", ["path.module", "path.root", "path.cwd", "terraform.workspace"]
+    )
+    def test_a_name_of_the_machine_or_the_run_is_refused(
+        self, sandbox: Sandbox, expression: str
+    ) -> None:
+        block = PLACES["argument"].replace("CALL", expression)
+        sandbox.write_source(SAFE_SOURCE + "\n" + block + "\n")
+        self.refused(sandbox, f"{expression.split('.')[0]}.* names the machine or the run")
+
+    def test_a_name_inside_a_template_is_refused(self, sandbox: Sandbox) -> None:
+        block = PLACES["argument"].replace("CALL", '"${path.module}/policy.json"')
+        sandbox.write_source(SAFE_SOURCE + "\n" + block + "\n")
+        self.refused(sandbox, "path.* names the machine or the run")
+
+    @pytest.mark.parametrize(
+        "block",
+        [
+            # An argument called path, an attribute called path, and the allowed functions
+            'resource "aws_iam_role" "r" {\n  name = "r"\n  path = "/service/"\n}',
+            'output "p" {\n  value = aws_iam_role.r.path\n}\n'
+            'resource "aws_iam_role" "r" {\n  name = "r"\n}',
+            'output "p" {\n  value = { path = "/", terraform = "x" }\n}',
+            'variable "names" {\n  type    = list(object({ name = string, tags = map(string) }))\n'
+            "  default = []\n}",
+            'locals {\n  text = jsonencode(merge({ a = join("-", ["x", "y"]) }, { b = "c" }))\n}',
+            'locals {\n  text = "${upper(replace("a-b", "-", "_"))}"\n}',
+        ],
+        ids=["path_argument", "path_attribute", "path_key", "type", "calls", "calls_in_template"],
+    )
+    def test_what_only_looks_like_it_is_accepted(self, block: str, tmp_path: Path) -> None:
+        (tmp_path / "main.tf").write_text(SAFE_SOURCE + "\n" + block + "\n", encoding="utf-8")
+        assert checks.check_sources(tmp_path) == []
+
+    def test_the_list_of_functions_holds_none_that_reads_anything(self) -> None:
+        reading = ("file", "template", "path", "dir", "base", "time", "uuid", "bcrypt", "env")
+        assert not [
+            name for name in checks.ALLOWED_FUNCTIONS if any(part in name for part in reading)
+        ]
+        # What the committed fixtures call is on it
+        assert {"jsonencode", "merge", "toset", "join", "values", "replace"} <= (
+            checks.ALLOWED_FUNCTIONS
+        )
+
+
+class TestOnlyTheAwsProviderWithItsListedArguments:
+    def refused(self, sandbox: Sandbox, expected: str) -> None:
+        run = sandbox.run()
+        assert run.code != 0
+        assert expected in run.stderr
+        assert run.calls == [], "Terraform must not run on sources that were refused"
+        assert not run.fixture_written
+
+    @pytest.mark.parametrize(
+        ("argument", "name"),
+        [
+            ('https_proxy = "http://proxy.example:8080"', "https_proxy"),
+            ('http_proxy = "http://proxy.example:8080"', "http_proxy"),
+            ('no_proxy = "amazonaws.com"', "no_proxy"),
+            ('custom_ca_bundle = "/etc/hosts"', "custom_ca_bundle"),
+            ('endpoints {\n    sts = "http://example.com"\n  }', "endpoints"),
+            ('default_tags {\n    tags = { a = "b" }\n  }', "default_tags"),
+            ('alias = "other"', "alias"),
+            ("max_retries = 1", "max_retries"),
+            ("s3_use_path_style = true", "s3_use_path_style"),
+            ("insecure = true", "insecure"),
+            (
+                'ec2_metadata_service_endpoint = "http://example.com"',
+                "ec2_metadata_service_endpoint",
+            ),
+            ('"region" = "us-east-1"\n  retry_mode = "standard"', "retry_mode"),
+        ],
+        ids=lambda value: value if isinstance(value, str) and " " not in value else None,
+    )
+    def test_a_provider_argument_that_is_not_on_the_list_is_refused(
+        self, sandbox: Sandbox, argument: str, name: str
+    ) -> None:
+        sandbox.write_source(
+            SAFE_SOURCE.replace(
+                '  region                      = "us-east-1"',
+                f'  region                      = "us-east-1"\n  {argument}',
+            )
+        )
+        self.refused(
+            sandbox, f"the provider block may only set region and the skip switches, not {name}"
+        )
+
+    def test_the_list_is_the_region_and_the_skip_switches(self) -> None:
+        assert checks.ALLOWED_PROVIDER_ARGUMENTS == frozenset({"region", *SKIPS})
+
+    @pytest.mark.parametrize(
+        ("block", "expected"),
+        [
+            (
+                'resource "aws_s3_bucket" "b" {\n  provider = google\n  bucket   = "x"\n}',
+                "the provider argument of a resource may only be aws",
+            ),
+            (
+                'resource "aws_s3_bucket" "b" {\n  provider = aws.other\n  bucket   = "x"\n}',
+                "the provider argument of a resource may only be aws",
+            ),
+            (
+                'resource "aws_s3_bucket" "b" {\n  provider = "google"\n  bucket   = "x"\n}',
+                "the provider argument of a resource may only be aws",
+            ),
+            (
+                'data "aws_iam_policy_document" "d" {\n  provider = google\n}',
+                "the provider argument of a data may only be aws",
+            ),
+            (
+                'module "inner" {\n  source    = "./inner"\n  providers = { aws = google }\n}',
+                "a providers argument on a module is not allowed",
+            ),
+        ],
+        ids=["resource", "alias", "quoted", "data_source", "module"],
+    )
+    def test_a_block_that_chooses_another_provider_is_refused(
+        self, sandbox: Sandbox, block: str, expected: str
+    ) -> None:
+        sandbox.write_source(SAFE_SOURCE + "\n" + block + "\n")
+        self.refused(sandbox, expected)
+
+    def test_a_block_that_names_the_aws_provider_is_accepted(self, tmp_path: Path) -> None:
+        block = 'resource "aws_s3_bucket" "b" {\n  provider = aws\n  bucket   = "x"\n}'
+        (tmp_path / "main.tf").write_text(SAFE_SOURCE + "\n" + block + "\n", encoding="utf-8")
+        assert checks.check_sources(tmp_path) == []
+
+
 EXTERNAL_PROVIDER = (
     'provider "registry.terraform.io/hashicorp/external" {\n  version = "2.3.5"\n}\n'
 )

@@ -7,8 +7,34 @@ from typing import Any
 
 import pytest
 
+from tests.values_support import (
+    OVER_BUDGET,
+    TOO_DEEP,
+    unknown,
+    unknown_map,
+)
+from threatcode.ir._build import (
+    BASE_BUDGET,
+    BUDGET_PER_INPUT_VALUE,
+    MAX_VALUE_DEPTH,
+    ResolutionBudget,
+    Unknowns,
+    attribute_value,
+    budget_for,
+    collect_references,
+    count_distinct_values,
+    literal_value,
+    node_attributes,
+    scalar,
+    size_of,
+    strongest,
+    text_scalar,
+    weaken,
+    whole_unknown,
+)
 from threatcode.ir.nodes import InfraNode, NodeCategory, TrustZone
 from threatcode.ir.policy_documents import (
+    DocumentChoice,
     OpaqueDocument,
     Provenance,
     RecoveredDocument,
@@ -16,11 +42,6 @@ from threatcode.ir.policy_documents import (
     policy_document,
 )
 from threatcode.ir.values import (
-    BASE_BUDGET,
-    BUDGET_PER_INPUT_VALUE,
-    MAX_VALUE_DEPTH,
-    OVER_BUDGET,
-    TOO_DEEP,
     Access,
     AnyInstance,
     Certainty,
@@ -33,38 +54,24 @@ from threatcode.ir.values import (
     NodeKey,
     NodeScope,
     PseudoParameter,
-    ResolutionBudget,
     Scalar,
     Unfollowed,
     Unknown,
     UnknownReason,
     ValueState,
-    attribute_value,
-    budget_for,
-    collect_references,
-    count_distinct_values,
     elements,
     format_path,
-    literal_value,
     lookup,
-    node_attributes,
     node_scope,
-    parse_path,
+    path_key,
     reads_of,
-    scalar,
-    size_of,
     state_of,
-    strongest,
-    text_scalar,
-    unknown_map,
-    weaken,
-    whole_unknown,
 )
 from threatcode.parsers.base import ParsedResource
 
 BUCKET_ARN = NodeAttribute("Bucket", "Arn", Access.GET_ATT)
 ROLE_REF = NodeAttribute("Role", "", Access.REF)
-PARAMETER = Unknown(UnknownReason.PARAMETER, "Stage")
+PARAMETER = unknown(UnknownReason.PARAMETER, "Stage")
 
 
 def _budget() -> ResolutionBudget:
@@ -138,7 +145,7 @@ class TestLookup:
             ),
             ("0", text_scalar("a key that looks like an index")),
             ("dotted.key", text_scalar("only reachable as parts")),
-            ("Computed", Scalar((Unknown(UnknownReason.COMPUTED),))),
+            ("Computed", Scalar((unknown(UnknownReason.COMPUTED),))),
         )
     )
 
@@ -166,7 +173,7 @@ class TestLookup:
 
     def test_below_an_unknown_leaf_everything_is_unknown_not_absent(self) -> None:
         found = lookup(self.TREE, "Computed.ingress.0.cidr_blocks")
-        assert found == Scalar((Unknown(UnknownReason.COMPUTED),))
+        assert found == Scalar((unknown(UnknownReason.COMPUTED),))
         assert state_of(found) is ValueState.UNKNOWN
 
     def test_the_empty_path_is_the_value_itself(self) -> None:
@@ -200,8 +207,9 @@ class TestLookup:
         assert lookup(tree, "Config.Missing") is None
 
     def test_paths_round_trip_through_text(self) -> None:
-        assert parse_path("a.0.b") == ("a", "0", "b")
-        assert parse_path(("a", 0, "b")) == ("a", 0, "b")
+        assert path_key("a.0.b") == path_key(("a", 0, "b")) == path_key(["a", "0", "b"])
+        assert path_key("a.0.b") == ("a", "0", "b")
+        assert path_key("") == path_key(()) == ()
         assert format_path(("a", 0, "b")) == "a.0.b"
 
 
@@ -248,7 +256,7 @@ class TestReferences:
         value = MapValue(
             (
                 ("a", Scalar((Literal("x"), BUCKET_ARN))),
-                ("b", Scalar((Unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (ROLE_REF,)),))),
+                ("b", Scalar((unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (ROLE_REF,)),))),
                 ("c", ListValue((Scalar((BUCKET_ARN,)),))),
             )
         )
@@ -275,9 +283,63 @@ class TestReferences:
         assert collect_references(value) == {("Resource",): (conditional,)}
 
 
+class TestAListWithAMemberThatMayBeRemoved:
+    """``Fn::If`` with ``AWS::NoValue`` as a list member: the members after it move up."""
+
+    A, B, D, E = (text_scalar(text) for text in "abde")
+    LIST = ListValue((A, Choice((B, None)), D, E))
+
+    def test_before_the_member_an_index_is_the_stated_member(self) -> None:
+        assert lookup(self.LIST, "0") == self.A
+
+    def test_at_the_member_stands_itself_or_the_next_one(self) -> None:
+        assert lookup(self.LIST, "1") == Choice((self.B, self.D))
+
+    def test_after_the_member_an_index_is_one_of_two_members_never_one_known_value(self) -> None:
+        # Stated third, "d" is deployed second when "b" is removed
+        assert lookup(self.LIST, "2") == Choice((self.D, self.E))
+        assert state_of(lookup(self.LIST, "2")) is ValueState.UNKNOWN
+
+    def test_the_last_index_may_be_past_the_end(self) -> None:
+        assert lookup(self.LIST, "3") == Choice((self.E, None))
+        assert lookup(self.LIST, "4") is None
+
+    def test_two_removable_members(self) -> None:
+        both = ListValue((Choice((None, self.A)), Choice((self.B, None)), self.D))
+        assert lookup(both, "0") == Choice((self.A, self.B, self.D))
+        assert lookup(both, "1") == Choice((self.B, self.D, None))
+        assert lookup(both, "2") == Choice((self.D, None))
+        assert lookup(both, "3") is None
+
+    def test_a_path_goes_on_below_each_member_that_can_stand_there(self) -> None:
+        maps = ListValue(
+            (
+                Choice((MapValue((("Key", self.A),)), None)),
+                MapValue((("Key", self.B),)),
+            )
+        )
+        assert lookup(maps, "0.Key") == Choice((self.A, self.B))
+        assert lookup(maps, "1.Key") == Choice((self.B, None))
+
+    def test_a_member_that_is_a_choice_of_values_moves_nothing(self) -> None:
+        plain = ListValue((Choice((self.A, self.B)), self.D))
+        assert lookup(plain, "1") == self.D
+
+    def test_the_members_are_read_without_positions(self) -> None:
+        assert [element.value for element in elements(self.LIST)] == [
+            self.A,
+            self.B,
+            self.D,
+            self.E,
+        ]
+        assert [element.definite for element in elements(self.LIST)] == [True, False, True, True]
+
+
 class TestLiteralValue:
     def test_plain_data_becomes_a_known_tree(self) -> None:
-        value = literal_value({"a": [1, True, "x", 1.5], "b": {"c": None}, "d": None}, _budget())
+        value = literal_value(
+            {"a": [1, True, "x", 1.5], "b": {"c": None}, "d": None}, _budget(), Unknowns("x")
+        )
         assert value == MapValue(
             (
                 (
@@ -297,18 +359,20 @@ class TestLiteralValue:
         assert state_of(value) is ValueState.KNOWN
 
     def test_none_is_not_set(self) -> None:
-        assert literal_value(None, _budget()) is None
+        assert literal_value(None, _budget(), Unknowns("x")) is None
 
-    def test_a_null_list_member_keeps_its_place(self) -> None:
-        assert literal_value(["a", None, "c"], _budget()) == ListValue(
-            (text_scalar("a"), Scalar(), text_scalar("c"))
+    def test_a_null_list_member_keeps_its_place_and_is_no_text(self) -> None:
+        # null is not the empty string: the member is there, and what it holds is not known
+        null = Scalar((unknown(UnknownReason.MALFORMED_INPUT, "a null member of a list"),))
+        assert literal_value(["a", None, "c"], _budget(), Unknowns("x")) == ListValue(
+            (text_scalar("a"), null, text_scalar("c"))
         )
 
     def test_deep_nesting_ends_in_one_unknown_leaf(self) -> None:
         data: Any = "bottom"
         for _ in range(MAX_VALUE_DEPTH + 20):
             data = [data]
-        value = literal_value(data, _budget())
+        value = literal_value(data, _budget(), Unknowns("x"))
         depth = 0
         while isinstance(value, ListValue):
             value = value.items[0]
@@ -318,7 +382,7 @@ class TestLiteralValue:
 
     def test_the_budget_cuts_a_wide_value_short(self) -> None:
         budget = ResolutionBudget(10)
-        value = literal_value(list(range(1_000)), budget)
+        value = literal_value(list(range(1_000)), budget, Unknowns("x"))
         assert isinstance(value, ListValue)
         assert budget.exhausted
         assert len(value.items) <= 11
@@ -347,7 +411,7 @@ class TestBudget:
 class TestAttributeOnResourcesAndNodes:
     RESOLVED = MapValue(
         (
-            ("role_arn", Scalar((Unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (ROLE_REF,)),))),
+            ("role_arn", Scalar((unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (ROLE_REF,)),))),
             ("name", text_scalar("agent")),
         )
     )
@@ -396,7 +460,7 @@ class TestAttributeOnResourcesAndNodes:
             properties=properties,
         )
         assert resource.resolved is None
-        unreadable = Unknown(
+        unreadable = unknown(
             UnknownReason.MALFORMED_INPUT, "the properties of the resource are not a mapping"
         )
         assert resource.unresolved == unreadable
@@ -439,7 +503,7 @@ class TestAttributeOnResourcesAndNodes:
 
 # -- Open containers: a key that is not listed is unknown, not absent -------------------------
 
-TRANSFORMED = Scalar((Unknown(UnknownReason.TRANSFORM, "Fn::ForEach::Topics"),))
+TRANSFORMED = Scalar((unknown(UnknownReason.TRANSFORM, "Fn::ForEach::Topics"),))
 
 
 class TestOpenContainers:
@@ -482,7 +546,7 @@ class TestOpenContainers:
         )
 
     def test_what_the_rest_reads_is_read_by_the_container(self) -> None:
-        rest = Scalar((Unknown(UnknownReason.TRANSFORM, "macro", (BUCKET_ARN,)),))
+        rest = Scalar((unknown(UnknownReason.TRANSFORM, "macro", (BUCKET_ARN,)),))
         value = MapValue((("a", Scalar((ROLE_REF,))),), rest)
         assert reads_of(value) == (ROLE_REF, BUCKET_ARN)
         assert collect_references(MapValue((("Inner", value),))) == {
@@ -494,17 +558,17 @@ class TestOpenContainers:
     def test_a_value_cut_short_by_the_budget_is_open_not_shorter(self) -> None:
         data = {f"k{index}": index for index in range(50)}
         for limit in range(51):
-            value = literal_value(data, ResolutionBudget(limit))
+            value = literal_value(data, ResolutionBudget(limit), Unknowns("x"))
             for key in data:
                 assert state_of(lookup(value, key)) is not ValueState.ABSENT, (limit, key)
         members = list(range(50))
         for limit in range(51):
-            value = literal_value(members, ResolutionBudget(limit))
+            value = literal_value(members, ResolutionBudget(limit), Unknowns("x"))
             for index in range(50):
                 assert state_of(lookup(value, (index,))) is not ValueState.ABSENT, (limit, index)
 
     def test_the_budget_reason_is_carried_by_what_was_cut(self) -> None:
-        value = literal_value({"a": {"b": 1, "c": 2}, "d": 3}, ResolutionBudget(3))
+        value = literal_value({"a": {"b": 1, "c": 2}, "d": 3}, ResolutionBudget(3), Unknowns("x"))
         assert lookup(value, "a.b") == text_scalar("1")
         for path in ("a.c", "d"):
             found = lookup(value, path)
@@ -529,7 +593,7 @@ class TestWholeUnknown:
             references=collect_references(resolved),
         )
         unresolved = resource.unresolved
-        assert unresolved == Unknown(UnknownReason.TRANSFORM, "AWS::Include", (BUCKET_ARN,))
+        assert unresolved == unknown(UnknownReason.TRANSFORM, "AWS::Include", (BUCKET_ARN,))
         assert "transform" in unresolved.explanation and "AWS::Include" in unresolved.explanation
         for path in ("Policies", "Policies.0.PolicyDocument.Statement", "AssumeRolePolicyDocument"):
             assert resource.attribute_state(path) is ValueState.UNKNOWN, path
@@ -553,7 +617,7 @@ class TestWholeUnknown:
             resolved=unknown_map(UnknownReason.BUDGET),
             truncated=True,
         )
-        assert node.unresolved == Unknown(UnknownReason.BUDGET)
+        assert node.unresolved == unknown(UnknownReason.BUDGET)
         assert node.attribute_state("anything.at.all") is ValueState.UNKNOWN
 
 
@@ -601,7 +665,7 @@ class TestReads:
         assert other != REACH and hash(other) == hash(REACH)
 
     def test_reads_of_a_value_keep_what_node_attributes_leave_out(self) -> None:
-        value = Scalar((Unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (OWN, REACH, LOCAL)),))
+        value = Scalar((unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (OWN, REACH, LOCAL)),))
         assert reads_of(value) == (OWN, REACH, LOCAL)
         assert node_attributes(value) == (OWN,)
         assert collect_references(MapValue((("role_arn", value),))) == {
@@ -620,9 +684,9 @@ class TestReads:
         assert ParsedResource("t", "a", "a", "p").unknown_reach() == ()
 
     def test_an_unknown_part_explains_itself(self) -> None:
-        plain = Unknown(UnknownReason.BUDGET)
+        plain = unknown(UnknownReason.BUDGET)
         assert plain.explanation == UnknownReason.BUDGET.explanation
-        detailed = Unknown(UnknownReason.PARAMETER, "Stage")
+        detailed = unknown(UnknownReason.PARAMETER, "Stage")
         assert detailed.explanation.endswith("(Stage)")
 
 
@@ -642,11 +706,11 @@ class TestNodeScope:
         # same reads in a plan, and the second one is every bucket
         read = NodeAttribute("aws_s3_bucket.data", "arn", Access.ATTRIBUTE, Certainty.DEFINITE)
         for reason in (UnknownReason.EXPRESSION_NOT_IN_PLAN, UnknownReason.NO_UNKNOWN_MARKS):
-            scope = node_scope(Scalar((Unknown(reason, "", (read,)),)))
+            scope = node_scope(Scalar((unknown(reason, "", (read,)),)))
             assert scope == NodeScope(read, Certainty.CONDITIONAL), reason
 
     def test_unknown_reach_comes_with_the_scope(self) -> None:
-        value = Scalar((Unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (OWN, REACH)),))
+        value = Scalar((unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (OWN, REACH)),))
         assert node_scope(value) == NodeScope(OWN, Certainty.CONDITIONAL, (REACH,))
 
     @pytest.mark.parametrize(
@@ -655,12 +719,12 @@ class TestNodeScope:
             None,
             text_scalar("arn:aws:s3:::example"),
             Scalar((BUCKET_ARN, Literal("/*"))),
-            Scalar((Unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (BUCKET_ARN, ROLE_REF)),)),
-            Scalar((Unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (BUCKET_ARN, LOCAL)),)),
-            Scalar((Unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (REACH,)),)),
-            Scalar((Unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN),)),
-            Scalar((Unknown(UnknownReason.UNSUPPORTED_INTRINSIC, "Fn::Select", (BUCKET_ARN,)),)),
-            Scalar((Unknown(UnknownReason.PARAMETER, "Stage"),)),
+            Scalar((unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (BUCKET_ARN, ROLE_REF)),)),
+            Scalar((unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (BUCKET_ARN, LOCAL)),)),
+            Scalar((unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (REACH,)),)),
+            Scalar((unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN),)),
+            Scalar((unknown(UnknownReason.UNSUPPORTED_INTRINSIC, "Fn::Select", (BUCKET_ARN,)),)),
+            Scalar((unknown(UnknownReason.PARAMETER, "Stage"),)),
             ListValue((Scalar((BUCKET_ARN,)),)),
             Choice((Scalar((BUCKET_ARN,)), None)),
         ],
@@ -700,7 +764,7 @@ POLICY_TREE = MapValue(
         ),
     )
 )
-COMPUTED_POLICY = Scalar((Unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (BUCKET_ARN,)),))
+COMPUTED_POLICY = Scalar((unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (BUCKET_ARN,)),))
 RECOVERED = RecoveredDocument(POLICY_TREE, "data.aws_iam_policy_document.read", "assumed unchanged")
 
 
@@ -747,7 +811,6 @@ class TestPolicyDocument:
             (text_scalar('["a", "list"]'), UnknownReason.MALFORMED_POLICY),
             (text_scalar(""), UnknownReason.MALFORMED_POLICY),
             (ListValue((POLICY_TREE,)), UnknownReason.MALFORMED_POLICY),
-            (Choice((POLICY_TREE, None)), UnknownReason.CONDITION),
             (Scalar((Literal('{"Resource": "'), BUCKET_ARN, Literal('"}'))), None),
             (OVER_BUDGET, UnknownReason.BUDGET),
         ],
@@ -756,7 +819,6 @@ class TestPolicyDocument:
             "json_list",
             "empty",
             "list",
-            "choice",
             "text_around_a_reference",
             "budget",
         ],
@@ -767,6 +829,27 @@ class TestPolicyDocument:
         assert document.explanation
         if reason is not None:
             assert document.reason is reason
+
+    def test_a_choice_of_values_is_a_choice_of_documents(self) -> None:
+        other = MapValue((("Statement", ListValue()),))
+        document = policy_document(Choice((POLICY_TREE, other, None)))
+        assert document == DocumentChoice(
+            (RenderedDocument(POLICY_TREE), RenderedDocument(other), None)
+        )
+        assert document.provenance is Provenance.CHOICE
+        # Which option applies is decided at deploy time: nothing in it is certain
+        assert document.certainty is Certainty.CONDITIONAL
+
+    def test_each_option_of_a_choice_is_read_like_a_value_of_its_own(self) -> None:
+        document = policy_document(
+            Choice((text_scalar(json.dumps(POLICY)), text_scalar("not json"), COMPUTED_POLICY))
+        )
+        assert isinstance(document, DocumentChoice)
+        rendered, malformed, computed = document.options
+        assert rendered == RenderedDocument(POLICY_TREE)
+        assert isinstance(malformed, OpaqueDocument)
+        assert malformed.reason is UnknownReason.MALFORMED_POLICY
+        assert computed == OpaqueDocument(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (BUCKET_ARN,))
 
     def test_an_opaque_document_keeps_what_the_value_reads(self) -> None:
         document = policy_document(Scalar((Literal('{"Resource": "'), BUCKET_ARN, Literal('"}'))))

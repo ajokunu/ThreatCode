@@ -154,21 +154,33 @@ def _hcl_graph(body: object) -> InfraGraph:
     return InfraGraph.from_parsed(TerraformHCLParser().parse(document))
 
 
+def _rule_ids(threats: list[Threat]) -> list[str]:
+    return sorted(threat.rule_id for threat in threats)
+
+
 class TestResourcesThatCouldNotBeRead:
-    """A resource no rule could be evaluated on is reported as such, and as nothing else.
+    """A resource whose properties could not be read keeps its findings and gets one more.
 
     Its properties do not have the shape of properties, so they show neither what the
-    resource sets nor what it lacks. Without a finding it would drop out of the result,
-    and a resource nothing was evaluated on is not a clean resource.
+    resource sets nor what it lacks. The rules are evaluated on it as on a resource that
+    sets nothing, which is what a scan always reported for it, and one finding more says
+    that it could not be evaluated: nothing that was reported is lost, and what is
+    reported is not read as the whole story.
     """
 
-    @pytest.mark.parametrize("properties", ["oops", ["a"], [{"AccessControl": "PublicRead"}], 7])
-    def test_a_template_resource_gets_the_one_finding(self, properties: object) -> None:
-        by_resource = _by_resource(HybridEngine().analyze(_template_graph(properties)))
-        # The bucket that sets nothing gets what the rules say about a bucket that sets
-        # nothing; the one that could not be read gets none of that
-        assert {threat.rule_id for threat in by_resource["Empty"]} >= {"S3_NO_ENCRYPTION"}
-        (finding,) = by_resource["Unreadable"]
+    @pytest.mark.parametrize(
+        "properties", ["oops", ["a"], [{"AccessControl": "PublicRead"}], 7, [], "", 0, False]
+    )
+    def test_a_template_resource_keeps_its_findings_and_gets_the_one_more(
+        self, properties: object
+    ) -> None:
+        report = HybridEngine().analyze(_template_graph(properties))
+        by_resource = _by_resource(report)
+        empty = _rule_ids(by_resource["Empty"])
+        assert {"S3_NO_ENCRYPTION", "S3_NO_LOGGING", "S3_NO_VERSIONING"} <= set(empty)
+        # Everything the rules say about a bucket that sets nothing, and the one more
+        assert _rule_ids(by_resource["Unreadable"]) == sorted([*empty, NOT_EVALUABLE_RULE_ID])
+        (finding,) = [threat for threat in by_resource["Unreadable"] if threat.rule_id not in empty]
         assert finding.rule_id == NOT_EVALUABLE_RULE_ID == "RESOURCE_NOT_EVALUABLE"
         assert finding.severity is Severity.INFO
         assert finding.source is ThreatSource.RULE
@@ -177,8 +189,8 @@ class TestResourcesThatCouldNotBeRead:
         assert finding.title == "Resource could not be evaluated"
         assert finding.description == (
             "The properties of Unreadable could not be read (Properties is not a mapping). "
-            "No rule was evaluated on this resource, so the absence of other findings on it "
-            "says nothing about what it sets."
+            "The rules were evaluated on it as on a resource that sets nothing, so the other "
+            "findings on it, and their absence, say nothing about what it sets."
         )
         assert finding.mitigation.startswith("Correct the input")
         assert finding.metadata == {
@@ -186,29 +198,50 @@ class TestResourcesThatCouldNotBeRead:
             "detail": "Properties is not a mapping",
         }
         assert finding.confidence == 1.0
+        assert report.resources_not_evaluable == ["Unreadable"]
+        assert report.incomplete
+
+    @pytest.mark.parametrize("properties", [[], "", 0, False, ["a"], "oops"])
+    def test_a_severity_filter_does_not_empty_the_result(self, properties: object) -> None:
+        # What a gate with --min-severity sees: the findings such a resource always
+        # had, of which one is high. A scan that failed on it still fails
+        report = HybridEngine().analyze(_template_graph(properties))
+        kept = [
+            threat
+            for threat in report.filter_by_severity(Severity.LOW)
+            if threat.resource_address == "Unreadable"
+        ]
+        assert "S3_NO_ENCRYPTION" in _rule_ids(kept)
+        assert any(threat.severity is Severity.HIGH for threat in kept)
+        assert NOT_EVALUABLE_RULE_ID not in _rule_ids(kept)
+        # The filter does not take the resource off the list of what was not evaluated
+        assert report.resources_not_evaluable == ["Unreadable"]
 
     @pytest.mark.parametrize(
         ("graph", "detail"),
         [
             (lambda: _plan_graph(["oops"]), "the planned values are not an object"),
             (lambda: _plan_graph("oops"), "the planned values are not an object"),
+            (lambda: _plan_graph([]), "the planned values are not an object"),
             (lambda: _hcl_graph(["oops"]), "the body of the resource is not a mapping"),
             (lambda: _hcl_graph(7), "the body of the resource is not a mapping"),
         ],
-        ids=["plan_list", "plan_text", "hcl_list", "hcl_number"],
+        ids=["plan_list", "plan_text", "plan_empty_list", "hcl_list", "hcl_number"],
     )
-    def test_a_terraform_resource_gets_the_one_finding(
+    def test_a_terraform_resource_keeps_its_findings_and_gets_the_one_more(
         self, graph: Callable[[], InfraGraph], detail: str
     ) -> None:
-        by_resource = _by_resource(HybridEngine().analyze(graph()))
-        assert {threat.rule_id for threat in by_resource["aws_s3_bucket.empty"]} >= {
-            "S3_NO_ENCRYPTION"
-        }
-        (finding,) = by_resource["aws_s3_bucket.unreadable"]
-        assert finding.rule_id == NOT_EVALUABLE_RULE_ID
+        report = HybridEngine().analyze(graph())
+        by_resource = _by_resource(report)
+        empty = _rule_ids(by_resource["aws_s3_bucket.empty"])
+        assert "S3_NO_ENCRYPTION" in empty
+        unreadable = by_resource["aws_s3_bucket.unreadable"]
+        assert _rule_ids(unreadable) == sorted([*empty, NOT_EVALUABLE_RULE_ID])
+        (finding,) = [threat for threat in unreadable if threat.rule_id == NOT_EVALUABLE_RULE_ID]
         assert finding.severity is Severity.INFO
         assert finding.metadata == {"reason": "malformed_input", "detail": detail}
         assert f"({detail})" in finding.description
+        assert report.resources_not_evaluable == ["aws_s3_bucket.unreadable"]
 
     def test_the_finding_has_a_stable_id_per_resource(self) -> None:
         template = {
@@ -222,7 +255,7 @@ class TestResourcesThatCouldNotBeRead:
             graph = InfraGraph.from_parsed(CloudFormationParser().parse(template))
             ids.append([threat.id for threat in HybridEngine().analyze(graph).threats])
         assert ids[0] == ids[1]
-        assert len(set(ids[0])) == 2
+        assert len(set(ids[0])) == len(ids[0]) >= 2
 
     def test_the_finding_is_in_the_report_as_any_other(self) -> None:
         report = HybridEngine().analyze(_template_graph(["oops"]), input_file="template.yml")
@@ -230,8 +263,8 @@ class TestResourcesThatCouldNotBeRead:
             threat
             for threat in report.to_dict()["threats"]
             if threat["resource_address"] == "Unreadable"
+            and threat["rule_id"] == "RESOURCE_NOT_EVALUABLE"
         ]
-        assert entry["rule_id"] == "RESOURCE_NOT_EVALUABLE"
         assert entry["severity"] == "info"
         assert entry["stride_category"] == "information_disclosure"
         assert report.scanned_resources == 2
@@ -242,8 +275,12 @@ class TestResourcesThatCouldNotBeRead:
     def test_a_graph_without_such_a_resource_has_no_such_finding(self) -> None:
         template = {"Resources": {"Empty": {"Type": "AWS::S3::Bucket"}}}
         graph = InfraGraph.from_parsed(CloudFormationParser().parse(template))
-        fired = {threat.rule_id for threat in HybridEngine().analyze(graph).threats}
+        report = HybridEngine().analyze(graph)
+        fired = {threat.rule_id for threat in report.threats}
         assert fired and NOT_EVALUABLE_RULE_ID not in fired
+        assert report.resources_not_evaluable == [] and not report.incomplete
+        # The hook is not part of what a report serializes
+        assert "resources_not_evaluable" not in report.to_dict()
 
     def test_a_resource_that_is_unknown_for_another_reason_has_no_such_finding(self) -> None:
         # A macro may rewrite the resource: rules are matched on what the template

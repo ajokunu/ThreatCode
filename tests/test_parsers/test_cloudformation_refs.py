@@ -7,15 +7,25 @@ from typing import Any
 
 import pytest
 
+from tests.values_support import (
+    unknown,
+)
+from threatcode.ir._build import (
+    MAX_ALTERNATIVES,
+    Complete,
+    budget_for,
+    text_scalar,
+    whole_unknown,
+)
 from threatcode.ir.edges import EdgeType
 from threatcode.ir.graph import InfraGraph
-from threatcode.ir.policy_documents import OpaqueDocument, RenderedDocument
+from threatcode.ir.policy_documents import DocumentChoice, OpaqueDocument, RenderedDocument
 from threatcode.ir.values import (
-    MAX_ALTERNATIVES,
     Access,
     Certainty,
     Choice,
     Element,
+    GapReason,
     ListValue,
     Literal,
     MapValue,
@@ -27,12 +37,9 @@ from threatcode.ir.values import (
     UnknownReason,
     Value,
     ValueState,
-    budget_for,
     elements,
     lookup,
     reads_of,
-    text_scalar,
-    whole_unknown,
 )
 from threatcode.parsers import detect_and_parse
 from threatcode.parsers.base import ParsedOutput, ParsedResource
@@ -63,13 +70,18 @@ TEMPLATE: dict[str, Any] = {
 BUCKET_REF = NodeAttribute("Bucket", "", Access.REF)
 BUCKET_ARN = NodeAttribute("Bucket", "Arn", Access.GET_ATT)
 QUEUE_ARN = NodeAttribute("Queue", "Arn", Access.GET_ATT)
-STAGE = Unknown(UnknownReason.PARAMETER, "Stage")
+STAGE = unknown(UnknownReason.PARAMETER, "Stage")
+
+
+def _properties(resolver: TemplateResolver, properties: Any) -> MapValue:
+    """Resolve the properties of a resource that nothing writes into."""
+    return resolver.resolve_properties(properties, "Role", Complete.STATED_IN_FULL)
 
 
 def _resolve(value: Any) -> Value | None:
     """Resolve one property value against TEMPLATE."""
     resolver = TemplateResolver(TEMPLATE, budget_for(value))
-    return resolver.resolve_properties({"Property": value}).get("Property")
+    return _properties(resolver, {"Property": value}).get("Property")
 
 
 def _segments(value: Any) -> tuple[Segment, ...]:
@@ -101,12 +113,12 @@ class TestRef:
 
     def test_ref_to_an_undefined_name_is_unknown(self) -> None:
         assert _segments({"Ref": "Missing"}) == (
-            Unknown(UnknownReason.UNDEFINED_REFERENCE, "Missing"),
+            unknown(UnknownReason.UNDEFINED_REFERENCE, "Missing"),
         )
 
     def test_ref_with_an_argument_that_is_not_a_name_is_malformed(self) -> None:
         assert _segments({"Ref": ["Bucket"]}) == (
-            Unknown(UnknownReason.MALFORMED_INTRINSIC, "Ref"),
+            unknown(UnknownReason.MALFORMED_INTRINSIC, "Ref"),
         )
 
 
@@ -124,12 +136,12 @@ class TestGetAtt:
 
     def test_get_att_on_an_undefined_resource_is_unknown(self) -> None:
         assert _segments({"Fn::GetAtt": ["Generated", "Arn"]}) == (
-            Unknown(UnknownReason.UNDEFINED_REFERENCE, "Generated.Arn"),
+            unknown(UnknownReason.UNDEFINED_REFERENCE, "Generated.Arn"),
         )
 
     def test_an_attribute_name_from_a_parameter_still_reads_the_resource(self) -> None:
         assert _segments({"Fn::GetAtt": ["Bucket", {"Ref": "Stage"}]}) == (
-            Unknown(
+            unknown(
                 UnknownReason.UNSUPPORTED_INTRINSIC,
                 "Fn::GetAtt",
                 (NodeAttribute("Bucket", "", Access.GET_ATT),),
@@ -139,7 +151,7 @@ class TestGetAtt:
     @pytest.mark.parametrize("argument", ["NoDot", ["one"], ["a", "b", "c"], 7, [3, "Arn"]])
     def test_other_shapes_are_malformed(self, argument: Any) -> None:
         assert _segments({"Fn::GetAtt": argument}) == (
-            Unknown(UnknownReason.MALFORMED_INTRINSIC, "Fn::GetAtt"),
+            unknown(UnknownReason.MALFORMED_INTRINSIC, "Fn::GetAtt"),
         )
 
 
@@ -183,7 +195,7 @@ class TestSub:
     @pytest.mark.parametrize("argument", [7, ["text", "not a map"], [7, {}], {"a": "b"}])
     def test_other_shapes_are_malformed(self, argument: Any) -> None:
         assert _segments({"Fn::Sub": argument}) == (
-            Unknown(UnknownReason.MALFORMED_INTRINSIC, "Fn::Sub"),
+            unknown(UnknownReason.MALFORMED_INTRINSIC, "Fn::Sub"),
         )
 
 
@@ -207,16 +219,46 @@ class TestJoin:
         substituted = {"Fn::Sub": "arn:${AWS::Partition}:s3:::${Bucket}"}
         assert _resolve(joined) == _resolve(substituted)
 
+    @pytest.mark.parametrize(
+        "value",
+        [
+            {"Fn::Join": [",", ["a", {"Ref": "AWS::NoValue"}, "b"]]},
+            {"Fn::Join": [",", [{"Ref": "AWS::NoValue"}]]},
+            {"Fn::Sub": ["${A}-${B}", {"A": "a", "B": {"Ref": "AWS::NoValue"}}]},
+            {"Fn::Sub": "a-${AWS::NoValue}-b"},
+        ],
+        ids=["join", "join_of_one", "sub_variable", "sub_text"],
+    )
+    def test_no_value_where_text_stands_is_not_documented_so_it_is_not_guessed(
+        self, value: Any
+    ) -> None:
+        # CloudFormation may drop the member, its delimiter or the whole value: the
+        # documentation of Fn::Join and of AWS::NoValue does not say
+        (unknown,) = _segments(value)
+        assert isinstance(unknown, Unknown)
+        assert unknown.reason is UnknownReason.NOT_DOCUMENTED
+        assert unknown.detail.startswith("AWS::NoValue inside Fn::")
+        assert "does not state" in unknown.explanation
+
+    def test_no_value_under_a_condition_makes_the_join_unknown_and_keeps_what_it_reads(
+        self,
+    ) -> None:
+        member = {"Fn::If": ["IsProd", {"Fn::GetAtt": ["Queue", "Arn"]}, {"Ref": "AWS::NoValue"}]}
+        (unknown,) = _segments({"Fn::Join": [",", [{"Ref": "Bucket"}, member, "b"]]})
+        assert isinstance(unknown, Unknown)
+        assert unknown.reason is UnknownReason.NOT_DOCUMENTED
+        assert unknown.reads == (BUCKET_REF, _conditional(QUEUE_ARN))
+
     def test_a_member_list_that_comes_from_a_function_is_unknown_with_what_it_reads(self) -> None:
         value = {"Fn::Join": [",", {"Fn::Split": [",", {"Fn::GetAtt": ["Bucket", "Arn"]}]}]}
         assert _segments(value) == (
-            Unknown(UnknownReason.UNSUPPORTED_INTRINSIC, "Fn::Join", (BUCKET_ARN,)),
+            unknown(UnknownReason.UNSUPPORTED_INTRINSIC, "Fn::Join", (BUCKET_ARN,)),
         )
 
     @pytest.mark.parametrize("argument", ["text", [":"], [7, ["a"]], [":", ["a"], "extra"]])
     def test_other_shapes_are_malformed(self, argument: Any) -> None:
         assert _segments({"Fn::Join": argument}) == (
-            Unknown(UnknownReason.MALFORMED_INTRINSIC, "Fn::Join"),
+            unknown(UnknownReason.MALFORMED_INTRINSIC, "Fn::Join"),
         )
 
 
@@ -274,29 +316,29 @@ class TestIf:
         ]
         segments = _segments({"Fn::Join": ["", members]})
         assert segments == (
-            Unknown(UnknownReason.TOO_MANY_ALTERNATIVES, "Fn::Join", (_conditional(BUCKET_ARN),)),
+            unknown(UnknownReason.TOO_MANY_ALTERNATIVES, "Fn::Join", (_conditional(BUCKET_ARN),)),
         )
 
     @pytest.mark.parametrize("argument", ["IsProd", ["IsProd", "only one branch"], {}])
     def test_other_shapes_are_malformed(self, argument: Any) -> None:
         assert _segments({"Fn::If": argument}) == (
-            Unknown(UnknownReason.MALFORMED_INTRINSIC, "Fn::If"),
+            unknown(UnknownReason.MALFORMED_INTRINSIC, "Fn::If"),
         )
 
 
 class TestNotResolvableInsideTheTemplate:
     def test_import_value_names_the_export(self) -> None:
         assert _segments({"Fn::ImportValue": "shared-bucket-arn"}) == (
-            Unknown(UnknownReason.IMPORT_VALUE, "shared-bucket-arn"),
+            unknown(UnknownReason.IMPORT_VALUE, "shared-bucket-arn"),
         )
 
     def test_import_value_of_a_built_name_keeps_what_it_reads(self) -> None:
         value = {"Fn::ImportValue": {"Fn::Sub": "${Bucket}-arn"}}
-        assert _segments(value) == (Unknown(UnknownReason.IMPORT_VALUE, "", (BUCKET_REF,)),)
+        assert _segments(value) == (unknown(UnknownReason.IMPORT_VALUE, "", (BUCKET_REF,)),)
 
     def test_find_in_map_names_the_map(self) -> None:
         assert _segments({"Fn::FindInMap": ["Accounts", "audit", "Id"]}) == (
-            Unknown(UnknownReason.FIND_IN_MAP, "Accounts"),
+            unknown(UnknownReason.FIND_IN_MAP, "Accounts"),
         )
 
     @pytest.mark.parametrize(
@@ -306,7 +348,7 @@ class TestNotResolvableInsideTheTemplate:
     def test_other_functions_are_unknown_with_what_they_read(self, function: str) -> None:
         value = {function: [0, [{"Fn::GetAtt": ["Bucket", "Arn"]}, {"Ref": "Queue"}]]}
         assert _segments(value) == (
-            Unknown(
+            unknown(
                 UnknownReason.UNSUPPORTED_INTRINSIC,
                 function,
                 (BUCKET_ARN, NodeAttribute("Queue", "", Access.REF)),
@@ -317,7 +359,7 @@ class TestNotResolvableInsideTheTemplate:
         value = {"Fn::Join": ["", ["arn:aws:s3:::", {"Fn::ImportValue": "name"}, "/*"]]}
         assert _segments(value) == (
             Literal("arn:aws:s3:::"),
-            Unknown(UnknownReason.IMPORT_VALUE, "name"),
+            unknown(UnknownReason.IMPORT_VALUE, "name"),
             Literal("/*"),
         )
 
@@ -340,11 +382,11 @@ class TestPlainValues:
 
     def test_properties_that_are_not_a_mapping_are_unknown_as_a_whole(self) -> None:
         resolver = TemplateResolver(TEMPLATE, budget_for(TEMPLATE))
-        unresolved = whole_unknown(resolver.resolve_properties("oops"))
+        unresolved = whole_unknown(_properties(resolver, "oops"))
         assert unresolved is not None
         assert unresolved.reason is UnknownReason.MALFORMED_INPUT
         # Properties that are missing set nothing, and that is what the template shows
-        assert resolver.resolve_properties(None) == MapValue()
+        assert _properties(resolver, None) == MapValue()
 
 
 # -- Fixtures ------------------------------------------------------------------------------
@@ -382,7 +424,7 @@ class TestPolicyDocumentsInProperties:
             (
                 NodeAttribute("DataBucket", "Arn", Access.GET_ATT),
                 Literal("/"),
-                Unknown(UnknownReason.PARAMETER, "Prefix"),
+                unknown(UnknownReason.PARAMETER, "Prefix"),
                 Literal("/*"),
             )
         )
@@ -420,6 +462,47 @@ class TestPolicyDocumentsInProperties:
         assert resource == Choice((Scalar((queue,)), None))
         assert elements(resource) == (Element(Scalar((queue,)), False),)
 
+    def test_a_policy_document_under_a_condition_is_a_choice_of_documents(self) -> None:
+        def document(action: str, resource: Any) -> dict[str, Any]:
+            statement = {"Effect": "Allow", "Action": action, "Resource": resource}
+            return {"Version": "2012-10-17", "Statement": [statement]}
+
+        template = {
+            "Conditions": {"IsProd": {"Fn::Equals": ["a", "b"]}},
+            "Resources": {
+                "Bucket": {"Type": "AWS::S3::Bucket"},
+                "Policy": {
+                    "Type": "AWS::IAM::ManagedPolicy",
+                    "Properties": {
+                        "PolicyDocument": {
+                            "Fn::If": [
+                                "IsProd",
+                                document("s3:GetObject", {"Fn::GetAtt": ["Bucket", "Arn"]}),
+                                document("s3:*", "*"),
+                            ]
+                        },
+                        "Optional": {
+                            "Fn::If": ["IsProd", document("s3:*", "*"), {"Ref": "AWS::NoValue"}]
+                        },
+                    },
+                },
+            },
+        }
+        policy = _resource(CloudFormationParser().parse(template), "Policy")
+        choice = policy.policy_document("PolicyDocument")
+        assert isinstance(choice, DocumentChoice)
+        narrow, wide = choice.options
+        assert isinstance(narrow, RenderedDocument) and isinstance(wide, RenderedDocument)
+        assert lookup(narrow.document, "Statement.0.Action") == text_scalar("s3:GetObject")
+        assert lookup(narrow.document, "Statement.0.Resource") == Scalar(
+            (_conditional(BUCKET_ARN),)
+        )
+        assert lookup(wide.document, "Statement.0.Action") == text_scalar("s3:*")
+        assert lookup(wide.document, "Statement.0.Resource") == text_scalar("*")
+        optional = policy.policy_document("Optional")
+        assert isinstance(optional, DocumentChoice)
+        assert isinstance(optional.options[0], RenderedDocument) and optional.options[1] is None
+
     def test_sub_with_a_variable_map(self, policies: ParsedOutput) -> None:
         role = _resource(policies, "AppRole")
         assert role.attribute("Policies.0.PolicyDocument.Statement.2.Resource") == Scalar(
@@ -441,13 +524,13 @@ class TestPolicyDocumentsInProperties:
             (NodeAttribute("DataKey", "Arn", Access.GET_ATT),)
         )
         assert role.attribute((*condition, "StringEquals", "aws:ResourceAccount")) == Scalar(
-            (Unknown(UnknownReason.FIND_IN_MAP, "Accounts"),)
+            (unknown(UnknownReason.FIND_IN_MAP, "Accounts"),)
         )
 
     def test_import_value_is_unknown_with_a_reason(self, policies: ParsedOutput) -> None:
         role = _resource(policies, "AppRole")
         resource = role.attribute("Policies.0.PolicyDocument.Statement.4.Resource")
-        assert resource == Scalar((Unknown(UnknownReason.IMPORT_VALUE, "shared-bucket-arn"),))
+        assert resource == Scalar((unknown(UnknownReason.IMPORT_VALUE, "shared-bucket-arn"),))
 
     def test_assume_role_policy_document(self, policies: ParsedOutput) -> None:
         role = _resource(policies, "AppRole")
@@ -513,6 +596,75 @@ class TestReferencesAndEdges:
         graph = InfraGraph.from_parsed(policies)
         assert [e for e in graph.edges if e.edge_type is EdgeType.DEPENDENCY] == []
 
+    def test_a_resource_with_a_condition_exists_only_under_it(self) -> None:
+        template = {
+            "Conditions": {"IsProd": {"Fn::Equals": ["a", "b"]}},
+            "Resources": {
+                "Always": {"Type": "AWS::S3::Bucket"},
+                "Sometimes": {"Type": "AWS::S3::Bucket", "Condition": "IsProd"},
+                "Oddly": {"Type": "AWS::S3::Bucket", "Condition": {"Fn::Equals": ["a", "a"]}},
+                "After": {"Type": "AWS::SQS::Queue", "DependsOn": ["Sometimes", "Always"]},
+                "Reader": {
+                    "Type": "AWS::IAM::Role",
+                    "Properties": {"RoleName": {"Ref": "Sometimes"}},
+                },
+            },
+        }
+        parsed = CloudFormationParser().parse(template)
+        always, sometimes = _resource(parsed, "Always"), _resource(parsed, "Sometimes")
+        assert always.existence is Certainty.DEFINITE and always.condition == ""
+        assert sometimes.existence is Certainty.CONDITIONAL and sometimes.condition == "IsProd"
+        # A condition that is not a name still means that the resource may not exist
+        oddly = _resource(parsed, "Oddly")
+        assert oddly.existence is Certainty.CONDITIONAL and oddly.condition == ""
+        # The reference itself is stated; whether its target exists is read from the target
+        assert _resource(parsed, "Reader").reads("RoleName") == (
+            NodeAttribute("Sometimes", "", Access.REF),
+        )
+        graph = InfraGraph.from_parsed(parsed)
+        node = graph.get_node("Sometimes")
+        assert node is not None
+        assert node.existence is Certainty.CONDITIONAL and node.condition == "IsProd"
+        edges = {(edge.source, edge.target): edge.certainty for edge in graph.edges}
+        assert edges[("After", "Always")] is Certainty.DEFINITE
+        # An edge to a node that may not exist is there only if the node is
+        assert edges[("After", "Sometimes")] is Certainty.CONDITIONAL
+
+    def test_gaps_are_typed(self) -> None:
+        template = {
+            "Transform": [LANGUAGE_EXTENSIONS, SERVERLESS],
+            "Resources": {
+                "Bucket": {"Type": "AWS::S3::Bucket", "Properties": ["oops"]},
+                "Other": {"Type": "AWS::S3::Bucket", "Properties": 7},
+                "Odd": "not a resource",
+                "Fn::ForEach::Topics": ["N", ["A"], {"Topic${N}": {"Type": "AWS::SNS::Topic"}}],
+            },
+        }
+        parsed = CloudFormationParser().parse(template)
+        by_reason = {gap.reason: gap for gap in parsed.gaps}
+        assert set(by_reason) == {
+            GapReason.SERVERLESS_GENERATED,
+            GapReason.FOR_EACH_GENERATED,
+            GapReason.ENTRIES_NOT_RESOURCES,
+            GapReason.PROPERTIES_NOT_READABLE,
+        }
+        assert by_reason[GapReason.FOR_EACH_GENERATED].detail == "Fn::ForEach::Topics"
+        unreadable = by_reason[GapReason.PROPERTIES_NOT_READABLE]
+        assert (unreadable.count, unreadable.detail) == (2, "Bucket")
+        assert by_reason[GapReason.ENTRIES_NOT_RESOURCES].count == 1
+        # The sentences are what the metadata always held, and the graph has both
+        assert parsed.metadata["resolution_gaps"] == [gap.sentence for gap in parsed.gaps]
+        graph = InfraGraph.from_parsed(parsed)
+        assert graph.gaps == parsed.gaps
+        macro = CloudFormationParser().parse(
+            {"Transform": "MyMacro", "Resources": {"B": {"Type": "AWS::S3::Bucket"}}}
+        )
+        assert [(gap.reason, gap.detail) for gap in macro.gaps] == [
+            (GapReason.TEMPLATE_REWRITTEN, "MyMacro")
+        ]
+        plain = CloudFormationParser().parse({"Resources": {"B": {"Type": "AWS::S3::Bucket"}}})
+        assert plain.gaps == []
+
     def test_depends_on_is_still_a_dependency(self) -> None:
         template = {
             "Resources": {
@@ -576,7 +728,7 @@ class TestParserEdges:
             parsed = CloudFormationParser().parse(template, source_path="stack.yml")
         assert [record.getMessage() for record in caplog.records] == [
             "stack.yml: the Properties of 1 resource(s) are not a mapping (the first is A); "
-            "they are reported as unknown and no rule is evaluated on them"
+            "they are reported as unknown and as not evaluable"
         ]
         resource = _resource(parsed, "A")
         assert resource.properties == {}
@@ -636,7 +788,7 @@ class TestParserEdges:
         ]
         # A reference to it is to nothing the template defines: unknown, with the reason
         name = _resource(parsed, "Role").attribute("RoleName")
-        assert name == Scalar((Unknown(UnknownReason.UNDEFINED_REFERENCE, "Odd"),))
+        assert name == Scalar((unknown(UnknownReason.UNDEFINED_REFERENCE, "Odd"),))
 
     def test_properties_that_are_a_reference_keep_what_they_read(self) -> None:
         template = {
@@ -646,7 +798,7 @@ class TestParserEdges:
             }
         }
         resource = _resource(CloudFormationParser().parse(template), "A")
-        assert resource.unresolved == Unknown(
+        assert resource.unresolved == unknown(
             UnknownReason.MALFORMED_INPUT,
             "Properties is not a mapping",
             (NodeAttribute("B", "", Access.REF),),
@@ -676,10 +828,10 @@ class TestParserEdges:
     def test_truncation_is_reported(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
-        import threatcode.ir.values as values_module
+        import threatcode.ir._build as build_module
 
-        monkeypatch.setattr(values_module, "BASE_BUDGET", 5)
-        monkeypatch.setattr(values_module, "BUDGET_PER_INPUT_VALUE", 0)
+        monkeypatch.setattr(build_module, "BASE_BUDGET", 5)
+        monkeypatch.setattr(build_module, "BUDGET_PER_INPUT_VALUE", 0)
         template = {
             "Resources": {
                 "A": {
@@ -734,7 +886,7 @@ class TestTransforms:
     def test_properties_that_a_transform_writes_make_the_resource_unknown_not_empty(self) -> None:
         role = _resource(_role(INCLUDE), "Role")
         assert role.resolved != MapValue()
-        assert role.unresolved == Unknown(UnknownReason.TRANSFORM, "AWS::Include")
+        assert role.unresolved == unknown(UnknownReason.TRANSFORM, "AWS::Include")
         for path in ("Policies", "Policies.0.PolicyDocument", "AssumeRolePolicyDocument"):
             assert role.attribute_state(path) is ValueState.UNKNOWN, path
         opaque = role.policy_document("Policies.0.PolicyDocument")
@@ -746,7 +898,7 @@ class TestTransforms:
         role = _resource(
             _role({**INCLUDE, "RoleName": "app", "Arn": {"Fn::GetAtt": ["Bucket", "Arn"]}}), "Role"
         )
-        assert role.unresolved == Unknown(
+        assert role.unresolved == unknown(
             UnknownReason.TRANSFORM, "AWS::Include", (_conditional(BUCKET_ARN),)
         )
         assert role.attribute_state("RoleName") is ValueState.UNKNOWN
@@ -1062,6 +1214,132 @@ class TestTransforms:
         assert function.attribute_state("Handler") is ValueState.KNOWN
         assert _transform(function.attribute("Runtime")).detail == "Fn::ForEach::Policies"
 
+    # What generates serverless resources, beside a bucket that one of them may write into
+    S3_EVENT = {
+        "Type": "AWS::Serverless::Function",
+        "Properties": {
+            "Handler": "app.handler",
+            "Events": {
+                "Up": {
+                    "Type": "S3",
+                    "Properties": {"Bucket": {"Ref": "Uploads"}, "Events": "s3:ObjectCreated:*"},
+                }
+            },
+        },
+    }
+
+    def _beside_buckets(self, transform: Any = None, **entries: Any) -> ParsedOutput:
+        """``entries`` in Resources beside two buckets, under both transforms."""
+        return CloudFormationParser().parse(
+            {
+                "Transform": transform or [LANGUAGE_EXTENSIONS, SERVERLESS],
+                "Resources": {
+                    "Uploads": {"Type": "AWS::S3::Bucket", "Properties": {"BucketName": "up"}},
+                    "Archive": {"Type": "AWS::S3::Bucket", "Properties": {"BucketName": "old"}},
+                    **entries,
+                },
+            }
+        )
+
+    def test_a_function_that_for_each_generates_opens_the_bucket_it_refers_to(self) -> None:
+        # Every generated function has an S3 event on Uploads: the serverless transform
+        # writes a NotificationConfiguration into that bucket
+        parsed = self._beside_buckets(
+            **{"Fn::ForEach::Fns": ["N", ["A", "B"], {"Fn${N}": self.S3_EVENT}]}
+        )
+        uploads = _resource(parsed, "Uploads")
+        assert uploads.attribute_state("NotificationConfiguration") is ValueState.UNKNOWN
+        assert uploads.attribute_state("BucketName") is ValueState.KNOWN
+        # The same template with the function written out, for comparison
+        plain = _resource(self._beside_buckets(Fn=self.S3_EVENT), "Uploads")
+        assert plain.resolved == uploads.resolved
+        # A bucket that nothing generated refers to is still as stated
+        archive = _resource(parsed, "Archive")
+        assert archive.attribute_state("NotificationConfiguration") is ValueState.ABSENT
+
+    @pytest.mark.parametrize(
+        "bucket",
+        [
+            # The loop variable builds the name: CloudFormation replaces ${N} first
+            {"Ref": "Bucket${N}"},
+            {"Fn::GetAtt": ["Bucket${N}", "Arn"]},
+            {"Fn::Sub": "${Bucket${N}}"},
+            # With the language extensions a function may stand where a name does
+            {"Ref": {"Fn::Sub": "Bucket${N}"}},
+            {"Fn::GetAtt": [{"Fn::Sub": "Bucket${N}"}, "Arn"]},
+            # A call of the wrong shape may hold any reference
+            {"Fn::Join": ["", [{"Ref": "Uploads"}], "extra"]},
+            {"Fn::If": ["Condition", {"Ref": "Uploads"}]},
+            {"Fn::Sub": [{"Ref": "Uploads"}]},
+            # A macro can add references of its own
+            {"Fn::Transform": {"Name": "Refs"}},
+        ],
+    )
+    def test_a_generated_reference_that_names_no_resource_opens_every_resource(
+        self, bucket: Any
+    ) -> None:
+        event = {"Type": "S3", "Properties": {"Bucket": bucket, "Events": "s3:ObjectCreated:*"}}
+        function = {"Type": "AWS::Serverless::Function", "Properties": {"Events": {"Up": event}}}
+        parsed = self._beside_buckets(
+            **{"Fn::ForEach::Fns": ["N", ["A", "B"], {"Fn${N}": function}]}
+        )
+        for name in ("Uploads", "Archive"):
+            bucket_resource = _resource(parsed, name)
+            assert bucket_resource.attribute_state("NotificationConfiguration") is (
+                ValueState.UNKNOWN
+            ), name
+            assert bucket_resource.attribute_state("BucketName") is ValueState.KNOWN
+
+    @pytest.mark.parametrize(
+        "entries",
+        [
+            # An entry that is not shown to be one ordinary resource may be a serverless one
+            {"Odd": [S3_EVENT]},
+            # A macro over the definition can make any type of it, and add references
+            {"Macro": {"Type": "AWS::SNS::Topic", "Fn::Transform": {"Name": "Retype"}}},
+        ],
+    )
+    def test_an_entry_that_is_not_shown_to_be_ordinary_counts_as_serverless(
+        self, entries: Any
+    ) -> None:
+        parsed = self._beside_buckets(**entries)
+        uploads = _resource(parsed, "Uploads")
+        assert uploads.attribute_state("NotificationConfiguration") is ValueState.UNKNOWN
+
+    def test_what_globals_refer_to_is_what_every_serverless_resource_refers_to(self) -> None:
+        template = {
+            "Transform": SERVERLESS,
+            "Globals": {"Function": {"Environment": {"Variables": {"B": {"Ref": "Uploads"}}}}},
+            "Resources": {
+                "Uploads": {"Type": "AWS::S3::Bucket", "Properties": {"BucketName": "up"}},
+                "Archive": {"Type": "AWS::S3::Bucket", "Properties": {"BucketName": "old"}},
+                "Fn": {"Type": "AWS::Serverless::Function", "Properties": {"Handler": "h"}},
+            },
+        }
+        parsed = CloudFormationParser().parse(template)
+        uploads = _resource(parsed, "Uploads")
+        assert uploads.attribute_state("NotificationConfiguration") is ValueState.UNKNOWN
+        archive = _resource(parsed, "Archive")
+        assert archive.attribute_state("NotificationConfiguration") is ValueState.ABSENT
+
+    def test_generated_ordinary_resources_open_only_what_they_name(self) -> None:
+        topic = {"Type": "AWS::SNS::Topic", "Properties": {"KmsMasterKeyId": {"Ref": "Uploads"}}}
+        parsed = self._beside_buckets(
+            **{"Fn::ForEach::Topics": ["N", ["A", "B"], {"Topic${N}": topic}]}
+        )
+        # Whether what is generated is serverless is not shown, so what it names is open
+        uploads = _resource(parsed, "Uploads")
+        assert uploads.attribute_state("NotificationConfiguration") is ValueState.UNKNOWN
+        archive = _resource(parsed, "Archive")
+        assert archive.attribute_state("NotificationConfiguration") is ValueState.ABSENT
+        # Without the serverless transform nothing writes into a resource that is named
+        alone = self._beside_buckets(
+            LANGUAGE_EXTENSIONS, **{"Fn::ForEach::Topics": ["N", ["A"], {"Topic${N}": topic}]}
+        )
+        assert _resource(alone, "Uploads").attribute_state("NotificationConfiguration") is (
+            ValueState.ABSENT
+        )
+
     def test_no_value_in_place_of_the_properties_sets_nothing(self) -> None:
         role = _resource(_role({"Ref": "AWS::NoValue"}), "Role")
         assert role.resolved == MapValue()
@@ -1081,7 +1359,7 @@ class TestDynamicReferences:
     """{{resolve:...}} is replaced when the stack is deployed: its text is not the value."""
 
     def _dynamic(self, detail: str = "", *reads: NodeAttribute) -> Unknown:
-        return Unknown(UnknownReason.DYNAMIC_REFERENCE, detail, reads)
+        return unknown(UnknownReason.DYNAMIC_REFERENCE, detail, reads)
 
     def test_a_dynamic_reference_is_unknown_not_the_text_the_template_states(self) -> None:
         secret = "{{resolve:secretsmanager:prod/db:SecretString:password}}"
@@ -1193,7 +1471,7 @@ class TestBudgetNeverHides:
         assert last.resolved != MapValue()
         assert last.attribute_state("Policies") is ValueState.UNKNOWN
         assert last.attribute_state(f"{self.DOCUMENT}.Statement.0.Action") is ValueState.UNKNOWN
-        assert last.unresolved == Unknown(UnknownReason.BUDGET)
+        assert last.unresolved == unknown(UnknownReason.BUDGET)
         opaque = last.policy_document(self.DOCUMENT)
         assert isinstance(opaque, OpaqueDocument)
         assert opaque.reason is UnknownReason.BUDGET
@@ -1221,7 +1499,7 @@ class TestBudgetNeverHides:
         assert [node.id for node in truncated] == [r.address for r in cut.resources if r.truncated]
         node = graph.get_node("Role29")
         assert node is not None and node.truncated
-        assert node.unresolved == Unknown(UnknownReason.BUDGET)
+        assert node.unresolved == unknown(UnknownReason.BUDGET)
         # Nothing of this is in the serialized graph, which the goldens record
         assert "truncated" not in str(graph.to_dict())
 
@@ -1243,7 +1521,7 @@ class TestBudgetNeverHides:
     def test_a_join_past_the_budget_is_unknown(self) -> None:
         value = {"Fn::Join": ["", [{"Ref": "Bucket"}, "/", {"Ref": "Queue"}, "/*"]]}
         resolver = TemplateResolver(TEMPLATE, budget_for(value, 4))
-        resolved = resolver.resolve_properties({"Value": value, "After": "x"})
+        resolved = _properties(resolver, {"Value": value, "After": "x"})
         assert lookup(resolved, "Value") is not None
         assert _unknown_reasons(lookup(resolved, "Value")) == {UnknownReason.BUDGET}
         assert lookup(resolved, "After") is not None
