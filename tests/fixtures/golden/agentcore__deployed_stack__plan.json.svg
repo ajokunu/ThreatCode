@@ -178,18 +178,22 @@ Data should be encrypted, authenticated, and validated</title><rect class="edge-
 Data should be encrypted, authenticated, and validated</title><rect class="edge-label-bg" x="672.4" y="242.0" width="127.2" height="16.0" rx="3" fill="#ffffff" stroke="#fca5a5" stroke-width="1"/><text x="736.0" y="253.2" fill="#dc2626" font-size="9" font-weight="600" text-anchor="middle" class="edge-label">MANAGEMENT → PRIVATE</text></g>
 <g class="edge-label-group"><title>Trust boundary crossing: management → private
 Data should be encrypted, authenticated, and validated</title><rect class="edge-label-bg" x="142.4" y="216.0" width="127.2" height="16.0" rx="3" fill="#ffffff" stroke="#fca5a5" stroke-width="1"/><text x="206.0" y="227.2" fill="#dc2626" font-size="9" font-weight="600" text-anchor="middle" class="edge-label">MANAGEMENT → PRIVATE</text></g>
-<g class="attack-path-marker agent-path-marker"><circle cx="294.0" cy="163.0" r="9" fill="#9333ea" stroke="#ffffff" stroke-width="1.5"/><text x="294.0" y="166.2" fill="#ffffff" font-size="9" font-weight="700" text-anchor="middle">A</text></g>
+<g class="attack-path-marker agent-path-marker"><circle cx="490.0" cy="163.0" r="9" fill="#9333ea" stroke="#ffffff" stroke-width="1.5"/><text x="490.0" y="166.2" fill="#ffffff" font-size="9" font-weight="700" text-anchor="middle">A</text></g>
 </g>
 <g class="attack-paths">
 <text x="16" y="382" fill="#1e293b" font-size="12" font-weight="600">Attack Paths</text>
 <g class="agent-path">
-<text x="20" y="406" fill="#f97316" font-size="10" font-weight="600">Agent Path A (High, definite): runtime.exec - most severe of 2 agent attack paths</text>
+<text x="20" y="406" fill="#f97316" font-size="10" font-weight="600">Agent Path A (High, definite): secrets.read - most severe of 2 agent attack paths</text>
 <g class="agent-path-stop" data-id="aws_bedrockagentcore_agent_runtime.ops"><rect x="16" y="410" width="120" height="28" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="76" y="428" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">ops</text><text x="76" y="450" fill="#64748b" font-size="7" text-anchor="middle">entry point</text><title>aws_bedrockagentcore_agent_runtime.ops
 Entry: taken to be prompt-injected</title></g>
 <line x1="136" y1="424" x2="240" y2="424" stroke="#f97316" stroke-width="1.5" marker-end="url(#arrow-attack-path)"/><text x="192" y="419" fill="#64748b" font-size="7" text-anchor="middle" class="agent-path-hop">runtime.exec</text>
 <g class="agent-path-stop" data-id="aws_bedrockagentcore_agent_runtime.ledger"><rect x="248" y="410" width="120" height="28" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="308" y="428" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">ledger</text><text x="308" y="450" fill="#64748b" font-size="7" text-anchor="middle">assume, definite</text><title>aws_bedrockagentcore_agent_runtime.ledger
 Hop 1: assume with runtime.exec (definite)
 Allowed by: bedrock-agentcore:InvokeAgentRuntimeCommand</title></g>
+<line x1="368" y1="424" x2="472" y2="424" stroke="#f97316" stroke-width="1.5" marker-end="url(#arrow-attack-path)"/><text x="424" y="419" fill="#64748b" font-size="7" text-anchor="middle" class="agent-path-hop">secrets.read</text>
+<g class="agent-path-stop" data-id="aws_secretsmanager_secret.ledger"><rect x="480" y="410" width="120" height="28" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="540" y="428" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">ledger</text><text x="540" y="450" fill="#64748b" font-size="7" text-anchor="middle">access, definite</text><title>aws_secretsmanager_secret.ledger
+Hop 2: access with secrets.read (definite)
+Allowed by: secretsmanager:GetSecretValue</title></g>
 </g>
 </g>
 <g class="threat-table">

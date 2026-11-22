@@ -786,6 +786,9 @@
             "capability": "runtime.exec",
             "certainty": "definite"
           },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "f5cc36025ce77fbf:1"
+          },
           "codeFlows": [
             {
               "message": {
@@ -894,6 +897,9 @@
             "target": "aws_secretsmanager_secret.ledger",
             "capability": "secrets.read",
             "certainty": "definite"
+          },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "3248c00bc8a8762f:1"
           },
           "codeFlows": [
             {
