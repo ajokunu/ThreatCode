@@ -1,0 +1,166 @@
+{
+  "schema": 1,
+  "fixture": "anonymous_gateway",
+  "purpose": "A gateway that performs no inbound authentication and has no policy engine, with a remote MCP server target that is called with the gateway's own role. The gateway is an entry by itself: one path, from anyone to the partner's tools.",
+  "mirrors": [
+    "aws.gateway.none-unauthenticated",
+    "aws.gateway.role-shared-by-targets",
+    "aws.policy.offloaded-gateways-engine"
+  ],
+  "addresses": {
+    "gateway_role": {
+      "type": "AWS::IAM::Role",
+      "json": "ToolsGatewayRole270CAD48",
+      "yaml": "GatewayRole",
+      "terraform": "aws_iam_role.gateway"
+    },
+    "tools_gateway": {
+      "type": "AWS::BedrockAgentCore::Gateway",
+      "json": "ToolsGateway8B0F5FDE",
+      "yaml": "ToolsGateway",
+      "terraform": "aws_bedrockagentcore_gateway.tools"
+    },
+    "partner_tools_target": {
+      "type": "AWS::BedrockAgentCore::GatewayTarget",
+      "json": "ToolsGatewayPartnerToolsA2B7624E",
+      "yaml": "PartnerToolsTarget",
+      "terraform": "aws_bedrockagentcore_gateway_target.partner_tools"
+    }
+  },
+  "terraform_only": [
+    {
+      "address": "aws_iam_role_policy.gateway",
+      "why": "the inline policy of the gateway's role, which the CloudFormation twins write inside the role (Policies)"
+    }
+  ],
+  "entries": [
+    "tools_gateway"
+  ],
+  "conditions": [
+    {
+      "resource": "tools_gateway",
+      "condition": "gateway.no_inbound_auth",
+      "description": "the gateway has no inbound auth: unauthenticated requests are forwarded to the target",
+      "derived_fact": "_tc.inbound_auth is none (AuthorizerType NONE)",
+      "facts": [
+        "cfn.gateway.authorizer-type",
+        "aws.gateway.none-unauthenticated",
+        "tf.gateway.arguments"
+      ]
+    },
+    {
+      "resource": "tools_gateway",
+      "condition": "gateway.no_policy_engine",
+      "description": "the gateway has no policy engine",
+      "derived_fact": "_tc.policy_engine_mode is absent",
+      "facts": [
+        "cfn.gateway.policy-engine-mode",
+        "aws.policy.offloaded-gateways-engine"
+      ]
+    },
+    {
+      "resource": "tools_gateway",
+      "condition": "gateway.no_customer_managed_key",
+      "description": "the gateway sets no customer managed key",
+      "derived_fact": "_tc.uses_customer_managed_key is false",
+      "facts": [
+        "cfn.encryption-key-properties",
+        "tf.gateway.arguments"
+      ]
+    },
+    {
+      "resource": "partner_tools_target",
+      "condition": "target.remote_mcp_server",
+      "description": "the target is a remote MCP server that a third party runs",
+      "derived_fact": "the target kind is McpServer, with an endpoint outside AWS and outside the stack",
+      "facts": [
+        "cfn.gateway-target.mcp-kinds",
+        "tf.gateway-target.target-kinds"
+      ]
+    },
+    {
+      "resource": "partner_tools_target",
+      "condition": "target.gateway_role_credentials",
+      "description": "the target is called with the gateway's own role, which every caller of the gateway therefore acts through",
+      "derived_fact": "the credential provider type is GATEWAY_IAM_ROLE",
+      "facts": [
+        "cfn.gateway-target.credential-provider-type",
+        "tf.gateway-target.credential-blocks",
+        "aws.gateway.role-shared-by-targets"
+      ]
+    }
+  ],
+  "role_findings": [],
+  "paths": [
+    {
+      "id": "anyone-calls-partner-tools",
+      "summary": "anyone who can reach the gateway can call the partner's tools, and the calls are signed with the gateway's role",
+      "entry": "tools_gateway",
+      "target": "partner_tools_target",
+      "capability": "gateway.invoke",
+      "hops": [
+        {
+          "kind": "influence",
+          "capability": "gateway.invoke",
+          "from": "tools_gateway",
+          "to": "partner_tools_target",
+          "actions": [],
+          "note": "no IAM action is needed: the gateway accepts unauthenticated requests"
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "definite",
+          "why": "AuthorizerType is the literal NONE and there is no policy engine; the target names the gateway by reference and its credential provider type is the literal GATEWAY_IAM_ROLE"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "the authorizer type is a literal, but the target's gateway_identifier is unknown at plan time and only read from the gateway, so that the target belongs to this gateway is conditional at best (plan step log, step 4 check)"
+        }
+      },
+      "facts": [
+        "aws.gateway.none-unauthenticated",
+        "aws.gateway.role-shared-by-targets"
+      ]
+    }
+  ],
+  "must_not_report": [
+    {
+      "what": "a path from the gateway to anything but its target",
+      "why": "the gateway's role allows execute-api:Invoke on one API of the partner's account and nothing else; that names no node of the template and is no capability of design 5",
+      "entry": "tools_gateway"
+    },
+    {
+      "what": "a JWT authorizer without audience or client restriction",
+      "why": "the gateway has no JWT authorizer at all; the condition that holds is no inbound auth",
+      "resource": "tools_gateway",
+      "condition": "gateway.jwt_without_audience_or_client"
+    },
+    {
+      "what": "a policy engine in LOG_ONLY",
+      "why": "there is no policy engine; the condition that holds is no policy engine",
+      "resource": "tools_gateway",
+      "condition": "gateway.policy_engine_log_only"
+    },
+    {
+      "what": "the debug exception level",
+      "why": "ExceptionLevel is not set",
+      "resource": "tools_gateway",
+      "condition": "gateway.debug_exception_level",
+      "facts": [
+        "cfn.gateway.exception-level"
+      ]
+    },
+    {
+      "what": "a static API key on the target",
+      "why": "the target uses the gateway's role, not an API key",
+      "resource": "partner_tools_target",
+      "condition": "target.static_api_key"
+    }
+  ],
+  "notes": [
+    "Design 5 makes every anonymous gateway an entry but has no name for calling a gateway without credentials. The path uses the capability gateway.invoke with an empty action list. If the analysis names the hop differently, the entry, the target and the certainty still hold.",
+    "What an anonymous caller can do is bounded by the gateway's targets, not by everything its role allows: the role's permissions are an upper bound (fact aws.gateway.role-shared-by-targets). Here the two coincide.",
+    "The partner's API is in the documentation account 111122223333, so the role's one ARN is a literal in both dialects."
+  ]
+}

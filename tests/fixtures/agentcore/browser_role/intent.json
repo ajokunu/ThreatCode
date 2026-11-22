@@ -1,0 +1,183 @@
+{
+  "schema": 1,
+  "fixture": "browser_role",
+  "purpose": "A custom browser with an execution role exposes that role to whoever can start a session and connect to its automation stream. One path through the browser with a role; nothing through its twin without one.",
+  "mirrors": [
+    "research.beyondtrust.existing-resource-permissions",
+    "research.beyondtrust.role-optional",
+    "iam.agentcore.browser-sessions"
+  ],
+  "addresses": {
+    "portal_secret": {
+      "type": "AWS::SecretsManager::Secret",
+      "json": "PortalLoginF62010B2",
+      "yaml": "PortalLoginSecret",
+      "terraform": "aws_secretsmanager_secret.portal_login"
+    },
+    "portal_browser_role": {
+      "type": "AWS::IAM::Role",
+      "json": "PortalBrowserRole127AED48",
+      "yaml": "PortalBrowserRole",
+      "terraform": "aws_iam_role.portal_browser"
+    },
+    "portal_browser": {
+      "type": "AWS::BedrockAgentCore::BrowserCustom",
+      "json": "PortalBrowser1330F04B",
+      "yaml": "PortalBrowser",
+      "terraform": "aws_bedrockagentcore_browser.portal"
+    },
+    "research_browser": {
+      "type": "AWS::BedrockAgentCore::BrowserCustom",
+      "json": "ResearchBrowser3B5A360B",
+      "yaml": "ResearchBrowser",
+      "terraform": "aws_bedrockagentcore_browser.research"
+    },
+    "assistant_role": {
+      "type": "AWS::IAM::Role",
+      "json": "AssistantAgentRole4DFCDA71",
+      "yaml": "AssistantRole",
+      "terraform": "aws_iam_role.assistant"
+    },
+    "assistant_runtime": {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "json": "AssistantAgentRuntime4242007E",
+      "yaml": "AssistantRuntime",
+      "terraform": "aws_bedrockagentcore_agent_runtime.assistant"
+    }
+  },
+  "terraform_only": [
+    {
+      "address": "aws_iam_role_policy.portal_browser",
+      "why": "the inline policy of the role, which the CloudFormation twins write inside the role (Policies)"
+    },
+    {
+      "address": "aws_iam_role_policy.assistant",
+      "why": "the inline policy of the role, which the CloudFormation twins write inside the role (Policies)"
+    }
+  ],
+  "entries": [
+    "assistant_runtime"
+  ],
+  "conditions": [
+    {
+      "resource": "assistant_runtime",
+      "condition": "runtime.public_network",
+      "description": "the runtime runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.runtime.network-mode",
+        "tf.runtime.arguments"
+      ]
+    },
+    {
+      "resource": "portal_browser",
+      "condition": "browser.execution_role_attached",
+      "description": "the browser has an execution role, whose credentials whoever drives a session can read",
+      "derived_fact": "the browser's execution role is set",
+      "facts": [
+        "cfn.browser.schema",
+        "research.beyondtrust.microvm-credentials",
+        "research.beyondtrust.role-optional"
+      ]
+    },
+    {
+      "resource": "portal_browser",
+      "condition": "browser.public_network",
+      "description": "the browser runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.browser.schema",
+        "tf.interpreter-and-browser.arguments"
+      ]
+    },
+    {
+      "resource": "research_browser",
+      "condition": "browser.public_network",
+      "description": "the browser runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.browser.schema",
+        "tf.interpreter-and-browser.arguments"
+      ]
+    }
+  ],
+  "role_findings": [],
+  "paths": [
+    {
+      "id": "assistant-reads-portal-login-through-browser",
+      "summary": "the assistant agent can drive the portal browser, take its role's credentials and read the portal login",
+      "entry": "assistant_runtime",
+      "target": "portal_secret",
+      "capability": "secrets.read",
+      "hops": [
+        {
+          "kind": "assume",
+          "capability": "browser.drive",
+          "from": "assistant_runtime",
+          "to": "portal_browser",
+          "gains": "portal_browser_role",
+          "actions": [
+            "bedrock-agentcore:StartBrowserSession",
+            "bedrock-agentcore:ConnectBrowserAutomationStream"
+          ]
+        },
+        {
+          "kind": "access",
+          "capability": "secrets.read",
+          "from": "portal_browser",
+          "to": "portal_secret",
+          "actions": [
+            "secretsmanager:GetSecretValue"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "definite",
+          "why": "StartBrowserSession is granted on the browser by reference and ConnectBrowserAutomationStream on *, the only scope that action has; the browser's ExecutionRoleArn is the portal role by reference, and that role reads the secret by reference"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "the role binding and the referenced ARNs are unknown at plan time and the policy document is recovered from configuration, so the reach is conditional at best (plan step log, step 4 check and step 4 fix round)"
+        }
+      },
+      "facts": [
+        "research.beyondtrust.existing-resource-permissions",
+        "research.beyondtrust.microvm-credentials",
+        "iam.agentcore.browser-sessions",
+        "iam.escalation-actions"
+      ]
+    }
+  ],
+  "must_not_report": [
+    {
+      "what": "a path through the research browser",
+      "why": "it has no execution role, so a session on it has no credentials to expose",
+      "facts": [
+        "research.beyondtrust.role-optional"
+      ]
+    },
+    {
+      "what": "an execution role on the research browser",
+      "why": "ExecutionRoleArn is not set",
+      "resource": "research_browser",
+      "condition": "browser.execution_role_attached",
+      "facts": [
+        "research.beyondtrust.role-optional"
+      ]
+    },
+    {
+      "what": "an unscoped grant for driving browsers",
+      "why": "ConnectBrowserAutomationStream lists no resource type, so * is the only way to grant it; which browsers the role can drive is set by StartBrowserSession, which names two browsers by reference",
+      "capability": "browser.drive",
+      "facts": [
+        "iam.agentcore.browser-sessions"
+      ]
+    }
+  ],
+  "notes": [
+    "Design 5 has no capability for driving a custom browser; the step log says one is needed. This intent calls it browser.drive: StartBrowserSession together with ConnectBrowserAutomationStream.",
+    "Both browsers are the agent's own tools: its environment names them. The path is reported because the role gained through the portal browser reads a secret that the agent's own role cannot (design 5).",
+    "A browser has no SANDBOX mode; PUBLIC is one of its two modes, so both browsers carry the public network condition."
+  ]
+}

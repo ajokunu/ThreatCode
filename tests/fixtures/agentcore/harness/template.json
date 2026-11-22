@@ -1,0 +1,311 @@
+{
+ "Description": "ThreatCode AgentCore fixture harness: a harness with its own role, and an agent role that may run shell commands in the harness. JSON twin, in the shape cdk synth writes.",
+ "Resources": {
+  "ResearchApiKey1F5AD557": {
+   "Type": "AWS::SecretsManager::Secret",
+   "Properties": {
+    "Name": "research/search-api-key",
+    "Description": "Key of the search service, read by the research harness"
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/ResearchApiKey/Resource"
+   }
+  },
+  "ResearchHarnessRoleC1A4002D": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Sid": "AssumeRolePolicy",
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "bedrock-agentcore.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole",
+       "Condition": {
+        "StringEquals": {
+         "aws:SourceAccount": {
+          "Ref": "AWS::AccountId"
+         }
+        },
+        "ArnLike": {
+         "aws:SourceArn": {
+          "Fn::Join": [
+           "",
+           [
+            "arn:",
+            {
+             "Ref": "AWS::Partition"
+            },
+            ":bedrock-agentcore:",
+            {
+             "Ref": "AWS::Region"
+            },
+            ":",
+            {
+             "Ref": "AWS::AccountId"
+            },
+            ":*"
+           ]
+          ]
+         }
+        }
+       }
+      }
+     ]
+    },
+    "Policies": [
+     {
+      "PolicyName": "research-harness",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Sid": "InvokeModels",
+         "Effect": "Allow",
+         "Action": [
+          "bedrock:InvokeModel",
+          "bedrock:InvokeModelWithResponseStream"
+         ],
+         "Resource": {
+          "Fn::Join": [
+           "",
+           [
+            "arn:",
+            {
+             "Ref": "AWS::Partition"
+            },
+            ":bedrock:",
+            {
+             "Ref": "AWS::Region"
+            },
+            ":",
+            ":foundation-model/*"
+           ]
+          ]
+         }
+        },
+        {
+         "Sid": "ReadSearchApiKey",
+         "Effect": "Allow",
+         "Action": "secretsmanager:GetSecretValue",
+         "Resource": {
+          "Ref": "ResearchApiKey1F5AD557"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/ResearchHarness/Role/Resource"
+   }
+  },
+  "ResearchHarness13395DD3": {
+   "Type": "AWS::BedrockAgentCore::Harness",
+   "Properties": {
+    "HarnessName": "research_harness",
+    "ExecutionRoleArn": {
+     "Fn::GetAtt": [
+      "ResearchHarnessRoleC1A4002D",
+      "Arn"
+     ]
+    },
+    "Model": {
+     "BedrockModelConfig": {
+      "ModelId": "anthropic.claude-sonnet-4-20250514"
+     }
+    },
+    "SystemPrompt": [
+     {
+      "Text": "You research questions for the coordinator and name your sources."
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/ResearchHarness/Resource"
+   }
+  },
+  "CoordinatorAgentRole972DAA17": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Sid": "AssumeRolePolicy",
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "bedrock-agentcore.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole",
+       "Condition": {
+        "StringEquals": {
+         "aws:SourceAccount": {
+          "Ref": "AWS::AccountId"
+         }
+        },
+        "ArnLike": {
+         "aws:SourceArn": {
+          "Fn::Join": [
+           "",
+           [
+            "arn:",
+            {
+             "Ref": "AWS::Partition"
+            },
+            ":bedrock-agentcore:",
+            {
+             "Ref": "AWS::Region"
+            },
+            ":",
+            {
+             "Ref": "AWS::AccountId"
+            },
+            ":*"
+           ]
+          ]
+         }
+        }
+       }
+      }
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/CoordinatorAgent/Role/Resource"
+   }
+  },
+  "CoordinatorAgentRoleDefaultPolicy66964DA8": {
+   "Type": "AWS::IAM::Policy",
+   "Properties": {
+    "PolicyName": "harness-diagnostics",
+    "Roles": [
+     {
+      "Ref": "CoordinatorAgentRole972DAA17"
+     }
+    ],
+    "PolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Sid": "RunCommandsInResearchHarness",
+       "Effect": "Allow",
+       "Action": "bedrock-agentcore:InvokeAgentRuntimeCommand",
+       "Resource": [
+        {
+         "Fn::GetAtt": [
+          "ResearchHarness13395DD3",
+          "Arn"
+         ]
+        },
+        {
+         "Fn::Join": [
+          "",
+          [
+           {
+            "Fn::GetAtt": [
+             "ResearchHarness13395DD3",
+             "Arn"
+            ]
+           },
+           "/harness-endpoint/*"
+          ]
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/CoordinatorAgent/Role/DefaultPolicy/Resource"
+   }
+  },
+  "CoordinatorAgentRuntime299F3FD0": {
+   "Type": "AWS::BedrockAgentCore::Runtime",
+   "Properties": {
+    "AgentRuntimeName": "coordinator_agent",
+    "RoleArn": {
+     "Fn::GetAtt": [
+      "CoordinatorAgentRole972DAA17",
+      "Arn"
+     ]
+    },
+    "AgentRuntimeArtifact": {
+     "ContainerConfiguration": {
+      "ContainerUri": {
+       "Fn::Join": [
+        "",
+        [
+         {
+          "Ref": "AWS::AccountId"
+         },
+         ".dkr.ecr.",
+         {
+          "Ref": "AWS::Region"
+         },
+         ".amazonaws.com/agents/coordinator:latest"
+        ]
+       ]
+      }
+     }
+    },
+    "NetworkConfiguration": {
+     "NetworkMode": "PUBLIC"
+    },
+    "EnvironmentVariables": {
+     "RESEARCH_HARNESS_ARN": {
+      "Fn::GetAtt": [
+       "ResearchHarness13395DD3",
+       "Arn"
+      ]
+     }
+    }
+   },
+   "DependsOn": [
+    "CoordinatorAgentRoleDefaultPolicy66964DA8"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/CoordinatorAgent/Runtime/Resource"
+   }
+  }
+ },
+ "Parameters": {
+  "BootstrapVersion": {
+   "Type": "AWS::SSM::Parameter::Value<String>",
+   "Default": "/cdk-bootstrap/hnb659fds/version",
+   "Description": "Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]"
+  }
+ },
+ "Rules": {
+  "CheckBootstrapVersion": {
+   "Assertions": [
+    {
+     "Assert": {
+      "Fn::Not": [
+       {
+        "Fn::Contains": [
+         [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5"
+         ],
+         {
+          "Ref": "BootstrapVersion"
+         }
+        ]
+       }
+      ]
+     },
+     "AssertDescription": "CDK bootstrap stack version 6 required. Please run 'cdk bootstrap' with a recent version of the CDK CLI."
+    }
+   ]
+  }
+ }
+}

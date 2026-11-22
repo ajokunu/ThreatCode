@@ -1,0 +1,104 @@
+# AgentCore fixture browser_role, YAML twin.
+# An agent that may start sessions on two custom browsers, named by reference, and
+# connect to their automation streams.
+# The portal browser has an execution role that reads a secret: whoever drives it can
+# take that role's credentials.
+# The research browser has no execution role, so a session on it exposes nothing.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "ThreatCode AgentCore fixture browser_role: an agent that may drive two custom browsers, one with an execution role and one without. YAML twin, hand-written."
+
+Resources:
+  PortalLoginSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: support/portal-login
+      Description: "Login of the supplier portal, read by the portal browser"
+
+  PortalBrowserRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: read-portal-login
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadPortalLogin
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref PortalLoginSecret
+
+  PortalBrowser:
+    Type: AWS::BedrockAgentCore::BrowserCustom
+    Properties:
+      Name: portal_browser
+      Description: "Signs in to the supplier portal"
+      ExecutionRoleArn: !GetAtt PortalBrowserRole.Arn
+      NetworkConfiguration:
+        NetworkMode: PUBLIC
+
+  ResearchBrowser:
+    Type: AWS::BedrockAgentCore::BrowserCustom
+    Properties:
+      Name: research_browser
+      Description: "Reads public pages; it has no execution role"
+      NetworkConfiguration:
+        NetworkMode: PUBLIC
+
+  AssistantRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: use-browsers
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: StartBrowserSessions
+                Effect: Allow
+                Action: bedrock-agentcore:StartBrowserSession
+                Resource:
+                  - !GetAtt PortalBrowser.BrowserArn
+                  - !GetAtt ResearchBrowser.BrowserArn
+              - Sid: ConnectBrowserStreams
+                Effect: Allow
+                Action: bedrock-agentcore:ConnectBrowserAutomationStream
+                Resource: "*"
+
+  AssistantRuntime:
+    Type: AWS::BedrockAgentCore::Runtime
+    Properties:
+      AgentRuntimeName: assistant_agent
+      RoleArn: !GetAtt AssistantRole.Arn
+      AgentRuntimeArtifact:
+        ContainerConfiguration:
+          ContainerUri: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/agents/assistant:latest"
+      NetworkConfiguration:
+        NetworkMode: PUBLIC
+      EnvironmentVariables:
+        PORTAL_BROWSER_ID: !GetAtt PortalBrowser.BrowserId
+        RESEARCH_BROWSER_ID: !GetAtt ResearchBrowser.BrowserId

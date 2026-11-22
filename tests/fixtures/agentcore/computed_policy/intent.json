@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "fixture": "computed_policy",
+  "purpose": "A role whose identity policy cannot be read: a template parameter in CloudFormation, a jsonencode of a computed value in Terraform. The expected result is one not-evaluable finding on the role and no path.",
+  "mirrors": [],
+  "addresses": {
+    "notes_memory": {
+      "type": "AWS::BedrockAgentCore::Memory",
+      "json": "NotesAgentMemory2B904639",
+      "yaml": "NotesMemory",
+      "terraform": "aws_bedrockagentcore_memory.notes"
+    },
+    "notes_role": {
+      "type": "AWS::IAM::Role",
+      "json": "NotesAgentRole04338D8D",
+      "yaml": "NotesRole",
+      "terraform": "aws_iam_role.notes"
+    },
+    "notes_policy": {
+      "type": "AWS::IAM::Policy",
+      "json": "NotesAgentRoleSuppliedPolicy6C90A5F1",
+      "yaml": "NotesRolePolicy",
+      "terraform": "aws_iam_role_policy.notes"
+    },
+    "notes_runtime": {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "json": "NotesAgentRuntimeFE4CBE50",
+      "yaml": "NotesRuntime",
+      "terraform": "aws_bedrockagentcore_agent_runtime.notes"
+    }
+  },
+  "entries": [
+    "notes_runtime"
+  ],
+  "conditions": [
+    {
+      "resource": "notes_runtime",
+      "condition": "runtime.public_network",
+      "description": "the runtime runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.runtime.network-mode",
+        "tf.runtime.arguments"
+      ]
+    },
+    {
+      "resource": "notes_memory",
+      "condition": "memory.no_customer_managed_key",
+      "description": "the memory sets no customer managed key",
+      "derived_fact": "_tc.uses_customer_managed_key is false",
+      "facts": [
+        "cfn.encryption-key-properties",
+        "tf.memory-and-engine.encryption"
+      ]
+    }
+  ],
+  "role_findings": [],
+  "paths": [],
+  "not_evaluable": [
+    {
+      "resource": "notes_role",
+      "description": "the role's only identity policy cannot be read, so what the role reaches is not known; one finding on the role says so",
+      "why": {
+        "cloudformation": "PolicyDocument is a Ref to the parameter AgentPolicyDocument, whose value exists only when the stack is deployed",
+        "terraform": "policy is a jsonencode of a document that holds the memory's ARN, which is unknown at plan time, so the whole text is unknown; plan JSON keeps the names the expression reads and not the expression, so the statements cannot be recovered (design 2)"
+      },
+      "facts": []
+    }
+  ],
+  "must_not_report": [
+    {
+      "what": "nothing at all about the role",
+      "why": "silence reads as no reach; a role that was not evaluated must not be reported as having none",
+      "resource": "notes_role"
+    },
+    {
+      "what": "a path, or reach in the blast-radius block, taken from the policy",
+      "why": "the policy cannot be read; unknown reach is never a path (design 5)",
+      "entry": "notes_runtime"
+    },
+    {
+      "what": "more than one not-evaluable finding",
+      "why": "one role could not be evaluated; its policy resource and its runtime do not get a finding each"
+    },
+    {
+      "what": "the trust policy as unreadable",
+      "why": "the trust policy is written out in all three files; only the identity policy is unknown",
+      "resource": "notes_role"
+    }
+  ],
+  "notes": [
+    "The two dialects reach the same result from different inputs. In Terraform a person can read the statement in main.tf; the plan cannot be read that way, and the plan is what is scanned.",
+    "This fixture mirrors no published source; it is a control for the rule that an unreadable policy is reported and never guessed at."
+  ]
+}

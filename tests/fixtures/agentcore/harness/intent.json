@@ -1,0 +1,148 @@
+{
+  "schema": 1,
+  "fixture": "harness",
+  "purpose": "A harness runs in a microVM with its own role, like a runtime. The command action against the harness ARN is code execution as the harness. One path: the coordinator agent runs a command in the harness and reads the harness's secret.",
+  "mirrors": [
+    "research.beyondtrust.existing-resource-permissions",
+    "cfn.harness.shape"
+  ],
+  "addresses": {
+    "research_secret": {
+      "type": "AWS::SecretsManager::Secret",
+      "json": "ResearchApiKey1F5AD557",
+      "yaml": "ResearchSecret",
+      "terraform": "aws_secretsmanager_secret.research"
+    },
+    "harness_role": {
+      "type": "AWS::IAM::Role",
+      "json": "ResearchHarnessRoleC1A4002D",
+      "yaml": "ResearchHarnessRole",
+      "terraform": "aws_iam_role.research_harness"
+    },
+    "research_harness": {
+      "type": "AWS::BedrockAgentCore::Harness",
+      "json": "ResearchHarness13395DD3",
+      "yaml": "ResearchHarness",
+      "terraform": "aws_bedrockagentcore_harness.research"
+    },
+    "coordinator_role": {
+      "type": "AWS::IAM::Role",
+      "json": "CoordinatorAgentRole972DAA17",
+      "yaml": "CoordinatorRole",
+      "terraform": "aws_iam_role.coordinator"
+    },
+    "coordinator_policy": {
+      "type": "AWS::IAM::Policy",
+      "json": "CoordinatorAgentRoleDefaultPolicy66964DA8",
+      "yaml": "CoordinatorRolePolicy",
+      "terraform": "aws_iam_role_policy.coordinator"
+    },
+    "coordinator_runtime": {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "json": "CoordinatorAgentRuntime299F3FD0",
+      "yaml": "CoordinatorRuntime",
+      "terraform": "aws_bedrockagentcore_agent_runtime.coordinator"
+    }
+  },
+  "terraform_only": [
+    {
+      "address": "aws_iam_role_policy.research_harness",
+      "why": "the inline policy of the harness's role, which the CloudFormation twins write inside the role (Policies)"
+    }
+  ],
+  "entries": [
+    "research_harness",
+    "coordinator_runtime"
+  ],
+  "conditions": [
+    {
+      "resource": "coordinator_runtime",
+      "condition": "runtime.public_network",
+      "description": "the runtime runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.runtime.network-mode",
+        "tf.runtime.arguments"
+      ]
+    }
+  ],
+  "role_findings": [],
+  "paths": [
+    {
+      "id": "coordinator-reads-research-secret-through-harness",
+      "summary": "the coordinator agent can run a shell command in the research harness, take its role's credentials and read the search key",
+      "entry": "coordinator_runtime",
+      "target": "research_secret",
+      "capability": "secrets.read",
+      "hops": [
+        {
+          "kind": "assume",
+          "capability": "runtime.exec",
+          "from": "coordinator_runtime",
+          "to": "research_harness",
+          "gains": "harness_role",
+          "actions": [
+            "bedrock-agentcore:InvokeAgentRuntimeCommand"
+          ],
+          "note": "against the harness ARN, as the BeyondTrust write-up reports; the vendored IAM reference lists the action for the runtime and runtime-endpoint resource types only"
+        },
+        {
+          "kind": "access",
+          "capability": "secrets.read",
+          "from": "research_harness",
+          "to": "research_secret",
+          "actions": [
+            "secretsmanager:GetSecretValue"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "definite",
+          "why": "the action is granted on the harness and on its endpoints, both by reference; the harness declares no JWT authorizer; its ExecutionRoleArn is the harness role by reference, and that role reads the secret by reference"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "the role binding and the referenced ARNs are unknown at plan time and the policy document is recovered from configuration, so the reach is conditional at best (plan step log, step 4 check and step 4 fix round)"
+        }
+      },
+      "facts": [
+        "research.beyondtrust.existing-resource-permissions",
+        "research.beyondtrust.microvm-credentials",
+        "iam.agentcore.runtime-exec",
+        "cfn.harness.shape",
+        "iam.escalation-actions"
+      ]
+    }
+  ],
+  "must_not_report": [
+    {
+      "what": "a path from the harness to the secret its own role reads",
+      "why": "the grant is scoped by reference to exactly that secret and the role belongs to this entry alone; such reach goes to the blast-radius block (design 5)",
+      "entry": "research_harness",
+      "target": "research_secret",
+      "capability": "secrets.read"
+    },
+    {
+      "what": "an AgentCore finding for bedrock:InvokeModel on foundation-model/*",
+      "why": "calling models is what a harness is for, and it is no capability of design 5",
+      "entry": "research_harness"
+    },
+    {
+      "what": "an unscoped grant on the coordinator agent's role",
+      "why": "its one statement names one harness and that harness's endpoints, by reference",
+      "capability": "runtime.exec"
+    },
+    {
+      "what": "public network mode on the harness",
+      "why": "the harness declares no environment, and the condition is defined for runtimes",
+      "resource": "research_harness",
+      "condition": "runtime.public_network"
+    }
+  ],
+  "notes": [
+    "That InvokeAgentRuntimeCommand works against a harness ARN rests on the BeyondTrust write-up alone: AWS's service reference scopes the action to runtimes and their endpoints. The certainty above is about the policy and the template; whether the service accepts the call is for the capability catalog to mark (docs-derived until the live lab proves it).",
+    "The grant names the harness ARN and its harness-endpoint ARNs, as runtime_exec names a runtime and its endpoints, so the path does not depend on whether the endpoint is authorized separately.",
+    "The harness is an entry of its own. Its role reaches only what is named by reference, so it yields no path."
+  ]
+}

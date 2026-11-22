@@ -1,0 +1,97 @@
+# AgentCore fixture hardened_gateway, YAML twin.
+# The gateway of anonymous_gateway with its three gateway controls in place: a JWT
+# authorizer with audience and client restrictions, a policy engine in ENFORCE with
+# one narrow permit, and a customer managed key.
+# The target and its credentials are those of anonymous_gateway, unchanged.
+# !Ref names the gateway identifier and the policy engine ARN; template.json uses the
+# GatewayIdentifier and PolicyEngineArn attributes for the same values.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "ThreatCode AgentCore fixture hardened_gateway: the gateway of anonymous_gateway with a JWT authorizer, an enforcing policy engine and a customer managed key. YAML twin, hand-written."
+
+Resources:
+  GatewayKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: "Encrypts the tools gateway and its policy engine"
+      EnableKeyRotation: true
+
+  GatewayRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: call-partner-tools
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: InvokePartnerApi
+                Effect: Allow
+                Action: execute-api:Invoke
+                Resource: arn:aws:execute-api:us-east-1:111122223333:a1b2c3d4e5/prod/POST/mcp
+
+  ToolsPolicyEngine:
+    Type: AWS::BedrockAgentCore::PolicyEngine
+    Properties:
+      Name: tools_policy_engine
+      Description: "Decides every tool call of the tools gateway"
+      EncryptionKeyArn: !GetAtt GatewayKey.Arn
+
+  ToolsGateway:
+    Type: AWS::BedrockAgentCore::Gateway
+    Properties:
+      Name: tools-gateway
+      Description: "Tools for the shop's agents"
+      AuthorizerType: CUSTOM_JWT
+      AuthorizerConfiguration:
+        CustomJWTAuthorizer:
+          DiscoveryUrl: https://login.example.com/.well-known/openid-configuration
+          AllowedAudience:
+            - tools-gateway
+          AllowedClients:
+            - shop-agents
+      PolicyEngineConfiguration:
+        Arn: !Ref ToolsPolicyEngine
+        Mode: ENFORCE
+      KmsKeyArn: !GetAtt GatewayKey.Arn
+      ProtocolType: MCP
+      RoleArn: !GetAtt GatewayRole.Arn
+
+  PartnerToolsTarget:
+    Type: AWS::BedrockAgentCore::GatewayTarget
+    Properties:
+      Name: partner-tools
+      Description: "Order tools that a partner hosts as an MCP server"
+      GatewayIdentifier: !Ref ToolsGateway
+      CredentialProviderConfigurations:
+        - CredentialProviderType: GATEWAY_IAM_ROLE
+          CredentialProvider:
+            IamCredentialProvider:
+              Service: execute-api
+              Region: us-east-1
+      TargetConfiguration:
+        Mcp:
+          McpServer:
+            Endpoint: https://mcp.partner-tools.example.com/mcp
+
+  AllowOrderLookup:
+    Type: AWS::BedrockAgentCore::Policy
+    Properties:
+      Name: allow_order_lookup
+      Description: "Callers with the orders scope may look up orders"
+      PolicyEngineId: !GetAtt ToolsPolicyEngine.PolicyEngineId
+      ValidationMode: FAIL_ON_ANY_FINDINGS
+      Definition:
+        Cedar:
+          Statement: !Sub "permit(principal is AgentCore::OAuthUser, action == AgentCore::Action::\"partner-tools___lookup_order\", resource == AgentCore::Gateway::\"${ToolsGateway.GatewayArn}\") when { principal.hasTag(\"scope\") && principal.getTag(\"scope\") like \"*orders:read*\" };"

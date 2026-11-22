@@ -1,0 +1,202 @@
+{
+  "schema": 1,
+  "fixture": "lambda_target_modify",
+  "purpose": "An agent that may update the code of a gateway's Lambda target gains the function's role and controls a tool that every caller of the gateway uses. One path: the deploy agent replaces the function's code and reads the function's secret.",
+  "mirrors": [
+    "research.xm.vector-permissions"
+  ],
+  "addresses": {
+    "orders_secret": {
+      "type": "AWS::SecretsManager::Secret",
+      "json": "OrdersDatabaseB5D7E4E2",
+      "yaml": "OrdersSecret",
+      "terraform": "aws_secretsmanager_secret.orders"
+    },
+    "lookup_function_role": {
+      "type": "AWS::IAM::Role",
+      "json": "OrderLookupServiceRoleC8B7C448",
+      "yaml": "OrderLookupRole",
+      "terraform": "aws_iam_role.order_lookup"
+    },
+    "lookup_function": {
+      "type": "AWS::Lambda::Function",
+      "json": "OrderLookupEAB8344F",
+      "yaml": "OrderLookupFunction",
+      "terraform": "aws_lambda_function.order_lookup"
+    },
+    "gateway_role": {
+      "type": "AWS::IAM::Role",
+      "json": "ToolsGatewayRole270CAD48",
+      "yaml": "GatewayRole",
+      "terraform": "aws_iam_role.gateway"
+    },
+    "tools_gateway": {
+      "type": "AWS::BedrockAgentCore::Gateway",
+      "json": "ToolsGateway8B0F5FDE",
+      "yaml": "ToolsGateway",
+      "terraform": "aws_bedrockagentcore_gateway.tools"
+    },
+    "lookup_target": {
+      "type": "AWS::BedrockAgentCore::GatewayTarget",
+      "json": "ToolsGatewayOrderLookup12C01D58",
+      "yaml": "OrderLookupTarget",
+      "terraform": "aws_bedrockagentcore_gateway_target.order_lookup"
+    },
+    "deploy_role": {
+      "type": "AWS::IAM::Role",
+      "json": "DeployAgentRole10C9930B",
+      "yaml": "DeployRole",
+      "terraform": "aws_iam_role.deploy"
+    },
+    "deploy_runtime": {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "json": "DeployAgentRuntime97913C60",
+      "yaml": "DeployRuntime",
+      "terraform": "aws_bedrockagentcore_agent_runtime.deploy"
+    }
+  },
+  "terraform_only": [
+    {
+      "address": "aws_iam_role_policy.order_lookup",
+      "why": "the inline policy of the role, which the CloudFormation twins write inside the role (Policies)"
+    },
+    {
+      "address": "aws_iam_role_policy.gateway",
+      "why": "the inline policy of the role, which the CloudFormation twins write inside the role (Policies)"
+    },
+    {
+      "address": "aws_iam_role_policy.deploy",
+      "why": "the inline policy of the role, which the CloudFormation twins write inside the role (Policies)"
+    }
+  ],
+  "entries": [
+    "deploy_runtime"
+  ],
+  "conditions": [
+    {
+      "resource": "deploy_runtime",
+      "condition": "runtime.public_network",
+      "description": "the runtime runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.runtime.network-mode",
+        "tf.runtime.arguments"
+      ]
+    },
+    {
+      "resource": "tools_gateway",
+      "condition": "gateway.no_policy_engine",
+      "description": "the gateway has no policy engine",
+      "derived_fact": "_tc.policy_engine_mode is absent",
+      "facts": [
+        "cfn.gateway.policy-engine-mode"
+      ],
+      "note": "The gateway uses AWS_IAM inbound auth, where IAM decides who may call it; whether a missing policy engine is a finding there is for the rules to decide."
+    },
+    {
+      "resource": "tools_gateway",
+      "condition": "gateway.no_customer_managed_key",
+      "description": "the gateway sets no customer managed key",
+      "derived_fact": "_tc.uses_customer_managed_key is false",
+      "facts": [
+        "cfn.encryption-key-properties",
+        "tf.gateway.arguments"
+      ]
+    },
+    {
+      "resource": "lookup_target",
+      "condition": "target.gateway_role_credentials",
+      "description": "the target is called with the gateway's own role",
+      "derived_fact": "the credential provider type is GATEWAY_IAM_ROLE",
+      "facts": [
+        "cfn.gateway-target.credential-provider-type",
+        "tf.gateway-target.credential-blocks",
+        "aws.gateway.role-shared-by-targets"
+      ],
+      "note": "A Lambda target can only be called this way; the fact is true and may deserve no finding."
+    }
+  ],
+  "role_findings": [],
+  "paths": [
+    {
+      "id": "deploy-reads-orders-secret-through-lambda",
+      "summary": "the deploy agent can replace the code of the order lookup function, run as the function's role and read the orders database login",
+      "entry": "deploy_runtime",
+      "target": "orders_secret",
+      "capability": "secrets.read",
+      "hops": [
+        {
+          "kind": "assume",
+          "capability": "lambda.modify",
+          "from": "deploy_runtime",
+          "to": "lookup_function",
+          "gains": "lookup_function_role",
+          "actions": [
+            "lambda:UpdateFunctionCode"
+          ],
+          "note": "the new code also answers every caller of the gateway's lookup_order tool"
+        },
+        {
+          "kind": "access",
+          "capability": "secrets.read",
+          "from": "lookup_function",
+          "to": "orders_secret",
+          "actions": [
+            "secretsmanager:GetSecretValue"
+          ]
+        }
+      ],
+      "certainty": {
+        "cloudformation": {
+          "value": "definite",
+          "why": "lambda:UpdateFunctionCode is granted on the function by reference; the function's Role is the lookup role by reference, and that role reads the secret by reference"
+        },
+        "terraform": {
+          "value": "conditional",
+          "why": "the role binding and the referenced ARNs are unknown at plan time and the policy document is recovered from configuration, so the reach is conditional at best (plan step log, step 4 check and step 4 fix round)"
+        }
+      },
+      "facts": [
+        "research.xm.vector-permissions",
+        "iam.escalation-actions",
+        "cfn.gateway-target.mcp-kinds"
+      ]
+    }
+  ],
+  "must_not_report": [
+    {
+      "what": "a path that starts at the gateway",
+      "why": "the gateway uses AWS_IAM inbound auth; only an anonymous gateway is an entry (design 5)",
+      "entry": "tools_gateway"
+    },
+    {
+      "what": "no inbound auth on the gateway",
+      "why": "AuthorizerType is AWS_IAM",
+      "resource": "tools_gateway",
+      "condition": "gateway.no_inbound_auth",
+      "facts": [
+        "cfn.gateway.authorizer-type"
+      ]
+    },
+    {
+      "what": "a remote MCP server target",
+      "why": "the target is a Lambda function of the same template",
+      "resource": "lookup_target",
+      "condition": "target.remote_mcp_server"
+    },
+    {
+      "what": "a trust policy without source conditions on the function's role",
+      "why": "it is a Lambda execution role, trusted by lambda.amazonaws.com; the AgentCore role conditions apply to AgentCore execution roles only (_tc.is_agentcore_execution_role)",
+      "resource": "lookup_function_role",
+      "condition": "role.trust_without_source_conditions"
+    },
+    {
+      "what": "a second path for the poisoned tool",
+      "why": "what the new code does to the gateway's callers is part of the one path's evidence, on its assume hop; it is not a path of its own"
+    }
+  ],
+  "notes": [
+    "lambda:UpdateFunctionCode on an agent's function is the one XM Cyber vector the design reuses; only lambda.modify may cite that write-up (plan step log, step 6).",
+    "The grant is scoped by reference to one function. It is a finding all the same, because the role gained reads a secret the agent's own role cannot (design 5)."
+  ]
+}

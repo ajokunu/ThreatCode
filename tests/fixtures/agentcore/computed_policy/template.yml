@@ -1,0 +1,57 @@
+# AgentCore fixture computed_policy, YAML twin.
+# One agent whose role policy is a template parameter: the document is supplied when
+# the stack is deployed, so the template does not say what the role may do.
+# A correct analysis reports that the role could not be evaluated, and no path.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "ThreatCode AgentCore fixture computed_policy: an agent whose role policy is not known until the stack is deployed. YAML twin, hand-written."
+
+Parameters:
+  AgentPolicyDocument:
+    Type: String
+    Description: "The IAM policy document of the notes agent as JSON, supplied by the platform pipeline when the stack is deployed"
+
+Resources:
+  NotesMemory:
+    Type: AWS::BedrockAgentCore::Memory
+    Properties:
+      Name: notes_memory
+      EventExpiryDuration: 30
+
+  NotesRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeRolePolicy
+            Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+
+  NotesRolePolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: notes-agent-access
+      Roles:
+        - !Ref NotesRole
+      PolicyDocument: !Ref AgentPolicyDocument
+
+  NotesRuntime:
+    Type: AWS::BedrockAgentCore::Runtime
+    DependsOn: NotesRolePolicy
+    Properties:
+      AgentRuntimeName: notes_agent
+      RoleArn: !GetAtt NotesRole.Arn
+      AgentRuntimeArtifact:
+        ContainerConfiguration:
+          ContainerUri: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/agents/notes:latest"
+      NetworkConfiguration:
+        NetworkMode: PUBLIC
+      EnvironmentVariables:
+        MEMORY_ID: !GetAtt NotesMemory.MemoryId
