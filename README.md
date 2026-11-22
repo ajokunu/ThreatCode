@@ -204,6 +204,7 @@ It reads policy documents and never calls AWS.
 threatcode scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md
 ```
 
+<!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md" show="console" mode="exact" -->
 ```text
 Scanned 4 resources, found 8 threats.
 1 agent, 1 attack path (1 definite), 0 roles not evaluable
@@ -211,12 +212,15 @@ Scanned 4 resources, found 8 threats.
 
 The report names the path from the agent to a secret it was never given directly:
 
-```text
-IntakeAgentRuntime1DE91EDD -> LedgerPipelineRole356E1380 -> LedgerCredentials25B26841
+<!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md" show="file" mode="trimmed" -->
+```markdown
+**Attack path** `3d83f19db110` (definite, 2 hops): `IntakeAgentRuntime1DE91EDD` -> `LedgerPipelineRole356E1380` -> `LedgerCredentials25B26841`
 ```
 
 The agent's role may pass any role to a code interpreter it creates, and the second role reads the secret.
-Each path is `definite` or `conditional`, and a Terraform plan gives at most conditional paths, because the plan does not know values that are computed at apply.
+Each path is `definite` or `conditional`.
+A Terraform plan that creates the resources gives conditional paths at most, because the plan does not know the values that are computed at apply.
+A plan over infrastructure that exists already states those values, and can give definite paths.
 Alongside the paths there are 26 single-resource rules and an "Agent blast radius" block that lists everything each agent can touch.
 What could not be evaluated is listed, and ends a scan with exit code 3 when the cause is in the input.
 
@@ -298,6 +302,7 @@ Without a vulnerability database the vuln scanner reads no lockfile, so it lists
 Such files are named on stderr, in one line per scanner, and listed with their error under `failed_files` in that scanner's section of the output.
 The misconfig scanner lists IaC files under `misconfig.failed_files` and counts them in `misconfig.iac_files_failed`.
 A resource or a role that could not be evaluated in a file that was analyzed is listed under `misconfig.not_evaluable`, and the ones whose cause is in the input are counted in `misconfig.resources_not_evaluable`.
+Both keys are written only when at least one resource or role is listed.
 The vuln and license scanners list lockfiles under `vuln.failed_files` and `license.failed_files` and count them in `vuln.lockfiles_failed` and `license.lockfiles_failed`.
 A result that left files out is neither clean nor complete, which is why it has its own exit code, and why that code is not the 2 of a usage error.
 `--allow-unanalyzed` keeps the report of those files and restores exit codes 0 and 1.
@@ -521,7 +526,7 @@ result = scan_filesystem(
 #   "iac_files_found": 12,
 #   "vuln": { "total_vulnerabilities": 5, "lockfiles_failed": 0, "failed_files": [], "findings": [...] },
 #   "secret": { "total_secrets": 1, "findings": [...] },
-#   "misconfig": { "total_threats": 18, "iac_files_failed": 1, "failed_files": [...], "resources_not_evaluable": 0, "not_evaluable": [], "findings": [...] },
+#   "misconfig": { "total_threats": 18, "iac_files_failed": 1, "failed_files": [...], "findings": [...] },
 #   "license": { "total_issues": 2, "lockfiles_failed": 0, "failed_files": [], "findings": [...] },
 #   "has_issues": true,
 # }
@@ -529,7 +534,9 @@ result = scan_filesystem(
 # failed_files lists the files a scanner could not analyze, each as
 # {"source_file": "/path/to/my-project/stack.yml", "error": "ParseError: ..."}.
 # has_issues is about findings alone; a scan that left files out has a count above zero
-# in iac_files_failed, lockfiles_failed or resources_not_evaluable.
+# in iac_files_failed, lockfiles_failed or, where it is written, resources_not_evaluable.
+# misconfig.not_evaluable and misconfig.resources_not_evaluable are written together, and only
+# when a resource or a role was listed as not evaluated.
 ```
 
 ### `scan_repository()`: Git repo scanning
@@ -791,7 +798,7 @@ All secrets are redacted in output (first/last 4 characters shown: `AKIA****WXYZ
 ## MITRE ATT&CK Integration
 
 Every rule-based and boundary finding carries [MITRE ATT&CK](https://attack.mitre.org/) technique and tactic IDs.
-Across the builtin rules, the AgentCore capability catalog and the boundary analysis, ThreatCode maps to **34 techniques** in **12 tactics**.
+Across the builtin rules, the AgentCore capability catalog and the boundary analysis, ThreatCode maps to **39 techniques** in **12 tactics**.
 Each rule names its own techniques and tactics, so the mapping follows what the misconfiguration enables rather than a fixed STRIDE-to-tactic table.
 
 Export an ATT&CK Navigator layer for visualization:

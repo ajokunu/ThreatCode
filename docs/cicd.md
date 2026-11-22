@@ -185,6 +185,10 @@ pipelines:
               -d @report.json
 ```
 
+The result of the report is `FAILED` when it holds a high or critical finding, and when the scan is incomplete and was run without `--allow-unanalyzed`.
+With the flag, the gap alone does not fail the result.
+The report names what was not evaluated in its details and annotations in both cases.
+
 ---
 
 ## Generic CI / Shell
@@ -238,6 +242,8 @@ Code 3 takes precedence over code 1.
 The files that were left out are named on stderr and listed with their error under `failed_files` in the `misconfig`, `vuln` and `license` sections of the output.
 Treat 3 as a failure of the gate: the result is neither clean nor a full list of what is wrong.
 Pass `--allow-unanalyzed` to keep the report of those files and exit on findings alone.
+
+For a file with AgentCore agents, the `misconfig` section of the output also holds `agent_blast_radius`, `agent_summary`, `not_evaluable` and `resources_not_evaluable`, each only when it has content; see [What the output formats show](agentcore.md#what-the-output-formats-show).
 
 ```bash
 code=0

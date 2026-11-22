@@ -31,9 +31,9 @@ The path analysis follows the roles from one resource to the next, such as an ag
 | Input | What you get |
 |-------|--------------|
 | CloudFormation, JSON or YAML, including the output of `cdk synth` | Single-resource findings and path findings. Short-form tags such as `!Ref` and `!GetAtt` are read. |
-| Terraform plan JSON (`terraform show -json plan.tfplan`) | Single-resource findings and path findings, at most conditional (see [Certainty](#certainty)). |
+| Terraform plan JSON (`terraform show -json plan.tfplan`) | Single-resource findings and path findings. A plan that creates the resources gives conditional paths at most, and a plan over infrastructure that exists already can give definite ones (see [Certainty](#certainty)). |
 | Raw `.tf` files | Single-resource findings. No path findings, because a raw `.tf` file follows no reference: the role of every agent is reported as not known. Scan the plan JSON instead. |
-| Terraform state | Refused with a message; scan the plan JSON. |
+| Terraform state | Refused with a message that says to scan the plan JSON. State is not an input yet. |
 
 The AgentCore types are the `AWS::BedrockAgentCore::*` resources of CloudFormation and the `aws_bedrockagentcore_*` resources of the Terraform AWS provider.
 Both spellings are mapped to one internal shape, so the same rules and the same analysis run on either.
@@ -41,8 +41,9 @@ The mapping is a table in `src/threatcode/agentcore/model.py`, and the facts der
 
 The roles come from the IAM resources in the same file: inline policies, `AWS::IAM::Policy` and `aws_iam_role_policy` resources, attachments, managed policy ARNs, trust policies and permissions boundaries.
 ThreatCode ships a snapshot of AWS documentation under `src/threatcode/agentcore/data` for the actions and the managed policies it needs, so a scan works offline.
+The snapshot was retrieved on 2026-11-22.
 The policy documents of 37 AWS managed policies are included.
-A managed policy is found by its ARN, written with a literal partition or with the `AWS::Partition` pseudo parameter, which is how CDK writes it.
+A managed policy is found by its ARN, written with a literal partition or with the `AWS::Partition` pseudo parameter in an `Fn::Join` or an `Fn::Sub`, which is how CDK writes it.
 Any other managed policy, and any customer managed policy that lives outside the file, is listed as not evaluated for that role.
 
 ---
@@ -66,8 +67,17 @@ For a directory or a repository, `threatcode fs` and `threatcode repo` scan ever
 When a file holds at least one agent, `scan` writes one more line to stderr.
 This is the line for the example below.
 
+<!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md" show="stderr" mode="trimmed" -->
 ```text
 1 agent, 1 attack path (1 definite), 0 roles not evaluable
+```
+
+When a severity filter such as `--min-severity` drops path findings from the output, the line says how many, because the counts are taken before the filter.
+With `--min-severity critical` the same scan writes this line.
+
+<!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --min-severity critical --format markdown -o report.md" show="stderr" mode="trimmed" -->
+```text
+1 agent, 1 attack path (1 definite), 0 roles not evaluable; 1 of the attack paths is left out of the output by a filter
 ```
 
 ### An example
@@ -82,6 +92,7 @@ threatcode scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm
 
 The command prints the counts and exits with code 1, because it found something.
 
+<!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md" show="console" mode="exact" -->
 ```text
 Scanned 4 resources, found 8 threats.
 1 agent, 1 attack path (1 definite), 0 roles not evaluable
@@ -89,6 +100,7 @@ Scanned 4 resources, found 8 threats.
 
 The path finding in `report.md`, with the last column of the table shortened to `...`:
 
+<!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md" show="file" mode="trimmed" -->
 ```markdown
 **Attack path** `3d83f19db110` (definite, 2 hops): `IntakeAgentRuntime1DE91EDD` -> `LedgerPipelineRole356E1380` -> `LedgerCredentials25B26841`
 
@@ -100,6 +112,7 @@ The path finding in `report.md`, with the last column of the table shortened to 
 
 The same report ends with the blast radius block, shown here in full:
 
+<!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md" show="file" from="## Agent blast radius" mode="exact" -->
 ```markdown
 ## Agent blast radius
 
@@ -119,6 +132,7 @@ What each agent can reach if it is prompt-injected, or called by anyone when it 
 In JSON the same path is a `path` object on the threat, and the blast radius is the top-level key `agent_blast_radius`.
 A trimmed view of the path, from `--format json`:
 
+<!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format json -o report.json" show="file" select="threats[rule_id=AGENTCORE_PATH_SECRETS_READ]" mode="trimmed" -->
 ```json
 {
   "rule_id": "AGENTCORE_PATH_SECRETS_READ",
@@ -154,7 +168,7 @@ A trimmed view of the path, from `--format json`:
 ```
 
 The `evidence` list has five entries on the first hop, and the example keeps one; the second hop has one entry of its own and is left out.
-The other fields of the threat (`title`, `description`, `mitigation`, `metadata` and the ATT&CK ids) and some fields of each evidence entry are left out as well.
+The other fields of the threat (`title`, `description`, `mitigation`, `metadata` and the ATT&CK ids) and some fields of each evidence entry (`provenance` and `assumptions`) are left out as well.
 
 ---
 
@@ -188,18 +202,33 @@ A hop that rests on no grant, which is the call of an anonymous gateway to its t
 **What becomes a finding.**
 A reach is one of two things.
 It is a path finding, or it is inventory in the blast radius block.
-It becomes a finding when the target is not the agent's own and either the grant is not confined to that target (a `*`, a glob, or text that is not the ARN of a resource in the input) or the role is shared by two or more agents.
-A grant written for exactly one resource, on a role only that agent uses, is inventory.
-An agent's own resources are itself and the resources its own configuration refers to, such as its role, its memory and its image repository.
-Another agent is never an agent's own.
+It becomes a finding when the target is not the agent's own and either the grant is not confined to that target or the role is shared by two or more agents.
+A grant confined to exactly one resource, on a role that only that agent uses, is inventory.
 Gaining a role is not a finding by itself: it becomes one when the gained role reaches something the entry could not reach before.
 Running a shell command inside another agent's runtime is a finding in its own right, because it runs code inside that agent.
 
+**Own.**
+An agent's own targets are the agent itself and every resource its properties refer to directly, unless that resource is itself a runtime, a harness or a gateway.
+Its role, its memory, its image repository, and a code interpreter or a browser that it names are its own.
+Another runtime, harness or gateway is never its own, even when the agent's properties name it.
+A resource that the agent reaches only through another resource, or only through a role, is not its own.
+
+**Confined.**
+A grant is confined to a resource when its pattern can name that resource and nothing else.
+That is a reference to the resource, its ARN written out, or its ARN followed by a path that starts a sub-resource, such as `/*`.
+It makes no difference whether the resource is in the input or is a literal ARN of one that is not.
+What follows the ARN of the resource has to be empty or start a sub-resource.
+A prefix such as `arn:aws:s3:::data-bucket-x*` can name `data-bucket-xyz` as well, so it counts as a wildcard and is reported.
+For a secret, the pattern has to be the exact name followed by `-??????`: `secret:name-*` can name other secrets, and `secret:name-??????` cannot.
+A pattern that cannot be resolved to one resource, because it holds a parameter, an import or a value the input does not give, is reported as a conditional finding, and the finding says why.
+
 An unscoped grant also raises one finding on the role, per capability, so that a wildcard is reported once and not once per target.
+A grant confined to one resource raises no such finding.
+A pattern that can name no resource of the kind the capability is about raises nothing: a wildcard on gateways is no grant on a memory.
 Those findings have the rule ids `AGENTCORE_UNSCOPED_<CAPABILITY>`, and path findings `AGENTCORE_PATH_<CAPABILITY>`.
 There is one path finding for each entry, target and capability.
 
-A grant that names the literal ARN of one resource that is in the input counts as scoped, like a reference to it.
+Two resources in the input are taken to be two resources, unless the input states one ARN for both.
 
 ---
 
@@ -232,17 +261,18 @@ The kinds are:
 A Deny that cannot be decided, or a permissions boundary, makes a definite answer conditional.
 A resource that the template creates only under a `Condition` makes the hops into it conditional.
 
-### Why a Terraform plan gives at most conditional paths
+### Certainty on a Terraform plan
 
 A plan lists the attributes the provider computes at apply, such as the ARN of a role, as unknown.
-A policy in the plan that reads those values cannot be matched against anything by text.
+When the plan creates the resources, a policy that reads those values cannot be matched against anything by text.
 ThreatCode follows the reference in the plan's configuration instead, and takes the value to be what the reference names.
 That is an assumption, and it is recorded on each hop that depends on it.
-The analysis does not turn it into a fact, so no path read from a plan is definite.
+The analysis does not turn it into a fact, so no path read from a plan that creates the resources is definite.
 
 In the plan form of `passrole_privesc`, the same path has `"certainty": "conditional"`, confidence 0.6 and severity `medium`.
 Its first hop carries this assumption:
 
+<!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/plan.json --no-llm --format json -o report.json" show="file" select="threats[rule_id=AGENTCORE_PATH_SECRETS_READ].path.hops[0].assumptions[0]" mode="exact" -->
 ```json
 {
   "kind": "computed_read",
@@ -250,6 +280,13 @@ Its first hop carries this assumption:
   "text": "The value is known only after apply and reads aws_iam_role.intake; it is taken to be exactly the ARN of that resource, which a plan cannot show."
 }
 ```
+
+A plan over infrastructure that exists already is different.
+There the provider knows the attributes, and the plan states each ARN as text.
+A property that writes the ARN of another resource as text is known when that text is the ARN the plan states for exactly one resource.
+A path that rests only on values known in that way can be definite.
+It is conditional as soon as one value it rests on is not known text.
+The fixture `deployed_stack` is a plan of this kind, and its path is definite in the template forms and in the plan.
 
 ---
 
@@ -261,6 +298,7 @@ Rows that are not findings are the inventory: they show what the agent can touch
 
 A block is bounded.
 A path holds at most four `assume` hops, an entry gets at most 50 path findings, and at most 200 rows are listed for one entry.
+When an entry has more paths than the limit allows, the most severe and then the most certain are kept.
 Past those limits the remaining reach is counted per role and capability under `aggregated`, with the number of targets and the surest certainty among them, and the block is marked `truncated`.
 The unscoped grant behind them is still reported once per role and capability, whatever the count.
 The whole walk looks at no more than one million hops over all entries; past that, the entries it did not reach are listed, marked `truncated` and reported as not evaluated.
@@ -305,6 +343,21 @@ Each rule fires only on a definite value of a derived fact, so a property that c
 Each rule carries a STRIDE category, ATT&CK techniques, an OWASP Agentic Top 10 id and the references it rests on.
 The role rules fire only on a role that an AgentCore resource uses as its execution role, so no existing IAM role gains a finding from them.
 The two older rules `IAM_WILDCARD_ACTION` and `IAM_OVERPERMISSIVE_ROLE` keep their ids and now read the policies of CloudFormation templates too.
+A few of the facts the rules read follow rules that are easy to get wrong, so they are written down here.
+
+- **Role facts under `Fn::If`.**
+  A CloudFormation policy that holds an `Fn::If` is read once for every way the choices can fall, up to 64 ways.
+  A fact about the role is true or false only when every way gives the same answer, and unknown otherwise.
+  A grant of `*` that every branch holds is therefore definite, and one that a single branch holds is not.
+- **Open trust.**
+  A trust policy is open when an Allow statement without a `Condition` names everyone for one of the three actions that assume a role: `"Principal": "*"`, `{"AWS": "*"}`, or `{"Federated": "*"}` for web identity and SAML.
+  `{"Service": "*"}` is not open trust, because IAM accepts no such service principal.
+  The documentation of AWS does not say whether it accepts `{"Federated": "*"}`, so ThreatCode counts it as open.
+- **Cedar.**
+  The fact `permits_everything` reads the scope of a Cedar policy by the Cedar grammar.
+  The `when` and `unless` clauses are not evaluated.
+  A permit under a clause gives unknown, and so does a forbid of every call under a clause, because ThreatCode cannot say what the clause admits.
+
 To write a rule against the derived facts, see [Writing Rules](writing-rules.md#rules-on-derived-facts).
 
 ---
@@ -313,19 +366,24 @@ To write a rule against the derived facts, see [Writing Rules](writing-rules.md#
 
 ThreatCode never reports a gap as an absence.
 A resource or a role that could not be evaluated, in whole or in part, is listed under `not_evaluable` in the JSON report, with a reason, and raises one info-severity finding, so that it shows in every output format.
-The summary line counts them.
+The summary line counts the roles among them.
 
-Every output format shows what was not evaluated, and none renders an incomplete scan as passed.
-The JSON lists it under the key `not_evaluable`.
+Every output format shows what was not evaluated, and without `--allow-unanalyzed` none renders an incomplete scan as passed.
+SARIF carries each gap as a tool execution notification, the Bitbucket report names it in its details and annotations, and the Markdown report lists it.
+The diagram and the ATT&CK layer (`--format matrix`) say that the scan is incomplete.
+No severity filter hides it.
 
 A reason belongs to one of two classes.
 
 - **The input is there and could not be analyzed.**
-  Examples are `properties_unreadable` (a resource whose `Properties` are not a mapping), `resolution_truncated` (modules nested too deep to follow) and `normalization_failed`.
+  Examples are `properties_unreadable` (a resource whose `Properties` are not a mapping), `resolution_truncated` (modules nested too deep to follow), `normalization_failed`, `evaluation_limit` (the policies of a role are larger than the evaluator can take) and `analysis_error` (the analysis failed on a role).
   This makes the scan incomplete.
 - **The answer is outside the input.**
-  Examples are `role_not_in_input` (a resource runs as a role that the input does not create: a literal ARN, a parameter or an import), `role_reference_unknown` (the attribute that names the role cannot be resolved to one role, which is the case for every agent in a raw `.tf` file), `managed_policy_not_vendored`, `policy_opaque` (an identity policy that cannot be read) and `rewritten_by_transform`.
+  Examples are `role_not_in_input` (a resource runs as a role that the input does not create: a literal ARN, a parameter or an import), `role_reference_unknown` (the attribute that names the role cannot be resolved to one role, which is the case for every agent in a raw `.tf` file), `managed_policy_not_vendored`, `managed_policy_unknown`, `policy_opaque` (an identity policy that is computed when the plan is applied, or built around references), `boundary_opaque`, `attachment_unresolved` and `rewritten_by_transform`.
   These are reported and never make the scan incomplete.
+
+A policy that is present and cannot be read, such as a trust policy that is not valid JSON, lists its role as not evaluated and makes the scan incomplete.
+A path that depends on such a policy is never dropped without a notice.
 
 ### Exit codes
 
@@ -340,17 +398,68 @@ Code 3 takes precedence over code 1, and no severity filter changes it, because 
 `--allow-unanalyzed` keeps the report and restores 0 and 1.
 The gap is still named on stderr and listed in the output.
 
-A template with a resource whose `Properties` is a list instead of a mapping shows the difference.
+This template has a resource whose `Properties` is a list instead of a mapping.
+
+<!-- doc-input: name="queue.json" -->
+```json
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Resources": {
+    "Queue": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": ["not", "a", "mapping"]
+    }
+  }
+}
+```
+
 Run as it is, the scan ends with code 3.
 With `--allow-unanalyzed` it ends with code 1, because the resource also has findings.
+The last two lines on stderr are these.
 
+<!-- doc-example: command="scan queue.json --no-llm" show="stderr" mode="trimmed" -->
 ```text
 1 resource could not be evaluated: Queue (properties_unreadable)
 The scan is incomplete, so the exit code is 3. Pass --allow-unanalyzed to exit on findings alone.
 ```
 
+With `--allow-unanalyzed` the second line is not written.
+
 `threatcode fs` and `threatcode repo` use the same codes for files they could not analyze.
-They carry the agent blast radius and the summary line of the files they scan, and list what was not evaluated in each file.
+
+---
+
+## What the output formats show
+
+The JSON of `threatcode scan` has `agent_blast_radius` and `not_evaluable` at the top level, each written only when it has content.
+The other formats carry the same content in their own shape.
+
+- **`fs` and `repo`.**
+  The JSON of both commands has four keys in its `misconfig` section: `agent_blast_radius`, `agent_summary`, `not_evaluable` and `resources_not_evaluable`.
+  `agent_blast_radius` is a list, and each block has a `source_file`.
+  `agent_summary` holds `agents`, `attack_paths`, `definite` and `roles_not_evaluable`, summed over the files and counted before a severity filter.
+  Each entry of `not_evaluable` has `scan_incomplete` and `source_file`, and `resources_not_evaluable` counts the entries that leave the scan incomplete, so it can be 0.
+  A key is written only when it has content, so a tree without agents and without gaps has the keys it always had.
+  Both commands also print the summary line to stderr.
+- **Markdown.**
+  A report that a severity filter has emptied says that no threats at or above the level are shown, and how many findings the filter left out.
+  It never says "No threats detected." for a filtered or an incomplete report.
+  Text that looks like an `@` mention, such as `@octocat`, is put in a code span, so that it does not notify anyone on GitHub or Bitbucket.
+  That has not been checked against a live page of either.
+- **Bitbucket.**
+  The result is `FAILED` for a high or critical finding, and for an incomplete scan run without `--allow-unanalyzed`.
+  With the flag, the gap alone does not fail the result, because the flag says the gap is accepted.
+  What was not evaluated is named in the details and the annotations in both cases.
+- **SARIF.**
+  A path result has `partialFingerprints.primaryLocationLineHash`, derived from the rule, the entry, the target and the capability.
+  GitHub code scanning uses that key to match a result from one scan to the next.
+- **Diagram.**
+  The attack-path panel shows one path.
+  It takes the highest severity, then the surest certainty, then the one with more hops.
+- **Input and output errors.**
+  `-o` pointing at a directory is refused.
+  Input with a lone surrogate is a parse error.
+  A JSON document nested in the input, such as a policy given as a string, that holds one is unreadable, and its role is listed as not evaluated.
 
 ---
 
@@ -373,9 +482,9 @@ Some come from static analysis in general, and some from what has not been built
 - Cross-account evaluation is not modeled.
   Unless two accounts are provably the same, an answer that depends on it is at most conditional.
 - The account and the region are never bound: a literal account or region in a pattern is taken to be the deployment's own, as an assumption, which makes the answer conditional.
-  The partition is bound to the one the literal ARNs of the input name, or to `aws` when they name none.
+  The partition is bound to the one the literal ARNs of the input name, or to `aws` when they name none, and it is not bound when they name more than one.
 - Cedar policies are checked for their mode and for an unconditional permit-all.
-  They are not evaluated.
+  They are not evaluated, and the bodies of `when` and `unless` clauses are not read at all: a policy whose forbid of everything sits under a clause gives unknown, and not a definite answer either way.
 - `Condition` blocks in policy statements are not evaluated.
   A grant that rests on one is conditional, and the hop says so.
 
@@ -392,16 +501,31 @@ Some come from static analysis in general, and some from what has not been built
 
 **What is not connected yet**
 
-- Reach that a resource policy grants on its own, to a role whose identity policies allow nothing, is not reported.
+- A resource policy that allows a principal is not followed as a grant.
+  An agent whose role has no statement for an action is not reported as reaching a runtime or a gateway whose resource policy lets it in.
+  `AGENTCORE_RESOURCE_POLICY_ANY_PRINCIPAL` still reports the open case as a single-resource finding.
 - A resource policy whose text is put together from references (`Fn::Sub`, `Fn::ToJsonString`, a `jsonencode` over a computed value) cannot be read, so the hop it governs is conditional.
 - In a Terraform plan, a list of several values that are known only after apply, such as `resources = [a.arn, b.arn]`, cannot be told apart element by element.
   The reach is listed as unknown and no path is reported.
-  Three of the sixteen fixtures give no path in their plan for this reason, where the template gives one: `browser_role`, `interpreter_role` and `runtime_exec`.
+  Three fixtures give no path in their plan for this reason, where the template gives one: `browser_role`, `interpreter_role` and `runtime_exec`.
   A Terraform user with a role built from several attributes gets "unknown", not a finding.
-- A role rule whose fact depends on an attachment that is a computed read is unknown from a plan and does not fire.
-- A raw `.tf` file follows no reference.
-  The role of every agent is reported as not known, and no path is reported.
+- A `jsonencode` policy that reads several values that are not known at plan time is one opaque expression.
+  The role is reported as not evaluated, with the reason `policy_opaque`.
+- On a plan that creates a role, an inline policy that a `dynamic` block generates cannot be seen, because the plan marks the inline policy of every new role as unknown.
+  The role is not listed as not evaluated for it, since that would flag every role the plan creates.
+  A raw `.tf` file does not get as far: it gives no path, and the role of each agent is reported as not known.
+- A raw `.tf` file gives no paths, because the references between resources cannot be resolved without a plan.
+  The role of every agent is reported as not known.
+- Terraform state is not an input yet.
+  Scan the plan JSON.
+- A resource that the input creates under a parent that is already deployed is not followed when a grant names the parent by the text of its ARN.
+  The reach is unknown and no path is reported.
+- A pattern such as `secret:name-*` can name other secrets and is reported as a wildcard.
+  `secret:name-??????` is scoped.
+- Two resources in the input are taken to be two resources, unless the input states one ARN for both.
 - Managed policies other than the 37 whose documents are included are not evaluated, and the role they are attached to is listed as not evaluated.
+- Rules match a resource type by prefix, so a rule written for one IAM type can fire on another type that starts with it.
+  This is older than the AgentCore work.
 - Rules written for Terraform property names still do not see most CloudFormation properties.
   The AgentCore rules and the two IAM rules named above read derived facts and do not have this gap.
 
