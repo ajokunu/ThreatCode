@@ -581,6 +581,9 @@
             "capability": "secrets.read",
             "certainty": "conditional"
           },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "a3e4a96a08ae61d9:1"
+          },
           "codeFlows": [
             {
               "message": {

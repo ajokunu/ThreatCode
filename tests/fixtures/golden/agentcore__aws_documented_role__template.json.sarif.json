@@ -241,6 +241,9 @@
             "capability": "image.pull",
             "certainty": "conditional"
           },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "7713238dff9bae2e:1"
+          },
           "codeFlows": [
             {
               "message": {

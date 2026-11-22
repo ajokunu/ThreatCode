@@ -360,6 +360,9 @@
             "capability": "gateway.invoke",
             "certainty": "definite"
           },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "45eea665d52be237:1"
+          },
           "codeFlows": [
             {
               "message": {

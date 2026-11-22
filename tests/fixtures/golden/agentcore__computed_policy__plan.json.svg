@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 866" width="900" height="866" font-family="&quot;Inter&quot;, &quot;Segoe UI&quot;, system-ui, sans-serif">
-<defs><style>.node { cursor: pointer; }.node:hover rect, .node:hover ellipse, .node:hover polygon { stroke-width: 2.5; stroke: #475569; }.edge { cursor: pointer; }.edge:hover { stroke-width: 3 !important; opacity: 0.9; }.threat-row:hover rect { opacity: 0.8; }.tooltip { display: none; }.node:hover .tooltip, .edge:hover .tooltip { display: block; }.attack-path-marker { pointer-events: none; }</style><filter id="shadow" x="-4%" y="-4%" width="108%" height="116%"><feDropShadow dx="0" dy="1" stdDeviation="2" flood-opacity="0.08"/></filter><filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="900" height="866"><feGaussianBlur stdDeviation="2" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter><marker id="arrow-dependency" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker><marker id="arrow-containment" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#64748b"/></marker><marker id="arrow-network_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#3b82f6"/></marker><marker id="arrow-iam_binding" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="arrow-data_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#22c55e"/></marker><marker id="arrow-boundary" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#ef4444"/></marker><marker id="arrow-attack-path" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#dc2626"/></marker></defs>
-<rect x="0" y="0" width="900" height="866" fill="#ffffff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 950" width="900" height="950" font-family="&quot;Inter&quot;, &quot;Segoe UI&quot;, system-ui, sans-serif">
+<defs><style>.node { cursor: pointer; }.node:hover rect, .node:hover ellipse, .node:hover polygon { stroke-width: 2.5; stroke: #475569; }.edge { cursor: pointer; }.edge:hover { stroke-width: 3 !important; opacity: 0.9; }.threat-row:hover rect { opacity: 0.8; }.tooltip { display: none; }.node:hover .tooltip, .edge:hover .tooltip { display: block; }.attack-path-marker { pointer-events: none; }</style><filter id="shadow" x="-4%" y="-4%" width="108%" height="116%"><feDropShadow dx="0" dy="1" stdDeviation="2" flood-opacity="0.08"/></filter><filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="900" height="950"><feGaussianBlur stdDeviation="2" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter><marker id="arrow-dependency" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/></marker><marker id="arrow-containment" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#64748b"/></marker><marker id="arrow-network_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#3b82f6"/></marker><marker id="arrow-iam_binding" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/></marker><marker id="arrow-data_flow" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#22c55e"/></marker><marker id="arrow-boundary" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#ef4444"/></marker><marker id="arrow-attack-path" viewBox="0 0 10 7" refX="10" refY="3.5" markerWidth="8" markerHeight="6" orient="auto-start-reverse"><polygon points="0 0, 10 3.5, 0 7" fill="#dc2626"/></marker></defs>
+<rect x="0" y="0" width="900" height="950" fill="#ffffff"/>
 <rect x="0" y="0" width="900" height="44" fill="#1e293b" rx="0"/><text x="16" y="27" fill="#ffffff" font-size="14" font-weight="600">ThreatCode Threat Model</text><text x="884" y="27" fill="#94a3b8" font-size="11" text-anchor="end">4 resources · 7 threats · 2026-01-01T00:00:00</text>
 <g class="summary-bar">
 <rect x="0" y="44" width="900" height="32" fill="#f1f5f9"/>
@@ -14,6 +14,7 @@
 <rect x="148" y="54" width="55" height="18" rx="9" fill="#94a3b8" opacity="0.15"/>
 <circle cx="158" cy="63" r="3" fill="#94a3b8"/>
 <text x="166" y="67" fill="#94a3b8" font-size="10" font-weight="600">2 Info</text>
+<g class="not-evaluated-flag"><rect x="212" y="54" width="223" height="18" rx="9" fill="#64748b" opacity="0.15"/><text x="220" y="67" fill="#64748b" font-size="10" font-weight="600">Not evaluated in full: 1 listed below</text></g>
 <text x="884" y="67" fill="#64748b" font-size="9" text-anchor="end">Total: 7 threats across 2 STRIDE categories</text>
 </g>
 <g class="zone-private"><rect x="0" y="96" width="900" height="134" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/><text x="12" y="120" fill="#93c5fd" font-size="10" font-weight="600" letter-spacing="0.5">PRIVATE</text></g>
@@ -200,50 +201,60 @@ Mitigation: Run the agent in VPC mode in private subnets, with security groups a
 Mitigation: Give the scanner the policies it could not read: write them into the same input, attach AWS managed policies whose documents are known, or scan the plan after the values it lacks are known.</title>
 </g>
 </g>
+<g class="not-evaluated" data-incomplete="false">
+<text x="16" y="724" fill="#1e293b" font-size="12" font-weight="600">Not evaluated in full</text>
+<text x="16" y="744" fill="#475569" font-size="9">1 role not evaluated in full: the answer lies outside the input, so what is reported for them is a lower bound.</text>
+<g class="not-evaluated-row"><rect x="16" y="754" width="868" height="20" fill="#ffffff"/>
+<text x="24" y="768" fill="#1e293b" font-size="9">aws_iam_role.notes</text>
+<text x="316" y="768" fill="#64748b" font-size="9">role</text>
+<text x="376" y="768" fill="#475569" font-size="9">policy opaque</text>
+<text x="548" y="768" fill="#64748b" font-size="9">aws_iam_role_policy.notes#policy: known only after apply;...</text>
+<title>aws_iam_role.notes (role): policy opaque, aws_iam_role_policy.notes#policy: known only after apply; the plan JSON records what the expression refers to, not its text</title></g>
+</g>
 <g class="legend">
-<rect x="0" y="706" width="900" height="140" fill="#f8fafc"/>
-<line x1="0" y1="706" x2="900" y2="706" stroke="#e2e8f0" stroke-width="1"/>
-<text x="24" y="726" fill="#1e293b" font-size="10" font-weight="600">Node Shapes</text>
-<rect x="24" y="737" width="18" height="12" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
-<text x="48" y="747" fill="#64748b" font-size="9">Process (compute, serverless, container)</text>
-<rect x="24" y="760" width="18" height="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
-<ellipse cx="33" cy="760" rx="9" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
-<ellipse cx="33" cy="768" rx="9" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
-<text x="48" y="767" fill="#64748b" font-size="9">Data Store (storage, database)</text>
-<polygon points="33.0,778.0 42.0,784.0 33.0,790.0 24.0,784.0" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
-<text x="48" y="787" fill="#64748b" font-size="9">Data Flow (network, cdn, messaging)</text>
-<rect x="24" y="797" width="18" height="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
-<rect x="26" y="799" width="14" height="8" fill="none" stroke="#cbd5e1" stroke-width="0.8"/>
-<text x="48" y="807" fill="#64748b" font-size="9">External Entity (IAM)</text>
-<text x="244" y="726" fill="#1e293b" font-size="10" font-weight="600">Edge Types</text>
-<line x1="244" y1="744" x2="274" y2="744" stroke="#94a3b8" stroke-width="1"/>
-<polygon points="274,741.0 280,744.0 274,747.0" fill="#94a3b8"/>
-<text x="286" y="747" fill="#64748b" font-size="9">Dependency</text>
-<line x1="244" y1="760" x2="274" y2="760" stroke="#64748b" stroke-width="1.5"/>
-<polygon points="274,757.0 280,760.0 274,763.0" fill="#64748b"/>
-<text x="286" y="763" fill="#64748b" font-size="9">Containment</text>
-<line x1="244" y1="776" x2="274" y2="776" stroke="#3b82f6" stroke-width="1" stroke-dasharray="4,3"/>
-<polygon points="274,773.0 280,776.0 274,779.0" fill="#3b82f6"/>
-<text x="286" y="779" fill="#64748b" font-size="9">Network Flow</text>
-<line x1="244" y1="792" x2="274" y2="792" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2"/>
-<polygon points="274,789.0 280,792.0 274,795.0" fill="#f97316"/>
-<text x="286" y="795" fill="#64748b" font-size="9">IAM Binding</text>
-<line x1="244" y1="808" x2="274" y2="808" stroke="#22c55e" stroke-width="1.5"/>
-<polygon points="274,805.0 280,808.0 274,811.0" fill="#22c55e"/>
-<text x="286" y="811" fill="#64748b" font-size="9">Data Flow</text>
-<line x1="244" y1="824" x2="274" y2="824" stroke="#ef4444" stroke-width="2" filter="url(#glow)"/>
-<polygon points="274,821.0 280,824.0 274,827.0" fill="#ef4444"/>
-<text x="286" y="827" fill="#ef4444" font-size="9" font-weight="600">Trust Boundary Crossing</text>
-<text x="464" y="726" fill="#1e293b" font-size="10" font-weight="600">Severity Badges</text>
-<circle cx="470" cy="744" r="5" fill="#ef4444"/>
-<text x="480" y="747" fill="#64748b" font-size="9">Critical</text>
-<circle cx="470" cy="760" r="5" fill="#f97316"/>
-<text x="480" y="763" fill="#64748b" font-size="9">High</text>
-<circle cx="470" cy="776" r="5" fill="#eab308"/>
-<text x="480" y="779" fill="#64748b" font-size="9">Medium</text>
-<circle cx="470" cy="792" r="5" fill="#3b82f6"/>
-<text x="480" y="795" fill="#64748b" font-size="9">Low</text>
-<text x="464" y="814" fill="#94a3b8" font-size="8">Badge number = threat count on resource</text>
-<text x="884" y="838" fill="#cbd5e1" font-size="9" text-anchor="end">Generated by ThreatCode</text>
+<rect x="0" y="790" width="900" height="140" fill="#f8fafc"/>
+<line x1="0" y1="790" x2="900" y2="790" stroke="#e2e8f0" stroke-width="1"/>
+<text x="24" y="810" fill="#1e293b" font-size="10" font-weight="600">Node Shapes</text>
+<rect x="24" y="821" width="18" height="12" rx="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="48" y="831" fill="#64748b" font-size="9">Process (compute, serverless, container)</text>
+<rect x="24" y="844" width="18" height="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<ellipse cx="33" cy="844" rx="9" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<ellipse cx="33" cy="852" rx="9" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="48" y="851" fill="#64748b" font-size="9">Data Store (storage, database)</text>
+<polygon points="33.0,862.0 42.0,868.0 33.0,874.0 24.0,868.0" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="48" y="871" fill="#64748b" font-size="9">Data Flow (network, cdn, messaging)</text>
+<rect x="24" y="881" width="18" height="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<rect x="26" y="883" width="14" height="8" fill="none" stroke="#cbd5e1" stroke-width="0.8"/>
+<text x="48" y="891" fill="#64748b" font-size="9">External Entity (IAM)</text>
+<text x="244" y="810" fill="#1e293b" font-size="10" font-weight="600">Edge Types</text>
+<line x1="244" y1="828" x2="274" y2="828" stroke="#94a3b8" stroke-width="1"/>
+<polygon points="274,825.0 280,828.0 274,831.0" fill="#94a3b8"/>
+<text x="286" y="831" fill="#64748b" font-size="9">Dependency</text>
+<line x1="244" y1="844" x2="274" y2="844" stroke="#64748b" stroke-width="1.5"/>
+<polygon points="274,841.0 280,844.0 274,847.0" fill="#64748b"/>
+<text x="286" y="847" fill="#64748b" font-size="9">Containment</text>
+<line x1="244" y1="860" x2="274" y2="860" stroke="#3b82f6" stroke-width="1" stroke-dasharray="4,3"/>
+<polygon points="274,857.0 280,860.0 274,863.0" fill="#3b82f6"/>
+<text x="286" y="863" fill="#64748b" font-size="9">Network Flow</text>
+<line x1="244" y1="876" x2="274" y2="876" stroke="#f97316" stroke-width="1" stroke-dasharray="2,2"/>
+<polygon points="274,873.0 280,876.0 274,879.0" fill="#f97316"/>
+<text x="286" y="879" fill="#64748b" font-size="9">IAM Binding</text>
+<line x1="244" y1="892" x2="274" y2="892" stroke="#22c55e" stroke-width="1.5"/>
+<polygon points="274,889.0 280,892.0 274,895.0" fill="#22c55e"/>
+<text x="286" y="895" fill="#64748b" font-size="9">Data Flow</text>
+<line x1="244" y1="908" x2="274" y2="908" stroke="#ef4444" stroke-width="2" filter="url(#glow)"/>
+<polygon points="274,905.0 280,908.0 274,911.0" fill="#ef4444"/>
+<text x="286" y="911" fill="#ef4444" font-size="9" font-weight="600">Trust Boundary Crossing</text>
+<text x="464" y="810" fill="#1e293b" font-size="10" font-weight="600">Severity Badges</text>
+<circle cx="470" cy="828" r="5" fill="#ef4444"/>
+<text x="480" y="831" fill="#64748b" font-size="9">Critical</text>
+<circle cx="470" cy="844" r="5" fill="#f97316"/>
+<text x="480" y="847" fill="#64748b" font-size="9">High</text>
+<circle cx="470" cy="860" r="5" fill="#eab308"/>
+<text x="480" y="863" fill="#64748b" font-size="9">Medium</text>
+<circle cx="470" cy="876" r="5" fill="#3b82f6"/>
+<text x="480" y="879" fill="#64748b" font-size="9">Low</text>
+<text x="464" y="898" fill="#94a3b8" font-size="8">Badge number = threat count on resource</text>
+<text x="884" y="922" fill="#cbd5e1" font-size="9" text-anchor="end">Generated by ThreatCode</text>
 </g>
 </svg>

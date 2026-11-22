@@ -1289,6 +1289,9 @@
             "capability": "runtime.invoke",
             "certainty": "conditional"
           },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "b2c5520d0424008d:1"
+          },
           "codeFlows": [
             {
               "message": {
@@ -1441,6 +1444,9 @@
             "capability": "memory.read",
             "certainty": "conditional"
           },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "11e2e14ae52ea179:1"
+          },
           "codeFlows": [
             {
               "message": {
@@ -1562,6 +1568,9 @@
             "capability": "memory.write",
             "certainty": "conditional"
           },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "c29dcb2bfadcdfb2:1"
+          },
           "codeFlows": [
             {
               "message": {
@@ -1682,6 +1691,9 @@
             "target": "aws_ecr_repository.support",
             "capability": "image.pull",
             "certainty": "conditional"
+          },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "3b80168c288202f0:1"
           },
           "codeFlows": [
             {
@@ -1845,6 +1857,9 @@
             "target": "aws_secretsmanager_secret.warehouse",
             "capability": "secrets.read",
             "certainty": "conditional"
+          },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "0275a1c739fc9dcd:1"
           },
           "codeFlows": [
             {
@@ -2052,6 +2067,9 @@
             "capability": "runtime.invoke",
             "certainty": "conditional"
           },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "bf21015a7ef1a07a:1"
+          },
           "codeFlows": [
             {
               "message": {
@@ -2172,6 +2190,9 @@
             "target": "aws_bedrockagentcore_memory.billing",
             "capability": "memory.read",
             "certainty": "conditional"
+          },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "0c550b804698272d:1"
           },
           "codeFlows": [
             {
@@ -2294,6 +2315,9 @@
             "capability": "memory.write",
             "certainty": "conditional"
           },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "e23f492059890b2c:1"
+          },
           "codeFlows": [
             {
               "message": {
@@ -2414,6 +2438,9 @@
             "target": "aws_ecr_repository.billing",
             "capability": "image.pull",
             "certainty": "conditional"
+          },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "6b21b0b2ed2f2f9a:1"
           },
           "codeFlows": [
             {
@@ -2577,6 +2604,9 @@
             "target": "aws_secretsmanager_secret.warehouse",
             "capability": "secrets.read",
             "certainty": "conditional"
+          },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "eb700cd90ced8917:1"
           },
           "codeFlows": [
             {

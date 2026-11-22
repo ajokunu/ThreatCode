@@ -355,6 +355,9 @@
             "capability": "secrets.read",
             "certainty": "conditional"
           },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "6915d0b4ab60031c:1"
+          },
           "codeFlows": [
             {
               "message": {
