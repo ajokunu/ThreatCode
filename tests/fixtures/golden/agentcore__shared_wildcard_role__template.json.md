@@ -20,14 +20,14 @@
 **Severity:** High | **Resource:** `AgentRoleF4A42D6B` | **Source:** path
 **MITRE ATT&CK:** T1059, T1552.005
 
-The role AgentRoleF4A42D6B holds interpreter.invoke through a grant that is not confined to named resources: bedrock-agentcore:StartCodeInterpreterSession on arn:\<pseudo:AWS::Partition\>:bedrock-agentcore:\<pseudo:AWS::Region\>:aws:code-interpreter/* \(statement 4 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument\); bedrock-agentcore:InvokeCodeInterpreter on arn:\<pseudo:AWS::Partition\>:bedrock-agentcore:\<pseudo:AWS::Region\>:aws:code-interpreter/* \(statement 4 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument\). Start a session on a custom code interpreter and run code in it, which reads the interpreter's execution role's credentials. It is the role of BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
+The role AgentRoleF4A42D6B holds interpreter.invoke through a grant that is not confined to named resources: bedrock-agentcore:StartCodeInterpreterSession on arn:\<pseudo:AWS::Partition\>:bedrock-agentcore:\<pseudo:AWS::Region\>:\<pseudo:AWS::AccountId\>:code-interpreter-custom/* \(statement 4 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument\); bedrock-agentcore:InvokeCodeInterpreter on arn:\<pseudo:AWS::Partition\>:bedrock-agentcore:\<pseudo:AWS::Region\>:\<pseudo:AWS::AccountId\>:code-interpreter-custom/* \(statement 4 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument\). Start a session on a custom code interpreter and run code in it, which reads the interpreter's execution role's credentials. It is the role of BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
 
 **Agents that act with this role:** `BillingAgentRuntimeB8EACD0B`, `SupportAgentRuntime36676EF7`
 
 | Action | Resource | Role | Policy | Statement |
 | --- | --- | --- | --- | --- |
-| `bedrock-agentcore:StartCodeInterpreterSession` | `arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:aws:code-interpreter/*` | `AgentRoleF4A42D6B` | `AgentRoleDefaultPolicy1027F5D2#PolicyDocument` | 4 `BedrockAgentCoreCodeInterpreter` |
-| `bedrock-agentcore:InvokeCodeInterpreter` | `arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:aws:code-interpreter/*` | `AgentRoleF4A42D6B` | `AgentRoleDefaultPolicy1027F5D2#PolicyDocument` | 4 `BedrockAgentCoreCodeInterpreter` |
+| `bedrock-agentcore:StartCodeInterpreterSession` | `arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/*` | `AgentRoleF4A42D6B` | `AgentRoleDefaultPolicy1027F5D2#PolicyDocument` | 4 `BedrockAgentCoreCodeInterpreter` |
+| `bedrock-agentcore:InvokeCodeInterpreter` | `arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/*` | `AgentRoleF4A42D6B` | `AgentRoleDefaultPolicy1027F5D2#PolicyDocument` | 4 `BedrockAgentCoreCodeInterpreter` |
 
 > **Mitigation:** Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.
 

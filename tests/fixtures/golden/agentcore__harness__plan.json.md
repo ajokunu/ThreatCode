@@ -147,7 +147,7 @@ What each agent can reach if it is prompt-injected, or called by anyone when it 
 
 | Capability | Target | Certainty | Role | Hops | Finding |
 | --- | --- | --- | --- | --- | --- |
-| `runtime.exec` | `aws_bedrockagentcore_harness.research` | conditional | `aws_iam_role.coordinator` | 1 | own resource |
+| `runtime.exec` | `aws_bedrockagentcore_harness.research` | conditional | `aws_iam_role.coordinator` | 1 | - |
 | `secrets.read` | `aws_secretsmanager_secret.research` | conditional | `aws_iam_role.research_harness` | 2 | `d51dd30be1be` |
 
 ### `aws_bedrockagentcore_harness.research` (harness)

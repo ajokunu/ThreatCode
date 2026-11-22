@@ -47,7 +47,7 @@
             "capability": "runtime.exec",
             "certainty": "conditional",
             "hops": 1,
-            "own": true,
+            "own": false,
             "role": "CoordinatorAgentRole972DAA17",
             "target": "ResearchHarness13395DD3",
             "threat_id": ""

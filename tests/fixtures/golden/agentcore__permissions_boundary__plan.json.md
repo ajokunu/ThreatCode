@@ -38,14 +38,14 @@ Two or more AgentCore resources run as this role. The role has to hold what each
 **Severity:** Medium | **Resource:** `aws_iam_role.agent` | **Source:** path
 **MITRE ATT&CK:** T1059, T1552.005
 
-The role aws_iam_role.agent holds interpreter.invoke through a grant that is not confined to named resources: bedrock-agentcore:StartCodeInterpreterSession on arn:aws:bedrock-agentcore:us-east-1:aws:code-interpreter/* \(statement 4 of aws_iam_role_policy.agent#policy\); bedrock-agentcore:InvokeCodeInterpreter on arn:aws:bedrock-agentcore:us-east-1:aws:code-interpreter/* \(statement 4 of aws_iam_role_policy.agent#policy\). Start a session on a custom code interpreter and run code in it, which reads the interpreter's execution role's credentials. It is the role of aws_bedrockagentcore_agent_runtime.billing, aws_bedrockagentcore_agent_runtime.support, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well.
+The role aws_iam_role.agent holds interpreter.invoke through a grant that is not confined to named resources: bedrock-agentcore:StartCodeInterpreterSession on arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/* \(statement 4 of aws_iam_role_policy.agent#policy\); bedrock-agentcore:InvokeCodeInterpreter on arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/* \(statement 4 of aws_iam_role_policy.agent#policy\). Start a session on a custom code interpreter and run code in it, which reads the interpreter's execution role's credentials. It is the role of aws_bedrockagentcore_agent_runtime.billing, aws_bedrockagentcore_agent_runtime.support, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well.
 
 **Agents that act with this role:** `aws_bedrockagentcore_agent_runtime.billing`, `aws_bedrockagentcore_agent_runtime.support`
 
 | Action | Resource | Role | Policy | Statement |
 | --- | --- | --- | --- | --- |
-| `bedrock-agentcore:StartCodeInterpreterSession` | `arn:aws:bedrock-agentcore:us-east-1:aws:code-interpreter/*` | `aws_iam_role.agent` | `aws_iam_role_policy.agent#policy` | 4 `BedrockAgentCoreCodeInterpreter` |
-| `bedrock-agentcore:InvokeCodeInterpreter` | `arn:aws:bedrock-agentcore:us-east-1:aws:code-interpreter/*` | `aws_iam_role.agent` | `aws_iam_role_policy.agent#policy` | 4 `BedrockAgentCoreCodeInterpreter` |
+| `bedrock-agentcore:StartCodeInterpreterSession` | `arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/*` | `aws_iam_role.agent` | `aws_iam_role_policy.agent#policy` | 4 `BedrockAgentCoreCodeInterpreter` |
+| `bedrock-agentcore:InvokeCodeInterpreter` | `arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/*` | `aws_iam_role.agent` | `aws_iam_role_policy.agent#policy` | 4 `BedrockAgentCoreCodeInterpreter` |
 
 > **Mitigation:** Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.
 

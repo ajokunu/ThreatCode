@@ -94,7 +94,7 @@ What each agent can reach if it is prompt-injected, or called by anyone when it 
 
 | Capability | Target | Certainty | Role | Hops | Finding |
 | --- | --- | --- | --- | --- | --- |
-| `runtime.exec` | `ResearchHarness13395DD3` | conditional | `CoordinatorAgentRole972DAA17` | 1 | own resource |
+| `runtime.exec` | `ResearchHarness13395DD3` | conditional | `CoordinatorAgentRole972DAA17` | 1 | - |
 | `secrets.read` | `ResearchApiKey1F5AD557` | conditional | `ResearchHarnessRoleC1A4002D` | 2 | `d5eb7aceb2c9` |
 
 ### `ResearchHarness13395DD3` (harness)
