@@ -1,0 +1,356 @@
+"""JSON that the input holds as a string goes through the same checks as a file.
+
+A policy document can be given as a string (a CloudFormation ``PolicyDocument``, the
+``jsonencode`` result a Terraform plan records), and it is decoded after the file was
+loaded and checked. A ``\\ud800`` escape inside it came back as a lone surrogate after
+the check, and ``scan --format markdown`` ended in a traceback with no report. Every
+such decode now goes through ``threatcode.parsers.loading.load_json_text``, and a
+document that fails it is unreadable, exactly like one that is not JSON at all: the
+role is not fully evaluated, with the reason, and nothing crashes or is dropped.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from click.testing import CliRunner
+
+from threatcode.cli import cli
+from threatcode.exceptions import MalformedInputError, ParseError
+from threatcode.iam.policy import PolicyParseError, parse_policy
+from threatcode.ir._build import parse_policy_json
+from threatcode.parsers import detect_and_parse
+from threatcode.parsers.loading import load_json_text, load_yaml
+from threatcode.parsers.terraform_addresses import tokenize
+from threatcode.parsers.terraform_hcl import _literal_text
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "agentcore"
+
+# A statement whose Sid holds a lone surrogate escape, as the review wrote it
+SURROGATE_DOCUMENT = (
+    '{"Statement":[{"Sid":"S\\ud800x","Effect":"Allow","Action":"*","Resource":"*"}]}'
+)
+# The same position with text that is not JSON: what the surrogate must equal
+NOT_JSON_DOCUMENT = '{"Statement":[{not json'
+
+
+def _strict_strings(value: Any) -> None:
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            item.encode("utf-8")
+        elif isinstance(item, dict):
+            for key, child in item.items():
+                key.encode("utf-8")
+                stack.append(child)
+        elif isinstance(item, list):
+            stack.extend(item)
+
+
+class TestLoadJsonText:
+    def test_it_returns_a_plain_tree(self) -> None:
+        assert load_json_text('{"a": [1, "\\u00e9", null]}') == {"a": [1, "é", None]}
+
+    @pytest.mark.parametrize("escape", ["\\ud800", "\\udfff", "\\udc00\\ud800", "x\\ud835"])
+    def test_a_lone_surrogate_is_refused(self, escape: str) -> None:
+        with pytest.raises(ParseError, match="not valid Unicode"):
+            load_json_text(f'{{"k": "{escape}"}}')
+        with pytest.raises(ParseError, match="not valid Unicode"):
+            load_json_text(f'{{"{escape}": 1}}')
+
+    def test_a_valid_pair_is_one_character(self) -> None:
+        assert load_json_text('"\\ud835\\udc00"') == "\U0001d400"
+
+    def test_text_that_is_not_json_is_malformed_input(self) -> None:
+        with pytest.raises(MalformedInputError, match="Invalid JSON"):
+            load_json_text("{not json")
+
+    def test_nesting_is_capped_as_for_a_file(self) -> None:
+        with pytest.raises(ParseError, match="nested more than"):
+            load_json_text("[" * 300 + "]" * 300)
+
+    def test_an_exception_of_the_hook_propagates_unchanged(self) -> None:
+        class RefusedError(Exception):
+            pass
+
+        def hook(pairs: list[tuple[str, Any]]) -> Any:
+            raise RefusedError("hook")
+
+        with pytest.raises(RefusedError):
+            load_json_text('{"a": 1}', object_pairs_hook=hook)
+
+
+class TestEveryDecodeSite:
+    """Each place that decodes JSON text from the input refuses a lone surrogate."""
+
+    def test_the_policy_parser_reads_it_as_an_unreadable_policy(self) -> None:
+        with pytest.raises(PolicyParseError, match="not valid Unicode"):
+            parse_policy(SURROGATE_DOCUMENT)
+
+    def test_the_policy_parser_still_refuses_a_repeated_element(self) -> None:
+        with pytest.raises(PolicyParseError, match="appears more than once"):
+            parse_policy('{"Statement": [], "Statement": []}')
+
+    def test_the_policy_parser_reads_a_valid_document(self) -> None:
+        policy = parse_policy(SURROGATE_DOCUMENT.replace("\\ud800", "\\ud835\\udc00"))
+        assert len(policy.statements) == 1
+
+    def test_the_graph_reads_it_as_no_document(self) -> None:
+        assert parse_policy_json(SURROGATE_DOCUMENT) is None
+        assert parse_policy_json(NOT_JSON_DOCUMENT) is None
+        assert parse_policy_json(SURROGATE_DOCUMENT.replace("\\ud800", "")) is not None
+
+    def test_an_hcl_escape_of_a_surrogate_is_not_a_literal(self) -> None:
+        assert _literal_text("name\\ud800") is None
+        assert _literal_text("name\\U0000dfff") is None
+        assert _literal_text("caf\\u00e9") == "café"
+
+    def test_a_plan_address_key_with_a_surrogate_escape_cannot_be_read(self) -> None:
+        assert tokenize('aws_iam_role.r["k\\ud800"]') is None
+        assert tokenize('aws_iam_role.r["k\\u00e9"]') is not None
+
+
+# -- End to end ------------------------------------------------------------------------------
+
+
+def _scan_formats() -> list[str]:
+    import click
+
+    for param in cli.commands["scan"].params:  # type: ignore[attr-defined]
+        if param.name == "output_format":
+            assert isinstance(param.type, click.Choice)
+            return [str(choice) for choice in param.type.choices]
+    raise AssertionError("scan has no --format option")
+
+
+def _set_strings(data: Any, key: str, text: Callable[[str], str]) -> int:
+    """Replace every JSON-text value of ``key`` in ``data``; return how many."""
+    count = 0
+    stack = [data]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            for name, child in item.items():
+                if name == key and isinstance(child, str) and child.lstrip().startswith("{"):
+                    item[name] = text(child)
+                    count += 1
+                else:
+                    stack.append(child)
+        elif isinstance(item, list):
+            stack.extend(item)
+    return count
+
+
+def _with_surrogate(document: str) -> str:
+    """The document with a lone surrogate escape after the first statement's action."""
+    data = json.loads(document)
+    statement = data["Statement"][0]
+    action = statement["Action"]
+    statement["Action"] = (action[0] if isinstance(action, list) else action) + "\ud800"
+    return json.dumps(data)
+
+
+# Where JSON text sits in each kind of input: fixture, file, key, and whether a role
+# that holds the document must be listed as not evaluable (None: not asserted). In
+# passrole_privesc the trust policy of the role that is passed is unreadable either way
+# and nothing is listed for it today, which is a defect of role assembly or the access
+# analysis, not of the decode; here the surrogate is held only to the outcome for text
+# that is not JSON.
+NESTED_POSITIONS = [
+    ("permissions_boundary", "template.json", "PolicyDocument", True),
+    ("passrole_privesc", "template.json", "AssumeRolePolicyDocument", None),
+    ("lambda_target_modify", "template.json", "AssumeRolePolicyDocument", True),
+    ("shared_wildcard_role", "plan.json", "policy", True),
+    ("shared_wildcard_role", "plan.json", "assume_role_policy", True),
+]
+
+
+def _input(tmp_path: Path, fixture: str, name: str, key: str, how: str) -> Path:
+    data = json.loads((FIXTURES / fixture / name).read_text(encoding="utf-8"))
+    if key in ("PolicyDocument", "AssumeRolePolicyDocument"):
+        # The template holds these as objects; give them as JSON text first
+        for resource in data["Resources"].values():
+            document = resource.get("Properties", {}).get(key)
+            if (
+                isinstance(document, dict)
+                and '"Fn::' not in json.dumps(document)
+                and ('"Ref"' not in json.dumps(document))
+            ):
+                resource["Properties"][key] = json.dumps(document)
+    replace = _with_surrogate if how == "surrogate" else (lambda _text: NOT_JSON_DOCUMENT)
+    assert _set_strings(data, key, replace) > 0, (fixture, key)
+    path = tmp_path / f"{how}-{name}"
+    path.write_text(json.dumps(data), encoding="ascii")
+    return path
+
+
+def _scan(path: Path, output_format: str, out: Path) -> Any:
+    result = CliRunner().invoke(
+        cli, ["scan", str(path), "--no-llm", "-f", output_format, "-o", str(out)]
+    )
+    assert result.exception is None or isinstance(result.exception, SystemExit), result.exception
+    assert "Traceback" not in result.output
+    return result
+
+
+@pytest.mark.parametrize(("fixture", "name", "key", "listed"), NESTED_POSITIONS)
+def test_a_surrogate_in_nested_json_is_an_unreadable_document(
+    tmp_path: Path, fixture: str, name: str, key: str, listed: bool | None
+) -> None:
+    outcomes: dict[str, tuple[int, list[tuple[str, str]], int]] = {}
+    for how in ("surrogate", "not_json"):
+        path = _input(tmp_path, fixture, name, key, how)
+        out = tmp_path / f"{how}.json"
+        result = _scan(path, "json", out)
+        report = json.loads(out.read_text(encoding="utf-8"))
+        _strict_strings(report)
+        outcomes[how] = (
+            result.exit_code,
+            sorted(
+                (entry["address"], entry["reason"]) for entry in report.get("not_evaluable", [])
+            ),
+            len(report["threats"]),
+        )
+    assert outcomes["surrogate"] == outcomes["not_json"]
+    # The document is not dropped in silence: the role it belongs to is listed
+    if listed is not None:
+        assert bool(outcomes["surrogate"][1]) is listed
+
+
+@pytest.mark.parametrize("output_format", _scan_formats())
+def test_the_reported_reproduction_writes_a_report_in_every_format(
+    tmp_path: Path, output_format: str
+) -> None:
+    """The review's input: the runtime_exec policy given as text with a Sid escape."""
+    data = json.loads((FIXTURES / "runtime_exec" / "template.json").read_text(encoding="utf-8"))
+    policies = [
+        resource
+        for resource in data["Resources"].values()
+        if resource["Type"] == "AWS::IAM::Policy"
+    ]
+    assert len(policies) == 1
+    policies[0]["Properties"]["PolicyDocument"] = SURROGATE_DOCUMENT
+    path = tmp_path / "template.json"
+    path.write_text(json.dumps(data), encoding="ascii")
+    out = tmp_path / "report.out"
+
+    result = _scan(path, output_format, out)
+
+    assert result.exit_code == 1, result.output
+    text = out.read_bytes().decode("utf-8")
+    assert "ud800" not in text and "�" not in text
+    assert "1 role not evaluable" in result.stderr
+    if output_format in ("json", "sarif", "bitbucket", "matrix"):
+        _strict_strings(json.loads(text))
+
+
+def test_the_same_policy_text_in_yaml_is_unreadable_too(tmp_path: Path) -> None:
+    data = json.loads((FIXTURES / "runtime_exec" / "template.json").read_text(encoding="utf-8"))
+    for resource in data["Resources"].values():
+        if resource["Type"] == "AWS::IAM::Policy":
+            resource["Properties"]["PolicyDocument"] = SURROGATE_DOCUMENT
+    path = tmp_path / "template.yml"
+    path.write_text(yaml.safe_dump(data), encoding="ascii")
+    out = tmp_path / "report.md"
+
+    result = _scan(path, "markdown", out)
+
+    assert result.exit_code == 1, result.output
+    assert "1 role not evaluable" in result.stderr
+
+
+# -- Surrogate pairs in YAML ---------------------------------------------------------------
+
+
+class TestPairsInBothLoaders:
+    """YAML 1.2 is a superset of JSON: the same text gives the same tree on both paths."""
+
+    TEXT = (
+        '{"Resources": {"R\\ud835\\udc00": {"Type": "AWS::S3::Bucket", "Name": "\\ud83d\\ude00"}}}'
+    )
+
+    def test_a_valid_pair_is_joined_by_both(self) -> None:
+        from_json = load_json_text(self.TEXT)
+        assert load_yaml(self.TEXT) == [from_json]
+        assert from_json == {
+            "Resources": {"R\U0001d400": {"Type": "AWS::S3::Bucket", "Name": "\U0001f600"}}
+        }
+
+    @pytest.mark.parametrize("escape", ["\\ud800", "\\udc00", "\\udc00\\ud835", "\\ud835x"])
+    def test_a_lone_surrogate_is_refused_by_both(self, escape: str) -> None:
+        text = self.TEXT.replace("\\ud83d\\ude00", escape)
+        with pytest.raises(ParseError, match="not valid Unicode"):
+            load_json_text(text)
+        with pytest.raises(ParseError, match="not valid Unicode"):
+            load_yaml(text)
+
+    def test_a_template_written_as_json_loads_alike_as_json_and_as_yaml(
+        self, tmp_path: Path
+    ) -> None:
+        text = (
+            '{"AWSTemplateFormatVersion": "2010-09-09", "Resources": {"Logs": '
+            '{"Type": "AWS::S3::Bucket", "Properties": {"BucketName": "b\\ud835\\udc00"}}}}'
+        )
+        trees = []
+        for name in ("stack.json", "stack.yaml"):
+            path = tmp_path / name
+            path.write_text(text, encoding="ascii")
+            parsed = detect_and_parse(path)
+            trees.append([(r.address, r.properties) for r in parsed.resources])
+        assert trees[0] == trees[1]
+        assert trees[0][0][1]["BucketName"] == "b\U0001d400"
+
+
+# -- Escapes that other parsers decode ---------------------------------------------------
+
+_TF_WITH_SURROGATES = """
+resource "aws_s3_bucket" "b" {
+  bucket = "name\\ud800x"
+  tags = {
+    "k\\ud800" = "v\\udc00"
+  }
+}
+
+resource "aws_iam_role" "r" {
+  name               = "role\\U0000d800"
+  assume_role_policy = "{\\"Statement\\":[{\\"Action\\":\\"sts:AssumeRole\\\\ud800\\"}]}"
+}
+"""
+
+
+@pytest.mark.parametrize("output_format", _scan_formats())
+def test_a_terraform_file_with_surrogate_escapes(tmp_path: Path, output_format: str) -> None:
+    path = tmp_path / "main.tf"
+    path.write_text(_TF_WITH_SURROGATES, encoding="ascii")
+    out = tmp_path / "report.out"
+
+    result = _scan(path, output_format, out)
+
+    assert result.exit_code in (0, 1), result.output
+    text = out.read_bytes().decode("utf-8")
+    assert "\ufffd" not in text
+    if output_format in ("json", "sarif", "bitbucket", "matrix"):
+        _strict_strings(json.loads(text))
+
+
+@pytest.mark.parametrize("output_format", _scan_formats())
+def test_a_plan_address_with_a_surrogate_escape(tmp_path: Path, output_format: str) -> None:
+    text = (FIXTURES / "runtime_exec" / "plan.json").read_text(encoding="utf-8")
+    keyed = text.replace('"aws_iam_role.ops"', '"aws_iam_role.ops[\\"k\\\\ud800\\"]"')
+    assert keyed != text
+    path = tmp_path / "plan.json"
+    path.write_text(keyed, encoding="ascii")
+    out = tmp_path / "report.out"
+
+    result = _scan(path, output_format, out)
+
+    assert result.exit_code == 1, result.output
+    written = out.read_bytes().decode("utf-8")
+    if output_format in ("json", "sarif", "bitbucket", "matrix"):
+        _strict_strings(json.loads(written))

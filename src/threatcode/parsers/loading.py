@@ -5,7 +5,9 @@ it is given, and the parsers for any YAML they load themselves (rendered Helm te
 ``pubspec.lock``). The parsers and everything behind them (the graph, the rules, the
 formatters) therefore only ever see a plain tree: ``dict`` with ``str`` keys, ``list``,
 ``str``, ``int``, ``float``, ``bool`` and ``None``, with no object shared between two
-places. ``load_yaml`` is the one call that does all of it for YAML text.
+places. ``load_yaml`` is the one call that does all of it for YAML text, and
+``load_json_text`` for JSON that the input holds as a string (a policy document, a
+``jsonencode`` result in a plan), which is decoded after the file was loaded.
 
 Rule files and the configuration file are not input in that sense: they are read by
 ``safe_load_yaml``, which builds what ``yaml.safe_load`` builds and resolves merge keys
@@ -62,7 +64,8 @@ from __future__ import annotations
 
 import base64
 import datetime
-from collections.abc import Hashable, Iterable, Iterator
+import json
+from collections.abc import Callable, Hashable, Iterable, Iterator
 from types import MappingProxyType
 from typing import Any, Final
 
@@ -598,6 +601,44 @@ def load_yaml_documents(
         raise MalformedInputError(f"Invalid YAML: {e}") from e
 
 
+# -- JSON text inside the input ------------------------------------------------------------
+
+
+def load_json_text(
+    text: str,
+    *,
+    object_pairs_hook: Callable[[list[tuple[str, Any]]], Any] | None = None,
+) -> Any:
+    """Decode JSON text that the input holds as a string, as a plain tree.
+
+    A policy document given as a string, the ``jsonencode`` result a Terraform plan
+    records, and an MCP client config are JSON inside the input, read only after the
+    file itself was loaded. Their escapes are decoded here, so this is where a ``\\u``
+    escape can first become a lone surrogate. The result goes through ``to_plain_tree``
+    under the node budget for the length of ``text``, as a file does: every check of
+    the first load applies to the second.
+
+    Args:
+        text: The JSON text.
+        object_pairs_hook: Passed to ``json.loads``; an exception it raises propagates
+            unchanged.
+
+    Raises:
+        MalformedInputError: The text is not valid JSON, or holds an integer too long
+            for Python to convert.
+        ParseError: The text is nested too deeply, holds more values than its node
+            budget allows, or holds a lone surrogate.
+    """
+    try:
+        data = json.loads(text, object_pairs_hook=object_pairs_hook)
+    except RecursionError as e:
+        raise ParseError("JSON text is nested too deeply to load") from e
+    except ValueError as e:
+        # json.JSONDecodeError, or an integer literal too long for Python to convert
+        raise MalformedInputError(f"Invalid JSON: {e}") from e
+    return to_plain_tree(data, max_nodes=node_budget(len(text)))
+
+
 # -- Plain tree ----------------------------------------------------------------------------
 
 
@@ -621,8 +662,10 @@ def to_plain_tree(
 
     Integers are left as they are.
 
-    Text that is not Unicode is refused: a lone surrogate (``\\ud800``), which a JSON
-    escape or a YAML escape can write and no UTF-8 file can hold. Python carries it in a
+    A surrogate pair that YAML escapes write as two halves is joined into its one
+    character, as the JSON decoder does it. Text that is not Unicode is refused: a lone
+    surrogate (``\\ud800``), which a JSON escape or a YAML escape can write and no UTF-8
+    file can hold. Python carries it in a
     ``str`` and fails on it the first time the text is encoded, wherever that is, so it
     is refused here, in a key or in a value, before anything reads it. Replacing it
     would make two names that differ only in it one name, and the later would hide the
@@ -665,7 +708,7 @@ def _copy_plain(values: Iterable[object], *, max_nodes: int, max_depth: int) -> 
                 key, value = child
                 if key.__class__ is not str:
                     key = _plain_key(key)
-                _require_unicode(key)
+                key = _require_unicode(key)
             else:
                 value = child
 
@@ -678,9 +721,9 @@ def _copy_plain(values: Iterable[object], *, max_nodes: int, max_depth: int) -> 
 
             kind = value.__class__
             descend = False
+            plain: Any
             if kind is str:
-                _require_unicode(value)
-                plain = value
+                plain = _require_unicode(value)
             elif kind is int or kind is bool or kind is float or value is None:
                 plain = value
             else:
@@ -714,17 +757,52 @@ def _copy_plain(values: Iterable[object], *, max_nodes: int, max_depth: int) -> 
     return result
 
 
-def _require_unicode(text: str) -> None:
-    """Refuse text that holds a lone surrogate; see ``to_plain_tree``."""
+def _require_unicode(text: str) -> str:
+    """Return ``text`` with its surrogate pairs joined; refuse a lone surrogate.
+
+    A surrogate pair is two code points that UTF-16 uses to write one character outside
+    the Basic Multilingual Plane, and both JSON and YAML can write it as two ``\\u``
+    escapes (``\\ud835\\udc00`` is U+1D400). Python's JSON decoder joins such a pair
+    into the one character; PyYAML keeps the two halves. YAML 1.2 is a superset of JSON
+    and a CloudFormation template written as JSON may be read through the YAML loader,
+    so the pair is joined here and the same text gives the same tree on both paths.
+
+    A high surrogate that no low one follows, a low one that no high one precedes, and
+    a pair in the wrong order are lone surrogates; see ``to_plain_tree``.
+    """
     if text.isascii():
-        return
+        return text
     try:
         text.encode("utf-8")
-    except UnicodeEncodeError as e:
+        return text
+    except UnicodeEncodeError:
+        pass
+    try:
+        # UTF-16 writes a pair as the two halves, so decoding them back joins every
+        # valid pair and fails on any surrogate that is not half of one
+        return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le")
+    except UnicodeDecodeError as e:
+        position = _first_lone_surrogate(text)
         raise ParseError(
             f"input holds text that is not valid Unicode: a lone surrogate "
-            f"(U+{ord(text[e.start]):04X}) in {text[: e.start][-40:]!r}..."
-        ) from None
+            f"(U+{ord(text[position]):04X}) in {text[:position][-40:]!r}..."
+        ) from e
+
+
+def _first_lone_surrogate(text: str) -> int:
+    """The index of the first surrogate in ``text`` that is not half of a valid pair."""
+    position = 0
+    length = len(text)
+    while position < length:
+        code = ord(text[position])
+        if 0xD800 <= code <= 0xDBFF and position + 1 < length:
+            if 0xDC00 <= ord(text[position + 1]) <= 0xDFFF:
+                position += 2
+                continue
+        if 0xD800 <= code <= 0xDFFF:
+            return position
+        position += 1
+    raise AssertionError("text has no lone surrogate")
 
 
 def _open_container(value: object) -> tuple[Iterator[Any], dict[str, Any] | list[Any]] | None:

@@ -16,6 +16,7 @@ from threatcode.engine.hybrid import NOT_EVALUABLE_RULE_ID
 from threatcode.formatters.attack_navigator import format_attack_navigator
 from threatcode.formatters.bitbucket import format_bitbucket
 from threatcode.formatters.coverage import (
+    GAP_RULE_IDS,
     RESOURCE_NOT_EVALUABLE_RULE_ID,
     AgentCounts,
     gap_label,
@@ -151,6 +152,24 @@ class TestBitbucket:
         assert len({a["external_id"] for a in annotations}) == len(annotations)
         again = json.loads(format_bitbucket(report))["annotations"]
         assert again == annotations
+
+    def test_a_gap_is_reported_only_by_its_own_finding(self) -> None:
+        """The finding of one gap does not stand for another.
+
+        Through ``scan`` every gap finding has severity info, so a severity filter keeps
+        all of them or none, and nothing else drops findings one by one. A caller of
+        ``format_bitbucket`` can (suppressing a finding by its id is the use), and so
+        can a future option: a gap whose finding is gone then needs its annotation
+        although the finding of another gap is still there.
+        """
+        report = agent_reports.agent_report(resource_gap=True)
+        # The role's gap has its finding; the queue's finding is not in the report
+        shown = {t.resource_address for t in report.threats if t.rule_id in GAP_RULE_IDS}
+        assert shown == {"InterpreterRole"}
+        assert {entry.address for entry in report.not_evaluable} == {"InterpreterRole", "Queue"}
+        annotations = json.loads(format_bitbucket(report))["annotations"]
+        gaps = [a for a in annotations if a["external_id"].startswith("not-evaluated-")]
+        assert [a["path"] for a in gaps] == ["Queue"]
 
     def test_the_details_stay_within_the_limit(self) -> None:
         report = ThreatReport(scanned_resources=1)

@@ -1,9 +1,13 @@
 """Bitbucket Code Insights report + annotations formatter.
 
-The report passes when no finding is high or critical and the scan is complete, or the
-user accepted an incomplete scan (``allow_unanalyzed``, the option of ``scan`` of that
-name): the result then follows the exit code. What
-was not evaluated (``ThreatReport.not_evaluable``) is named in the details of the
+The report fails when a finding it shows is high or critical, or when the scan is
+incomplete and the user did not accept that (``allow_unanalyzed``, the option of
+``scan`` of that name); otherwise it passes. The result does not follow the exit code
+of ``scan``, which is 1 for a finding of any severity: a scan that is complete, or
+whose gaps the user accepted, and whose findings are all medium or lower passes here
+and exits with 1.
+
+What was not evaluated (``ThreatReport.not_evaluable``) is named in the details of the
 report and counted in its data, and each entry the annotations do not already report
 through its own finding (which a severity filter drops) gets an annotation of its own.
 A report without such entries is written exactly as before.

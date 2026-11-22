@@ -13,11 +13,38 @@ because what is safe depends on the place:
 GitHub and Bitbucket also turn ``@name`` into a mention, which notifies the account of
 that name when a report is posted to a pull request. A backslash escape or a character
 reference changes how ``@`` is written in the Markdown and not, once rendered, the text
-a mention is looked for in, so these functions do not rely on escaping it: they put an
-invisible word joiner (U+2060) between every ``@`` and the name that follows it
-(``@octocat`` becomes ``@``, U+2060, ``octocat``), so that no name follows the ``@``,
-and escape the references that render as ``@``. This holds for every text, the text of
-ThreatCode's own rules included; inside a code span nothing is a mention.
+a mention is looked for in, so these functions do not rely on escaping it. Inside a
+code span nothing is a mention, on either service, so ``escape_md`` and
+``escape_md_block`` put every token that has the shape of a mention in a code span of
+its own (``defuse_mentions``): it stays visible, and copies as the text it is, with no
+character added. This holds for every text, the text of ThreatCode's own rules
+included.
+
+What has the shape of a mention, from the documentation of both services:
+
+- GitHub: "typing @ plus their username or team name", and for a team
+  "@organization/team-name"
+  (https://docs.github.com/en/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github/basic-writing-and-formatting-syntax#mentioning-people-and-teams).
+  A username holds "only alphanumeric characters and dashes", and on GitHub.com an
+  enterprise adds "an underscore and your enterprise's shortcode"
+  (https://docs.github.com/en/enterprise-cloud@latest/admin/managing-iam/iam-configuration-reference/username-considerations-for-external-authentication).
+- Bitbucket Cloud: "@accountname or @emailaddress", with the examples ``@tutorials``
+  and ``@manthony@atlassian.com``
+  (https://support.atlassian.com/bitbucket-cloud/docs/markup-comments/), and
+  ``@{<AID>}`` with an Atlassian account id
+  (https://support.atlassian.com/bitbucket-cloud/kb/how-to-mention-users-in-pull-request-comments-through-the-bitbucket-cloud-rest-api/).
+
+So a token is an ``@`` that no letter or digit precedes, followed by a
+letter or a digit and then letters, digits, ``_``, ``-`` and inner dots, optionally a
+``/`` and a team name, optionally a second ``@`` and a domain; or an ``@`` followed by
+``{`` and an account id. The set is wider than any one service needs, because a token
+put in a code span that would not have been a mention costs nothing, and one left out
+notifies someone. An ``@`` that a letter or a digit precedes (an e-mail address,
+``package@1.2.3``, a URL with credentials) is not a mention on either service and is
+left as it is. An underscore in front does not count: Markdown can read it as the end
+of an emphasis (``_a_@octocat`` renders as an emphasized ``a`` followed by
+``@octocat``), and the at sign then starts a text of its own. The character
+references that render as ``@`` are escaped.
 """
 
 from __future__ import annotations
@@ -50,10 +77,19 @@ _ORDERED_ITEM_START = re.compile(r"([0-9]+)\.")
 
 _BACKTICK_RUN = re.compile(r"`+")
 
-# An at sign that a user or team name can follow, which renders as a mention
-_MENTION = re.compile(r"@(?=[0-9A-Za-z])")
-# Invisible, and not a letter or digit, so no name follows the at sign any more
-_WORD_JOINER = "\u2060"
+# A token that has the shape of a mention; see the module docstring. The parts of a
+# name: letters, digits, underscores and hyphens, with dots only between them, so the
+# period that ends a sentence stays out of the token.
+_NAME = r"[0-9A-Za-z](?:[0-9A-Za-z_\-]|\.(?=[0-9A-Za-z_\-]))*"
+# The backslashes in front of the at sign are part of the match: an odd number escapes
+# the at sign, which then renders as an at sign, and the last of them has to go when the
+# token moves into a code span, where a backslash is an ordinary character.
+_MENTION = re.compile(
+    rf"(?<![0-9A-Za-z\\])(?P<slashes>\\*)"
+    rf"(?P<token>@(?:{_NAME}(?:/{_NAME})?(?:@{_NAME})?|\{{[0-9A-Za-z:_\-]*\}}?))"
+)
+# A backtick that no backslash escapes
+_RAW_BACKTICK = re.compile(r"(?<!\\)((?:\\\\)*)`")
 # The character references that render as an at sign (decimal, hexadecimal, named)
 _AT_REFERENCE = re.compile(r"&(?=#0*64;|#[xX]0*40;|commat;)")
 
@@ -61,11 +97,81 @@ _AT_REFERENCE = re.compile(r"&(?=#0*64;|#[xX]0*40;|commat;)")
 def defuse_mentions(text: str) -> str:
     """Make sure no at sign in ``text`` renders as a mention.
 
-    A word joiner follows every at sign that a name could follow, and the ampersand of a
+    ``text`` is Markdown: every token that has the shape of a mention and is not in a
+    code span already is put in a code span of its own, and the ampersand of a
     character reference that renders as an at sign is backslash-escaped, so the
-    reference renders as the text it is.
+    reference renders as the text it is. A code span of the text is left as it is.
     """
-    return _MENTION.sub("@" + _WORD_JOINER, _AT_REFERENCE.sub(r"\\&", text))
+    parts: list[str] = []
+    for chunk, in_code in _code_span_chunks(text):
+        if in_code:
+            parts.append(chunk)
+            continue
+        defused = _AT_REFERENCE.sub(r"\\&", chunk)
+        if _MENTION.search(defused) is None:
+            parts.append(defused)
+            continue
+        # A backtick outside a code span is one that nothing closes, and renders as
+        # itself; escaped, it renders the same, and cannot join the delimiter of a span
+        # put next to it
+        defused = _RAW_BACKTICK.sub(r"\1\\`", defused)
+        parts.append(_MENTION.sub(_mention_span, defused))
+    return "".join(parts)
+
+
+def _mention_span(found: re.Match[str]) -> str:
+    slashes = found.group("slashes")
+    if len(slashes) % 2:
+        # The last backslash escaped the at sign
+        slashes = slashes[:-1]
+    return slashes + md_code_span(found.group("token"))
+
+
+def _code_span_chunks(text: str) -> list[tuple[str, bool]]:
+    """Split Markdown text into its code spans and the text between them.
+
+    As CommonMark reads them: a run of backticks that no backslash escapes opens a code
+    span, which the next run of exactly as many backticks closes; inside the span a
+    backslash is an ordinary character. A run that nothing closes is text.
+    """
+    chunks: list[tuple[str, bool]] = []
+    start = position = 0
+    length = len(text)
+    while position < length:
+        char = text[position]
+        if char == "\\":
+            position += 2
+            continue
+        if char != "`":
+            position += 1
+            continue
+        opener_end = position
+        while opener_end < length and text[opener_end] == "`":
+            opener_end += 1
+        width = opener_end - position
+        closer = opener_end
+        closed = -1
+        while closer < length:
+            if text[closer] != "`":
+                closer += 1
+                continue
+            run_end = closer
+            while run_end < length and text[run_end] == "`":
+                run_end += 1
+            if run_end - closer == width:
+                closed = run_end
+                break
+            closer = run_end
+        if closed < 0:
+            position = opener_end
+            continue
+        if start < position:
+            chunks.append((text[start:position], False))
+        chunks.append((text[position:closed], True))
+        start = position = closed
+    if start < length:
+        chunks.append((text[start:], False))
+    return chunks
 
 
 def escape_md(text: str) -> str:
@@ -79,7 +185,8 @@ def escape_md(text: str) -> str:
     The result is safe after other text on the same line. On a line of its own it could
     still start a block; use ``escape_md_block`` there.
 
-    An ``@`` cannot start a mention (``defuse_mentions``).
+    A token that has the shape of a mention is put in a code span
+    (``defuse_mentions``).
     """
     return defuse_mentions(_MD_SPECIAL.sub(r"\\\1", _LINE_BREAK.sub(" ", text)))
 

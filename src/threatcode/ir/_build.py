@@ -29,12 +29,12 @@ other way.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from enum import Enum
 from typing import Final, TypeVar
 
+from threatcode.exceptions import ParseError
 from threatcode.ir.values import (
     AttributePath,
     Certainty,
@@ -54,6 +54,7 @@ from threatcode.ir.values import (
     path_key,
     reads_of,
 )
+from threatcode.parsers.loading import load_json_text
 
 _V = TypeVar("_V")
 
@@ -455,8 +456,8 @@ def parse_policy_json(
 ) -> MapValue | None:
     """Read a policy document held as JSON text; None when the text is not an object."""
     try:
-        data = json.loads(text)
-    except (ValueError, RecursionError):
+        data = load_json_text(text)
+    except ParseError:
         return None
     if not isinstance(data, dict):
         return None

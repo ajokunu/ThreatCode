@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from threatcode.formatters.bitbucket import format_bitbucket
 from threatcode.models.report import ThreatReport
@@ -50,3 +51,60 @@ class TestFormatBitbucket:
         data = json.loads(format_bitbucket(_make_report(Severity.HIGH)))
         assert len(data["annotations"]) == 1
         assert data["annotations"][0]["external_id"] == "t1"
+
+
+class TestResultRule:
+    """The rule the module docstring states, against the exit code of ``scan``."""
+
+    @staticmethod
+    def _incomplete(severity: Severity) -> ThreatReport:
+        from threatcode.models.report import NotEvaluable, NotEvaluableKind, NotEvaluableReason
+
+        report = _make_report(severity)
+        report.not_evaluable = [
+            NotEvaluable(
+                "Queue", NotEvaluableKind.RESOURCE, NotEvaluableReason.PROPERTIES_UNREADABLE
+            )
+        ]
+        assert report.incomplete
+        return report
+
+    def test_the_table(self) -> None:
+        for severity in Severity:
+            high = severity in (Severity.CRITICAL, Severity.HIGH)
+            for incomplete in (False, True):
+                for allow in (False, True):
+                    report = self._incomplete(severity) if incomplete else _make_report(severity)
+                    result = json.loads(format_bitbucket(report, allow_unanalyzed=allow))
+                    failed = high or (incomplete and not allow)
+                    expected = "FAILED" if failed else "PASSED"
+                    assert result["report"]["result"] == expected, (severity, incomplete, allow)
+
+    def test_a_low_finding_on_an_accepted_incomplete_scan_passes_and_exits_with_1(
+        self, tmp_path: Path
+    ) -> None:
+        from click.testing import CliRunner
+
+        from threatcode.cli import cli
+
+        template = tmp_path / "stack.json"
+        # Properties that are not a mapping leave the scan incomplete
+        template.write_text(
+            json.dumps(
+                {
+                    "AWSTemplateFormatVersion": "2010-09-09",
+                    "Resources": {
+                        "Queue": {"Type": "AWS::SQS::Queue", "Properties": "broken"},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        args = ["scan", str(template), "--no-llm", "-f", "bitbucket", "--allow-unanalyzed"]
+        result = CliRunner().invoke(cli, args)
+
+        data = json.loads(result.stdout)
+        severities = {annotation["severity"] for annotation in data["annotations"]}
+        assert severities and severities <= {"LOW", "MEDIUM"}, severities
+        assert data["report"]["result"] == "PASSED"
+        assert result.exit_code == 1

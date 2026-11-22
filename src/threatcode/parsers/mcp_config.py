@@ -20,14 +20,13 @@ names of environment variables and headers, never their values.
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlparse
 
 from threatcode.parsers.base import BaseParser, ParsedOutput, ParsedResource
-from threatcode.parsers.loading import node_budget, to_plain_tree
+from threatcode.parsers.loading import load_json_text
 
 # File names whose JSON may carry comments or trailing commas (VS Code JSONC).
 MCP_CONFIG_FILENAMES: frozenset[str] = frozenset(
@@ -154,8 +153,7 @@ class MCPConfigParser(BaseParser):
         if isinstance(data, str):
             # Through the plain-tree copy every other input takes, which refuses text
             # that is not Unicode and bounds what is walked
-            text = strip_jsonc(data)
-            data = to_plain_tree(json.loads(text), max_nodes=node_budget(len(text)))
+            data = load_json_text(strip_jsonc(data))
         if not isinstance(data, dict):
             return ParsedOutput(source_path=source_path, format_type="mcp_config")
 
