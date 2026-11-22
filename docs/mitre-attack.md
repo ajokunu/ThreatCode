@@ -6,7 +6,7 @@ Every rule-based and boundary finding carries [MITRE ATT&CK](https://attack.mitr
 
 ## Coverage
 
-Across the builtin rules, the AgentCore capability catalog and the boundary analysis, ThreatCode maps to **34 ATT&CK techniques** in **12 tactics**.
+Across the builtin rules, the AgentCore capability catalog and the boundary analysis, ThreatCode maps to **39 ATT&CK techniques** in **12 tactics**.
 The table lists each technique under every tactic ATT&CK assigns it to, so some techniques appear more than once.
 
 | Tactic | ID | Techniques Covered |
