@@ -45,8 +45,12 @@ others:
 
 1. For each role, once, and for each action of each capability: ``iam.grants`` lists
    the Allow statements that apply. Each resource pattern is classified
-   (``grant_scope``). A pattern anchored to one node by reference reaches that node and
-   no other, in an Allow and in a Deny alike: two nodes are two resources, which the
+   (``grant_scope``). A pattern anchored to one node reaches that node and no other, in
+   an Allow and in a Deny alike. It is anchored by a reference to the node, and as
+   much by the text of its ARN where the input states that text, as a plan over
+   infrastructure that is deployed already does (``access_iam.StatedArns``): a known
+   value that equals what the input states for a node names that node, exactly as a
+   reference does. Two nodes are two resources, which the
    evaluator cannot know, so a question about a node is asked without the patterns
    anchored to other nodes (``access_iam``). Nodes for which the input states the very
    same ARN are the exception: they are one resource under several addresses, and what
@@ -193,7 +197,12 @@ across colons (``access_iam.Questions.names``):
 A glob that is confined to one node of the input, such as the ARN of a bucket followed
 by ``*``, is a grant on that node and no wildcard grant. A grant on one resource that
 is named by text raises no role-level finding either; the reach to a resource the
-input does not create is a path like any other. Every role that was not evaluated in
+input does not create is a path like any other. A role-level finding that is
+conditional says what it rests on, as a path does: what a statement rests on is on
+the statement it cites, and an open point of the capability catalog (an action
+without a resource type that is granted on less than ``*``, an update that names a
+role without a wildcard to pass it, a kind of target no source settles) is on the
+finding (``UnscopedGrant.assumptions``). Every role that was not evaluated in
 full raises one finding of severity info and one ``NotEvaluable`` entry per reason.
 
 Per entry at most ``MAX_PATH_THREATS_PER_ENTRY`` paths become threats, the first by
@@ -225,7 +234,6 @@ names of logical ids beyond their use as addresses, or on the hash seed.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
@@ -233,11 +241,16 @@ from typing import TYPE_CHECKING, Any, Final, Protocol
 
 from threatcode.agentcore import access_adapters as adapters
 from threatcode.agentcore.access_adapters import NodeArns
-from threatcode.agentcore.access_iam import EVERY_RESOURCE, PatternKind, shape_of
+from threatcode.agentcore.access_iam import EVERY_RESOURCE, PatternKind, PatternShape, shape_of
 from threatcode.iam.evaluate import Binding, Premises
 from threatcode.iam.match import Tri
 from threatcode.iam.policy import PolicyValue
-from threatcode.iam.roles import PARTITION_REFERENCE, RoleAssembly, RoleModel
+from threatcode.iam.roles import (
+    PARTITION_REFERENCE,
+    RoleAssembly,
+    RoleModel,
+    deployment_partition,
+)
 from threatcode.ir.values import NodeAttribute
 from threatcode.models.report import AgentBlastRadius, EntryKind, NotEvaluable
 from threatcode.models.threat import (
@@ -263,6 +276,7 @@ __all__ = [
     "MAX_PATH_THREATS_PER_ENTRY",
     "MAX_REACH_VISITS",
     "METADATA_AGENTS",
+    "METADATA_ASSUMPTIONS",
     "METADATA_CAPABILITY",
     "METADATA_CERTAINTY",
     "METADATA_CLASS",
@@ -341,6 +355,9 @@ METADATA_CERTAINTY: Final = "certainty"
 # of the entries that act with the role
 METADATA_EVIDENCE: Final = "evidence"
 METADATA_AGENTS: Final = "agents"
+# PathClass.UNSCOPED_GRANT, only where the finding rests on something its statements do
+# not say of themselves: those assumptions as PathAssumption.to_dict()
+METADATA_ASSUMPTIONS: Final = "assumptions"
 # PathClass.ROLE_NOT_EVALUABLE: the gaps of the role as NotEvaluable.to_dict()
 METADATA_REASONS: Final = "reasons"
 
@@ -690,17 +707,24 @@ _CONFINABLE_KINDS: Final = (PatternKind.LITERAL, PatternKind.GLOB)
 
 
 def grant_scope(
-    pattern: PolicyValue, target: Target, *, confined: bool = False
+    pattern: PolicyValue,
+    target: Target,
+    *,
+    confined: bool = False,
+    shape: PatternShape | None = None,
 ) -> GrantScope | None:
     """Classify one resource pattern of a grant against one target.
 
     The answer follows from ``iam.classify_resource(pattern)`` and
     ``threatcode.iam.roles.split_node_reference``, and from what the caller learned
-    from the matcher:
+    from the matcher and from the input:
 
     - the pattern is nothing but a reference to the target, or that reference with
       text around it that spells the target's own ARN, or followed by a sub-resource
-      suffix: ``TARGET``;
+      suffix: ``TARGET``. The text the input states for the ARN of the target is the
+      same as a reference to it: ``shape`` is how the caller read the pattern with the
+      ARNs the input states (``access_iam.Questions.shape``), and without it the
+      pattern is read by itself, where text names no node;
     - the pattern is anchored the same way to another node: None, it grants nothing on
       this target. That holds for an external target too, which is no node;
     - the pattern is text or a glob that is confined to the target: ``TARGET``.
@@ -718,7 +742,8 @@ def grant_scope(
     ``NotResource`` is always ``UNSCOPED``; the caller knows that it has an exclusion
     in hand, the pattern does not say. A pure function of its arguments.
     """
-    shape = shape_of(pattern)
+    if shape is None:
+        shape = shape_of(pattern)
     if shape.kind is PatternKind.ANCHORED:
         if target.kind is TargetKind.NODE and shape.node == target.address:
             return GrantScope.TARGET
@@ -920,6 +945,14 @@ class UnscopedGrant:
     ``role`` is the address of the role, ``evidence`` the grants (one per action the
     capability needs), ``certainty`` that of the weakest, and ``agents`` the addresses
     of the entries that act with the role, sorted.
+
+    A conditional finding says what it rests on, as a path does. What a statement
+    rests on (a Condition, a Deny that may apply, a pattern of which it cannot be told
+    whether it names the kind) is on its evidence entry. ``assumptions`` are what the
+    finding rests on beyond its statements: the open points of the capability catalog
+    (an action that lists no resource type and is granted on less than ``*``, an
+    update that names a role without the permission to pass it, a kind of target no
+    source settles). A definite finding rests on nothing and has none.
     """
 
     role: str
@@ -927,6 +960,7 @@ class UnscopedGrant:
     certainty: ReachCertainty
     evidence: tuple[GrantEvidence, ...]
     agents: tuple[str, ...]
+    assumptions: tuple[PathAssumption, ...] = ()
 
     def __post_init__(self) -> None:
         if self.certainty is ReachCertainty.UNKNOWN:
@@ -935,16 +969,24 @@ class UnscopedGrant:
             raise ValueError("an unscoped grant needs the statement it is in as evidence")
         if not self.agents:
             raise ValueError("a role no entry acts with raises no finding")
+        stated = bool(self.assumptions) or any(entry.assumptions for entry in self.evidence)
+        if self.certainty is ReachCertainty.CONDITIONAL and not stated:
+            raise ValueError("a conditional finding says what it rests on")
+        if self.certainty is ReachCertainty.DEFINITE and self.assumptions:
+            raise ValueError("a definite finding rests on no assumption")
 
     def to_metadata(self) -> dict[str, Any]:
         """The entries of ``Threat.metadata`` that carry this finding."""
-        return {
+        found: dict[str, Any] = {
             METADATA_CLASS: PathClass.UNSCOPED_GRANT.value,
             METADATA_CAPABILITY: self.capability,
             METADATA_CERTAINTY: self.certainty.value,
             METADATA_EVIDENCE: [entry.to_dict() for entry in self.evidence],
             METADATA_AGENTS: list(self.agents),
         }
+        if self.assumptions:
+            found[METADATA_ASSUMPTIONS] = [entry.to_dict() for entry in self.assumptions]
+        return found
 
 
 @dataclass(frozen=True)
@@ -1036,27 +1078,6 @@ def targets(graph: InfraGraph, catalog: CapabilityCatalog) -> tuple[Target, ...]
     return tuple(found)
 
 
-# A partition, where an ARN names one. Every partition AWS has starts with "aws".
-_PARTITION: Final = re.compile(r"\barn:(aws(?:-[a-z]+)*):")
-_DEFAULT_PARTITION: Final = "aws"
-
-
-def _partitions(graph: InfraGraph) -> set[str]:
-    """The partitions the literal ARNs of the input name, wherever they stand."""
-    found: set[str] = set()
-    pending: list[object] = [node.properties for node in graph.nodes.values()]
-    while pending:
-        value = pending.pop()
-        if isinstance(value, str):
-            if "arn:" in value:
-                found.update(_PARTITION.findall(value))
-        elif isinstance(value, Mapping):
-            pending.extend(value.values())
-        elif isinstance(value, (list, tuple)):
-            pending.extend(value)
-    return found
-
-
 def analysis_premises(graph: InfraGraph, *, arns: NodeArns | None = None) -> Premises:
     """What every question to the evaluator may take as given.
 
@@ -1073,6 +1094,10 @@ def analysis_premises(graph: InfraGraph, *, arns: NodeArns | None = None) -> Pre
       another partition, so a statement that names another partition than the
       deployment's grants nothing, and a template is taken to be deployed where its own
       ARNs point. When the literal ARNs name more than one partition, nothing is bound.
+      The partition is the one role assembly reads its managed policy ARNs with
+      (``threatcode.iam.roles.deployment_partition``): one function says where the
+      input is deployed, and it reads properties that share or contain themselves in
+      the time they take in memory.
 
     Never bound: the account and the region. A literal account or region in a pattern
     matches a node only under an assumption that it is the deployment's own
@@ -1087,9 +1112,8 @@ def analysis_premises(graph: InfraGraph, *, arns: NodeArns | None = None) -> Pre
     """
     source: NodeArns = arns if arns is not None else adapters.RoleArns()
     bindings: dict[str, Binding] = {}
-    partitions = _partitions(graph)
-    if len(partitions) <= 1:
-        partition = next(iter(partitions), _DEFAULT_PARTITION)
+    partition = deployment_partition(graph)
+    if partition is not None:
         bindings[PARTITION_REFERENCE] = Binding(PARTITION_REFERENCE, partition)
     nodes = [node for _, node in sorted(graph.nodes.items())]
     for binding in source.bindings(nodes):

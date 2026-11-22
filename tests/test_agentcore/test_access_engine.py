@@ -543,3 +543,308 @@ class TestBeforeTheOtherStreamsLand:
         }
         found = [threat for threat in report.threats if threat.source is ThreatSource.PATH]
         assert {threat.rule_id for threat in found} == {ROLE_NOT_EVALUABLE_RULE_ID}
+
+
+# -- Properties built to be expensive ------------------------------------------------------------
+
+
+class Counted(list[Any]):
+    """A list that counts how often it is looked into, and stops a walk that never ends.
+
+    A walk that looks into a shared value once for every way that leads to it looks
+    into the lists of an alias bomb 2 ** 40 times. Past ``LIMIT`` looks the walk is
+    stopped with an error, so a test of it fails where it would otherwise never return.
+    """
+
+    looks = 0
+    LIMIT = 100_000
+
+    def __iter__(self) -> Any:
+        Counted.looks += 1
+        if Counted.looks > Counted.LIMIT:
+            raise AssertionError("the properties were walked more often than they hold values")
+        return super().__iter__()
+
+
+@pytest.fixture
+def counted() -> type[Counted]:
+    Counted.looks = 0
+    return Counted
+
+
+@pytest.fixture(scope="module")
+def engine() -> HybridEngine:
+    return HybridEngine()
+
+
+def partition_bound(graph: InfraGraph) -> object:
+    from threatcode.agentcore import access
+    from threatcode.iam.roles import PARTITION_REFERENCE
+
+    bound = {binding.ref: binding.text for binding in access.analysis_premises(graph).bindings}
+    return bound.get(PARTITION_REFERENCE)
+
+
+class TestPropertiesBuiltToBeExpensive:
+    """The access phase costs what the properties hold in memory, however they are shaped.
+
+    Properties that a caller hands over without copying them can share one value many
+    times over (a YAML alias bomb is 41 lists that read as 2 ** 40 leaves), nest it to
+    any depth, or contain themselves. The one place of the phase that reads every
+    property is where it asks which partition the input names
+    (``threatcode.iam.roles.deployment_partition``, which role assembly asks as well).
+    Each test puts such a value into the properties of the nodes of a real graph and
+    runs the engine; the phase must end, analyze every agent, and read each list once.
+    """
+
+    # The phase takes a tenth of a second on this input; the bound is there to fail a
+    # run that does not end, and is far above what a busy machine needs
+    SECONDS = 60.0
+
+    def _run(self, engine: HybridEngine, graph: InfraGraph) -> ThreatReport:
+        import time
+
+        start = time.perf_counter()
+        report = engine.analyze(graph)
+        assert time.perf_counter() - start < self.SECONDS
+        return report
+
+    def test_a_value_shared_many_times_over_is_read_once(
+        self, engine: HybridEngine, clean: ThreatReport, counted: type[Counted]
+    ) -> None:
+        """41 lists in memory, 2 ** 40 leaves for a walk that does not know it was there."""
+        bomb: Any = counted(["arn:aws-cn:s3:::elsewhere"])
+        for _ in range(40):
+            bomb = counted([bomb, bomb])
+        graph = shared()
+        for node in graph.nodes.values():
+            node.properties["Tags"] = bomb
+
+        report = self._run(engine, graph)
+
+        assert not_analyzed(report) == {}
+        assert [entry.agent for entry in report.agent_blast_radius] == [
+            entry.agent for entry in clean.agent_blast_radius
+        ]
+        assert partition_bound(graph) == "aws-cn"
+        # Each of the 41 lists once per reading of the properties, not once per leaf
+        assert counted.looks <= 41 * 8
+
+    def test_a_wide_graph_of_shared_values_is_read_once(
+        self, engine: HybridEngine, clean: ThreatReport, counted: type[Counted]
+    ) -> None:
+        """Many values that each hold all the others before them, on every node."""
+        shared_values: list[Any] = [counted(["arn:aws-us-gov:s3:::elsewhere"])]
+        for _ in range(300):
+            shared_values.append(counted(shared_values))
+        graph = shared()
+        for node in graph.nodes.values():
+            node.properties["Tags"] = {"All": shared_values, "Again": counted(shared_values)}
+
+        report = self._run(engine, graph)
+
+        assert not_analyzed(report) == {}
+        assert len(report.agent_blast_radius) == len(clean.agent_blast_radius)
+        assert partition_bound(graph) == "aws-us-gov"
+        assert counted.looks <= 302 * 8
+
+    def test_a_value_nested_deeper_than_the_interpreter_recurses_is_read(
+        self, engine: HybridEngine, clean: ThreatReport
+    ) -> None:
+        deep: Any = ["arn:aws-cn:s3:::at-the-bottom"]
+        for _ in range(100_000):
+            deep = [deep]
+        graph = shared()
+        next(iter(graph.nodes.values())).properties["Tags"] = deep
+
+        report = self._run(engine, graph)
+
+        assert not_analyzed(report) == {}
+        assert len(report.agent_blast_radius) == len(clean.agent_blast_radius)
+        # The ARN at the bottom was reached: it is the one partition the input names
+        assert partition_bound(graph) == "aws-cn"
+
+    def test_properties_that_contain_themselves_are_read_once(
+        self, engine: HybridEngine, clean: ThreatReport, counted: type[Counted]
+    ) -> None:
+        loop: Any = counted(["arn:aws-cn:s3:::elsewhere"])
+        loop.append(loop)
+        loop.append({"Self": loop, "Items": counted([loop, loop])})
+        graph = shared()
+        for node in graph.nodes.values():
+            node.properties["Tags"] = loop
+
+        report = self._run(engine, graph)
+
+        assert not_analyzed(report) == {}
+        assert len(report.agent_blast_radius) == len(clean.agent_blast_radius)
+        assert partition_bound(graph) == "aws-cn"
+        assert counted.looks <= 2 * 8
+
+    def test_the_findings_are_what_they_are_without_the_expensive_value(
+        self, engine: HybridEngine, clean: ThreatReport, counted: type[Counted]
+    ) -> None:
+        """The value names no partition and no resource: nothing about the agents changes."""
+        bomb: Any = counted(["no ARN here"])
+        for _ in range(40):
+            bomb = counted([bomb, bomb])
+        graph = shared()
+        for node in graph.nodes.values():
+            node.properties["Tags"] = bomb
+
+        report = self._run(engine, graph)
+
+        def paths(found: ThreatReport) -> list[tuple[str, str]]:
+            return sorted((t.rule_id, t.id) for t in found.threats if t.source is ThreatSource.PATH)
+
+        assert paths(report) == paths(clean)
+        assert not_analyzed(report) == {}
+
+
+# -- A fact key that the configuration of a plan assigns -----------------------------------------
+
+
+def said_of(engine: HybridEngine, graph: InfraGraph) -> dict[str, Any]:
+    """What a scan says: the edges of the graph and every threat, by rule and resource."""
+    report = engine.analyze(graph)
+    return {
+        "edges": sorted(
+            (edge.source, edge.target, edge.edge_type.value, edge.crosses_trust_boundary)
+            for edge in graph.edges
+        ),
+        "threats": sorted(
+            (threat.rule_id or threat.source.value, threat.resource_address, threat.title)
+            for threat in report.threats
+        ),
+        "paths": sorted(t.id for t in report.threats if t.source is ThreatSource.PATH),
+    }
+
+
+class TestAFactKeyTheConfigurationAssigns:
+    """``_tc`` holds derived facts. An input that writes one adds no edge and no finding.
+
+    The values under a ``_tc`` of the input are dropped by the normalizer. In a
+    Terraform plan the configuration can assign the key as well, with an expression
+    that reads another resource. The resolver made a dependency of that read, the
+    graph an edge, and the engine a boundary finding for the edge. The plan parser now
+    takes such an argument out before the resolver reads the configuration.
+    """
+
+    GATEWAY = "anonymous_gateway"
+    ROLE = "aws_iam_role.gateway"
+    TARGET = "aws_bedrockagentcore_gateway_target.partner_tools"
+
+    @staticmethod
+    def _plan(name: str) -> dict[str, Any]:
+        from tests.test_agentcore import test_normalize_support as support
+
+        return support.loaded(name, "plan.json")
+
+    @staticmethod
+    def _graph(plan: dict[str, Any]) -> InfraGraph:
+        from threatcode.parsers.terraform_plan import TerraformPlanParser
+
+        return InfraGraph.from_parsed(TerraformPlanParser().parse(plan))
+
+    def _planted(self) -> dict[str, Any]:
+        """The role is given a ``_tc`` that reads the target: a read the stack does not have."""
+        plan = self._plan(self.GATEWAY)
+        reads = {"references": [f"{self.TARGET}.target_id", self.TARGET]}
+        for resource in plan["configuration"]["root_module"]["resources"]:
+            if resource["address"] == self.ROLE:
+                resource["expressions"][TC_KEY] = reads
+        for resource in plan["planned_values"]["root_module"]["resources"]:
+            if resource["address"] == self.ROLE:
+                resource["values"][TC_KEY] = {"kind": "runtime", "inbound_auth": "none"}
+        for change in plan["resource_changes"]:
+            if change["address"] == self.ROLE:
+                change["change"]["after_unknown"][TC_KEY] = True
+        return plan
+
+    def test_it_adds_no_edge_and_no_finding(self, engine: HybridEngine) -> None:
+        clean = self._graph(self._plan(self.GATEWAY))
+        planted = self._graph(self._planted())
+
+        assert said_of(engine, planted) == said_of(engine, clean)
+        assert (self.ROLE, self.TARGET) not in {(e.source, e.target) for e in planted.edges}
+        assert not [path for path in planted.nodes[self.ROLE].references if TC_KEY in path]
+
+    def test_a_real_argument_that_reads_the_same_resource_is_still_a_dependency(self) -> None:
+        """The control: the read counts when an argument of the resource makes it."""
+        plan = self._plan(self.GATEWAY)
+        for resource in plan["configuration"]["root_module"]["resources"]:
+            if resource["address"] == self.ROLE:
+                resource["expressions"]["description"] = {
+                    "references": [f"{self.TARGET}.target_id", self.TARGET]
+                }
+
+        graph = self._graph(plan)
+
+        assert (self.ROLE, self.TARGET) in {(edge.source, edge.target) for edge in graph.edges}
+
+    def test_it_adds_nothing_inside_a_module_either(self, engine: HybridEngine) -> None:
+        plan = self._plan("nested_module")
+        planted = self._plan("nested_module")
+        agent = planted["configuration"]["root_module"]["module_calls"]["agent"]["module"]
+        inner = agent["module_calls"]["role"]["module"]
+        (role,) = [r for r in inner["resources"] if r["address"] == "aws_iam_role.this"]
+        key = "aws_kms_key.memory"
+        role["expressions"][TC_KEY] = {"references": [f"{key}.arn", key]}
+        (memory,) = [r for r in agent["resources"] if r["type"] == "aws_bedrockagentcore_memory"]
+        memory["expressions"][TC_KEY] = {"references": ["var.name"]}
+
+        assert said_of(engine, self._graph(planted)) == said_of(engine, self._graph(plan))
+
+    def test_the_plan_that_was_handed_over_is_not_changed(self) -> None:
+        import copy
+
+        from threatcode.parsers import terraform_plan
+
+        planted = self._planted()
+        before = copy.deepcopy(planted)
+
+        cleaned = terraform_plan._without_planted_arguments(planted)
+
+        assert planted == before
+        assert cleaned is not planted
+        (role,) = [
+            resource
+            for resource in cleaned["configuration"]["root_module"]["resources"]
+            if resource["address"] == self.ROLE
+        ]
+        assert TC_KEY not in role["expressions"] and "name" in role["expressions"]
+        # Everything that holds no such key is shared, not copied
+        assert cleaned["planned_values"] is planted["planned_values"]
+
+    def test_a_plan_without_the_key_is_handed_on_as_it_is(self) -> None:
+        from threatcode.parsers import terraform_plan
+
+        for name in ("anonymous_gateway", "nested_module", "deployed_stack"):
+            plan = self._plan(name)
+            assert terraform_plan._without_planted_arguments(plan) is plan
+        for odd in ({}, {"configuration": 5}, {"configuration": {"root_module": []}}):
+            assert terraform_plan._without_planted_arguments(odd) is odd
+
+    def test_a_module_that_many_calls_share_or_that_holds_itself_is_read_once(self) -> None:
+        """A configuration built in memory: 60 calls of one module at every level, and a loop."""
+        from threatcode.parsers import terraform_plan
+
+        leaf: dict[str, Any] = {
+            "resources": [{"address": "aws_a.x", "expressions": {TC_KEY: {"references": ["a.b"]}}}]
+        }
+        module: dict[str, Any] = leaf
+        for _ in range(30):
+            module = {"module_calls": {f"call{n}": {"module": module} for n in range(60)}}
+        loop: dict[str, Any] = {"resources": [], "module_calls": {}}
+        loop["module_calls"]["again"] = {"module": loop}
+        module["module_calls"]["loop"] = {"module": loop}
+
+        cleaned = terraform_plan._without_planted_arguments(
+            {"configuration": {"root_module": module}}
+        )
+
+        found = cleaned["configuration"]["root_module"]
+        for _ in range(30):
+            found = found["module_calls"]["call0"]["module"]
+        assert found["resources"] == [{"address": "aws_a.x", "expressions": {}}]
+        assert leaf["resources"][0]["expressions"] != {}

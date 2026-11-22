@@ -48,20 +48,6 @@
     ],
     "terraform": [
       {
-        "rule_id": "AGENTCORE_PATH_RUNTIME_EXEC",
-        "entry": "aws_bedrockagentcore_agent_runtime.ops",
-        "target": "aws_bedrockagentcore_agent_runtime.ledger",
-        "hops": [
-          [
-            "aws_bedrockagentcore_agent_runtime.ops",
-            "aws_bedrockagentcore_agent_runtime.ledger",
-            "assume",
-            "runtime.exec"
-          ]
-        ],
-        "certainty": "definite"
-      },
-      {
         "rule_id": "AGENTCORE_PATH_SECRETS_READ",
         "entry": "aws_bedrockagentcore_agent_runtime.ops",
         "target": "aws_secretsmanager_secret.ledger",

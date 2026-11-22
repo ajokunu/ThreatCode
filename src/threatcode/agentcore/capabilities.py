@@ -206,7 +206,9 @@ class GateBasis(str, Enum):
     RESOURCE_POLICY = "resource_policy"
     """The resource policy attached to the target; ``RESOURCE_POLICY`` says how."""
     OWNERSHIP = "ownership"
-    """Whether the target is the entry itself or a resource its properties refer to."""
+    """Whether the target is one of the entry's own targets: the entry itself, or a node
+    its properties refer to directly that is not itself a runtime, a harness or a
+    gateway (``threatcode.agentcore.access.own_targets``)."""
 
 
 @dataclass(frozen=True)
@@ -367,11 +369,16 @@ GATES: Mapping[Gate, GateInfo] = MappingProxyType(
             facts=RESOURCE_POLICY.facts,
         ),
         Gate.TARGET_IS_NOT_OWN: GateInfo(
-            "The target is not the entry itself nor a resource its properties refer to.",
+            "The target is not one of the entry's own targets. An entry's own targets are "
+            "the entry itself and every node its properties refer to directly that is not "
+            "itself a runtime, a harness or a gateway: another agent, or a gateway, is "
+            "never the entry's own, however the entry names it.",
             GateBasis.OWNERSHIP,
         ),
         Gate.TARGET_IS_OWN: GateInfo(
-            "The target is the entry itself or a resource its properties refer to.",
+            "The target is one of the entry's own targets: the entry itself, or a node its "
+            "properties refer to directly that is not itself a runtime, a harness or a "
+            "gateway.",
             GateBasis.OWNERSHIP,
         ),
     }

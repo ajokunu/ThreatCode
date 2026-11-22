@@ -202,8 +202,10 @@ class Reach:
 
     ``target`` is a node address or an external target id. ``role`` is the address of
     the role whose grant gives the reach: the agent's own role when ``hops`` is 1, the
-    last role gained otherwise. ``own`` says that the target is the agent itself or a
-    node its properties refer to directly, which makes the reach inventory. ``threat_id``
+    last role gained otherwise. ``own`` says that the target is one of the agent's own
+    targets, which makes the reach inventory: the agent itself, or a node its
+    properties refer to directly that is not itself a runtime, a harness or a gateway.
+    Another agent, and a gateway, is never the agent's own. ``threat_id``
     is the id of the path threat that reports this reach, and empty when no threat
     does: for an own target, for a grant scoped to exactly the target, for unknown
     certainty, and for a reach past the cap on path threats.

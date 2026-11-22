@@ -8,7 +8,7 @@ from typing import Any
 import networkx as nx
 
 from threatcode.agentcore.normalize import TC_KEY, with_facts, without_facts
-from threatcode.exceptions import ThreatCodeError
+from threatcode.exceptions import ParseError, ThreatCodeError
 from threatcode.iam.roles import RoleAssembly
 from threatcode.ir._build import unreadable_properties
 from threatcode.ir.edges import EdgeType, InfraEdge
@@ -48,6 +48,45 @@ def register_containment_hint(property_name: str, target_type: str) -> None:
 
 def _all_containment_hints() -> list[tuple[str, str]]:
     return list(_BUILTIN_CONTAINMENT_HINTS) + _custom_containment_hints
+
+
+# What a value that is not text is, in the words of the formats that are parsed
+_WRITTEN_AS = {
+    "int": "a number",
+    "float": "a number",
+    "bool": "a boolean",
+    "list": "a list",
+    "tuple": "a list",
+    "dict": "an object",
+    "NoneType": "null",
+}
+
+
+def _require_text(resource: ParsedResource) -> None:
+    """Refuse a resource whose type or address is not text.
+
+    The graph keys its nodes by address, sorts them and hands them to everything that
+    follows, and it reads the type as text. An input can state anything where a parser
+    reads the two: a plan whose ``address`` is a number, a list or an object. A parser
+    keeps such a resource, because what it holds can still be read. It cannot be a
+    node, and it cannot be named in a report, so it cannot be listed as not evaluated
+    either: the input is refused here, where every resource of every parser enters the
+    graph, before a value that is not text reaches anything that would fail on it.
+
+    Raises:
+        ParseError: if the type or the address of the resource is not text.
+    """
+    for label, value in (("type", resource.resource_type), ("address", resource.address)):
+        if isinstance(value, str):
+            continue
+        other = resource.address if label == "type" else resource.resource_type
+        named = f" ({other})" if isinstance(other, str) and other else ""
+        found = _WRITTEN_AS.get(type(value).__name__, type(value).__name__)
+        raise ParseError(
+            f"The {label} of a resource{named} is not text but {found}. The input is not "
+            "what the tool that writes this format writes, and a resource without a "
+            f"{label} that is text cannot be named in a report, so nothing was analyzed."
+        )
 
 
 class InfraGraph:
@@ -196,6 +235,7 @@ class InfraGraph:
                 node.properties = _without_facts_named(node.properties, PASS_FACTS)
 
     def _add_resource(self, resource: ParsedResource) -> None:
+        _require_text(resource)
         if len(self._nodes) >= MAX_NODES:
             raise ThreatCodeError(
                 f"Infrastructure graph exceeds {MAX_NODES} node limit. "

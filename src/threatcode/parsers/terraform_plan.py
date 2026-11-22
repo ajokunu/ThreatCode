@@ -33,6 +33,7 @@ import logging
 from typing import Any
 
 from threatcode.agentcore.normalize import (  # stream NORMALIZE
+    TC_KEY,
     Dialect,
     KnownText,
     link_facts,
@@ -72,6 +73,74 @@ def _planned_text(instances: list[PlannedInstance]) -> KnownText:
     return known_text
 
 
+# stream ACCESS-2
+def _without_planted_arguments(data: dict[str, Any]) -> dict[str, Any]:
+    """The plan without what its configuration assigns to the reserved key ``_tc``.
+
+    ``_tc`` holds the facts this tool derives; no resource of a provider has such an
+    argument, and one in the input is dropped wherever it is read
+    (``threatcode.agentcore.normalize.without_facts``). The values and what was
+    resolved from them are cleaned after the resolver. What the configuration assigns
+    is cleaned here, before it: the resolver works the dependencies of a resource out
+    from everything its configuration reads, so an expression under ``_tc`` that is
+    left in adds a dependency, the graph an edge for it, and the engine a boundary
+    finding for the edge, all from an argument that does not exist.
+
+    The plan itself is not changed. It is returned as it is when no resource of its
+    configuration has the key, which is every plan Terraform writes; otherwise the
+    result shares everything with it but the mappings on the way to those resources.
+    """
+    configuration = data.get("configuration")
+    if not isinstance(configuration, dict):
+        return data
+    root = configuration.get("root_module")
+    cleaned = _module_without_planted_arguments(root, 0, {})
+    if cleaned is root:
+        return data
+    return {**data, "configuration": {**configuration, "root_module": cleaned}}
+
+
+def _module_without_planted_arguments(module: Any, depth: int, done: dict[int, Any]) -> Any:
+    """One module of a configuration, and the modules it calls; see the caller.
+
+    ``done`` holds each module that was looked at by its identity, so a module that a
+    plan built in memory shares between many calls is read once. Modules nested deeper
+    than the resolver follows them are left as they are.
+    """
+    if not isinstance(module, dict) or depth > MAX_MODULE_DEPTH:
+        return module
+    if id(module) in done:
+        return done[id(module)]
+    # A module that contains itself is not followed round the circle
+    done[id(module)] = module
+    changed: dict[str, Any] = {}
+    resources = module.get("resources")
+    if isinstance(resources, list):
+        kept = [_resource_without_planted_arguments(resource) for resource in resources]
+        if any(new is not old for new, old in zip(kept, resources)):
+            changed["resources"] = kept
+    calls = module.get("module_calls")
+    if isinstance(calls, dict):
+        cleaned_calls: dict[Any, Any] = {}
+        for name, call in calls.items():
+            inner = call.get("module") if isinstance(call, dict) else None
+            cleaned = _module_without_planted_arguments(inner, depth + 1, done)
+            cleaned_calls[name] = call if cleaned is inner else {**call, "module": cleaned}
+        if any(cleaned_calls[name] is not calls[name] for name in calls):
+            changed["module_calls"] = cleaned_calls
+    result = {**module, **changed} if changed else module
+    done[id(module)] = result
+    return result
+
+
+def _resource_without_planted_arguments(resource: Any) -> Any:
+    expressions = resource.get("expressions") if isinstance(resource, dict) else None
+    if not isinstance(expressions, dict) or TC_KEY not in expressions:
+        return resource
+    kept = {name: value for name, value in expressions.items() if name != TC_KEY}
+    return {**resource, "expressions": kept}
+
+
 class TerraformPlanParser(BaseParser):
     """Parse output of `terraform show -json <planfile>`.
 
@@ -94,7 +163,9 @@ class TerraformPlanParser(BaseParser):
 
         instances: list[PlannedInstance] = [planned_instance(res) for res, _ in planned]
         budget = budget_for(data, self._budget_limit)
-        resolver = PlanResolver(data, instances, budget)
+        # stream ACCESS-2: a _tc that the configuration assigns is no argument, so the
+        # resolver does not see it: what it reads is no reference and no dependency
+        resolver = PlanResolver(_without_planted_arguments(data), instances, budget)
         # stream NORMALIZE: the text the plan states for the attributes of each instance
         known_text = _planned_text(instances)
 

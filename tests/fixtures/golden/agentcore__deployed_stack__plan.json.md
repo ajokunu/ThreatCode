@@ -161,5 +161,4 @@ What each agent can reach if it is prompt-injected, or called by anyone when it 
 | Capability | Target | Certainty | Role | Hops | Finding |
 | --- | --- | --- | --- | --- | --- |
 | `runtime.exec` | `aws_bedrockagentcore_agent_runtime.ledger` | definite | `aws_iam_role.ops` | 1 | - |
-| `runtime.exec` | `aws_bedrockagentcore_agent_runtime.ops` | unknown | `aws_iam_role.ops` | 1 | own resource |
 | `secrets.read` | `aws_secretsmanager_secret.ledger` | definite | `aws_iam_role.ledger` | 2 | `fbd73af6d102` |

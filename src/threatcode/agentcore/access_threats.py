@@ -214,7 +214,8 @@ def _unscoped_threat(
     metadata = _catalog_metadata(capability)
     base = capability.severity if capability is not None else _FALLBACK_SEVERITY
     rule_id = path_rule_id(PathClass.UNSCOPED_GRANT, grant.capability)
-    assumptions = [assumption for entry in grant.evidence for assumption in entry.assumptions]
+    assumptions = [*grant.assumptions]
+    assumptions.extend(assumption for entry in grant.evidence for assumption in entry.assumptions)
     description = (
         f"The role {grant.role} holds {grant.capability} through a grant that is not "
         f"confined to named resources: {_cited(grant.evidence)}.{_summary(metadata)} It is "

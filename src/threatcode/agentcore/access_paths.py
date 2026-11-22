@@ -700,6 +700,7 @@ def run(
                         certainty=hold.certainty,
                         evidence=hold.evidence,
                         agents=tuple(sorted(agents[address])),
+                        assumptions=hold.assumptions,
                     )
                 )
     return AccessAnalysis(

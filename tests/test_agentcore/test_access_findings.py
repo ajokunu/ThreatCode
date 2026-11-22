@@ -21,7 +21,13 @@ import pytest
 
 from tests.test_agentcore import test_normalize_support as support
 from threatcode import iam
-from threatcode.agentcore import access, access_adapters, access_catalog, snapshots
+from threatcode.agentcore import (
+    access,
+    access_adapters,
+    access_catalog,
+    access_reach,
+    snapshots,
+)
 from threatcode.agentcore.access import Relation
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.iam.policy import Known, PolicyValue
@@ -1284,3 +1290,135 @@ class TestADenyOnAnArnAndAWildcard:
                 "browser",
             }
         )
+
+
+# -- A conditional finding about a role says why ---------------------------------------------------
+
+AC_ACTION = "bedrock-agentcore:"
+
+
+def role_findings(report: ThreatReport) -> dict[str, Any]:
+    """The role-level findings by capability."""
+    return {
+        threat.metadata["capability"]: threat
+        for threat in report.threats
+        if threat.rule_id.startswith(UNSCOPED_GRANT_RULE_PREFIX)
+    }
+
+
+def stated_reasons(threat: Any) -> list[tuple[str, str]]:
+    """What a role-level finding rests on: kind and subject, of the finding and its statements."""
+    found = [(entry["kind"], entry["subject"]) for entry in threat.metadata.get("assumptions", [])]
+    for cited in threat.metadata["evidence"]:
+        found += [(entry["kind"], entry["subject"]) for entry in cited.get("assumptions", [])]
+    return found
+
+
+class TestAConditionalRoleFindingSaysWhy:
+    """Every way a wildcard grant comes out conditional names the reason.
+
+    The open points of the capability catalog made such a finding conditional without
+    a word: an action that lists no resource type and is granted on less than ``*``,
+    an update that names a role without a wildcard to pass it, a kind of target no
+    source settles, and what a capability needs beside its target. Each is named by
+    the assumption the catalog words for it, in the metadata and in the description.
+    """
+
+    BROWSER = [AC_ACTION + "StartBrowserSession", AC_ACTION + "ConnectBrowserAutomationStream"]
+    CREATE = [
+        AC_ACTION + "CreateCodeInterpreter",
+        AC_ACTION + "StartCodeInterpreterSession",
+        AC_ACTION + "InvokeCodeInterpreter",
+    ]
+    CASES: dict[str, tuple[list[dict[str, Any]], str, str]] = {
+        "an action without a resource type, on a glob": (
+            [allow(BROWSER, sub(STACK + "browser-custom/*"))],
+            "browser.drive",
+            "unlisted-action-scoped-grant",
+        ),
+        "an update that names a role, without a wildcard to pass it": (
+            [allow(AC_ACTION + "UpdateAgentRuntime", sub(STACK + "runtime/*"))],
+            "control.tamper",
+            "update-without-pass-role",
+        ),
+        "a command on harnesses": (
+            [allow(AC_ACTION + "InvokeAgentRuntimeCommand", sub(STACK + "harness/*"))],
+            "runtime.exec",
+            "command-on-harness-arn",
+        ),
+        "a create action without a resource type, beside the target": (
+            [allow(CREATE, sub(STACK + "code-interpreter-custom/*")), allow("iam:PassRole", "*")],
+            "iam.pass_role_create",
+            "unlisted-action-scoped-grant",
+        ),
+    }
+
+    @staticmethod
+    def agent(*statements: dict[str, Any]) -> dict[str, Any]:
+        return template(Role=role(*statements), Agent=runtime("Role"))
+
+    @pytest.mark.parametrize("case", sorted(CASES))
+    def test_the_open_point_is_named(self, engine: HybridEngine, case: str) -> None:
+        statements, capability, open_point = self.CASES[case]
+
+        finding = role_findings(scan(engine, self.agent(*statements)))[capability]
+
+        assert finding.metadata["certainty"] == CONDITIONAL
+        assert stated_reasons(finding) == [(AssumptionKind.OPEN_QUESTION.value, open_point)]
+        (reason,) = finding.metadata["assumptions"]
+        # The sentence of the catalog is what the finding shows
+        assert f"It holds if: {reason['text']}" in finding.description
+
+    def test_the_same_grants_on_everything_are_definite_and_rest_on_nothing(
+        self, engine: HybridEngine
+    ) -> None:
+        report = scan(
+            engine,
+            self.agent(
+                allow([*self.BROWSER, AC_ACTION + "UpdateAgentRuntime", *self.CREATE], "*"),
+                allow("iam:PassRole", "*"),
+            ),
+        )
+        found = role_findings(report)
+
+        for capability in ("browser.drive", "control.tamper", "iam.pass_role_create"):
+            assert found[capability].metadata["certainty"] == DEFINITE
+            assert "assumptions" not in found[capability].metadata
+            assert "It holds if" not in found[capability].description
+
+    def test_an_update_with_a_wildcard_to_pass_the_role_is_definite(
+        self, engine: HybridEngine
+    ) -> None:
+        report = scan(
+            engine,
+            self.agent(
+                allow(AC_ACTION + "UpdateAgentRuntime", sub(STACK + "runtime/*")),
+                allow("iam:PassRole", "*"),
+            ),
+        )
+
+        assert role_findings(report)["control.tamper"].metadata["certainty"] == DEFINITE
+
+    def test_no_conditional_role_finding_of_a_fixture_is_without_a_reason(self) -> None:
+        """Every fixture in every form: a reason of its own, never the one for no reason."""
+        fallback = access_reach._NOT_FOR_CERTAIN.text
+        seen = 0
+        for name in support.NAMES:
+            for form in support.FORMS.values():
+                for finding in role_findings(support.report(name, form)).values():
+                    if finding.metadata["certainty"] != CONDITIONAL:
+                        assert not stated_reasons(finding), (name, form)
+                        continue
+                    seen += 1
+                    assert stated_reasons(finding), (name, form, finding.rule_id)
+                    assert "It holds if: " in finding.description
+                    assert fallback not in finding.description
+        assert seen >= 30
+
+    def test_the_cases_here_never_fall_back_on_the_reason_for_no_reason(
+        self, engine: HybridEngine
+    ) -> None:
+        fallback = access_reach._NOT_FOR_CERTAIN.text
+        for statements, _, _ in self.CASES.values():
+            for threat in scan(engine, self.agent(*statements)).threats:
+                assert fallback not in threat.description

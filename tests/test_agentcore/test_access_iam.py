@@ -34,6 +34,7 @@ from threatcode.agentcore.access_iam import (
     PatternKind,
     PatternShape,
     Questions,
+    StatedArns,
     StepBudget,
     proposed_assumptions,
     references_in,
@@ -961,3 +962,121 @@ class TestAnArnAndAWildcard:
         assert not access_iam._Asked("RuntimeB", under=True).keeps(anchor)
         # What lies under a parent of what is asked about is still matched by it
         assert access_iam._Asked("Endpoint", frozenset({"RuntimeA"})).keeps(anchor)
+
+
+class TestArnsTheInputStatesAsText:
+    """``StatedArns`` and ``shape_of`` with it: text that is the ARN of a node names the node.
+
+    A plan over deployed infrastructure holds the ARN of what exists as text. A pattern
+    that is such a text, or begins with one, is read as the same pattern written with a
+    reference to the node.
+    """
+
+    RUNTIME = "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/agent-0123456789"
+    ENGINE = "arn:aws:bedrock-agentcore:us-east-1:123456789012:policy-engine/guard-0123456789"
+    POLICY = f"{ENGINE}/policy/rule-0123456789"
+    SECRET = "arn:aws:secretsmanager:us-east-1:123456789012:secret:finance/ledger-Q2v8Lm"
+    STATED = StatedArns({RUNTIME: "Runtime", ENGINE: "Engine", POLICY: "Policy", SECRET: "Secret"})
+
+    @pytest.mark.parametrize(
+        ("written", "shape"),
+        [
+            # The ARN alone names the node and nothing else
+            (RUNTIME, PatternShape(ANCHORED, "Runtime", exact=True)),
+            # Followed by a separator: something under the node, one thing or all
+            (f"{RUNTIME}/runtime-endpoint/*", PatternShape(ANCHORED, "Runtime", exact=False)),
+            (f"{RUNTIME}/runtime-endpoint/live", PatternShape(ANCHORED, "Runtime", exact=False)),
+            (f"{SECRET}:AWSCURRENT", PatternShape(ANCHORED, "Secret", exact=False)),
+            # Followed by a wildcard: a glob that begins as the node does
+            (f"{RUNTIME}*", PatternShape(PatternKind.GLOB, "Runtime")),
+            (f"{RUNTIME}?", PatternShape(PatternKind.GLOB, "Runtime")),
+            # Text that only starts with the same characters is another resource
+            (f"{RUNTIME}zz", PatternShape(PatternKind.LITERAL)),
+            (f"{RUNTIME}zz/*", PatternShape(PatternKind.GLOB)),
+            (RUNTIME[:-1], PatternShape(PatternKind.LITERAL)),
+            (f"{RUNTIME[:-3]}*", PatternShape(PatternKind.GLOB)),
+            # The longest ARN the text begins with is the node it is about
+            (POLICY, PatternShape(ANCHORED, "Policy", exact=True)),
+            (f"{ENGINE}/policy/*", PatternShape(ANCHORED, "Engine", exact=False)),
+            (f"{ENGINE}/policy/other-0123456789", PatternShape(ANCHORED, "Engine", exact=False)),
+            (ENGINE, PatternShape(ANCHORED, "Engine", exact=True)),
+            # Every resource is every resource
+            ("*", PatternShape(PatternKind.EVERYTHING)),
+        ],
+    )
+    def test_how_text_is_read_with_the_stated_arns(self, written: str, shape: PatternShape) -> None:
+        assert shape_of(PolicyValue.known(written), self.STATED) == shape
+
+    @pytest.mark.parametrize("written", [RUNTIME, f"{RUNTIME}/runtime-endpoint/*", f"{RUNTIME}*"])
+    def test_without_the_table_text_names_no_node(self, written: str) -> None:
+        assert shape_of(PolicyValue.known(written)).node == ""
+        assert shape_of(PolicyValue.known(written), StatedArns()).node == ""
+
+    def test_a_reference_is_read_as_before(self) -> None:
+        assert shape_of(MEMORY_A, self.STATED) == PatternShape(ANCHORED, "MemoryA", exact=True)
+        mixed = PolicyValue.of(self.RUNTIME, parameter_segment("Suffix"))
+        assert shape_of(mixed, self.STATED) == PatternShape(PatternKind.UNKNOWN)
+
+    def test_the_nodes_whose_arn_a_text_begins_with(self) -> None:
+        assert self.STATED.holders(self.POLICY) == (
+            ("Engine", "/policy/rule-0123456789"),
+            ("Policy", ""),
+        )
+        assert self.STATED.holders(f"{self.RUNTIME}/x") == (("Runtime", "/x"),)
+        assert self.STATED.holders(f"{self.RUNTIME}x") == ()
+        assert self.STATED.holders("arn:aws:s3:::bucket") == ()
+        assert self.STATED.node(self.RUNTIME) == "Runtime"
+        assert self.STATED.node(f"{self.RUNTIME}/x") == ""
+
+    def test_text_that_would_be_a_wildcard_is_no_stated_arn(self) -> None:
+        stated = StatedArns({"arn:aws:s3:::*": "Any", "": "Empty", "arn:aws:s3:::logs": "Logs"})
+
+        assert stated.node("arn:aws:s3:::*") == "" and stated.node("") == ""
+        assert stated.node("arn:aws:s3:::logs") == "Logs"
+        assert shape_of(PolicyValue.known("arn:aws:s3:::*"), stated) == PatternShape(
+            PatternKind.GLOB
+        )
+
+    def test_one_text_for_two_nodes_stands_for_the_first_by_address(self) -> None:
+        asking = _asking()
+        asking.same_resource(
+            {
+                "Second": PolicyValue.known(self.RUNTIME),
+                "First": PolicyValue.known(self.RUNTIME),
+                "Bucket": PolicyValue.of("arn:", PARTITION, ":s3:::orders"),
+                "MemoryA": MEMORY_A,
+            }
+        )
+
+        assert asking.stated.node(self.RUNTIME) == "First"
+        # The partition is bound, so the ARN of the bucket is text as well
+        assert asking.stated.node("arn:aws:s3:::orders") == "Bucket"
+        assert asking.shape(PolicyValue.known(f"{self.RUNTIME}/x")) == PatternShape(
+            ANCHORED, "First", exact=False
+        )
+        # A question about the second keeps what is anchored to the first
+        assert asking._about("Second", frozenset(), False).keeps((frozenset({"First"}), True))
+
+    def test_the_arn_and_a_wildcard_is_anchored_to_a_node_no_other_arn_begins_as(self) -> None:
+        written = PolicyValue.known(f"{self.RUNTIME}*")
+        sealed = frozenset({"Runtime"})
+
+        assert access_iam._anchor_of(written, sealed, self.STATED) == (sealed, None)
+        assert access_iam._anchor_of(written, frozenset(), self.STATED) is None
+        assert access_iam._anchor_of(written, sealed) is None
+        engine = PolicyValue.known(f"{self.ENGINE}*")
+        assert access_iam._anchor_of(engine, sealed, self.STATED) is None
+
+    def test_the_text_of_an_arn_is_an_anchor_like_a_reference(self) -> None:
+        exact = access_iam._anchor_of(PolicyValue.known(self.RUNTIME), stated=self.STATED)
+        beneath = access_iam._anchor_of(PolicyValue.known(f"{self.RUNTIME}/x"), stated=self.STATED)
+
+        assert exact == (frozenset({"Runtime"}), True)
+        assert beneath == (frozenset({"Runtime"}), False)
+        assert access_iam._anchor_of(PolicyValue.known(self.RUNTIME)) is None
+
+    def test_the_lookup_follows_the_lengths_in_the_table_and_not_the_text(self) -> None:
+        """A long text full of separators costs as many lookups as the table has lengths."""
+        text = self.RUNTIME + "/x" * 200_000
+
+        assert self.STATED.holders(text) == (("Runtime", "/x" * 200_000),)
