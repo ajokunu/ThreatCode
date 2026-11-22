@@ -11,15 +11,23 @@ the access analysis (``ThreatSource.PATH``). They differ in three ways:
   address), with the hop's capability, certainty and grants in its properties. The
   input has no file positions for a hop, so no location of a flow is physical, and no
   viewer is promised to draw it.
+- Several path findings share a rule and a location: one entry reaches several targets
+  with one capability. Each carries a fingerprint of its own (``_path_fingerprint``), so
+  a code-scanning service does not merge them into one alert. GitHub's documentation
+  ("SARIF support for code scanning") says that code scanning uses
+  ``partialFingerprints`` when they exist and "only uses the
+  ``primaryLocationLineHash``", so that is the key written.
 - What was not evaluated (``ThreatReport.not_evaluable``) is listed as tool execution
   notifications of the invocation, whatever severity filter was applied to the
-  results.
+  results: at level ``error`` when the entry leaves the scan incomplete, ``warning``
+  when its answer lies outside the input.
 
 A report without any of this is written exactly as before.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import Any
@@ -182,6 +190,7 @@ def _threat_to_result(threat: Threat, rule_id: str, rule_index: int) -> dict[str
         },
     }
     if threat.path is not None:
+        result["partialFingerprints"] = _path_fingerprint(rule_id, threat.path)
         result["codeFlows"] = [_code_flow(threat.path)]
         result["properties"].update(
             {
@@ -274,6 +283,25 @@ def _capability_words(suffix: str) -> str:
     return suffix.lower().replace("_", " ")
 
 
+def _path_fingerprint(rule_id: str, path: AttackPath) -> dict[str, str]:
+    """The ``partialFingerprints`` of a path result.
+
+    It is derived from the parts the threat id is derived from
+    (``threatcode.models.threat.path_threat_id``): the rule id, the entry, the target and
+    the capability. So it is stable across runs, stays the same when the path to the
+    target becomes shorter or surer, and differs between two results whenever their ids
+    do. The value has the form of GitHub's own line hashes: hexadecimal digits, a colon
+    and an occurrence number, which is always 1 because the parts identify the result.
+    """
+    seed = json.dumps(
+        ["fingerprint", rule_id, path.entry, path.target, path.capability],
+        ensure_ascii=True,
+        separators=(",", ":"),
+    )
+    digest = hashlib.sha256(seed.encode("ascii")).hexdigest()[:16]
+    return {"primaryLocationLineHash": f"{digest}:1"}
+
+
 def _code_flow(path: AttackPath) -> dict[str, Any]:
     """The hops of a path as a code flow of logical locations, in order."""
     hops = len(path.hops)
@@ -351,7 +379,9 @@ def _not_evaluated_notification(entry: NotEvaluable) -> dict[str, Any]:
     detail = f" ({entry.detail})" if entry.detail else ""
     return {
         "descriptor": {"id": _NOT_EVALUATED_ID, "index": 0},
-        "level": "warning",
+        # SARIF's "error" says the tool's results are incomplete; an entry whose answer
+        # lies outside the input leaves the scan complete and is a warning
+        "level": "error" if entry.leaves_scan_incomplete else "warning",
         "message": {
             "text": f"{entry.address} ({entry.kind.value}) was not evaluated: {reason}{detail}"
         },

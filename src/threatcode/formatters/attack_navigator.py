@@ -1,6 +1,11 @@
 """ATT&CK Navigator layer JSON formatter.
 
 Produces a layer file compatible with https://mitre-attack.github.io/attack-navigator/
+
+A layer shows techniques, and a resource or a role that was not evaluated has none. So
+that an empty layer does not read as a clean scan, the description of the layer says what
+was not evaluated and whether the scan is incomplete, and the metadata of the layer names
+each entry. A report without such entries is written exactly as before.
 """
 
 from __future__ import annotations
@@ -9,6 +14,7 @@ import json
 from typing import Any
 
 from threatcode.engine.mitre import TECHNIQUE_DB
+from threatcode.formatters.coverage import gap_label, gap_sentence
 from threatcode.models.report import ThreatReport
 from threatcode.models.threat import Severity
 
@@ -75,7 +81,11 @@ def _build_layer(report: ThreatReport) -> dict[str, Any]:
             }
         )
 
-    return {
+    description = (
+        f"Auto-generated from ThreatCode scan of {report.input_file}. "
+        f"{len(report.threats)} threats mapped to {len(techniques)} ATT&CK techniques."
+    )
+    layer: dict[str, Any] = {
         "name": "ThreatCode Threat Model",
         "versions": {
             "attack": "16",
@@ -83,10 +93,7 @@ def _build_layer(report: ThreatReport) -> dict[str, Any]:
             "layer": "4.5",
         },
         "domain": "enterprise-attack",
-        "description": (
-            f"Auto-generated from ThreatCode scan of {report.input_file}. "
-            f"{len(report.threats)} threats mapped to {len(techniques)} ATT&CK techniques."
-        ),
+        "description": description,
         "filters": {
             "platforms": ["IaaS"],
         },
@@ -119,3 +126,13 @@ def _build_layer(report: ThreatReport) -> dict[str, Any]:
         "selectSubtechniquesWithParent": True,
         "selectVisibleTechniques": False,
     }
+    if report.not_evaluable:
+        layer["description"] = f"{description} {gap_sentence(report)}"
+        layer["metadata"] = [
+            {"name": "scan_complete", "value": "false" if report.incomplete else "true"},
+            *(
+                {"name": "not_evaluated", "value": gap_label(entry)}
+                for entry in report.not_evaluable
+            ),
+        ]
+    return layer

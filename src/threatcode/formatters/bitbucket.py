@@ -1,11 +1,22 @@
-"""Bitbucket Code Insights report + annotations formatter."""
+"""Bitbucket Code Insights report + annotations formatter.
+
+The report passes when no finding is high or critical and the scan is complete, or the
+user accepted an incomplete scan (``allow_unanalyzed``, the option of ``scan`` of that
+name): the result then follows the exit code. What
+was not evaluated (``ThreatReport.not_evaluable``) is named in the details of the
+report and counted in its data, and each entry the annotations do not already report
+through its own finding (which a severity filter drops) gets an annotation of its own.
+A report without such entries is written exactly as before.
+"""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Any
 
-from threatcode.models.report import ThreatReport
+from threatcode.formatters.coverage import gap_label, gap_reported, gap_sentence
+from threatcode.models.report import NotEvaluable, ThreatReport
 from threatcode.models.threat import Severity, Threat
 
 # Bitbucket API limits: summary 450 chars, details 2000 chars
@@ -15,38 +26,53 @@ _MAX_DETAILS = 2000
 _MAX_PATH_LINE = 500
 
 
-def format_bitbucket(report: ThreatReport, indent: int = 2) -> str:
-    """Format as Bitbucket Code Insights JSON (report + annotations)."""
+def format_bitbucket(
+    report: ThreatReport, indent: int = 2, *, allow_unanalyzed: bool = False
+) -> str:
+    """Format as Bitbucket Code Insights JSON (report + annotations).
+
+    ``allow_unanalyzed`` says that the user accepted an incomplete scan: the gaps are
+    still named, and no longer fail the report by themselves.
+    """
     output = {
-        "report": _build_report(report),
+        "report": _build_report(report, allow_unanalyzed=allow_unanalyzed),
         "annotations": _build_annotations(report),
     }
     return json.dumps(output, indent=indent, sort_keys=False)
 
 
-def _build_report(report: ThreatReport) -> dict[str, Any]:
+def _build_report(report: ThreatReport, *, allow_unanalyzed: bool) -> dict[str, Any]:
     """Build Code Insights report payload."""
-    result = (
-        "FAILED"
-        if any(t.severity in (Severity.CRITICAL, Severity.HIGH) for t in report.threats)
-        else "PASSED"
+    # An incomplete scan does not pass unless the user accepted it: what it did not
+    # analyze may hold anything
+    failed = (report.incomplete and not allow_unanalyzed) or any(
+        t.severity in (Severity.CRITICAL, Severity.HIGH) for t in report.threats
     )
+    details = f"Scanned {report.scanned_resources} resources, found {len(report.threats)} threats."
+    data: list[dict[str, Any]] = [
+        {"title": "Total Threats", "type": "NUMBER", "value": len(report.threats)},
+        {"title": "Critical", "type": "NUMBER", "value": report.summary.get("critical", 0)},
+        {"title": "High", "type": "NUMBER", "value": report.summary.get("high", 0)},
+        {"title": "Medium", "type": "NUMBER", "value": report.summary.get("medium", 0)},
+        {"title": "Resources Scanned", "type": "NUMBER", "value": report.scanned_resources},
+    ]
+    if report.not_evaluable:
+        listing = "; ".join(gap_label(entry) for entry in report.not_evaluable)
+        details = f"{details} {gap_sentence(report)} Not evaluated: {listing}"
+        if len(details) > _MAX_DETAILS:
+            details = details[: _MAX_DETAILS - 3] + "..."
+        data.append(
+            {"title": "Not Evaluated", "type": "NUMBER", "value": len(report.not_evaluable)}
+        )
+        data.append({"title": "Scan Complete", "type": "BOOLEAN", "value": not report.incomplete})
 
     return {
         "title": "ThreatCode STRIDE Threat Model",
-        "details": (
-            f"Scanned {report.scanned_resources} resources, found {len(report.threats)} threats."
-        ),
+        "details": details,
         "report_type": "SECURITY",
         "reporter": "ThreatCode",
-        "result": result,
-        "data": [
-            {"title": "Total Threats", "type": "NUMBER", "value": len(report.threats)},
-            {"title": "Critical", "type": "NUMBER", "value": report.summary.get("critical", 0)},
-            {"title": "High", "type": "NUMBER", "value": report.summary.get("high", 0)},
-            {"title": "Medium", "type": "NUMBER", "value": report.summary.get("medium", 0)},
-            {"title": "Resources Scanned", "type": "NUMBER", "value": report.scanned_resources},
-        ],
+        "result": "FAILED" if failed else "PASSED",
+        "data": data,
     }
 
 
@@ -67,7 +93,40 @@ def _build_annotations(report: ThreatReport) -> list[dict[str, Any]]:
                 "line": 1,
             }
         )
+    for entry in report.not_evaluable:
+        if not gap_reported(entry, report.threats):
+            annotations.append(_gap_annotation(entry))
     return annotations
+
+
+def _gap_annotation(entry: NotEvaluable) -> dict[str, Any]:
+    """The annotation of an entry of ``not_evaluable`` whose own finding is not shown.
+
+    Its id is derived from the address, the kind and the reason, so it is stable across
+    runs and unique in the report.
+    """
+    seed = json.dumps(
+        ["not_evaluated", entry.address, entry.kind.value, entry.reason.value],
+        ensure_ascii=True,
+        separators=(",", ":"),
+    )
+    detail = f" ({entry.detail})" if entry.detail else ""
+    scope = (
+        "The scan is incomplete." if entry.leaves_scan_incomplete else "Reported as a lower bound."
+    )
+    return {
+        "external_id": "not-evaluated-" + hashlib.sha256(seed.encode("ascii")).hexdigest()[:12],
+        "annotation_type": "BUG",
+        "summary": f"Not evaluated: {gap_label(entry)}"[:_MAX_SUMMARY],
+        "details": (
+            f"{entry.address} ({entry.kind.value}) was not evaluated: "
+            f"{entry.reason.value.replace('_', ' ')}{detail}. The absence of a finding on it "
+            f"says nothing about what it allows. {scope}"
+        )[:_MAX_DETAILS],
+        "severity": "LOW",
+        "path": entry.address,
+        "line": 1,
+    }
 
 
 def _details(threat: Threat) -> str:

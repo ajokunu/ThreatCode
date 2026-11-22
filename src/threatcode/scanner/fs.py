@@ -1,4 +1,4 @@
-"""Filesystem scanner — walk a directory tree and run all selected scanners."""
+"""Filesystem scanner - walk a directory tree and run all selected scanners."""
 
 from __future__ import annotations
 
@@ -302,9 +302,19 @@ def _scan_misconfigs(
     class "the input is there and could not be analyzed"
     (``threatcode.models.report.NotEvaluableClass``). ``resources_not_evaluable`` counts
     the entries that do.
+
+    A file with agents adds what ``threatcode scan`` reports about them: each entry of
+    its ``ThreatReport.agent_blast_radius``, with its ``source_file``, under
+    ``agent_blast_radius``, and the counts of the summary line, summed over the files and
+    taken before ``min_severity`` drops path findings, under ``agent_summary``
+    (``threatcode.formatters.coverage.AgentCounts``).
+
+    The keys about what was not evaluated and about agents are written only when they
+    hold something, so a scan of a tree without either has the keys it always had.
     """
     from threatcode.config import load_config
     from threatcode.engine.hybrid import HybridEngine
+    from threatcode.formatters.coverage import AgentCounts
     from threatcode.ir.graph import InfraGraph
     from threatcode.models.threat import Severity
     from threatcode.parsers import detect_and_parse
@@ -320,6 +330,8 @@ def _scan_misconfigs(
     failed_files: list[dict[str, str]] = []
     not_evaluable: list[dict[str, Any]] = []
     not_evaluable_count = 0
+    blast_radius: list[dict[str, Any]] = []
+    agent_counts: AgentCounts | None = None
     total_resources = 0
     # The templates directories of the charts that were rendered and analyzed, or are
     # listed as failed themselves
@@ -332,6 +344,8 @@ def _scan_misconfigs(
             parsed = detect_and_parse(iac_file)
             graph = InfraGraph.from_parsed(parsed)
             report = engine.analyze(graph, input_file=str(iac_file))
+            # Counted before the severity filter drops path findings, as scan counts them
+            counts = AgentCounts.of(report)
 
             if min_severity != "info":
                 try:
@@ -376,6 +390,10 @@ def _scan_misconfigs(
             not_evaluable.append(
                 {**entry.to_dict(), "scan_incomplete": incomplete, "source_file": str(iac_file)}
             )
+        for agent in report.agent_blast_radius:
+            blast_radius.append({**agent.to_dict(), "source_file": str(iac_file)})
+        if counts is not None:
+            agent_counts = counts if agent_counts is None else agent_counts.plus(counts)
 
     for iac_file, error in unloadable:
         if iac_file.name == _HELM_CHART_FILE:
@@ -390,16 +408,21 @@ def _scan_misconfigs(
 
     failed_files.sort(key=lambda failure: failure["source_file"])
 
-    return {
+    section: dict[str, Any] = {
         "total_threats": len(all_threats),
         "resources_scanned": total_resources,
         "iac_files_scanned": len(iac_files),
         "iac_files_failed": len(failed_files),
         "failed_files": failed_files,
-        "resources_not_evaluable": not_evaluable_count,
-        "not_evaluable": not_evaluable,
-        "findings": all_threats,
     }
+    if not_evaluable:
+        section["resources_not_evaluable"] = not_evaluable_count
+        section["not_evaluable"] = not_evaluable
+    if agent_counts is not None:
+        section["agent_summary"] = agent_counts.to_dict()
+        section["agent_blast_radius"] = blast_radius
+    section["findings"] = all_threats
+    return section
 
 
 def _failed_file(path: Path, error: Exception) -> dict[str, str]:

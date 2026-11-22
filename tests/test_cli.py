@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import click
 import pytest
 from click.testing import CliRunner
 
@@ -694,19 +695,23 @@ class TestAgentSummaryLine:
             "2 agents, 2 attack paths (1 definite), 1 role not evaluable",
         ]
 
-    def test_a_severity_filter_does_not_change_the_line(
+    def test_a_severity_filter_does_not_change_the_counts_and_is_named(
         self,
         capsys: pytest.CaptureFixture[str],
         engine_returns: Callable[[ThreatReport], None],
     ) -> None:
-        """The line says what the analysis found, not what the filter left."""
+        """The line says what the analysis found, and how much of it the filter left out.
+
+        Without the second part it would contradict the count of threats above it.
+        """
         engine_returns(agent_reports.agent_report())
         _code, _stdout, stderr = _run_scan(
             capsys, str(SIMPLE_PLAN), "--no-llm", "--min-severity", "critical"
         )
         assert stderr.splitlines()[-2:] == [
             "Scanned 9 resources, found 0 threats.",
-            "2 agents, 2 attack paths (1 definite), 1 role not evaluable",
+            "2 agents, 2 attack paths (1 definite), 1 role not evaluable; "
+            "2 of the attack paths are left out of the output by a filter",
         ]
 
     def test_multi_scanner_output_names_the_scanner(
@@ -723,3 +728,106 @@ class TestAgentSummaryLine:
     def test_no_line_for_an_input_without_agents(self, capsys: pytest.CaptureFixture[str]) -> None:
         _code, _stdout, stderr = _run_scan(capsys, str(SIMPLE_PLAN), "--no-llm")
         assert "agent" not in stderr and "attack path" not in stderr
+
+
+# -- Text that is not Unicode ------------------------------------------------------------------
+#
+# A JSON or YAML escape can write a lone surrogate, which no UTF-8 file can hold and on
+# which Python fails the first time the text is encoded: the engine hashed the name of
+# the resource and crashed with "Error during analysis". The loaders now refuse such
+# input (threatcode.parsers.loading.to_plain_tree), so it is an input error in every
+# format, and a file that fs cannot analyze.
+
+_SURROGATE_INPUTS = {
+    "cloudformation_json_name": (
+        "stack.json",
+        '{"AWSTemplateFormatVersion": "2010-09-09", "Resources": '
+        '{"Bad\\ud800Name": {"Type": "AWS::S3::Bucket", "Properties": {}}}}',
+    ),
+    "cloudformation_json_value": (
+        "stack.json",
+        '{"AWSTemplateFormatVersion": "2010-09-09", "Resources": '
+        '{"Logs": {"Type": "AWS::S3::Bucket", "Properties": {"BucketName": "a\\udfffb"}}}}',
+    ),
+    "cloudformation_yaml_name": (
+        "stack.yml",
+        'AWSTemplateFormatVersion: "2010-09-09"\nResources:\n  "Q\\ud800":\n'
+        "    Type: AWS::SQS::Queue\n    Properties: {}\n",
+    ),
+    "cloudformation_yaml_value": (
+        "stack.yml",
+        'AWSTemplateFormatVersion: "2010-09-09"\nResources:\n  Q:\n'
+        '    Type: AWS::SQS::Queue\n    Properties:\n      QueueName: "a\\ud800"\n',
+    ),
+    "terraform_plan_address": (
+        "main.plan.json",
+        '{"format_version": "1.2", "terraform_version": "1.9.0", "planned_values": '
+        '{"root_module": {"resources": [{"address": "aws_s3_bucket.b\\ud800", "mode": '
+        '"managed", "type": "aws_s3_bucket", "name": "b\\ud800", "provider_name": '
+        '"registry.terraform.io/hashicorp/aws", "values": {"bucket": "x"}}]}}}',
+    ),
+}
+
+
+def _scan_formats() -> list[str]:
+    """Every output format of ``scan``, read from its option."""
+    for param in cli.commands["scan"].params:  # type: ignore[attr-defined]
+        if param.name == "output_format":
+            assert isinstance(param.type, click.Choice)
+            return [str(choice) for choice in param.type.choices]
+    raise AssertionError("scan has no --format option")
+
+
+class TestLoneSurrogates:
+    @pytest.mark.parametrize("output_format", _scan_formats())
+    @pytest.mark.parametrize("case", sorted(_SURROGATE_INPUTS))
+    def test_scan_refuses_the_input_in_every_format(
+        self, tmp_path: Path, case: str, output_format: str
+    ) -> None:
+        name, text = _SURROGATE_INPUTS[case]
+        path = tmp_path / name
+        path.write_text(text, encoding="ascii")
+        out = tmp_path / "report.out"
+
+        result = CliRunner().invoke(
+            cli, ["scan", str(path), "--no-llm", "-f", output_format, "-o", str(out)]
+        )
+
+        assert isinstance(result.exception, SystemExit), result.exception
+        assert result.exit_code == 1
+        assert "Error parsing input file" in result.stderr
+        assert "not valid Unicode" in result.stderr
+        assert "Error during analysis" not in result.stderr
+        assert not out.exists()
+
+    @pytest.mark.parametrize("case", sorted(_SURROGATE_INPUTS))
+    def test_fs_lists_the_file_as_not_analyzed(self, tmp_path: Path, case: str) -> None:
+        name, text = _SURROGATE_INPUTS[case]
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / name).write_text(text, encoding="ascii")
+
+        result = CliRunner().invoke(cli, ["fs", str(tree), "-s", "misconfig", "--no-llm"])
+
+        assert result.exit_code == EXIT_INCOMPLETE_SCAN, result.output
+        failed = json.loads(result.stdout)["misconfig"]["failed_files"]
+        assert [Path(entry["source_file"]).name for entry in failed] == [name]
+        assert "not valid Unicode" in failed[0]["error"]
+
+
+def test_the_mcp_parser_refuses_a_lone_surrogate_given_as_text() -> None:
+    """``MCPConfigParser.parse`` called with text takes the same plain-tree copy."""
+    from threatcode.exceptions import ParseError
+    from threatcode.parsers.mcp_config import MCPConfigParser
+
+    text = '{"mcpServers": {"s\\ud800": {"command": "npx", "args": ["-y", "pkg"]}}}'
+    with pytest.raises(ParseError, match="not valid Unicode"):
+        MCPConfigParser().parse(text, source_path="")
+    parsed = MCPConfigParser().parse('{"mcpServers": {"s": {"command": "npx"}}}')
+    assert [resource.address for resource in parsed.resources] == ["mcp_server.s"]
+
+
+def test_the_help_has_no_em_dash() -> None:
+    result = CliRunner().invoke(cli, ["--help"])
+    assert "\u2014" not in result.output
+    assert result.output.splitlines()[2].strip().startswith("ThreatCode - STRIDE")

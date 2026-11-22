@@ -76,7 +76,7 @@ Exit codes:
 @click.group()
 @click.version_option(version=__version__, prog_name="threatcode")
 def cli() -> None:
-    """ThreatCode — STRIDE threat model generator from Infrastructure-as-Code."""
+    """ThreatCode - STRIDE threat model generator from Infrastructure-as-Code."""
 
 
 @cli.command(epilog=_SCAN_EXIT_CODES_HELP)
@@ -230,17 +230,28 @@ def scan(
             click.echo(f"Error during analysis: {type(e).__name__}: {e}", err=True)
             sys.exit(1)
 
-        # Read from the report as the engine returned it: the severity filter below
-        # drops findings it counts
-        agent_line = _agent_summary_line(report)
+        from threatcode.formatters.coverage import AgentCounts
+
+        # Counted on the report as the engine returned it: the severity filter below
+        # drops findings it counts, and the line then says how many
+        agent_counts = AgentCounts.of(report)
         misconfig_report = report
 
         if min_severity != "info":
             report.threats = report.filter_by_severity(Severity(min_severity))
+        agent_line = (
+            None
+            if agent_counts is None
+            else agent_counts.line(
+                shown=sum(1 for threat in report.threats if threat.path is not None)
+            )
+        )
 
         # If misconfig is the only scanner, use the original output path
         if len(scanner_list) == 1:
-            output = _format_output(report, output_format, graph=graph)
+            output = _format_output(
+                report, output_format, graph=graph, allow_unanalyzed=allow_unanalyzed
+            )
             if output_path:
                 out = Path(output_path)
                 if out.is_dir():
@@ -921,6 +932,10 @@ def _echo_scan_summary(result: dict[str, Any], *, allow_unanalyzed: bool) -> Non
         if scanner not in result:
             continue
         click.echo(f"[{scanner}] {result[scanner].get(total_field, 0)} {counted}", err=True)
+        if scanner == "misconfig":
+            agent_line = _agent_summary_line_of_result(result)
+            if agent_line:
+                click.echo(f"[misconfig] {agent_line}", err=True)
         unanalyzed = _unanalyzed_files_line(result, scanner)
         if unanalyzed:
             click.echo(unanalyzed, err=True)
@@ -998,31 +1013,42 @@ def _scan_is_incomplete(result: dict[str, Any]) -> bool:
 
 
 def _agent_summary_line(report: ThreatReport) -> str | None:
-    """The stderr line about the agents of a report; None for a report without agents.
+    """The stderr line about the agents of an unfiltered report; None without agents.
 
     For example ``3 agents, 10 attack paths (6 definite), 1 role not evaluable``: the
     entries of the blast radius block, the findings that carry a path and how many of
-    those are definite, and the roles among ``ThreatReport.not_evaluable``. Read it
-    from the report as the engine returned it: a severity filter drops path findings.
+    those are definite, and the roles among ``ThreatReport.not_evaluable``
+    (``threatcode.formatters.coverage.AgentCounts``). ``scan`` counts on the report as
+    the engine returned it and says how many paths a filter left out.
     """
-    from threatcode.models.report import NotEvaluableKind
-    from threatcode.models.threat import ReachCertainty
+    from threatcode.formatters.coverage import AgentCounts
 
-    agents = len(report.agent_blast_radius)
-    if not agents:
+    counts = AgentCounts.of(report)
+    if counts is None:
         return None
-    paths = [threat.path for threat in report.threats if threat.path is not None]
-    definite = sum(1 for path in paths if path.certainty is ReachCertainty.DEFINITE)
-    roles = len(
-        {entry.address for entry in report.not_evaluable if entry.kind is NotEvaluableKind.ROLE}
+    return counts.line(shown=counts.attack_paths)
+
+
+def _agent_summary_line_of_result(result: dict[str, Any]) -> str | None:
+    """The stderr line about the agents of a directory scan; None when it found none.
+
+    The counts are those the misconfig scanner took on every file's report before the
+    severity filter (``agent_summary``); the path findings in the output are counted
+    after the filter and the ignore file, so the line says how many those left out.
+    """
+    from threatcode.formatters.coverage import AgentCounts
+
+    section = result.get("misconfig")
+    summary = section.get("agent_summary") if isinstance(section, dict) else None
+    if not isinstance(summary, dict):
+        return None
+    findings = section.get("findings") if isinstance(section, dict) else None
+    shown = sum(
+        1
+        for finding in (findings if isinstance(findings, list) else [])
+        if isinstance(finding, dict) and finding.get("path") is not None
     )
-    found = f"{len(paths)} attack path{'' if len(paths) == 1 else 's'}"
-    if paths:
-        found += f" ({definite} definite)"
-    return (
-        f"{agents} agent{'' if agents == 1 else 's'}, {found}, "
-        f"{roles} role{'' if roles == 1 else 's'} not evaluable"
-    )
+    return AgentCounts.from_dict(summary).line(shown=shown)
 
 
 def _unanalyzed_in_report(report: ThreatReport) -> list[tuple[str, str, str]]:
@@ -1586,6 +1612,7 @@ def _format_output(
     fmt: str,
     *,
     graph: InfraGraph | None = None,
+    allow_unanalyzed: bool = False,
 ) -> str:
     if fmt == "json":
         from threatcode.formatters.json_out import format_json
@@ -1602,7 +1629,7 @@ def _format_output(
     elif fmt == "bitbucket":
         from threatcode.formatters.bitbucket import format_bitbucket
 
-        return format_bitbucket(report)
+        return format_bitbucket(report, allow_unanalyzed=allow_unanalyzed)
     elif fmt == "matrix":
         from threatcode.formatters.attack_navigator import format_attack_navigator
 

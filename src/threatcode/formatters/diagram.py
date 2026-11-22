@@ -5,12 +5,14 @@ from __future__ import annotations
 import logging
 import math
 import re
+import textwrap
 from html import escape
 from typing import TYPE_CHECKING, Any
 
 import networkx as nx
 
 from threatcode.engine.mitre import TECHNIQUE_DB
+from threatcode.formatters.coverage import gap_sentence
 from threatcode.formatters.diagram_routing import (
     Grid,
     GridNode,
@@ -46,6 +48,10 @@ SUMMARY_BAR_H = 32
 LEGEND_H = 140
 THREAT_TABLE_ROW_H = 20
 THREAT_TABLE_HEADER_H = 28
+# The section that lists what was not evaluated: its rows, and the most it lists before a
+# last row says how many more there are
+NOT_EVALUATED_ROW_H = 20
+NOT_EVALUATED_MAX_ROWS = 25
 MIN_LANE_H = 90
 MAX_NODES_PER_ROW = 5
 CANVAS_PAD = 20
@@ -230,6 +236,7 @@ class DiagramRenderer:
         self._agent_paths_total = 0
         self._agent_marker: Rect | None = None
         self._legend_h = LEGEND_H
+        self._not_evaluated_y = 0.0
         # Routing state -- populated by _compute_routes
         self._node_cells: dict[str, tuple[int, int]] = {}  # node_id -> (col, global row)
         self._grid: Grid | None = None
@@ -266,6 +273,10 @@ class DiagramRenderer:
         parts.append(self._svg_edge_overlays())
         parts.append(self._svg_attack_paths())
         parts.append(self._svg_threat_table())
+        # Only a report that lists something has the section; any other is drawn as before
+        not_evaluated = self._svg_not_evaluated()
+        if not_evaluated:
+            parts.append(not_evaluated)
         parts.append(self._svg_legend())
         parts.append("</svg>")
         return "\n".join(parts)
@@ -346,10 +357,24 @@ class DiagramRenderer:
         self._canvas_w = max(
             max_lane_w + CANVAS_PAD * 2, 400, min_legend_w, attack_path_w + CANVAS_PAD * 2
         )
+
+        # What was not evaluated: a title, a sentence wrapped
+        # to the width of the canvas, then one row per entry
+        # An int zero, so that the positions below keep the type they always had
+        not_evaluated_h: float = 0
+        not_evaluated_rows = self._not_evaluated_rows()
+        if not_evaluated_rows:
+            sentence_lines = len(self._not_evaluated_sentence())
+            not_evaluated_h = (
+                28 + sentence_lines * 14 + 6 + len(not_evaluated_rows) * NOT_EVALUATED_ROW_H + 16
+            )
+
         self._attack_paths_y = y_cursor
         y_cursor += attack_path_h
         self._threat_table_y = y_cursor
         y_cursor += threat_table_h
+        self._not_evaluated_y = y_cursor
+        y_cursor += not_evaluated_h
         self._legend_y = y_cursor
         self._canvas_h = y_cursor + self._legend_h + CANVAS_PAD
 
@@ -587,11 +612,15 @@ class DiagramRenderer:
     def _compute_agent_paths(self) -> None:
         """Pick the agent path of the panel and the summary edges of the lanes.
 
-        The panel shows the path finding of highest severity; among equals the surest
-        and shortest (``AttackPath.order_key``). The lanes get at most one summary edge
-        per entry and target, for the pairs whose two ends are nodes of the diagram:
-        an external target has no node to draw to. Past ``AGENT_REACH_MAX_EDGES`` the
-        least severe pairs are left out, and the panel says how many paths there are.
+        The panel shows the path finding of highest severity (``_panel_key``). Among
+        equals it shows the surest, and among those the one with the most hops: a path
+        that gains a role on the way shows the reader a chain the findings of single
+        hops do not, while each of those hops is also in the threat table. The lanes get
+        at most one summary edge per entry and target, for the pairs whose two ends are
+        nodes of the diagram: an external target has no node to draw to. They are ranked
+        by severity, then surest and shortest (``AttackPath.order_key``); past
+        ``AGENT_REACH_MAX_EDGES`` the least severe pairs are left out, and the panel says
+        how many paths there are.
         """
         ranked = sorted(
             ((threat, threat.path) for threat in self.report.threats if threat.path is not None),
@@ -599,7 +628,7 @@ class DiagramRenderer:
         )
         if not ranked:
             return
-        self._agent_path = ranked[0][0]
+        self._agent_path = min(ranked, key=_panel_key)[0]
         self._agent_paths_total = len(ranked)
 
         pairs: dict[tuple[str, str], list[Threat]] = {}
@@ -610,8 +639,15 @@ class DiagramRenderer:
                 and path.target in self._node_positions
             ):
                 pairs.setdefault((path.entry, path.target), []).append(threat)
-        # In the order of each pair's most severe finding
-        self._agent_reach = dict(list(pairs.items())[:AGENT_REACH_MAX_EDGES])
+        # In the order of each pair's most severe finding. The pair of the panel's path is
+        # always drawn, so that its summary edge can carry the panel's mark: past the cap
+        # it takes the place of the last pair.
+        kept = list(pairs)[:AGENT_REACH_MAX_EDGES]
+        shown = self._agent_path.path
+        panel_pair = (shown.entry, shown.target) if shown is not None else None
+        if panel_pair in pairs and panel_pair not in kept:
+            kept[-1] = panel_pair
+        self._agent_reach = {pair: pairs[pair] for pair in kept}
 
     def _format_mitre_techniques(self, threat: Threat) -> str:
         """Format MITRE ATT&CK technique IDs with names."""
@@ -752,6 +788,25 @@ class DiagramRenderer:
             parts.append(
                 f'<text x="{cx + 17:.0f}" y="{cy + 3:.0f}" fill="{color}" '
                 f'font-size="10" font-weight="600">{_esc(label)}</text>'
+            )
+            cx += pill_w + 8
+
+        if self.report.not_evaluable:
+            # Whatever a filter left of the threats, the bar says the scan left something out
+            incomplete = self.report.incomplete
+            color = "#b91c1c" if incomplete else "#64748b"
+            short = "Scan incomplete" if incomplete else "Not evaluated in full"
+            label = f"{short}: {len(self.report.not_evaluable)} listed below"
+            # The total sits at the right end of the bar; the short label leaves it room
+            room = w - 16 - _summary_total_width(self.report) - 16 - cx
+            if len(label) * 5.6 + 16 > room:
+                label = short
+            pill_w = len(label) * 5.6 + 16
+            parts.append(
+                f'<g class="not-evaluated-flag"><rect x="{cx:.0f}" y="{cy - 10:.0f}" '
+                f'width="{pill_w:.0f}" height="18" rx="9" fill="{color}" opacity="0.15"/>'
+                f'<text x="{cx + 8:.0f}" y="{cy + 3:.0f}" fill="{color}" font-size="10" '
+                f'font-weight="600">{_esc(label)}</text></g>'
             )
             cx += pill_w + 8
 
@@ -1312,7 +1367,7 @@ class DiagramRenderer:
                 f'font-size="9">{_esc(threat.source.value)}</text>'
             )
 
-            # Row tooltip — includes mitigation
+            # Row tooltip - includes mitigation
             tooltip_lines = [f"{threat.title}: {threat.description}"]
             if threat.mitigation:
                 tooltip_lines.append(f"Mitigation: {threat.mitigation}")
@@ -1320,6 +1375,77 @@ class DiagramRenderer:
             parts.append("</g>")
             y += THREAT_TABLE_ROW_H
 
+        parts.append("</g>")
+        return "\n".join(parts)
+
+    def _not_evaluated_rows(self) -> list[tuple[str, str, str, str]]:
+        """The rows of the "Not evaluated" section: address, kind, reason and detail.
+
+        Every entry of ``not_evaluable`` has a row, a role that is not a node of the
+        diagram included, up to ``NOT_EVALUATED_MAX_ROWS``; past that a last row says how
+        many more there are.
+        """
+        entries = self.report.not_evaluable
+        rows = [
+            (entry.address, entry.kind.value, entry.reason.value.replace("_", " "), entry.detail)
+            for entry in entries[:NOT_EVALUATED_MAX_ROWS]
+        ]
+        if len(entries) > NOT_EVALUATED_MAX_ROWS:
+            more = len(entries) - NOT_EVALUATED_MAX_ROWS
+            rows.append((f"and {more} more", "", "", "see the JSON or Markdown report"))
+        return rows
+
+    def _not_evaluated_sentence(self) -> list[str]:
+        """The sentence under the title of the section, in at most two lines."""
+        return _wrap(gap_sentence(self.report), self._canvas_w - 32, 9, 2)
+
+    def _svg_not_evaluated(self) -> str:
+        """List what was not evaluated, whatever severity filter the threats went through."""
+        rows = self._not_evaluated_rows()
+        if not rows:
+            return ""
+        y = self._not_evaluated_y
+        w = self._canvas_w
+        incomplete = self.report.incomplete
+        title = "Not evaluated: the scan is incomplete" if incomplete else "Not evaluated in full"
+        parts: list[str] = [
+            f'<g class="not-evaluated" data-incomplete="{"true" if incomplete else "false"}">',
+            f'<text x="16" y="{y + 18:.0f}" fill="{"#b91c1c" if incomplete else "#1e293b"}" '
+            f'font-size="12" font-weight="600">{_esc(title)}</text>',
+        ]
+        sentence = self._not_evaluated_sentence()
+        for number, line in enumerate(sentence):
+            parts.append(
+                f'<text x="16" y="{y + 38 + number * 14:.0f}" fill="#475569" font-size="9">'
+                f"{_esc(line)}</text>"
+            )
+        y += 28 + len(sentence) * 14 + 6
+        col_res_w = (w - 40) * 0.34
+        col_kind_w = 60.0
+        col_reason_w = (w - 40) * 0.2
+        col_detail_w = max(w - 40 - col_res_w - col_kind_w - col_reason_w, 80)
+        for i, (address, kind, reason, detail) in enumerate(rows):
+            row_fill = "#ffffff" if i % 2 == 0 else "#f8fafc"
+            ry = y + NOT_EVALUATED_ROW_H / 2 + 3.5
+            parts.append(
+                f'<g class="not-evaluated-row"><rect x="16" y="{y:.0f}" width="{w - 32:.0f}" '
+                f'height="{NOT_EVALUATED_ROW_H}" fill="{row_fill}"/>'
+            )
+            rx = 24.0
+            for text, col_w, color in (
+                (address, col_res_w, "#1e293b"),
+                (kind, col_kind_w, "#64748b"),
+                (reason, col_reason_w, "#475569"),
+                (detail, col_detail_w, "#64748b"),
+            ):
+                parts.append(
+                    f'<text x="{rx:.0f}" y="{ry:.0f}" fill="{color}" font-size="9">'
+                    f"{_esc(_fit(text, col_w, 9))}</text>"
+                )
+                rx += col_w
+            tooltip = f"{address} ({kind}): {reason}" + (f", {detail}" if detail else "")
+            parts.append(f"<title>{_esc(tooltip)}</title></g>")
+            y += NOT_EVALUATED_ROW_H
         parts.append("</g>")
         return "\n".join(parts)
 
@@ -1500,6 +1626,41 @@ class DiagramRenderer:
 
         parts.append("</g>")
         return "\n".join(parts)
+
+
+def _summary_total_width(report: ThreatReport) -> float:
+    """About how wide the total at the right end of the summary bar is drawn."""
+    if not report.threats:
+        return 0.0
+    n_stride = len({threat.stride_category for threat in report.threats})
+    text = f"Total: {len(report.threats)} threats across {n_stride} STRIDE categories"
+    return len(text) * 9 * _AVG_CHAR_WIDTH_EM
+
+
+def _wrap(text: str, width_px: float, font_size: float, max_lines: int) -> list[str]:
+    """``text`` in lines that fit ``width_px``, at most ``max_lines``, the last cut to fit."""
+    per_line = max(int(width_px / (font_size * _AVG_CHAR_WIDTH_EM)), 8)
+    lines = textwrap.wrap(text, per_line) or [""]
+    if len(lines) > max_lines:
+        rest = " ".join(lines[max_lines - 1 :])
+        lines = [*lines[: max_lines - 1], _fit(rest, width_px, font_size)]
+    return lines
+
+
+def _panel_key(found: tuple[Threat, AttackPath]) -> tuple[Any, ...]:
+    """The order in which the attack-path panel prefers path findings; the least is shown.
+
+    Highest severity first, then the surest, then the most hops, then the rest of
+    ``AttackPath.order_key`` and the threat id, so the choice is total.
+    """
+    threat, path = found
+    return (
+        -threat.severity.rank,
+        -path.certainty.rank,
+        -len(path.hops),
+        path.order_key(),
+        threat.id,
+    )
 
 
 def _agent_path_steps(path: AttackPath) -> list[tuple[str, str, str, str]]:

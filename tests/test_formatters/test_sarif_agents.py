@@ -20,6 +20,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -447,7 +448,9 @@ class TestNotEvaluatedNotifications:
             },
             {
                 "descriptor": {"id": "NOT_EVALUATED", "index": 0},
-                "level": "warning",
+                # The resource leaves the scan incomplete, the role's answer lies outside
+                # the input: SARIF's "error" says the results are incomplete
+                "level": "error",
                 "message": {
                     "text": (
                         "Queue (resource) was not evaluated: properties unreadable "
@@ -489,3 +492,51 @@ class TestNotEvaluatedNotifications:
             {"executionSuccessful": True, "toolExecutionNotifications": []}
         ]
         assert "notifications" not in run["tool"]["driver"]
+
+
+class TestPathFingerprints:
+    """Each path result has a fingerprint of its own, so no two merge into one alert.
+
+    One entry reaching several targets with one capability gives results with one rule
+    id and one location. GitHub's documentation ("SARIF support for code scanning") says
+    code scanning uses ``partialFingerprints`` when they exist and "only uses the
+    ``primaryLocationLineHash``"; the formatter writes that key.
+    """
+
+    @staticmethod
+    def _two_targets() -> ThreatReport:
+        report = ThreatReport(scanned_resources=3)
+        report.add(agent_reports.path_threat(agent_reports.direct_path("RuntimeA", "MemoryB")))
+        report.add(agent_reports.path_threat(agent_reports.direct_path("RuntimeA", "MemoryC")))
+        return report
+
+    def test_results_that_share_rule_and_location_have_different_fingerprints(self) -> None:
+        results = _run(self._two_targets())["results"]
+        assert results[0]["ruleId"] == results[1]["ruleId"]
+        assert results[0]["locations"] == results[1]["locations"]
+        hashes = [result["partialFingerprints"]["primaryLocationLineHash"] for result in results]
+        assert len(set(hashes)) == 2
+        assert all(re.fullmatch(r"[0-9a-f]{16}:1", value) for value in hashes)
+
+    def test_the_fingerprint_is_stable_and_ignores_the_hops(self) -> None:
+        """Derived from the parts of the threat id: a shorter or surer path keeps it."""
+        first = _run(agent_reports.agent_report())["results"]
+        report = agent_reports.agent_report()
+        direct = report.threats[0]
+        assert direct.path is not None
+        other = agent_reports.evidence(sid="AnotherStatement", statement_index=3)
+        hops = tuple(replace(hop, evidence=(other,)) for hop in direct.path.hops)
+        direct.path = replace(direct.path, hops=hops)
+        again = _run(report)["results"]
+        assert again[0]["codeFlows"] != first[0]["codeFlows"]
+        assert [r.get("partialFingerprints") for r in first] == [
+            r.get("partialFingerprints") for r in again
+        ]
+
+    def test_only_path_results_carry_one(self) -> None:
+        report = agent_reports.agent_report()
+        carried = ["partialFingerprints" in result for result in _run(report)["results"]]
+        assert carried == [threat.path is not None for threat in report.threats]
+
+    def test_the_output_stays_valid(self, validator: jsonschema.Draft4Validator) -> None:
+        assert _errors(validator, _sarif(self._two_targets())) == []
