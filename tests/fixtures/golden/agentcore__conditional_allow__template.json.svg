@@ -181,18 +181,22 @@ Zone: MANAGEMENT | Category: iam</title>
 Data should be encrypted, authenticated, and validated</title><rect class="edge-label-bg" x="771.2" y="466.0" width="127.2" height="16.0" rx="3" fill="#ffffff" stroke="#fca5a5" stroke-width="1"/><text x="834.8" y="477.2" fill="#dc2626" font-size="9" font-weight="600" text-anchor="middle" class="edge-label">PRIVATE → MANAGEMENT</text></g>
 <g class="edge-label-group"><title>Trust boundary crossing: private → management
 Data should be encrypted, authenticated, and validated</title><rect class="edge-label-bg" x="232.4" y="428.0" width="127.2" height="16.0" rx="3" fill="#ffffff" stroke="#fca5a5" stroke-width="1"/><text x="296.0" y="439.2" fill="#dc2626" font-size="9" font-weight="600" text-anchor="middle" class="edge-label">PRIVATE → MANAGEMENT</text></g>
-<g class="attack-path-marker agent-path-marker"><circle cx="648.0" cy="216.0" r="9" fill="#9333ea" stroke="#ffffff" stroke-width="1.5"/><text x="648.0" y="219.2" fill="#ffffff" font-size="9" font-weight="700" text-anchor="middle">A</text></g>
+<g class="attack-path-marker agent-path-marker"><circle cx="689.6" cy="201.6" r="9" fill="#9333ea" stroke="#ffffff" stroke-width="1.5"/><text x="689.6" y="204.8" fill="#ffffff" font-size="9" font-weight="700" text-anchor="middle">A</text></g>
 </g>
 <g class="attack-paths">
 <text x="16" y="610" fill="#1e293b" font-size="12" font-weight="600">Attack Paths</text>
 <g class="agent-path">
-<text x="20" y="634" fill="#f97316" font-size="10" font-weight="600">Agent Path A (High, definite): memory.read - most severe of 10 agent attack paths</text>
+<text x="20" y="634" fill="#f97316" font-size="10" font-weight="600">Agent Path A (High, definite): secrets.read - most severe of 10 agent attack paths</text>
 <g class="agent-path-stop" data-id="BillingAgentRuntimeB8EACD0B"><rect x="16" y="638" width="120" height="28" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="76" y="656" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">BillingAgentRunti...</text><text x="76" y="678" fill="#64748b" font-size="7" text-anchor="middle">entry point</text><title>BillingAgentRuntimeB8EACD0B
 Entry: taken to be prompt-injected</title></g>
-<line x1="136" y1="652" x2="240" y2="652" stroke="#f97316" stroke-width="1.5" marker-end="url(#arrow-attack-path)"/><text x="192" y="647" fill="#64748b" font-size="7" text-anchor="middle" class="agent-path-hop">memory.read</text>
-<g class="agent-path-stop" data-id="SupportAgentMemory5357D50E"><rect x="248" y="638" width="120" height="28" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="308" y="656" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">SupportAgentMemor...</text><text x="308" y="678" fill="#64748b" font-size="7" text-anchor="middle">access, definite</text><title>SupportAgentMemory5357D50E
-Hop 1: access with memory.read (definite)
-Allowed by: bedrock-agentcore:GetEvent</title></g>
+<line x1="136" y1="652" x2="240" y2="652" stroke="#f97316" stroke-width="1.5" marker-end="url(#arrow-attack-path)"/><text x="192" y="647" fill="#64748b" font-size="7" text-anchor="middle" class="agent-path-hop">interpreter.invoke</text>
+<g class="agent-path-stop" data-id="ReportsInterpreterBB854230"><rect x="248" y="638" width="120" height="28" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="308" y="656" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">ReportsInterprete...</text><text x="308" y="678" fill="#64748b" font-size="7" text-anchor="middle">assume, definite</text><title>ReportsInterpreterBB854230
+Hop 1: assume with interpreter.invoke (definite)
+Allowed by: bedrock-agentcore:StartCodeInterpreterSession, bedrock-agentcore:InvokeCodeInterpreter</title></g>
+<line x1="368" y1="652" x2="472" y2="652" stroke="#f97316" stroke-width="1.5" marker-end="url(#arrow-attack-path)"/><text x="424" y="647" fill="#64748b" font-size="7" text-anchor="middle" class="agent-path-hop">secrets.read</text>
+<g class="agent-path-stop" data-id="WarehouseCredentials2C08DF26"><rect x="480" y="638" width="120" height="28" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="540" y="656" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">WarehouseCredenti...</text><text x="540" y="678" fill="#64748b" font-size="7" text-anchor="middle">access, definite</text><title>WarehouseCredentials2C08DF26
+Hop 2: access with secrets.read (definite)
+Allowed by: secretsmanager:GetSecretValue</title></g>
 </g>
 </g>
 <g class="threat-table">

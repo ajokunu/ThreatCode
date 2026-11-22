@@ -3,6 +3,7 @@
 **Scanned resources:** 13
 **Total threats:** 33
 **Timestamp:** 2026-01-01T00:00:00+00:00
+**Not evaluated:** 1 role not evaluated in full: the answer lies outside the input, so what is reported for them is a lower bound. See "Not evaluated" below.
 
 ## Summary
 

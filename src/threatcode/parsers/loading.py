@@ -621,6 +621,13 @@ def to_plain_tree(
 
     Integers are left as they are.
 
+    Text that is not Unicode is refused: a lone surrogate (``\\ud800``), which a JSON
+    escape or a YAML escape can write and no UTF-8 file can hold. Python carries it in a
+    ``str`` and fails on it the first time the text is encoded, wherever that is, so it
+    is refused here, in a key or in a value, before anything reads it. Replacing it
+    would make two names that differ only in it one name, and the later would hide the
+    earlier.
+
     The walk is iterative, so its depth is not bounded by the interpreter's recursion
     limit, and it counts every value it reaches, including each further visit to the
     target of an alias. That is what stops an alias bomb: its values are few in memory
@@ -628,8 +635,8 @@ def to_plain_tree(
 
     Raises:
         ParseError: The data holds more than ``max_nodes`` values, is nested more than
-            ``max_depth`` levels deep, contains itself, or holds a value of a type that
-            neither loader produces.
+            ``max_depth`` levels deep, contains itself, holds a value of a type that
+            neither loader produces, or holds text with a lone surrogate.
     """
     return _copy_plain((data,), max_nodes=max_nodes, max_depth=max_depth)[0]
 
@@ -658,6 +665,7 @@ def _copy_plain(values: Iterable[object], *, max_nodes: int, max_depth: int) -> 
                 key, value = child
                 if key.__class__ is not str:
                     key = _plain_key(key)
+                _require_unicode(key)
             else:
                 value = child
 
@@ -670,7 +678,10 @@ def _copy_plain(values: Iterable[object], *, max_nodes: int, max_depth: int) -> 
 
             kind = value.__class__
             descend = False
-            if kind is str or kind is int or kind is bool or kind is float or value is None:
+            if kind is str:
+                _require_unicode(value)
+                plain = value
+            elif kind is int or kind is bool or kind is float or value is None:
                 plain = value
             else:
                 opened = _open_container(value)
@@ -701,6 +712,19 @@ def _copy_plain(values: Iterable[object], *, max_nodes: int, max_depth: int) -> 
             open_ids.discard(source_id)
 
     return result
+
+
+def _require_unicode(text: str) -> None:
+    """Refuse text that holds a lone surrogate; see ``to_plain_tree``."""
+    if text.isascii():
+        return
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError as e:
+        raise ParseError(
+            f"input holds text that is not valid Unicode: a lone surrogate "
+            f"(U+{ord(text[e.start]):04X}) in {text[: e.start][-40:]!r}..."
+        ) from None
 
 
 def _open_container(value: object) -> tuple[Iterator[Any], dict[str, Any] | list[Any]] | None:

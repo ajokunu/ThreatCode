@@ -27,6 +27,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlparse
 
 from threatcode.parsers.base import BaseParser, ParsedOutput, ParsedResource
+from threatcode.parsers.loading import node_budget, to_plain_tree
 
 # File names whose JSON may carry comments or trailing commas (VS Code JSONC).
 MCP_CONFIG_FILENAMES: frozenset[str] = frozenset(
@@ -151,7 +152,10 @@ class MCPConfigParser(BaseParser):
 
     def parse(self, data: Any, source_path: str = "") -> ParsedOutput:
         if isinstance(data, str):
-            data = json.loads(strip_jsonc(data))
+            # Through the plain-tree copy every other input takes, which refuses text
+            # that is not Unicode and bounds what is walked
+            text = strip_jsonc(data)
+            data = to_plain_tree(json.loads(text), max_nodes=node_budget(len(text)))
         if not isinstance(data, dict):
             return ParsedOutput(source_path=source_path, format_type="mcp_config")
 

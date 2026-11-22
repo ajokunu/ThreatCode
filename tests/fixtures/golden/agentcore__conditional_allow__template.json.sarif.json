@@ -890,6 +890,9 @@
             "capability": "memory.read",
             "certainty": "definite"
           },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "11b6d86e7a215c23:1"
+          },
           "codeFlows": [
             {
               "message": {
@@ -989,6 +992,9 @@
             "capability": "memory.write",
             "certainty": "definite"
           },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "cbfc68e7427f8427:1"
+          },
           "codeFlows": [
             {
               "message": {
@@ -1087,6 +1093,9 @@
             "target": "SupportAgentRepository8AE66C91",
             "capability": "image.pull",
             "certainty": "definite"
+          },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "78ea24ae1131ec75:1"
           },
           "codeFlows": [
             {
@@ -1206,6 +1215,9 @@
             "target": "WarehouseCredentials2C08DF26",
             "capability": "secrets.read",
             "certainty": "definite"
+          },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "245ac0ae03cd3116:1"
           },
           "codeFlows": [
             {
@@ -1353,6 +1365,9 @@
             "capability": "runtime.invoke",
             "certainty": "conditional"
           },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "0e52ca6dc1c436dd:1"
+          },
           "codeFlows": [
             {
               "message": {
@@ -1458,6 +1473,9 @@
             "capability": "memory.read",
             "certainty": "definite"
           },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "5d2804bcd7f12e62:1"
+          },
           "codeFlows": [
             {
               "message": {
@@ -1557,6 +1575,9 @@
             "capability": "memory.write",
             "certainty": "definite"
           },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "6d9f52b41219e644:1"
+          },
           "codeFlows": [
             {
               "message": {
@@ -1655,6 +1676,9 @@
             "target": "BillingAgentRepositoryFD0FC6CB",
             "capability": "image.pull",
             "certainty": "definite"
+          },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "26392e2f88d8bd5a:1"
           },
           "codeFlows": [
             {
@@ -1774,6 +1798,9 @@
             "target": "WarehouseCredentials2C08DF26",
             "capability": "secrets.read",
             "certainty": "definite"
+          },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "427a1c04e7d44ffe:1"
           },
           "codeFlows": [
             {
@@ -1920,6 +1947,9 @@
             "target": "BillingAgentRuntimeB8EACD0B",
             "capability": "runtime.invoke",
             "certainty": "conditional"
+          },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "4c1862594b72eb06:1"
           },
           "codeFlows": [
             {

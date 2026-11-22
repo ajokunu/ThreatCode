@@ -341,11 +341,33 @@ class TestBlastRadiusSection:
         text = format_markdown(ThreatReport(agent_blast_radius=[agent]))
         assert f"### `Entry` ({kind.value})" in text.splitlines()
 
+    def test_a_row_whose_finding_a_filter_dropped_says_so(self) -> None:
+        """A row cites its finding as "reported above" only when the report shows it."""
+        report = agent_reports.agent_report()
+        # What a filter does to the report: the direct path is dropped, the rest stays
+        report.threats = report.threats[1:]
+        shown = {threat.id for threat in report.threats}
+        cells = [
+            row[-1]
+            for row in _table_with(_section(format_markdown(report), SECTION), REACH_HEADER)
+            if row[-1].startswith("`")
+        ]
+        assert len(cells) == 2
+        for cell in cells:
+            threat_id = cell.split("`")[1].strip()
+            assert cell.endswith(" (left out by a filter)") is (threat_id not in shown)
+        assert any(cell.endswith("(left out by a filter)") for cell in cells)
+        assert any(not cell.endswith("(left out by a filter)") for cell in cells)
+        assert "unless it is marked as left out by a filter" in format_markdown(report)
+
     def test_a_filter_that_leaves_no_threat_leaves_the_section(self) -> None:
+        """The section stays, and the report does not call itself clean beside it."""
         report = agent_reports.agent_report()
         report.threats = []
         text = format_markdown(report)
-        assert "No threats detected." in text and SECTION in text
+        assert SECTION in text
+        assert "No threats detected." not in text
+        assert "A filter left out the findings the agent blast radius below cites." in text
 
 
 class TestNotEvaluatedSection:

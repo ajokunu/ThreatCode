@@ -29,7 +29,7 @@ A filesystem server is given /, a home directory or a whole Windows drive as an 
 **Severity:** High | **Resource:** `mcp_server.terminal` | **Source:** rule
 **MITRE ATT&CK:** T1059
 
-The configured server exists to run shell or terminal commands for the agent, either a package known for this \(such as @wonderwhy-er/desktop-commander, mcp-server-commands or mcp-shell-server\) or an MCP package whose name marks it as a shell or terminal server. Any prompt injection that reaches the agent can then run arbitrary commands with the user's privileges.
+The configured server exists to run shell or terminal commands for the agent, either a package known for this \(such as @⁠wonderwhy-er/desktop-commander, mcp-server-commands or mcp-shell-server\) or an MCP package whose name marks it as a shell or terminal server. Any prompt injection that reaches the agent can then run arbitrary commands with the user's privileges.
 
 > **Mitigation:** Remove the server where a narrower tool would do. Otherwise run it in a container or sandbox without credentials, restrict it to an allowlist of commands, and require human approval for every call.
 
@@ -80,15 +80,15 @@ The config points at a remote MCP server but sets no Authorization or API key he
 **Severity:** Medium | **Resource:** `mcp_server.weather` | **Source:** rule
 **MITRE ATT&CK:** T1195.002
 
-The server starts through npx, bunx, pnpm dlx, yarn dlx, uvx, docker or podman with a package or image that has no fixed version \(no @version, ==version, image tag or digest, or a floating tag such as latest\). Every launch can fetch new code, so a compromised release, a typosquatted or hallucinated package name, or a hijacked maintainer account runs on the developer's machine with access to whatever the agent can reach.
+The server starts through npx, bunx, pnpm dlx, yarn dlx, uvx, docker or podman with a package or image that has no fixed version \(no @⁠version, ==version, image tag or digest, or a floating tag such as latest\). Every launch can fetch new code, so a compromised release, a typosquatted or hallucinated package name, or a hijacked maintainer account runs on the developer's machine with access to whatever the agent can reach.
 
-> **Mitigation:** Pin an exact version \(npx -y package@1.2.3, uvx package==1.2.3\) or an image digest \(image@sha256:...\), and review changes before raising it.
+> **Mitigation:** Pin an exact version \(npx -y package@⁠1.2.3, uvx package==1.2.3\) or an image digest \(image@⁠sha256:...\), and review changes before raising it.
 
 ### :yellow_circle: MCP server launched from an unpinned package or image
 
 **Severity:** Medium | **Resource:** `mcp_server.builder` | **Source:** rule
 **MITRE ATT&CK:** T1195.002
 
-The server starts through npx, bunx, pnpm dlx, yarn dlx, uvx, docker or podman with a package or image that has no fixed version \(no @version, ==version, image tag or digest, or a floating tag such as latest\). Every launch can fetch new code, so a compromised release, a typosquatted or hallucinated package name, or a hijacked maintainer account runs on the developer's machine with access to whatever the agent can reach.
+The server starts through npx, bunx, pnpm dlx, yarn dlx, uvx, docker or podman with a package or image that has no fixed version \(no @⁠version, ==version, image tag or digest, or a floating tag such as latest\). Every launch can fetch new code, so a compromised release, a typosquatted or hallucinated package name, or a hijacked maintainer account runs on the developer's machine with access to whatever the agent can reach.
 
-> **Mitigation:** Pin an exact version \(npx -y package@1.2.3, uvx package==1.2.3\) or an image digest \(image@sha256:...\), and review changes before raising it.
+> **Mitigation:** Pin an exact version \(npx -y package@⁠1.2.3, uvx package==1.2.3\) or an image digest \(image@⁠sha256:...\), and review changes before raising it.

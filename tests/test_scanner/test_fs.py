@@ -1140,10 +1140,17 @@ class TestResourcesNotEvaluable:
         assert [entry["address"] for entry in misconfig["not_evaluable"]] == ["Queue"]
 
     def test_a_file_without_gaps_lists_nothing(self, tmp_path: Path) -> None:
+        """The keys are written only when they hold something, as a report writes them."""
         (tmp_path / "stack.yml").write_text(INSECURE_STACK.read_text())
         misconfig = scan_filesystem(tmp_path, scanners=("misconfig",))["misconfig"]
-        assert misconfig["resources_not_evaluable"] == 0
-        assert misconfig["not_evaluable"] == []
+        assert list(misconfig) == [
+            "total_threats",
+            "resources_scanned",
+            "iac_files_scanned",
+            "iac_files_failed",
+            "failed_files",
+            "findings",
+        ]
 
     def test_has_issues_is_decided_by_findings_alone(self, tmp_path: Path) -> None:
         (tmp_path / "stack.yml").write_text(UNREADABLE_PROPERTIES)

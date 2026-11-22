@@ -417,6 +417,9 @@
             "capability": "gateway.invoke",
             "certainty": "conditional"
           },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "f0b2b697dbab996c:1"
+          },
           "codeFlows": [
             {
               "message": {

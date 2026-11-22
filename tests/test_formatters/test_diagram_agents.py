@@ -333,6 +333,90 @@ class TestAgentPathInThePanel:
         assert {threat.severity for threat in report.threats} == {Severity.HIGH}
         assert _stops(_root(report)) == ["RuntimeA", "MemoryB"]
 
+    def test_among_equally_severe_and_sure_paths_the_longest_chain_is_shown(self) -> None:
+        """A path that gains a role on the way tells the reader more than a single hop.
+
+        Each single hop is in the threat table as well; the panel is the one place that
+        draws a chain hop by hop.
+        """
+        escalation = agent_reports.escalation_path()
+        definite = replace(
+            escalation,
+            hops=(
+                escalation.hops[0],
+                replace(
+                    escalation.hops[1],
+                    certainty=agent_reports.DEFINITE,
+                    evidence=(agent_reports.evidence(role="InterpreterRole"),),
+                ),
+            ),
+        )
+        assert definite.certainty is agent_reports.DEFINITE
+        report = ThreatReport(scanned_resources=11)
+        report.add(agent_reports.path_threat(agent_reports.direct_path("RuntimeA", "MemoryB")))
+        report.add(agent_reports.path_threat(definite))
+        assert {threat.severity for threat in report.threats} == {Severity.HIGH}
+        assert _stops(_root(report)) == ["RuntimeA", "Interpreter", "Secret"]
+        report.threats.reverse()
+        assert _stops(_root(report)) == ["RuntimeA", "Interpreter", "Secret"]
+
+    def test_the_pair_of_the_panel_is_drawn_past_the_cap_on_edges(self) -> None:
+        """The longest chain is shown, while the edges are ranked shortest first.
+
+        With more equally severe pairs than the cap, the panel's pair would fall past
+        it and its edge would not be drawn, nor carry the mark; it takes the place of
+        the last pair instead.
+        """
+        count = AGENT_REACH_MAX_EDGES + 5
+
+        def node(address: str, category: NodeCategory, zone: TrustZone) -> InfraNode:
+            return InfraNode(
+                id=address,
+                resource_type=agent_reports.RUNTIME_TYPE,
+                name=address,
+                category=category,
+                trust_zone=zone,
+            )
+
+        nodes = [
+            node("Runtime", NodeCategory.COMPUTE, TrustZone.PRIVATE),
+            node("Interpreter", NodeCategory.COMPUTE, TrustZone.PRIVATE),
+            node("Secret", NodeCategory.STORAGE, TrustZone.DATA),
+            *(
+                node(f"Memory{index:02}", NodeCategory.DATABASE, TrustZone.DATA)
+                for index in range(count)
+            ),
+        ]
+        escalation = agent_reports.escalation_path("Runtime")
+        definite = replace(
+            escalation,
+            hops=(
+                escalation.hops[0],
+                replace(
+                    escalation.hops[1],
+                    certainty=agent_reports.DEFINITE,
+                    evidence=(agent_reports.evidence(role="InterpreterRole"),),
+                ),
+            ),
+        )
+        report = ThreatReport(scanned_resources=len(nodes))
+        for index in range(count):
+            report.add(
+                agent_reports.path_threat(agent_reports.direct_path("Runtime", f"Memory{index:02}"))
+            )
+        report.add(agent_reports.path_threat(definite))
+
+        root = _root(report, _make_graph_with_nodes(nodes))
+
+        assert _stops(root) == ["Runtime", "Interpreter", "Secret"]
+        pairs = _pairs(root)
+        assert len(pairs) == AGENT_REACH_MAX_EDGES
+        assert pairs[-1] == ("Runtime", "Secret")
+        assert pairs[:-1] == [
+            ("Runtime", f"Memory{index:02}") for index in range(AGENT_REACH_MAX_EDGES - 1)
+        ]
+        assert len(_by_class(root, "g", "agent-path-marker")) == 1
+
     def test_its_summary_edge_carries_the_mark_of_the_panel(self) -> None:
         root = _root(_one_path_report(agent_reports.escalation_path()))
         marks = _by_class(root, "g", "agent-path-marker")

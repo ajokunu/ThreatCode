@@ -357,6 +357,9 @@
             "capability": "secrets.read",
             "certainty": "definite"
           },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "ce37ab140b43e7f0:1"
+          },
           "codeFlows": [
             {
               "message": {

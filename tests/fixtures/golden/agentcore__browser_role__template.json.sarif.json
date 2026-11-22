@@ -443,6 +443,9 @@
             "capability": "secrets.read",
             "certainty": "definite"
           },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "f455c73e87f40816:1"
+          },
           "codeFlows": [
             {
               "message": {

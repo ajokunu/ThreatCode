@@ -524,6 +524,9 @@
             "capability": "secrets.read",
             "certainty": "definite"
           },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "14bb3c33c8f4b466:1"
+          },
           "codeFlows": [
             {
               "message": {

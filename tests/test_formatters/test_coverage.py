@@ -1,0 +1,230 @@
+"""The sentences about gaps and agents, and how Bitbucket and the matrix carry them.
+
+``test_every_format_shows_gaps.py`` holds every format to the rule end to end; these
+tests pin the parts: the wording, the counts, the annotations Bitbucket adds, and that
+a report with nothing of this is written exactly as before.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from xml.etree import ElementTree
+
+from tests.test_formatters import agent_reports
+from threatcode.engine.hybrid import NOT_EVALUABLE_RULE_ID
+from threatcode.formatters.attack_navigator import format_attack_navigator
+from threatcode.formatters.bitbucket import format_bitbucket
+from threatcode.formatters.coverage import (
+    RESOURCE_NOT_EVALUABLE_RULE_ID,
+    AgentCounts,
+    gap_label,
+    gap_sentence,
+)
+from threatcode.formatters.diagram import format_diagram
+from threatcode.formatters.markdown import format_markdown
+from threatcode.models.report import ThreatReport
+from threatcode.models.threat import Severity, Threat, ThreatSource
+
+
+def _rule_threat(severity: Severity = Severity.MEDIUM) -> Threat:
+    return Threat(
+        id="abc123",
+        title="Bucket is public",
+        description="Anyone can list it.",
+        stride_category="information_disclosure",
+        severity=severity,
+        source=ThreatSource.RULE,
+        resource_type="aws_s3_bucket",
+        resource_address="aws_s3_bucket.logs",
+        mitigation="Block public access.",
+        rule_id="S3_PUBLIC",
+    )
+
+
+def _plain_report() -> ThreatReport:
+    report = ThreatReport(
+        scanned_resources=4, input_file="main.tf", timestamp="2026-01-01T00:00:00+00:00"
+    )
+    report.add(_rule_threat())
+    return report
+
+
+def test_the_rule_id_is_the_engines() -> None:
+    assert RESOURCE_NOT_EVALUABLE_RULE_ID == NOT_EVALUABLE_RULE_ID
+
+
+class TestGapSentence:
+    def test_nothing_for_a_report_without_gaps(self) -> None:
+        assert gap_sentence(_plain_report()) == ""
+
+    def test_an_incomplete_scan_says_so_and_counts_what_was_not_analyzed(self) -> None:
+        report = agent_reports.agent_report(resource_gap=True)
+        assert gap_sentence(report) == (
+            "The scan is incomplete: 1 resource in the input could not be analyzed, and the "
+            "absence of a finding on what was not analyzed says nothing "
+            "(1 resource and 1 role not evaluated in all)."
+        )
+
+    def test_a_gap_outside_the_input_is_a_lower_bound_and_not_incomplete(self) -> None:
+        sentence = gap_sentence(agent_reports.agent_report())
+        assert sentence == (
+            "1 role not evaluated in full: the answer lies outside the input, so what is "
+            "reported for them is a lower bound."
+        )
+        assert "incomplete" not in sentence
+
+    def test_an_address_with_several_reasons_counts_once(self) -> None:
+        report = agent_reports.agent_report()
+        report.not_evaluable = [
+            agent_reports.ROLE_GAP,
+            replace(agent_reports.ROLE_GAP, detail="another policy"),
+        ]
+        assert gap_sentence(report).startswith("1 role not evaluated")
+
+    def test_the_label(self) -> None:
+        assert gap_label(agent_reports.RESOURCE_GAP) == ("Queue (resource, properties unreadable)")
+
+
+class TestAgentCounts:
+    def test_none_without_agents(self) -> None:
+        assert AgentCounts.of(_plain_report()) is None
+
+    def test_the_counts_of_a_report(self) -> None:
+        counts = AgentCounts.of(agent_reports.agent_report())
+        assert counts == AgentCounts(agents=2, attack_paths=2, definite=1, roles_not_evaluable=1)
+
+    def test_the_line_names_what_a_filter_left_out(self) -> None:
+        counts = AgentCounts(agents=3, attack_paths=10, definite=6, roles_not_evaluable=1)
+        assert counts.line(shown=10) == (
+            "3 agents, 10 attack paths (6 definite), 1 role not evaluable"
+        )
+        assert counts.line(shown=9) == (
+            "3 agents, 10 attack paths (6 definite), 1 role not evaluable; "
+            "1 of the attack paths is left out of the output by a filter"
+        )
+        assert counts.line(shown=0).endswith(
+            "; 10 of the attack paths are left out of the output by a filter"
+        )
+
+    def test_sums_and_round_trips(self) -> None:
+        one = AgentCounts(agents=1, attack_paths=2, definite=1, roles_not_evaluable=0)
+        two = AgentCounts(agents=2, attack_paths=3, definite=0, roles_not_evaluable=1)
+        assert one.plus(two) == AgentCounts(
+            agents=3, attack_paths=5, definite=1, roles_not_evaluable=1
+        )
+        assert AgentCounts.from_dict(one.to_dict()) == one
+
+    def test_from_dict_reads_junk_as_zero(self) -> None:
+        assert AgentCounts.from_dict({"agents": "3", "definite": True}) == AgentCounts(
+            agents=0, attack_paths=0, definite=0, roles_not_evaluable=0
+        )
+
+
+class TestBitbucket:
+    def test_an_incomplete_scan_fails_without_a_high_finding(self) -> None:
+        report = ThreatReport(scanned_resources=1)
+        report.not_evaluable = [agent_reports.RESOURCE_GAP]
+        payload = json.loads(format_bitbucket(report))
+        assert payload["report"]["result"] == "FAILED"
+        assert "Queue (resource, properties unreadable)" in payload["report"]["details"]
+
+    def test_a_gap_outside_the_input_does_not_fail_the_report(self) -> None:
+        report = ThreatReport(scanned_resources=1)
+        report.not_evaluable = [agent_reports.ROLE_GAP]
+        payload = json.loads(format_bitbucket(report))
+        assert payload["report"]["result"] == "PASSED"
+        data = {item["title"]: item["value"] for item in payload["report"]["data"]}
+        assert data["Not Evaluated"] == 1 and data["Scan Complete"] is True
+
+    def test_a_gap_whose_finding_is_shown_gets_no_second_annotation(self) -> None:
+        report = agent_reports.agent_report()
+        paths = [a["path"] for a in json.loads(format_bitbucket(report))["annotations"]]
+        assert paths.count("InterpreterRole") == 1
+
+    def test_a_gap_whose_finding_a_filter_dropped_gets_its_own_annotation(self) -> None:
+        report = agent_reports.agent_report(resource_gap=True)
+        report.threats = report.filter_by_severity(Severity.HIGH)
+        annotations = json.loads(format_bitbucket(report))["annotations"]
+        gaps = [a for a in annotations if a["external_id"].startswith("not-evaluated-")]
+        assert [a["path"] for a in gaps] == ["InterpreterRole", "Queue"]
+        assert len({a["external_id"] for a in annotations}) == len(annotations)
+        again = json.loads(format_bitbucket(report))["annotations"]
+        assert again == annotations
+
+    def test_the_details_stay_within_the_limit(self) -> None:
+        report = ThreatReport(scanned_resources=1)
+        report.not_evaluable = [
+            replace(agent_reports.RESOURCE_GAP, address=f"Queue{i:04d}" + "x" * 80)
+            for i in range(60)
+        ]
+        payload = json.loads(format_bitbucket(report))
+        assert len(payload["report"]["details"]) <= 2000
+
+
+class TestMatrix:
+    def test_names_each_gap_and_says_the_scan_is_incomplete(self) -> None:
+        layer = json.loads(format_attack_navigator(agent_reports.agent_report(resource_gap=True)))
+        assert "The scan is incomplete" in layer["description"]
+        assert layer["metadata"] == [
+            {"name": "scan_complete", "value": "false"},
+            {
+                "name": "not_evaluated",
+                "value": "InterpreterRole (role, managed policy not vendored)",
+            },
+            {"name": "not_evaluated", "value": "Queue (resource, properties unreadable)"},
+        ]
+
+
+class TestReportWithoutGapsOrAgents:
+    """A report with neither is written exactly as before this work."""
+
+    def test_bitbucket(self) -> None:
+        payload = json.loads(format_bitbucket(_plain_report()))
+        assert payload["report"]["details"] == "Scanned 4 resources, found 1 threats."
+        assert [item["title"] for item in payload["report"]["data"]] == [
+            "Total Threats",
+            "Critical",
+            "High",
+            "Medium",
+            "Resources Scanned",
+        ]
+        assert payload["report"]["result"] == "PASSED"
+        assert len(payload["annotations"]) == 1
+
+    def test_matrix(self) -> None:
+        layer = json.loads(format_attack_navigator(_plain_report()))
+        assert "metadata" not in layer
+        assert layer["description"] == (
+            "Auto-generated from ThreatCode scan of main.tf. "
+            "1 threats mapped to 0 ATT&CK techniques."
+        )
+
+    def test_markdown(self) -> None:
+        text = format_markdown(_plain_report())
+        assert "Not evaluated" not in text and "incomplete" not in text
+        empty = format_markdown(ThreatReport(scanned_resources=1, timestamp="t"))
+        assert "No threats detected." in empty
+
+    def test_diagram(self) -> None:
+        svg = format_diagram(_plain_report(), agent_reports.agent_graph())
+        assert "not-evaluated" not in svg and "Scan incomplete" not in svg
+
+
+class TestDiagramSection:
+    def test_the_sentence_wraps_on_a_narrow_canvas_and_is_not_cut(self) -> None:
+        report = ThreatReport(scanned_resources=2, timestamp="t")
+        report.not_evaluable = [agent_reports.RESOURCE_GAP, agent_reports.ROLE_GAP]
+        # Two nodes: the canvas has its least width
+        two_nodes = agent_reports._graph(agent_reports._NODES[:2], ())
+        root = ElementTree.fromstring(format_diagram(report, two_nodes))
+        ns = "{http://www.w3.org/2000/svg}"
+        section = next(g for g in root.iter(f"{ns}g") if g.get("class") == "not-evaluated")
+        assert root.get("width") == "900"
+        sentence = [
+            text.text or ""
+            for text in section
+            if text.tag == f"{ns}text" and text.get("font-size") == "9"
+        ]
+        assert len(sentence) == 2
+        assert " ".join(sentence) == gap_sentence(report)

@@ -255,18 +255,22 @@ Data should be encrypted, authenticated, and validated</title><rect class="edge-
 Data should be encrypted, authenticated, and validated</title><rect class="edge-label-bg" x="207.1" y="289.0" width="91.8" height="16.0" rx="3" fill="#ffffff" stroke="#fca5a5" stroke-width="1"/><text x="253.0" y="300.2" fill="#dc2626" font-size="9" font-weight="600" text-anchor="middle" class="edge-label">PRIVATE → DATA</text></g>
 <g class="edge-label-group"><title>Trust boundary crossing: private → data
 Data should be encrypted, authenticated, and validated</title><rect class="edge-label-bg" x="356.1" y="266.0" width="91.8" height="16.0" rx="3" fill="#ffffff" stroke="#fca5a5" stroke-width="1"/><text x="402.0" y="277.2" fill="#dc2626" font-size="9" font-weight="600" text-anchor="middle" class="edge-label">PRIVATE → DATA</text></g>
-<g class="attack-path-marker agent-path-marker"><circle cx="382.0" cy="230.0" r="9" fill="#9333ea" stroke="#ffffff" stroke-width="1.5"/><text x="382.0" y="233.2" fill="#ffffff" font-size="9" font-weight="700" text-anchor="middle">A</text></g>
+<g class="attack-path-marker agent-path-marker"><circle cx="186.0" cy="214.0" r="9" fill="#9333ea" stroke="#ffffff" stroke-width="1.5"/><text x="186.0" y="217.2" fill="#ffffff" font-size="9" font-weight="700" text-anchor="middle">A</text></g>
 </g>
 <g class="attack-paths">
 <text x="16" y="610" fill="#1e293b" font-size="12" font-weight="600">Attack Paths</text>
 <g class="agent-path">
-<text x="20" y="634" fill="#eab308" font-size="10" font-weight="600">Agent Path A (Medium, conditional): memory.read - most severe of 10 agent attack paths</text>
+<text x="20" y="634" fill="#eab308" font-size="10" font-weight="600">Agent Path A (Medium, conditional): secrets.read - most severe of 10 agent attack paths</text>
 <g class="agent-path-stop" data-id="aws_bedrockagentcore_agent_runtime.billing"><rect x="16" y="638" width="120" height="28" rx="4" fill="#ffffff" stroke="#eab308" stroke-width="1.5"/><text x="76" y="656" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">billing</text><text x="76" y="678" fill="#64748b" font-size="7" text-anchor="middle">entry point</text><title>aws_bedrockagentcore_agent_runtime.billing
 Entry: taken to be prompt-injected</title></g>
-<line x1="136" y1="652" x2="240" y2="652" stroke="#eab308" stroke-width="1.5" marker-end="url(#arrow-attack-path)"/><text x="192" y="647" fill="#64748b" font-size="7" text-anchor="middle" class="agent-path-hop">memory.read</text>
-<g class="agent-path-stop" data-id="aws_bedrockagentcore_memory.support"><rect x="248" y="638" width="120" height="28" rx="4" fill="#ffffff" stroke="#eab308" stroke-width="1.5"/><text x="308" y="656" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">support</text><text x="308" y="678" fill="#64748b" font-size="7" text-anchor="middle">access, conditional</text><title>aws_bedrockagentcore_memory.support
-Hop 1: access with memory.read (conditional)
-Allowed by: bedrock-agentcore:GetEvent</title></g>
+<line x1="136" y1="652" x2="240" y2="652" stroke="#eab308" stroke-width="1.5" marker-end="url(#arrow-attack-path)"/><text x="192" y="647" fill="#64748b" font-size="7" text-anchor="middle" class="agent-path-hop">interpreter.invoke</text>
+<g class="agent-path-stop" data-id="aws_bedrockagentcore_code_interpreter.reports"><rect x="248" y="638" width="120" height="28" rx="4" fill="#ffffff" stroke="#eab308" stroke-width="1.5"/><text x="308" y="656" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">reports</text><text x="308" y="678" fill="#64748b" font-size="7" text-anchor="middle">assume, conditional</text><title>aws_bedrockagentcore_code_interpreter.reports
+Hop 1: assume with interpreter.invoke (conditional)
+Allowed by: bedrock-agentcore:StartCodeInterpreterSession, bedrock-agentcore:InvokeCodeInterpreter</title></g>
+<line x1="368" y1="652" x2="472" y2="652" stroke="#eab308" stroke-width="1.5" marker-end="url(#arrow-attack-path)"/><text x="424" y="647" fill="#64748b" font-size="7" text-anchor="middle" class="agent-path-hop">secrets.read</text>
+<g class="agent-path-stop" data-id="aws_secretsmanager_secret.warehouse"><rect x="480" y="638" width="120" height="28" rx="4" fill="#ffffff" stroke="#eab308" stroke-width="1.5"/><text x="540" y="656" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">warehouse</text><text x="540" y="678" fill="#64748b" font-size="7" text-anchor="middle">access, conditional</text><title>aws_secretsmanager_secret.warehouse
+Hop 2: access with secrets.read (conditional)
+Allowed by: secretsmanager:GetSecretValue</title></g>
 </g>
 </g>
 <g class="threat-table">

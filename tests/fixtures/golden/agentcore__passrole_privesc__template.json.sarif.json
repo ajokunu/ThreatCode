@@ -410,6 +410,9 @@
             "capability": "secrets.read",
             "certainty": "definite"
           },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "595fb496037d3f2a:1"
+          },
           "codeFlows": [
             {
               "message": {

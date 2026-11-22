@@ -1,4 +1,11 @@
-"""Markdown output formatter for PR comments."""
+"""Markdown output formatter for PR comments.
+
+What the report says agrees with what it shows. A report that lists what was not
+evaluated says so at the top, and one that is incomplete never says "No threats
+detected." The findings the agent blast radius cites are in the report as the engine
+returned it; a row whose finding a severity filter left out says so, and is not
+"reported above".
+"""
 
 from __future__ import annotations
 
@@ -7,6 +14,7 @@ from typing import Any
 
 from threatcode.formatters._utils import escape_md as _escape_md
 from threatcode.formatters._utils import escape_md_block, md_code_span
+from threatcode.formatters.coverage import gap_sentence
 from threatcode.models.report import AgentBlastRadius, NotEvaluable, Reach, ThreatReport
 from threatcode.models.threat import (
     AttackPath,
@@ -36,6 +44,10 @@ def format_markdown(report: ThreatReport) -> str:
     lines.append(f"**Scanned resources:** {report.scanned_resources}")
     lines.append(f"**Total threats:** {len(report.threats)}")
     lines.append(f"**Timestamp:** {report.timestamp}")
+    if report.not_evaluable:
+        lines.append(
+            f'**Not evaluated:** {_escape_md(gap_sentence(report))} See "Not evaluated" below.'
+        )
     lines.append("")
 
     # Summary table
@@ -84,12 +96,18 @@ def format_markdown(report: ThreatReport) -> str:
                 lines.append(f"> **Mitigation:** {_escape_md(t.mitigation.strip())}")
                 lines.append("")
 
+    shown = {threat.id for threat in report.threats}
+    left_out = any(
+        reach.threat_id and reach.threat_id not in shown
+        for agent in report.agent_blast_radius
+        for reach in agent.reach
+    )
     if not report.threats:
-        lines.append("No threats detected.")
+        lines.append(_no_threats_line(incomplete=report.incomplete, left_out=left_out))
         lines.append("")
 
     if report.agent_blast_radius:
-        lines.extend(_blast_radius_section(report.agent_blast_radius))
+        lines.extend(_blast_radius_section(report.agent_blast_radius, shown, left_out=left_out))
     if report.not_evaluable:
         lines.extend(_not_evaluated_section(report.not_evaluable))
 
@@ -257,13 +275,36 @@ def _words(value: object) -> str:
     return str(value).replace("_", " ")
 
 
-def _blast_radius_section(agents: list[AgentBlastRadius]) -> list[str]:
+def _no_threats_line(*, incomplete: bool, left_out: bool) -> str:
+    """What a report without threats says in their place: never "clean" when it is not."""
+    if not incomplete and not left_out:
+        return "No threats detected."
+    parts = ["No threats are shown."]
+    if left_out:
+        parts.append("A filter left out the findings the agent blast radius below cites.")
+    if incomplete:
+        parts.append(
+            'The scan is incomplete: what is listed under "Not evaluated" was not analyzed.'
+        )
+    return " ".join(parts)
+
+
+def _blast_radius_section(
+    agents: list[AgentBlastRadius], shown: set[str], *, left_out: bool
+) -> list[str]:
+    """The blast radius of each agent. ``shown`` are the ids of the threats of the report."""
+    where = (
+        "A row with a finding is reported above as an attack path, unless it is marked as "
+        "left out by a filter; every other row is inventory."
+        if left_out
+        else "A row with a finding is reported above as an attack path; every other row is "
+        "inventory."
+    )
     lines = [
         "## Agent blast radius",
         "",
         "What each agent can reach if it is prompt-injected, or called by anyone when it is "
-        "a gateway without inbound auth. A row with a finding is reported above as an attack "
-        "path; every other row is inventory.",
+        f"a gateway without inbound auth. {where}",
         "",
     ]
     for agent in agents:
@@ -276,7 +317,7 @@ def _blast_radius_section(agents: list[AgentBlastRadius]) -> list[str]:
             lines.extend(
                 _table(
                     ("Capability", "Target", "Certainty", "Role", "Hops", "Finding"),
-                    (_reach_cells(reach) for reach in agent.reach),
+                    (_reach_cells(reach, shown) for reach in agent.reach),
                 )
             )
         else:
@@ -312,9 +353,11 @@ def _blast_radius_section(agents: list[AgentBlastRadius]) -> list[str]:
     return lines
 
 
-def _reach_cells(reach: Reach) -> tuple[str, ...]:
+def _reach_cells(reach: Reach, shown: set[str]) -> tuple[str, ...]:
     if reach.threat_id:
         finding = _code(reach.threat_id, in_table=True)
+        if reach.threat_id not in shown:
+            finding += " (left out by a filter)"
     elif reach.own:
         finding = "own resource"
     elif reach.certainty is ReachCertainty.UNKNOWN:
