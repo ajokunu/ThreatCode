@@ -10,12 +10,23 @@ from typing import Any
 
 import pytest
 
+from tests.test_formatters import agent_reports
 from tests.test_parsers.test_input_hardening import UNLOADABLE
 from tests.test_parsers.test_lockfile import LOADED_BY_THE_PARSER
+from threatcode.models.report import (
+    NotEvaluable,
+    NotEvaluableKind,
+    NotEvaluableReason,
+    ThreatReport,
+)
+from threatcode.models.threat import Severity, Threat, ThreatSource
 from threatcode.scanner.fs import (
     _is_dockerfile,
     _is_iac_candidate,
+    leaves_scan_incomplete,
+    list_not_evaluable_resources,
     scan_filesystem,
+    unanalyzed,
 )
 
 
@@ -1079,9 +1090,273 @@ class TestExitCodes:
         assert "2 usage error, such as an unknown option" in text
         assert (
             "3 the scan is incomplete: an IaC file or a lockfile could not be analyzed, "
+            "or a resource or a role in an IaC file could not be evaluated, "
             "with or without findings" in text
         )
         assert "--allow-unanalyzed" in text
         assert (
-            "Do not exit with code 3 when an IaC file or a lockfile could not be analyzed" in text
+            "Do not exit with code 3 when an IaC file or a lockfile could not be analyzed, "
+            "or a resource or a role in an IaC file could not be evaluated" in text
         )
+
+
+# -- Resources and roles that were not evaluated inside a file that was analyzed ---------------
+
+# Recognized as CloudFormation and analyzed; the queue has properties that cannot be read
+UNREADABLE_PROPERTIES = (
+    'AWSTemplateFormatVersion: "2010-09-09"\n'
+    "Resources:\n"
+    "  Queue:\n"
+    "    Type: AWS::SQS::Queue\n"
+    "    Properties:\n"
+    "      - QueueName: jobs\n"
+)
+
+
+def _not_evaluable_finding(address: str, reason: str = "malformed_input") -> Threat:
+    """The engine's finding for a resource no rule could be evaluated on."""
+    return Threat(
+        id=f"id-{address}",
+        title="Resource could not be evaluated",
+        description="...",
+        stride_category="information_disclosure",
+        severity=Severity.INFO,
+        source=ThreatSource.RULE,
+        resource_type="AWS::SQS::Queue",
+        resource_address=address,
+        rule_id="RESOURCE_NOT_EVALUABLE",
+        metadata={"reason": reason, "detail": f"why {address}"},
+    )
+
+
+class TestListNotEvaluableResources:
+    """The engine's findings about unreadable resources, put where no filter drops them."""
+
+    def test_the_rule_id_is_the_engines(self) -> None:
+        from threatcode.engine.hybrid import NOT_EVALUABLE_RULE_ID
+        from threatcode.scanner import fs
+
+        assert fs._RESOURCE_NOT_EVALUABLE_RULE_ID == NOT_EVALUABLE_RULE_ID
+
+    def test_each_resource_is_listed_once_in_order(self) -> None:
+        report = ThreatReport()
+        for address in ("Zeta", "Alpha", "Zeta"):
+            report.add(_not_evaluable_finding(address))
+
+        list_not_evaluable_resources(report)
+
+        assert report.not_evaluable == [
+            NotEvaluable(
+                address,
+                NotEvaluableKind.RESOURCE,
+                NotEvaluableReason.PROPERTIES_UNREADABLE,
+                f"why {address}",
+            )
+            for address in ("Alpha", "Zeta")
+        ]
+
+    def test_other_findings_list_nothing(self) -> None:
+        report = agent_reports.agent_report()
+        before = list(report.not_evaluable)
+        list_not_evaluable_resources(report)
+        assert report.not_evaluable == before
+
+    def test_a_resource_the_engine_listed_itself_is_left_alone(self) -> None:
+        """Once the engine fills the list, this adds nothing and changes no reason."""
+        listed = NotEvaluable(
+            "Queue", NotEvaluableKind.RESOURCE, NotEvaluableReason.NORMALIZATION_FAILED, "engine"
+        )
+        report = ThreatReport(not_evaluable=[listed])
+        report.add(_not_evaluable_finding("Queue"))
+
+        list_not_evaluable_resources(report)
+
+        assert report.not_evaluable == [listed]
+
+    def test_a_role_of_the_same_address_does_not_stand_for_the_resource(self) -> None:
+        role = NotEvaluable("Queue", NotEvaluableKind.ROLE, NotEvaluableReason.POLICY_OPAQUE)
+        report = ThreatReport(not_evaluable=[role])
+        report.add(_not_evaluable_finding("Queue"))
+
+        list_not_evaluable_resources(report)
+
+        assert [entry.kind for entry in report.not_evaluable] == [
+            NotEvaluableKind.RESOURCE,
+            NotEvaluableKind.ROLE,
+        ]
+
+    @pytest.mark.parametrize("reason", ["malformed_input", "budget", "something_new"])
+    def test_whatever_the_finding_says_the_entry_leaves_the_scan_incomplete(
+        self, reason: str
+    ) -> None:
+        """One cause raises the finding today; a later one must not read as a complete scan."""
+        report = ThreatReport()
+        report.add(_not_evaluable_finding("Queue", reason))
+        list_not_evaluable_resources(report)
+        assert [entry.reason for entry in report.not_evaluable] == [
+            NotEvaluableReason.PROPERTIES_UNREADABLE
+        ]
+        assert unanalyzed(report.not_evaluable) == report.not_evaluable
+
+    def test_metadata_of_another_shape_does_not_raise(self) -> None:
+        finding = _not_evaluable_finding("Queue")
+        finding.metadata = {"reason": ["not", "text"], "detail": 7}
+        report = ThreatReport()
+        report.add(finding)
+
+        list_not_evaluable_resources(report)
+
+        assert report.not_evaluable == [
+            NotEvaluable(
+                "Queue", NotEvaluableKind.RESOURCE, NotEvaluableReason.PROPERTIES_UNREADABLE
+            )
+        ]
+
+
+class TestResourcesNotEvaluable:
+    """A resource that was not evaluated is counted and named, whatever the severity filter."""
+
+    def test_the_file_is_analyzed_and_the_resource_is_listed(self, tmp_path: Path) -> None:
+        stack = tmp_path / "stack.yml"
+        stack.write_text(UNREADABLE_PROPERTIES)
+
+        misconfig = scan_filesystem(tmp_path, scanners=("misconfig",))["misconfig"]
+
+        assert misconfig["iac_files_failed"] == 0 and misconfig["failed_files"] == []
+        assert misconfig["resources_not_evaluable"] == 1
+        assert misconfig["not_evaluable"] == [
+            {
+                "address": "Queue",
+                "kind": "resource",
+                "reason": "properties_unreadable",
+                "detail": "Properties is not a mapping",
+                "scan_incomplete": True,
+                "source_file": str(stack.resolve()),
+            }
+        ]
+
+    def test_a_severity_filter_does_not_hide_it(self, tmp_path: Path) -> None:
+        (tmp_path / "stack.yml").write_text(UNREADABLE_PROPERTIES)
+
+        misconfig = scan_filesystem(tmp_path, scanners=("misconfig",), min_severity="critical")[
+            "misconfig"
+        ]
+
+        assert misconfig["findings"] == []
+        assert misconfig["resources_not_evaluable"] == 1
+        assert [entry["address"] for entry in misconfig["not_evaluable"]] == ["Queue"]
+
+    def test_a_file_without_gaps_lists_nothing(self, tmp_path: Path) -> None:
+        (tmp_path / "stack.yml").write_text(INSECURE_STACK.read_text())
+        misconfig = scan_filesystem(tmp_path, scanners=("misconfig",))["misconfig"]
+        assert misconfig["resources_not_evaluable"] == 0
+        assert misconfig["not_evaluable"] == []
+
+    def test_has_issues_is_decided_by_findings_alone(self, tmp_path: Path) -> None:
+        (tmp_path / "stack.yml").write_text(UNREADABLE_PROPERTIES)
+        result = scan_filesystem(tmp_path, scanners=("misconfig",), min_severity="critical")
+        assert result["has_issues"] is False
+
+    def test_a_gap_outside_the_input_is_listed_and_not_counted(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A managed policy that is not vendored: reported, and no reason for exit code 3."""
+        from threatcode.engine.hybrid import HybridEngine
+
+        stack = tmp_path / "stack.yml"
+        stack.write_text(INSECURE_STACK.read_text())
+        monkeypatch.setattr(
+            HybridEngine,
+            "analyze",
+            lambda self, graph, input_file="": agent_reports.agent_report(resource_gap=True),
+        )
+
+        misconfig = scan_filesystem(tmp_path, scanners=("misconfig",))["misconfig"]
+
+        assert misconfig["resources_not_evaluable"] == 1
+        assert [
+            (entry["address"], entry["reason"], entry["scan_incomplete"], entry["source_file"])
+            for entry in misconfig["not_evaluable"]
+        ] == [
+            ("InterpreterRole", "managed_policy_not_vendored", False, str(stack.resolve())),
+            ("Queue", "properties_unreadable", True, str(stack.resolve())),
+        ]
+
+    @pytest.mark.parametrize("reason", list(NotEvaluableReason), ids=lambda r: r.value)
+    def test_every_reason_has_an_answer(self, reason: NotEvaluableReason) -> None:
+        from threatcode.scanner.fs import INPUT_NOT_ANALYZED
+
+        entry = NotEvaluable("Thing", NotEvaluableKind.ROLE, reason)
+        assert leaves_scan_incomplete(entry) is (reason in INPUT_NOT_ANALYZED)
+
+
+class TestResourcesNotEvaluableInCli:
+    @pytest.mark.parametrize(
+        ("files", "flags", "expected"),
+        [
+            ({"stack.yml": "unreadable"}, [], 3),
+            ({"stack.yml": "unreadable"}, ["--severity", "critical"], 3),
+            ({"stack.yml": "unreadable", "good.yml": "findings"}, [], 3),
+            ({"stack.yml": "unreadable"}, ["--allow-unanalyzed"], 1),
+            ({"stack.yml": "unreadable"}, ["--allow-unanalyzed", "--severity", "critical"], 0),
+        ],
+        ids=["gap", "gap_filtered", "gap_and_findings", "allowed", "allowed_filtered"],
+    )
+    def test_fs_exit_code(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        files: dict[str, str],
+        flags: list[str],
+        expected: int,
+    ) -> None:
+        contents = {"findings": INSECURE_STACK.read_text(), "unreadable": UNREADABLE_PROPERTIES}
+        for name, kind in files.items():
+            (tmp_path / name).write_text(contents[kind])
+
+        code, stdout, stderr = _run_fs(capsys, str(tmp_path), "--scanners", "misconfig", *flags)
+
+        assert code == expected
+        # With or without the flag and the filter, the resource is named in both places
+        assert json.loads(stdout)["misconfig"]["resources_not_evaluable"] == 1
+        assert (
+            "[misconfig] 1 resource could not be evaluated: stack.yml: Queue "
+            "(properties_unreadable) (see not_evaluable in the output)"
+        ) in stderr.splitlines()
+        assert ("the exit code is 3" in stderr) == (expected == 3)
+
+    def test_a_gap_outside_the_input_does_not_end_the_scan(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from threatcode.engine.hybrid import HybridEngine
+
+        (tmp_path / "stack.yml").write_text(INSECURE_STACK.read_text())
+        monkeypatch.setattr(
+            HybridEngine, "analyze", lambda self, graph, input_file="": agent_reports.agent_report()
+        )
+
+        code, stdout, stderr = _run_fs(capsys, str(tmp_path), "--scanners", "misconfig")
+
+        assert code == 1
+        assert len(json.loads(stdout)["misconfig"]["not_evaluable"]) == 1
+        assert "could not be evaluated" not in stderr and "the exit code is 3" not in stderr
+
+    def test_no_line_when_everything_was_evaluated(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (tmp_path / "stack.yml").write_text(INSECURE_STACK.read_text())
+        _code, _stdout, stderr = _run_fs(capsys, str(tmp_path), "--scanners", "misconfig")
+        assert "could not be evaluated" not in stderr
+
+    def test_a_result_without_the_fields_is_complete(self) -> None:
+        """A result of an older shape, or of a scan without the misconfig scanner."""
+        from threatcode.cli import _scan_is_incomplete, _unanalyzed_in_result
+
+        assert not _scan_is_incomplete({"misconfig": {"total_threats": 0}})
+        assert not _scan_is_incomplete({"secret": {"total_secrets": 0}})
+        assert _scan_is_incomplete({"misconfig": {"resources_not_evaluable": 2}})
+        assert _unanalyzed_in_result({"misconfig": {"not_evaluable": "nonsense"}}) == []
+        assert _unanalyzed_in_result({"misconfig": {"not_evaluable": ["nonsense"]}}) == []

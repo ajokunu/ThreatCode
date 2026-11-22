@@ -1,4 +1,22 @@
-"""SARIF 2.1.0 output formatter for GitHub Code Scanning."""
+"""SARIF 2.1.0 output formatter for GitHub Code Scanning.
+
+Beside the findings of rules, boundaries and the LLM, a report can hold the findings of
+the access analysis (``ThreatSource.PATH``). They differ in three ways:
+
+- Their rule is generic. Many results share one rule id (one per capability), and each
+  result names its own agent and target, so the rule entry is written from the rule id
+  alone and never from the text of the first result that happens to use it.
+- A path finding carries its hops as a code flow: one thread flow whose locations are
+  the entry and the destination of each hop, each a logical location (a resource
+  address), with the hop's capability, certainty and grants in its properties. The
+  input has no file positions for a hop, so no location of a flow is physical, and no
+  viewer is promised to draw it.
+- What was not evaluated (``ThreatReport.not_evaluable``) is listed as tool execution
+  notifications of the invocation, whatever severity filter was applied to the
+  results.
+
+A report without any of this is written exactly as before.
+"""
 
 from __future__ import annotations
 
@@ -6,8 +24,20 @@ import json
 import re
 from typing import Any
 
-from threatcode.models.report import ThreatReport
-from threatcode.models.threat import Severity, Threat
+from threatcode.models.report import NotEvaluable, ThreatReport
+from threatcode.models.threat import (
+    PATH_RULE_PREFIX,
+    ROLE_NOT_EVALUABLE_RULE_ID,
+    UNSCOPED_GRANT_RULE_PREFIX,
+    AttackPath,
+    PathHop,
+    Severity,
+    Threat,
+    ThreatSource,
+)
+
+# The descriptor of the notifications about what was not evaluated
+_NOT_EVALUATED_ID = "NOT_EVALUATED"
 
 
 def _safe_uri(address: str) -> str:
@@ -26,34 +56,47 @@ def _build_sarif(report: ThreatReport) -> dict[str, Any]:
     results: list[dict[str, Any]] = []
     rule_id_to_index: dict[str, int] = {}
 
+    # The findings of the access analysis by rule: their rule entry speaks for all of them
+    of_analysis: dict[str, list[Threat]] = {}
+    for threat in report.threats:
+        if threat.source is ThreatSource.PATH:
+            of_analysis.setdefault(threat.rule_id or threat.id, []).append(threat)
+
     for threat in report.threats:
         # Add rule definition (deduplicate by rule_id or threat id)
         rule_key = threat.rule_id or threat.id
         if rule_key not in rule_id_to_index:
             rule_id_to_index[rule_key] = len(rules)
-            rules.append(_threat_to_rule(threat, rule_key))
+            if threat.source is ThreatSource.PATH:
+                rules.append(_analysis_rule(rule_key, of_analysis[rule_key]))
+            else:
+                rules.append(_threat_to_rule(threat, rule_key))
 
         rule_index = rule_id_to_index[rule_key]
         results.append(_threat_to_result(threat, rule_key, rule_index))
+
+    driver: dict[str, Any] = {
+        "name": "ThreatCode",
+        "version": report.version,
+        "informationUri": "https://github.com/ajokunu/ThreatCode",
+        "rules": rules,
+    }
+    if report.not_evaluable:
+        driver["notifications"] = [_NOT_EVALUATED_DESCRIPTOR]
 
     return {
         "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
         "version": "2.1.0",
         "runs": [
             {
-                "tool": {
-                    "driver": {
-                        "name": "ThreatCode",
-                        "version": report.version,
-                        "informationUri": "https://github.com/ajokunu/ThreatCode",
-                        "rules": rules,
-                    }
-                },
+                "tool": {"driver": driver},
                 "results": results,
                 "invocations": [
                     {
                         "executionSuccessful": True,
-                        "toolExecutionNotifications": [],
+                        "toolExecutionNotifications": [
+                            _not_evaluated_notification(entry) for entry in report.not_evaluable
+                        ],
                     }
                 ],
             }
@@ -100,17 +143,20 @@ def _owasp_tags(metadata: dict[str, Any]) -> list[str]:
 
 
 def _threat_to_result(threat: Threat, rule_id: str, rule_index: int) -> dict[str, Any]:
-    return {
+    text = (
+        f"[{threat.stride_category.upper()}] {threat.title}\n\n"
+        f"{threat.description.strip()}\n\n"
+        f"Resource: {threat.resource_address} ({threat.resource_type})"
+    )
+    if threat.source is ThreatSource.PATH and threat.mitigation.strip():
+        # The rule of such a finding is generic, so what to do about this one is said here
+        text += f"\n\nMitigation: {threat.mitigation.strip()}"
+
+    result: dict[str, Any] = {
         "ruleId": rule_id,
         "ruleIndex": rule_index,
         "level": _severity_to_sarif_level(threat.severity),
-        "message": {
-            "text": (
-                f"[{threat.stride_category.upper()}] {threat.title}\n\n"
-                f"{threat.description.strip()}\n\n"
-                f"Resource: {threat.resource_address} ({threat.resource_type})"
-            ),
-        },
+        "message": {"text": text},
         "locations": [
             {
                 "physicalLocation": {
@@ -134,6 +180,178 @@ def _threat_to_result(threat: Threat, rule_id: str, rule_index: int) -> dict[str
             "confidence": threat.confidence,
             "resource_type": threat.resource_type,
         },
+    }
+    if threat.path is not None:
+        result["codeFlows"] = [_code_flow(threat.path)]
+        result["properties"].update(
+            {
+                "entry": threat.path.entry,
+                "target": threat.path.target,
+                "capability": threat.path.capability,
+                "certainty": threat.path.certainty.value,
+            }
+        )
+    return result
+
+
+# -- Findings of the access analysis -----------------------------------------------------------
+
+
+def _analysis_rule(rule_id: str, threats: list[Threat]) -> dict[str, Any]:
+    """The rule entry of a finding of the access analysis, written from the rule id.
+
+    ``threats`` are the findings of the report with this rule. They decide two things
+    that do not depend on which of them comes first: the default level is that of the
+    most severe, and the tags are those of all of them.
+    """
+    title, description, help_text = _analysis_rule_text(rule_id)
+    tags: dict[str, None] = {"security": None}
+    for threat in threats:
+        for tag in (
+            f"stride/{threat.stride_category}",
+            f"source/{threat.source.value}",
+            *[f"mitre/{tid}" for tid in threat.mitre_techniques],
+            *_owasp_tags(threat.metadata),
+        ):
+            tags.setdefault(tag)
+    return {
+        "id": rule_id,
+        "name": _to_pascal_case(re.sub(r"[^A-Za-z0-9 ]", " ", title)),
+        "shortDescription": {"text": title},
+        "fullDescription": {"text": description},
+        "help": {"text": help_text, "markdown": f"**Mitigation**: {help_text}"},
+        "defaultConfiguration": {
+            "level": _severity_to_sarif_level(max(threat.severity for threat in threats)),
+        },
+        "properties": {"tags": list(tags)},
+    }
+
+
+def _analysis_rule_text(rule_id: str) -> tuple[str, str, str]:
+    """Title, description and help of a rule of the access analysis.
+
+    The rule ids are those of ``threatcode.models.threat.path_rule_id``: a prefix for
+    the class of finding and the capability in upper case. The text names the class and
+    the capability and nothing of any one result.
+    """
+    if rule_id.startswith(PATH_RULE_PREFIX):
+        capability = _capability_words(rule_id[len(PATH_RULE_PREFIX) :])
+        return (
+            f"Agent attack path: {capability}",
+            "An agent that is taken to be prompt-injected, or a gateway that anyone can "
+            f"call, reaches a resource that is not its own and can use it ({capability}). "
+            "Each result names the agent, the target and the hops between them, with the "
+            "IAM statement that allows each hop.",
+            "Scope the grants of the agent's role to the resources of that agent, and give "
+            "each agent a role of its own.",
+        )
+    if rule_id.startswith(UNSCOPED_GRANT_RULE_PREFIX):
+        capability = _capability_words(rule_id[len(UNSCOPED_GRANT_RULE_PREFIX) :])
+        return (
+            f"Unscoped grant on an agent role: {capability}",
+            f"A role an agent acts with allows a capability ({capability}) on resources "
+            "the grant does not name, so the agent reaches every such resource. Each result "
+            "names the role, the agents that act with it and the statements.",
+            "Name the resources the role needs in place of a wildcard.",
+        )
+    if rule_id == ROLE_NOT_EVALUABLE_RULE_ID:
+        return (
+            "Agent role not evaluated in full",
+            "A role an agent acts with could not be evaluated in full, so what is reported "
+            "for the agent is a lower bound. Each result names the role and what is missing.",
+            "Scan an input that holds the policies of the role, or review the role by hand.",
+        )
+    return (
+        "Finding of the agent access analysis",
+        "A finding of the analysis of what a prompt-injected agent can reach. Each result "
+        "says what was found.",
+        "See the result.",
+    )
+
+
+def _capability_words(suffix: str) -> str:
+    """The capability part of a rule id as words: ``MEMORY_READ`` gives ``memory read``."""
+    return suffix.lower().replace("_", " ")
+
+
+def _code_flow(path: AttackPath) -> dict[str, Any]:
+    """The hops of a path as a code flow of logical locations, in order."""
+    hops = len(path.hops)
+    locations: list[dict[str, Any]] = [
+        {
+            "location": {
+                "logicalLocations": [_logical_location(path.entry)],
+                "message": {"text": "Entry: taken to be under the control of an attacker"},
+            },
+            "executionOrder": 0,
+        }
+    ]
+    for order, hop in enumerate(path.hops, start=1):
+        locations.append(
+            {
+                "location": {
+                    "logicalLocations": [_logical_location(hop.destination)],
+                    "message": {"text": _hop_text(hop)},
+                },
+                "kinds": [hop.kind.value],
+                "executionOrder": order,
+                "properties": hop.to_dict(),
+            }
+        )
+    return {
+        "message": {
+            "text": (
+                f"{path.entry} reaches {path.target} in {hops} hop{'' if hops == 1 else 's'} "
+                f"({path.capability}, {path.certainty.value})"
+            )
+        },
+        "threadFlows": [{"locations": locations}],
+    }
+
+
+def _hop_text(hop: PathHop) -> str:
+    actions = ", ".join(dict.fromkeys(grant.action for grant in hop.evidence))
+    return (
+        f"{hop.kind.value}: {hop.capability} on {hop.destination} "
+        f"({hop.certainty.value}; allowed by {actions})"
+    )
+
+
+def _logical_location(address: str) -> dict[str, Any]:
+    """A node address, or the id of an external target, as a logical location.
+
+    The address is written as it is: it is a name, not a URI, and a target the input
+    does not create is named by a scope that holds wildcards.
+    """
+    return {"fullyQualifiedName": address, "kind": "resource"}
+
+
+# -- What was not evaluated --------------------------------------------------------------------
+
+_NOT_EVALUATED_DESCRIPTOR: dict[str, Any] = {
+    "id": _NOT_EVALUATED_ID,
+    "name": "NotEvaluated",
+    "shortDescription": {"text": "A resource or a role was not evaluated"},
+    "fullDescription": {
+        "text": (
+            "A resource or an IAM role was not evaluated, in whole or in part. The absence "
+            "of a result on it says nothing about what it allows."
+        )
+    },
+}
+
+
+def _not_evaluated_notification(entry: NotEvaluable) -> dict[str, Any]:
+    reason = entry.reason.value.replace("_", " ")
+    detail = f" ({entry.detail})" if entry.detail else ""
+    return {
+        "descriptor": {"id": _NOT_EVALUATED_ID, "index": 0},
+        "level": "warning",
+        "message": {
+            "text": f"{entry.address} ({entry.kind.value}) was not evaluated: {reason}{detail}"
+        },
+        "locations": [{"logicalLocations": [_logical_location(entry.address)]}],
+        "properties": entry.to_dict(),
     }
 
 

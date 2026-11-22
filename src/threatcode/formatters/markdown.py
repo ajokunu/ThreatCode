@@ -2,10 +2,28 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from typing import Any
+
 from threatcode.formatters._utils import escape_md as _escape_md
 from threatcode.formatters._utils import escape_md_block, md_code_span
-from threatcode.models.report import ThreatReport
-from threatcode.models.threat import Threat
+from threatcode.models.report import AgentBlastRadius, NotEvaluable, Reach, ThreatReport
+from threatcode.models.threat import (
+    AttackPath,
+    GrantEvidence,
+    PathAssumption,
+    ReachCertainty,
+    Threat,
+    ThreatSource,
+)
+
+# The keys of Threat.metadata that carry the data of a finding about a role as a whole
+# (threatcode.agentcore.access: METADATA_AGENTS, METADATA_EVIDENCE, METADATA_REASONS).
+# The formatters read the output model only, so the names are repeated here; a test
+# holds them equal.
+_METADATA_AGENTS = "agents"
+_METADATA_EVIDENCE = "evidence"
+_METADATA_REASONS = "reasons"
 
 
 def format_markdown(report: ThreatReport) -> str:
@@ -59,6 +77,8 @@ def format_markdown(report: ThreatReport) -> str:
             # line break would end, so theirs become spaces.
             lines.append(escape_md_block(t.description))
             lines.append("")
+            if t.source is ThreatSource.PATH:
+                lines.extend(_path_evidence(t))
             if t.mitigation:
                 lines.append(f"> **Mitigation:** {_escape_md(t.mitigation.strip())}")
                 lines.append("")
@@ -67,7 +87,266 @@ def format_markdown(report: ThreatReport) -> str:
         lines.append("No threats detected.")
         lines.append("")
 
+    if report.agent_blast_radius:
+        lines.extend(_blast_radius_section(report.agent_blast_radius))
+    if report.not_evaluable:
+        lines.extend(_not_evaluated_section(report.not_evaluable))
+
     return "\n".join(lines)
+
+
+# -- Findings of the access analysis -----------------------------------------------------------
+#
+# Every value below comes from the scanned input (an address, a policy label, a resource
+# pattern) or from text written about it, so each goes through one of the helpers of
+# _utils: a code span for what is quoted exactly, escape_md for prose. A table cell gets
+# the code span made for a table, where a pipe needs a backslash.
+
+
+def _code(value: object, *, in_table: bool = False) -> str:
+    """``value`` as inline code; a dash when there is nothing to show."""
+    return md_code_span(str(value), in_table=in_table) or "-"
+
+
+def _row(cells: Iterable[str]) -> str:
+    return "| " + " | ".join(cells) + " |"
+
+
+def _table(header: tuple[str, ...], rows: Iterable[Iterable[str]]) -> list[str]:
+    """A table and the empty line after it. The cells are already escaped."""
+    return [_row(header), _row("---" for _ in header), *(_row(row) for row in rows), ""]
+
+
+def _path_evidence(threat: Threat) -> list[str]:
+    """What a finding of the access analysis rests on, below its description.
+
+    For a path: the hops, and what the path assumes when it is conditional. For a
+    finding about a role as a whole: the agents that act with the role and its grants,
+    or the gaps that kept the role from being evaluated.
+    """
+    lines: list[str] = []
+    if threat.path is not None:
+        lines.extend(_attack_path(threat.id, threat.path))
+    agents = _strings(threat.metadata.get(_METADATA_AGENTS))
+    if agents:
+        lines.append(f"**Agents that act with this role:** {', '.join(map(_code, agents))}")
+        lines.append("")
+    grants = _mappings(threat.metadata.get(_METADATA_EVIDENCE))
+    if grants:
+        lines.extend(
+            _table(
+                ("Action", "Resource", "Role", "Policy", "Statement"),
+                (_grant_cells(grant) for grant in grants),
+            )
+        )
+    gaps = _mappings(threat.metadata.get(_METADATA_REASONS))
+    if gaps:
+        lines.extend(
+            _table(
+                ("Not evaluated", "Reason", "Detail"),
+                (
+                    (
+                        _code(gap.get("address", ""), in_table=True),
+                        _escape_md(_words(gap.get("reason", ""))),
+                        _escape_md(str(gap.get("detail", ""))),
+                    )
+                    for gap in gaps
+                ),
+            )
+        )
+    return lines
+
+
+def _attack_path(threat_id: str, path: AttackPath) -> list[str]:
+    hops = len(path.hops)
+    chain = " -> ".join(
+        _code(stop) for stop in (path.entry, *(hop.destination for hop in path.hops))
+    )
+    lines = [
+        f"**Attack path** {_code(threat_id)} ({path.certainty.value}, "
+        f"{hops} hop{'' if hops == 1 else 's'}): {chain}",
+        "",
+    ]
+    lines.extend(
+        _table(
+            ("Hop", "From", "To", "Kind", "Capability", "Certainty", "Allowed by"),
+            (
+                (
+                    str(number),
+                    _code(hop.source, in_table=True),
+                    _code(hop.destination, in_table=True),
+                    _escape_md(hop.kind.value),
+                    _code(hop.capability, in_table=True),
+                    hop.certainty.value,
+                    "; ".join(_grant_sentence(grant) for grant in hop.evidence),
+                )
+                for number, hop in enumerate(path.hops, start=1)
+            ),
+        )
+    )
+    assumptions = _assumptions(path)
+    if assumptions:
+        lines.append("The path holds when all of this is true:")
+        lines.append("")
+        for assumption in assumptions:
+            lines.append(f"- {_escape_md(assumption.text)} ({_code(assumption.subject)})")
+        lines.append("")
+    return lines
+
+
+def _assumptions(path: AttackPath) -> list[PathAssumption]:
+    """What a conditional path rests on, each assumption once, in the order of the hops."""
+    found: dict[PathAssumption, None] = {}
+    for hop in path.hops:
+        for assumption in hop.assumptions:
+            found.setdefault(assumption)
+        for grant in hop.evidence:
+            for assumption in grant.assumptions:
+                found.setdefault(assumption)
+    return list(found)
+
+
+def _grant_sentence(grant: GrantEvidence) -> str:
+    """One grant in a table cell: the action, what it is allowed on, and by which statement."""
+    on = f" on {_code(grant.resource, in_table=True)}" if grant.resource else ""
+    sid = f" {_code(grant.sid, in_table=True)}" if grant.sid else ""
+    return (
+        f"{_code(grant.action, in_table=True)}{on}, statement {grant.statement_index}{sid} of "
+        f"{_code(grant.policy, in_table=True)}"
+    )
+
+
+def _grant_cells(grant: dict[str, Any]) -> tuple[str, ...]:
+    """The cells of one grant of a role-level finding (``GrantEvidence.to_dict()``)."""
+    statement = _escape_md(str(grant.get("statement_index", "")))
+    if grant.get("sid"):
+        statement += f" {_code(grant['sid'], in_table=True)}"
+    return (
+        _code(grant.get("action", ""), in_table=True),
+        _code(grant.get("resource", ""), in_table=True),
+        _code(grant.get("role", ""), in_table=True),
+        _code(grant.get("policy", ""), in_table=True),
+        statement,
+    )
+
+
+def _strings(value: object) -> list[str]:
+    """``value`` when it is a list of text, as the metadata of a finding should hold."""
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str)]
+
+
+def _mappings(value: object) -> list[dict[str, Any]]:
+    """``value`` when it is a list of mappings, as the metadata of a finding should hold."""
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)]
+
+
+def _words(value: object) -> str:
+    """An enum value as words: ``managed_policy_not_vendored`` reads better with spaces."""
+    return str(value).replace("_", " ")
+
+
+def _blast_radius_section(agents: list[AgentBlastRadius]) -> list[str]:
+    lines = [
+        "## Agent blast radius",
+        "",
+        "What each agent can reach if it is prompt-injected, or called by anyone when it is "
+        "a gateway without inbound auth. A row with a finding is reported above as an attack "
+        "path; every other row is inventory.",
+        "",
+    ]
+    for agent in agents:
+        lines.append(f"### {_code(agent.agent)} ({_escape_md(agent.kind.value)})")
+        lines.append("")
+        if agent.roles:
+            lines.append(f"**Roles:** {', '.join(map(_code, agent.roles))}")
+            lines.append("")
+        if agent.reach:
+            lines.extend(
+                _table(
+                    ("Capability", "Target", "Certainty", "Role", "Hops", "Finding"),
+                    (_reach_cells(reach) for reach in agent.reach),
+                )
+            )
+        else:
+            lines.append("Nothing this agent can reach is listed.")
+            lines.append("")
+        if agent.truncated:
+            lines.append(
+                "**The listing is cut short.** A cap on depth or on the number of entries was "
+                "reached, so this agent reaches more than the table shows."
+            )
+            lines.append("")
+        if agent.aggregated:
+            lines.extend(
+                _table(
+                    ("Role", "Capability", "Further targets", "Surest"),
+                    (
+                        (
+                            _code(entry.role, in_table=True),
+                            _code(entry.capability, in_table=True),
+                            str(entry.targets),
+                            entry.certainty.value,
+                        )
+                        for entry in agent.aggregated
+                    ),
+                )
+            )
+        if agent.not_evaluable:
+            lines.append(
+                "**Not evaluated in full.** What is listed for this agent is a lower bound."
+            )
+            lines.append("")
+            lines.extend(_not_evaluated_table(agent.not_evaluable))
+    return lines
+
+
+def _reach_cells(reach: Reach) -> tuple[str, ...]:
+    if reach.threat_id:
+        finding = _code(reach.threat_id, in_table=True)
+    elif reach.own:
+        finding = "own resource"
+    elif reach.certainty is ReachCertainty.UNKNOWN:
+        finding = "unknown reach"
+    else:
+        finding = "-"
+    return (
+        _code(reach.capability, in_table=True),
+        _code(reach.target, in_table=True),
+        reach.certainty.value,
+        _code(reach.role, in_table=True),
+        str(reach.hops),
+        finding,
+    )
+
+
+def _not_evaluated_section(entries: list[NotEvaluable]) -> list[str]:
+    return [
+        "## Not evaluated",
+        "",
+        "These resources and roles were not evaluated, in whole or in part. The absence of "
+        "a finding on them says nothing about what they allow.",
+        "",
+        *_not_evaluated_table(entries),
+    ]
+
+
+def _not_evaluated_table(entries: Iterable[NotEvaluable]) -> list[str]:
+    return _table(
+        ("Resource or role", "Kind", "Reason", "Detail"),
+        (
+            (
+                _code(entry.address, in_table=True),
+                entry.kind.value,
+                _words(entry.reason.value),
+                _escape_md(entry.detail),
+            )
+            for entry in entries
+        ),
+    )
 
 
 def _severity_icon(severity: str) -> str:

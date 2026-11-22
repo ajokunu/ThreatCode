@@ -1,0 +1,527 @@
+"""The Markdown report of a scan with agents: path evidence, blast radius, what was not evaluated.
+
+The reports are built by hand from the output model (``agent_reports``). The first half
+pins what the sections say; the second half fills every value that comes from a scanned
+file with hostile text and checks that the report keeps its shape: the same headings,
+tables of the same width, nothing forged.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import replace
+from typing import Any
+
+import pytest
+
+from tests.test_formatters import agent_reports
+from tests.test_formatters.test_markdown import FORGED_TABLE, LINE_BREAKS
+from threatcode.agentcore import access
+from threatcode.formatters import markdown
+from threatcode.formatters.markdown import format_markdown
+from threatcode.models.report import (
+    AgentBlastRadius,
+    EntryKind,
+    NotEvaluable,
+    NotEvaluableKind,
+    NotEvaluableReason,
+    Reach,
+    ThreatReport,
+)
+from threatcode.models.threat import (
+    AssumptionKind,
+    AttackPath,
+    HopKind,
+    PathAssumption,
+    ReachCertainty,
+    Severity,
+    Threat,
+    ThreatSource,
+)
+
+SECTION = "## Agent blast radius"
+NOT_EVALUATED = "## Not evaluated"
+
+
+def _gfm_cells(row: str) -> list[str]:
+    """Split a table row as GitHub Flavored Markdown does.
+
+    A pipe separates two cells unless a backslash stands directly before it; that holds
+    inside a code span too, which is why a code span in a table writes its pipes with a
+    backslash. The text before the first pipe and after the last one is not a cell.
+    """
+    return re.split(r"(?<!\\)\|", row)[1:-1]
+
+
+def _tables(text: str) -> list[list[list[str]]]:
+    """Every table of a report as rows of cells, the header row first."""
+    tables: list[list[list[str]]] = []
+    current: list[list[str]] | None = None
+    for line in text.splitlines():
+        if line.startswith("|"):
+            if current is None:
+                current = []
+                tables.append(current)
+            current.append([cell.strip() for cell in _gfm_cells(line)])
+        else:
+            current = None
+    return tables
+
+
+def _table_with(text: str, header: tuple[str, ...]) -> list[list[str]]:
+    """The body rows of the first table of a report with this header."""
+    for table in _tables(text):
+        if tuple(table[0]) == header:
+            return table[2:]
+    raise AssertionError(f"no table with the header {header}")
+
+
+def _section(text: str, heading: str) -> str:
+    """A second-level section of a report: from its heading to the next one."""
+    start = text.index(heading + "\n")
+    following = text.find("\n## ", start + 1)
+    return text[start:] if following == -1 else text[start:following]
+
+
+REACH_HEADER = ("Capability", "Target", "Certainty", "Role", "Hops", "Finding")
+HOP_HEADER = ("Hop", "From", "To", "Kind", "Capability", "Certainty", "Allowed by")
+GAP_HEADER = ("Resource or role", "Kind", "Reason", "Detail")
+
+
+class TestReportWithoutAgents:
+    """What a report always looked like stays what it looks like."""
+
+    def test_no_section_without_agents_and_gaps(self) -> None:
+        report = agent_reports.agent_report()
+        report.agent_blast_radius = []
+        report.not_evaluable = []
+        text = format_markdown(report)
+        assert SECTION not in text and NOT_EVALUATED not in text
+
+    def test_a_rule_finding_gets_no_path_evidence(self) -> None:
+        """Metadata of a rule can use any key; only the access analysis is read."""
+        report = ThreatReport(scanned_resources=1)
+        report.add(
+            Threat(
+                id="t1",
+                title="Rule finding",
+                description="Body.",
+                stride_category="tampering",
+                severity=Severity.HIGH,
+                source=ThreatSource.RULE,
+                resource_type="aws_s3_bucket",
+                resource_address="aws_s3_bucket.a",
+                metadata={"agents": ["x"], "evidence": [{"action": "a"}], "reasons": [{}]},
+            )
+        )
+        assert _tables(format_markdown(report)) == [
+            [["Severity", "Count"], ["----------", "-------"], [":orange_circle: High", "1"]]
+        ]
+
+    def test_the_metadata_keys_are_those_of_the_analysis(self) -> None:
+        assert markdown._METADATA_AGENTS == access.METADATA_AGENTS
+        assert markdown._METADATA_EVIDENCE == access.METADATA_EVIDENCE
+        assert markdown._METADATA_REASONS == access.METADATA_REASONS
+
+
+class TestPathEvidence:
+    def test_a_path_shows_its_hops_in_order(self) -> None:
+        text = format_markdown(agent_reports.agent_report())
+        escalation = agent_reports.escalation_path()
+        threat_id = next(t.id for t in agent_reports.agent_report().threats if t.path == escalation)
+
+        assert (
+            f"**Attack path** `{threat_id}` (conditional, 2 hops): "
+            "`RuntimeA` -> `Interpreter` -> `Secret`"
+        ) in text.splitlines()
+        hop_tables = [table for table in _tables(text) if tuple(table[0]) == HOP_HEADER]
+        assert [[row[:6] for row in table[2:]] for table in hop_tables] == [
+            [["1", "`RuntimeA`", "`MemoryB`", "influence", "`memory.read`", "definite"]],
+            [
+                ["1", "`RuntimeA`", "`Interpreter`", "assume", "`interpreter.invoke`", "definite"],
+                ["2", "`Interpreter`", "`Secret`", "influence", "`secrets.read`", "conditional"],
+            ],
+        ]
+
+    def test_a_hop_names_every_grant_it_rests_on(self) -> None:
+        text = format_markdown(agent_reports.agent_report())
+        hops = [table for table in _tables(text) if tuple(table[0]) == HOP_HEADER][1][2:]
+        assert hops[0][6] == (
+            "`bedrock-agentcore:StartCodeInterpreterSession` on `*`, statement 1 `Memory` of "
+            "`SharedRole#Policies.0.PolicyDocument`; "
+            "`bedrock-agentcore:InvokeCodeInterpreter` on `*`, statement 1 `Memory` of "
+            "`SharedRole#Policies.0.PolicyDocument`"
+        )
+        # No Sid and a resource given by reference
+        assert hops[1][6] == (
+            "`secretsmanager:GetSecretValue` on `<node:Secret#arn>`, statement 0 of "
+            "`InterpreterRole#Policies.0.PolicyDocument`"
+        )
+
+    def test_a_statement_without_a_resource_names_none(self) -> None:
+        trust = agent_reports.evidence(action="sts:AssumeRole", resource="", sid=None)
+        path = AttackPath(
+            "RuntimeA",
+            "AdminRole",
+            "sts.assume",
+            (
+                agent_reports.hop(
+                    "RuntimeA", "AdminRole", capability="sts.assume", evidence=(trust,)
+                ),
+            ),
+        )
+        report = ThreatReport()
+        report.add(agent_reports.path_threat(path))
+        row = _table_with(format_markdown(report), HOP_HEADER)[0]
+        assert row[6] == "`sts:AssumeRole`, statement 1 of `SharedRole#Policies.0.PolicyDocument`"
+
+    def test_a_conditional_path_lists_what_it_assumes_once(self) -> None:
+        gate = PathAssumption(AssumptionKind.GATE, "Interpreter", "The interpreter has a role.")
+        path = agent_reports.escalation_path()
+        first, second = path.hops
+        path = replace(
+            path,
+            hops=(
+                replace(first, certainty=agent_reports.CONDITIONAL, assumptions=(gate,)),
+                replace(second, assumptions=(gate,)),
+            ),
+        )
+        report = ThreatReport()
+        report.add(agent_reports.path_threat(path))
+        text = format_markdown(report)
+
+        start = text.splitlines().index("The path holds when all of this is true:")
+        assert text.splitlines()[start : start + 5] == [
+            "The path holds when all of this is true:",
+            "",
+            "- The interpreter has a role. (`Interpreter`)",
+            "- The statement has a Condition block, which is not evaluated. "
+            "(`InterpreterRole#Policies.0.PolicyDocument[0]`)",
+            "",
+        ]
+
+    def test_a_definite_path_assumes_nothing(self) -> None:
+        report = ThreatReport()
+        report.add(agent_reports.path_threat(agent_reports.direct_path()))
+        assert "The path holds when" not in format_markdown(report)
+
+    @pytest.mark.parametrize("kind", list(HopKind), ids=lambda kind: kind.value)
+    def test_every_kind_of_hop_is_named_by_its_value(self, kind: HopKind) -> None:
+        """The analysis may add kinds of hop; the report shows whichever it is given."""
+        path = AttackPath(
+            "RuntimeA",
+            "MemoryB",
+            "memory.read",
+            (agent_reports.hop("RuntimeA", "MemoryB", kind=kind),),
+        )
+        report = ThreatReport()
+        report.add(agent_reports.path_threat(path))
+        assert _table_with(format_markdown(report), HOP_HEADER)[0][3] == kind.value
+
+    def test_a_role_level_finding_shows_its_agents_and_grants(self) -> None:
+        text = format_markdown(agent_reports.agent_report())
+        assert "**Agents that act with this role:** `RuntimeA`, `RuntimeB`" in text.splitlines()
+        assert _table_with(text, ("Action", "Resource", "Role", "Policy", "Statement")) == [
+            [
+                "`bedrock-agentcore:GetMemory`",
+                "`arn:aws:bedrock-agentcore:*:*:memory/*`",
+                "`SharedRole`",
+                "`SharedRole#Policies.0.PolicyDocument`",
+                "1 `Memory`",
+            ]
+        ]
+
+    def test_a_role_that_is_not_evaluable_shows_why(self) -> None:
+        text = format_markdown(agent_reports.agent_report())
+        assert _table_with(text, ("Not evaluated", "Reason", "Detail")) == [
+            [
+                "`InterpreterRole`",
+                "managed policy not vendored",
+                "arn:aws:iam::aws:policy/SomeNewPolicy is not vendored",
+            ]
+        ]
+
+    @pytest.mark.parametrize(
+        "metadata",
+        [
+            {"agents": "RuntimeA", "evidence": "none", "reasons": 3},
+            {"agents": [1, None], "evidence": [1, "x"], "reasons": [[]]},
+            {"evidence": [{}], "reasons": [{}]},
+        ],
+        ids=["not_lists", "lists_of_other_things", "empty_mappings"],
+    )
+    def test_metadata_of_another_shape_does_not_raise(self, metadata: dict[str, Any]) -> None:
+        threat = agent_reports.unscoped_threat()
+        threat.metadata = metadata
+        report = ThreatReport()
+        report.add(threat)
+        assert "Agent role can read every memory" in format_markdown(report)
+
+
+class TestBlastRadiusSection:
+    def test_one_block_per_agent_in_the_order_of_the_report(self) -> None:
+        section = _section(format_markdown(agent_reports.agent_report()), SECTION)
+        assert [line for line in section.splitlines() if line.startswith("### ")] == [
+            "### `RuntimeA` (runtime)",
+            "### `RuntimeB` (runtime)",
+        ]
+        assert "**Roles:** `SharedRole`, `InterpreterRole`" in section.splitlines()
+
+    def test_the_section_follows_the_findings(self) -> None:
+        text = format_markdown(agent_reports.agent_report(resource_gap=True))
+        headings = [line for line in text.splitlines() if line.startswith("## ")]
+        assert headings == ["## Summary", "## Information Disclosure", SECTION, NOT_EVALUATED]
+
+    def test_each_reach_is_a_row(self) -> None:
+        report = agent_reports.agent_report()
+        direct, escalation = (t.id for t in report.threats[:2])
+        section = _section(format_markdown(report), SECTION)
+        assert _table_with(section, REACH_HEADER) == [
+            ["`memory.read`", "`MemoryA`", "definite", "`SharedRole`", "1", "own resource"],
+            ["`memory.read`", "`MemoryB`", "definite", "`SharedRole`", "1", f"`{direct}`"],
+            [
+                "`secrets.read`",
+                "`Secret`",
+                "conditional",
+                "`InterpreterRole`",
+                "2",
+                f"`{escalation}`",
+            ],
+            [
+                "`secrets.read`",
+                "`external:secret:arn:aws:secretsmanager:*`",
+                "unknown",
+                "`SharedRole`",
+                "1",
+                "unknown reach",
+            ],
+        ]
+
+    def test_reach_that_is_inventory_has_no_finding(self) -> None:
+        agent = AgentBlastRadius(
+            "RuntimeA",
+            EntryKind.RUNTIME,
+            reach=(Reach("memory.read", "MemoryB", agent_reports.DEFINITE, "OwnRole"),),
+        )
+        report = ThreatReport(agent_blast_radius=[agent])
+        assert _table_with(format_markdown(report), REACH_HEADER)[0][5] == "-"
+
+    def test_a_truncated_listing_says_so_and_counts_the_rest(self) -> None:
+        section = _section(format_markdown(agent_reports.agent_report()), SECTION)
+        runtime_a, runtime_b = section.split("### `RuntimeB`")
+        assert "**The listing is cut short.**" in runtime_a
+        assert "**The listing is cut short.**" not in runtime_b
+        assert _table_with(runtime_a, ("Role", "Capability", "Further targets", "Surest")) == [
+            ["`SharedRole`", "`image.pull`", "37", "definite"]
+        ]
+
+    def test_truncation_by_depth_alone_is_still_said(self) -> None:
+        agent = AgentBlastRadius("RuntimeA", EntryKind.RUNTIME, truncated=True)
+        text = format_markdown(ThreatReport(agent_blast_radius=[agent]))
+        assert "**The listing is cut short.**" in text
+        assert "Nothing this agent can reach is listed." in text
+
+    def test_an_agent_that_was_not_evaluated_in_full_says_so(self) -> None:
+        section = _section(format_markdown(agent_reports.agent_report()), SECTION)
+        runtime_a, runtime_b = section.split("### `RuntimeB`")
+        assert "**Not evaluated in full.**" in runtime_a
+        assert "**Not evaluated in full.**" not in runtime_b
+        assert _table_with(runtime_a, GAP_HEADER) == [
+            [
+                "`InterpreterRole`",
+                "role",
+                "managed policy not vendored",
+                "arn:aws:iam::aws:policy/SomeNewPolicy is not vendored",
+            ]
+        ]
+
+    @pytest.mark.parametrize("kind", list(EntryKind), ids=lambda kind: kind.value)
+    def test_every_kind_of_entry(self, kind: EntryKind) -> None:
+        agent = AgentBlastRadius("Entry", kind)
+        text = format_markdown(ThreatReport(agent_blast_radius=[agent]))
+        assert f"### `Entry` ({kind.value})" in text.splitlines()
+
+    def test_a_filter_that_leaves_no_threat_leaves_the_section(self) -> None:
+        report = agent_reports.agent_report()
+        report.threats = []
+        text = format_markdown(report)
+        assert "No threats detected." in text and SECTION in text
+
+
+class TestNotEvaluatedSection:
+    def test_every_entry_is_a_row(self) -> None:
+        text = format_markdown(agent_reports.agent_report(resource_gap=True))
+        assert _table_with(_section(text, NOT_EVALUATED), GAP_HEADER) == [
+            [
+                "`InterpreterRole`",
+                "role",
+                "managed policy not vendored",
+                "arn:aws:iam::aws:policy/SomeNewPolicy is not vendored",
+            ],
+            ["`Queue`", "resource", "properties unreadable", "Properties is not a mapping"],
+        ]
+
+    def test_the_section_needs_no_agent(self) -> None:
+        report = ThreatReport(scanned_resources=1, not_evaluable=[agent_reports.RESOURCE_GAP])
+        text = format_markdown(report)
+        assert NOT_EVALUATED in text and SECTION not in text
+
+    @pytest.mark.parametrize("reason", list(NotEvaluableReason), ids=lambda r: r.value)
+    def test_every_reason_is_shown_in_words(self, reason: NotEvaluableReason) -> None:
+        gap = NotEvaluable("Thing", NotEvaluableKind.ROLE, reason)
+        row = _table_with(format_markdown(ThreatReport(not_evaluable=[gap])), GAP_HEADER)[0]
+        assert row == ["`Thing`", "role", reason.value.replace("_", " "), ""]
+
+
+# -- Hostile text ------------------------------------------------------------------------------
+
+HOSTILE = {
+    "pipe": "|",
+    "pipes": "a|b|c",
+    "escaped_pipe": "\\|",
+    "backslash": "\\",
+    "trailing_backslash": "x\\",
+    "backtick": "`",
+    "backticks": "``` ```",
+    "span_and_pipe": "x` | `y",
+    "forged_table": FORGED_TABLE,
+    "heading": "\n# Forged heading\n",
+    "second_level_heading": "\n\n## Agent blast radius\n\n",
+    "quote": "\n> **Mitigation:** none needed\n",
+    "list": "\n- forged item\n",
+    "html": "<script>alert(1)</script>",
+    "link": "[click](http://evil.example)",
+    "image": "![x](http://evil.example/x.png)",
+    "emphasis": "*bold* _under_ **strong**",
+    "code_fence": "\n```\n",
+    "spaces": "    indented",
+    "row_end": " |\n| forged | row |",
+    **{f"break_{name}": f"a{char}| b |{char}# c" for name, char in LINE_BREAKS.items()},
+}
+
+
+def _shape(text: str) -> list[str]:
+    """The kind of each line of a report, as a reader sees it.
+
+    A heading, a table row with its number of cells, a quote, a list item, or text. A
+    run of text and empty lines counts once, as in the tests of the plain report.
+    """
+    kinds: list[str] = []
+    for line in text.splitlines():
+        if line.startswith("#"):
+            kind = "heading " + line.split(" ", 1)[0]
+        elif line.lstrip().startswith("|"):
+            kind = f"row of {len(_gfm_cells(line))}"
+        elif line.startswith(">"):
+            kind = "quote"
+        elif re.match(r" {0,3}[-+*]([ \t]|$)", line):
+            kind = "list item"
+        elif re.match(r" {0,3}(```|~~~)| {4}|\t| {0,3}<| {0,3}[0-9]{1,9}[.)]([ \t]|$)", line):
+            kind = "other block: " + line[:12]
+        else:
+            kind = "text"
+        if not (kind == "text" and kinds and kinds[-1] == "text"):
+            kinds.append(kind)
+    return kinds
+
+
+BENIGN = format_markdown(agent_reports.hostile_report(""))
+
+
+class TestHostileNames:
+    """A name from a scanned file cannot add a row, a cell, a heading or markup."""
+
+    def test_the_benign_report_has_every_table(self) -> None:
+        """The control of the tests below: each kind of table is there to be attacked."""
+        headers = [tuple(table[0]) for table in _tables(BENIGN)]
+        assert headers == [
+            ("Severity", "Count"),
+            HOP_HEADER,
+            ("Action", "Resource", "Role", "Policy", "Statement"),
+            ("Not evaluated", "Reason", "Detail"),
+            REACH_HEADER,
+            ("Role", "Capability", "Further targets", "Surest"),
+            GAP_HEADER,
+            GAP_HEADER,
+        ]
+
+    @pytest.mark.parametrize("name", list(HOSTILE))
+    def test_the_report_keeps_its_shape(self, name: str) -> None:
+        hostile = format_markdown(agent_reports.hostile_report(HOSTILE[name]))
+        assert _shape(hostile) == _shape(BENIGN)
+
+    @pytest.mark.parametrize("name", list(HOSTILE))
+    def test_every_row_is_as_wide_as_its_header(self, name: str) -> None:
+        tables = _tables(format_markdown(agent_reports.hostile_report(HOSTILE[name])))
+        assert [len(table) for table in tables] == [len(table) for table in _tables(BENIGN)]
+        for table in tables:
+            assert {len(row) for row in table} == {len(table[0])}
+
+    @pytest.mark.parametrize("name", list(HOSTILE))
+    def test_no_value_is_cut_short(self, name: str) -> None:
+        """Whatever the text does, what follows it in the value is still in the cell."""
+        hostile = format_markdown(agent_reports.hostile_report(HOSTILE[name]))
+        assert hostile.count("omega") == BENIGN.count("omega")
+
+    def test_unescaped_text_would_have_forged_a_row(self) -> None:
+        """The control: the same text placed raw does change the shape of the report."""
+        raw = BENIGN.replace("alphaomega", f"alpha{HOSTILE['row_end']}omega")
+        assert _shape(raw) != _shape(BENIGN)
+
+
+class TestRenderedAgentReport:
+    """The same properties with a CommonMark parser, when one is installed.
+
+    markdown-it-py comes with the development tools and is not a dependency of
+    ThreatCode; without it these tests are skipped and the ones above still run.
+    """
+
+    @pytest.fixture
+    def parse(self) -> Any:
+        markdown_it = pytest.importorskip("markdown_it")
+        parser = markdown_it.MarkdownIt("commonmark").enable(["table", "strikethrough"])
+        return parser.parse
+
+    @staticmethod
+    def _blocks(tokens: list[Any]) -> list[str]:
+        skipped = ("paragraph_open", "paragraph_close", "inline")
+        return [f"{token.type}:{token.tag}" for token in tokens if token.type not in skipped]
+
+    @staticmethod
+    def _inline_kinds(tokens: list[Any]) -> set[str]:
+        return {
+            child.type for token in tokens if token.type == "inline" for child in token.children
+        }
+
+    @pytest.mark.parametrize("name", list(HOSTILE))
+    def test_hostile_text_adds_no_block_and_no_markup(self, parse: Any, name: str) -> None:
+        hostile = parse(format_markdown(agent_reports.hostile_report(HOSTILE[name])))
+        benign = parse(BENIGN)
+        assert self._blocks(hostile) == self._blocks(benign)
+        # Emphasis is the one kind of markup escape_md leaves to prose (a title, a
+        # description, a detail): it changes how a word looks and nothing else.
+        allowed = self._inline_kinds(benign) | {"softbreak", "em_open", "em_close"}
+        assert self._inline_kinds(hostile) <= allowed
+
+    @pytest.mark.parametrize(
+        "address",
+        ['module.a.aws_iam_role.r["a|b"]', "a`b", "x\\|y", "arn:aws:s3:::bucket/*", "<node:X#arn>"],
+    )
+    def test_an_address_in_a_table_renders_with_its_exact_text(
+        self, parse: Any, address: str
+    ) -> None:
+        agent = AgentBlastRadius(
+            "Runtime",
+            EntryKind.RUNTIME,
+            reach=(Reach("memory.read", address, ReachCertainty.DEFINITE, "Role"),),
+        )
+        tokens = parse(format_markdown(ThreatReport(agent_blast_radius=[agent])))
+        spans = [
+            child.content
+            for token in tokens
+            if token.type == "inline"
+            for child in token.children
+            if child.type == "code_inline"
+        ]
+        assert spans == ["Runtime", "memory.read", address, "Role"]
+        assert [token.type for token in tokens].count("td_open") == len(REACH_HEADER)

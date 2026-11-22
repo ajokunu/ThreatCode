@@ -196,3 +196,53 @@ class TestRepoExitCodes:
             "(see failed_files in the output)"
         ) in captured.err.splitlines()
         assert ("the exit code is 3" in captured.err) == (expected == 3)
+
+    @pytest.mark.parametrize(
+        ("flags", "expected"),
+        [([], 3), (["--allow-unanalyzed"], 0)],
+        ids=["resource_not_evaluated", "allowed_resource_not_evaluated"],
+    )
+    def test_resource_that_was_not_evaluated_counts_like_a_failed_file(
+        self, capsys: pytest.CaptureFixture[str], flags: list[str], expected: int
+    ) -> None:
+        from threatcode.cli import cli
+
+        result = _repo_result(threats=0, failed=0)
+        result["misconfig"]["resources_not_evaluable"] = 1
+        result["misconfig"]["not_evaluable"] = [
+            {
+                "address": "Queue",
+                "kind": "resource",
+                "reason": "properties_unreadable",
+                "detail": "Properties is not a mapping",
+                "scan_incomplete": True,
+                "source_file": "/tmp/threatcode-repo-x/infra/stack.yml",
+            },
+            {
+                "address": "Role",
+                "kind": "role",
+                "reason": "managed_policy_not_vendored",
+                "detail": "",
+                "scan_incomplete": False,
+                "source_file": "/tmp/threatcode-repo-x/infra/stack.yml",
+            },
+        ]
+        code = 0
+        with patch("threatcode.scanner.repo.scan_repository", return_value=result):
+            try:
+                cli.main(
+                    args=["repo", "https://example.com/acme/infra.git", *flags],
+                    prog_name="threatcode",
+                    standalone_mode=False,
+                )
+            except SystemExit as exit_:
+                code = exit_.code if isinstance(exit_.code, int) else 1
+        captured = capsys.readouterr()
+
+        assert code == expected
+        # Named by its file, without the directory the repository was cloned to
+        assert (
+            "[misconfig] 1 resource could not be evaluated: stack.yml: Queue "
+            "(properties_unreadable) (see not_evaluable in the output)"
+        ) in captured.err.splitlines()
+        assert ("the exit code is 3" in captured.err) == (expected == 3)

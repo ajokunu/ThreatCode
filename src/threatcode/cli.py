@@ -22,9 +22,10 @@ if TYPE_CHECKING:
     from threatcode.models.report import ThreatReport
 
 
-# The exit code of `fs` and `repo` for a scan that left files out: an IaC file or a
-# lockfile could not be analyzed. Every command exits with 0 when nothing was found and
-# with 1 for findings or an error, and Click exits with 2 for a usage error such as an
+# The exit code of a scan that left something out: `fs` and `repo` could not analyze an
+# IaC file or a lockfile, or `scan`, `fs` or `repo` could not evaluate a resource or a
+# role that the input holds. Every command exits with 0 when nothing was found and with
+# 1 for findings or an error, and Click exits with 2 for a usage error such as an
 # unknown option, before any command runs. A scan that is neither clean nor complete
 # has a code of its own, so that a pipeline can tell it from all three.
 EXIT_INCOMPLETE_SCAN: Final = 3
@@ -32,8 +33,16 @@ EXIT_INCOMPLETE_SCAN: Final = 3
 # Shared by `fs` and `repo`
 _ALLOW_UNANALYZED_HELP = (
     f"Do not exit with code {EXIT_INCOMPLETE_SCAN} when an IaC file or a lockfile could "
-    "not be analyzed. The files are still named on stderr and listed in the output; the "
-    "exit code is 1 for findings and 0 for none."
+    "not be analyzed, or a resource or a role in an IaC file could not be evaluated. "
+    "They are still named on stderr and listed in the output; the exit code is 1 for "
+    "findings and 0 for none."
+)
+
+# The same option on `scan`, which reads one file
+_SCAN_ALLOW_UNANALYZED_HELP = (
+    f"Do not exit with code {EXIT_INCOMPLETE_SCAN} when a resource or a role in the "
+    "input could not be evaluated. It is still named on stderr and listed in the output; "
+    "the exit code is 1 for findings and 0 for none."
 )
 
 # Printed at the end of the help of `fs` and `repo`
@@ -43,9 +52,24 @@ Exit codes:
   1  findings, or an error before the scan could run
   2  usage error, such as an unknown option
   {EXIT_INCOMPLETE_SCAN}  the scan is incomplete: an IaC file or a lockfile could not
-     be analyzed, with or without findings; the files are named
-     on stderr and listed under failed_files in the output
-     (see --allow-unanalyzed)
+     be analyzed, or a resource or a role in an IaC file could
+     not be evaluated, with or without findings; they are named
+     on stderr and listed under failed_files and not_evaluable
+     in the output (see --allow-unanalyzed)
+"""
+
+# Printed at the end of the help of `scan`
+_SCAN_EXIT_CODES_HELP = f"""\b
+Exit codes:
+  0  nothing was found
+  1  findings, or an error before the scan could run
+  2  usage error, such as an unknown option
+  {EXIT_INCOMPLETE_SCAN}  the scan is incomplete: a resource or a role that the
+     input holds could not be evaluated, with or without
+     findings; it is named on stderr and listed under
+     not_evaluable in the JSON output (see --allow-unanalyzed).
+     What the input only names, such as a role or a policy of
+     another stack, is reported and never ends a scan this way.
 """
 
 
@@ -55,7 +79,7 @@ def cli() -> None:
     """ThreatCode — STRIDE threat model generator from Infrastructure-as-Code."""
 
 
-@cli.command()
+@cli.command(epilog=_SCAN_EXIT_CODES_HELP)
 @click.argument("input_file", type=click.Path(exists=True))
 @click.option(
     "--format",
@@ -115,6 +139,12 @@ def cli() -> None:
     default=False,
     help="Skip unfixed vulnerabilities (for vuln scanner).",
 )
+@click.option(
+    "--allow-unanalyzed",
+    is_flag=True,
+    default=False,
+    help=_SCAN_ALLOW_UNANALYZED_HELP,
+)
 def scan(
     input_file: str,
     output_format: str,
@@ -126,6 +156,7 @@ def scan(
     extra_rules: tuple[str, ...],
     scanners: str,
     ignore_unfixed: bool,
+    allow_unanalyzed: bool,
 ) -> None:
     """Scan an IaC file and generate a STRIDE threat model."""
     import json as json_mod
@@ -135,6 +166,7 @@ def scan(
     from threatcode.ir.graph import InfraGraph
     from threatcode.models.threat import Severity
     from threatcode.parsers import detect_and_parse, require_resources
+    from threatcode.scanner.fs import list_not_evaluable_resources
 
     scanner_list = [s.strip() for s in scanners.split(",") if s.strip()]
     valid_scanners = {"misconfig", "secret", "vuln", "license"}
@@ -148,6 +180,9 @@ def scan(
 
     has_issues = False
     combined: dict[str, Any] = {"scanners": scanner_list}
+    # The report of the misconfig scanner, when it ran: the exit code reads what it
+    # could not evaluate
+    misconfig_report: ThreatReport | None = None
 
     # ── Misconfig scanner (default) ──────────────────────────────────
     if "misconfig" in scanner_list:
@@ -196,6 +231,12 @@ def scan(
             click.echo(f"Error during analysis: {type(e).__name__}: {e}", err=True)
             sys.exit(1)
 
+        # Both read the report as the engine returned it: the severity filter below
+        # drops findings they count
+        list_not_evaluable_resources(report)
+        agent_line = _agent_summary_line(report)
+        misconfig_report = report
+
         if min_severity != "info":
             report.threats = report.filter_by_severity(Severity(min_severity))
 
@@ -218,8 +259,18 @@ def scan(
                 f"\nScanned {report.scanned_resources} resources, found {total} threats.",
                 err=True,
             )
-            if total > 0:
-                sys.exit(1)
+            if agent_line:
+                click.echo(agent_line, err=True)
+            not_evaluated_line = _not_evaluated_line(_unanalyzed_in_report(report))
+            if not_evaluated_line:
+                click.echo(not_evaluated_line, err=True)
+            exit_code = _scan_exit_code(
+                report, has_findings=total > 0, allow_unanalyzed=allow_unanalyzed
+            )
+            if exit_code == EXIT_INCOMPLETE_SCAN:
+                click.echo(_INCOMPLETE_SCAN_LINE, err=True)
+            if exit_code:
+                sys.exit(exit_code)
             return
 
         combined["misconfig"] = report.to_dict()
@@ -230,6 +281,13 @@ def scan(
             f"found {len(report.threats)} threats.",
             err=True,
         )
+        if agent_line:
+            click.echo(f"[misconfig] {agent_line}", err=True)
+        not_evaluated_line = _not_evaluated_line(
+            _unanalyzed_in_report(report), prefix="[misconfig] "
+        )
+        if not_evaluated_line:
+            click.echo(not_evaluated_line, err=True)
 
     # ── Secret scanner ───────────────────────────────────────────────
     if "secret" in scanner_list:
@@ -342,8 +400,16 @@ def scan(
     else:
         click.echo(output)
 
-    if has_issues:
-        sys.exit(1)
+    if misconfig_report is None:
+        exit_code = 1 if has_issues else 0
+    else:
+        exit_code = _scan_exit_code(
+            misconfig_report, has_findings=has_issues, allow_unanalyzed=allow_unanalyzed
+        )
+    if exit_code == EXIT_INCOMPLETE_SCAN:
+        click.echo(_INCOMPLETE_SCAN_LINE, err=True)
+    if exit_code:
+        sys.exit(exit_code)
 
 
 @cli.command()
@@ -844,8 +910,9 @@ def _echo_scan_summary(result: dict[str, Any], *, allow_unanalyzed: bool) -> Non
     """Print the summary of a directory scan on stderr.
 
     One line for what was scanned, then for each scanner that ran its total and, when
-    it could not analyze some files, a line that names them. A last line says what the
-    exit code will be when the scan is incomplete.
+    it could not analyze some files, a line that names them; the misconfig scanner also
+    names the resources and roles it could not evaluate inside the files it analyzed. A
+    last line says what the exit code will be when the scan is incomplete.
     """
     click.echo(
         f"Scanned {result['files_scanned']} files "
@@ -859,6 +926,14 @@ def _echo_scan_summary(result: dict[str, Any], *, allow_unanalyzed: bool) -> Non
         unanalyzed = _unanalyzed_files_line(result, scanner)
         if unanalyzed:
             click.echo(unanalyzed, err=True)
+        if scanner == "misconfig":
+            not_evaluated = _not_evaluated_line(
+                _unanalyzed_in_result(result),
+                prefix="[misconfig] ",
+                suffix=" (see not_evaluable in the output)",
+            )
+            if not_evaluated:
+                click.echo(not_evaluated, err=True)
     if _scan_is_incomplete(result) and not allow_unanalyzed:
         click.echo(_INCOMPLETE_SCAN_LINE, err=True)
 
@@ -867,9 +942,10 @@ def _directory_scan_exit_code(result: dict[str, Any], *, allow_unanalyzed: bool)
     """The exit code of ``threatcode fs`` and ``threatcode repo`` for a finished scan.
 
     0 when nothing was found and 1 when there are findings. When an IaC file or a
-    lockfile could not be analyzed the code is ``EXIT_INCOMPLETE_SCAN`` whether or not
-    there are findings, because a result that left files out is neither "clean" nor a
-    full list of what is wrong. ``allow_unanalyzed`` turns that off and leaves 0 and 1.
+    lockfile could not be analyzed, or a resource or a role in an analyzed file could
+    not be evaluated, the code is ``EXIT_INCOMPLETE_SCAN`` whether or not there are
+    findings, because a result that left something out is neither "clean" nor a full
+    list of what is wrong. ``allow_unanalyzed`` turns that off and leaves 0 and 1.
     """
     if _scan_is_incomplete(result) and not allow_unanalyzed:
         return EXIT_INCOMPLETE_SCAN
@@ -877,44 +953,147 @@ def _directory_scan_exit_code(result: dict[str, Any], *, allow_unanalyzed: bool)
 
 
 def _scan_exit_code(report: ThreatReport, *, has_findings: bool, allow_unanalyzed: bool) -> int:
-    """The exit code of ``threatcode scan`` for a finished scan. Stream OUTPUT.
+    """The exit code of ``threatcode scan`` for a finished scan.
 
-    0 when nothing was found and 1 when there are findings, as today. When the report
-    is incomplete the code is ``EXIT_INCOMPLETE_SCAN`` whether or not there are
-    findings, as it is for ``fs`` and ``repo`` when a file could not be analyzed: a
-    resource or a role that was not evaluated makes the result neither clean nor a full
+    0 when nothing was found and 1 when there are findings. When the report lists a
+    resource or a role that the input holds and that could not be evaluated, the code is
+    ``EXIT_INCOMPLETE_SCAN`` whether or not there are findings, as it is for ``fs`` and
+    ``repo`` when a file could not be analyzed: the result is neither clean nor a full
     list of what is wrong. ``allow_unanalyzed`` turns that off and leaves 0 and 1.
 
-    The field that carries it is ``ThreatReport.not_evaluable``, read through
-    ``ThreatReport.incomplete``: the engine lists there every resource it could not
-    evaluate (``RESOURCE_NOT_EVALUABLE``, a resource the normalizer failed on) and the
-    access analysis every role it could not evaluate in full. The list is not filtered
-    by ``--min-severity``, which only drops the info-severity findings about the same
-    resources and roles, so a filtered scan does not exit 0 on a gap. ``has_findings``
-    is what the scan counts as findings after its filters, for every scanner it ran.
+    What decides is ``ThreatReport.not_evaluable``, and of its entries only those whose
+    reason says the input was present and could not be analyzed
+    (``threatcode.scanner.fs.leaves_scan_incomplete``): properties that cannot be read,
+    a budget that ran out, an analysis that failed. An entry whose answer lies outside
+    the input (a managed policy that is not vendored, a role of another stack, a policy
+    computed when the plan is applied) is reported and never ends a scan with this
+    code, because no scan of the same input could do better.
 
-    Where ``scan`` uses it: at both of its ends, in place of the bare ``sys.exit(1)``:
-    the end of the misconfig-only branch, after the summary line, and the end of the
-    multi-scanner output. ``scan`` gets the option ``--allow-unanalyzed`` with the help
-    text of ``fs`` (``_ALLOW_UNANALYZED_HELP``, reworded to name resources and roles),
-    prints ``_INCOMPLETE_SCAN_LINE`` and one line that names what was not evaluated on
-    stderr, and documents the codes in its help (``_EXIT_CODES_HELP``).
+    The list is not filtered by ``--min-severity``, which only drops the info-severity
+    findings about the same resources and roles, so a filtered scan does not exit 0 on
+    a gap. ``has_findings`` is what the scan counts as findings after its filters, for
+    every scanner it ran.
 
     ``fs`` and ``repo`` follow the same rule per file: the misconfig section of their
-    result counts the entries of every file's report under ``resources_not_evaluable``
-    and lists them under ``not_evaluable`` (each ``NotEvaluable.to_dict()`` with the
-    ``source_file``), and ``_scan_is_incomplete`` is true when the count is not zero.
+    result lists the entries of every file's report under ``not_evaluable`` (each
+    ``NotEvaluable.to_dict()`` with ``source_file`` and ``scan_incomplete``) and counts
+    the ones that leave the scan incomplete under ``resources_not_evaluable``, and
+    ``_scan_is_incomplete`` is true when that count is not zero.
     """
-    raise NotImplementedError("stream OUTPUT: the exit code of scan for an incomplete report")
+    from threatcode.scanner.fs import unanalyzed
+
+    if not allow_unanalyzed and unanalyzed(report.not_evaluable):
+        return EXIT_INCOMPLETE_SCAN
+    return 1 if has_findings else 0
 
 
 def _scan_is_incomplete(result: dict[str, Any]) -> bool:
-    """True when a scanner of a directory scan counted a file it could not analyze."""
+    """True when a directory scan left something out.
+
+    A scanner counted a file it could not analyze, or the misconfig scanner counted a
+    resource or a role it could not evaluate in a file it did analyze.
+    """
     for scanner, (count_field, _noun) in _FAILED_FILE_FIELDS.items():
         section = result.get(scanner)
         if isinstance(section, dict) and section.get(count_field, 0):
             return True
-    return False
+    misconfig = result.get("misconfig")
+    return isinstance(misconfig, dict) and bool(misconfig.get("resources_not_evaluable", 0))
+
+
+def _agent_summary_line(report: ThreatReport) -> str | None:
+    """The stderr line about the agents of a report; None for a report without agents.
+
+    For example ``3 agents, 10 attack paths (6 definite), 1 role not evaluable``: the
+    entries of the blast radius block, the findings that carry a path and how many of
+    those are definite, and the roles among ``ThreatReport.not_evaluable``. Read it
+    from the report as the engine returned it: a severity filter drops path findings.
+    """
+    from threatcode.models.report import NotEvaluableKind
+    from threatcode.models.threat import ReachCertainty
+
+    agents = len(report.agent_blast_radius)
+    if not agents:
+        return None
+    paths = [threat.path for threat in report.threats if threat.path is not None]
+    definite = sum(1 for path in paths if path.certainty is ReachCertainty.DEFINITE)
+    roles = len(
+        {entry.address for entry in report.not_evaluable if entry.kind is NotEvaluableKind.ROLE}
+    )
+    found = f"{len(paths)} attack path{'' if len(paths) == 1 else 's'}"
+    if paths:
+        found += f" ({definite} definite)"
+    return (
+        f"{agents} agent{'' if agents == 1 else 's'}, {found}, "
+        f"{roles} role{'' if roles == 1 else 's'} not evaluable"
+    )
+
+
+def _unanalyzed_in_report(report: ThreatReport) -> list[tuple[str, str, str]]:
+    """What ``_not_evaluated_line`` names for a report: address, kind and reason."""
+    from threatcode.scanner.fs import unanalyzed
+
+    return [
+        (entry.address, entry.kind.value, entry.reason.value)
+        for entry in unanalyzed(report.not_evaluable)
+    ]
+
+
+def _unanalyzed_in_result(result: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """What ``_not_evaluated_line`` names for a directory scan.
+
+    The entries of the misconfig section that leave the scan incomplete, each called by
+    its file below the scanned directory and its address.
+    """
+    section = result.get("misconfig")
+    listed = section.get("not_evaluable") if isinstance(section, dict) else None
+    if not isinstance(listed, list):
+        return []
+    target = str(result.get("target", ""))
+    named: list[tuple[str, str, str]] = []
+    for entry in listed:
+        if not isinstance(entry, dict) or not entry.get("scan_incomplete"):
+            continue
+        source = _display_path(str(entry.get("source_file", "")), target)
+        named.append(
+            (
+                f"{source}: {entry.get('address', '')}",
+                str(entry.get("kind", "")),
+                str(entry.get("reason", "")),
+            )
+        )
+    return named
+
+
+def _not_evaluated_line(
+    named: list[tuple[str, str, str]], *, prefix: str = "", suffix: str = ""
+) -> str | None:
+    """One line naming the resources and roles that leave a scan incomplete, or None.
+
+    ``named`` holds one entry per reason: what to call the resource or the role, its
+    kind (``resource`` or ``role``) and the reason. A resource or a role with several
+    reasons is named once, with all of them.
+    """
+    reasons: dict[tuple[str, str], list[str]] = {}
+    for label, kind, reason in named:
+        found = reasons.setdefault((kind, label), [])
+        if reason not in found:
+            found.append(reason)
+    if not reasons:
+        return None
+
+    counted: list[str] = []
+    for kind in dict.fromkeys(kind for kind, _label in reasons):
+        count = sum(1 for other, _label in reasons if other == kind)
+        counted.append(f"{count} {_printable(kind)}{'' if count == 1 else 's'}")
+    names = [
+        f"{_printable(label)} ({', '.join(_printable(reason) for reason in found)})"
+        for (_kind, label), found in reasons.items()
+    ]
+    listing = ", ".join(names[:_MAX_NAMED_UNANALYZED])
+    if len(names) > _MAX_NAMED_UNANALYZED:
+        listing += f" and {len(names) - _MAX_NAMED_UNANALYZED} more"
+    return f"{prefix}{' and '.join(counted)} could not be evaluated: {listing}{suffix}"
 
 
 def _unanalyzed_files_line(result: dict[str, Any], scanner: str) -> str | None:
@@ -948,8 +1127,12 @@ def _display_path(source_file: str, target: str) -> str:
     except ValueError:
         # A repository scan reports the URL as its target, not the directory it cloned to
         shown = Path(source_file).name
-    # A file name can hold line breaks and control characters
-    return "".join(ch if ch.isprintable() else "?" for ch in shown)
+    return _printable(shown)
+
+
+def _printable(text: str) -> str:
+    """``text`` safe to print on one line: a name can hold line breaks and control characters."""
+    return "".join(ch if ch.isprintable() else "?" for ch in text)
 
 
 def _apply_ignore_to_result(result: dict[str, Any], ignore_ids: frozenset[str]) -> None:

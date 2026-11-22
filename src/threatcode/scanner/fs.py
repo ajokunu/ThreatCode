@@ -4,13 +4,127 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from threatcode.constants import LOCKFILE_NAMES
 from threatcode.exceptions import MalformedInputError, ThreatCodeError, UnsupportedFormatError
+from threatcode.models.report import (
+    NotEvaluable,
+    NotEvaluableKind,
+    NotEvaluableReason,
+    ThreatReport,
+)
 
 logger = logging.getLogger(__name__)
+
+# -- What leaves a scan incomplete -------------------------------------------------------------
+#
+# A report lists what was not evaluated (``ThreatReport.not_evaluable``), and each entry
+# has a reason. The reasons fall into two classes, and only the first makes a scan
+# incomplete, which is what the exit code 3 of ``scan``, ``fs`` and ``repo`` says:
+#
+# 1. The input holds the resource or the role, and ThreatCode could not analyze it: its
+#    properties cannot be read, a budget ran out, the analysis failed on it. Correcting
+#    the input, or ThreatCode, closes the gap, and until then "no finding" says nothing.
+# 2. The answer lies outside the input or beyond static analysis: a role or a policy the
+#    input only names, a document that is computed when the plan is applied, what a
+#    transform writes. No scan of this input can close the gap. It is reported (an info
+#    finding per role, the blast radius, the summary line) and never ends the scan with
+#    code 3: a pipeline that fails on it could not be made to pass.
+#
+# Every reason is in exactly one of the two sets. A reason that is in neither, because it
+# was added later, counts as the first class until someone decides: an unexplained gap
+# must not read as a complete scan.
+#
+# The two sets belong on ``NotEvaluableReason`` itself (models/report.py, which this
+# stream does not own); until they move there, ``leaves_scan_incomplete`` is the one
+# function everything else asks.
+INPUT_NOT_ANALYZED: Final[frozenset[NotEvaluableReason]] = frozenset(
+    {
+        NotEvaluableReason.PROPERTIES_UNREADABLE,
+        NotEvaluableReason.RESOLUTION_TRUNCATED,
+        NotEvaluableReason.NORMALIZATION_FAILED,
+        NotEvaluableReason.EVALUATION_LIMIT,
+        NotEvaluableReason.ANALYSIS_ERROR,
+    }
+)
+OUTSIDE_THE_INPUT: Final[frozenset[NotEvaluableReason]] = frozenset(
+    {
+        NotEvaluableReason.REWRITTEN_BY_TRANSFORM,
+        NotEvaluableReason.ROLE_NOT_IN_INPUT,
+        NotEvaluableReason.ROLE_REFERENCE_UNKNOWN,
+        NotEvaluableReason.POLICY_OPAQUE,
+        NotEvaluableReason.TRUST_POLICY_OPAQUE,
+        NotEvaluableReason.BOUNDARY_OPAQUE,
+        NotEvaluableReason.MANAGED_POLICY_NOT_VENDORED,
+        NotEvaluableReason.MANAGED_POLICY_UNKNOWN,
+        NotEvaluableReason.ATTACHMENT_UNRESOLVED,
+    }
+)
+
+# The rule id of the engine's finding for a resource no rule could be evaluated on
+# (``threatcode.engine.hybrid.NOT_EVALUABLE_RULE_ID``, which is not imported here
+# because the engine is loaded only when a scan runs)
+_RESOURCE_NOT_EVALUABLE_RULE_ID: Final = "RESOURCE_NOT_EVALUABLE"
+
+
+def leaves_scan_incomplete(entry: NotEvaluable) -> bool:
+    """Whether an entry of ``ThreatReport.not_evaluable`` makes the scan incomplete.
+
+    True for the first class of reasons above (the input is present and could not be
+    analyzed) and for a reason neither set lists; False for the second class (the answer
+    lies outside the input or beyond static analysis).
+    """
+    return entry.reason not in OUTSIDE_THE_INPUT
+
+
+def unanalyzed(entries: Iterable[NotEvaluable]) -> list[NotEvaluable]:
+    """The entries that make a scan incomplete, in the order given."""
+    return [entry for entry in entries if leaves_scan_incomplete(entry)]
+
+
+def list_not_evaluable_resources(report: ThreatReport) -> None:
+    """List in ``report.not_evaluable`` each resource the report holds a finding for.
+
+    The engine reports a resource no rule could be evaluated on as a finding of severity
+    info (``RESOURCE_NOT_EVALUABLE``). A severity filter drops that finding, so the exit
+    code cannot rest on it; it rests on ``ThreatReport.not_evaluable``, which no filter
+    touches. This puts each such resource on that list, once, unless the list already
+    names the resource: the engine is to fill the list itself (the access analysis
+    stream adds that), and from then on this adds nothing.
+
+    The engine raises the finding for one cause today, properties that are not a
+    mapping, and that is the reason every entry made here gets. It is a reason that
+    leaves the scan incomplete, so a cause the engine adds later is not passed over.
+
+    Call it on the report as the engine returned it, before any filter.
+    """
+    listed = {
+        entry.address for entry in report.not_evaluable if entry.kind is NotEvaluableKind.RESOURCE
+    }
+    added: list[NotEvaluable] = []
+    for threat in report.threats:
+        address = threat.resource_address
+        if threat.rule_id != _RESOURCE_NOT_EVALUABLE_RULE_ID or address in listed:
+            continue
+        listed.add(address)
+        detail = threat.metadata.get("detail")
+        added.append(
+            NotEvaluable(
+                address=address,
+                kind=NotEvaluableKind.RESOURCE,
+                reason=NotEvaluableReason.PROPERTIES_UNREADABLE,
+                detail=detail if isinstance(detail, str) else "",
+            )
+        )
+    if added:
+        report.not_evaluable = sorted(
+            [*report.not_evaluable, *added],
+            key=lambda entry: (entry.address, entry.kind.value, entry.reason.value),
+        )
+
 
 # Directories to always skip
 _SKIP_DIRS: frozenset[str] = frozenset(
@@ -294,6 +408,12 @@ def _scan_misconfigs(
     cannot be loaded it goes where its ``Chart.yaml`` went: nowhere of its own when the
     chart was analyzed or is listed as failed, and to the failed files when the chart
     was passed over, because then nothing looked at the template at all.
+
+    An analyzed file can still hold a resource or a role that was not evaluated
+    (``ThreatReport.not_evaluable``). Every such entry is listed under ``not_evaluable``,
+    whatever ``min_severity`` is, with its ``source_file`` and with ``scan_incomplete``,
+    which says whether it leaves the scan incomplete (``leaves_scan_incomplete``);
+    ``resources_not_evaluable`` counts the entries that do.
     """
     from threatcode.config import load_config
     from threatcode.engine.hybrid import HybridEngine
@@ -310,6 +430,8 @@ def _scan_misconfigs(
 
     all_threats: list[dict[str, Any]] = []
     failed_files: list[dict[str, str]] = []
+    not_evaluable: list[dict[str, Any]] = []
+    not_evaluable_count = 0
     total_resources = 0
     # The templates directories of the charts that were rendered and analyzed, or are
     # listed as failed themselves
@@ -322,6 +444,8 @@ def _scan_misconfigs(
             parsed = detect_and_parse(iac_file)
             graph = InfraGraph.from_parsed(parsed)
             report = engine.analyze(graph, input_file=str(iac_file))
+            # Before the filter: it drops the info findings this reads
+            list_not_evaluable_resources(report)
 
             if min_severity != "info":
                 try:
@@ -360,6 +484,12 @@ def _scan_misconfigs(
         for d in threats:
             d["source_file"] = str(iac_file)
             all_threats.append(d)
+        for entry in report.not_evaluable:
+            incomplete = leaves_scan_incomplete(entry)
+            not_evaluable_count += incomplete
+            not_evaluable.append(
+                {**entry.to_dict(), "scan_incomplete": incomplete, "source_file": str(iac_file)}
+            )
 
     for iac_file, error in unloadable:
         if iac_file.name == _HELM_CHART_FILE:
@@ -380,6 +510,8 @@ def _scan_misconfigs(
         "iac_files_scanned": len(iac_files),
         "iac_files_failed": len(failed_files),
         "failed_files": failed_files,
+        "resources_not_evaluable": not_evaluable_count,
+        "not_evaluable": not_evaluable,
         "findings": all_threats,
     }
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from html import escape
 from typing import TYPE_CHECKING, Any
 
@@ -29,7 +30,7 @@ if TYPE_CHECKING:
     from threatcode.ir.edges import InfraEdge
     from threatcode.ir.graph import InfraGraph
     from threatcode.models.report import ThreatReport
-    from threatcode.models.threat import Threat
+    from threatcode.models.threat import AttackPath, Threat
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +132,29 @@ ATTACK_PATH_PAD = 16
 ATTACK_PATH_MAX_PATHS = 5
 ATTACK_PATH_CIRCLE_R = 9
 
+# Agent paths: what the access analysis found (a finding with Threat.path), shown in two
+# places. The attack path panel draws the one of highest severity hop by hop. The lanes
+# get one summary edge from the entry to the target for each pair a path connects,
+# however many hops and capabilities lie between them: the access analysis keeps its
+# reach out of the graph's edges, so the diagram projects it from the report.
+AGENT_REACH_COLOR = "#9333ea"
+# Dash patterns of a summary edge, by the surest path between the pair (the values of
+# ReachCertainty a path can have): at least one is definite, or every one holds only
+# under assumptions
+AGENT_REACH_DASH = {"definite": "7,4", "conditional": "2,4"}
+# The most summary edges drawn; the most severe pairs come first
+AGENT_REACH_MAX_EDGES = 12
+# The arrow between two boxes of the agent path carries a capability id, which is
+# longer than an edge type
+AGENT_PATH_ARROW_W = 112
+AGENT_PATH_LABEL_MAX_CHARS = 26
+# The most hops of the agent path drawn one by one; of a longer path the middle is
+# summarized. The analysis stops at five hops, so this only bounds a report built by hand.
+AGENT_PATH_MAX_HOPS = 6
+# What marks the agent path on its summary edge, as the numbers mark the other paths
+AGENT_PATH_MARKER = "A"
+LEGEND_AGENT_ROW_H = 16
+
 # Entry/target zones for attack path computation
 _ENTRY_ZONES = {TrustZone.INTERNET, TrustZone.DMZ}
 _TARGET_ZONES = {TrustZone.DATA, TrustZone.MANAGEMENT}
@@ -198,6 +222,14 @@ class DiagramRenderer:
         self._attack_paths: list[tuple[int, str, list[str]]] = []  # (num, severity, node_ids)
         self._edge_attack_path_map: dict[tuple[str, str], list[int]] = {}
         self._attack_paths_y = 0.0
+        # Agent path state -- populated by _compute_agent_paths
+        self._agent_path: Threat | None = None  # the finding the panel shows
+        # (entry, target) -> the path findings between them, the most severe first, for
+        # each summary edge that is drawn
+        self._agent_reach: dict[tuple[str, str], list[Threat]] = {}
+        self._agent_paths_total = 0
+        self._agent_marker: Rect | None = None
+        self._legend_h = LEGEND_H
         # Routing state -- populated by _compute_routes
         self._node_cells: dict[str, tuple[int, int]] = {}  # node_id -> (col, global row)
         self._grid: Grid | None = None
@@ -224,6 +256,8 @@ class DiagramRenderer:
             svg = self._svg_edge(edge, glowing)
             if svg:
                 parts.append(svg)
+        if self._agent_reach:
+            parts.append(self._svg_agent_reach())
         for node_id, (x, y) in self._node_positions.items():
             node = self.graph.get_node(node_id)
             if node:
@@ -274,14 +308,14 @@ class DiagramRenderer:
         # Compute attack paths before sizing
         self._compute_attack_paths()
         self._build_edge_attack_path_map()
+        self._compute_agent_paths()
 
         # Attack path section height
         attack_path_h = 0.0
-        if self._attack_paths:
+        panel_rows = len(self._attack_paths) + (1 if self._agent_path is not None else 0)
+        if panel_rows:
             attack_path_h = (
-                ATTACK_PATH_SECTION_TITLE_H
-                + len(self._attack_paths) * ATTACK_PATH_ROW_H
-                + ATTACK_PATH_PAD * 2
+                ATTACK_PATH_SECTION_TITLE_H + panel_rows * ATTACK_PATH_ROW_H + ATTACK_PATH_PAD * 2
             )
 
         # Compute attack path section width requirement
@@ -290,6 +324,12 @@ class DiagramRenderer:
             n = len(path_nodes)
             pw = ATTACK_PATH_PAD * 2 + n * ATTACK_PATH_NODE_W + (n - 1) * ATTACK_PATH_ARROW_W
             attack_path_w = max(attack_path_w, pw)
+        if self._agent_path is not None and self._agent_path.path is not None:
+            n = len(_agent_path_steps(self._agent_path.path)) + 1
+            pw = ATTACK_PATH_PAD * 2 + n * ATTACK_PATH_NODE_W + (n - 1) * AGENT_PATH_ARROW_W
+            attack_path_w = max(attack_path_w, pw)
+        if self._agent_reach:
+            self._legend_h = LEGEND_H + LEGEND_AGENT_ROW_H
 
         # Threat table height
         n_threats = len(self.report.threats)
@@ -311,7 +351,7 @@ class DiagramRenderer:
         self._threat_table_y = y_cursor
         y_cursor += threat_table_h
         self._legend_y = y_cursor
-        self._canvas_h = y_cursor + LEGEND_H + CANVAS_PAD
+        self._canvas_h = y_cursor + self._legend_h + CANVAS_PAD
 
         self._compute_routes()
         self._place_edge_overlays()
@@ -369,6 +409,8 @@ class DiagramRenderer:
 
         self._grid = Grid(nodes=grid_nodes, channels=channels, gaps=gaps, keep_out=keep_out)
         pairs = [(e.source, e.target) for e in self.graph.edges]
+        # A summary edge between a pair the graph already connects shares that route
+        pairs.extend(self._agent_reach)
         self._routes = route_edges(self._grid, pairs)
 
     def _overlay_obstacles(self) -> list[Rect]:
@@ -446,6 +488,19 @@ class DiagramRenderer:
                 mx, my = point_at_half_length(self._routes[key])
                 rect = Rect(mx - size[0] / 2, my - size[1] / 2, size[0], size[1])
             self._edge_markers[key] = (rect, path_nums)
+            obstacles.append(rect.expand(OVERLAY_CLEARANCE))
+
+        # The summary edge of the path the panel shows carries its mark
+        shown = self._agent_path.path if self._agent_path is not None else None
+        marked = (shown.entry, shown.target) if shown is not None else None
+        if marked is not None and marked in self._agent_reach and marked in self._routes:
+            d = ATTACK_PATH_CIRCLE_R * 2
+            route = self._routes[marked]
+            rect = place_on_route(route, (d, d), obstacles, bounds, avoid_for(marked))
+            if rect is None:
+                mx, my = point_at_half_length(route)
+                rect = Rect(mx - d / 2, my - d / 2, d, d)
+            self._agent_marker = rect
             obstacles.append(rect.expand(OVERLAY_CLEARANCE))
 
     def _threats_for_node(self, node_id: str) -> list[Threat]:
@@ -529,6 +584,35 @@ class DiagramRenderer:
                 for key in [(a, b), (b, a)]:
                     self._edge_attack_path_map.setdefault(key, []).append(path_num)
 
+    def _compute_agent_paths(self) -> None:
+        """Pick the agent path of the panel and the summary edges of the lanes.
+
+        The panel shows the path finding of highest severity; among equals the surest
+        and shortest (``AttackPath.order_key``). The lanes get at most one summary edge
+        per entry and target, for the pairs whose two ends are nodes of the diagram:
+        an external target has no node to draw to. Past ``AGENT_REACH_MAX_EDGES`` the
+        least severe pairs are left out, and the panel says how many paths there are.
+        """
+        ranked = sorted(
+            ((threat, threat.path) for threat in self.report.threats if threat.path is not None),
+            key=lambda found: (-found[0].severity.rank, found[1].order_key(), found[0].id),
+        )
+        if not ranked:
+            return
+        self._agent_path = ranked[0][0]
+        self._agent_paths_total = len(ranked)
+
+        pairs: dict[tuple[str, str], list[Threat]] = {}
+        for threat, path in ranked:
+            if (
+                path.entry != path.target
+                and path.entry in self._node_positions
+                and path.target in self._node_positions
+            ):
+                pairs.setdefault((path.entry, path.target), []).append(threat)
+        # In the order of each pair's most severe finding
+        self._agent_reach = dict(list(pairs.items())[:AGENT_REACH_MAX_EDGES])
+
     def _format_mitre_techniques(self, threat: Threat) -> str:
         """Format MITRE ATT&CK technique IDs with names."""
         if not threat.mitre_techniques:
@@ -607,6 +691,13 @@ class DiagramRenderer:
             '<polygon points="0 0, 10 3.5, 0 7" fill="#dc2626"/>'
             "</marker>"
         )
+        if self._agent_reach:
+            markers.append(
+                '<marker id="arrow-agent-reach" viewBox="0 0 10 7" refX="10" refY="3.5" '
+                'markerWidth="8" markerHeight="6" orient="auto-start-reverse">'
+                f'<polygon points="0 0, 10 3.5, 0 7" fill="{AGENT_REACH_COLOR}"/>'
+                "</marker>"
+            )
         return "".join(markers)
 
     def _svg_header(self) -> str:
@@ -711,7 +802,7 @@ class DiagramRenderer:
         short_name = node.name if "." not in node.id else node.id.rsplit(".", 1)[-1]
 
         parts = [
-            f'<g class="node" data-id="{_esc(node.id)}" filter="url(#shadow)">',
+            f'<g class="node" data-id={_quote(node.id)} filter="url(#shadow)">',
             shape,
             # Resource type label (top, 8px gray)
             f'<text x="{x + NODE_W / 2:.0f}" y="{y + NODE_TYPE_BASELINE:.0f}" fill="#94a3b8" '
@@ -858,7 +949,7 @@ class DiagramRenderer:
 
     def _svg_edge_overlays(self) -> str:
         """Render boundary labels and attack path markers in a layer above the nodes."""
-        if not self._edge_labels and not self._edge_markers:
+        if not self._edge_labels and not self._edge_markers and self._agent_marker is None:
             return ""
         parts: list[str] = ['<g class="edge-overlays">']
         for rect, text, tooltip in self._edge_labels.values():
@@ -876,6 +967,48 @@ class DiagramRenderer:
                     f'font-size="9" font-weight="700" text-anchor="middle">{pnum}</text>'
                     f"</g>"
                 )
+        if self._agent_marker is not None:
+            rect = self._agent_marker
+            parts.append(
+                f'<g class="attack-path-marker agent-path-marker">'
+                f'<circle cx="{rect.cx:.1f}" cy="{rect.cy:.1f}" '
+                f'r="{ATTACK_PATH_CIRCLE_R}" fill="{AGENT_REACH_COLOR}" '
+                f'stroke="#ffffff" stroke-width="1.5"/>'
+                f'<text x="{rect.cx:.1f}" y="{rect.cy + 3.2:.1f}" fill="#ffffff" '
+                f'font-size="9" font-weight="700" text-anchor="middle">{AGENT_PATH_MARKER}</text>'
+                f"</g>"
+            )
+        parts.append("</g>")
+        return "\n".join(parts)
+
+    def _svg_agent_reach(self) -> str:
+        """The summary edges: one from the entry to the target of each pair of agent paths."""
+        parts: list[str] = ['<g class="agent-reach">']
+        for (entry, target), threats in self._agent_reach.items():
+            points = self._routes.get((entry, target))
+            if not points:
+                continue
+            paths = [threat.path for threat in threats if threat.path is not None]
+            # Definite when one of the paths is: the pair is reached whatever is assumed
+            certainty = max((path.certainty for path in paths), key=lambda found: found.rank).value
+            lines = [f"Agent reach: {entry} \u2192 {target}"]
+            for threat, path in zip(threats, paths):
+                hops = len(path.hops)
+                lines.append(
+                    f"  {threat.severity.value.upper()} - {path.capability} "
+                    f"({path.certainty.value}, {hops} hop{'' if hops == 1 else 's'})"
+                )
+            parts.append(
+                '<g class="edge-group">'
+                f'<path d="{polyline_to_path(points)}" fill="none" stroke="{AGENT_REACH_COLOR}" '
+                f'stroke-width="2" stroke-dasharray="{AGENT_REACH_DASH[certainty]}" '
+                f'stroke-linejoin="round" marker-end="url(#arrow-agent-reach)" '
+                f'class="edge agent-reach-edge" data-entry={_quote(entry)} '
+                f'data-target={_quote(target)} data-certainty="{certainty}" '
+                f'data-findings="{len(threats)}"/>'
+                f"<title>{_esc(chr(10).join(lines))}</title>"
+                "</g>"
+            )
         parts.append("</g>")
         return "\n".join(parts)
 
@@ -895,7 +1028,7 @@ class DiagramRenderer:
 
     def _svg_attack_paths(self) -> str:
         """Render attack path chains between diagram and threat table."""
-        if not self._attack_paths:
+        if not self._attack_paths and self._agent_path is None:
             return ""
 
         y = self._attack_paths_y
@@ -907,6 +1040,10 @@ class DiagramRenderer:
             f'font-size="12" font-weight="600">Attack Paths</text>'
         )
         y += ATTACK_PATH_SECTION_TITLE_H
+
+        if self._agent_path is not None and self._agent_path.path is not None:
+            parts.append(self._svg_agent_path(self._agent_path, self._agent_path.path, y))
+            y += ATTACK_PATH_ROW_H
 
         for path_num, worst_sev, path_nodes in self._attack_paths:
             sev_color = SEVERITY_COLORS.get(worst_sev, "#94a3b8")
@@ -975,6 +1112,71 @@ class DiagramRenderer:
                     cx += ATTACK_PATH_ARROW_W
 
             y += ATTACK_PATH_ROW_H - 18  # remaining row height
+
+        parts.append("</g>")
+        return "\n".join(parts)
+
+    def _svg_agent_path(self, threat: Threat, path: AttackPath, y: float) -> str:
+        """The row of the panel for the agent path: the entry and one box per hop.
+
+        Above each arrow stands the capability the hop uses, and below each box what the
+        hop gives (its kind) and how sure it is. A stop that is no node of the diagram,
+        an external target, has a dashed outline.
+        """
+        sev = threat.severity.value
+        sev_color = SEVERITY_COLORS.get(sev, "#94a3b8")
+        others = self._agent_paths_total - 1
+        header = (
+            f"Agent Path {AGENT_PATH_MARKER} ({sev.capitalize()}, {path.certainty.value}): "
+            f"{_truncate(path.capability, 40)}"
+        )
+        if others:
+            header += f" - most severe of {self._agent_paths_total} agent attack paths"
+        parts: list[str] = [
+            '<g class="agent-path">',
+            f'<text x="{ATTACK_PATH_PAD + 4:.0f}" y="{y + 14:.0f}" fill="{sev_color}" '
+            f'font-size="10" font-weight="600">{_esc(header)}</text>',
+        ]
+        y += 18
+        node_cy = y + ATTACK_PATH_NODE_H / 2
+        cx = float(ATTACK_PATH_PAD)
+
+        def box(address: str, note: str, tooltip: str) -> None:
+            in_diagram = address in self._node_positions
+            short = address.rsplit(".", 1)[-1] if in_diagram and "." in address else address
+            dash = "" if in_diagram else ' stroke-dasharray="3,2"'
+            parts.append(
+                f'<g class="agent-path-stop" data-id={_quote(address)}>'
+                f'<rect x="{cx:.0f}" y="{y:.0f}" '
+                f'width="{ATTACK_PATH_NODE_W}" height="{ATTACK_PATH_NODE_H}" '
+                f'rx="4" fill="#ffffff" stroke="{sev_color}" stroke-width="1.5"{dash}/>'
+                f'<text x="{cx + ATTACK_PATH_NODE_W / 2:.0f}" '
+                f'y="{node_cy + 4:.0f}" fill="#1e293b" '
+                f'font-size="9" font-weight="600" text-anchor="middle">'
+                f"{_esc(_fit(short, ATTACK_PATH_NODE_W, 9))}</text>"
+                f'<text x="{cx + ATTACK_PATH_NODE_W / 2:.0f}" '
+                f'y="{y + ATTACK_PATH_NODE_H + 12:.0f}" fill="#64748b" '
+                f'font-size="7" text-anchor="middle">{_esc(note)}</text>'
+                f"<title>{_esc(tooltip)}</title>"
+                "</g>"
+            )
+
+        box(path.entry, "entry point", f"{path.entry}\nEntry: taken to be prompt-injected")
+        cx += ATTACK_PATH_NODE_W
+        for label, destination, note, tooltip in _agent_path_steps(path):
+            parts.append(
+                f'<line x1="{cx:.0f}" y1="{node_cy:.0f}" '
+                f'x2="{cx + AGENT_PATH_ARROW_W - 8:.0f}" y2="{node_cy:.0f}" '
+                f'stroke="{sev_color}" stroke-width="1.5" '
+                f'marker-end="url(#arrow-attack-path)"/>'
+                f'<text x="{cx + AGENT_PATH_ARROW_W / 2:.0f}" '
+                f'y="{node_cy - 5:.0f}" fill="#64748b" '
+                f'font-size="7" text-anchor="middle" class="agent-path-hop">'
+                f"{_esc(_truncate(label, AGENT_PATH_LABEL_MAX_CHARS))}</text>"
+            )
+            cx += AGENT_PATH_ARROW_W
+            box(destination, note, tooltip)
+            cx += ATTACK_PATH_NODE_W
 
         parts.append("</g>")
         return "\n".join(parts)
@@ -1127,7 +1329,7 @@ class DiagramRenderer:
         w = self._canvas_w
         parts: list[str] = [
             '<g class="legend">',
-            f'<rect x="0" y="{y:.0f}" width="{w:.0f}" height="{LEGEND_H}" fill="#f8fafc"/>',
+            f'<rect x="0" y="{y:.0f}" width="{w:.0f}" height="{self._legend_h}" fill="#f8fafc"/>',
             f'<line x1="0" y1="{y:.0f}" x2="{w:.0f}" y2="{y:.0f}" '
             f'stroke="#e2e8f0" stroke-width="1"/>',
         ]
@@ -1251,6 +1453,22 @@ class DiagramRenderer:
             f'font-size="9" font-weight="600">Trust Boundary Crossing</text>'
         )
 
+        # Agent reach, when the diagram draws any
+        if self._agent_reach:
+            cy += LEGEND_AGENT_ROW_H
+            parts.append(
+                f'<g class="legend-agent-reach">'
+                f'<line x1="{col2_x:.0f}" y1="{cy:.0f}" '
+                f'x2="{col2_x + 30:.0f}" y2="{cy:.0f}" '
+                f'stroke="{AGENT_REACH_COLOR}" stroke-width="2" '
+                f'stroke-dasharray="{AGENT_REACH_DASH["definite"]}"/>'
+                f'<polygon points="{col2_x + 30:.0f},{cy - 3} '
+                f'{col2_x + 36:.0f},{cy} {col2_x + 30:.0f},{cy + 3}" fill="{AGENT_REACH_COLOR}"/>'
+                f'<text x="{col2_x + 42:.0f}" y="{cy + 3:.0f}" fill="{AGENT_REACH_COLOR}" '
+                f'font-size="9" font-weight="600">Agent Reach (dotted: conditional)</text>'
+                f"</g>"
+            )
+
         # -- Column 3: Severity Badges --
         cy = y + 20
         parts.append(
@@ -1276,12 +1494,53 @@ class DiagramRenderer:
 
         # Footer
         parts.append(
-            f'<text x="{w - 16:.0f}" y="{y + LEGEND_H - 8:.0f}" fill="#cbd5e1" '
+            f'<text x="{w - 16:.0f}" y="{y + self._legend_h - 8:.0f}" fill="#cbd5e1" '
             f'font-size="9" text-anchor="end">Generated by ThreatCode</text>'
         )
 
         parts.append("</g>")
         return "\n".join(parts)
+
+
+def _agent_path_steps(path: AttackPath) -> list[tuple[str, str, str, str]]:
+    """The steps of an agent path as the panel draws them, after the entry.
+
+    One step per hop: the label above its arrow (the capability), the address of its
+    destination, the note below the box (what the hop gives, and how sure it is) and
+    the tooltip of the box. Of a path with more than ``AGENT_PATH_MAX_HOPS`` hops the
+    first three and the last two are kept and the ones between become one step.
+    """
+
+    def step(index: int) -> tuple[str, str, str, str]:
+        hop = path.hops[index]
+        actions = ", ".join(dict.fromkeys(grant.action for grant in hop.evidence))
+        tooltip = (
+            f"{hop.destination}\n"
+            f"Hop {index + 1}: {hop.kind.value} with {hop.capability} ({hop.certainty.value})\n"
+            f"Allowed by: {actions}"
+        )
+        return (
+            hop.capability,
+            hop.destination,
+            f"{hop.kind.value}, {hop.certainty.value}",
+            tooltip,
+        )
+
+    count = len(path.hops)
+    if count <= AGENT_PATH_MAX_HOPS:
+        return [step(index) for index in range(count)]
+    skipped = count - 5
+    last_skipped = path.hops[2 + skipped]
+    return [
+        *(step(index) for index in range(3)),
+        (
+            f"{skipped} more hops",
+            last_skipped.destination,
+            "",
+            f"{last_skipped.destination}\nReached after {skipped} hops that are not drawn",
+        ),
+        *(step(index) for index in range(count - 2, count)),
+    ]
 
 
 def _shape_for(category: NodeCategory) -> Shape:
@@ -1303,14 +1562,30 @@ def _badge_rect(x: float, y: float) -> Rect:
     return Rect(x + NODE_W - 17, y - 11, 14, 14)
 
 
+# What XML 1.0 allows nowhere in a document, not even as a character reference: the C0
+# control characters other than tab, line feed and carriage return, the surrogates, and
+# U+FFFE and U+FFFF. A name from a scanned file can hold any of them (a form feed in a
+# YAML string), and one of them makes the whole diagram unreadable to an XML parser.
+_XML_FORBIDDEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
 def _esc(text: str) -> str:
-    """XML-escape text for safe SVG embedding."""
-    return escape(str(text))
+    """XML-escape text for safe SVG embedding.
+
+    A character XML does not allow becomes U+FFFD, the replacement character.
+    """
+    return _XML_FORBIDDEN.sub("\ufffd", escape(str(text)))
 
 
 def _quote(text: str) -> str:
-    """Quote an attribute value."""
-    return f'"{_esc(text)}"'
+    """Quote an attribute value.
+
+    A tab and a line break are written as character references: a parser turns a
+    literal one inside an attribute into a space, and the value would no longer be the
+    address it stands for.
+    """
+    value = _esc(text).replace("\t", "&#9;").replace("\n", "&#10;").replace("\r", "&#13;")
+    return f'"{value}"'
 
 
 def format_diagram(report: ThreatReport, graph: InfraGraph) -> str:

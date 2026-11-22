@@ -6,7 +6,13 @@ import json
 from typing import Any
 
 from threatcode.models.report import ThreatReport
-from threatcode.models.threat import Severity
+from threatcode.models.threat import Severity, Threat
+
+# Bitbucket API limits: summary 450 chars, details 2000 chars
+_MAX_SUMMARY = 450
+_MAX_DETAILS = 2000
+# The most of the details the hops of a path finding may take
+_MAX_PATH_LINE = 500
 
 
 def format_bitbucket(report: ThreatReport, indent: int = 2) -> str:
@@ -48,9 +54,8 @@ def _build_annotations(report: ThreatReport) -> list[dict[str, Any]]:
     """Build Code Insights annotations."""
     annotations: list[dict[str, Any]] = []
     for threat in report.threats:
-        # Bitbucket API limits: summary 450 chars, details 2000 chars
-        summary = threat.title[:450]
-        details = threat.description.strip()[:2000]
+        summary = threat.title[:_MAX_SUMMARY]
+        details = _details(threat)
         annotations.append(
             {
                 "external_id": threat.id,
@@ -63,6 +68,24 @@ def _build_annotations(report: ThreatReport) -> list[dict[str, Any]]:
             }
         )
     return annotations
+
+
+def _details(threat: Threat) -> str:
+    """The details of an annotation: the description, and for a path finding its hops.
+
+    An annotation is all a reviewer sees of a finding, so the hops of an attack path
+    are added as one line, from the entry to the target. The description is cut to
+    leave room for it within the limit.
+    """
+    description = threat.description.strip()
+    if threat.path is None:
+        return description[:_MAX_DETAILS]
+    path = threat.path
+    stops = " -> ".join([path.entry, *(hop.destination for hop in path.hops)])
+    line = f"Path ({path.certainty.value}): {stops}"[:_MAX_PATH_LINE]
+    if not description:
+        return line
+    return f"{description[: _MAX_DETAILS - len(line) - 2]}\n\n{line}"
 
 
 _BB_SEVERITIES: dict[Severity, str] = {

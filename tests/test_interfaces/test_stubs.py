@@ -10,7 +10,6 @@ from typing import Any
 
 import pytest
 
-from threatcode import cli
 from threatcode.agentcore import access, normalize
 from threatcode.iam import roles
 from threatcode.models.threat import HopKind, ReachCertainty
@@ -73,11 +72,6 @@ STUBS: list[tuple[str, str, Callable[[], object]]] = [
     ("ACCESS", "analysis_premises", lambda: access.analysis_premises(NOTHING)),
     ("ACCESS", "analyze", lambda: access.analyze(NOTHING, NOTHING, NOTHING)),
     ("ACCESS", "threats", lambda: access.threats(NOTHING, NOTHING, NOTHING)),
-    (
-        "OUTPUT",
-        "exit code of scan",
-        lambda: cli._scan_exit_code(NOTHING, has_findings=False, allow_unanalyzed=False),
-    ),
 ]
 
 
