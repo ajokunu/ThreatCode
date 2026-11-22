@@ -350,6 +350,9 @@ def manifest_errors(data: Any, schema: Mapping[str, Any] | None = None) -> list[
     errors = schema_errors(data, load_schema() if schema is None else schema)
     if errors:
         return errors
+    errors = unsafe_text_errors(data)
+    if errors:
+        return errors
 
     organizations = set(data["search"]["organizations"])
     excluded = {entry["id"] for entry in data.get("excluded", [])}
@@ -397,7 +400,7 @@ def _outcome_errors(unit: Mapping[str, Any], method: str) -> list[str]:
 def outcome_errors(outcome: Mapping[str, Any], method: str) -> list[str]:
     """What is wrong with an outcome that the schema allows, for a unit of ``method``."""
     state = outcome["state"]
-    errors = []
+    errors = unsafe_text_errors(outcome)
     if (state == STATE_AS_IS) != (method == METHOD_AS_IS) and state in SCANNABLE_STATES:
         errors.append(f"state {state} does not go with {method}")
     if state in SCANNABLE_STATES and not outcome.get("inputs"):
@@ -551,6 +554,74 @@ def directory_size(path: Path) -> int:
             except OSError:
                 continue
     return total
+
+
+# -- Text that came from a container or a downloaded repository ---------------------------
+
+# The code points a text that this tooling writes or prints never holds: lone
+# surrogates (what invalid UTF-8 becomes under ``surrogateescape``, and what a JSON
+# ``\udXXX`` escape gives), C0 controls other than tab and newline (a carriage return
+# included), DEL, C1 controls, the bidirectional controls, the line and paragraph
+# separators and the byte order mark. They are named one by one, not by Unicode
+# category, so that the set is the same on every Python version.
+_UNSAFE_TEXT: Final = re.compile(
+    "[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029"
+    "\u202a-\u202e\u2066-\u2069\ufeff\ud800-\udfff]"
+)
+REPLACEMENT: Final = "\ufffd"
+
+
+def is_safe_text(text: str) -> bool:
+    """Whether ``text`` can be written as UTF-8 and printed without steering a terminal."""
+    return _UNSAFE_TEXT.search(text) is None
+
+
+def is_safe_name(text: str) -> bool:
+    """Whether ``text`` is printable text with no tab or newline either: what a file
+    name that the host writes may be."""
+    return is_safe_text(text) and "\t" not in text and "\n" not in text
+
+
+def safe_text(text: str) -> str:
+    """``text`` with every code point that ``is_safe_text`` refuses replaced by U+FFFD,
+    except a carriage return, which becomes a newline: it cannot then move the cursor
+    back over what a line has printed."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n")
+    return _UNSAFE_TEXT.sub(REPLACEMENT, lines)
+
+
+def safe_json(value: Any) -> Any:
+    """A parsed JSON value with ``safe_text`` applied to every string, keys included.
+
+    This is what text from a container or a downloaded repository goes through where
+    it is read, before anything of it is cached, written or printed.
+
+    Raises:
+        RecursionError: when the value is nested too deeply.
+    """
+    if isinstance(value, str):
+        return safe_text(value)
+    if isinstance(value, list):
+        return [safe_json(item) for item in value]
+    if isinstance(value, dict):
+        return {safe_text(str(key)): safe_json(item) for key, item in value.items()}
+    return value
+
+
+def unsafe_text_errors(value: Any, where: str = "$") -> list[str]:
+    """Where a parsed JSON value holds a string that ``is_safe_text`` refuses."""
+    if isinstance(value, str):
+        return [] if is_safe_text(value) else [f"{where}: holds a control or surrogate character"]
+    errors: list[str] = []
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            errors += unsafe_text_errors(item, f"{where}[{index}]")
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if not is_safe_text(str(key)):
+                errors.append(f"{where}: a key holds a control or surrogate character")
+            errors += unsafe_text_errors(item, f"{where}.{safe_text(str(key))}")
+    return errors
 
 
 def tail(text: str, limit: int) -> str:

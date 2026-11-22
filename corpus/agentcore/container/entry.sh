@@ -7,13 +7,16 @@
 # before the drop, and when any firewall command fails the script stops there, before
 # anything else runs.
 #
-# Allowed afterwards: DNS to the IPv4 resolvers in /etc/resolv.conf, and TCP 443 to
-# public IPv4 addresses. Refused: every private, loopback, link-local, carrier-grade
-# NAT and multicast range (which covers the host, the local network, other containers
-# and cloud metadata addresses), every other port, and all IPv6, which the runner also
-# turns off with a sysctl. A refused packet is answered with "administratively
-# prohibited", so that a refusal by this firewall can be told from a refusal by a host
-# that was reached.
+# Allowed afterwards, in this order: everything on the container's own loopback
+# interface (lo), which reaches nothing outside the container; the replies of
+# connections already made; DNS to the IPv4 resolvers in /etc/resolv.conf, which can be
+# private addresses; and TCP 443 to public IPv4 addresses. Refused: everything else,
+# which takes in every private, loopback, link-local, carrier-grade NAT and multicast
+# range on any interface other than lo (the host, the local network, other containers
+# and cloud metadata addresses), every other port, and all IPv6 beyond lo, which the
+# runner also turns off with a sysctl. A refused packet is answered with
+# "administratively prohibited", so that a refusal by this firewall can be told from a
+# refusal by a host that was reached.
 set -euo pipefail
 
 resolv_conf=/etc/resolv.conf

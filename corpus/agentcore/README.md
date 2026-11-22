@@ -158,7 +158,8 @@ No script reads, mounts, sends or asks for a credential, and none runs the `aws`
 - `corpus_discover.py test` and `corpus_fetch.py` run `git fetch` against `https://github.com` and nothing else.
 - Inside the container, during the dependency phase only, package managers download over TCP 443 from whatever public IPv4 address a sample names.
   That is usually the npm registry, PyPI, the Terraform registry and releases, and GitHub for module sources, but a sample decides: a requirements file can name `-e .`, a local path, a `git+https` URL or another index, an `.npmrc` can name another registry, and a Terraform module source can be any HTTPS URL.
-  Nothing of the host travels with those requests, and the dependency phase reaches no private address, no other port and no IPv6 address.
+  Nothing of the host travels with those requests.
+  Beyond its own loopback interface, which reaches nothing outside the container, the dependency phase reaches DNS on port 53 of the resolvers named in the container's `/etc/resolv.conf`, which can be a private address (Docker's resolver, or the host's), TCP 443 on public IPv4 addresses, and nothing else: no other private address, no other port and no IPv6 address.
 - `corpus_run.py` and `corpus_label.py` use no network.
 
 How `git` is kept from doing more:
@@ -180,7 +181,8 @@ Each unit gets two container runs, one after the other, that share one work volu
   A tmpfs volume loses its content when no container has it mounted, so an idle holder container keeps it mounted from before the first run to after the last: it runs `sleep` from the image, nothing of the sample, with no network, no capability, 32 MB of memory and the volume read-only.
   The holder and the volume are removed when the unit ends, whatever happens, and a run removes any that a killed run left.
 - The dependency run installs what the unit needs.
-  Its entry script starts as root with `NET_ADMIN`, allows DNS to the configured IPv4 resolvers and TCP 443 to public IPv4 addresses, refuses every private, loopback, link-local and multicast range and all IPv6, and then drops to an unprivileged account with an empty capability set before any tool starts.
+  Its entry script starts as root with `NET_ADMIN` and sets the firewall: it accepts everything on the container's own loopback interface and the replies of connections already made, then DNS to the configured IPv4 resolvers and TCP 443 to public IPv4 addresses, and refuses everything else, which takes in every private, loopback, link-local and multicast range on any other interface and all IPv6 beyond the loopback interface.
+  Then it drops to an unprivileged account with an empty capability set before any tool starts.
   When any of its firewall commands fails, it stops before anything else runs.
   IPv6 is also turned off in that container with `net.ipv6.conf.all.disable_ipv6=1`.
 - npm and pnpm run with `--ignore-scripts`, and pnpm also with `--ignore-pnpmfile`, so that no lifecycle script and no `.pnpmfile.cjs` hook runs.
@@ -199,9 +201,12 @@ What a container leaves for the host is bounded and read as untrusted data.
   The daemon keeps no log of it (`--log-driver none`).
 - The driver writes everything the host reads to `/work/out`, inside the work volume.
   After each run the host copies that directory out of the holder with `docker cp` as a tar stream, reads at most 300 MB and 20,000 entries of it, and writes only directories and regular files at safe relative paths, each new and through no link; links, devices and anything else are left out.
+  A file larger than 100 MB, a path of more than 64 parts below the output directory or longer than 1,000 characters, a name part longer than 255 bytes, and a name that is not printable text or holds a tab or newline are left out too.
   A unit whose output passes a limit fails with the reason.
 - The outcome a container wrote is checked against a strict shape before it is used: known keys only, a state the phase can end in (the dependency phase can only skip or fail), lists of bounded texts, and the reason or error its state needs.
   A malformed outcome makes its unit `failed` with the reason, and no unit can stop a run; only an error of the container runtime itself stops a run, and then no outcome is recorded for that unit.
+- Text from a container, and from the scan of a downloaded repository, is made printable where it is read: lone surrogates (which invalid UTF-8 and JSON escapes can give), control characters other than tab and newline, bidirectional overrides, line separators and the byte order mark become U+FFFD, and a carriage return becomes a newline, before anything of it is cached, written or printed.
+  Every reason, error, note and tool version then goes into the manifest as one short line, and an outcome that the manifest would refuse is never cached: a failed outcome that says so is cached in its place.
 
 `corpus_synthesize.py selftest` checks the isolation from inside both runs: no root, no capability, no credential or proxy variable, the read-only sample and root, the size of the work volume, public HTTPS reachable or not, no private, host or metadata address, no plain HTTP, no IPv6, and that the host copies a regular file and not a link.
 Without the entry script the same check fails, because the host answers.
@@ -261,7 +266,8 @@ Every unit ends in exactly one state, recorded in `manifest.json`.
 `tools.image` in an outcome names the image that produced it, and `status` says how many outcomes an image other than the current one made.
 
 Which Terraform units can be evaluated is partly a choice of this runner, not only a property of the samples.
-Most Terraform samples read `data.aws_caller_identity`; without the stand-in for STS every one of them needed a live account, and no Terraform unit produced a plan.
+Most Terraform samples read `data.aws_caller_identity`.
+Without the stand-in for STS, 21 of the 23 Terraform units needed a live account, the other 2 failed on errors of their own, and no Terraform unit produced a plan.
 With it, 8 of the 23 Terraform units produce a plan, and 91 of the 134 units are scanner input.
 The others still need something only a live account has, and each says what: the `awscc` provider, which validates credentials when it starts, an AWS data source other than the caller's identity, an AWS API call while planning, or `allowed_account_ids`; or they fail for a reason of their own.
 

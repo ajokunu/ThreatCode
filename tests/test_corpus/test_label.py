@@ -173,6 +173,16 @@ class TestEstimate:
         )
         assert 0.13 < widest < 0.14
 
+    def test_twenty_decided_findings_give_at_most_twenty_one_points_either_side(self) -> None:
+        widest = max(
+            (high - low) / 2
+            for low, high in (label.wilson_interval(k, label.MIN_DECIDED) for k in range(21))
+        )
+        assert label.MIN_DECIDED == 20 and 0.20 < widest < 0.21
+        rubric = (CORPUS_DIR / "LABELLING.md").read_text(encoding="utf-8")
+        assert "has at least 20 decided findings" in rubric
+        assert "At 20 decided findings the Wilson interval is at most 0.21 either side" in rubric
+
     def test_no_trial_has_no_interval(self) -> None:
         with pytest.raises(ValueError, match="at least one trial"):
             label.wilson_interval(0, 0)
@@ -180,15 +190,15 @@ class TestEstimate:
     def test_precision_leaves_cannot_tell_out_and_a_conservative_figure_counts_it_false(
         self,
     ) -> None:
-        meta, sample = label.draw(TestDraw.population, seed="s", size=10)
-        done = labelled(sample, ["true"] * 6 + ["false"] * 2 + ["cannot_tell"] * 2)
+        meta, sample = label.draw(TestDraw.population, seed="s", size=25)
+        done = labelled(sample, ["true"] * 15 + ["false"] * 5 + ["cannot_tell"] * 5)
         result = label.estimate(meta, done, TestDraw.population)
         iam = result["strata"]["iam"]
-        assert (iam["true"], iam["false"], iam["cannot_tell"]) == (6, 2, 2)
+        assert (iam["true"], iam["false"], iam["cannot_tell"], iam["decided"]) == (15, 5, 5, 20)
         assert iam["precision"]["value"] == pytest.approx(0.75)
-        assert iam["precision"]["wilson_95"] == pytest.approx(label.wilson_interval(6, 8))
+        assert iam["precision"]["wilson_95"] == pytest.approx(label.wilson_interval(15, 20))
         assert iam["conservative"]["value"] == pytest.approx(0.6)
-        assert iam["conservative"]["wilson_95"] == pytest.approx(label.wilson_interval(6, 10))
+        assert iam["conservative"]["wilson_95"] == pytest.approx(label.wilson_interval(15, 25))
         assert iam["if_cannot_tell_were_true"] == pytest.approx(0.8)
         assert iam["census"] is False and iam["repositories"] == 1
         assert "from 1 repository:" in iam["warning"]
@@ -206,7 +216,7 @@ class TestEstimate:
                 + [threat(100 + n, resource_type="aws_bedrockagentcore_gateway") for n in range(10)]
             )
         )
-        meta, sample = label.draw(population, seed="s", size=10)
+        meta, sample = label.draw(population, seed="s", size=20)
         values = {"agentcore": "true", "iam": "false"}
         done = labelled(sample, [values[record["stratum"]] for record in sample])
         result = label.estimate(meta, done, population)
@@ -232,6 +242,71 @@ class TestEstimate:
         assert result["strata"]["path"]["conservative"]["value"] == 0.0
         assert result["strata"]["iam"]["precision"]["value"] == 1.0
 
+    def test_one_decided_label_in_a_stratum_gives_no_overall_figure(self) -> None:
+        # the reviewer's case: one path finding decided true and 49 cannot_tell, 60 iam true
+        threats = [threat(n, source="path") for n in range(50)] + [
+            threat(10_000 + n) for n in range(60)
+        ]
+        population = label.findings(results(threats))
+        meta, sample = label.draw(population, seed="s", size=50)
+        paths = [record for record in sample if record["stratum"] == "path"]
+        values = {paths[0]["key"]: "true"}
+        done = labelled(
+            sample,
+            [
+                values.get(record["key"], "cannot_tell" if record["stratum"] == "path" else "true")
+                for record in sample
+            ],
+        )
+        result = label.estimate(meta, done, population)
+        assert result["strata"]["path"]["decided"] == 1
+        assert "all_strata" not in result
+        assert "fewer than 20 decided findings (1)" in result["all_strata_refused"]
+        text = label.render_estimate(result)
+        assert "weighted by population" not in text
+        assert "all strata: stratum path has fewer than 20" in text
+        # the decided count stands beside every estimate
+        header, path_row, _agentcore_row, iam_row = text.splitlines()[:4]
+        assert "decided" in header
+        assert path_row.split()[6:8] == ["49", "1"] and iam_row.split()[6:8] == ["0", "50"]
+
+    @pytest.mark.parametrize(("decided", "given"), [(19, False), (20, True)])
+    def test_the_overall_figure_needs_the_minimum_of_decided_labels(
+        self, decided: int, given: bool
+    ) -> None:
+        threats = [threat(n, source="path") for n in range(50)] + [
+            threat(10_000 + n) for n in range(60)
+        ]
+        population = label.findings(results(threats))
+        meta, sample = label.draw(population, seed="s", size=50)
+        paths = [record["key"] for record in sample if record["stratum"] == "path"]
+        chosen = set(paths[:decided])
+        done = labelled(
+            sample,
+            [
+                "true" if record["stratum"] == "iam" or record["key"] in chosen else "cannot_tell"
+                for record in sample
+            ],
+        )
+        result = label.estimate(meta, done, population)
+        assert ("all_strata" in result) is given
+        if given:
+            assert result["all_strata"]["decided"] == 70
+            assert "from 70 decided findings" in label.render_estimate(result)
+
+    def test_a_small_stratum_decided_in_full_allows_the_overall_figure(self) -> None:
+        threats = [threat(n, source="path") for n in range(3)] + [
+            threat(10_000 + n) for n in range(60)
+        ]
+        population = label.findings(results(threats))
+        meta, sample = label.draw(population, seed="s", size=50)
+        done = labelled(sample, ["true"] * len(sample))
+        assert "all_strata" in label.estimate(meta, done, population)
+        # one cannot_tell in it leaves it short
+        done[0]["label"] = "cannot_tell"
+        assert done[0]["stratum"] == "path"
+        assert "all_strata" not in label.estimate(meta, done, population)
+
     def test_an_incomplete_file_gives_no_estimate(self) -> None:
         meta, sample = label.draw(TestDraw.population, seed="s", size=3)
         with pytest.raises(common.CorpusError, match="cannot be used"):
@@ -250,12 +325,50 @@ class TestClusters:
             found.append(entry)
         return label.findings(found)
 
+    # 25 repositories with 1 to 5 findings each, from none to all of them true: enough
+    # distinct replicate values that the percentiles move with the seed
+    MIXED = [(min(i % 4, 1 + i % 5), 1 + i % 5) for i in range(25)]
+
     def test_the_bootstrap_is_fixed_by_its_seed(self) -> None:
-        clusters = [(3, 4), (0, 2), (5, 5), (1, 3)]
-        assert label.cluster_bootstrap(clusters, seed="a") == label.cluster_bootstrap(
-            clusters, seed="a"
-        )
+        pinned = label.cluster_bootstrap(self.MIXED, seed="20261122:iam:precision")
+        # the interval on every machine and every Python version, for this seed
+        assert pinned == pytest.approx((7 / 24, 39 / 68), abs=1e-12)
+        assert label.cluster_bootstrap(self.MIXED, seed="20261122:iam:precision") == pinned
+        # and the input is one where the seed matters, so the pin can fail
+        assert label.cluster_bootstrap(self.MIXED, seed="another") != pinned
         assert label.cluster_bootstrap([(0, 0)], seed="a") is None
+
+    def test_the_estimate_seeds_the_bootstrap_as_the_rubric_says(self) -> None:
+        found = []
+        for index, (hits, count) in enumerate(self.MIXED):
+            entry = results([threat(index * 1000 + n) for n in range(count)])[0]
+            entry["repository"] = f"awslabs/repo-{index}"
+            found.append(entry)
+        population = label.findings(found)
+        meta, sample = label.draw(population, seed=label.DEFAULT_SEED, size=100)
+        truth = {f"awslabs/repo-{index}": hits for index, (hits, _count) in enumerate(self.MIXED)}
+        values = []
+        for record in sample:
+            number = int(record["key"].rsplit("finding-", 1)[1]) % 1000
+            values.append("true" if number < truth[record["repository"]] else "false")
+        iam = label.estimate(meta, labelled(sample, values), population)["strata"]["iam"]
+        assert iam["decided"] == 75 and iam["repositories"] == 25
+        # the repositories enter in draw order, so the interval is not the one above
+        assert iam["precision"]["cluster_bootstrap_95"] == pytest.approx(
+            [2 / 7, 43 / 75], abs=1e-12
+        )
+        rubric = (CORPUS_DIR / "LABELLING.md").read_text(encoding="utf-8")
+        assert "seeded with the string `<seed>:<stratum>:<figure>`" in rubric
+
+    def test_a_replicate_with_nothing_decided_is_drawn_again_not_counted_as_zero(self) -> None:
+        # one repository with a decided true finding, nine with only cannot_tell
+        clusters = [(1, 1)] + [(0, 0)] * 9
+        assert label.cluster_bootstrap(clusters, seed="x") == (1.0, 1.0)
+        # and with repositories that disagree, the pinned lower end
+        mixed = [(2, 2), (3, 4), (1, 3)] + [(0, 0)] * 7
+        assert label.cluster_bootstrap(mixed, seed="20261122:iam:precision") == pytest.approx(
+            (1 / 3, 1.0), abs=1e-12
+        )
 
     def test_clustered_findings_get_a_wider_interval_than_independent_ones(self) -> None:
         population = self.spread(repositories=10, per=5, true_in=7)

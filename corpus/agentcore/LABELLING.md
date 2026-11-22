@@ -133,7 +133,9 @@ For one stratum, let `T` be the number of findings labelled `true`, `F` the numb
   - The Wilson score interval with `n` the findings counted and `z = 1.96`: `centre = (p + z^2 / (2n)) / (1 + z^2 / n)` and `half = z * sqrt(p * (1 - p) / n + z^2 / (4 n^2)) / (1 + z^2 / n)`, from `centre - half` to `centre + half`.
     It assumes that the findings are independent.
   - A cluster bootstrap over repositories: the repositories that the stratum's findings come from are drawn again with replacement, 4000 replicates, with their findings kept together, and the interval runs from the 2.5th to the 97.5th percentile of the figure.
-    The random generator is seeded with `<seed>:<stratum>:<figure>`, so the interval is the same on every machine.
+    The random generator is Python's `random.Random`, seeded with the string `<seed>:<stratum>:<figure>`, and each repository of a replicate is drawn with `random()`, the one method whose sequence for a seed the Python documentation promises to keep across versions, so the interval is the same on every machine.
+    A replicate that draws only repositories with no finding counted (for the precision, only `cannot_tell` labels) is drawn again, not counted as 0.
+    Its figure is undefined, because it has no finding to divide by, and counting it as 0 would pull the lower end down because of labels that say nothing about correctness; the bootstrap is then the distribution of the figure given that a replicate has at least one finding counted, as the estimate itself does.
     It allows the findings of one repository to be alike, which they often are, because samples copy each other.
   - The interval reported, which runs from the lower of the two lower ends to the higher of the two upper ends.
     The bootstrap collapses to a point when every finding agrees, and the Wilson interval ignores clustering; the reported one is never narrower than either.
@@ -141,7 +143,11 @@ For one stratum, let `T` be the number of findings labelled `true`, `F` the numb
 - When the sample is the whole stratum, `p` is the exact precision on this corpus, and the interval then describes what to expect on other samples like these.
 - The figure for all strata together weights each stratum's estimate and each end of its reported interval by the population of the stratum, for both the precision and the conservative estimate.
   That combined interval is wider than a pooled one would be, on purpose.
-- A stratum in which no finding was decided has no precision, and then no figure for all strata together is given at all, because it would describe the other strata only.
+- A stratum in which no finding was decided has no precision.
+- Every estimate is printed with its number of decided findings, `T + F`, beside it, and the combined figure with the decided findings it rests on.
+- No figure for all strata together is given unless every stratum with findings has at least 20 decided findings, or all of its findings decided when it has fewer than 20.
+  Below that the combined figure would rest on a handful of labels while looking as firm as the others: one decided finding gives the precision 1.000 with a Wilson interval of [0.207, 1.000].
+  At 20 decided findings the Wilson interval is at most 0.21 either side, one label moves the stratum's precision by at most 0.05, and at the default size of 50 at least 40% of the stratum's sample has been decided.
   A stratum without any finding is left out of the combined figure.
 
 `corpus_label.py estimate labels.jsonl` prints all of this and refuses a file with a missing label, reason, labeller or date, or a file that is not exactly the draw.
@@ -149,6 +155,7 @@ For one stratum, let `T` be the number of findings labelled `true`, `F` the numb
 ## What the numbers support
 
 They support this claim: of the findings that ThreatCode reports in the three strata on the units of this corpus that could be evaluated, this share is correct, within the reported interval, at the scanner version and the commits that were scanned.
+The precision figure assumes that the findings labelled `cannot_tell` are as often correct as the decided ones, that is, that a label is missing at random; the conservative figure, which counts every `cannot_tell` as false, holds without that assumption, and the claim rests on it when the two differ much.
 
 They do not support these claims.
 
@@ -160,7 +167,7 @@ They do not support these claims.
   The corpus is the AWS-owned organizations on GitHub at one date, with a seeded draw from `aws-samples`; see `README.md`.
   Samples are written to be read, and production code may differ.
 - Precision per rule, or a comparison between rules or with another scanner: the sample is drawn per stratum, not per rule.
-- A figure for all strata when one stratum had no decided finding, or a precision without its conservative figure next to it.
+- A figure for all strata when one stratum had fewer than 20 decided findings, or a precision without its conservative figure and its number of decided findings next to it.
 
 Findings in one repository are often copies of each other, so a stratum drawn mostly from one repository says mostly something about that repository.
 The cluster bootstrap widens the interval for that, and the number of repositories is reported with every estimate for the same reason; 41 of the 91 units that are scanner input, from 34 repositories, come from one repository, `awslabs/agentcore-samples`.

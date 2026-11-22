@@ -21,8 +21,10 @@ same sample on every machine, and a larger size keeps what a smaller one drew.
 labels file that does not hold exactly that draw. ``estimate`` gives, per stratum, the
 precision ``true / (true + false)`` and the conservative figure ``true / sampled``,
 which counts every ``cannot_tell`` as false, each with a 95% interval that spans the
-Wilson score interval and a cluster bootstrap over repositories. A figure for all
-strata together is given only when every stratum with findings has a decided one.
+Wilson score interval and a cluster bootstrap over repositories, and the number of
+decided findings beside it. A figure for all strata together is given only when every
+stratum with findings has at least ``MIN_DECIDED`` decided ones, or all of them when it
+has fewer.
 
 Standard library only. The script starts no process and opens no connection.
 """
@@ -53,6 +55,10 @@ Z_95: Final = 1.959963984540054
 # stratum its interval gets a warning.
 BOOTSTRAP_REPLICATES: Final = 4000
 FEW_REPOSITORIES: Final = 8
+# How many decided labels (true or false) every stratum with findings needs before a
+# figure for all strata together is given; a stratum with fewer findings than this
+# needs every one of them decided. LABELLING.md says why it is 20.
+MIN_DECIDED: Final = 20
 
 LABEL_TRUE: Final = "true"
 LABEL_FALSE: Final = "false"
@@ -177,7 +183,12 @@ def load_results(manifest: Manifest, cache: Cache) -> list[dict[str, Any]]:
         path = cache.scan(unit)
         if not path.is_file():
             raise CorpusError(f"no scan result for {unit.key}: run corpus_run.py first")
-        results.append(json.loads(path.read_text(encoding="utf-8")))
+        try:
+            # the results echo names of downloaded repositories: made printable here too,
+            # whatever version of corpus_run.py wrote them
+            results.append(common.safe_json(json.loads(path.read_text(encoding="utf-8"))))
+        except (OSError, ValueError, RecursionError) as error:
+            raise CorpusError(f"the scan result for {unit.key} cannot be read: {error}") from error
     return results
 
 
@@ -197,8 +208,8 @@ def read_labels(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         if not line.strip():
             continue
         try:
-            record = json.loads(line)
-        except ValueError as error:
+            record = common.safe_json(json.loads(line))
+        except (ValueError, RecursionError) as error:
             raise CorpusError(f"{path.name} line {number} is not JSON: {error}") from error
         if not isinstance(record, dict):
             raise CorpusError(f"{path.name} line {number} is not a JSON object")
@@ -308,16 +319,21 @@ def cluster_bootstrap(
 
     ``clusters`` holds ``(successes, trials)`` per repository. Findings of one
     repository are often copies of each other; drawing repositories, not findings,
-    keeps them together. A replicate with no trial is drawn again. ``None`` when there
-    is no trial at all. The seed fixes the replicates, so the interval is the same on
-    every machine.
+    keeps them together. A replicate with no trial is drawn again: it has no
+    proportion, and counting it as 0 would pull the interval down for no reason in the
+    labels. ``None`` when there is no trial at all.
+
+    The seed fixes the replicates, so the interval is the same on every machine. Each
+    cluster is drawn with ``random()``, the one method whose sequence for a seed the
+    Python documentation promises to keep across versions.
     """
     if sum(trials for _, trials in clusters) == 0:
         return None
     generator = random.Random(seed)
+    count = len(clusters)
     values: list[float] = []
     while len(values) < replicates:
-        chosen = [clusters[generator.randrange(len(clusters))] for _ in clusters]
+        chosen = [clusters[min(count - 1, int(generator.random() * count))] for _ in clusters]
         trials = sum(count for _, count in chosen)
         if trials:
             values.append(sum(hits for hits, _ in chosen) / trials)
@@ -376,6 +392,7 @@ def estimate(
             "true": true,
             "false": false,
             "cannot_tell": cannot_tell,
+            "decided": true + false,
             "census": counts["population"] == len(labels),
         }
         decided = true + false
@@ -404,17 +421,26 @@ def estimate(
         strata[stratum] = entry
     result: dict[str, Any] = {"seed": meta["seed"], "strata": strata}
     populated = {name: entry for name, entry in strata.items() if entry["population"]}
-    undecided = sorted(name for name, entry in populated.items() if "precision" not in entry)
+    short = sorted(
+        name
+        for name, entry in populated.items()
+        if entry["decided"] < min(MIN_DECIDED, entry["population"])
+    )
     if not populated:
         result["all_strata_refused"] = "no stratum has a finding"
-    elif undecided:
+    elif short:
         result["all_strata_refused"] = (
-            f"no finding of stratum {', '.join(undecided)} was decided, so no figure for "
-            "all strata together is given"
+            f"stratum {', '.join(short)} has fewer than {MIN_DECIDED} decided findings "
+            f"({', '.join(str(populated[name]['decided']) for name in short)}), so no figure "
+            "for all strata together is given"
         )
     else:
         total = sum(entry["population"] for entry in populated.values())
-        combined: dict[str, Any] = {"weighted_by": "stratum population"}
+        combined: dict[str, Any] = {
+            "weighted_by": "stratum population",
+            "decided": sum(entry["decided"] for entry in populated.values()),
+            "sampled": sum(entry["sampled"] for entry in populated.values()),
+        }
         for figure in ("precision", "conservative"):
             value = low = high = 0.0
             for entry in populated.values():
@@ -437,7 +463,7 @@ def _figure(found: Mapping[str, Any] | None) -> str:
 def render_estimate(result: Mapping[str, Any]) -> str:
     lines = [
         f"{'stratum':10}{'population':>11}{'sampled':>8}{'repos':>6}{'true':>6}{'false':>6}"
-        f"{'cannot tell':>12}  {'precision, 95% interval':>25}  "
+        f"{'cannot tell':>12}{'decided':>8}  {'precision, 95% interval':>25}  "
         f"{'conservative, 95% interval':>26}"
     ]
     notes = []
@@ -447,7 +473,8 @@ def render_estimate(result: Mapping[str, Any]) -> str:
             notes.append(f"{stratum}: no finding was decided, so it has no precision")
         lines.append(
             f"{stratum:10}{entry['population']:>11}{entry['sampled']:>8}{entry['repositories']:>6}"
-            f"{entry['true']:>6}{entry['false']:>6}{entry['cannot_tell']:>12}  "
+            f"{entry['true']:>6}{entry['false']:>6}{entry['cannot_tell']:>12}"
+            f"{entry['decided']:>8}  "
             f"{precision:>25}  {_figure(entry.get('conservative')):>26}"
         )
         if "warning" in entry:
@@ -457,13 +484,16 @@ def render_estimate(result: Mapping[str, Any]) -> str:
         lines.append(
             "all strata, weighted by population: precision "
             + _figure(overall["precision"]).strip()
-            + ", conservative "
+            + f" from {overall['decided']} decided findings, conservative "
             + _figure(overall["conservative"]).strip()
+            + f" from {overall['sampled']} labelled"
         )
     else:
         lines.append("all strata: " + str(result.get("all_strata_refused", "no figure")))
     lines += [
         "precision leaves cannot_tell out; conservative counts every cannot_tell as false.",
+        f"A figure for all strata needs {MIN_DECIDED} decided findings in every stratum "
+        "(all of them in a smaller one).",
         "Each interval spans the Wilson interval and a cluster bootstrap over repositories.",
         *notes,
     ]

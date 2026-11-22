@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import tarfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -352,6 +353,97 @@ class TestExtraction:
         stream = tar_of([("out", None), ("out/a", b"x"), ("out/a/b", b"y")])
         problem = synthesize.extract_output(stream, tmp_path / "d", self.limits)
         assert problem is not None and "could not be read" in problem
+
+    def test_a_file_over_the_per_file_cap_is_left_out_and_the_rest_is_kept(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(synthesize, "MAX_INPUT_BYTES", 100)
+        stream = tar_of([("out", None), ("out/big", b"x" * 101), ("out/small", b"y" * 100)])
+        destination = tmp_path / "d"
+        assert synthesize.extract_output(stream, destination, self.limits) is None
+        assert files_under(destination) == ["small"]
+
+    def test_every_file_is_written_new_and_through_no_link(self, tmp_path: Path) -> None:
+        outside = tmp_path / "outside.txt"
+        outside.write_text("host", encoding="utf-8")
+        destination = tmp_path / "d"
+        destination.mkdir()
+        os.symlink(outside, destination / "plan.json")
+        os.symlink(tmp_path / "nowhere", destination / "dangling.json")
+        stream = tar_of(
+            [
+                ("out", None),
+                ("out/plan.json", b"container"),
+                ("out/dangling.json", b"container"),
+                ("out/twice", b"first"),
+                ("out/twice", b"second, longer"),
+            ]
+        )
+        assert synthesize.extract_output(stream, destination, self.limits) is None
+        assert outside.read_text(encoding="utf-8") == "host"
+        assert not (tmp_path / "nowhere").exists()
+        assert (destination / "twice").read_bytes() == b"first"
+
+    def test_files_are_opened_exclusive_and_without_following_a_link(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        opened: list[int] = []
+        real_open = os.open
+
+        def recording_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+            if flags & os.O_WRONLY:
+                opened.append(flags)
+            return real_open(path, flags, *args, **kwargs)
+
+        monkeypatch.setattr(synthesize.os, "open", recording_open)
+        stream = tar_of([("out", None), ("out/a", b"x"), ("out/b/c", b"y")])
+        assert synthesize.extract_output(stream, tmp_path / "d", self.limits) is None
+        assert len(opened) == 2
+        for flags in opened:
+            assert flags & os.O_CREAT and flags & os.O_EXCL and flags & os.O_NOFOLLOW
+
+    def test_a_deep_tree_costs_one_check_per_directory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        depth = synthesize.MAX_MEMBER_DEPTH - 1
+        chain = ["out/" + "/".join(["d"] * level) for level in range(1, depth + 1)]
+        entries: list[tuple[str, Any]] = [("out", None), *((name, None) for name in chain)]
+        entries += [(f"{chain[number % depth]}/f{number}", b"") for number in range(5000)]
+        calls = {"lstat": 0, "mkdir": 0}
+        real_lstat, real_mkdir = os.lstat, os.mkdir
+
+        def counting_lstat(path: Any, *args: Any, **kwargs: Any) -> Any:
+            calls["lstat"] += 1
+            return real_lstat(path, *args, **kwargs)
+
+        def counting_mkdir(path: Any, *args: Any, **kwargs: Any) -> None:
+            calls["mkdir"] += 1
+            real_mkdir(path, *args, **kwargs)
+
+        monkeypatch.setattr(synthesize.os, "lstat", counting_lstat)
+        monkeypatch.setattr(synthesize.os, "mkdir", counting_mkdir)
+        destination = tmp_path / "d"
+        limits = synthesize.Limits(output_entries=10_000)
+        started = time.monotonic()
+        assert synthesize.extract_output(tar_of(entries), destination, limits) is None
+        elapsed = time.monotonic() - started
+        # one lstat and one mkdir per directory (and one for the destination), not one per
+        # directory per file
+        assert calls == {"lstat": depth, "mkdir": depth + 1}
+        assert len(files_under(destination)) == 5000
+        assert elapsed < 60, elapsed
+
+    def test_a_member_deeper_than_the_cap_is_left_out(self, tmp_path: Path) -> None:
+        cap = synthesize.MAX_MEMBER_DEPTH
+        deepest = "out/" + "/".join(["d"] * (cap - 1)) + "/kept"
+        deeper = "out/" + "/".join(["d"] * cap) + "/left-out"
+        reviewer = "out/" + "/".join(["e"] * 400) + "/left-out"
+        stream = tar_of([("out", None), (deepest, b"x"), (deeper, b"x"), (reviewer, b"x")])
+        started = time.monotonic()
+        assert synthesize.extract_output(stream, tmp_path / "d", self.limits) is None
+        assert time.monotonic() - started < 60
+        assert [name.rsplit("/", 1)[1] for name in files_under(tmp_path / "d")] == ["kept"]
+        assert not (tmp_path / "d" / "e").exists()
 
 
 class FakeProcess:

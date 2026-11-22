@@ -299,14 +299,31 @@ class TestHostileOutput:
         self, corpus: Corpus
     ) -> None:
         unit = corpus.units[0]
-        for bad in (
-            {"state": "synthesized", "date": "2026-11-22", "inputs": []},
-            {"state": "failed", "date": "2026-11-22", "inputs": [], "error": "x", "notes": 5},
-            {"state": "as_is", "date": "2026-11-22", "inputs": ["x"]},
-        ):
-            synthesize.write_outcome(corpus.cache, unit, bad)
+        path = corpus.cache.output(unit) / synthesize.OUTCOME_FILE
+        path.parent.mkdir(parents=True)
+        for bad in BAD_RECORDED:
+            # as an earlier version of the script, or a hand, may have left it
+            path.write_text(json.dumps(bad), encoding="utf-8")
             assert synthesize.cached_outcome(corpus.cache, unit) is None
-        assert synthesize.record(corpus.manifest, corpus.cache) == (0, 3)
+            assert synthesize.record(corpus.manifest, corpus.cache) == (0, 3)
+
+    def test_an_outcome_the_manifest_would_refuse_is_never_written(self, corpus: Corpus) -> None:
+        unit = corpus.units[0]
+        for bad in BAD_RECORDED:
+            written = synthesize.write_outcome(corpus.cache, unit, bad)
+            assert written["state"] == "failed" and "not valid" in written["error"]
+            assert synthesize.cached_outcome(corpus.cache, unit) == written
+        assert synthesize.record(corpus.manifest, corpus.cache) == (1, 2)
+
+
+BAD_RECORDED = (
+    {"state": "synthesized", "date": "2026-11-22", "inputs": []},
+    {"state": "failed", "date": "2026-11-22", "inputs": [], "error": "x", "notes": 5},
+    {"state": "as_is", "date": "2026-11-22", "inputs": ["x"]},
+    {"state": "skipped", "date": "2026-11-22", "inputs": [], "reason": "a\udfffb"},
+    {"state": "failed", "date": "2026-11-22", "inputs": [], "error": "e", "notes": ["\x1b[2J"]},
+    {"state": "failed", "date": "2026-11-22", "inputs": [], "error": "e\u202e", "tools": {}},
+)
 
 
 def random_value(generator: random.Random, depth: int = 0) -> Any:
