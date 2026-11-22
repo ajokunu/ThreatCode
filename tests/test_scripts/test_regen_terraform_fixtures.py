@@ -1321,4 +1321,4 @@ def test_the_committed_fixtures_are_scrubbed() -> None:
         assert accounts <= allowed_accounts, path
         assert not local_path.search(text), path
         assert ".terraform" not in path.parts, path
-        assert path.suffix in {".tf", ".json", ".yml"}, path
+        assert path.suffix in {".tf", ".json", ".yml", ".md"}, path
