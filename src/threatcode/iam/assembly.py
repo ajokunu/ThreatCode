@@ -6,9 +6,10 @@ and the resources that run as a role, in the shape of the dialect the graph was 
 from, and returns the ``RoleAssembly`` together with the derived facts the pass writes
 on IAM nodes (``facts``).
 
-How the two dialects name things is in the tables below. Three readings of the input
-are decisions of this module, each sound in the direction that matters (nothing is
-reported as not attached because it could not be read):
+How the two dialects name things is in the tables below. Four readings of the input
+are decisions of this module. Each is sound in the direction that matters (nothing is
+reported as not attached because it could not be read) except where it says otherwise:
+the second and the fourth each name the one case they give up, and why:
 
 - A reference to a role by text is the role whose name is that text. In a plan a name
   that is a constant in the configuration is known text in the planned values, so this
@@ -16,21 +17,42 @@ reported as not attached because it could not be read):
   only for certain when the plan states the same ARN for the role, or when the
   configuration records that the expression reads the role; otherwise the account in
   the ARN is taken to be the one deployed to, which is an assumption.
-- In a plan, ``inline_policy`` and ``managed_policy_arns`` of an ``aws_iam_role`` that
-  are unknown with no expression behind them are not set by the role: the provider
-  computes both when the configuration leaves them out, and then manages neither
-  ("If this attribute is not configured, Terraform will ignore policy attachments to
-  this resource", hashicorp/aws 6.73.0, ``iam_role``). One case reads the same and is
-  missed: a ``dynamic "inline_policy"`` block whose ``for_each`` is not known at plan
-  time, which a plan does not record at all.
+- In a plan that creates an ``aws_iam_role``, ``inline_policy`` and
+  ``managed_policy_arns`` that are unknown with no expression behind them are not set
+  by the role: the provider computes both when the configuration leaves them out, and
+  then manages neither ("If this attribute is not configured, Terraform will ignore
+  policy attachments to this resource", hashicorp/aws 6.73.0, ``iam_role``). Every
+  plan that creates a role without them looks like this.
+
+  A ``dynamic "inline_policy"`` block whose ``for_each`` is not known at plan time
+  leaves the same two marks, because a plan does not record a ``dynamic`` block at
+  all. Where the input tells the two apart, the role holds one opaque policy for the
+  blocks and is not evaluated in full: in a raw ``.tf`` file, which shows the block;
+  where blocks are written out beside the generated ones, so that the configuration
+  assigns the argument; and for a role that exists already (the plan states its ARN),
+  whose inline policies a provider that is not handed any plans as the ones the role
+  has, so that an unknown list is one a block sets when the plan is applied. One case
+  is left, and is read as "not set": a plan that creates the role and holds nothing
+  but the generated blocks. It cannot be told from a role that sets no inline policy,
+  and reading every such role as one that may hold unseen policies would leave no
+  role of any plan evaluated in full.
 - Attachments whose role cannot be resolved may be about any role. They reach every
   role as one opaque policy that stands for all of them, so that the cost stays linear
   in the size of the input however many there are. It caps what the other policies
-  allow only when one of them cannot be read or holds a Deny. A role named by a
-  parameter or an import is such a case where a policy is attached by name: the name
-  that is typed in can be that of a role of the input. Where a resource says which role
-  it runs as, the same value is a role the input does not create, as the interface
-  defines it.
+  allow only when one of them cannot be read or holds a Deny.
+- A role named by a value that is set outside the input (a parameter, an import) is the
+  role of the input whose name is that very value, also where both build the name
+  around the parameter (``Fn::Sub``), because equal references hold equal text. A
+  value that is the name of no role of the input names a role the input does not
+  create: that is how the interface defines it where a resource says which role it
+  runs as, and it is read the same way where a policy is attached by name, since a
+  template names its own roles by reference. One thing is kept from the stricter
+  reading, because it is the one that could make a finding wrong: a policy that is
+  attached that way and that holds a Deny, or that cannot be read, may take away what
+  another policy allows if the name that is typed in is that of a role of the input
+  after all. Such a policy still reaches every role, as an attachment that cannot be
+  resolved does. A policy that only allows adds nothing that is reported for certain,
+  and is left with the role outside the input that it names.
 
 What the input holds beyond the graph (``InfraGraph.gaps``) can apply to any role of it.
 A transform, a macro or ``Fn::ForEach`` generates resources when the template is
@@ -52,6 +74,7 @@ holds whenever the role exists, whatever its own condition.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
@@ -68,25 +91,32 @@ from threatcode.iam.policy import (
     MAX_PATTERN_LENGTH,
     MAX_POLICIES,
     Effect,
+    Known,
     OpaquePolicy,
     Policy,
+    PolicyDocument,
     PolicyValue,
+    Principal,
+    PrincipalKind,
+    Segment,
+    Statement,
     Unresolved,
     load_policy,
 )
 from threatcode.iam.roles import (
     ALL_ACTIONS_FACT,
     OPEN_TRUST_FACT,
+    PARTITION_REFERENCE,
     AttributePath,
     BoundResource,
+    ConvertedValue,
     RoleAssembly,
     RoleModel,
     RolePolicy,
     UnresolvedRole,
     ValuePosition,
-    import_reference,
+    deployment_partition,
     node_arn,
-    parameter_reference,
     policy_label,
     policy_value,
     role_policy,
@@ -108,6 +138,7 @@ __all__ = [
     "AGENTCORE_SERVICE_PRINCIPAL",
     "EXECUTION_ROLE_PROPERTIES",
     "FULL_ACCESS_MANAGED_POLICIES",
+    "PASS_FACTS",
     "ROLE_FACTS",
     "Assembled",
     "Dialect",
@@ -142,6 +173,8 @@ AGENTCORE_SERVICE_PRINCIPAL: Final = typed_model.AGENTCORE_SERVICE_PRINCIPAL
 FULL_ACCESS_MANAGED_POLICIES: Final = frozenset(typed_model.FULL_ACCESS_MANAGED_POLICIES)
 # The facts of an IAM role the typed model reads back, in its order
 ROLE_FACTS: Final = tuple(typed_model.field_types(typed_model.IamRoleFacts))
+# Every fact this pass writes. No other writer gives a node a fact of one of these names
+PASS_FACTS: Final = frozenset({*ROLE_FACTS, ALL_ACTIONS_FACT, OPEN_TRUST_FACT})
 _USER_ID_TOKEN_ACTION: Final = "bedrock-agentcore:GetWorkloadAccessTokenForUserId"
 _SOURCE_KEYS: Final = ("aws:SourceAccount", "aws:SourceArn")
 
@@ -176,7 +209,9 @@ class _Holder:
     ``document`` is the path of the one document, or ``inline`` the list of blocks and
     ``block_document`` the key of the document in each. ``roles`` is the path of the
     property that names the roles the document applies to; empty when the resource
-    names none (a managed policy of a plan, a user).
+    names none (a managed policy of a plan, a user). ``name`` is the path of the name
+    under which the document becomes an inline policy of the role, where the role of
+    the same dialect may list that policy itself (see ``_Shape.block_name``).
     """
 
     document: str = ""
@@ -185,6 +220,7 @@ class _Holder:
     roles: str = ""
     # Can be attached to a role by its ARN: a managed policy
     by_arn: bool = False
+    name: str = ""
 
 
 @dataclass(frozen=True)
@@ -210,6 +246,14 @@ class _Shape:
     lambda_role: str
     # Index into EXECUTION_ROLE_PROPERTIES
     execution_role: int
+    # The key of the name in each inline block of a role, where the blocks of a role
+    # may repeat what a policy resource states: in a plan, the provider reads every
+    # inline policy of a role that exists into ``inline_policy`` when the configuration
+    # does not set the argument, also the ones an ``aws_iam_role_policy`` puts there.
+    # A role holds one inline policy of a name, so a block with the name of such a
+    # resource is that policy, and is read once: from the resource, where the plan
+    # states what is deployed. The block holds what the last refresh found.
+    block_name: str = ""
 
 
 _TEMPLATE: Final = _Shape(
@@ -246,7 +290,7 @@ _PLAN: Final = _Shape(
     name="name",
     holders=MappingProxyType(
         {
-            "aws_iam_role_policy": _Holder(document="policy", roles="role"),
+            "aws_iam_role_policy": _Holder(document="policy", roles="role", name="name"),
             "aws_iam_policy": _Holder(document="policy", by_arn=True),
             "aws_iam_user_policy": _Holder(document="policy"),
             "aws_iam_group_policy": _Holder(document="policy"),
@@ -261,11 +305,42 @@ _PLAN: Final = _Shape(
     ),
     lambda_role="role",
     execution_role=1,
+    block_name="name",
 )
 _SHAPES: Final = {Dialect.TEMPLATE: _TEMPLATE, Dialect.PLAN: _PLAN}
 
 # Why a plan value is unknown when the provider computes it and no expression sets it
 _NOT_SET_BY_THE_ROLE: Final = frozenset({ir.UnknownReason.COMPUTED})
+# Why the inline policies of a role that exists already are not known in a plan
+_SET_ON_APPLY: Final = (
+    "the plan does not show them although the role exists already, so they are set when "
+    "the plan is applied: a dynamic block generates them"
+)
+
+# The pseudo parameter that stands for the partition of the deployment, and how the ARN
+# of a managed policy starts when the input writes it with that parameter and does not
+# settle which partition it is (``str`` of the converted value)
+_PARTITION_PARAMETER: Final = "AWS::Partition"
+_OPEN_PARTITION_ARN: Final = f"arn:<{PARTITION_REFERENCE}>:"
+_ANY_PARTITION_ARN: Final = "arn:aws:"
+
+
+def _in_a_partition(arn: str) -> str:
+    """A managed policy ARN as the index of AWS managed policies takes it.
+
+    The index is by the name of the policy and holds whatever the partition is. An ARN
+    whose partition the input writes as the pseudo parameter, without settling which
+    partition that is, is therefore looked up as the same ARN in a partition that is
+    written out.
+    """
+    if arn.startswith(_OPEN_PARTITION_ARN):
+        return _ANY_PARTITION_ARN + arn[len(_OPEN_PARTITION_ARN) :]
+    return arn
+
+
+def _managed_lookup(arn: str) -> snapshots.ManagedPolicyLookup:
+    """Look up a managed policy by its ARN as a role model writes it."""
+    return snapshots.managed_policy(_in_a_partition(arn))
 
 
 # -- References to roles and to policies -----------------------------------------------------------
@@ -331,12 +406,18 @@ class _Assembler:
         self.roles: list[InfraNode] = [n for n in self.nodes if n.resource_type == _ROLE]
         self.role_addresses = frozenset(node.id for node in self.roles)
         self.role_names = self._index(self.roles, self.shape.name)
-        # Roles whose name is one parameter or one import, by the name of that reference
-        self.role_name_references: dict[str, list[str]] = {}
+        # Roles whose name the input does not state as text, by the name as a value:
+        # a parameter, or text built around parameters, pseudo parameters and
+        # attributes of nodes. Two values that are equal and whose every part is
+        # written out or carries a reference hold the same text (threatcode.iam.roles,
+        # "Reference names"), so a value that equals such a name names that role.
+        self.role_name_values: dict[PolicyValue, list[str]] = {}
         for role in self.roles:
-            reference = self._outside_reference(role.attribute((self.shape.name,)))
-            if reference:
-                self.role_name_references.setdefault(reference, []).append(role.id)
+            name = role.attribute((self.shape.name,))
+            if isinstance(name, ir.Scalar) and name.text is None:
+                converted = policy_value(name, graph, ValuePosition.OTHER)
+                if _one_text(converted):
+                    self.role_name_values.setdefault(converted.value, []).append(role.id)
         self.role_arns = self._index(self.roles, "arn") if self.dialect is Dialect.PLAN else {}
         managed = [
             node
@@ -359,25 +440,24 @@ class _Assembler:
         self.held: dict[str, list[RolePolicy]] = {}
         # Holders that may hold documents the input does not show
         self.incomplete: set[str] = set()
+        # By role address, the names of the inline policies that a policy resource puts
+        # on the role for certain; see _Shape.block_name
+        self.inline_names: dict[str, set[str]] = {}
         self._policies: dict[tuple[str, AttributePath], RolePolicy] = {}
 
-    @staticmethod
-    def _outside_reference(value: ir.Value | None) -> str:
-        """The name of the one parameter or import a value is; empty when it is not one."""
-        if not isinstance(value, ir.Scalar) or len(value.segments) != 1:
-            return ""
-        segment = value.segments[0]
-        if not isinstance(segment, ir.Unknown) or not segment.detail:
-            return ""
-        if segment.occurrence is not None:
-            # A part of its own, such as what was looked up below a parameter: not the
-            # text of the parameter itself
-            return ""
-        if segment.reason is ir.UnknownReason.PARAMETER:
-            return parameter_reference(segment.detail)
-        if segment.reason is ir.UnknownReason.IMPORT_VALUE:
-            return import_reference(segment.detail)
-        return ""
+    @functools.cached_property
+    def partition(self) -> str | None:
+        """The partition the input is deployed to; None when the input does not settle it.
+
+        Worked out when a value first needs it: it reads every property of the graph.
+        """
+        return deployment_partition(self.graph)
+
+    def _same_name(self, converted: ConvertedValue, *, policy: bool) -> list[str]:
+        """The roles whose name is this very value: the same text, whatever it is."""
+        if policy or not _one_text(converted):
+            return []
+        return self.role_name_values.get(converted.value, [])
 
     @staticmethod
     def _index(nodes: Iterable[InfraNode], attribute: str) -> dict[str, list[str]]:
@@ -492,36 +572,67 @@ class _Assembler:
         converted = policy_value(value, self.graph, position)
         text = str(converted.value)
         known = value.text
+        if known is None and policy:
+            known = self._with_the_partition(value)
         if known is not None:
             return self._text(node, path, known, policy=policy, by_arn=by_arn)
         segments = value.segments
-        if len(segments) == 1:
-            segment = segments[0]
-            if isinstance(segment, ir.NodeAttribute):
-                if segment.address in targets:
-                    return _Named((_Link(segment.address, converted.assumptions),), text=text)
-                return _Named(text=text, anything=True)
-            scope = ir.node_scope(value)
-            if scope is not None:
-                if scope.reference.address in targets:
-                    return _Named(
-                        (_Link(scope.reference.address, converted.assumptions),), text=text
-                    )
-                return _Named(text=text, anything=True)
-            if isinstance(segment, ir.Unknown):
-                if segment.reason in (ir.UnknownReason.PARAMETER, ir.UnknownReason.IMPORT_VALUE):
-                    same = (
-                        []
-                        if policy
-                        else self.role_name_references.get(self._outside_reference(value), [])
-                    )
-                    if same:
-                        # The name of the role is this very parameter: the same text
-                        return self._same_text(node, path, same, text, "name")
-                    return _Named(outside=True, by_parameter=True, text=text)
-                return self._candidates(segment.reads, targets, text)
-            return _Named(text=text)
-        return self._composed(node, path, value, text, policy=policy)
+        single = segments[0] if len(segments) == 1 else None
+        scope = ir.node_scope(value) if single is not None else None
+        if isinstance(single, ir.NodeAttribute) and single.address in targets:
+            return _Named((_Link(single.address, converted.assumptions),), text=text)
+        if scope is not None and scope.reference.address in targets:
+            return _Named((_Link(scope.reference.address, converted.assumptions),), text=text)
+        same = self._same_name(converted, policy=policy)
+        if same:
+            # The name of the role is this very value: the same text
+            return self._same_text(node, path, same, text, "name")
+        if single is None:
+            return self._composed(node, path, value, converted.value, policy=policy)
+        if isinstance(single, ir.NodeAttribute) or scope is not None:
+            return _Named(text=text, anything=True)
+        if isinstance(single, ir.Unknown):
+            if single.reason in (ir.UnknownReason.PARAMETER, ir.UnknownReason.IMPORT_VALUE):
+                return _Named(outside=True, by_parameter=True, text=text)
+            return self._candidates(single.reads, targets, text)
+        return _Named(text=text)
+
+    def _with_the_partition(self, value: ir.Scalar) -> str | None:
+        """The ARN a value writes out but for the partition of the deployment; else None.
+
+        ``arn:${AWS::Partition}:iam::aws:policy/...`` is how the CDK (with ``Fn::Join``)
+        and SAM (with ``Fn::Sub``) write the ARN of an AWS managed policy. The partition
+        is the one the input is deployed to (``roles.deployment_partition``), so the
+        value is the ARN as text with that partition. Where the input does not settle
+        the partition the parameter stays in the text as ``str`` of the converted value
+        writes it: the policy is the AWS managed policy of that name whichever partition
+        it is, so it is still looked up (``_in_a_partition``).
+
+        Only a value in which nothing else is left open is read this way: text, and the
+        partition parameter once, exactly where an ARN names its partition.
+        """
+        texts: list[str] = []
+        partition_at: int | None = None
+        for segment in value.segments:
+            if isinstance(segment, ir.Literal):
+                texts.append(segment.text)
+            elif (
+                isinstance(segment, ir.PseudoParameter)
+                and segment.name == _PARTITION_PARAMETER
+                and partition_at is None
+            ):
+                partition_at = len(texts)
+                texts.append("")
+            else:
+                return None
+        if partition_at is None:
+            return None
+        before, after = "".join(texts[:partition_at]), "".join(texts[partition_at:])
+        if before != "arn:" or not after.startswith(":"):
+            return None
+        if self.partition is None:
+            return _OPEN_PARTITION_ARN + after[1:]
+        return f"arn:{self.partition}{after}"
 
     def _candidates(self, reads: Sequence[ir.Read], targets: frozenset[str], text: str) -> _Named:
         """A value that reads several things: the nodes among them that it may be."""
@@ -540,28 +651,41 @@ class _Assembler:
         return _Named(candidates=tuple(candidates), anything=anything or not candidates, text=text)
 
     def _composed(
-        self, node: InfraNode, path: AttributePath, value: ir.Scalar, text: str, *, policy: bool
+        self,
+        node: InfraNode,
+        path: AttributePath,
+        value: ir.Scalar,
+        converted: PolicyValue,
+        *,
+        policy: bool,
     ) -> _Named:
-        """Text built around one reference, as ``Fn::Sub`` builds an ARN around a name."""
+        """Text built around references, as ``Fn::Sub`` builds an ARN around a name."""
+        text = str(converted)
         references = [s for s in value.segments if isinstance(s, ir.NodeAttribute)]
         plain = all(
             isinstance(s, (ir.Literal, ir.PseudoParameter, ir.NodeAttribute))
             for s in value.segments
         )
-        last = value.segments[-1]
-        if plain and not references and isinstance(last, ir.Literal) and ":role/" in last.text:
-            # An ARN put together from pseudo parameters and a name written out
-            name = last.text.rsplit(":role/", 1)[-1].rsplit("/", 1)[-1]
-            matches = [] if policy else self.role_names.get(name, [])
-            if not matches:
+        name = None if policy else _role_name(converted)
+        if name is not None:
+            # The ARN of a role, put together around its name
+            if name.text is not None:
+                matches = self.role_names.get(name.text, [])
+            else:
+                matches = self.role_name_values.get(name, [])
+            if matches:
+                assumption = _assume(
+                    AssumptionKind.REFERENCE_VALUE,
+                    policy_label(node.id, path),
+                    f"The ARN at {ir.format_path(path)} of {node.id} names a role called "
+                    f"{name}; its account is taken to be the one the input is deployed to.",
+                )
+                return _Named(
+                    tuple(_Link(address, (assumption,)) for address in matches), text=text
+                )
+            if plain and not references and name.text is not None:
+                # Pseudo parameters and a name written out, which no role of the input has
                 return _Named(outside=True, text=text)
-            assumption = _assume(
-                AssumptionKind.REFERENCE_VALUE,
-                policy_label(node.id, path),
-                f"The ARN at {ir.format_path(path)} of {node.id} names a role called {name}; "
-                "its account is taken to be the one the input is deployed to.",
-            )
-            return _Named(tuple(_Link(address, (assumption,)) for address in matches), text=text)
         targets = self.managed_addresses if policy else self.role_addresses
         if len(references) != 1 or not plain or references[0].address not in targets:
             return _Named(text=text)
@@ -674,8 +798,12 @@ class _Assembler:
         if not holder.roles:
             return
         roles_path: AttributePath = (holder.roles,)
+        name = _stated_text(node.attribute((holder.name,))) if holder.name else ""
         for named in self.named(node, roles_path, node.attribute(roles_path)):
             self._apply(named, policy, f"{node.id} names a role at {holder.roles}")
+            for link in named.links:
+                if name and not link.assumptions:
+                    self.inline_names.setdefault(link.address, set()).add(name)
 
     def _apply(self, named: _Named, policy: RolePolicy, what: str) -> None:
         """Attach ``policy`` to the roles ``named`` names, or to every role it may name."""
@@ -693,6 +821,10 @@ class _Assembler:
             for address in named.candidates:
                 self.attach(address, policy, (assumption,))
             return
+        if named.by_parameter and _holds_no_deny(policy):
+            # A name that is set outside the input and that no role of the input has:
+            # a role the input does not create; see the module docstring
+            return
         self.stray.append((policy.label, policy, f"{what} that cannot be resolved ({named.text})"))
 
     def _blocks(self, node: InfraNode, inline: str, key: str) -> list[RolePolicy]:
@@ -700,13 +832,23 @@ class _Assembler:
         value = node.attribute((inline,))
         if value is None:
             return []
-        if isinstance(value, ir.Scalar) and self._not_set_by_the_role(value):
+        if isinstance(value, ir.Scalar) and self._not_set_by_the_role(node, value):
             return []
         if not isinstance(value, ir.ListValue):
             self.incomplete.add(node.id)
-            return [self._unread(node, (inline,), documents.unknown_reason(value))]
+            reason = documents.unknown_reason(value)
+            if isinstance(value, ir.Scalar) and self._left_to_the_provider(value):
+                reason = _SET_ON_APPLY
+            return [self._unread(node, (inline,), reason)]
         found: list[RolePolicy] = []
+        # The inline policies of the role that a policy resource states; see _Shape.block_name
+        stated = self.inline_names.get(node.id) if self.shape.block_name else None
         for index in range(len(value.items)):
+            if (
+                stated
+                and _stated_text(node.attribute((inline, index, self.shape.block_name))) in stated
+            ):
+                continue
             path: AttributePath = (inline, index, key)
             if node.attribute_state(path) is not ir.ValueState.ABSENT:
                 found.append(self.policy(node, path))
@@ -715,8 +857,8 @@ class _Assembler:
             found.append(self._unread(node, (inline,), documents.unknown_reason(value.rest)))
         return found
 
-    def _not_set_by_the_role(self, value: ir.Scalar) -> bool:
-        """A plan value the provider computes because the configuration leaves it out."""
+    def _left_to_the_provider(self, value: ir.Scalar) -> bool:
+        """A plan value that is unknown and that no expression of the configuration sets."""
         if self.dialect is not Dialect.PLAN or len(value.segments) != 1:
             return False
         segment = value.segments[0]
@@ -725,6 +867,16 @@ class _Assembler:
             and segment.reason in _NOT_SET_BY_THE_ROLE
             and not segment.reads
         )
+
+    def _not_set_by_the_role(self, role: InfraNode, value: ir.Scalar) -> bool:
+        """A plan value the provider computes because the configuration leaves it out.
+
+        That is how a role the plan creates looks when it sets neither list. A role
+        that exists already has both in the state, and a provider that is handed none
+        plans the ones the role has: there an unknown list is one that is set when the
+        plan is applied (see the module docstring), so it is not read as "not set".
+        """
+        return self._left_to_the_provider(value) and not node_arn(role).is_known
 
     def _unread(self, node: InfraNode, path: AttributePath, reason: str) -> RolePolicy:
         """An opaque policy for policies of ``node`` that the input does not show."""
@@ -754,7 +906,9 @@ class _Assembler:
             return
         path: AttributePath = (self.shape.managed,)
         value = role.attribute(path)
-        if value is None or (isinstance(value, ir.Scalar) and self._not_set_by_the_role(value)):
+        if value is None or (
+            isinstance(value, ir.Scalar) and self._not_set_by_the_role(role, value)
+        ):
             return
         if isinstance(value, ir.ListValue):
             for index, item in enumerate(value.items):
@@ -816,7 +970,7 @@ class _Assembler:
 
     def _aws_managed(self, role: str, arn: str, assumptions: Sequence[PathAssumption] = ()) -> None:
         """File a managed policy ARN that is known text; see ``RoleModel``."""
-        found = snapshots.managed_policy(arn)
+        found = _managed_lookup(arn)
         if found.policy is not None:
             document = load_policy(found.policy.document, source=arn)
             if isinstance(document, Policy):
@@ -834,8 +988,15 @@ class _Assembler:
             self.allow_only[role].add(arn)
             self.gap(role, NotEvaluableReason.MANAGED_POLICY_NOT_VENDORED, arn)
             return
-        if found.status is snapshots.ManagedPolicyStatus.INDEXED:
+        if found.status is snapshots.ManagedPolicyStatus.INDEXED and found.has_deny:
             reason = f"the AWS managed policy {found.name} is not vendored and holds a Deny"
+        elif found.status is snapshots.ManagedPolicyStatus.INDEXED:
+            # Only an entry that says "no Deny" is allow-only: one that does not say
+            # may hold one
+            reason = (
+                f"the AWS managed policy {found.name} is not vendored, and the index does "
+                "not say whether it holds a Deny"
+            )
         else:
             reason = (
                 "the managed policy is not created by the input and is not an AWS managed "
@@ -899,12 +1060,7 @@ class _Assembler:
         """Give every role the one policy that stands for what may be attached to any."""
         if not self.stray or not self.roles:
             return
-        harmless = all(
-            policy is not None
-            and isinstance(policy.document, Policy)
-            and all(statement.effect is not Effect.DENY for statement in policy.document.statements)
-            for _, policy, _ in self.stray
-        )
+        harmless = all(_holds_no_deny(policy) for _, policy, _ in self.stray)
         labels = sorted({label for label, _, _ in self.stray})
         shown = ", ".join(labels[:3]) + (" and more" if len(labels) > 3 else "")
         reason = (
@@ -1041,7 +1197,8 @@ class _Assembler:
         """The permissions boundary of a role, under the role's own label; None if unset."""
         path: AttributePath = (self.shape.boundary,)
         value = role.attribute(path)
-        if value is None:
+        if value is None or (isinstance(value, ir.Scalar) and value.text == ""):
+            # Empty text is how a provider states a boundary that is not set
             return None
         label = policy_label(role.id, path)
         found = self.named(role, path, value, policy=True)
@@ -1069,7 +1226,7 @@ class _Assembler:
                     document = replace(read.document, source=label)
                     return RolePolicy(label, read.provenance, document, role.id, path)
         elif len(found) == 1 and found[0].outside and found[0].text.startswith("arn:"):
-            managed = snapshots.managed_policy(found[0].text)
+            managed = _managed_lookup(found[0].text)
             if managed.policy is not None:
                 vendored = load_policy(managed.policy.document, source=label)
                 if isinstance(vendored, Policy):
@@ -1082,6 +1239,67 @@ class _Assembler:
         self.gap(role.id, why, reason)
         unread = OpaquePolicy(reason, label, over_limit=over_limit)
         return RolePolicy(label, PolicyProvenance.OPAQUE, unread, role.id, path)
+
+
+def _holds_no_deny(policy: RolePolicy | None) -> bool:
+    """Whether a policy was read and takes nothing away: it holds no Deny statement."""
+    return (
+        policy is not None
+        and isinstance(policy.document, Policy)
+        and all(statement.effect is not Effect.DENY for statement in policy.document.statements)
+    )
+
+
+def _one_text(converted: ConvertedValue) -> bool:
+    """Whether a value is the same text wherever it stands, without an assumption.
+
+    That holds when every part of it is written out or carries a reference: two parts
+    with the same reference hold the same text. A part without one (what was looked up
+    below a parameter) is a text of its own, and a value that was converted on an
+    assumption (a Terraform computed read) is not known to be what it is taken to be.
+    """
+    parts = converted.value.segments
+    return (
+        bool(parts)
+        and not converted.assumptions
+        and all(isinstance(part, Known) or bool(part.ref) for part in parts)
+    )
+
+
+_ROLE_IN_ARN: Final = ":role/"
+
+
+def _role_name(value: PolicyValue) -> PolicyValue | None:
+    """The name of the role a value names when it is the ARN of a role; else None.
+
+    The name is what follows ``:role/`` and the path of the role, if it has one. It is
+    a value like the ARN it is taken from: text where the ARN writes the name out, and
+    text and references where it builds the name around a parameter.
+    """
+    parts = value.segments
+    first = parts[0] if parts else None
+    if not isinstance(first, Known) or not first.text.startswith("arn:"):
+        return None
+    for index in range(len(parts) - 1, -1, -1):
+        part = parts[index]
+        if isinstance(part, Known) and _ROLE_IN_ARN in part.text:
+            rest: list[Segment] = [Known(part.text.rsplit(_ROLE_IN_ARN, 1)[1]), *parts[index + 1 :]]
+            break
+    else:
+        return None
+    # What stands before the last slash is the path of the role
+    for index in range(len(rest) - 1, -1, -1):
+        part = rest[index]
+        if isinstance(part, Known) and "/" in part.text:
+            rest = [Known(part.text.rsplit("/", 1)[1]), *rest[index + 1 :]]
+            break
+    name = tuple(part for part in rest if not (isinstance(part, Known) and not part.text))
+    return PolicyValue(name) if name else None
+
+
+def _stated_text(value: ir.Value | None) -> str:
+    """The text of a value the input states as text; empty when it does not."""
+    return (value.text or "") if isinstance(value, ir.Scalar) else ""
 
 
 def _kind(node: InfraNode) -> str:
@@ -1152,14 +1370,22 @@ def _all_actions(policies: Sequence[RolePolicy], *, complete: bool, met: _Met) -
             if isinstance(policy.document, OpaquePolicy):
                 unknown = True
                 continue
-            for statement in policy.document.statements:
-                if statement.effect is not Effect.ALLOW or statement.not_action:
+            for position, statement in enumerate(policy.document.statements):
+                if statement.effect is not Effect.ALLOW:
                     continue
-                for action in statement.actions:
-                    if action_covers(action, "*"):
-                        return True
-                    if not action.is_known:
+                everything = [action for action in statement.actions if action_covers(action, "*")]
+                if statement.not_action:
+                    # Every action but the listed ones: nothing at all when one of
+                    # them is every action, and otherwise not judged here
+                    if not everything:
                         unknown = True
+                    continue
+                if everything and position not in policy.conditional_actions:
+                    return True
+                if everything or not all(action.is_known for action in statement.actions):
+                    # A wildcard that a condition of the template may leave out, or
+                    # an action that is not known and may be one
+                    unknown = True
     except MatchLimitError as limit:
         met.append(str(limit))
         return UNKNOWN
@@ -1170,18 +1396,113 @@ def _tri(value: bool | None) -> FactValue:
     return UNKNOWN if value is None else value
 
 
+# The actions by which a role is assumed, each with the kinds of principal that call it
+# beside an IAM principal: a service assumes a role with sts:AssumeRole, and a federated
+# identity with one of the other two ("Requesting temporary security credentials", IAM
+# User Guide). A wildcard under one of those kinds lets in everyone who can call the
+# action that way, as "*" and {"AWS": "*"} let in everyone for each of the three.
+_ASSUME_ACTIONS: Final[tuple[tuple[str, frozenset[PrincipalKind]], ...]] = (
+    ("sts:AssumeRole", frozenset({PrincipalKind.SERVICE})),
+    ("sts:AssumeRoleWithWebIdentity", frozenset({PrincipalKind.FEDERATED})),
+    ("sts:AssumeRoleWithSAML", frozenset({PrincipalKind.FEDERATED})),
+)
+_ANYONE: Final = "*"
+
+
+def _may_be_anyone(value: PolicyValue) -> bool:
+    """Whether the text of a principal is ``*``, or is not known and can be ``*``.
+
+    It can be when nothing of it is written out but that wildcard, and every other part
+    is text a person sets (a parameter, an import), which can be anything. A part that
+    AWS generates or constrains (a pseudo parameter, the ARN of a node) is never a
+    wildcard, and neither is text written around a parameter.
+    """
+    if value.text is not None:
+        return value.text == _ANYONE
+    written = "".join(part.text for part in value.segments if isinstance(part, Known))
+    return written in ("", _ANYONE) and not any(
+        isinstance(part, Unresolved) and part.literal for part in value.segments
+    )
+
+
+def _wildcards_as_anyone(
+    document: PolicyDocument, kinds: frozenset[PrincipalKind]
+) -> PolicyDocument:
+    """``document`` with a wildcard principal of one of ``kinds`` written as anyone.
+
+    The evaluator knows one principal that is everyone: ``"*"``, which is
+    ``{"AWS": "*"}``. ``{"Federated": "*"}`` and ``{"Service": "*"}`` are everyone of
+    their kind, which is everyone that the action in question lets in that way, so for
+    that action they are asked about as the same thing. A principal of such a kind
+    whose text is not known and may be that wildcard (``_may_be_anyone``) is asked
+    about as an ``AWS`` principal that is not known, which the evaluator takes as one
+    that may be ``"*"``. The statement is otherwise what it was: its effect, its
+    actions and its conditions decide as before.
+    """
+    if not isinstance(document, Policy):
+        return document
+
+    def may_be_everyone(principal: Principal) -> bool:
+        return principal.kind in kinds and _may_be_anyone(principal.value)
+
+    statements: list[Statement] = []
+    changed = False
+    for statement in document.statements:
+        principals = statement.principals
+        if principals is not None and any(map(may_be_everyone, principals)):
+            principals = tuple(
+                Principal(PrincipalKind.AWS, principal.value)
+                if may_be_everyone(principal)
+                else principal
+                for principal in principals
+            )
+            statement = replace(statement, principals=principals)
+            changed = True
+        statements.append(statement)
+    return replace(document, statements=tuple(statements)) if changed else document
+
+
+def _without_allow_conditions(document: PolicyDocument) -> PolicyDocument:
+    """``document`` with the ``Condition`` of every Allow statement left out.
+
+    What it then lets in is what its Allow statements name, whatever they ask of the
+    request. A Deny keeps its conditions: without them it would take away more than
+    the document does.
+    """
+    if not isinstance(document, Policy):
+        return document
+    statements = tuple(
+        replace(statement, conditions=(), condition_unresolved=False)
+        if statement.effect is Effect.ALLOW
+        and (statement.conditions or statement.condition_unresolved)
+        else statement
+        for statement in document.statements
+    )
+    return replace(document, statements=statements)
+
+
 def _open_trust(role: RoleModel, met: _Met) -> FactValue:
-    """``OPEN_TRUST_FACT``: whether anyone can assume the role whatever the request."""
+    """``OPEN_TRUST_FACT``: whether anyone can assume the role whatever the request.
+
+    Asked once for each action that assumes a role, so that a trust policy written for
+    web identity or SAML federation, or with a wildcard over the actions, is read like
+    one written for ``sts:AssumeRole``. True when one answer is certain; false when the
+    trust policy was read and every answer is that nobody is let in; unknown otherwise.
+    """
+    document = role.trust.document
+    unknown = not isinstance(document, Policy)
     try:
-        decision = trust(role.trust.document, AnonymousCaller())
+        for action, kinds in _ASSUME_ACTIONS:
+            asked = _wildcards_as_anyone(document, kinds)
+            decision = trust(asked, AnonymousCaller(), action=action)
+            if decision.certainty is Certainty.DEFINITE:
+                return True
+            if decision.certainty is not None:
+                unknown = True
     except MatchLimitError as limit:
         met.append(str(limit))
         return UNKNOWN
-    if decision.certainty is Certainty.DEFINITE:
-        return True
-    if decision.certainty is None and isinstance(role.trust.document, Policy):
-        return False
-    return UNKNOWN
+    return UNKNOWN if unknown else False
 
 
 def _agentcore_bindings(role: RoleModel, graph: InfraGraph) -> list[BoundResource]:
@@ -1238,15 +1559,20 @@ def _role_facts(
     bindings = _agentcore_bindings(role, graph)
     undecided = unbound.may_be(role.address)
     service = ServiceCaller(AGENTCORE_SERVICE_PRINCIPAL)
+    named = (Certainty.DEFINITE, Certainty.CONDITIONAL)
     try:
         trusted = trust(role.trust.document, service)
+        names_service = trusted.certainty in named
+        if trusted.certainty is Certainty.UNKNOWN:
+            # A statement may name the service, or names it under a condition that is
+            # not known. The second is a statement for the service all the same: asked
+            # without the conditions of the Allow statements, it lets the service in
+            bare = trust(_without_allow_conditions(role.trust.document), service)
+            names_service = bare.certainty in named
     except MatchLimitError as limit:
         met.append(str(limit))
         trusted = None
-    names_service = trusted is not None and trusted.certainty in (
-        Certainty.DEFINITE,
-        Certainty.CONDITIONAL,
-    )
+        names_service = False
     readable = (
         trusted is not None
         and isinstance(role.trust.document, Policy)
@@ -1263,14 +1589,18 @@ def _role_facts(
     if is_execution_role is not True:
         return facts
 
-    # Every statement that lets the service in pins the source of the request
+    # Every statement that lets the service in pins the source of the request. A
+    # statement does when one of its clauses pins one of the two keys; it does not when
+    # every clause was read and none can; and it cannot be told when a clause may pin
+    # (ConditionClause.restricts is None) or the conditions are not all known
     pinned: bool | None = None
     if trusted is not None and names_service:
         pinned = True
         for grant in trusted.grants:
-            if any(clause.restricts(key) for clause in grant.conditions for key in _SOURCE_KEYS):
+            pins = [clause.restricts(key) for clause in grant.conditions for key in _SOURCE_KEYS]
+            if True in pins:
                 continue
-            if not grant.condition_unresolved:
+            if None not in pins and not grant.condition_unresolved:
                 pinned = False
                 break
             pinned = None
@@ -1359,10 +1689,11 @@ def _attaches_full_access(role: RoleModel) -> FactValue:
         for reason in role.reasons()
     )
     for text in (*role.managed_vendored, *role.managed_allow_only, *role.managed_capping):
-        if not text.startswith("arn:") or "<" in text:
+        arn = _in_a_partition(text)
+        if not arn.startswith("arn:") or "<" in arn:
             unknown = True
             continue
-        found = snapshots.managed_policy(text)
+        found = snapshots.managed_policy(arn)
         if found.policy is not None and found.name in FULL_ACCESS_MANAGED_POLICIES:
             return True
     return UNKNOWN if unknown else False

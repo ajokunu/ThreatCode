@@ -134,6 +134,7 @@ in the form the policies use.
 from __future__ import annotations
 
 import functools
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -191,6 +192,7 @@ __all__ = [
     "assemble_roles",
     "assumed",
     "attribute_shape",
+    "deployment_partition",
     "import_reference",
     "node_arn",
     "node_attribute_segment",
@@ -319,6 +321,49 @@ def unknown_reference(resource: str, serial: int, below: Sequence[str] = ()) -> 
 ACCOUNT_REFERENCE: Final = pseudo_reference("AWS::AccountId")
 REGION_REFERENCE: Final = pseudo_reference("AWS::Region")
 PARTITION_REFERENCE: Final = pseudo_reference("AWS::Partition")
+
+# A partition, where an ARN names one. Every partition AWS has starts with "aws".
+_PARTITION: Final = re.compile(r"\barn:(aws(?:-[a-z]+)*):")
+_DEFAULT_PARTITION: Final = "aws"
+
+
+def deployment_partition(graph: InfraGraph) -> str | None:
+    """The partition the input is deployed to, as far as the input says; None when it does not.
+
+    That is the one partition the literal ARNs of the input name, wherever they stand
+    in the properties of its nodes, and ``aws`` when they name none: a role can never
+    reach a resource of another partition, so a template is taken to be deployed where
+    its own ARNs point. When the literal ARNs name more than one partition the input
+    does not settle it, and the result is None.
+
+    This is the rule by which the access analysis binds ``PARTITION_REFERENCE``
+    (``threatcode.agentcore.access.analysis_premises``); role assembly reads a managed
+    policy ARN that is written with the partition of the deployment
+    (``arn:${AWS::Partition}:iam::aws:policy/...``) by the same rule, so that the two
+    never disagree about where the input is deployed.
+
+    The properties are read as they are in memory: a mapping or a list is looked into
+    once, however often the properties hold it. Properties that a caller hands over
+    without copying them first can share one value many times over (a YAML alias bomb
+    is 41 lists that read as 2 ** 40 leaves) or contain themselves, and the walk must
+    cost what they take in memory, not what they spell out.
+    """
+    found: set[str] = set()
+    seen: set[int] = set()
+    pending: list[object] = [node.properties for node in graph.nodes.values()]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, str):
+            if "arn:" in value:
+                found.update(_PARTITION.findall(value))
+            continue
+        if not isinstance(value, (Mapping, list, tuple)) or id(value) in seen:
+            continue
+        seen.add(id(value))
+        pending.extend(value.values() if isinstance(value, Mapping) else value)
+    if len(found) > 1:
+        return None
+    return next(iter(found), _DEFAULT_PARTITION)
 
 
 @dataclass(frozen=True)
@@ -750,6 +795,14 @@ class RolePolicy:
     statements (a value that a condition of the template decides, a Terraform computed
     read): only those statements are marked, and a Deny that the input states for
     certain still denies for certain. Either way ``certainty_cap`` is conditional.
+
+    ``conditional_actions`` are the positions, in the statements of ``document``, of
+    the statements whose actions are not the same whichever way the conditions of the
+    template fall: a condition decides whether the statement is there at all, or which
+    values its ``Action`` holds. Each of them is marked with ``assumed`` too, but the
+    mark alone does not say this: a statement whose ``Resource`` depends on a condition
+    is marked as well, and allows its actions in every case. A fact about the actions a
+    document allows is definite only for a statement that is not listed here.
     """
 
     label: str
@@ -758,6 +811,7 @@ class RolePolicy:
     holder: str = ""
     attribute: AttributePath = ()
     assumptions: tuple[PathAssumption, ...] = ()
+    conditional_actions: frozenset[int] = frozenset()
 
     def __post_init__(self) -> None:
         if not self.label:
@@ -780,6 +834,14 @@ class RolePolicy:
                 f"policy {self.label!r} is recovered, so it has to carry the assumption "
                 "that says so"
             )
+        statements = () if isinstance(self.document, OpaquePolicy) else self.document.statements
+        for position in self.conditional_actions:
+            if not 0 <= position < len(statements) or not statements[position].assumed:
+                raise ValueError(
+                    f"policy {self.label!r}: statement {position} is listed as one whose "
+                    "actions depend on a condition, so it has to be a statement of the "
+                    "document that is marked as assumed"
+                )
 
     @property
     def certainty_cap(self) -> ReachCertainty:
@@ -1061,7 +1123,11 @@ def assemble_roles(graph: InfraGraph) -> RoleAssembly:
     - A managed policy ARN is looked up with
       ``threatcode.agentcore.snapshots.managed_policy`` and filed as the ``RoleModel``
       docstring says; every one that is not vendored adds a ``not_evaluable`` entry
-      (``MANAGED_POLICY_NOT_VENDORED`` or ``MANAGED_POLICY_UNKNOWN``).
+      (``MANAGED_POLICY_NOT_VENDORED`` or ``MANAGED_POLICY_UNKNOWN``). An ARN that is
+      written out but for the partition of the deployment
+      (``arn:${AWS::Partition}:iam::aws:policy/...``, as the CDK and SAM write it) is
+      that ARN in the partition the input is deployed to (``deployment_partition``),
+      and is looked up like one that is written out in full.
     - A policy that cannot be read adds ``POLICY_OPAQUE`` (``TRUST_POLICY_OPAQUE``,
       ``BOUNDARY_OPAQUE``) with the reason of the resolver as detail. One that is there
       and is over a size cap of the evaluator adds ``EVALUATION_LIMIT`` instead: it is
@@ -1070,7 +1136,11 @@ def assemble_roles(graph: InfraGraph) -> RoleAssembly:
       conditional or unknown as ``BoundResource`` describes for bindings. A conditional
       one makes the policy conditional as a whole for that role. One that cannot be
       resolved may be about any role: every role gets ``ATTACHMENT_UNRESOLVED`` and the
-      policy as an ``OpaquePolicy``.
+      policy as an ``OpaquePolicy``. A role that a policy names by a value that is set
+      outside the input (a parameter, an import) is the role of the input with that
+      very value as its name, and otherwise a role the input does not create; a policy
+      attached that way that holds a Deny or cannot be read is still taken to reach
+      every role, because it may take away what another policy allows.
     - A resource that exists only under a condition (``InfraNode.existence``) says what
       it says only while it is there: the policy it attaches and the role it runs as
       are conditional, with an assumption that names the condition, unless the role is
@@ -1115,15 +1185,24 @@ def assemble_roles(graph: InfraGraph) -> RoleAssembly:
 # ALL_ACTIONS_FACT is written on every resource that holds an identity policy document
 # (a policy resource, and a role for its inline policies): true when an Allow statement
 # of a document the resource itself holds has the action "*" alone, in string or list
-# form; false when every such document was read in full and none has; unknown when a
-# document is opaque or its actions are not all known. IAM_WILDCARD_ACTION fires on true,
-# on the resource where the statement lives, once.
+# form, whichever way the conditions of the template fall; false when every such
+# document was read in full and none has; unknown otherwise. Unknown are: a document
+# that is opaque, actions that are not all known, a wildcard that is there only under a
+# condition of the template (RolePolicy.conditional_actions), and an Allow with
+# NotAction. Such a statement allows every action but the ones it lists, which is
+# neither the unrestricted access the rule reports nor its absence, so it is not judged
+# here; only a NotAction that lists "*" is read, as allowing nothing.
+# IAM_WILDCARD_ACTION fires on true, on the resource where the statement lives, once.
 ALL_ACTIONS_FACT: Final = "grants_all_actions"
 # OPEN_TRUST_FACT is written on every role: true when its trust policy lets anyone assume
-# it whatever the request (threatcode.iam.trust for AnonymousCaller is definite: an Allow
-# without a condition for "*", {"AWS": "*"} or {"AWS": ["*"]}); false when the trust
-# policy was read and no statement trusts anyone; unknown otherwise, which includes a
-# wildcard principal under a condition. IAM_OVERPERMISSIVE_ROLE fires on true.
+# it whatever the request: an Allow without a condition, for an action that assumes a
+# role (sts:AssumeRole, sts:AssumeRoleWithWebIdentity or sts:AssumeRoleWithSAML, written
+# out or covered by a pattern), whose principal is "*", {"AWS": "*"} or {"AWS": ["*"]},
+# or the wildcard of the kind that calls the action: {"Federated": "*"} for the two
+# federated actions, {"Service": "*"} for sts:AssumeRole. threatcode.iam.trust answers,
+# for AnonymousCaller and each of the three actions. False when the trust policy was
+# read and no statement lets anyone in; unknown otherwise, which includes a wildcard
+# principal under a condition. IAM_OVERPERMISSIVE_ROLE fires on true.
 OPEN_TRUST_FACT: Final = "trust_allows_anyone"
 
 

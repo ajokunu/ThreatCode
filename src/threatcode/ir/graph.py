@@ -7,7 +7,7 @@ from typing import Any
 
 import networkx as nx
 
-from threatcode.agentcore.normalize import with_facts, without_facts
+from threatcode.agentcore.normalize import TC_KEY, with_facts, without_facts
 from threatcode.exceptions import ThreatCodeError
 from threatcode.iam.roles import RoleAssembly
 from threatcode.ir._build import unreadable_properties
@@ -170,21 +170,30 @@ class InfraGraph:
         that hold identity policies get facts here, and no other writer gives those
         nodes any, so a reserved key that is already on one of them came from the input
         and is dropped first: an input cannot state its own facts to silence a rule.
+
+        The facts of this pass are written by this pass and by nothing else, so on a
+        node the pass gives none they are not facts, whatever the node is and whichever
+        parser handed it over: they are dropped there too. The rules that read them
+        match resource types by prefix, and so match types that never carry them; with
+        this, such a rule can only fire where the pass wrote the fact it reads.
         """
         # Imported here: the pass reads the graph, and its modules import this one
-        from threatcode.iam.assembly import assemble
+        from threatcode.iam.assembly import PASS_FACTS, assemble
 
         assembled = assemble(self)
         self.roles = assembled.roles
-        for address, facts in assembled.facts.items():
-            node = self._nodes[address]
+        for address, node in self._nodes.items():
+            facts = assembled.facts.get(address)
             unresolved = node.unresolved
             if unresolved is not None and unresolved.reason is UnknownReason.MALFORMED_INPUT:
                 # Properties that could not be read stay empty: the rules are evaluated
                 # on such a node as on one that sets nothing, and a fact that is missing
                 # reads as unknown, so no rule fires on a fact of it
                 continue
-            node.properties = with_facts(without_facts(node.properties), facts)
+            if facts is not None:
+                node.properties = with_facts(without_facts(node.properties), facts)
+            else:
+                node.properties = _without_facts_named(node.properties, PASS_FACTS)
 
     def _add_resource(self, resource: ParsedResource) -> None:
         if len(self._nodes) >= MAX_NODES:
@@ -438,6 +447,21 @@ def _node_to_dict(node: InfraNode) -> dict[str, Any]:
         "boundary": node.boundary,
         "evidence": node.evidence,
     }
+
+
+def _without_facts_named(properties: dict[str, Any], names: frozenset[str]) -> dict[str, Any]:
+    """``properties`` without the facts of these names under the reserved key.
+
+    The mapping itself when it holds none of them, otherwise a copy in which the
+    reserved key holds the other facts only. A reserved key that is not a mapping holds
+    no fact a rule could read, and is left as it is.
+    """
+    stated: object = properties.get(TC_KEY) if isinstance(properties, dict) else None
+    if not isinstance(stated, dict) or names.isdisjoint(stated):
+        return properties
+    copy = dict(properties)
+    copy[TC_KEY] = {name: value for name, value in stated.items() if name not in names}
+    return copy
 
 
 def _readable_properties(resource: ParsedResource) -> dict[str, Any]:

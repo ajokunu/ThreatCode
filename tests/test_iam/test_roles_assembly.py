@@ -27,15 +27,17 @@ from tests.test_iam.test_roles_support import (
 )
 from tests.test_parsers.terraform_plans import block, change, const, plan, planned, refs
 from threatcode import iam
-from threatcode.agentcore import snapshots
+from threatcode.agentcore import access, snapshots
 from threatcode.agentcore.normalize import without_facts
 from threatcode.iam.policy import OpaquePolicy, Policy
 from threatcode.iam.roles import (
+    PARTITION_REFERENCE,
     BoundResource,
     RoleAssembly,
     RoleModel,
     RolePolicy,
     assemble_roles,
+    deployment_partition,
     node_arn,
 )
 from threatcode.ir import values as ir
@@ -52,6 +54,9 @@ ADMIN = "arn:aws:iam::aws:policy/AdministratorAccess"
 NOT_VENDORED = "arn:aws:iam::aws:policy/AIDevOpsAgentAccessPolicy"
 WITH_DENY = "arn:aws:iam::aws:policy/AWSCertificateManagerPrivateCAUser"
 CUSTOMER = "arn:aws:iam::123456789012:policy/team-policy"
+BASIC_EXECUTION = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+SERVICE_LINKED = "arn:aws:iam::aws:policy/aws-service-role/BedrockAgentCoreNetworkServiceRolePolicy"
+SERVICE_LINKED_INDEXED = "arn:aws:iam::aws:policy/aws-service-role/AmazonECSServiceRolePolicy"
 CONDITIONS = {"Conditions": {"Prod": {"Fn::Equals": [{"Ref": "AWS::Region"}, "us-east-1"]}}}
 TRUST_JSON = json.dumps(trust())
 RUNTIME = "AWS::BedrockAgentCore::Runtime"
@@ -79,6 +84,23 @@ def statements_of(policy: Any) -> tuple[iam.Statement, ...]:
 
 def arn_of(logical_id: str) -> dict[str, Any]:
     return {"Fn::GetAtt": [logical_id, "Arn"]}
+
+
+def joined(arn: str) -> dict[str, Any]:
+    """A managed policy ARN as ``cdk synth`` writes it: joined around the partition."""
+    assert arn.startswith("arn:aws:")
+    return {"Fn::Join": ["", ["arn:", {"Ref": "AWS::Partition"}, arn[len("arn:aws") :]]]}
+
+
+def substituted(arn: str) -> dict[str, Any]:
+    """A managed policy ARN as SAM writes it: ``Fn::Sub`` with the partition."""
+    assert arn.startswith("arn:aws:")
+    return {"Fn::Sub": "arn:${AWS::Partition}" + arn[len("arn:aws") :]}
+
+
+def elsewhere(*arns: str) -> dict[str, Any]:
+    """A resource that has nothing to do with IAM and writes these ARNs out."""
+    return {"Type": "AWS::SNS::Topic", "Properties": {"TopicName": "t", "Tags": list(arns)}}
 
 
 def inline(*statements: dict[str, Any]) -> dict[str, Any]:
@@ -268,6 +290,182 @@ class TestManagedPolicies:
         assert labels(role) == ["Role#ManagedPolicyArns.0"]
         assert reasons(role) == {NotEvaluableReason.MANAGED_POLICY_UNKNOWN}
 
+    @pytest.mark.parametrize(
+        ("written", "arn"),
+        [
+            pytest.param(joined(ADMIN), ADMIN, id="cdk"),
+            pytest.param(joined(BASIC_EXECUTION), BASIC_EXECUTION, id="cdk, service-role path"),
+            pytest.param(joined(SERVICE_LINKED), SERVICE_LINKED, id="cdk, aws-service-role path"),
+            pytest.param(substituted(ADMIN), ADMIN, id="sam"),
+            pytest.param(
+                substituted(BASIC_EXECUTION), BASIC_EXECUTION, id="sam, service-role path"
+            ),
+            pytest.param(
+                {
+                    "Fn::Join": [
+                        "",
+                        [
+                            "arn:",
+                            {"Ref": "AWS::Partition"},
+                            ":iam::aws:policy/",
+                            "service-role/",
+                            "AWSLambdaBasicExecutionRole",
+                        ],
+                    ]
+                },
+                BASIC_EXECUTION,
+                id="joined from more parts",
+            ),
+            pytest.param(
+                {"Fn::Sub": ["arn:${AWS::Partition}:iam::aws:policy/AdministratorAccess", {}]},
+                ADMIN,
+                id="sub with an empty mapping",
+            ),
+        ],
+    )
+    def test_an_arn_written_with_the_partition_of_the_deployment_is_that_policy(
+        self, written: dict[str, Any], arn: str
+    ) -> None:
+        """What ``cdk synth`` and SAM emit for an AWS managed policy is not an unknown."""
+        role = model(
+            template_graph({"Role": cfn_role(ManagedPolicyArns=[written], Policies=[inline(READ)])})
+        )
+
+        vendored = role.policy(arn)
+        assert vendored is not None and vendored.provenance is PolicyProvenance.VENDORED
+        assert (vendored.holder, vendored.attribute) == ("", ())
+        assert role.managed_vendored == (arn,)
+        assert (role.managed_allow_only, role.managed_capping) == ((), ())
+        assert role.evaluable, role.not_evaluable
+        # Nothing caps what the role's own policies allow
+        decision = iam.decide(role.policy_set(), "s3:GetObject", "arn:aws:s3:::b/k")
+        assert decision.certainty is iam.Certainty.DEFINITE
+
+    def test_such_an_arn_and_the_same_arn_written_out_are_one_policy(self) -> None:
+        role = self.role(joined(ADMIN), ADMIN, substituted(ADMIN))
+
+        assert labels(role) == [ADMIN]
+        assert role.managed_vendored == (ADMIN,)
+
+    def test_such_an_arn_of_a_policy_that_is_not_vendored_is_filed_by_the_index(self) -> None:
+        assert snapshots.managed_policy(SERVICE_LINKED_INDEXED).has_deny is False
+        role = self.role(joined(SERVICE_LINKED_INDEXED), joined(WITH_DENY))
+
+        assert role.managed_allow_only == (SERVICE_LINKED_INDEXED,)
+        assert role.managed_capping == (WITH_DENY,)
+        assert reasons(role) == {
+            NotEvaluableReason.MANAGED_POLICY_NOT_VENDORED,
+            NotEvaluableReason.MANAGED_POLICY_UNKNOWN,
+        }
+
+    def test_the_right_name_under_a_path_aws_does_not_use_is_not_that_policy(self) -> None:
+        wrong = "arn:aws:iam::aws:policy/AWSLambdaBasicExecutionRole"
+        role = self.role(joined(wrong))
+
+        assert role.managed_vendored == ()
+        assert role.managed_capping == (wrong,)
+
+    @pytest.mark.parametrize("partition", ["aws-cn", "aws-us-gov"])
+    def test_the_partition_is_the_one_the_literal_arns_of_the_input_name(
+        self, partition: str
+    ) -> None:
+        topic = f"arn:{partition}:sns:cn-north-1:123456789012:t"
+        graph = template_graph(
+            {"Role": cfn_role(ManagedPolicyArns=[joined(ADMIN)]), "Topic": elsewhere(topic)}
+        )
+
+        role = model(graph)
+
+        there = f"arn:{partition}:iam::aws:policy/AdministratorAccess"
+        assert role.managed_vendored == (there,)
+        assert role.evaluable
+        (policy,) = role.identity
+        assert policy.provenance is PolicyProvenance.VENDORED
+
+    def test_an_input_that_names_two_partitions_still_names_the_policy(self) -> None:
+        """The partition is then not settled; the policy of that name is, in each of them."""
+        graph = template_graph(
+            {
+                "Role": cfn_role(ManagedPolicyArns=[joined(ADMIN)], Policies=[inline(READ)]),
+                "Topic": elsewhere("arn:aws:sns:us-east-1:1:t", "arn:aws-us-gov:sns:us-gov-1:1:t"),
+            }
+        )
+
+        role = model(graph)
+
+        open_partition = "arn:<pseudo:AWS::Partition>:iam::aws:policy/AdministratorAccess"
+        assert role.managed_vendored == (open_partition,)
+        assert role.evaluable
+        vendored = role.policy(open_partition)
+        assert vendored is not None and vendored.provenance is PolicyProvenance.VENDORED
+        decision = iam.decide(role.policy_set(), "s3:GetObject", "arn:aws:s3:::b/k")
+        assert decision.certainty is iam.Certainty.DEFINITE
+
+    @pytest.mark.parametrize(
+        "written",
+        [
+            pytest.param(
+                {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/team"},
+                id="the account is open too",
+            ),
+            pytest.param(
+                {"Fn::Sub": "arn:aws:iam::aws:policy/${AWS::Partition}"},
+                id="the partition parameter is not where an ARN names its partition",
+            ),
+            pytest.param(
+                {"Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/${AWS::Partition}"},
+                id="the partition parameter twice",
+            ),
+            pytest.param(
+                {"Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/${Name}"},
+                id="a template parameter beside it",
+            ),
+            pytest.param({"Fn::Sub": "${AWS::Partition}:iam::aws:policy/x"}, id="no ARN"),
+        ],
+    )
+    def test_a_value_that_leaves_more_than_the_partition_open_stays_unknown(
+        self, written: dict[str, Any]
+    ) -> None:
+        role = self.role(written, Parameters={"Name": {"Type": "String"}})
+
+        assert role.managed_vendored == ()
+        assert labels(role) == ["Role#ManagedPolicyArns.0"]
+        assert reasons(role) == {NotEvaluableReason.MANAGED_POLICY_UNKNOWN}
+
+    @pytest.mark.parametrize(
+        ("has_deny", "allow_only"), [(False, True), (True, False), (None, False)]
+    )
+    def test_only_an_index_entry_that_says_no_deny_is_allow_only(
+        self, has_deny: bool | None, allow_only: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An entry that does not say whether the policy holds a Deny may hold one."""
+        listed = "arn:aws:iam::aws:policy/SomethingTheIndexLists"
+
+        def lookup(arn: str) -> snapshots.ManagedPolicyLookup:
+            assert arn == listed
+            return snapshots.ManagedPolicyLookup(
+                "SomethingTheIndexLists",
+                snapshots.ManagedPolicyStatus.INDEXED,
+                None,
+                has_deny,
+                "2026-11-21",
+            )
+
+        monkeypatch.setattr(snapshots, "managed_policy", lookup)
+        role = model(
+            template_graph({"Role": cfn_role(ManagedPolicyArns=[listed], Policies=[inline(READ)])})
+        )
+
+        opaque = role.policy(listed)
+        assert opaque is not None and isinstance(opaque.document, OpaquePolicy)
+        assert opaque.document.allow_only is allow_only
+        assert (role.managed_allow_only == (listed,)) is allow_only
+        assert (role.managed_capping == (listed,)) is not allow_only
+        assert ("and holds a Deny" in opaque.document.reason) is (has_deny is True)
+        decision = iam.decide(role.policy_set(), "s3:GetObject", "arn:aws:s3:::b/k")
+        expected = iam.Certainty.DEFINITE if allow_only else iam.Certainty.CONDITIONAL
+        assert decision.certainty is expected
+
     def test_the_three_kinds_are_filed_apart_and_sorted(self) -> None:
         role = self.role(WITH_DENY, NOT_VENDORED, ADMIN, CUSTOMER)
 
@@ -290,6 +488,66 @@ class TestManagedPolicies:
 
         assert reasons(role) == {NotEvaluableReason.MANAGED_POLICY_UNKNOWN}
         assert all(isinstance(policy.document, OpaquePolicy) for policy in role.identity)
+
+
+class TestThePartitionOfTheDeployment:
+    @pytest.mark.parametrize(
+        ("arns", "expected"),
+        [
+            pytest.param((), "aws", id="no ARN written out"),
+            pytest.param(("arn:aws:s3:::b", "arn:aws:s3:::c"), "aws", id="one partition"),
+            pytest.param(("arn:aws-cn:s3:::b",), "aws-cn", id="another one"),
+            pytest.param(("see arn:aws-us-gov:s3:::b for it",), "aws-us-gov", id="inside text"),
+            pytest.param(("arn:aws:s3:::b", "arn:aws-us-gov:s3:::b"), None, id="two partitions"),
+            pytest.param(("arn:elsewhere:s3:::b",), "aws", id="no partition of AWS"),
+        ],
+    )
+    def test_it_is_the_one_the_literal_arns_name_and_the_one_the_analysis_binds(
+        self, arns: tuple[str, ...], expected: str | None
+    ) -> None:
+        """Role assembly and the access analysis must not disagree about the partition."""
+        graph = template_graph({"Role": cfn_role(), "Topic": elsewhere(*arns)})
+
+        assert deployment_partition(graph) == expected
+        bound = {binding.ref: binding.text for binding in access.analysis_premises(graph).bindings}
+        assert bound.get(PARTITION_REFERENCE) == expected
+
+    def test_properties_that_share_a_value_many_times_over_cost_what_they_hold(self) -> None:
+        """41 lists that read as 2 ** 40 leaves: an alias bomb that was not copied first."""
+        bomb: Any = ["arn:aws-cn:s3:::b"]
+        for _ in range(40):
+            bomb = [bomb, bomb]
+        graph = graph_of(
+            resource("aws_iam_role", "Role", {"AssumeRolePolicyDocument": trust(), "Tags": bomb}),
+            resource("aws_sns_topic", "Topic", {"Tags": bomb}),
+        )
+
+        assert deployment_partition(graph) == "aws-cn"
+
+    def test_properties_that_contain_themselves_are_read_once(self) -> None:
+        loop: dict[str, Any] = {"Arn": "arn:aws-us-gov:s3:::b", "Items": []}
+        loop["Items"].extend([loop, loop, (loop,)])
+        loop["Self"] = loop
+        graph = graph_of(resource("aws_sns_topic", "Topic", loop))
+
+        assert deployment_partition(graph) == "aws-us-gov"
+
+    def test_a_graph_that_needs_no_partition_is_not_read_for_one(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The walk over every property is paid only by an input that writes the parameter."""
+        calls: list[InfraGraph] = []
+
+        def counted(graph: InfraGraph) -> str | None:
+            calls.append(graph)
+            return deployment_partition(graph)
+
+        monkeypatch.setattr("threatcode.iam.assembly.deployment_partition", counted)
+
+        template_graph({"Role": cfn_role(ManagedPolicyArns=[ADMIN])})
+        assert calls == []
+        template_graph({"Role": cfn_role(ManagedPolicyArns=[joined(ADMIN), joined(WITH_DENY)])})
+        assert len(calls) == 1
 
 
 class TestAttachments:
@@ -413,28 +671,162 @@ class TestAttachments:
         expected = iam.Certainty.DEFINITE if allow_only else iam.Certainty.CONDITIONAL
         assert decision.certainty is expected
 
-    def test_a_role_named_by_a_parameter_may_be_any_role_of_the_input(self) -> None:
-        """A name that is typed in when the stack is deployed can be that of a role here."""
-        graph = template_graph(
+    @staticmethod
+    def attached_by_parameter(statement: dict[str, Any], roles: object = None) -> InfraGraph:
+        """Two roles, and a policy for a role whose name is typed in at deployment."""
+        return template_graph(
             {
-                "Role": cfn_role(),
+                "Named": cfn_role(RoleName="app-role", Policies=[inline(READ)]),
+                "Generated": cfn_role(Policies=[inline(READ)]),
                 "Extra": {
                     "Type": "AWS::IAM::Policy",
                     "Properties": {
                         "PolicyName": "x",
-                        "Roles": [{"Ref": "RoleName"}],
-                        "PolicyDocument": document(READ),
+                        "Roles": roles if roles is not None else [{"Ref": "RoleName"}],
+                        "PolicyDocument": document(statement),
                     },
                 },
             },
             Parameters={"RoleName": {"Type": "String"}},
         )
 
-        role = model(graph)
+    @pytest.mark.parametrize(
+        "roles",
+        [
+            pytest.param(None, id="a parameter"),
+            pytest.param([{"Fn::ImportValue": "shared-role-name"}], id="an import"),
+            pytest.param([{"Ref": "RoleName"}, {"Fn::ImportValue": "other"}], id="both"),
+        ],
+    )
+    def test_a_policy_that_only_allows_stays_with_the_role_outside_that_a_parameter_names(
+        self, roles: object
+    ) -> None:
+        """One such attachment does not leave every role of the input not evaluable."""
+        graph = self.attached_by_parameter(READ, roles)
 
-        assert reasons(role) == {NotEvaluableReason.ATTACHMENT_UNRESOLVED}
-        (stray,) = role.identity
-        assert isinstance(stray.document, OpaquePolicy) and stray.document.allow_only
+        for address in ("Named", "Generated"):
+            role = model(graph, address)
+            assert role.evaluable, role.not_evaluable
+            assert labels(role) == [f"{address}#Policies.0.PolicyDocument"]
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            pytest.param({"Effect": "Deny", "Action": "s3:*", "Resource": "*"}, id="a Deny"),
+            pytest.param({"Ref": "RoleName"}, id="a statement that cannot be read"),
+        ],
+    )
+    def test_one_that_may_take_something_away_still_reaches_every_role(
+        self, statement: dict[str, Any]
+    ) -> None:
+        """If the name that is typed in is that of a role here, its Deny applies to it."""
+        graph = self.attached_by_parameter(statement)
+
+        for address in ("Named", "Generated"):
+            role = model(graph, address)
+            assert reasons(role) == {NotEvaluableReason.ATTACHMENT_UNRESOLVED}
+            stray = [policy for policy in role.identity if "cannot be resolved" in policy.label]
+            assert len(stray) == 1
+            assert isinstance(stray[0].document, OpaquePolicy)
+            assert not stray[0].document.allow_only
+            decision = iam.decide(role.policy_set(), "s3:GetObject", "arn:aws:s3:::b/k")
+            assert decision.certainty is iam.Certainty.CONDITIONAL
+
+    @pytest.mark.parametrize(
+        ("role_name", "written"),
+        [
+            pytest.param({"Fn::Sub": "${Env}-agent"}, {"Fn::Sub": "${Env}-agent"}, id="sub"),
+            pytest.param(
+                {"Fn::Sub": "${Env}-agent"},
+                {"Fn::Join": ["", [{"Ref": "Env"}, "-agent"]]},
+                id="sub and the same text joined",
+            ),
+            pytest.param(
+                {"Fn::Sub": "${AWS::StackName}-${Env}"},
+                {"Fn::Sub": "${AWS::StackName}-${Env}"},
+                id="a pseudo parameter and a parameter",
+            ),
+            pytest.param(
+                {"Fn::Sub": "agent-${AWS::Region}"},
+                {"Fn::Sub": "agent-${AWS::Region}"},
+                id="a pseudo parameter only",
+            ),
+            pytest.param(
+                {"Fn::Sub": "${Bucket}-reader"},
+                {"Fn::Sub": "${Bucket}-reader"},
+                id="around the name of another resource",
+            ),
+            pytest.param(
+                {"Fn::ImportValue": "role-name"},
+                {"Fn::ImportValue": "role-name"},
+                id="an import",
+            ),
+        ],
+    )
+    def test_a_role_named_by_the_very_value_that_is_its_name_is_that_role(
+        self, role_name: object, written: object
+    ) -> None:
+        """Equal references hold equal text, however much text stands around them."""
+        graph = template_graph(
+            {
+                "Role": cfn_role(RoleName=role_name),
+                "Other": cfn_role(RoleName={"Fn::Sub": "${Env}-other"}),
+                "Bucket": {"Type": "AWS::S3::Bucket", "Properties": {}},
+                "ByList": {
+                    "Type": "AWS::IAM::Policy",
+                    "Properties": {
+                        "PolicyName": "x",
+                        "Roles": [written],
+                        "PolicyDocument": document(READ),
+                    },
+                },
+                "ByName": {
+                    "Type": "AWS::IAM::RolePolicy",
+                    "Properties": {
+                        "PolicyName": "y",
+                        "RoleName": written,
+                        "PolicyDocument": document(allow("sqs:SendMessage")),
+                    },
+                },
+            },
+            Parameters={"Env": {"Type": "String"}},
+        )
+
+        role = model(graph)
+        assert labels(role) == ["ByList#PolicyDocument", "ByName#PolicyDocument"]
+        assert all(policy.assumptions == () for policy in role.identity)
+        assert role.evaluable
+        assert model(graph, "Other").identity == () and model(graph, "Other").evaluable
+
+    @pytest.mark.parametrize(
+        "written",
+        [
+            pytest.param({"Fn::Sub": "${Env}-agents"}, id="other text around the parameter"),
+            pytest.param({"Fn::Sub": "${Stage}-agent"}, id="another parameter"),
+            pytest.param({"Fn::Sub": "${Env}-agent-${Env}"}, id="the parameter once more"),
+        ],
+    )
+    def test_a_value_that_is_not_the_name_of_the_role_is_not_that_role(
+        self, written: object
+    ) -> None:
+        graph = template_graph(
+            {
+                "Role": cfn_role(RoleName={"Fn::Sub": "${Env}-agent"}),
+                "Extra": {
+                    "Type": "AWS::IAM::Policy",
+                    "Properties": {
+                        "PolicyName": "x",
+                        "Roles": [written],
+                        "PolicyDocument": document(
+                            {"Effect": "Deny", "Action": "*", "Resource": "*"}
+                        ),
+                    },
+                },
+            },
+            Parameters={"Env": {"Type": "String"}, "Stage": {"Type": "String"}},
+        )
+
+        assert "Extra#PolicyDocument" not in labels(model(graph))
 
     def test_a_role_named_by_the_parameter_that_is_its_own_name_is_that_role(self) -> None:
         graph = template_graph(
@@ -481,10 +873,10 @@ class TestAttachments:
         # The parameter that is the name of the role names that role, for certain
         certain = named_by(ir.Scalar((whole,)))
         assert labels(certain) == ["Extra#PolicyDocument"] and certain.evaluable
-        # A member of it is another text, and the policy may be attached to any role
+        # A member of it is another text: the policy is not the one of this role. It
+        # only allows, so it stays with the role outside the input that the member names
         uncertain = named_by(ir.Scalar((below,)))
-        assert "Extra#PolicyDocument" not in labels(uncertain)
-        assert reasons(uncertain) == {NotEvaluableReason.ATTACHMENT_UNRESOLVED}
+        assert labels(uncertain) == [] and uncertain.evaluable
 
 
 class TestBoundary:
@@ -499,6 +891,27 @@ class TestBoundary:
         assert role.boundary is not None
         assert role.boundary.provenance is PolicyProvenance.VENDORED
         assert role.boundary.label == "Role#PermissionsBoundary"
+        assert role.evaluable
+
+    @pytest.mark.parametrize("written", [joined(ADMIN), substituted(ADMIN)])
+    def test_a_vendored_boundary_written_with_the_partition_is_read(
+        self, written: dict[str, Any]
+    ) -> None:
+        role = self.boundary(written)
+
+        assert role.boundary is not None
+        assert role.boundary.provenance is PolicyProvenance.VENDORED
+        assert role.boundary.label == "Role#PermissionsBoundary"
+        assert role.evaluable
+
+    def test_such_a_boundary_is_read_when_the_partition_is_not_settled(self) -> None:
+        role = self.boundary(
+            joined(ADMIN),
+            resources={"Topic": elsewhere("arn:aws:sns:r:1:t", "arn:aws-cn:sns:r:1:t")},
+        )
+
+        assert role.boundary is not None
+        assert role.boundary.provenance is PolicyProvenance.VENDORED
         assert role.evaluable
 
     @pytest.mark.parametrize("value", [CUSTOMER, NOT_VENDORED, {"Ref": "Arn"}, "not-an-arn"])
@@ -639,6 +1052,90 @@ class TestTemplateBindings:
         (binding,) = model(graph).bound
         assert binding.certainty is ReachCertainty.CONDITIONAL
         assert binding.assumptions[0].kind is AssumptionKind.REFERENCE_VALUE
+
+    @pytest.mark.parametrize(
+        ("role_name", "arn"),
+        [
+            pytest.param(
+                {"Fn::Sub": "${Env}-agent"},
+                "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${Env}-agent",
+                id="a name built around a parameter",
+            ),
+            pytest.param(
+                {"Fn::Sub": "${Env}-agent"},
+                "arn:aws:iam::123456789012:role/service/${Env}-agent",
+                id="under a path",
+            ),
+            pytest.param(
+                {"Ref": "Env"},
+                "arn:aws:iam::${AWS::AccountId}:role/${Env}",
+                id="a name that is a parameter",
+            ),
+            pytest.param(
+                "agent",
+                "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/team/agent",
+                id="a name written out, under a path",
+            ),
+        ],
+    )
+    def test_an_arn_built_around_the_value_that_is_the_name_of_the_role_binds_too(
+        self, role_name: object, arn: str
+    ) -> None:
+        graph = template_graph(
+            {
+                "Role": cfn_role(RoleName=role_name),
+                "Other": cfn_role(RoleName={"Fn::Sub": "${Env}-other"}),
+                "Runtime": runtime({"Fn::Sub": arn}),
+            },
+            kinds={"Runtime": "runtime"},
+            Parameters={"Env": {"Type": "String"}},
+        )
+
+        (binding,) = model(graph).bound
+        assert binding.address == "Runtime"
+        assert binding.certainty is ReachCertainty.CONDITIONAL
+        assert [entry.kind for entry in binding.assumptions] == [AssumptionKind.REFERENCE_VALUE]
+        assert model(graph, "Other").bound == ()
+        assert graph.roles.unresolved == ()
+
+    @pytest.mark.parametrize(
+        ("arn", "reason"),
+        [
+            pytest.param(
+                "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/elsewhere",
+                NotEvaluableReason.ROLE_NOT_IN_INPUT,
+                id="a name written out that no role of the input has",
+            ),
+            pytest.param(
+                "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/agent-${AWS::Region}",
+                NotEvaluableReason.ROLE_REFERENCE_UNKNOWN,
+                id="a name that is not written out may be that of a role here",
+            ),
+        ],
+    )
+    def test_whether_such_an_arn_names_a_role_outside_the_input(
+        self, arn: str, reason: NotEvaluableReason
+    ) -> None:
+        graph = template_graph(
+            {"Role": cfn_role(RoleName="agent-us-east-1"), "Runtime": runtime({"Fn::Sub": arn})},
+            kinds={"Runtime": "runtime"},
+        )
+
+        assert model(graph).bound == ()
+        (unresolved,) = graph.roles.unresolved
+        assert unresolved.reason is reason
+
+    def test_an_arn_built_around_another_value_names_no_role_of_the_input(self) -> None:
+        built = {"Fn::Sub": "arn:aws:iam::${AWS::AccountId}:role/${Env}-agents"}
+        graph = template_graph(
+            {"Role": cfn_role(RoleName={"Fn::Sub": "${Env}-agent"}), "Runtime": runtime(built)},
+            kinds={"Runtime": "runtime"},
+            Parameters={"Env": {"Type": "String"}},
+        )
+
+        assert model(graph).bound == ()
+        (unresolved,) = graph.roles.unresolved
+        assert unresolved.reason is NotEvaluableReason.ROLE_REFERENCE_UNKNOWN
 
     @pytest.mark.parametrize(
         ("written", "reason", "text"),
@@ -896,6 +1393,46 @@ class TestPlanRole:
         assert role.managed_capping == (WITH_DENY,)
         assert role.boundary is None
 
+    @pytest.mark.parametrize("arn", [ADMIN, BASIC_EXECUTION, SERVICE_LINKED])
+    def test_an_arn_a_plan_builds_from_the_partition_data_source_is_text(self, arn: str) -> None:
+        """``"arn:${data.aws_partition.current.partition}:iam::aws:policy/..."``.
+
+        Terraform reads the data source while it plans, so the plan holds the ARN as
+        text, and the configuration that it reads the data source.
+        """
+        through = refs("data.aws_partition.current.partition", "data.aws_partition.current")
+        graph = plan_graph(
+            plan(
+                [
+                    planned_role("listing", managed_policy_arns=[arn]),
+                    planned_role("attached"),
+                    planned("aws_iam_role_policy_attachment", "a", role="attached", policy_arn=arn),
+                ],
+                [
+                    role_block("listing", managed_policy_arns=through),
+                    role_block("attached"),
+                    block(
+                        "aws_iam_role_policy_attachment",
+                        "a",
+                        expressions={"role": const("attached"), "policy_arn": through},
+                    ),
+                    block("aws_partition", "current", mode="data"),
+                ],
+                changes=[
+                    role_change("listing", managed_policy_arns=False),
+                    role_change("attached"),
+                    change("aws_iam_role_policy_attachment.a", {"id": True}),
+                ],
+            )
+        )
+
+        for address in ("aws_iam_role.listing", "aws_iam_role.attached"):
+            role = model(graph, address)
+            assert role.managed_vendored == (arn,), address
+            assert role.evaluable, role.not_evaluable
+            (policy,) = role.identity
+            assert policy.provenance is PolicyProvenance.VENDORED
+
     def test_a_plan_without_unknown_marks_cannot_show_that_nothing_else_is_attached(self) -> None:
         graph = plan_graph(plan([planned_role()], [role_block()]))
 
@@ -976,6 +1513,264 @@ class TestPlanRole:
         (outside,) = graph.roles.unresolved
         assert outside.resource == "aws_bedrockagentcore_agent_runtime.c"
         assert outside.reason is NotEvaluableReason.ROLE_NOT_IN_INPUT
+
+
+ROLE_ARN = "arn:aws:iam::123456789012:role/agent"
+WRITTEN_OUT = {"name": const("fixed"), "policy": const(json.dumps(document(READ)))}
+
+
+class TestInlinePoliciesAPlanDoesNotShow:
+    """``dynamic "inline_policy"`` whose ``for_each`` is not known when the plan is made.
+
+    A plan does not record a ``dynamic`` block, and marks the whole set as unknown. The
+    shapes below are what ``terraform show -json`` holds in each case, written by hand.
+    """
+
+    def open_role(self, graph: InfraGraph) -> RoleModel:
+        role = model(graph, "aws_iam_role.agent")
+        (policy,) = role.identity
+        assert policy.label == "aws_iam_role.agent#inline_policy"
+        assert isinstance(policy.document, OpaquePolicy) and not policy.document.allow_only
+        assert reasons(role) == {NotEvaluableReason.POLICY_OPAQUE}
+        node = graph.get_node("aws_iam_role.agent")
+        assert node is not None and node.properties["_tc"]["grants_all_actions"] == "unknown"
+        return role
+
+    def test_blocks_written_out_beside_the_generated_ones_leave_the_role_open(self) -> None:
+        """The configuration assigns the argument, so the unknown set is not the provider's."""
+        graph = plan_graph(
+            plan(
+                [planned_role()],
+                [role_block(inline_policy=[WRITTEN_OUT])],
+                changes=[role_change()],
+            )
+        )
+
+        self.open_role(graph)
+
+    def test_a_role_that_exists_already_and_whose_blocks_the_plan_leaves_open(self) -> None:
+        """A provider that manages none plans the ones the role has; unknown is set on apply."""
+        graph = plan_graph(
+            plan(
+                [planned_role(arn=ROLE_ARN, id="agent", managed_policy_arns=[])],
+                [role_block()],
+                changes=[change("aws_iam_role.agent", {"inline_policy": True})],
+            )
+        )
+
+        role = self.open_role(graph)
+        (policy,) = role.identity
+        assert isinstance(policy.document, OpaquePolicy)
+        assert "dynamic block" in policy.document.reason
+        # What the role's other policies allow is capped: a generated block may deny it
+        assert role.managed_capping == ()
+
+    def test_a_list_of_managed_policies_such_a_role_leaves_open_may_hold_anything(self) -> None:
+        graph = plan_graph(
+            plan(
+                [planned_role(arn=ROLE_ARN, id="agent", inline_policy=[])],
+                [role_block()],
+                changes=[change("aws_iam_role.agent", {"managed_policy_arns": True})],
+            )
+        )
+
+        role = model(graph, "aws_iam_role.agent")
+        assert reasons(role) == {NotEvaluableReason.MANAGED_POLICY_UNKNOWN}
+        assert role.managed_capping == ("aws_iam_role.agent#managed_policy_arns",)
+
+    def test_a_plan_that_creates_the_role_cannot_show_them(self) -> None:
+        """The limit that is left: this is also what a role without inline policies looks like.
+
+        See the module docstring of ``threatcode.iam.assembly``. The role is read as one
+        that sets no inline policy; this test holds that reading in place, so that a
+        change to it is a decision and not an accident.
+        """
+        graph = plan_graph(plan([planned_role()], [role_block()], changes=[role_change()]))
+
+        role = model(graph, "aws_iam_role.agent")
+        assert role.identity == () and role.evaluable
+
+    @pytest.mark.parametrize("attribute", ["inline_policy", "managed_policy_arns"])
+    def test_a_value_that_reads_something_is_one_an_expression_sets(self, attribute: str) -> None:
+        """Only a value with no expression behind it is the provider's to compute."""
+        reading = ir.Unknown(
+            ir.UnknownReason.COMPUTED,
+            "",
+            (ir.NodeAttribute("aws_s3_bucket.b", "arn"),),
+            ir.Occurrence("aws_iam_role.agent", 0),
+        )
+        resolved = ir.MapValue(
+            (
+                ("name", text_scalar("agent")),
+                ("assume_role_policy", text_scalar(TRUST_JSON)),
+                (attribute, ir.Scalar((reading,))),
+            )
+        )
+        graph = graph_of(
+            resource("aws_iam_role", "aws_iam_role.agent", resolved=resolved),
+            resource("aws_s3_bucket", "aws_s3_bucket.b"),
+            format_type="terraform_plan",
+        )
+
+        role = model(graph, "aws_iam_role.agent")
+        assert not role.evaluable
+        assert all(isinstance(policy.document, OpaquePolicy) for policy in role.identity)
+        assert len(role.identity) == 1
+
+
+WILD_JSON = json.dumps(document(allow("*")))
+READ_JSON = json.dumps(document(READ))
+
+
+def existing_role(*blocks: dict[str, Any], **values: Any) -> dict[str, Any]:
+    """A role that exists, as the state holds it: the provider lists its inline policies."""
+    state = {"arn": ROLE_ARN, "id": "agent", "managed_policy_arns": [], "permissions_boundary": ""}
+    return planned_role(inline_policy=list(blocks), **{**state, **values})
+
+
+def role_policy(name: str, policy: str, role: str = "agent", **values: Any) -> dict[str, Any]:
+    return planned("aws_iam_role_policy", name, name=name, role=role, policy=policy, **values)
+
+
+class TestARoleThatExistsAlready:
+    """An update plan: the planned values of a role repeat what its policy resources state.
+
+    The provider reads every inline policy of a role into ``inline_policy`` when the
+    configuration does not set the argument, so the state lists the policy of an
+    ``aws_iam_role_policy`` a second time. Written by hand after that behaviour; no
+    Terraform ran.
+    """
+
+    def update(self, *resources: dict[str, Any]) -> InfraGraph:
+        return plan_graph(
+            plan(
+                list(resources),
+                [role_block()],
+                changes=[change(str(entry["address"]), {}) for entry in resources],
+            )
+        )
+
+    def test_a_block_with_the_name_of_a_policy_resource_is_that_policy_read_once(self) -> None:
+        graph = self.update(
+            existing_role({"name": "wild", "policy": WILD_JSON}), role_policy("wild", WILD_JSON)
+        )
+
+        role = model(graph, "aws_iam_role.agent")
+        assert labels(role) == ["aws_iam_role_policy.wild#policy"]
+        assert role.evaluable and role.boundary is None
+        tc = {address: node.properties.get("_tc", {}) for address, node in graph.nodes.items()}
+        assert "grants_all_actions" not in tc["aws_iam_role.agent"]
+        assert tc["aws_iam_role_policy.wild"] == {"grants_all_actions": True}
+
+    def test_what_the_plan_deploys_is_the_document_of_the_resource(self) -> None:
+        """The block holds what the last refresh found; the resource what is planned."""
+        graph = self.update(
+            existing_role({"name": "p", "policy": WILD_JSON}), role_policy("p", READ_JSON)
+        )
+
+        role = model(graph, "aws_iam_role.agent")
+        assert labels(role) == ["aws_iam_role_policy.p#policy"]
+        decision = iam.decide(role.policy_set(), "iam:CreateUser", "*")
+        assert decision.certainty is None
+
+    def test_a_block_no_policy_resource_states_is_the_role_s_own(self) -> None:
+        graph = self.update(
+            existing_role(
+                {"name": "by-hand", "policy": WILD_JSON}, {"name": "p", "policy": READ_JSON}
+            ),
+            role_policy("p", READ_JSON),
+        )
+
+        role = model(graph, "aws_iam_role.agent")
+        assert labels(role) == [
+            "aws_iam_role.agent#inline_policy.0.policy",
+            "aws_iam_role_policy.p#policy",
+        ]
+        node = graph.get_node("aws_iam_role.agent")
+        assert node is not None and node.properties["_tc"]["grants_all_actions"] is True
+
+    def test_a_policy_resource_of_another_role_or_of_an_unknown_name_takes_no_block(self) -> None:
+        other = planned_role("other", arn="arn:aws:iam::123456789012:role/other")
+        unnamed = planned("aws_iam_role_policy", "generated", role="agent", policy=READ_JSON)
+        resources = [
+            existing_role({"name": "p", "policy": WILD_JSON}),
+            other,
+            role_policy("p", READ_JSON, role="other"),
+            unnamed,
+        ]
+        graph = plan_graph(
+            plan(
+                resources,
+                [role_block(), role_block("other")],
+                changes=[
+                    change("aws_iam_role.agent", {}),
+                    change("aws_iam_role.other", {}),
+                    change("aws_iam_role_policy.p", {}),
+                    change("aws_iam_role_policy.generated", {"name": True}),
+                ],
+            )
+        )
+
+        assert labels(model(graph, "aws_iam_role.agent")) == [
+            "aws_iam_role.agent#inline_policy.0.policy",
+            "aws_iam_role_policy.generated#policy",
+        ]
+
+    def test_a_policy_resource_that_names_the_role_on_an_assumption_takes_no_block(self) -> None:
+        """Only a policy that is on the role for certain stands for the block of its name."""
+        resources = [
+            existing_role({"name": "p", "policy": WILD_JSON}),
+            planned("aws_iam_role_policy", "p", name="p", policy=READ_JSON),
+        ]
+        graph = plan_graph(
+            plan(
+                resources,
+                [
+                    role_block(),
+                    block(
+                        "aws_iam_role_policy",
+                        "p",
+                        expressions={"role": refs("aws_iam_role.agent.name", "aws_iam_role.agent")},
+                    ),
+                ],
+                changes=[
+                    change("aws_iam_role.agent", {}),
+                    change("aws_iam_role_policy.p", {"role": True}),
+                ],
+            )
+        )
+
+        role = model(graph, "aws_iam_role.agent")
+        assert labels(role) == [
+            "aws_iam_role.agent#inline_policy.0.policy",
+            "aws_iam_role_policy.p#policy",
+        ]
+        attached = role.policy("aws_iam_role_policy.p#policy")
+        assert attached is not None and attached.assumptions
+
+    def test_a_template_role_keeps_the_policies_it_writes_itself(self) -> None:
+        """A template has no state: what a role lists is what the template sets."""
+        graph = template_graph(
+            {
+                "Role": cfn_role(Policies=[named_inline("p", allow("*"))]),
+                "Extra": {
+                    "Type": "AWS::IAM::RolePolicy",
+                    "Properties": {
+                        "PolicyName": "p",
+                        "RoleName": {"Ref": "Role"},
+                        "PolicyDocument": document(READ),
+                    },
+                },
+            }
+        )
+
+        assert labels(model(graph)) == ["Extra#PolicyDocument", "Role#Policies.0.PolicyDocument"]
+
+    def test_a_boundary_the_provider_states_as_empty_text_is_not_set(self) -> None:
+        graph = self.update(existing_role(permissions_boundary=""))
+
+        role = model(graph, "aws_iam_role.agent")
+        assert role.boundary is None and role.evaluable
 
 
 class TestWhatWasCutShort:
@@ -1449,12 +2244,12 @@ class TestHostilePolicy:
         arn = "arn:aws:iam::123456789012:role/" + "r" * iam.MAX_PATTERN_LENGTH
         graph = plan_graph(
             plan(
-                [planned_role("big", arn=arn), planned_role("small")],
-                [role_block("big"), role_block("small")],
-                changes=[
-                    change("aws_iam_role.big", {"id": True, "inline_policy": True}),
-                    role_change("small"),
+                [
+                    planned_role("big", arn=arn, inline_policy=[], managed_policy_arns=[]),
+                    planned_role("small"),
                 ],
+                [role_block("big"), role_block("small")],
+                changes=[change("aws_iam_role.big", {"id": True}), role_change("small")],
             )
         )
 
