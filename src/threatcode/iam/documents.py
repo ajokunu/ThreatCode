@@ -102,6 +102,10 @@ class _Reading:
         self.assumptions: dict[PathAssumption, None] = {}
         # The statements, by position, that hold only under an assumption
         self.marked: set[int] = set()
+        # Those of them whose actions a condition decides: the statement is there only
+        # under a condition, or its Action holds a value that is; see
+        # RolePolicy.conditional_actions
+        self.conditional_actions: set[int] = set()
 
     def assume(self, index: int, assumptions: Sequence[PathAssumption]) -> None:
         self.marked.add(index)
@@ -131,12 +135,13 @@ def read_policy(node: InfraNode, attribute: AttributePath, graph: InfraGraph) ->
     reading = _Reading(node, attribute, graph)
     provenance = PolicyProvenance.RENDERED
     whole: tuple[PathAssumption, ...] = ()
+    conditional: frozenset[int] = frozenset()
     try:
         value = node.attribute(attribute)
         found = node.policy_document(attribute)
         document: PolicyDocument
         if isinstance(found, ir_documents.DocumentChoice):
-            document, recovered = _chosen(found, _texts(value, found), label, reading)
+            document, recovered, conditional = _chosen(found, _texts(value, found), label, reading)
             whole = (_choice_of_documents(label), *recovered)
             if recovered:
                 provenance = PolicyProvenance.RECOVERED_ASSUMED
@@ -145,6 +150,7 @@ def read_policy(node: InfraNode, attribute: AttributePath, graph: InfraGraph) ->
                 provenance = PolicyProvenance.RECOVERED_ASSUMED
                 whole = (_recovered(found),)
             document = _document(found, _text(value), label, reading)
+            conditional = frozenset(reading.conditional_actions)
     except _UnreadableError as problem:
         document = OpaquePolicy(str(problem), label, over_limit=problem.over_limit)
     if isinstance(document, OpaquePolicy):
@@ -152,7 +158,7 @@ def read_policy(node: InfraNode, attribute: AttributePath, graph: InfraGraph) ->
     if provenance is PolicyProvenance.RECOVERED_ASSUMED:
         document = _marked(document, range(len(document.statements)))
     assumptions = (*whole, *(entry for entry in reading.assumptions if entry not in whole))
-    return RolePolicy(label, provenance, document, node.id, attribute, assumptions)
+    return RolePolicy(label, provenance, document, node.id, attribute, assumptions, conditional)
 
 
 def conditional_as_a_whole(policy: RolePolicy, assumptions: Sequence[PathAssumption]) -> RolePolicy:
@@ -251,16 +257,21 @@ def _chosen(
     texts: Sequence[str | None],
     label: str,
     reading: _Reading,
-) -> tuple[Policy, tuple[PathAssumption, ...]]:
+) -> tuple[Policy, tuple[PathAssumption, ...], frozenset[int]]:
     """The documents a condition chooses between as one policy; see the module docstring.
 
-    Returns the policy, and the assumptions of the alternatives that were rebuilt from
-    a data source. With one of those the policy is a recovered one, of which the caller
-    marks every statement: what a rebuilt alternative states is not certain, whichever
-    others state it too.
+    Returns the policy, the assumptions of the alternatives that were rebuilt from a
+    data source, and the positions of the statements whose actions depend on a
+    condition (``RolePolicy.conditional_actions``): those that are not in every
+    alternative, and those of which an alternative says so itself. With a rebuilt
+    alternative the policy is a recovered one, of which the caller marks every
+    statement: what a rebuilt alternative states is not certain, whichever others state
+    it too.
     """
     options: list[Policy | None] = []
     recovered: dict[PathAssumption, None] = {}
+    # The statements of which one alternative says that a condition decides their actions
+    undecided: set[Statement] = set()
     for option, text in zip(choice.options, texts):
         if option is None:
             # The attribute is not set in this case: no policy at all
@@ -281,6 +292,7 @@ def _chosen(
         # kept, and every statement of the union that is not in all options is marked
         for entry in local.assumptions:
             reading.assumptions.setdefault(entry)
+        undecided.update(parsed.statements[index] for index in local.conditional_actions)
         options.append(parsed)
     policies = [option for option in options if option is not None]
     if not policies:
@@ -293,11 +305,16 @@ def _chosen(
         for statement in dict.fromkeys(policy.statements):
             counts[statement] = counts.get(statement, 0) + 1
     # MAY: every statement of every alternative. MUST: the ones all of them hold.
-    statements = dict.fromkeys(
-        statement if count == len(options) else assumed(statement)
-        for statement, count in counts.items()
+    statements: dict[Statement, bool] = {}
+    for statement, count in counts.items():
+        everywhere = count == len(options)
+        kept = statement if everywhere else assumed(statement)
+        open_actions = not everywhere or statement in undecided
+        statements[kept] = statements.get(kept, False) or open_actions
+    conditional = frozenset(
+        position for position, open_actions in enumerate(statements.values()) if open_actions
     )
-    return Policy(tuple(statements), versions.pop(), label), tuple(recovered)
+    return Policy(tuple(statements), versions.pop(), label), tuple(recovered), conditional
 
 
 def unknown_reason(value: ir.Value | None) -> str:
@@ -352,6 +369,7 @@ def _statements(value: ir.Value, reading: _Reading) -> list[object]:
             raise _UnreadableError(f"statement {index} of the policy is not known: {reason}")
         if not element.definite:
             reading.chosen(index)
+            reading.conditional_actions.add(index)
         statements.append(_statement(element.value, index, reading))
     return statements
 
@@ -389,6 +407,8 @@ def _values(
                     f"{element} of statement {index} holds a value that depends on a condition"
                 )
             reading.chosen(index)
+            if element == "Action":
+                reading.conditional_actions.add(index)
         if isinstance(member.value, ir.MapValue):
             # A mapping where a string belongs: AWS refuses it, and the parser says so
             values.append({})

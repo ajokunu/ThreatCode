@@ -11,7 +11,16 @@ rules:
     # either dialect, and a role, a user or a group for its inline policies. The fact is
     # derived by the role pass (threatcode.iam.roles.ALL_ACTIONS_FACT) on the resource
     # where the statement lives; it is true only for an Allow statement whose Action
-    # holds "*", however the document is written.
+    # holds "*" whichever way the conditions of the template fall, however the document
+    # is written.
+    #
+    # A rule names one type prefix, and aws_iam is the longest one these types share
+    # (aws_iam_policy, aws_iam_managed_policy, aws_iam_role, aws_iam_role_policy,
+    # aws_iam_user, aws_iam_user_policy, aws_iam_group, aws_iam_group_policy), so the
+    # prefix also matches types that hold no policy document. What narrows the rule to
+    # the types above is the fact: the role pass writes it on those types only, and
+    # removes a fact of that name from every other node (InfraGraph._assemble_roles),
+    # so nothing in an input can make the rule fire anywhere else.
     resource_type: aws_iam
     condition:
       _tc.grants_all_actions:
@@ -57,8 +66,13 @@ rules:
     stride_category: elevation_of_privilege
     severity: high
     # The fact is derived by the role pass (threatcode.iam.roles.OPEN_TRUST_FACT): true
-    # only when the trust policy lets anyone assume the role whatever the request, so a
-    # wildcard principal under a condition does not fire.
+    # only when the trust policy lets anyone assume the role whatever the request, by
+    # any action that assumes a role (sts:AssumeRole, sts:AssumeRoleWithWebIdentity,
+    # sts:AssumeRoleWithSAML), so a wildcard principal under a condition does not fire.
+    #
+    # The prefix aws_iam_role also matches aws_iam_role_policy and the attachment
+    # types. The fact narrows the rule to roles: the role pass writes it on roles only
+    # and removes a fact of that name from every other node.
     resource_type: aws_iam_role
     condition:
       _tc.trust_allows_anyone:
