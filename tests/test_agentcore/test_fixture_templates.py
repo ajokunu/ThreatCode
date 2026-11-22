@@ -124,6 +124,7 @@ CAPABILITIES = frozenset(
 CONDITIONS = frozenset(
     {
         "gateway.no_inbound_auth",
+        "gateway.authenticate_only",
         "gateway.no_policy_engine",
         "gateway.policy_engine_log_only",
         "gateway.debug_exception_level",
@@ -896,9 +897,20 @@ def _intent_problems(name: str, intent: Mapping[str, Any]) -> Iterator[str]:
     for index, item in enumerate(intent["conditions"]):
         at = f"conditions[{index}]"
         keys = {"resource", "condition", "description", "derived_fact", "facts"}
-        if not isinstance(item, dict) or not keys <= set(item) or set(item) - keys - {"note"}:
-            yield f"{at}: needs {sorted(keys)} and may have a note"
+        may_have = {"note", "unknown_in"}
+        if not isinstance(item, dict) or not keys <= set(item) or set(item) - keys - may_have:
+            yield f"{at}: needs {sorted(keys)} and may have a note and unknown_in"
             continue
+        # The dialects whose input cannot determine the derived fact, each with the reason:
+        # the fact is unknown there, so the condition must not be reported in that dialect
+        unknown_in = item.get("unknown_in")
+        if unknown_in is not None and (
+            not isinstance(unknown_in, dict)
+            or not unknown_in
+            or not set(unknown_in) < set(DIALECTS)
+            or not all(_text(reason) for reason in unknown_in.values())
+        ):
+            yield f"{at}: unknown_in names some of {' and '.join(DIALECTS)}, each with a reason"
         if item["resource"] not in names or item["condition"] not in CONDITIONS:
             yield f"{at}: unknown resource or condition"
         if not _text(item["description"]) or not _text(item["derived_fact"]):

@@ -1,0 +1,683 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.17.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_bedrockagentcore_agent_runtime.notes",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_agent_runtime",
+          "name": "notes",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "agent_runtime_artifact": [
+              {
+                "code_configuration": [],
+                "container_configuration": [
+                  {
+                    "container_uri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/notes:latest"
+                  }
+                ]
+              }
+            ],
+            "agent_runtime_name": "notes_agent",
+            "authorizer_configuration": [],
+            "description": null,
+            "environment_variables": {},
+            "filesystem_configuration": [],
+            "network_configuration": [
+              {
+                "network_mode": "PUBLIC",
+                "network_mode_config": []
+              }
+            ],
+            "protocol_configuration": [],
+            "region": "us-east-1",
+            "request_header_configuration": [],
+            "tags": null,
+            "tags_all": {},
+            "timeouts": null
+          },
+          "sensitive_values": {
+            "agent_runtime_artifact": [
+              {
+                "code_configuration": [],
+                "container_configuration": [
+                  {}
+                ]
+              }
+            ],
+            "authorizer_configuration": [],
+            "environment_variables": {},
+            "filesystem_configuration": [],
+            "lifecycle_configuration": [],
+            "network_configuration": [
+              {
+                "network_mode_config": []
+              }
+            ],
+            "protocol_configuration": [],
+            "request_header_configuration": [],
+            "tags_all": {},
+            "workload_identity_details": []
+          }
+        },
+        {
+          "address": "aws_bedrockagentcore_memory.notes",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_memory",
+          "name": "notes",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "description": null,
+            "encryption_key_arn": null,
+            "event_expiry_duration": 30,
+            "indexed_key": [],
+            "memory_execution_role_arn": null,
+            "name": "notes_memory",
+            "region": "us-east-1",
+            "stream_delivery_resources": [],
+            "tags": null,
+            "tags_all": {},
+            "timeouts": null
+          },
+          "sensitive_values": {
+            "indexed_key": [],
+            "stream_delivery_resources": [],
+            "tags_all": {}
+          }
+        },
+        {
+          "address": "aws_iam_role.notes",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "notes",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Condition\":{\"ArnLike\":{\"aws:SourceArn\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"},\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Sid\":\"AssumeRolePolicy\"}],\"Version\":\"2012-10-17\"}",
+            "description": null,
+            "force_detach_policies": false,
+            "max_session_duration": 3600,
+            "name": "notes-agent-runtime",
+            "path": "/",
+            "permissions_boundary": null,
+            "tags": null
+          },
+          "sensitive_values": {
+            "inline_policy": [],
+            "managed_policy_arns": [],
+            "tags_all": {}
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null
+          }
+        },
+        {
+          "address": "aws_iam_role_policy.notes",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "notes",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "notes-agent-access"
+          },
+          "sensitive_values": {},
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null,
+            "role": null
+          }
+        }
+      ]
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "aws_bedrockagentcore_agent_runtime.notes",
+      "mode": "managed",
+      "type": "aws_bedrockagentcore_agent_runtime",
+      "name": "notes",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "agent_runtime_artifact": [
+            {
+              "code_configuration": [],
+              "container_configuration": [
+                {
+                  "container_uri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/notes:latest"
+                }
+              ]
+            }
+          ],
+          "agent_runtime_name": "notes_agent",
+          "authorizer_configuration": [],
+          "description": null,
+          "environment_variables": {},
+          "filesystem_configuration": [],
+          "network_configuration": [
+            {
+              "network_mode": "PUBLIC",
+              "network_mode_config": []
+            }
+          ],
+          "protocol_configuration": [],
+          "region": "us-east-1",
+          "request_header_configuration": [],
+          "tags": null,
+          "tags_all": {},
+          "timeouts": null
+        },
+        "after_unknown": {
+          "agent_runtime_arn": true,
+          "agent_runtime_artifact": [
+            {
+              "code_configuration": [],
+              "container_configuration": [
+                {}
+              ]
+            }
+          ],
+          "agent_runtime_id": true,
+          "agent_runtime_version": true,
+          "authorizer_configuration": [],
+          "environment_variables": {
+            "MEMORY_ID": true
+          },
+          "filesystem_configuration": [],
+          "lifecycle_configuration": true,
+          "network_configuration": [
+            {
+              "network_mode_config": []
+            }
+          ],
+          "platform_version": true,
+          "protocol_configuration": [],
+          "request_header_configuration": [],
+          "role_arn": true,
+          "tags_all": {},
+          "workload_identity_details": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "agent_runtime_artifact": [
+            {
+              "code_configuration": [],
+              "container_configuration": [
+                {}
+              ]
+            }
+          ],
+          "authorizer_configuration": [],
+          "environment_variables": {},
+          "filesystem_configuration": [],
+          "lifecycle_configuration": [],
+          "network_configuration": [
+            {
+              "network_mode_config": []
+            }
+          ],
+          "protocol_configuration": [],
+          "request_header_configuration": [],
+          "tags_all": {},
+          "workload_identity_details": []
+        }
+      }
+    },
+    {
+      "address": "aws_bedrockagentcore_memory.notes",
+      "mode": "managed",
+      "type": "aws_bedrockagentcore_memory",
+      "name": "notes",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "description": null,
+          "encryption_key_arn": null,
+          "event_expiry_duration": 30,
+          "indexed_key": [],
+          "memory_execution_role_arn": null,
+          "name": "notes_memory",
+          "region": "us-east-1",
+          "stream_delivery_resources": [],
+          "tags": null,
+          "tags_all": {},
+          "timeouts": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "id": true,
+          "indexed_key": [],
+          "stream_delivery_resources": [],
+          "tags_all": {}
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "indexed_key": [],
+          "stream_delivery_resources": [],
+          "tags_all": {}
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role.notes",
+      "mode": "managed",
+      "type": "aws_iam_role",
+      "name": "notes",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Condition\":{\"ArnLike\":{\"aws:SourceArn\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"},\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Sid\":\"AssumeRolePolicy\"}],\"Version\":\"2012-10-17\"}",
+          "description": null,
+          "force_detach_policies": false,
+          "max_session_duration": 3600,
+          "name": "notes-agent-runtime",
+          "path": "/",
+          "permissions_boundary": null,
+          "tags": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "create_date": true,
+          "id": true,
+          "inline_policy": true,
+          "managed_policy_arns": true,
+          "name_prefix": true,
+          "tags_all": true,
+          "unique_id": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "inline_policy": [],
+          "managed_policy_arns": [],
+          "tags_all": {}
+        },
+        "after_identity": {
+          "account_id": null,
+          "name": null
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role_policy.notes",
+      "mode": "managed",
+      "type": "aws_iam_role_policy",
+      "name": "notes",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "name": "notes-agent-access"
+        },
+        "after_unknown": {
+          "id": true,
+          "name_prefix": true,
+          "policy": true,
+          "role": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {},
+        "after_identity": {
+          "account_id": null,
+          "name": null,
+          "role": null
+        }
+      }
+    }
+  ],
+  "prior_state": {
+    "format_version": "1.0",
+    "terraform_version": "1.17.2",
+    "values": {
+      "root_module": {
+        "resources": [
+          {
+            "address": "data.aws_iam_policy_document.agentcore_trust",
+            "mode": "data",
+            "type": "aws_iam_policy_document",
+            "name": "agentcore_trust",
+            "provider_name": "registry.terraform.io/hashicorp/aws",
+            "schema_version": 0,
+            "values": {
+              "id": "3738020557",
+              "json": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"AssumeRolePolicy\",\n      \"Effect\": \"Allow\",\n      \"Action\": \"sts:AssumeRole\",\n      \"Principal\": {\n        \"Service\": \"bedrock-agentcore.amazonaws.com\"\n      },\n      \"Condition\": {\n        \"ArnLike\": {\n          \"aws:SourceArn\": \"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"\n        },\n        \"StringEquals\": {\n          \"aws:SourceAccount\": \"123456789012\"\n        }\n      }\n    }\n  ]\n}",
+              "minified_json": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"AssumeRolePolicy\",\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Condition\":{\"ArnLike\":{\"aws:SourceArn\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"},\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}}}]}",
+              "override_json": null,
+              "override_policy_documents": null,
+              "policy_id": null,
+              "source_json": null,
+              "source_policy_documents": null,
+              "statement": [
+                {
+                  "actions": [
+                    "sts:AssumeRole"
+                  ],
+                  "condition": [
+                    {
+                      "test": "ArnLike",
+                      "values": [
+                        "arn:aws:bedrock-agentcore:us-east-1:123456789012:*"
+                      ],
+                      "variable": "aws:SourceArn"
+                    },
+                    {
+                      "test": "StringEquals",
+                      "values": [
+                        "123456789012"
+                      ],
+                      "variable": "aws:SourceAccount"
+                    }
+                  ],
+                  "effect": "Allow",
+                  "not_actions": [],
+                  "not_principals": [],
+                  "not_resources": [],
+                  "principals": [
+                    {
+                      "identifiers": [
+                        "bedrock-agentcore.amazonaws.com"
+                      ],
+                      "type": "Service"
+                    }
+                  ],
+                  "resources": [],
+                  "sid": "AssumeRolePolicy"
+                }
+              ],
+              "version": "2012-10-17"
+            },
+            "sensitive_values": {
+              "statement": [
+                {
+                  "actions": [
+                    false
+                  ],
+                  "condition": [
+                    {
+                      "values": [
+                        false
+                      ]
+                    },
+                    {
+                      "values": [
+                        false
+                      ]
+                    }
+                  ],
+                  "not_actions": [],
+                  "not_principals": [],
+                  "not_resources": [],
+                  "principals": [
+                    {
+                      "identifiers": [
+                        false
+                      ]
+                    }
+                  ],
+                  "resources": []
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "configuration": {
+    "provider_config": {
+      "aws": {
+        "name": "aws",
+        "full_name": "registry.terraform.io/hashicorp/aws",
+        "version_constraint": "6.73.0",
+        "expressions": {
+          "region": {
+            "constant_value": "us-east-1"
+          },
+          "skip_credentials_validation": {
+            "constant_value": true
+          },
+          "skip_metadata_api_check": {
+            "constant_value": true
+          },
+          "skip_region_validation": {
+            "constant_value": true
+          },
+          "skip_requesting_account_id": {
+            "constant_value": true
+          }
+        }
+      }
+    },
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_bedrockagentcore_agent_runtime.notes",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_agent_runtime",
+          "name": "notes",
+          "provider_config_key": "aws",
+          "expressions": {
+            "agent_runtime_artifact": [
+              {
+                "container_configuration": [
+                  {
+                    "container_uri": {
+                      "constant_value": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/notes:latest"
+                    }
+                  }
+                ]
+              }
+            ],
+            "agent_runtime_name": {
+              "constant_value": "notes_agent"
+            },
+            "environment_variables": {
+              "references": [
+                "aws_bedrockagentcore_memory.notes.id",
+                "aws_bedrockagentcore_memory.notes"
+              ]
+            },
+            "network_configuration": [
+              {
+                "network_mode": {
+                  "constant_value": "PUBLIC"
+                }
+              }
+            ],
+            "role_arn": {
+              "references": [
+                "aws_iam_role.notes.arn",
+                "aws_iam_role.notes"
+              ]
+            }
+          },
+          "schema_version": 0,
+          "depends_on": [
+            "aws_iam_role_policy.notes"
+          ]
+        },
+        {
+          "address": "aws_bedrockagentcore_memory.notes",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_memory",
+          "name": "notes",
+          "provider_config_key": "aws",
+          "expressions": {
+            "event_expiry_duration": {
+              "constant_value": 30
+            },
+            "name": {
+              "constant_value": "notes_memory"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role.notes",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "notes",
+          "provider_config_key": "aws",
+          "expressions": {
+            "assume_role_policy": {
+              "references": [
+                "data.aws_iam_policy_document.agentcore_trust.json",
+                "data.aws_iam_policy_document.agentcore_trust"
+              ]
+            },
+            "name": {
+              "constant_value": "notes-agent-runtime"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role_policy.notes",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "notes",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "notes-agent-access"
+            },
+            "policy": {
+              "references": [
+                "aws_bedrockagentcore_memory.notes.arn",
+                "aws_bedrockagentcore_memory.notes"
+              ]
+            },
+            "role": {
+              "references": [
+                "aws_iam_role.notes.id",
+                "aws_iam_role.notes"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "data.aws_iam_policy_document.agentcore_trust",
+          "mode": "data",
+          "type": "aws_iam_policy_document",
+          "name": "agentcore_trust",
+          "provider_config_key": "aws",
+          "expressions": {
+            "statement": [
+              {
+                "actions": {
+                  "constant_value": [
+                    "sts:AssumeRole"
+                  ]
+                },
+                "condition": [
+                  {
+                    "test": {
+                      "constant_value": "StringEquals"
+                    },
+                    "values": {
+                      "constant_value": [
+                        "123456789012"
+                      ]
+                    },
+                    "variable": {
+                      "constant_value": "aws:SourceAccount"
+                    }
+                  },
+                  {
+                    "test": {
+                      "constant_value": "ArnLike"
+                    },
+                    "values": {
+                      "constant_value": [
+                        "arn:aws:bedrock-agentcore:us-east-1:123456789012:*"
+                      ]
+                    },
+                    "variable": {
+                      "constant_value": "aws:SourceArn"
+                    }
+                  }
+                ],
+                "principals": [
+                  {
+                    "identifiers": {
+                      "constant_value": [
+                        "bedrock-agentcore.amazonaws.com"
+                      ]
+                    },
+                    "type": {
+                      "constant_value": "Service"
+                    }
+                  }
+                ],
+                "sid": {
+                  "constant_value": "AssumeRolePolicy"
+                }
+              }
+            ]
+          },
+          "schema_version": 0
+        }
+      ]
+    }
+  },
+  "relevant_attributes": [
+    {
+      "resource": "aws_bedrockagentcore_memory.notes",
+      "attribute": [
+        "id"
+      ]
+    },
+    {
+      "resource": "data.aws_iam_policy_document.agentcore_trust",
+      "attribute": [
+        "json"
+      ]
+    },
+    {
+      "resource": "aws_iam_role.notes",
+      "attribute": [
+        "arn"
+      ]
+    },
+    {
+      "resource": "aws_bedrockagentcore_memory.notes",
+      "attribute": [
+        "arn"
+      ]
+    },
+    {
+      "resource": "aws_iam_role.notes",
+      "attribute": [
+        "id"
+      ]
+    }
+  ],
+  "timestamp": "2026-11-22T11:47:37Z",
+  "applyable": true,
+  "complete": true,
+  "errored": false
+}

@@ -62,7 +62,10 @@
         "aws.execution-role.documented",
         "aws.execution-role.user-id-token",
         "iam.agentcore.workload-tokens"
-      ]
+      ],
+      "unknown_in": {
+        "terraform": "the statement is in aws_iam_role_policy.support, whose role argument (aws_iam_role.support.id) is unknown at plan time; a computed value cannot be proven equal to the attribute it reads, so that the policy is attached to this role is an assumption, the derived fact is unknown, and a rule fires on a definite value only. The grant is reported as conditional by the access analysis"
+      }
     }
   ],
   "role_findings": [

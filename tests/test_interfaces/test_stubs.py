@@ -10,17 +10,12 @@ from typing import Any
 
 import pytest
 
-from threatcode.agentcore import access, normalize
+from threatcode.agentcore import access
 from threatcode.models.threat import HopKind, ReachCertainty
 
 NOTHING: Any = None
 
 STUBS: list[tuple[str, str, Callable[[], object]]] = [
-    (
-        "NORMALIZE",
-        "normalize",
-        lambda: normalize.normalize(normalize.Dialect.TERRAFORM, "aws_s3_bucket", {}, None),
-    ),
     ("ACCESS", "grant_scope", lambda: access.grant_scope(NOTHING, NOTHING)),
     ("ACCESS", "own_targets", lambda: access.own_targets(NOTHING, NOTHING)),
     ("ACCESS", "role_is_shared", lambda: access.role_is_shared(NOTHING, ())),

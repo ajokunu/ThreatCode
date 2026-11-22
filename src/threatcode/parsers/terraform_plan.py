@@ -32,6 +32,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from threatcode.agentcore.normalize import Dialect, link_facts, normalize  # stream NORMALIZE
 from threatcode.exceptions import ParseError
 from threatcode.ir._build import budget_for
 from threatcode.ir.values import Gap, GapReason
@@ -74,15 +75,22 @@ class TerraformPlanParser(BaseParser):
                 continue
             resolution = resolver.resolve(instance)
             values = res.get("values")
+            # stream NORMALIZE: the derived facts of an AgentCore resource; every other
+            # resource passes through unchanged. Values of another shape cannot be
+            # matched on; what they mean for the resource is in ``resolved``
+            normalized = normalize(
+                Dialect.TERRAFORM,
+                res.get("type", ""),
+                values if isinstance(values, dict) else {},
+                resolution.resolved,
+            )
             resources.append(
                 ParsedResource(
-                    resource_type=res.get("type", ""),
+                    resource_type=normalized.resource_type or res.get("type", ""),
                     address=res.get("address", ""),
                     name=res.get("name", ""),
                     provider=res.get("provider_name", ""),
-                    # Values of another shape cannot be matched on; what they mean for
-                    # the resource is in ``resolved``
-                    properties=values if isinstance(values, dict) else {},
+                    properties=normalized.properties,
                     dependencies=resolution.dependencies,
                     dependency_certainty=resolution.dependency_certainty,
                     module=module_prefix,
@@ -98,7 +106,8 @@ class TerraformPlanParser(BaseParser):
             "terraform_version": data.get("terraform_version", ""),
             **budget.as_metadata(),
         }
-        gaps: list[Gap] = []
+        # stream NORMALIZE: the facts that need other resources of the plan
+        gaps: list[Gap] = link_facts(resources)
         if resolver.unmarked:
             gaps.append(
                 Gap(

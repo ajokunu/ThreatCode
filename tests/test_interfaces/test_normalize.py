@@ -1,4 +1,7 @@
-"""The reserved ``_tc`` key: how facts are stored, read and kept apart from the input."""
+"""The reserved ``_tc`` key: how facts are stored, read and kept apart from the input.
+
+And what the hook that writes them promises the parsers that call it.
+"""
 
 from __future__ import annotations
 
@@ -13,10 +16,13 @@ from threatcode.agentcore.normalize import (
     UNKNOWN,
     Dialect,
     Normalized,
+    link_facts,
+    normalize,
     with_facts,
     without_facts,
 )
 from threatcode.engine.rules.matcher import evaluate_rule
+from threatcode.ir.values import GapReason
 
 
 class TestConstants:
@@ -165,3 +171,93 @@ def test_what_the_hook_returns() -> None:
 
     assert kept.resource_type is None
     assert typed.properties == {"_tc": {"kind": "runtime"}}
+
+
+class TestTheHook:
+    """What ``normalize`` and ``link_facts`` promise their callers.
+
+    The derivations themselves, fact by fact and dialect by dialect, are tested in
+    ``tests/test_agentcore/test_normalize*.py``.
+    """
+
+    RUNTIME = "AWS::BedrockAgentCore::Runtime"
+    GATEWAY = "AWS::BedrockAgentCore::Gateway"
+
+    def test_a_type_that_is_not_an_agentcore_type_gets_its_properties_back(self) -> None:
+        properties = {"BucketName": "uploads"}
+
+        found = normalize(Dialect.TERRAFORM, "aws_s3_bucket", properties, None)
+
+        assert found.resource_type is None
+        assert found.properties is properties
+
+    def test_an_agentcore_type_gets_the_type_of_the_table_and_its_facts_on_a_copy(self) -> None:
+        properties = {"NetworkConfiguration": {"NetworkMode": "PUBLIC"}}
+
+        found = normalize(Dialect.CLOUDFORMATION, self.RUNTIME, properties, None)
+
+        assert found.resource_type == "aws_bedrockagentcore_agent_runtime"
+        assert found.properties[TC_KEY][KIND_FACT] == "runtime"
+        assert found.properties[TC_KEY]["network_mode"] == "public"
+        assert properties == {"NetworkConfiguration": {"NetworkMode": "PUBLIC"}}
+
+    def test_an_agentcore_type_the_model_does_not_describe_keeps_its_type(self) -> None:
+        found = normalize(Dialect.CLOUDFORMATION, "AWS::BedrockAgentCore::PaymentManager", {}, None)
+
+        assert found == Normalized(None, {TC_KEY: {KIND_FACT: "other"}})
+
+    def test_a_key_the_input_wrote_is_dropped(self) -> None:
+        forged = {"AuthorizerType": "NONE", TC_KEY: {"kind": "memory", "inbound_auth": "aws_iam"}}
+
+        gateway = normalize(Dialect.CLOUDFORMATION, self.GATEWAY, forged, None)
+        bucket = normalize(Dialect.CLOUDFORMATION, "AWS::S3::Bucket", forged, None)
+
+        assert gateway.properties[TC_KEY][KIND_FACT] == "gateway"
+        assert gateway.properties[TC_KEY]["inbound_auth"] == "none"
+        assert bucket.properties == {"AuthorizerType": "NONE"}
+        assert TC_KEY in forged
+
+    def test_what_the_input_does_not_determine_is_unknown_and_fires_no_rule(self) -> None:
+        condition = {"_tc.kind": {"equals": "gateway"}, "_tc.inbound_auth": {"equals": "none"}}
+        none = normalize(Dialect.CLOUDFORMATION, self.GATEWAY, {"AuthorizerType": "NONE"}, None)
+        new = normalize(Dialect.CLOUDFORMATION, self.GATEWAY, {"AuthorizerType": "NEWER"}, None)
+
+        assert evaluate_rule(condition, none.properties)
+        assert new.properties[TC_KEY]["inbound_auth"] == UNKNOWN
+        assert not evaluate_rule(condition, new.properties)
+
+    @pytest.mark.parametrize("properties", [{}, {"AuthorizerType": {"a": [1]}}, None, "text", []])
+    @pytest.mark.parametrize("resolved", [None, "not a value", 7])
+    def test_the_hook_never_raises(self, properties: Any, resolved: Any) -> None:
+        found = normalize(Dialect.TERRAFORM, "aws_bedrockagentcore_gateway", properties, resolved)
+
+        assert found.resource_type == "aws_bedrockagentcore_gateway"
+        assert found.properties[TC_KEY][KIND_FACT] == "gateway"
+        assert PROBLEM_FACT not in found.properties[TC_KEY]
+
+    def test_the_facts_that_need_other_resources_are_added_per_input(self) -> None:
+        class Resource:
+            def __init__(self, address: str, properties: dict[str, Any]) -> None:
+                self.address = address
+                self.properties = properties
+
+        runtime = Resource(
+            "Agent", with_facts({}, {KIND_FACT: "runtime", "inbound_auth": "aws_iam"})
+        )
+        policy = Resource(
+            "Open", with_facts({}, {KIND_FACT: "resource_policy", "attached_to": "Agent"})
+        )
+        failed = Resource(
+            "Broken", with_facts({}, {KIND_FACT: "memory", PROBLEM_FACT: "it failed"})
+        )
+        before = policy.properties
+
+        gaps = link_facts([runtime, policy, failed])
+
+        assert policy.properties[TC_KEY]["attached_to_inbound_auth"] == "aws_iam"
+        assert "attached_to_inbound_auth" not in before[TC_KEY]
+        assert runtime.properties[TC_KEY] == {KIND_FACT: "runtime", "inbound_auth": "aws_iam"}
+        (gap,) = gaps
+        assert gap.reason is GapReason.FACTS_NOT_DERIVED
+        assert (gap.detail, gap.count) == ("Broken", 1)
+        assert "Broken: it failed" in gap.sentence

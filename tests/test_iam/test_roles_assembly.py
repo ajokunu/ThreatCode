@@ -28,6 +28,7 @@ from tests.test_iam.test_roles_support import (
 from tests.test_parsers.terraform_plans import block, change, const, plan, planned, refs
 from threatcode import iam
 from threatcode.agentcore import snapshots
+from threatcode.agentcore.normalize import without_facts
 from threatcode.iam.policy import OpaquePolicy, Policy
 from threatcode.iam.roles import (
     BoundResource,
@@ -595,9 +596,18 @@ class TestTemplateBindings:
 
     def test_a_resource_without_the_kind_fact_is_not_bound(self) -> None:
         """The kind is read from the facts the normalizer writes, not from the type."""
-        graph = template_graph({"Role": cfn_role(), "Runtime": runtime(arn_of("Role"))})
+        resources = {"Role": cfn_role(), "Runtime": runtime(arn_of("Role"))}
+        parsed = CloudFormationParser().parse({"Resources": resources})
+        assert model(InfraGraph.from_parsed(parsed)).bound == (
+            BoundResource("Runtime", ("RoleArn",)),
+        )
 
-        assert model(graph).bound == ()
+        # The same resource as a producer that does not normalize would hand it over
+        stripped = CloudFormationParser().parse({"Resources": resources})
+        for found in stripped.resources:
+            found.properties = without_facts(found.properties)
+
+        assert model(InfraGraph.from_parsed(stripped)).bound == ()
 
     def test_a_choice_between_roles_binds_each_under_the_condition(self) -> None:
         graph = template_graph(

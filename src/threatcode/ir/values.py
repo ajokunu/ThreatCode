@@ -780,6 +780,9 @@ class GapReason(str, Enum):
     NO_UNKNOWN_MARKS = "no_unknown_marks"
     # Modules nested more deeply than is read: their resources are not in the result
     MODULES_TOO_DEEP = "modules_too_deep"
+    # Resources whose derived facts could not be worked out: they keep their kind and
+    # are reported as not evaluated (threatcode.agentcore.normalize)
+    FACTS_NOT_DERIVED = "facts_not_derived"
 
 
 @dataclass(frozen=True)

@@ -102,18 +102,6 @@
         "cfn.encryption-key-properties",
         "tf.gateway.arguments"
       ]
-    },
-    {
-      "resource": "lookup_target",
-      "condition": "target.gateway_role_credentials",
-      "description": "the target is called with the gateway's own role",
-      "derived_fact": "the credential provider type is GATEWAY_IAM_ROLE",
-      "facts": [
-        "cfn.gateway-target.credential-provider-type",
-        "tf.gateway-target.credential-blocks",
-        "aws.gateway.role-shared-by-targets"
-      ],
-      "note": "A Lambda target can only be called this way; the fact is true and may deserve no finding."
     }
   ],
   "role_findings": [],
@@ -193,6 +181,16 @@
     {
       "what": "a second path for the poisoned tool",
       "why": "what the new code does to the gateway's callers is part of the one path's evidence, on its assume hop; it is not a path of its own"
+    },
+    {
+      "what": "gateway-role credentials on the Lambda target",
+      "why": "the target is called with the gateway's own role (GATEWAY_IAM_ROLE), which is the only way a Lambda target can be called; the condition is about target types that could be called with the caller's identity instead, so it is not a finding here",
+      "resource": "lookup_target",
+      "condition": "target.gateway_role_credentials",
+      "facts": [
+        "cfn.gateway-target.credential-provider-type",
+        "aws.gateway.outbound-auth-by-target"
+      ]
     }
   ],
   "notes": [

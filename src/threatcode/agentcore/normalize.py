@@ -5,9 +5,9 @@ property names and nesting. Rules and the access analysis do not read either sha
 They read derived facts, which the normalizer works out once, inside the parser, where
 the dialect is known, and stores under one reserved key of the properties, ``_tc``:
 ``_tc.kind``, ``_tc.inbound_auth``, ``_tc.network_mode`` and so on. The names, types,
-meanings and derivations of the facts are the table of stream KNOW
-(``threatcode.agentcore.tc_facts``); this module holds only what every writer and
-reader of ``_tc`` has to agree on, and the signature of the hook.
+meanings and derivations of the facts are the table of
+``threatcode.agentcore.tc_facts``; this module holds what every writer and reader of
+``_tc`` has to agree on, and the code that works a fact out from the table.
 
 How a fact is written
 =====================
@@ -16,27 +16,31 @@ How a fact is written
   ``false`` for a yes-or-no fact, a lower-case string for a fact with named values
   (and for ``kind``), or text.
 - Every fact is tri-state: when the input does not determine it, its value is the
-  string ``"unknown"`` (``UNKNOWN``). Unknown is never written as false, as an empty
-  string, or by leaving the fact out. A fact is definite exactly when the attributes it
-  is derived from are known or positively absent in the resolved properties
+  string ``"unknown"`` (``UNKNOWN``). Unknown is never written as false or as an empty
+  string. A fact is definite exactly when the attributes it is derived from are known
+  or positively absent in the resolved properties
   (``threatcode.ir.values.ValueState``); anything else makes it unknown.
 - Rules fire on definite values only. A rule condition compares a fact with ``equals``
   or ``matches_any`` against the definite value it is about, so neither ``"unknown"``
   nor a missing fact matches. A rule never uses ``is_true``, ``not_equals``,
   ``not_exists`` or ``is_empty`` on a fact: each of them is true for ``"unknown"``.
 - A reader treats a fact that is missing, or holds a value it does not know, like
-  one that is unknown. Facts are read back through the typed model of stream KNOW
+  one that is unknown. Facts are read back through the typed model
   (``threatcode.agentcore.model.resource_from_facts``), which does exactly that.
 
 Who writes it
 =============
 
-- The normalizer (``normalize``, stream NORMALIZE) writes the facts of AgentCore
-  resources, once per resource, at the call sites below.
-- The graph-level role pass (``threatcode.iam.roles.role_facts``, stream ROLES) adds
-  the facts of IAM roles and policy resources, which need every node of the graph.
+- ``normalize`` writes the facts an AgentCore resource has by its own properties
+  (``tc_facts.Deriver.PARSER``), once per resource, at the call sites below.
+- ``link_facts`` adds the facts of an AgentCore resource that need other resources of
+  the same input (``tc_facts.Deriver.GRAPH`` with an AgentCore carrier), once per
+  input, after every resource went through ``normalize``. Until it has run such a
+  fact is missing, which reads as unknown.
+- The graph-level role pass (``threatcode.iam.roles.role_facts``) adds the facts of
+  IAM roles and policy resources, which need every node of the graph.
 
-Both store facts with ``with_facts`` and never touch the key any other way. The
+All of them store facts with ``with_facts`` and never touch the key any other way. The
 properties a parser was given are never changed: a resource that gets facts gets a
 copy of its properties.
 
@@ -47,14 +51,14 @@ facts to silence a rule.
 Where the parsers call the hook
 ===============================
 
-One call per resource in each dialect, after the properties are resolved and before
-the ``ParsedResource`` is built. The line numbers are those of the merged tree before
-the second step 4 fix round; the statements named are the landmarks.
+One call of ``normalize`` per resource in each dialect, after the properties are
+resolved and before the ``ParsedResource`` is built, and one call of ``link_facts``
+per input, on the finished list of resources. Each call site is marked
+``stream NORMALIZE`` in the parser.
 
 - CloudFormation: ``CloudFormationParser.parse`` in
   ``threatcode/parsers/cloudformation.py``, inside the loop over
-  ``resources_block.items()``, between ``resolved = _resolve_resource(...)`` (lines
-  103 to 105) and ``resources.append(ParsedResource(...))`` (lines 109 to 122)::
+  ``resources_block.items()``, after ``resolved = _resolve_resource(...)``::
 
       normalized = normalize(Dialect.CLOUDFORMATION, cfn_type, properties, resolved)
 
@@ -63,8 +67,7 @@ the second step 4 fix round; the statements named are the landmarks.
   passed as an empty string when the template's ``Type`` is not text.
 - Terraform plan: ``TerraformPlanParser.parse`` in
   ``threatcode/parsers/terraform_plan.py``, inside the loop over the planned
-  instances, between ``resolution = resolver.resolve(instance)`` (line 74) and
-  ``resources.append(ParsedResource(...))`` (lines 76 to 92)::
+  instances, after ``resolution = resolver.resolve(instance)``::
 
       normalized = normalize(Dialect.TERRAFORM, res.get("type", ""), properties, resolved)
 
@@ -74,30 +77,79 @@ the second step 4 fix round; the statements named are the landmarks.
   changes when the table says so.
 - Raw Terraform (``.tf``): ``TerraformHCLParser._extract_resources`` in
   ``threatcode/parsers/terraform_hcl.py``, inside the loop over
-  ``instances.items()``, between the statements that set ``props`` and ``resolved``
-  (lines 110 to 116) and ``resources.append(ParsedResource(...))`` (lines 117 to
-  128), with ``Dialect.TERRAFORM``. Every expression of a raw file is unknown, so
-  only facts that rest on plain literals are definite there.
+  ``instances.items()``, with ``Dialect.TERRAFORM``. Every expression of a raw file
+  is unknown, so only facts that rest on plain literals are definite there.
 
 No other parser produces AgentCore resource types. A parser that takes resource types
 and properties from its input as they are (a design input) passes the properties
 through ``without_facts``.
 
-The hook never raises. A resource it fails on keeps its ``kind`` when the type gives
-one, has every other fact unknown, and carries the reason as the text fact
-``PROBLEM_FACT``, which the engine reports as a resource that was not evaluated
-(``NotEvaluableReason.NORMALIZATION_FAILED``).
+How a fact is worked out
+========================
+
+The table gives, per fact, kind and dialect, the properties to read (``Reading``).
+The code here walks each path through the resolved properties and asks what the input
+shows there:
+
+- nothing is set (``absent``): the key is missing from a mapping that lists all its
+  keys, the value is null or ``AWS::NoValue``, or it is an empty list or mapping;
+- a value is set, whatever it is: a literal, a reference, a parameter, the result of a
+  function, a list or mapping with an entry;
+- Terraform only: an expression is assigned whose value is known after apply
+  (``computed``). That is a value the configuration assigns. A value the provider
+  computes on its own, without an expression in the configuration, is not: whether
+  the argument is set is then not shown;
+- none of these can be told: the mapping is open (a transform, a plan without unknown
+  marks, the resolution budget), a condition decides (``Fn::If`` with
+  ``AWS::NoValue``), an expression of a raw ``.tf`` file, a value of the wrong shape.
+
+A reading then decides a fact value, decides nothing, or cannot be told; a fact is
+definite when no reading of it is in the third state and all that decide agree. Under
+``Fn::If`` a fact is definite only when every branch gives the same answer. The facts
+whose derivation says more than its readings (``Derivation.rule``) have a function of
+their own in ``_EVALUATORS``, which still takes every path from the table.
+
+What a resolved value (``threatcode.ir.values``) means for a fact is decided by the
+functions in the section "Adapters over the resolved values".
+
+The hook never raises. A resource it fails on keeps its ``kind``, has every other fact
+unknown, and carries the reason as the text fact ``PROBLEM_FACT``, which the engine
+reports as a resource that was not evaluated
+(``NotEvaluableReason.NORMALIZATION_FAILED``); ``link_facts`` returns a typed gap about
+such resources (``GapReason.FACTS_NOT_DERIVED``) for the parser's ``ParsedOutput.gaps``.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import re
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Final
+from types import MappingProxyType
+from typing import Any, Final, Protocol
+from weakref import WeakKeyDictionary
 
-if TYPE_CHECKING:
-    from threatcode.ir.values import MapValue
+from threatcode.agentcore import model, tc_facts
+from threatcode.agentcore.model import KIND_FACT, UNKNOWN, FactValue, Kind
+from threatcode.agentcore.model import RESERVED_KEY as TC_KEY
+from threatcode.agentcore.tc_facts import DerivedFact, Deriver, Dialect, FactType, Reading
+from threatcode.ir._build import Unknowns, budget_for, literal_value, unreadable_properties
+from threatcode.ir.policy_documents import RenderedDocument, policy_document
+from threatcode.ir.values import (
+    AnyInstance,
+    Choice,
+    Gap,
+    GapReason,
+    ListValue,
+    MapValue,
+    NodeAttribute,
+    Scalar,
+    Unknown,
+    UnknownReason,
+    Value,
+    elements,
+)
+from threatcode.parsers.mcp_config import _literal_secret_keys
 
 __all__ = [
     "KIND_FACT",
@@ -107,38 +159,22 @@ __all__ = [
     "Dialect",
     "FactValue",
     "Normalized",
+    "cedar_permits_everything",
+    "derivation_plan",
+    "link_facts",
     "normalize",
     "with_facts",
     "without_facts",
 ]
 
-# The three constants below have the values of RESERVED_KEY, UNKNOWN and KIND_FACT in
-# the typed model of stream KNOW (threatcode.agentcore.model), which this module cannot
-# import until that stream lands; stream NORMALIZE replaces them by imports of those.
+# TC_KEY (the reserved key of the properties that holds the derived facts), UNKNOWN (the
+# value of a fact the input does not determine), KIND_FACT (the fact every AgentCore
+# resource carries), FactValue and Dialect are those of the typed model and the fact
+# table; they are imported above and exported here under the names of the contract.
 
-# The reserved key of the properties of a resource that holds its derived facts
-TC_KEY: Final = "_tc"
-# The value of a fact the input does not determine
-UNKNOWN: Final = "unknown"
-# The fact every AgentCore resource carries: its resource kind, as the typed model of
-# stream KNOW names it
-KIND_FACT: Final = "kind"
 # The text fact a resource carries when the normalizer failed on it: one sentence that
 # says why. It is present only then.
 PROBLEM_FACT: Final = "normalization_problem"
-
-# A fact is yes or no, a named value or text; UNKNOWN stands for "not determined" in
-# all three
-FactValue = bool | str
-
-
-class Dialect(str, Enum):
-    """The shape a resource is written in."""
-
-    # A CloudFormation template, also as cdk synth prints it
-    CLOUDFORMATION = "cloudformation"
-    # A Terraform plan, or a raw .tf file
-    TERRAFORM = "terraform"
 
 
 @dataclass(frozen=True)
@@ -166,7 +202,7 @@ def normalize(
     properties: dict[str, Any],
     resolved: MapValue | None,
 ) -> Normalized:
-    """Work out the derived facts of one resource. Stream NORMALIZE.
+    """Work out the derived facts of one resource.
 
     ``source_type`` is the resource type as the input writes it:
     ``AWS::BedrockAgentCore::Runtime`` in a template,
@@ -182,25 +218,43 @@ def normalize(
       The mapping itself is returned when it holds no ``_tc``, so the hook costs
       nothing for the resources it has nothing to say about.
     - An AgentCore type the typed model describes: its ThreatCode type and a copy of
-      the properties with every fact the fact table lists for the kind, each definite
-      or ``UNKNOWN``, ``kind`` among them.
+      the properties with every fact the fact table derives from the resource's own
+      properties, each definite or ``UNKNOWN``, ``kind`` among them. The facts that
+      need other resources are added by ``link_facts``.
     - Any other ``AWS::BedrockAgentCore::*`` or ``aws_bedrockagentcore_*`` type: no
       type of its own and the one fact ``kind``, with the value the model has for a
       kind it does not describe.
 
     A fact is read from ``resolved``, never from the raw properties alone: an attribute
     whose state is unknown makes the fact unknown, and "not set" is said only where the
-    resolved properties show it. An enum value the vendored schema does not list makes
-    the fact unknown. A resource that is unknown as a whole (a transform writes it, its
+    resolved properties show it. An enum value the table does not list makes the fact
+    unknown. A resource that is unknown as a whole (a transform writes it, its
     properties are not a mapping, the resolution budget ran out) has every fact but
     ``kind`` unknown.
 
     The function is table-driven from ``threatcode.agentcore.tc_facts`` and the typed
-    model: no property path or enum value is written in it. It never raises; see the
-    module docstring for what a failure leaves behind. It does not change
-    ``properties``, and its cost is linear in the size of the resolved properties.
+    model: no property path of an AgentCore resource and no value of one of its enums
+    is written in this module. It never raises; see the module docstring for what a
+    failure leaves behind. It does not change ``properties``, and its cost is linear in
+    the size of the resolved properties.
     """
-    raise NotImplementedError("stream NORMALIZE: normalize")
+    kind = (
+        model.kind_of_cloudformation_type(source_type)
+        if dialect is Dialect.CLOUDFORMATION
+        else model.kind_of_terraform_type(source_type)
+    )
+    given: object = properties
+    if kind is None:
+        return Normalized(
+            None, without_facts(properties) if isinstance(given, dict) else properties
+        )
+    clean: dict[str, Any] = without_facts(properties) if isinstance(given, dict) else {}
+    try:
+        stored = with_facts(clean, _derive(dialect, kind, clean, resolved))
+    except Exception as error:  # the hook never raises: the failure becomes a fact
+        stored = with_facts(clean, _failed(kind, error))
+    listed = kind is not Kind.OTHER
+    return Normalized(model.resource_type(kind).terraform if listed else None, stored)
 
 
 def without_facts(properties: dict[str, Any]) -> dict[str, Any]:
@@ -250,3 +304,1045 @@ def with_facts(properties: dict[str, Any], facts: Mapping[str, FactValue]) -> di
     copy = dict(properties)
     copy[TC_KEY] = merged
     return copy
+
+
+# ---------------------------------------------------------------------------
+# Adapters over the resolved values
+# ---------------------------------------------------------------------------
+#
+# What a value of threatcode.ir.values means for a fact is decided here: which reasons
+# leave a value set, assigned or undetermined, what counts as text, as an entry of a
+# mapping and as a read of another resource. The code below this section walks a tree
+# through its four value classes and judges what it finds with these functions, so a
+# change to the reasons or to how a value says "unknown" is a change to this section.
+
+
+class _Presence(Enum):
+    """What the input shows about whether a property is set."""
+
+    # The input shows that nothing is set
+    ABSENT = "absent"
+    # A value is set, whatever it is
+    SET = "set"
+    # Terraform: the configuration assigns an expression whose value is known after apply
+    ASSIGNED = "assigned"
+    # The input does not show whether anything is set
+    UNDETERMINED = "undetermined"
+
+
+# The reasons for which a part of a scalar is unknown while a value is certainly there:
+# it is written in the template and CloudFormation fills it in when it deploys
+_A_VALUE_IS_SET: Final = frozenset(
+    {
+        UnknownReason.PARAMETER,
+        UnknownReason.IMPORT_VALUE,
+        UnknownReason.FIND_IN_MAP,
+        UnknownReason.DYNAMIC_REFERENCE,
+        UnknownReason.UNSUPPORTED_INTRINSIC,
+    }
+)
+# The reasons for which a Terraform value is unknown while the configuration assigns it
+_AN_EXPRESSION_IS_ASSIGNED: Final = frozenset(
+    {UnknownReason.EXPRESSION_NOT_IN_PLAN, UnknownReason.WRITE_ONLY}
+)
+# The reasons under which what an unknown part reads may be the value itself: a
+# Terraform plan records what an expression refers to and not its text. Under any other
+# reason a read is an input of a function, and the value is something else.
+_READS_MAY_BE_THE_VALUE: Final = frozenset(
+    {
+        UnknownReason.EXPRESSION_NOT_IN_PLAN,
+        UnknownReason.NO_UNKNOWN_MARKS,
+        UnknownReason.WRITE_ONLY,
+    }
+)
+# Every other reason, and every reason added later, leaves a value undetermined.
+
+
+def _text(value: Value | None) -> str | None:
+    """The text of a value the input states in full; None for anything else."""
+    return value.text if isinstance(value, Scalar) else None
+
+
+def _scalar_presence(value: Scalar) -> _Presence:
+    if not value.segments:
+        # An empty string is no value and does not show that nothing is set either
+        return _Presence.UNDETERMINED
+    presence = _Presence.SET
+    for segment in value.segments:
+        if isinstance(segment, Unknown):
+            if segment.reason in _AN_EXPRESSION_IS_ASSIGNED:
+                presence = _Presence.ASSIGNED
+            elif segment.reason not in _A_VALUE_IS_SET:
+                return _Presence.UNDETERMINED
+    return presence
+
+
+def _surely_there(member: Value | None) -> bool:
+    """Whether a member of a list or mapping is there, whatever is decided later.
+
+    A member that a condition may remove (``Fn::If`` with ``AWS::NoValue``) is not, and
+    neither is one that could not be read: it may be such a member.
+    """
+    if member is None:
+        return False
+    if isinstance(member, Choice):
+        return bool(member.options) and all(_surely_there(option) for option in member.options)
+    if isinstance(member, Scalar):
+        return _scalar_presence(member) is not _Presence.UNDETERMINED
+    return True
+
+
+def _presence(value: Value | None) -> _Presence:
+    """What a value that stands at a path shows about whether the property is set."""
+    if value is None:
+        return _Presence.ABSENT
+    if isinstance(value, Scalar):
+        return _scalar_presence(value)
+    if isinstance(value, Choice):
+        return _Presence.UNDETERMINED
+    members: Iterable[Value] = (
+        value.items if isinstance(value, ListValue) else (child for _, child in value.entries)
+    )
+    if any(_surely_there(member) for member in members):
+        return _Presence.SET
+    holds_nothing = not (value.items if isinstance(value, ListValue) else value.entries)
+    return _Presence.ABSENT if holds_nothing and value.rest is None else _Presence.UNDETERMINED
+
+
+def _entry(mapping: MapValue, key: str) -> tuple[bool, Value | None]:
+    """Whether a mapping lists ``key``, and what it holds there.
+
+    For a key it does not list, an open mapping holds the unknown part that stands at
+    that key (``MapValue.get``): a scalar of its own per key, never the ``rest`` itself,
+    so whether a key is listed is asked of the keys and not of what ``get`` returns.
+    """
+    held = mapping.get(key)
+    if mapping.rest is None:
+        return held is not None, held
+    return key in _listed_keys(mapping), held
+
+
+def _listed_keys(mapping: MapValue) -> frozenset[str]:
+    """The keys an open mapping lists, worked out once per mapping.
+
+    Asking for a key then costs one lookup however many keys the mapping lists, so a
+    reading of the table does not cost the size of the mapping it is looked up in.
+    """
+    found = _LISTED_KEYS.get(mapping)
+    if found is None:
+        found = frozenset(mapping.keys())
+        _LISTED_KEYS[mapping] = found
+    return found
+
+
+# Kept beside the mappings and not on them; an entry goes when its mapping does
+_LISTED_KEYS: Final[WeakKeyDictionary[MapValue, frozenset[str]]] = WeakKeyDictionary()
+
+
+def _nodes_read(value: Value | None) -> frozenset[str] | None:
+    """The addresses of the resources a scalar stands for; None when that cannot be told.
+
+    A node attribute among the segments is text of that resource (``Ref``,
+    ``Fn::GetAtt``, ``Fn::Sub``). What an unknown part reads counts only where the read
+    may be the value itself, which is how a Terraform plan shows a reference. A part
+    that CloudFormation fills in from outside the template (a parameter, an import)
+    names no resource, unless a function that is not followed computes it from one:
+    then what the property holds is not told. Neither is it for a part that could not
+    be read. Unknown reach (``AnyInstance``) stands beside the instance it was recorded
+    with and names no resource.
+    """
+    if not isinstance(value, Scalar):
+        return None
+    addresses: set[str] = set()
+    for segment in value.segments:
+        if isinstance(segment, NodeAttribute):
+            addresses.add(segment.address)
+        elif isinstance(segment, Unknown):
+            may_be_the_value = segment.reason in _READS_MAY_BE_THE_VALUE
+            if not may_be_the_value and segment.reason not in _A_VALUE_IS_SET:
+                return None
+            for read in segment.reads:
+                if isinstance(read, AnyInstance):
+                    continue
+                if not isinstance(read, NodeAttribute) or not may_be_the_value:
+                    return None
+                addresses.add(read.address)
+    return frozenset(addresses)
+
+
+def _literal_properties(properties: Mapping[str, Any]) -> MapValue:
+    """The properties of a resource whose parser resolves nothing: all that is set is known."""
+    unknowns = Unknowns("")
+    value = literal_value(properties, budget_for(properties), unknowns)
+    return value if isinstance(value, MapValue) else unreadable_properties("")
+
+
+# ---------------------------------------------------------------------------
+# Walking a path of the table through the resolved properties
+# ---------------------------------------------------------------------------
+
+# The path step that stands for every item of a list and every value of a mapping
+_EVERY: Final = "*"
+
+
+@dataclass(frozen=True)
+class _Leaf:
+    """What stands at the end of a path."""
+
+    presence: _Presence
+    value: Value | None = None
+    # False when the value is not what the input writes at the path: it stands for what
+    # an open container does not list, or the path leads below a value that is unknown
+    stated: bool = True
+
+
+@dataclass(frozen=True)
+class _OneOf:
+    """A condition decides between these when the input is deployed (``Fn::If``)."""
+
+    options: tuple[_Found, ...]
+
+
+@dataclass(frozen=True)
+class _Each:
+    """The path fans out over the members of a list or mapping; all of them apply.
+
+    ``open`` says that the input cannot show that there are no further members.
+    """
+
+    members: tuple[_Found, ...]
+    open: bool
+
+
+_Found = _Leaf | _OneOf | _Each
+
+_NOT_SET: Final = _Leaf(_Presence.ABSENT)
+
+
+def _find(
+    value: Value | None, steps: tuple[str, ...], position: int, blocks_are_lists: bool
+) -> _Found:
+    """What stands at ``steps[position:]`` below ``value``.
+
+    ``blocks_are_lists`` is the Terraform shape: a nested block is a list, so a name
+    that meets a list is looked up in each of its items.
+    """
+    if isinstance(value, Choice):
+        return _OneOf(
+            tuple(_find(option, steps, position, blocks_are_lists) for option in value.options)
+        )
+    if position == len(steps):
+        return _Leaf(_presence(value), value)
+    if value is None:
+        return _NOT_SET
+    step = steps[position]
+    if isinstance(value, MapValue):
+        if step == _EVERY:
+            children = (child for _, child in value.entries)
+            return _each(children, value.rest, steps, position + 1, blocks_are_lists)
+        stated, child = _entry(value, step)
+        if stated:
+            return _find(child, steps, position + 1, blocks_are_lists)
+        if value.rest is None:
+            return _NOT_SET
+        return _Leaf(_Presence.UNDETERMINED, value.rest, stated=False)
+    if isinstance(value, ListValue):
+        if step == _EVERY:
+            return _each(value.items, value.rest, steps, position + 1, blocks_are_lists)
+        if blocks_are_lists:
+            return _each(value.items, value.rest, steps, position, blocks_are_lists)
+    # A value of another shape than the path expects, a scalar or a CloudFormation list
+    # where a mapping belongs, or a value that is not known: what lies below it is not
+    # shown, and that is not the same as not set
+    return _Leaf(_Presence.UNDETERMINED, value, stated=False)
+
+
+def _each(
+    children: Iterable[Value],
+    rest: Scalar | None,
+    steps: tuple[str, ...],
+    position: int,
+    blocks_are_lists: bool,
+) -> _Found:
+    members = tuple(_find(child, steps, position, blocks_are_lists) for child in children)
+    if not members and rest is None:
+        return _NOT_SET
+    return _Each(members, rest is not None)
+
+
+def _fold(found: _Found, answer: Callable[[_Leaf], str]) -> str:
+    """One answer for everything a path leads to: that of its leaves when they all agree."""
+    if isinstance(found, _Leaf):
+        return answer(found)
+    if isinstance(found, _Each) and found.open:
+        return UNKNOWN
+    members = found.options if isinstance(found, _OneOf) else found.members
+    answers = {_fold(member, answer) for member in members}
+    return answers.pop() if len(answers) == 1 else UNKNOWN
+
+
+# ---------------------------------------------------------------------------
+# What one reading decides
+# ---------------------------------------------------------------------------
+
+
+class _No(Enum):
+    """The two ways in which a reading gives no fact value."""
+
+    # The reading decides nothing here and rules nothing out
+    SILENT = "silent"
+    # The input does not show what the reading would decide
+    UNDETERMINED = "undetermined"
+
+
+_Verdict = str | _No
+
+
+def _leaf_verdict(leaf: _Leaf, reading: Reading) -> _Verdict:
+    if leaf.presence is _Presence.ABSENT:
+        return reading.absent if reading.absent is not None else _No.SILENT
+    if leaf.presence is _Presence.UNDETERMINED:
+        return _No.UNDETERMINED
+    if leaf.presence is _Presence.ASSIGNED:
+        return reading.computed if reading.computed is not None else _No.UNDETERMINED
+    if reading.values:
+        text = _text(leaf.value)
+        for literal, fact_value in reading.values:
+            if literal == text:
+                return fact_value
+        # Not a literal, or one the table does not list
+        return _No.UNDETERMINED
+    return reading.present if reading.present is not None else _No.SILENT
+
+
+def _verdict(found: _Found, reading: Reading) -> _Verdict:
+    """What a reading decides for everything its path leads to."""
+    if isinstance(found, _Leaf):
+        return _leaf_verdict(found, reading)
+    if isinstance(found, _OneOf):
+        verdicts = {_verdict(option, reading) for option in found.options}
+        return verdicts.pop() if len(verdicts) == 1 else _No.UNDETERMINED
+    if found.open:
+        return _No.UNDETERMINED
+    decided: set[str] = set()
+    for member in found.members:
+        verdict = _verdict(member, reading)
+        if isinstance(verdict, str):
+            decided.add(verdict)
+        elif verdict is _No.UNDETERMINED:
+            return verdict
+    if not decided:
+        return _No.SILENT
+    return decided.pop() if len(decided) == 1 else _No.UNDETERMINED
+
+
+# ---------------------------------------------------------------------------
+# The table, compiled once
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Source:
+    """One reading of the table, with its path split into steps."""
+
+    reading: Reading
+    steps: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _Plan:
+    """How one fact of one kind is worked out in one dialect."""
+
+    fact: DerivedFact
+    sources: tuple[_Source, ...]
+    evaluate: _Evaluator
+
+
+class _View:
+    """The resolved properties of one resource, and the facts worked out from them so far."""
+
+    def __init__(self, root: Value | None, dialect: Dialect, plans: tuple[_Plan, ...]) -> None:
+        self._root = root
+        self._blocks_are_lists = dialect is Dialect.TERRAFORM
+        self._plans = {plan.fact.name: plan for plan in plans}
+        self._answers: dict[str, str] = {}
+
+    def found(self, source: _Source) -> _Found:
+        """What the path of a reading leads to."""
+        return _find(self._root, source.steps, 0, self._blocks_are_lists)
+
+    def fact(self, name: str) -> str:
+        """A fact of the resource, as the table writes its values; unknown when it has none."""
+        if name not in self._answers:
+            plan = self._plans.get(name)
+            # Unknown while it is being worked out, so that a fact cannot wait for itself
+            self._answers[name] = UNKNOWN
+            if plan is not None:
+                self._answers[name] = plan.evaluate(self, plan)
+        return self._answers[name]
+
+
+_Evaluator = Callable[[_View, _Plan], str]
+
+
+def _by_readings(view: _View, plan: _Plan) -> str:
+    """A fact its readings decide: definite when none is undetermined and all that decide agree."""
+    decided: set[str] = set()
+    for source in plan.sources:
+        verdict = _verdict(view.found(source), source.reading)
+        if isinstance(verdict, str):
+            decided.add(verdict)
+        elif verdict is _No.UNDETERMINED:
+            return UNKNOWN
+    return decided.pop() if len(decided) == 1 else UNKNOWN
+
+
+def _reference(view: _View, plan: _Plan) -> str:
+    """A reference fact: the address of the one resource of the input the property reads."""
+    addresses: set[str] = set()
+    for source in plan.sources:
+        read = _addresses(view.found(source))
+        if read is None:
+            return UNKNOWN
+        addresses |= read
+    return addresses.pop() if len(addresses) == 1 else UNKNOWN
+
+
+def _addresses(found: _Found) -> set[str] | None:
+    """The resources everything a path leads to reads; None when that cannot be told.
+
+    Under ``Fn::If`` these are the resources of every branch: a property that reads one
+    role in one branch and is not set in the other reads that role.
+    """
+    if isinstance(found, _Leaf):
+        if found.presence is _Presence.ABSENT:
+            return set()
+        nodes = _nodes_read(found.value) if found.stated else None
+        return None if nodes is None else set(nodes)
+    if isinstance(found, _Each) and found.open:
+        return None
+    collected: set[str] = set()
+    for member in found.options if isinstance(found, _OneOf) else found.members:
+        read = _addresses(member)
+        if read is None:
+            return None
+        collected |= read
+    return collected
+
+
+# -- jwt_issuer_only --------------------------------------------------------------------
+
+# The fact that says how callers are authenticated, which jwt_issuer_only builds on
+_INBOUND_AUTH: Final = "inbound_auth"
+
+
+def _holds_entry(found: _Found) -> bool | None:
+    """Whether a restriction of a JWT authorizer holds an entry; None when untold."""
+    if isinstance(found, _Leaf):
+        if found.presence is _Presence.ABSENT:
+            return False
+        if not found.stated:
+            return None
+        if isinstance(found.value, Scalar):
+            # Text where a list is expected is still an entry; anything else may be empty
+            return True if _text(found.value) else None
+        return True if found.presence is _Presence.SET else None
+    if isinstance(found, _OneOf):
+        answers = {_holds_entry(option) for option in found.options}
+        return answers.pop() if len(answers) == 1 else None
+    held = [_holds_entry(member) for member in found.members]
+    if True in held:
+        return True
+    return None if found.open or None in held else False
+
+
+def _jwt_issuer_only(view: _View, plan: _Plan) -> str:
+    """``Derivation.rule`` of jwt_issuer_only: no restriction beside the issuer."""
+    restrictions: list[bool | None] = []
+    for source in plan.sources:
+        holds = _holds_entry(view.found(source))
+        if holds and source.reading.present is not None:
+            return source.reading.present
+        restrictions.append(holds)
+    auth = view.fact(_INBOUND_AUTH)
+    if auth == UNKNOWN:
+        return UNKNOWN
+    if auth != model.InboundAuth.CUSTOM_JWT.value:
+        return tc_facts.FALSE
+    nothing_restricts = bool(restrictions) and all(holds is False for holds in restrictions)
+    return tc_facts.TRUE if nothing_restricts else UNKNOWN
+
+
+# -- has_literal_secret_env ---------------------------------------------------------------
+
+
+def _literal_secret_env(view: _View, plan: _Plan) -> str:
+    """``Derivation.rule`` of has_literal_secret_env: the detector of MCP_SECRET_IN_CONFIG."""
+    answers: set[str] = set()
+    for source in plan.sources:
+        reading = source.reading
+        answers.add(_fold(view.found(source), lambda leaf: _secret_in(leaf, reading)))
+    return answers.pop() if len(answers) == 1 else UNKNOWN
+
+
+def _secret_in(leaf: _Leaf, reading: Reading) -> str:
+    if leaf.presence is _Presence.ABSENT:
+        return reading.absent if reading.absent is not None else UNKNOWN
+    variables = leaf.value
+    if not leaf.stated or not isinstance(variables, MapValue):
+        return UNKNOWN
+    literals: dict[str, str] = {}
+    # Literals that are there under a condition only, and whether every other entry is
+    # shown to be no literal: a reference, a parameter, an expression that is assigned
+    conditional: list[dict[str, str]] = []
+    all_told = variables.rest is None
+    for name, value in variables.entries:
+        options = value.options if isinstance(value, Choice) else (value,)
+        for option in options:
+            text = _text(option)
+            if text is None:
+                written = isinstance(option, Scalar) and _surely_there(option)
+                all_told = all_told and (written or option is None)
+            elif isinstance(value, Choice):
+                conditional.append({name: text})
+            else:
+                literals[name] = text
+    if _literal_secret_keys(literals, "env"):
+        return tc_facts.TRUE
+    if not all_told or any(_literal_secret_keys(one, "env") for one in conditional):
+        return UNKNOWN
+    return tc_facts.FALSE
+
+
+# -- permits_everything -------------------------------------------------------------------
+
+_NOT_WRITTEN: Final = ""
+
+
+def _permits_everything(view: _View, plan: _Plan) -> str:
+    """``Derivation.rule`` of permits_everything: read the statement of the definition set."""
+    written = {
+        answer
+        for answer in (_fold(view.found(source), _statement_answer) for source in plan.sources)
+        if answer != _NOT_WRITTEN
+    }
+    return written.pop() if len(written) == 1 else UNKNOWN
+
+
+def _statement_answer(leaf: _Leaf) -> str:
+    if leaf.presence is _Presence.ABSENT:
+        return _NOT_WRITTEN
+    text = _text(leaf.value) if leaf.stated else None
+    return UNKNOWN if text is None else cedar_permits_everything(text)
+
+
+_OPENING: Final = "([{"
+_CLOSING: Final = ")]}"
+_ANNOTATION: Final = re.compile(r'@[A-Za-z_][A-Za-z0-9_]*\s*(?:\(\s*"(?:[^"\\]|\\.)*"\s*\))?\s*')
+_EFFECT: Final = re.compile(r"(permit|forbid)\b\s*")
+_CLAUSE: Final = re.compile(r"(?:when|unless)\b\s*")
+_SCOPE: Final = ("principal", "action", "resource")
+_PERMIT: Final = "permit"
+
+
+def cedar_permits_everything(text: str) -> str:
+    """Whether a Cedar statement holds a permit for every principal and every action.
+
+    The recognizer of ``permits_everything`` in the fact table: ``//`` comments outside
+    strings are dropped, the text is split into policies at each ``;`` outside strings
+    and brackets, and annotations in front of a policy are dropped. A policy is
+    recognized when it is ``permit`` or ``forbid``, a parenthesized scope of three
+    parts that start with ``principal``, ``action`` and ``resource``, and any number of
+    ``when { }`` and ``unless { }`` clauses.
+
+    True when every policy is recognized and one is a permit whose first two parts are
+    exactly ``principal`` and ``action`` and that has no clause. False when every
+    policy is recognized and none is such a permit. Unknown as soon as the text holds
+    anything that is not recognized: a statement may be Dogwood, a superset of Cedar,
+    in which such text can change what the recognized policies beside it mean. Every
+    valid Cedar policy is recognized, so for Cedar this is the rule of the table.
+    """
+    policies = _cedar_policies(text)
+    if not policies:
+        return UNKNOWN
+    permits_all = False
+    for policy in policies:
+        recognized = _recognize(policy)
+        if recognized is None:
+            return UNKNOWN
+        permits_all = permits_all or recognized
+    return tc_facts.TRUE if permits_all else tc_facts.FALSE
+
+
+def _cedar_policies(text: str) -> list[str] | None:
+    """The policies of a statement, without comments; None when the text does not split.
+
+    That is text in which a string or a bracket is not closed, or that goes on after
+    the last ``;``.
+    """
+    policies: list[str] = []
+    current: list[str] = []
+    closers: list[str] = []
+    position = 0
+    length = len(text)
+    while position < length:
+        char = text[position]
+        if char == '"':
+            end = _string_end(text, position)
+            if end < 0:
+                return None
+            current.append(text[position:end])
+            position = end
+            continue
+        if char == "/" and text.startswith("//", position):
+            end = text.find("\n", position)
+            position = length if end < 0 else end
+            continue
+        if char in _OPENING:
+            closers.append(_CLOSING[_OPENING.index(char)])
+        elif char in _CLOSING:
+            if not closers or closers.pop() != char:
+                return None
+        elif char == ";" and not closers:
+            policies.append("".join(current))
+            current = []
+            position += 1
+            continue
+        current.append(char)
+        position += 1
+    if closers or "".join(current).strip():
+        return None
+    return policies
+
+
+def _string_end(text: str, start: int) -> int:
+    """The position after the quote that closes the string opened at ``start``; -1 if none."""
+    position = start + 1
+    while position < len(text):
+        char = text[position]
+        if char == "\\":
+            position += 2
+        elif char == '"':
+            return position + 1
+        else:
+            position += 1
+    return -1
+
+
+def _closing(text: str, start: int) -> int:
+    """The position of the bracket that closes the one at ``start``; -1 if there is none."""
+    closers: list[str] = []
+    position = start
+    while position < len(text):
+        char = text[position]
+        if char == '"':
+            position = _string_end(text, position)
+            if position < 0:
+                return -1
+            continue
+        if char in _OPENING:
+            closers.append(_CLOSING[_OPENING.index(char)])
+        elif char in _CLOSING:
+            if not closers or closers.pop() != char:
+                return -1
+            if not closers:
+                return position
+        position += 1
+    return -1
+
+
+def _scope_parts(scope: str) -> list[str]:
+    """The parts of a policy scope: split at each comma outside strings and brackets."""
+    parts: list[str] = []
+    start = 0
+    position = 0
+    while position < len(scope):
+        char = scope[position]
+        if char == '"':
+            end = _string_end(scope, position)
+            position = len(scope) if end < 0 else end
+            continue
+        if char in _OPENING:
+            end = _closing(scope, position)
+            position = len(scope) if end < 0 else end + 1
+            continue
+        if char == ",":
+            parts.append(scope[start:position])
+            start = position + 1
+        position += 1
+    parts.append(scope[start:])
+    return parts
+
+
+def _recognize(policy: str) -> bool | None:
+    """Whether a recognized policy permits everything; None when it is not recognized."""
+    rest = policy.strip()
+    while rest.startswith("@"):
+        annotation = _ANNOTATION.match(rest)
+        if annotation is None:
+            return None
+        rest = rest[annotation.end() :]
+    effect = _EFFECT.match(rest)
+    if effect is None or not rest.startswith("(", effect.end()):
+        return None
+    close = _closing(rest, effect.end())
+    if close < 0:
+        return None
+    parts = [part.strip() for part in _scope_parts(rest[effect.end() + 1 : close])]
+    if len(parts) != len(_SCOPE):
+        return None
+    for part, word in zip(parts, _SCOPE):
+        following = part[len(word) : len(word) + 1]
+        if not part.startswith(word) or following.isalnum() or following == "_":
+            return None
+    rest = rest[close + 1 :].lstrip()
+    clauses = 0
+    while rest:
+        clause = _CLAUSE.match(rest)
+        if clause is None or not rest.startswith("{", clause.end()):
+            return None
+        close = _closing(rest, clause.end())
+        if close < 0:
+            return None
+        clauses += 1
+        rest = rest[close + 1 :].lstrip()
+    unconstrained = parts[0] == _SCOPE[0] and parts[1] == _SCOPE[1] and not clauses
+    return effect.group(1) == _PERMIT and unconstrained
+
+
+# -- allows_any_principal -----------------------------------------------------------------
+
+# The elements of an IAM policy document the fact reads, as AWS spells them; AWS refuses
+# an element name in another letter case and reads the value of Effect in any
+_STATEMENT: Final = "Statement"
+_EFFECT_ELEMENT: Final = "Effect"
+_ALLOW: Final = "allow"
+_DENY: Final = "deny"
+_PRINCIPAL: Final = "Principal"
+_NOT_PRINCIPAL: Final = "NotPrincipal"
+_AWS_PRINCIPAL: Final = "AWS"
+_CONDITION: Final = "Condition"
+_ANYONE: Final = "*"
+
+
+def _allows_any_principal(view: _View, plan: _Plan) -> str:
+    """``Derivation.rule`` of allows_any_principal: an Allow for everyone, unconditionally."""
+    answers = {_fold(view.found(source), _document_answer) for source in plan.sources}
+    return answers.pop() if len(answers) == 1 else UNKNOWN
+
+
+def _document_answer(leaf: _Leaf) -> str:
+    if leaf.presence is _Presence.ABSENT or not leaf.stated:
+        return UNKNOWN
+    document = policy_document(leaf.value)
+    if not isinstance(document, RenderedDocument):
+        return UNKNOWN
+    stated, statements = _entry(document.document, _STATEMENT)
+    if not stated:
+        return UNKNOWN
+    anyone = False
+    every_statement_read = True
+    members = elements(statements)
+    for member in members:
+        allows = (
+            _statement_allows_anyone(member.value) if isinstance(member.value, MapValue) else None
+        )
+        if allows and member.definite:
+            anyone = True
+        elif allows is not False:
+            every_statement_read = False
+    if anyone:
+        return tc_facts.TRUE
+    return tc_facts.FALSE if members and every_statement_read else UNKNOWN
+
+
+def _element(statement: MapValue, name: str) -> _Leaf | None:
+    """An element of a policy statement; None when a condition decides what it holds."""
+    found = _find(statement, (name,), 0, False)
+    return found if isinstance(found, _Leaf) else None
+
+
+def _statement_allows_anyone(statement: MapValue) -> bool | None:
+    """Whether a statement allows every principal with no condition; None when untold."""
+    effect = _element(statement, _EFFECT_ELEMENT)
+    written = _text(effect.value) if effect is not None and effect.stated else None
+    if written is None:
+        return None
+    if written.lower() == _DENY:
+        return False
+    if written.lower() != _ALLOW:
+        return None
+    excluded = _element(statement, _NOT_PRINCIPAL)
+    if excluded is None or excluded.presence is not _Presence.ABSENT:
+        return None
+    principal = _element(statement, _PRINCIPAL)
+    wildcard = _names_anyone(principal) if principal is not None else None
+    if not wildcard:
+        return wildcard
+    condition = _element(statement, _CONDITION)
+    unconditional = condition is not None and condition.presence is _Presence.ABSENT
+    # A wildcard under a condition is not judged: whether it narrows the caller is untold
+    return True if unconditional else None
+
+
+def _names_anyone(principal: _Leaf) -> bool | None:
+    """Whether a Principal element names everyone; None when that cannot be told."""
+    if not principal.stated or principal.presence is not _Presence.SET:
+        return None
+    value = principal.value
+    if isinstance(value, Scalar):
+        # The only principal that is written as bare text is the wildcard
+        return True if _text(value) == _ANYONE else None
+    if not isinstance(value, MapValue) or value.rest is not None:
+        return None
+    untold = False
+    for kind, named in value.entries:
+        for member in elements(named):
+            text = _text(member.value)
+            if text is None:
+                untold = True
+            elif text == _ANYONE:
+                if kind == _AWS_PRINCIPAL and member.definite:
+                    return True
+                untold = True
+    return None if untold else False
+
+
+_EVALUATORS: Final[Mapping[str, _Evaluator]] = MappingProxyType(
+    {
+        "jwt_issuer_only": _jwt_issuer_only,
+        "has_literal_secret_env": _literal_secret_env,
+        "permits_everything": _permits_everything,
+        "allows_any_principal": _allows_any_principal,
+    }
+)
+"""The facts whose ``Derivation.rule`` says more than their readings do, by name."""
+
+
+def _compile() -> Mapping[tuple[Dialect, Kind], tuple[_Plan, ...]]:
+    plans: dict[tuple[Dialect, Kind], tuple[_Plan, ...]] = {}
+    for dialect in Dialect:
+        for kind in Kind:
+            plans[(dialect, kind)] = tuple(
+                _Plan(
+                    fact=fact,
+                    sources=tuple(
+                        _Source(reading, tuple(reading.path.split(".")))
+                        for reading in fact.derivation(kind).of(dialect)
+                    ),
+                    evaluate=_EVALUATORS.get(
+                        fact.name,
+                        _reference if fact.type is FactType.REFERENCE else _by_readings,
+                    ),
+                )
+                for fact in tc_facts.facts_of_kind(kind)
+                if fact.deriver is Deriver.PARSER and fact.name != KIND_FACT
+            )
+    return MappingProxyType(plans)
+
+
+_PLANS: Final = _compile()
+
+
+def derivation_plan(dialect: Dialect, kind: Kind) -> tuple[tuple[DerivedFact, Reading], ...]:
+    """Every reading ``normalize`` follows for a kind in a dialect, with its fact.
+
+    For the checks that hold the normalizer to the vendored schemas
+    (``threatcode.agentcore.validators.check_schema_rows``).
+    """
+    return tuple(
+        (plan.fact, source.reading) for plan in _PLANS[(dialect, kind)] for source in plan.sources
+    )
+
+
+# ---------------------------------------------------------------------------
+# From the answers to the stored facts
+# ---------------------------------------------------------------------------
+
+_TRI_STATE: Final[Mapping[str, FactValue]] = MappingProxyType(
+    {tc_facts.TRUE: True, tc_facts.FALSE: False}
+)
+
+
+def _stored(fact: DerivedFact, answer: str) -> FactValue:
+    """An answer in the values of the table, as it is stored under ``_tc``.
+
+    What is stored is what the typed model reads back: a boolean or unknown for a
+    tri-state fact, one of its values or unknown for a fact with named values, an
+    address or unknown for a reference.
+    """
+    if fact.type is FactType.TRI_STATE:
+        return _TRI_STATE.get(answer, UNKNOWN)
+    if fact.type is FactType.ENUM:
+        return answer if answer in fact.values else UNKNOWN
+    return answer or UNKNOWN
+
+
+def _derive(
+    dialect: Dialect, kind: Kind, properties: dict[str, Any], resolved: MapValue | None
+) -> dict[str, FactValue]:
+    root = resolved if resolved is not None else _literal_properties(properties)
+    plans = _PLANS[(dialect, kind)]
+    view = _View(root, dialect, plans)
+    facts: dict[str, FactValue] = {KIND_FACT: kind.value}
+    for plan in plans:
+        facts[plan.fact.name] = _stored(plan.fact, view.fact(plan.fact.name))
+    return facts
+
+
+def _failed(kind: Kind, error: Exception) -> dict[str, FactValue]:
+    """The facts of a resource the normalizer failed on: its kind, and why nothing else."""
+    facts: dict[str, FactValue] = {KIND_FACT: kind.value}
+    for fact in tc_facts.facts_of_kind(kind):
+        if fact.deriver is Deriver.PARSER and fact.name != KIND_FACT:
+            facts[fact.name] = UNKNOWN
+    facts[PROBLEM_FACT] = (
+        f"the facts of this {kind.value} could not be derived, so nothing was evaluated on "
+        f"it: the normalizer failed with {type(error).__name__}"
+    )
+    return facts
+
+
+# ---------------------------------------------------------------------------
+# Facts that need other resources of the same input
+# ---------------------------------------------------------------------------
+
+
+class _Addressed(Protocol):
+    """What ``link_facts`` needs of a parsed resource."""
+
+    address: str
+    properties: dict[str, Any]
+
+
+def _attached_to_inbound_auth(
+    resource: model.Resource, others: Mapping[str, model.Resource]
+) -> str:
+    """``Derivation.rule`` of attached_to_inbound_auth, read through the typed model."""
+    unknown = model.InboundAuth.UNKNOWN.value
+    if not isinstance(resource, model.ResourcePolicy) or resource.attached_to is None:
+        return unknown
+    target = others.get(resource.attached_to)
+    if isinstance(target, model.RuntimeEndpoint):
+        target = others.get(target.runtime) if target.runtime is not None else None
+        if not isinstance(target, model.Runtime):
+            return unknown
+    if isinstance(target, (model.Runtime, model.Gateway)):
+        return target.inbound_auth.value
+    if isinstance(target, model.Memory):
+        # A memory has no authorizer property, so no inbound auth but SigV4
+        return model.InboundAuth.AWS_IAM.value
+    return unknown
+
+
+_GraphEvaluator = Callable[[model.Resource, Mapping[str, model.Resource]], str]
+
+_GRAPH_EVALUATORS: Final[Mapping[str, _GraphEvaluator]] = MappingProxyType(
+    {"attached_to_inbound_auth": _attached_to_inbound_auth}
+)
+"""The facts of AgentCore resources that need other resources of the input, by name.
+
+Each function gives the fact as the table writes its values."""
+
+
+class _TypedResources(Mapping[str, model.Resource]):
+    """The AgentCore resources of an input by address, each read into the typed model
+    when it is asked for: most are never asked for."""
+
+    def __init__(self, facts: Mapping[str, Mapping[str, object]]) -> None:
+        self._facts = facts
+        self._read: dict[str, model.Resource] = {}
+
+    def __getitem__(self, address: str) -> model.Resource:
+        if address not in self._read:
+            resource = model.resource_from_facts(self._facts[address])
+            if resource is None:
+                raise KeyError(address)
+            self._read[address] = resource
+        return self._read[address]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._facts)
+
+    def __len__(self) -> int:
+        return len(self._facts)
+
+
+def _graph_facts() -> Mapping[Kind, tuple[tuple[DerivedFact, _GraphEvaluator], ...]]:
+    return MappingProxyType(
+        {
+            kind: tuple(
+                (fact, _GRAPH_EVALUATORS[fact.name])
+                for fact in tc_facts.facts_of_kind(kind)
+                if fact.deriver is Deriver.GRAPH and fact.name in _GRAPH_EVALUATORS
+            )
+            for kind in Kind
+        }
+    )
+
+
+_GRAPH_FACTS: Final = _graph_facts()
+
+
+def link_facts(resources: Iterable[_Addressed]) -> list[Gap]:
+    """Add the facts that need other resources of the same input; say what failed.
+
+    Call it once per input, on the resources that went through ``normalize``. Each
+    AgentCore resource whose kind has such a fact gets a copy of its properties with
+    the fact added, definite or ``UNKNOWN``; no other resource is touched. A resource
+    is found by its address, so two resources with one address name neither.
+
+    Returns the gaps for the parser's ``ParsedOutput.gaps``: one
+    (``GapReason.FACTS_NOT_DERIVED``, with the first resource as its detail and their
+    number as its count), when the normalizer failed on resources of the input (they
+    carry ``PROBLEM_FACT``). The function never raises.
+    """
+    found = list(resources)
+    stored: dict[str, Mapping[str, object]] = {}
+    kinds: dict[str, Kind] = {}
+    twice: set[str] = set()
+    failed: list[tuple[str, str]] = []
+    for resource in found:
+        facts = model.facts_of(resource.properties)
+        if facts is None:
+            continue
+        problem = facts.get(PROBLEM_FACT)
+        if isinstance(problem, str):
+            failed.append((str(resource.address), problem))
+        kind = model.kind_of_facts(facts)
+        if kind is None:
+            continue
+        if resource.address in stored:
+            twice.add(resource.address)
+        stored[resource.address] = facts
+        kinds[resource.address] = kind
+    for address in twice:
+        del stored[address]
+    typed = _TypedResources(stored)
+    for resource in found:
+        if resource.address not in stored:
+            continue
+        added: dict[str, FactValue] = {}
+        for fact, evaluate in _GRAPH_FACTS[kinds[resource.address]]:
+            try:
+                added[fact.name] = _stored(fact, evaluate(typed[resource.address], typed))
+            except Exception:  # never raises: a fact that is not added reads as unknown
+                continue
+        if added:
+            try:
+                resource.properties = with_facts(resource.properties, added)
+            except (TypeError, ValueError):  # already linked with another answer
+                continue
+    if not failed:
+        return []
+    address, problem = failed[0]
+    return [
+        Gap(
+            GapReason.FACTS_NOT_DERIVED,
+            f"the AgentCore facts of {len(failed)} of {len(found)} resources could not be "
+            f"derived (the first is {address}: {problem}); these resources are reported as "
+            "not evaluated",
+            detail=address,
+            count=len(failed),
+        )
+    ]
