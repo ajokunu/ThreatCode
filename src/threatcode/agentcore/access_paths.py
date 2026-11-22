@@ -57,6 +57,7 @@ from threatcode.agentcore.access import (
 from threatcode.agentcore.access_adapters import NodeArns
 from threatcode.agentcore.access_iam import Questions
 from threatcode.agentcore.access_reach import Held, RoleReaches
+from threatcode.iam.policy import PolicyValue
 from threatcode.iam.roles import RoleAssembly, RoleModel, UnresolvedRole
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import (
@@ -148,6 +149,18 @@ class _Candidate:
     def row(self) -> tuple[str, str, str]:
         """What a row of the blast radius is sorted by: capability, target and role."""
         return self.held.capability.id, self.held.target.address, self.state.role.address
+
+    @property
+    def order(self) -> tuple[_OrderKey, str]:
+        """What orders the candidates of one entry: the order key of the path, then the role.
+
+        The order key ends in the destinations of the hops, so two candidates share it
+        only when the same hops end in a resource that runs as more than one role. An
+        entry acts with a role once, and a role holds a capability on a target once, so
+        no two candidates of one entry are equal in key and role: the order is total,
+        and which of two equals is reported never rests on where the walk found them.
+        """
+        return self.key, self.state.role.address
 
 
 # A row of the blast radius before it is made: whether no threat reports it, then its
@@ -491,7 +504,7 @@ class _Walker:
             by_goal.setdefault(goal, []).append(candidate)
         findings: list[_Candidate] = []
         for goal in by_goal:
-            ordered = sorted(by_goal[goal], key=lambda found: found.key)
+            ordered = sorted(by_goal[goal], key=lambda found: found.order)
             for candidate in ordered:
                 if self._is_finding(candidate, ordered):
                     findings.append(candidate)
@@ -508,6 +521,8 @@ class _Walker:
         opened = self._forwarded(entry)
         for path in opened:
             found.append((path.order_key(), path, (path.capability, path.target, "")))
+        # One finding per target and capability, and a forwarded path ends in a target
+        # of the gateway, which no capability of a role ends in: the keys are distinct
         found.sort(key=lambda entry_: entry_[0])
 
         paths: list[AttackPath] = []
@@ -603,6 +618,10 @@ class _Walker:
                 shared=self._is_shared(candidate.state.role),
                 into_agent=into_agent,
             )
+        # Only a way with fewer hops counts against this one. A way of the same length
+        # is its equal, and the first of the equals by ``_Candidate.order`` is the one
+        # reported: two interpreters that lead to one secret are one finding, and never
+        # none because each was held against the other.
         shorter = [other.path_certainty for other in ordered if other.hops < candidate.hops]
         without = max(shorter, key=lambda certainty: certainty.rank, default=None)
         return is_escalation_finding(
@@ -612,6 +631,23 @@ class _Walker:
             without=without,
             into_agent=into_agent,
         )
+
+
+def _written_out(graph: InfraGraph, arns: NodeArns) -> dict[str, PolicyValue]:
+    """The ARN of every node, written out, for telling which nodes are one resource.
+
+    Nodes for which the input states one and the same ARN are one resource under
+    several addresses (``Questions.same_resource``). A node whose ARN cannot be written
+    out is left out here and is nobody's twin: the failure is met again, and reported
+    as a gap of the role, where the node is asked about.
+    """
+    found: dict[str, PolicyValue] = {}
+    for address, node in graph.nodes.items():
+        try:
+            found[address] = arns.spelled(node)
+        except Exception:
+            continue
+    return found
 
 
 def run(
@@ -626,6 +662,12 @@ def run(
         return AccessAnalysis()
     source: NodeArns = arns if arns is not None else adapters.RoleArns()
     questions = Questions(analysis_premises(graph, arns=source))
+    questions.same_resource(_written_out(graph, source))
+    questions.no_arn_begins_as(
+        address
+        for address, node in graph.nodes.items()
+        if adapters.kind_of(node) in adapters.SEALED_KINDS
+    )
     policies = adapters.resource_policies(graph)
     reaches = RoleReaches(graph, roles, catalog, source, questions, policies)
     walker = _Walker(graph, roles, entries, reaches, catalog.get(OPEN_GATEWAY_CAPABILITY))

@@ -24,11 +24,13 @@ from threatcode.agentcore import (
     access_adapters,
     access_catalog,
     access_iam,
+    access_reach,
     capabilities,
 )
 from threatcode.agentcore.access import Gate, Relation
 from threatcode.agentcore.access_catalog import CatalogShapeError
 from threatcode.engine.hybrid import HybridEngine
+from threatcode.iam import roles as iam_roles
 from threatcode.iam.policy import PolicyValue, Unresolved
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import ThreatReport
@@ -212,6 +214,15 @@ class TestWhereAnActionIsAsked:
         assert memory.with_pass_role == ()
 
 
+def kind_of_arn(capability: str, text: PolicyValue | str) -> str | None:
+    """The kind of external target a literal ARN is for a capability of the real catalog."""
+    partition = iam.Binding(iam_roles.PARTITION_REFERENCE, "aws")
+    questions = access_iam.Questions(iam.Premises(bindings=(partition,)))
+    return access_reach.external_kind(
+        BY_ID[capability], PolicyValue.wrap(text), questions, iam.StepBudget()
+    )
+
+
 class TestALiteralArn:
     """A resource named by text is a target only when it has the form of one."""
 
@@ -225,15 +236,18 @@ class TestALiteralArn:
                 "arn:aws:secretsmanager:eu-west-1:111122223333:secret:db-AbCdEf",
                 "aws_secretsmanager_secret",
             ),
-            ("secrets.read", "*", None),
+            # Another partition than the one the input is in is never reached
+            ("memory.read", f"arn:aws-cn:{AC}:cn-north-1:111122223333:memory/notes-Ab12", None),
             (
                 "image.pull",
                 "arn:aws:ecr:us-east-1:111122223333:repository/team/app",
                 "aws_ecr_repository",
             ),
-            # The objects of a bucket are what is read, the bucket itself is not
+            # Text that can name a bucket. What is read are its objects: the place the
+            # action is asked on decides that the bucket itself grants nothing
             ("data.read", "arn:aws:s3:::partner-data/reports/q1.csv", "aws_s3_bucket"),
-            ("data.read", "arn:aws:s3:::partner-data", None),
+            ("data.read", "arn:aws:s3:::partner-data", "aws_s3_bucket"),
+            ("data.read", "arn:aws:sqs:us-east-1:111122223333:partner-data", None),
             (
                 "data.read",
                 "arn:aws:dynamodb:us-east-1:111122223333:table/orders",
@@ -263,7 +277,51 @@ class TestALiteralArn:
         ],
     )
     def test_its_kind(self, capability: str, text: str, kind: str | None) -> None:
-        assert BY_ID[capability].kind_of_arn(text) == kind
+        assert kind_of_arn(capability, text) == kind
+
+    @pytest.mark.parametrize(
+        ("capability", "service", "resource", "kind"),
+        [
+            ("secrets.read", "secretsmanager", "secret:db-AbCdEf", "aws_secretsmanager_secret"),
+            ("memory.read", AC, "memory/notes-Ab12", "memory"),
+            ("memory.read", AC, "gateway/partner-Ab12", None),
+            ("gateway.invoke", AC, "gateway/partner-Ab12", "gateway"),
+            ("runtime.exec", AC, "harness/h-Ab12", "harness"),
+        ],
+    )
+    def test_an_arn_written_with_the_references_of_the_stack_is_read_as_the_same_arn(
+        self, capability: str, service: str, resource: str, kind: str | None
+    ) -> None:
+        """``Fn::Sub`` with the partition, region and account: no text for a pattern to read."""
+        written = PolicyValue.of(
+            "arn:",
+            iam_roles.pseudo_parameter_segment("AWS::Partition"),
+            f":{service}:",
+            iam_roles.pseudo_parameter_segment("AWS::Region"),
+            ":",
+            iam_roles.pseudo_parameter_segment("AWS::AccountId"),
+            f":{resource}",
+        )
+
+        assert str(written) == arn(service, resource)
+        assert kind_of_arn(capability, written) == kind
+
+    def test_a_kind_without_a_known_arn_form_is_not_ruled_out(self) -> None:
+        class NoForm:
+            target_kinds = ("thing",)
+
+            def probe(self, kind: str) -> PolicyValue | None:
+                return None
+
+        questions = access_iam.Questions(iam.Premises())
+        unknown: Any = NoForm()
+
+        assert (
+            access_reach.external_kind(
+                unknown, PolicyValue.known("arn:aws:x:::y"), questions, iam.StepBudget()
+            )
+            == "thing"
+        )
 
 
 class TestAnEntryTheShapeCannotCarry:
@@ -1005,7 +1063,17 @@ class TestAnArnSomebodyTyped:
         report = scan(self.stack(RepositoryName="team/app"))
 
         assert self.reach(report) == [("App", "conditional")]
+        # A grant on exactly that repository, as one by reference is: no finding (F7)
+        assert paths(report) == {}
+
+    def test_on_a_role_two_agents_share_it_is_a_path_that_says_what_it_rests_on(self) -> None:
+        stack = self.stack(RepositoryName="team/app")
+        stack["Second"] = runtime("AgentRole")
+
+        report = scan(stack)
+
         path = paths(report)[("Agent", "App", "image.pull")]
+        assert path.certainty.value == "conditional"
         assert rests_on(path) == {
             (AssumptionKind.REFERENCE_VALUE, "pseudo:AWS::AccountId"),
             (AssumptionKind.REFERENCE_VALUE, "pseudo:AWS::Region"),

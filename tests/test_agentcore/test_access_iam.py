@@ -69,7 +69,10 @@ class TestShapes:
             (MEMORY_A, PatternShape(ANCHORED, "MemoryA", exact=True)),
             (under(MEMORY_A, "/*"), PatternShape(ANCHORED, "MemoryA", exact=False)),
             (under(MEMORY_A, ":alias"), PatternShape(ANCHORED, "MemoryA", exact=False)),
-            (under(MEMORY_A, "*"), PatternShape(PatternKind.GLOB)),
+            # A glob that begins as a node does says which node; it is still a glob
+            (under(MEMORY_A, "*"), PatternShape(PatternKind.GLOB, "MemoryA")),
+            (under(MEMORY_A, "-archive/*"), PatternShape(PatternKind.GLOB, "MemoryA")),
+            (PolicyValue.of("*", *MEMORY_A.segments), PatternShape(PatternKind.GLOB)),
             (PolicyValue((parameter_segment("Arn"),)), PatternShape(PatternKind.UNKNOWN)),
             (PolicyValue.unresolved(), PatternShape(PatternKind.UNKNOWN)),
             (
@@ -726,3 +729,235 @@ def test_the_resource_of_an_action_without_a_resource_type() -> None:
     assert EVERY_RESOURCE == PolicyValue.known("*")
     for name in access_iam.__all__:
         assert hasattr(access_iam, name), name
+
+
+def _asking(*bound: iam.Binding) -> Questions:
+    """Questions under the premises of an input that is deployed to the partition ``aws``."""
+    partition = iam.Binding(PARTITION_REFERENCE, "aws")
+    return Questions(iam.Premises(bindings=(partition, *bound)))
+
+
+def _form(resource: str, service: str = AC) -> PolicyValue:
+    """The ARN of a resource the input does not name: an anonymous name after ``resource``."""
+    written = pattern(service, resource)
+    return PolicyValue((*written.segments, Unresolved("", 0, literal=True)))
+
+
+class TestWhatAPatternIsConfinedTo:
+    """``Questions.confined_to``: the grants written for one node, however spelled (F7)."""
+
+    BUCKET = PolicyValue.of(
+        "arn:", PARTITION, ":s3:::", Unresolved("node:Data#name", 0, True, True)
+    )
+    TEXT = "arn:aws:s3:::agent-data"
+    NAMED = iam.Binding("node:Data#name", "agent-data")
+
+    @pytest.mark.parametrize(
+        ("written", "confined"),
+        [
+            (BUCKET, True),
+            (under(BUCKET, "/*"), True),
+            (under(BUCKET, "*"), True),
+            (under(BUCKET, "/reports/q1.csv"), True),
+            (PolicyValue.known(TEXT), True),
+            (PolicyValue.known(TEXT + "/*"), True),
+            (PolicyValue.known(TEXT + "*"), True),
+            (PolicyValue.known(TEXT + "-archive/*"), True),
+            (PolicyValue.known("arn:aws:s3:::agent-*"), False),
+            (PolicyValue.known("arn:aws:s3:::agent-dat?"), False),
+            (PolicyValue.known("arn:aws:s3:::other"), False),
+            (PolicyValue.known("arn:aws:s3:::*"), False),
+            (PolicyValue.known("*"), False),
+            (PolicyValue.of("*", *BUCKET.segments), False),
+            (PolicyValue((parameter_segment("Bucket"),)), False),
+        ],
+    )
+    def test_against_a_bucket_whose_name_the_input_states(
+        self, written: PolicyValue, confined: bool
+    ) -> None:
+        asking = _asking(self.NAMED)
+
+        assert asking.confined_to(written, self.BUCKET, StepBudget()) is confined
+
+    def test_text_does_not_name_a_node_whose_name_the_input_does_not_state(self) -> None:
+        asking = _asking()
+
+        assert not asking.confined_to(PolicyValue.known(self.TEXT), self.BUCKET, StepBudget())
+        assert asking.confined_to(under(self.BUCKET, "*"), self.BUCKET, StepBudget())
+
+    def test_a_pattern_that_writes_out_a_place_is_confined_if_the_input_is_there(self) -> None:
+        function = PolicyValue.of(
+            "arn:", PARTITION, ":lambda:", REGION, ":", ACCOUNT, ":function:helper"
+        )
+        typed = "arn:aws:lambda:us-east-1:123456789012:function:helper"
+        asking = _asking()
+
+        assert asking.confined_to(PolicyValue.known(typed), function, StepBudget())
+        assert asking.confined_to(PolicyValue.known(typed + ":*"), function, StepBudget())
+        assert not asking.confined_to(
+            PolicyValue.known(typed.replace("helper", "help*")), function, StepBudget()
+        )
+
+    def test_an_arn_whose_text_would_read_as_a_wildcard_confines_nothing(self) -> None:
+        asking = _asking(iam.Binding("node:Data#name", "agent-*"))
+
+        assert not asking.confined_to(under(self.BUCKET, "/*"), self.BUCKET, StepBudget())
+
+
+class TestWhatAPatternNames:
+    """``Questions.names``: whether a pattern can name a resource of an ARN form (F1)."""
+
+    MEMORY = _form("memory/")
+    SECRET = _form("secret:", "secretsmanager")
+    YES, NO, MAYBE = iam.Tri.YES, iam.Tri.NO, iam.Tri.MAYBE
+
+    @pytest.mark.parametrize(
+        ("written", "answer"),
+        [
+            ("*", YES),
+            ("arn:aws:bedrock-agentcore:*", YES),
+            ("arn:aws:*", YES),
+            ("arn:aws:bedrock-agentcore:*:*:memory/*", YES),
+            ("arn:aws:bedrock-agentcore:eu-west-1:111122223333:memory/*", YES),
+            ("arn:aws:bedrock-agentcore:eu-west-1:111122223333:*", YES),
+            ("arn:aws:bedrock-agentcore:*:*:mem?ry/*", YES),
+            ("arn:aws:bedrock-agentcore:*:*:gateway/*", NO),
+            ("arn:aws:bedrock-agentcore:*:*:memory", NO),
+            ("arn:aws:secretsmanager:*", NO),
+            ("arn:aws-cn:bedrock-agentcore:*:*:memory/*", NO),
+            # Some memories and not others: shown to name one by an example
+            ("arn:aws:bedrock-agentcore:*:*:memory/prod-*", YES),
+            ("arn:aws:bedrock-agentcore:*:*:memory/*-prod", YES),
+            ("arn:aws:bedrock-agentcore:us-east-1:111122223333:memory/pro?-*", YES),
+            # A name with a slash in it, a path under a memory: not shown, not ruled out
+            ("arn:aws:bedrock-agentcore:*:*:memory/team/*", MAYBE),
+            ("arn:aws:bedrock-agentcore:*:*:memory/*/records/*", MAYBE),
+            ("arn:aws:bedrock-agentcore:us-*", MAYBE),
+            ("arn:aws:bedrock-agentcore:eu-west-1:111122223333:memory/notes-0123456789", MAYBE),
+            ("*-prod-*", MAYBE),
+        ],
+    )
+    def test_against_the_form_of_a_memory(self, written: str, answer: iam.Tri) -> None:
+        assert _asking().names(PolicyValue.known(written), self.MEMORY, StepBudget()) is answer
+
+    def test_a_pattern_written_with_the_place_of_the_stack(self) -> None:
+        asking = _asking()
+
+        assert asking.names(pattern(AC, "memory/*"), self.MEMORY, StepBudget()) is self.YES
+        assert asking.names(pattern(AC, "gateway/*"), self.MEMORY, StepBudget()) is self.NO
+        assert asking.names(pattern(AC, "memory/*"), self.SECRET, StepBudget()) is self.NO
+
+    def test_a_wildcard_runs_across_the_colon_of_a_resource_path(self) -> None:
+        asking = _asking()
+
+        for written in ("arn:aws:secretsmanager:*", "arn:aws:secretsmanager:*:*:secret:*"):
+            value = PolicyValue.known(written)
+            assert asking.names(value, self.SECRET, StepBudget()) is self.YES
+
+    def test_a_star_that_ends_a_pattern_reaches_what_lies_under_such_a_resource(self) -> None:
+        asking = _asking()
+        endpoint = PolicyValue.of(
+            *_form("runtime/").segments, "/runtime-endpoint/", Unresolved("", 0, True)
+        )
+        objects = PolicyValue.of(
+            "arn:", PARTITION, ":s3:::", Unresolved("", 0, True), "/", Unresolved("", 0, True)
+        )
+
+        assert str(endpoint).endswith(":runtime/<unresolved>/runtime-endpoint/<unresolved>")
+        for written, form in (
+            ("arn:aws:bedrock-agentcore:*:*:runtime/prod-*", endpoint),
+            ("arn:aws:s3:::logs-*", objects),
+            ("arn:aws:s3:::logs-archive/*", objects),
+        ):
+            assert asking.names(PolicyValue.known(written), form, StepBudget()) is self.YES
+        # The other way round, a pattern for the endpoints is not shown to name a runtime
+        deeper = PolicyValue.known("arn:aws:bedrock-agentcore:*:*:runtime/*/runtime-endpoint/*")
+        assert asking.names(deeper, _form("runtime/"), StepBudget()) is self.MAYBE
+
+    def test_whether_a_pattern_covers_every_resource_of_a_form(self) -> None:
+        asking = _asking()
+        memories = PolicyValue.known("arn:aws:bedrock-agentcore:*:*:memory/*")
+        some = PolicyValue.known("arn:aws:bedrock-agentcore:*:*:memory/prod-*")
+        gateways = PolicyValue.known("arn:aws:bedrock-agentcore:*:*:gateway/*")
+
+        for excluded in (False, True):
+            assert asking.covers(memories, self.MEMORY, StepBudget(), excluded=excluded)
+            assert not asking.covers(some, self.MEMORY, StepBudget(), excluded=excluded)
+            assert not asking.covers(gateways, self.MEMORY, StepBudget(), excluded=excluded)
+
+    def test_text_the_input_does_not_state_is_not_decided(self) -> None:
+        stack_name = Unresolved("pseudo:AWS::StackName", 0, literal=True)
+        written = PolicyValue.of("arn:aws:bedrock-agentcore:*:*:", stack_name, "/*")
+
+        assert _asking().names(written, self.MEMORY, StepBudget()) is self.MAYBE
+        assert _asking().names(written, self.SECRET, StepBudget()) is self.NO
+
+
+class TestNodesThatAreOneResource:
+    """``Questions.same_resource``: only an ARN the input states in full makes two nodes one."""
+
+    def test_which_nodes_are_one_resource(self) -> None:
+        text = "arn:aws:s3:::orders"
+        asking = _asking()
+
+        asking.same_resource(
+            {
+                "Typed": PolicyValue.known(text),
+                "WithThePartition": PolicyValue.of("arn:", PARTITION, ":s3:::orders"),
+                "Another": PolicyValue.known("arn:aws:s3:::invoices"),
+                # Nothing is known of these two: equal as values, and no one resource
+                "UnknownA": PolicyValue.unresolved(),
+                "UnknownB": PolicyValue.unresolved(),
+                # Each holds its own reference: its own resource
+                "MemoryA": MEMORY_A,
+                "MemoryB": MEMORY_B,
+            }
+        )
+
+        about = {name: asking._about(name, frozenset(), False).same for name in asking._same}
+        assert about == {
+            "Typed": frozenset({"WithThePartition"}),
+            "WithThePartition": frozenset({"Typed"}),
+        }
+        assert asking._about("UnknownA", frozenset(), False).same == frozenset()
+        assert asking._about("MemoryA", frozenset(), False).same == frozenset()
+
+    def test_a_pattern_anchored_to_one_of_them_is_kept_for_the_other(self) -> None:
+        asked = access_iam._Asked("Second", same=frozenset({"First"}))
+
+        assert asked.keeps((frozenset({"First"}), True))
+        assert not asked.keeps((frozenset({"Third"}), True))
+        assert not access_iam._Asked("Second").keeps((frozenset({"First"}), True))
+
+
+class TestAnArnAndAWildcard:
+    """``_anchor_of``: the ARN of a node no other ARN begins with, followed by a wildcard."""
+
+    RUNTIME = PolicyValue((Unresolved("node:RuntimeA#arn", 5, True, True),))
+
+    def test_it_is_anchored_to_a_node_no_other_arn_begins_as(self) -> None:
+        written = under(self.RUNTIME, "*")
+
+        assert access_iam._anchor_of(written) is None
+        assert access_iam._anchor_of(written, frozenset({"RuntimeA"})) == (
+            frozenset({"RuntimeA"}),
+            None,
+        )
+        assert access_iam._anchor_of(written, frozenset({"RuntimeB"})) is None
+
+    def test_only_the_arn_reference_itself_counts(self) -> None:
+        sealed = frozenset({"MemoryA"})
+
+        # Spelled out around the id, or with text before it: not said to be the ARN
+        assert access_iam._anchor_of(under(MEMORY_A, "*"), sealed) is None
+        assert access_iam._anchor_of(PolicyValue.of("x", *self.RUNTIME.segments, "*")) is None
+
+    def test_such_a_pattern_is_about_the_node_and_what_lies_under_it(self) -> None:
+        anchor = (frozenset({"RuntimeA"}), None)
+
+        assert access_iam._Asked("RuntimeA").keeps(anchor)
+        assert access_iam._Asked("RuntimeA", under=True).keeps(anchor)
+        assert not access_iam._Asked("RuntimeB").keeps(anchor)
+        assert not access_iam._Asked("RuntimeB", under=True).keeps(anchor)
+        # What lies under a parent of what is asked about is still matched by it
+        assert access_iam._Asked("Endpoint", frozenset({"RuntimeA"})).keeps(anchor)

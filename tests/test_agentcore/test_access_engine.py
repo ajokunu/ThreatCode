@@ -10,8 +10,15 @@ import pytest
 
 from tests.test_agentcore.test_access_fakes import CATALOG, Stack
 from tests.test_agentcore.test_access_shapes import shared_wildcard_role
-from threatcode.agentcore import access_adapters, access_phase
+from threatcode.agentcore import (
+    access_adapters,
+    access_paths,
+    access_phase,
+    access_reach,
+    access_threats,
+)
 from threatcode.agentcore.normalize import PROBLEM_FACT, TC_KEY
+from threatcode.cli import cli
 from threatcode.engine.hybrid import NOT_EVALUABLE_RULE_ID, HybridEngine
 from threatcode.iam.roles import RoleAssembly
 from threatcode.ir.graph import InfraGraph
@@ -21,7 +28,13 @@ from threatcode.models.report import (
     NotEvaluableReason,
     ThreatReport,
 )
-from threatcode.models.threat import ROLE_NOT_EVALUABLE_RULE_ID, ThreatSource
+from threatcode.models.threat import (
+    ROLE_NOT_EVALUABLE_RULE_ID,
+    UNSCOPED_GRANT_RULE_PREFIX,
+    Severity,
+    Threat,
+    ThreatSource,
+)
 from threatcode.parsers import detect_and_parse
 from threatcode.parsers.base import ParsedOutput, ParsedResource
 
@@ -217,6 +230,274 @@ class TestWithAgents:
         ]
         assert report.incomplete
         assert report.unanalyzed() == report.not_evaluable
+
+
+SHARED = FIXTURES / "agentcore" / "shared_wildcard_role" / "template.json"
+BILLING = "BillingAgentRuntimeB8EACD0B"
+SUPPORT = "SupportAgentRuntime36676EF7"
+AGENT_ROLE = "AgentRoleF4A42D6B"
+
+
+class InjectedError(RuntimeError):
+    """What a defect of the analysis raises in these tests."""
+
+
+def failing(*_: Any, **__: Any) -> Any:
+    raise InjectedError("injected for the test")
+
+
+def shared() -> InfraGraph:
+    return InfraGraph.from_parsed(detect_and_parse(SHARED))
+
+
+def other_threats(report: ThreatReport) -> list[tuple[str, str]]:
+    """What the phases before the access phase found: rule and boundary threats."""
+    return sorted(
+        (threat.rule_id, threat.resource_address)
+        for threat in report.threats
+        if threat.source is not ThreatSource.PATH
+    )
+
+
+def not_analyzed(report: ThreatReport) -> dict[str, list[str]]:
+    """The addresses whose analysis failed, each with the details of its gaps."""
+    found: dict[str, list[str]] = {}
+    for gap in report.not_evaluable:
+        if gap.reason is NotEvaluableReason.ANALYSIS_ERROR:
+            assert gap.kind is NotEvaluableKind.ROLE
+            found.setdefault(gap.address, []).append(gap.detail)
+    return found
+
+
+def info_findings(report: ThreatReport) -> set[str]:
+    return {
+        threat.resource_address
+        for threat in report.threats
+        if threat.rule_id == ROLE_NOT_EVALUABLE_RULE_ID and threat.severity == Severity.INFO
+    }
+
+
+@pytest.fixture(scope="module")
+def clean() -> ThreatReport:
+    """The report of the shared role fixture when nothing fails."""
+    return HybridEngine().analyze(shared())
+
+
+class TestAFailureInThePhase:
+    """A defect in the access phase is a gap every report shows (review, item 6).
+
+    Each test injects a fault at one stage of the phase and runs the real engine on a
+    real template. Whatever fails, the scan does not crash, the findings of the other
+    phases are all there, and the report is incomplete: it never reads as clean.
+    """
+
+    # Where the analysis as a whole can fail: nothing is known of any agent then
+    WHOLE = [
+        (access_adapters, "default_catalog"),
+        (access_adapters, "graph_roles"),
+        (access_paths, "analysis_premises"),
+        (access_adapters, "resource_policies"),
+        (access_paths, "RoleReaches"),
+        (access_paths, "_Walker"),
+    ]
+
+    @pytest.mark.parametrize(
+        ("module", "name"), WHOLE, ids=[f"{module.__name__}.{name}" for module, name in WHOLE]
+    )
+    def test_a_failure_of_the_analysis_lists_every_agent_as_not_analyzed(
+        self, monkeypatch: pytest.MonkeyPatch, clean: ThreatReport, module: Any, name: str
+    ) -> None:
+        monkeypatch.setattr(module, name, failing)
+
+        report = HybridEngine().analyze(shared())
+
+        assert other_threats(report) == other_threats(clean)
+        assert report.incomplete
+        gaps = not_analyzed(report)
+        assert sorted(gaps) == [BILLING, SUPPORT]
+        for details in gaps.values():
+            assert details == ["the access analysis failed: InjectedError: injected for the test"]
+        # One finding of severity info per agent, so that every format shows the gap
+        assert info_findings(report) == {BILLING, SUPPORT}
+        assert [(radius.agent, radius.truncated) for radius in report.agent_blast_radius] == [
+            (BILLING, True),
+            (SUPPORT, True),
+        ]
+        assert all(radius.reach == () for radius in report.agent_blast_radius)
+        assert all(radius.not_evaluable for radius in report.agent_blast_radius)
+        # Nothing was worked out, so nothing is claimed
+        assert not [threat for threat in report.threats if threat.path is not None]
+
+    def test_when_the_entry_points_cannot_be_read_every_agent_is_named_by_its_kind(
+        self, monkeypatch: pytest.MonkeyPatch, clean: ThreatReport
+    ) -> None:
+        monkeypatch.setattr(access_paths, "entry_points", failing)
+        monkeypatch.setattr(access_phase, "entry_points", failing)
+
+        report = HybridEngine().analyze(shared())
+
+        assert other_threats(report) == other_threats(clean)
+        assert report.incomplete
+        assert sorted(not_analyzed(report)) == [BILLING, SUPPORT]
+        assert info_findings(report) == {BILLING, SUPPORT}
+
+    def test_a_failure_on_one_role_leaves_the_other_roles_and_agents_as_they_are(
+        self, monkeypatch: pytest.MonkeyPatch, clean: ThreatReport
+    ) -> None:
+        evaluate = access_reach.RoleReaches._capability
+
+        def on_one_role(self: Any, asked: Any, capability: Any) -> Any:
+            if asked.role.address == AGENT_ROLE and capability.id == "memory.write":
+                raise InjectedError("injected for the test")
+            return evaluate(self, asked, capability)
+
+        monkeypatch.setattr(access_reach.RoleReaches, "_capability", on_one_role)
+
+        report = HybridEngine().analyze(shared())
+
+        assert other_threats(report) == other_threats(clean)
+        assert report.incomplete
+        assert list(not_analyzed(report)) == [AGENT_ROLE]
+        # What was worked out before the failure is reported, and it is a lower bound
+        found = {threat.path.capability for threat in report.threats if threat.path is not None}
+        assert "runtime.invoke" in found and "memory.read" in found
+        assert "memory.write" not in found
+
+    def test_a_path_that_cannot_be_written_takes_no_other_finding_with_it(
+        self, monkeypatch: pytest.MonkeyPatch, clean: ThreatReport
+    ) -> None:
+        write = access_threats._path_threat
+
+        def one_fails(path: Any, *rest: Any) -> Threat:
+            if path.entry == BILLING and path.capability == "memory.read":
+                raise InjectedError("injected for the test")
+            return write(path, *rest)
+
+        monkeypatch.setattr(access_threats, "_path_threat", one_fails)
+
+        report = HybridEngine().analyze(shared())
+
+        assert other_threats(report) == other_threats(clean)
+        written = [threat for threat in report.threats if threat.path is not None]
+        assert len(written) == 9
+        assert report.incomplete
+        (detail,) = not_analyzed(report)[BILLING]
+        assert detail.startswith("writing the finding for memory.read on ")
+        assert detail.endswith("failed: InjectedError: injected for the test")
+        assert info_findings(report) == {BILLING}
+        # The role-level findings and the blast radius are as they were
+        assert (
+            len([t for t in report.threats if t.rule_id.startswith(UNSCOPED_GRANT_RULE_PREFIX)])
+            == 5
+        )
+        assert report.agent_blast_radius == clean.agent_blast_radius
+
+    def test_a_role_level_finding_that_cannot_be_written_is_a_gap_of_its_role(
+        self, monkeypatch: pytest.MonkeyPatch, clean: ThreatReport
+    ) -> None:
+        monkeypatch.setattr(access_threats, "_unscoped_threat", failing)
+
+        report = HybridEngine().analyze(shared())
+
+        assert other_threats(report) == other_threats(clean)
+        assert len([threat for threat in report.threats if threat.path is not None]) == 10
+        assert report.incomplete
+        assert len(not_analyzed(report)[AGENT_ROLE]) == 1
+        assert "the unscoped grant of" in not_analyzed(report)[AGENT_ROLE][0]
+        assert info_findings(report) == {AGENT_ROLE}
+
+    def test_when_the_finding_about_a_gap_cannot_be_written_the_gap_is_still_listed(
+        self, monkeypatch: pytest.MonkeyPatch, clean: ThreatReport
+    ) -> None:
+        monkeypatch.setattr(access_paths, "analysis_premises", failing)
+        monkeypatch.setattr(access_threats, "_not_evaluable_threat", failing)
+
+        report = HybridEngine().analyze(shared())
+
+        assert other_threats(report) == other_threats(clean)
+        assert info_findings(report) == set()
+        # The list is what the exit code reads, and it holds both agents
+        assert sorted(not_analyzed(report)) == [BILLING, SUPPORT]
+        assert report.incomplete
+
+    def test_a_resource_the_check_fails_on_is_listed_as_not_evaluated(
+        self, monkeypatch: pytest.MonkeyPatch, clean: ThreatReport
+    ) -> None:
+        check = access_phase.could_not_be_read
+
+        def on_one_resource(node: Any) -> Any:
+            if node.id == BILLING:
+                raise InjectedError("injected for the test")
+            return check(node)
+
+        monkeypatch.setattr(access_phase, "could_not_be_read", on_one_resource)
+
+        report = HybridEngine().analyze(shared())
+
+        assert other_threats(report) == other_threats(clean)
+        assert len([threat for threat in report.threats if threat.path is not None]) == 10
+        assert [
+            (gap.address, gap.kind, gap.reason, gap.detail) for gap in report.not_evaluable
+        ] == [
+            (
+                BILLING,
+                NotEvaluableKind.RESOURCE,
+                NotEvaluableReason.PROPERTIES_UNREADABLE,
+                "the resource could not be checked: InjectedError: injected for the test",
+            )
+        ]
+        assert report.incomplete
+
+    def test_a_failure_nothing_accounts_for_still_leaves_the_scan_incomplete(
+        self, monkeypatch: pytest.MonkeyPatch, clean: ThreatReport
+    ) -> None:
+        monkeypatch.setattr(access_threats, "render_each", failing)
+
+        report = HybridEngine().analyze(shared())
+
+        assert other_threats(report) == other_threats(clean)
+        assert sorted(not_analyzed(report)) == [BILLING, SUPPORT]
+        assert report.incomplete
+
+    def test_a_graph_without_an_agent_has_nothing_that_was_not_analyzed(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(access_adapters, "default_catalog", failing)
+        graph = InfraGraph.from_parsed(detect_and_parse(FIXTURES / "terraform/simple_s3.plan.json"))
+
+        report = HybridEngine().analyze(graph)
+
+        # No agent, so there was nothing to analyze: the report is what it always was
+        assert report.not_evaluable == [] and report.agent_blast_radius == []
+        assert not report.incomplete
+
+    def test_the_scan_ends_with_the_exit_code_of_an_incomplete_scan(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(access_paths, "analysis_premises", failing)
+        code = 0
+        try:
+            cli.main(
+                args=["scan", str(SHARED), "--no-llm"],
+                prog_name="threatcode",
+                standalone_mode=False,
+            )
+        except SystemExit as exit_:
+            code = exit_.code if isinstance(exit_.code, int) else 1
+        captured = capsys.readouterr()
+
+        assert code == 3
+        assert BILLING in captured.err and SUPPORT in captured.err
+        assert "2 agents, 0 attack paths, 2 roles not evaluable" in captured.err
+
+    def test_the_phase_itself_never_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(access_threats, "render_each", failing)
+        monkeypatch.setattr(access_phase, "_not_analyzed", failing)
+        report = ThreatReport()
+
+        assert access_phase.run(shared(), report) == []
+        (gap,) = report.not_evaluable
+        assert gap.reason is NotEvaluableReason.ANALYSIS_ERROR and report.incomplete
 
 
 class TestBeforeTheOtherStreamsLand:

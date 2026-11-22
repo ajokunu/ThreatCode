@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Protocol
 
 from threatcode.agentcore import capabilities, model, snapshots, tc_facts
+from threatcode.agentcore.access_iam import GENERATED_SUFFIX
 from threatcode.agentcore.normalize import KIND_FACT, PROBLEM_FACT, TC_KEY, UNKNOWN
 from threatcode.iam import identity
 from threatcode.iam import roles as iam_roles
@@ -61,6 +62,7 @@ __all__ = [
     "NO_INBOUND_AUTH",
     "OPTIONAL_ROLE_KINDS",
     "RUNTIME",
+    "SEALED_KINDS",
     "AttachedPolicies",
     "EmptyCatalog",
     "ForwardedTo",
@@ -95,6 +97,22 @@ BROWSER: Final = model.Kind.BROWSER.value
 AGENT_KINDS: Final = frozenset(kind.value for kind in model.AGENT_KINDS)
 # The kinds whose execution role is optional and that carry `has_execution_role`
 OPTIONAL_ROLE_KINDS: Final = frozenset(kind.value for kind in model.OPTIONAL_ROLE_KINDS)
+
+# The kinds whose id no id of the same type begins: the vendored CloudFormation schema
+# documents each as a name without a hyphen, a hyphen and ten letters or digits
+# (``[a-zA-Z][a-zA-Z0-9_]{0,99}-[a-zA-Z0-9]{10}`` for a runtime), so one id is never
+# another one with more after it, and the ARN of such a resource followed by a wildcard
+# matches that resource and what lies under it only. A memory, a gateway and a policy
+# engine are not among them: their names may hold a hyphen or their suffix an
+# underscore, so ``a-0123456789`` can begin ``a-0123456789-abcdefghij``.
+SEALED_KINDS: Final = frozenset(
+    {
+        model.Kind.RUNTIME.value,
+        model.Kind.HARNESS.value,
+        model.Kind.CODE_INTERPRETER.value,
+        model.Kind.BROWSER.value,
+    }
+)
 
 INBOUND_AUTH_FACT: Final = "inbound_auth"
 HAS_EXECUTION_ROLE_FACT: Final = "has_execution_role"
@@ -334,6 +352,10 @@ def _parent_facts() -> Mapping[str, str]:
 
 
 _PARENT_FACTS: Final[Mapping[str, str]] = _parent_facts()
+# The IAM resource types whose id is the name the input gives followed by a hyphen and
+# characters AWS adds, and the property that states that name in either dialect. The
+# id of a secret is its name and six characters (identity table: ``name-suffix``).
+_SUFFIXED: Final[Mapping[str, tuple[str, ...]]] = {"secretsmanager:Secret": ("Name", "name")}
 # The property that states the path of a role or a managed policy, in either dialect
 _PATH_PROPERTIES: Final = ("Path", "path")
 # The IAM resource types whose ARN holds a path, and the text the path follows
@@ -397,6 +419,13 @@ class RoleArns:
     text (``RoleName``, ``function_name``), ``bindings`` also binds the name reference
     to that text, so that an ARN somebody typed with the name in it meets, or provably
     misses, the node.
+
+    The id of a secret is the name the input gives it and six characters AWS adds.
+    Where the input states that name as text, the ARN is written with the name and a
+    reference for those characters (``access_iam.GENERATED_SUFFIX``), so that a grant
+    on ``secret:<name>-??????``, the way AWS documents to name one secret, is seen to
+    be a grant on that secret. A secret whose name the input does not state as text
+    keeps one reference for its whole id.
 
     Two things are not written out, and such a node keeps the one reference it has:
     the ARN of a role or managed policy whose path the input does not state as text,
@@ -467,6 +496,29 @@ class RoleArns:
         before_path = _PATHED.get(resource)
         if before_path is not None:
             return self._with_path(node, written, arn, before_path)
+        if resource in _SUFFIXED:
+            return self._with_suffix(node, written, named[own], _SUFFIXED[resource])
+        return written
+
+    @staticmethod
+    def _with_suffix(
+        node: InfraNode, written: PolicyValue, own: Segment, properties: Sequence[str]
+    ) -> PolicyValue:
+        """The ARN of a resource whose id is its stated name and characters AWS adds.
+
+        The name as text, a hyphen, and one reference for the added characters. Where
+        the input does not state the name as text the id stays the one reference it is.
+        """
+        for name in properties:
+            value = node.attribute((name,))
+            text = value.text if isinstance(value, ir.Scalar) else None
+            if text:
+                shape = iam_roles.AttributeShape(GENERATED_SUFFIX, literal=True, colons=0)
+                suffix = iam_roles.node_attribute_segment(node.id, shape)
+                parts: list[str | Segment] = []
+                for segment in written.segments:
+                    parts.extend([f"{text}-", suffix] if segment == own else [segment])
+                return PolicyValue.of(*parts)
         return written
 
     @staticmethod

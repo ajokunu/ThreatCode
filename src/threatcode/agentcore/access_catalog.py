@@ -14,7 +14,10 @@ What becomes what:
   resource type the actions are checked against is not the node itself, the node is
   asked about in another place (``access.Place``): the objects of a bucket lie under
   the bucket, the endpoint of a runtime under the runtime, the engine of a policy above
-  it. The places follow from the ARN formats of the vendored service reference.
+  it. The places follow from the ARN formats of the vendored service reference, and so
+  does the ARN of a node of the kind that the input does not name
+  (``access.Capability.probe``): the format of the node with an anonymous segment for
+  every name, against which a wildcard is held to learn whether it can name such a node.
 - A requirement on the target is an ``access.ActionGroup`` with the actions that count
   on a target of that kind (``capabilities.actions_on``), and with what the catalog
   says of an action without a resource type (``unlisted``) and of an update that names
@@ -49,7 +52,6 @@ from types import MappingProxyType
 from typing import Any, Final
 
 from threatcode.agentcore import capabilities as catalog
-from threatcode.agentcore import snapshots
 from threatcode.agentcore.access import (
     THE_TARGET,
     ActionGroup,
@@ -62,6 +64,7 @@ from threatcode.agentcore.access import (
 from threatcode.agentcore.access_adapters import arn_format_of, declared_type, spelled
 from threatcode.agentcore.model import AGENTCORE_SERVICE_PRINCIPAL
 from threatcode.iam import identity
+from threatcode.iam.policy import PolicyValue
 from threatcode.models.threat import AssumptionKind, HopKind, PathAssumption, Severity
 
 __all__ = ["CatalogCapability", "CatalogShapeError", "RealCatalog", "adapted", "open_question"]
@@ -139,26 +142,6 @@ def _places(target: catalog.Target, where: str) -> tuple[Place, ...]:
     return tuple(dict.fromkeys(places))
 
 
-def _arn_form(arn_format: str) -> re.Pattern[str]:
-    """What a literal ARN of an ARN format looks like.
-
-    The last name of the format may hold slashes (the name of a repository, the key of
-    an object); every name before it holds none.
-    """
-    pieces: list[str] = []
-    position = 0
-    found = list(_VARIABLE.finditer(arn_format))
-    for index, variable in enumerate(found):
-        pieces.append(re.escape(arn_format[position : variable.start()]))
-        position = variable.end()
-        if variable.group(1) in _WHERE:
-            pieces.append("[^:]*")
-        else:
-            pieces.append("[^*?]+" if index == len(found) - 1 else "[^/:*?]+")
-    pieces.append(re.escape(arn_format[position:]))
-    return re.compile("".join(pieces))
-
-
 # -- Requirements ------------------------------------------------------------------------------
 
 
@@ -212,7 +195,9 @@ class _OnKind:
     needs: tuple[ActionGroup, ...]
     places: tuple[Place, ...]
     assumed: PathAssumption | None
-    forms: tuple[re.Pattern[str], ...]
+    # The ARN of a node of the kind that the input does not name: the ARN format of
+    # the node, with an anonymous segment for every name
+    probe: PolicyValue
 
 
 @dataclass(frozen=True)
@@ -246,11 +231,9 @@ class CatalogCapability:
         found = self.on_kind.get(kind)
         return found.assumed if found is not None else None
 
-    def kind_of_arn(self, arn: str) -> str | None:
-        for kind in self.target_kinds:
-            if any(form.fullmatch(arn) for form in self.on_kind[kind].forms):
-                return kind
-        return None
+    def probe(self, kind: str) -> PolicyValue | None:
+        found = self.on_kind.get(kind)
+        return found.probe if found is not None else None
 
 
 def _on_kinds(item: catalog.Capability) -> dict[str, _OnKind]:
@@ -263,14 +246,11 @@ def _on_kinds(item: catalog.Capability) -> dict[str, _OnKind]:
         where = f"{item.id} on {kind}"
         if kind in found:
             raise CatalogShapeError(f"{where}: two targets of the capability are that kind")
-        service, _, name = target.resource_type.partition(":")
-        reference = snapshots.iam_resource_type(service, name)
-        formats = reference.arn_formats if reference is not None else ()
         found[kind] = _OnKind(
             needs=tuple(_group(need, target, where) for need in on_target),
             places=_places(target, where),
             assumed=_optional(target.assumed),
-            forms=tuple(_arn_form(arn_format) for arn_format in formats),
+            probe=spelled(_own_format(target)),
         )
     return found
 

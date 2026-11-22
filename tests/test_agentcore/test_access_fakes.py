@@ -584,7 +584,7 @@ class Cap:
     which one is enough beside them, ``sub_resources`` the suffixes, by kind, each
     action is asked on as well, and ``elsewhere`` what is needed beside the target.
     The methods give the same in the shape ``access.Capability`` asks for; every kind
-    takes the same actions, and a literal ARN is a target whatever it looks like.
+    takes the same actions, and the ARN form of a kind is the one ``node_arn`` writes.
     """
 
     id: str
@@ -615,8 +615,12 @@ class Cap:
     def assumed(self, kind: str) -> PathAssumption | None:
         return None
 
-    def kind_of_arn(self, arn: str) -> str | None:
-        return "/".join(self.target_kinds)
+    def probe(self, kind: str) -> PolicyValue | None:
+        if kind not in _ARN_FORMATS:
+            return None
+        service, region, account, before = _ARN_FORMATS[kind]
+        value = pattern(service, before, region=region, account=account)
+        return PolicyValue((*value.segments, iam.Unresolved("", 0, literal=True)))
 
     @property
     def ways(self) -> tuple[tuple[Elsewhere, ...], ...]:

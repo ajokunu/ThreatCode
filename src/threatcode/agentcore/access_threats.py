@@ -5,11 +5,17 @@ says what each class of finding carries. This module holds the wording. The titl
 threat is the same for every finding of one rule id, so that a format that groups by
 rule (SARIF) has one title per rule; the entry, the target and the hops are in the
 description and, for a path, in ``Threat.path``.
+
+``render`` raises when a finding cannot be written, which is a defect. The engine
+writes the findings with ``render_each``: there a finding that cannot be written is
+left out alone, and the agent or role it was about is listed as not evaluated
+(``ANALYSIS_ERROR``), so that the defect is a gap every report shows and neither a
+crash that hides every other finding nor a finding that is silently missing.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from enum import Enum
 from typing import Any, Final
 
@@ -23,11 +29,17 @@ from threatcode.agentcore.access import (
     CapabilityCatalog,
     UnscopedGrant,
 )
+from threatcode.agentcore.access_paths import merge_gaps
 from threatcode.constants import VALID_STRIDE_CATEGORIES
 from threatcode.engine.mitre import tactics_for_techniques
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode
-from threatcode.models.report import EntryKind, NotEvaluable
+from threatcode.models.report import (
+    EntryKind,
+    NotEvaluable,
+    NotEvaluableKind,
+    NotEvaluableReason,
+)
 from threatcode.models.threat import (
     NO_TARGET,
     ROLE_NOT_EVALUABLE_RULE_ID,
@@ -46,7 +58,9 @@ from threatcode.models.threat import (
     path_threat_id,
 )
 
-__all__ = ["render"]
+__all__ = ["failure", "render", "render_each"]
+
+_DETAIL_LENGTH: Final = 200
 
 # The severity of a finding about a capability the catalog no longer holds. It cannot
 # happen with the catalog the analysis ran with; a threat is still better than none.
@@ -277,10 +291,82 @@ def render(analysis: AccessAnalysis, catalog: CapabilityCatalog, graph: InfraGra
     found.extend(
         _unscoped_threat(grant, catalog.get(grant.capability), nodes) for grant in analysis.unscoped
     )
-    by_address: dict[str, list[NotEvaluable]] = {}
-    for gap in analysis.not_evaluable:
-        by_address.setdefault(gap.address, []).append(gap)
     found.extend(
-        _not_evaluable_threat(address, gaps, nodes) for address, gaps in sorted(by_address.items())
+        _not_evaluable_threat(address, gaps, nodes)
+        for address, gaps in _by_address(analysis.not_evaluable)
     )
     return found
+
+
+def _by_address(gaps: Iterable[NotEvaluable]) -> list[tuple[str, list[NotEvaluable]]]:
+    """The gaps of each address, in the order of the addresses."""
+    by_address: dict[str, list[NotEvaluable]] = {}
+    for gap in gaps:
+        by_address.setdefault(gap.address, []).append(gap)
+    return sorted(by_address.items())
+
+
+def failure(address: str, what: str, error: BaseException) -> NotEvaluable:
+    """The gap a failure of the analysis leaves for the agent or role at ``address``.
+
+    ``what`` says in a few words what failed.
+
+    The reason is ``ANALYSIS_ERROR``, which is of the class that makes a scan
+    incomplete: the input holds the agent, and what it reaches was not worked out or
+    not written down. The detail names what failed and the error, cut to a length a
+    report can show.
+    """
+    detail = f"{what} failed: {type(error).__name__}: {error}"
+    if len(detail) > _DETAIL_LENGTH:
+        detail = detail[: _DETAIL_LENGTH - 3] + "..."
+    return NotEvaluable(address, NotEvaluableKind.ROLE, NotEvaluableReason.ANALYSIS_ERROR, detail)
+
+
+def render_each(
+    analysis: AccessAnalysis, catalog: CapabilityCatalog, graph: InfraGraph
+) -> tuple[list[Threat], tuple[NotEvaluable, ...]]:
+    """The threats of an analysis, each written by itself, and everything not evaluated.
+
+    The same threats in the same order as ``render`` when every finding can be written.
+    A path or an unscoped grant that cannot be written is left out, and a gap says so
+    for its entry or its role (``failure``); the other findings are written as they
+    are. The second value holds the gaps of the analysis with those gaps added, merged
+    (``access_paths.merge_gaps``): it is what the report lists as not evaluated. Each
+    address in it has its finding of severity info; should that finding itself not be
+    writable, the entry is still in the list, which is what the exit code reads.
+
+    Never raises.
+    """
+    found: list[Threat] = []
+    gaps: list[NotEvaluable] = list(analysis.not_evaluable)
+    nodes: Mapping[str, InfraNode] = {}
+    kinds: dict[str, EntryKind] = {}
+    try:
+        nodes = graph.nodes
+        kinds = {entry.address: entry.kind for entry in analysis.entries}
+    except Exception as error:
+        gaps.extend(
+            failure(entry.address, "reading the graph for the findings", error)
+            for entry in analysis.entries
+        )
+    for path in analysis.paths:
+        try:
+            found.append(_path_threat(path, catalog.get(path.capability), kinds, nodes))
+        except Exception as error:
+            what = f"writing the finding for {path.capability} on {path.target}"
+            gaps.append(failure(path.entry, what, error))
+    for grant in analysis.unscoped:
+        try:
+            found.append(_unscoped_threat(grant, catalog.get(grant.capability), nodes))
+        except Exception as error:
+            what = f"writing the finding for the unscoped grant of {grant.capability}"
+            gaps.append(failure(grant.role, what, error))
+    listed = merge_gaps(gaps)
+    for address, about in _by_address(listed):
+        try:
+            found.append(_not_evaluable_threat(address, about, nodes))
+        except Exception:
+            # The entry is in the list of what was not evaluated, which decides whether
+            # the scan is complete; the finding of severity info only repeats it
+            continue
+    return found, listed

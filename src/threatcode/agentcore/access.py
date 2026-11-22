@@ -36,7 +36,8 @@ pair of nodes, reports a boundary crossing for each, and drops edges past its li
   gates. A family of the catalog (create a resource and pass it a role, four ways) is
   one capability here, with one way per member.
 - Targets (``targets``): the nodes of the kinds the catalog names, and one external
-  target for each scope that names something the input does not create.
+  target for each scope that names something the input does not create and that can
+  be a resource of such a kind (``Capability.probe``).
 
 How a role's reach is worked out, so that the cost grows with roles plus targets and
 not with their product, and so that a grant on one node is never tested against the
@@ -47,7 +48,10 @@ others:
    (``grant_scope``). A pattern anchored to one node by reference reaches that node and
    no other, in an Allow and in a Deny alike: two nodes are two resources, which the
    evaluator cannot know, so a question about a node is asked without the patterns
-   anchored to other nodes (``access_iam``). A pattern that is not anchored is tested
+   anchored to other nodes (``access_iam``). Nodes for which the input states the very
+   same ARN are the exception: they are one resource under several addresses, and what
+   is anchored to one of them, a Deny included, is asked for the others as well. A
+   pattern that is not anchored is tested
    with ``iam.decide`` against the targets of the capability's kinds; a pattern that
    names something by text which is no node of the input reaches one external target,
    and one whose text is not known reaches one external target at unknown certainty.
@@ -104,7 +108,8 @@ A hop exists when the grants hold and no gate says no:
   exist; not known makes it conditional.
 - ``Gate.TARGET_IS_OWN`` and ``Gate.TARGET_IS_NOT_OWN``: the capability is about the
   entry's own resources only, or about the resources of others only. They are decided
-  per entry (``own_targets``), not from a fact of the target.
+  per entry (``own_targets``), not from a fact of the target. Another runtime, harness
+  or gateway is never the entry's own, so changing one is never self-modification.
 - ``Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER``: the resource policies attached to the
   target (``access_adapters.resource_policies``) can take away what the role's own
   policies allow. A Deny that applies for certain closes the hop; one that may apply,
@@ -158,12 +163,38 @@ reaches only what every one of them reaches. What a capability needs elsewhere, 
 the permission to pass the role an update names, say nothing about which resources it
 reaches and have no part in the scope.
 
+A statement is scoped to a node when its pattern covers that node and what continues
+its ARN, and nothing else (``grant_scope``). How the ARN is spelled does not matter: a
+reference to the node, the ARN as the text the input states for it, the ARN written
+out around the name of the node, and each of them followed by a sub-resource or a
+wildcard are the same least-privilege grant. Whether a pattern that is not a reference
+is confined in that way is asked of the IAM matcher
+(``access_iam.Questions.confined_to``), never read off the text.
+
 A reach of unknown certainty is never a path threat. Beside the paths, a grant that is
 not confined to named resources (``*``, a glob, an exclusion) raises one finding per
-role and capability (``is_unscoped_grant_finding``); a grant on one resource that is
-named by text is confined to a named resource and raises none, while the reach to that
-resource is a path like any other. Every role that was not evaluated in full raises
-one finding of severity info and one ``NotEvaluable`` entry per reason.
+role and capability (``is_unscoped_grant_finding``), for the capabilities whose
+targets its pattern can name. The pattern is held against the ARN form of each kind
+the capability applies to (``Capability.probe``), in every place the capability asks
+its actions on, with the matcher of the IAM package, which lets ``*`` and ``?`` run
+across colons (``access_iam.Questions.names``):
+
+- a pattern that provably names a resource of that form (``*``,
+  ``arn:aws:bedrock-agentcore:*``, the form with ``*`` or ``prod-*`` for the name)
+  raises the finding as surely as its statement holds;
+- a pattern that can name none raises nothing: a wildcard on gateways is no grant on
+  a memory, a runtime or a code interpreter;
+- a pattern of which neither can be proven raises the finding as conditional and says
+  so. The matcher knows a name as text without a colon and nothing more, so that is
+  the answer for a pattern that names resources by a name with a slash in it, for one
+  that names what lies under a resource when the resource itself is asked about, and
+  for one that is no ARN at all.
+
+A glob that is confined to one node of the input, such as the ARN of a bucket followed
+by ``*``, is a grant on that node and no wildcard grant. A grant on one resource that
+is named by text raises no role-level finding either; the reach to a resource the
+input does not create is a path like any other. Every role that was not evaluated in
+full raises one finding of severity info and one ``NotEvaluable`` entry per reason.
 
 Per entry at most ``MAX_PATH_THREATS_PER_ENTRY`` paths become threats, the first by
 ``AttackPath.order_key``, and at most ``MAX_LISTED_REACH_PER_ENTRY`` reaches are listed
@@ -237,6 +268,7 @@ __all__ = [
     "METADATA_CLASS",
     "METADATA_EVIDENCE",
     "METADATA_REASONS",
+    "NOT_OWNED_KINDS",
     "OPEN_GATEWAY_CAPABILITY",
     "THE_TARGET",
     "AccessAnalysis",
@@ -483,15 +515,21 @@ class Capability(Protocol):
         """
         ...
 
-    def kind_of_arn(self, arn: str) -> str | None:
-        """The kind a literal ARN is of, when the capability applies to such a resource.
+    def probe(self, kind: str) -> PolicyValue | None:
+        """The ARN of a resource of ``kind`` that the input does not name.
 
-        A statement that names a resource by text which is no node of the input reaches
-        something the input does not create. It is a target of the capability only when
-        the ARN has the form of one of its target kinds: the ARN of a workload identity
-        directory is no workload identity. None for any other text. The answer is the
-        ``resource_kind`` of the external target, and what ``needs``, ``places`` and
-        ``assumed`` are asked with for it.
+        The ARN format of the kind written out: the references of the deployment for
+        the partition, the region and the account, and an anonymous segment for every
+        name (``access_adapters.ANONYMOUS``), which stands for any text without a
+        colon. The analysis holds a pattern against it with the IAM matcher, in two
+        places. For a wildcard, place by place: can it name a resource of the kind at
+        all? A wildcard on gateways holds nothing on a memory. For a literal ARN that
+        is no node of the input: can it be the ARN of such a resource? Then it is one
+        external target of that kind, with the kind as its ``resource_kind`` and what
+        ``needs``, ``places`` and ``assumed`` are asked with; the ARN of a workload
+        identity directory is no workload identity. None when the catalog knows no ARN
+        format for the kind; nothing can be ruled out then, and what a wildcard holds
+        on the kind is conditional at most.
         """
         ...
 
@@ -619,16 +657,21 @@ class Target:
 
 # -- The finding predicate ---------------------------------------------------------------------
 
+# The kinds of node that are never another entry's own, whatever refers to them: the
+# kinds an entry point can be of (``EntryKind``). See ``own_targets``.
+NOT_OWNED_KINDS: Final = frozenset(kind.value for kind in EntryKind)
+
 
 class GrantScope(str, Enum):
     """What a resource pattern of a grant covers, seen from one target it reaches."""
 
-    # The pattern is anchored to the target by reference and covers nothing but the
-    # target and its sub-resources: the grant was written for exactly this node
+    # The pattern covers nothing but the target and what continues its ARN: it is
+    # anchored to the target by reference, or it is text or a glob that the matcher
+    # proves to be confined to the target. The grant was written for exactly this node.
     TARGET = "target"
     # The pattern can cover resources other than the target: `*`, a wildcard that is
-    # not confined to the target, or a resource named by text and not by reference
-    # (an external scope)
+    # not confined to the target, or text that names something the input does not
+    # create (an external scope)
     UNSCOPED = "unscoped"
     # Part of the pattern is not known (a parameter, an import, an unknown value), so
     # what it covers cannot be said: reach of unknown certainty
@@ -641,20 +684,35 @@ class GrantScope(str, Enum):
 
 
 _SCOPE_WIDTHS: Final = {"target": 0, "undetermined": 1, "unscoped": 2}
+# The kinds of pattern that can be confined to one node without naming it by
+# reference: text, and a glob. ``*`` names every resource and never one.
+_CONFINABLE_KINDS: Final = (PatternKind.LITERAL, PatternKind.GLOB)
 
 
-def grant_scope(pattern: PolicyValue, target: Target) -> GrantScope | None:
+def grant_scope(
+    pattern: PolicyValue, target: Target, *, confined: bool = False
+) -> GrantScope | None:
     """Classify one resource pattern of a grant against one target.
 
     The answer follows from ``iam.classify_resource(pattern)`` and
-    ``threatcode.iam.roles.split_node_reference``:
+    ``threatcode.iam.roles.split_node_reference``, and from what the caller learned
+    from the matcher:
 
     - the pattern is nothing but a reference to the target, or that reference with
       text around it that spells the target's own ARN, or followed by a sub-resource
       suffix: ``TARGET``;
     - the pattern is anchored the same way to another node: None, it grants nothing on
       this target. That holds for an external target too, which is no node;
-    - everything, a glob, or literal text: ``UNSCOPED``;
+    - the pattern is text or a glob that is confined to the target: ``TARGET``.
+      ``confined`` says so, and the caller sets it when the matcher proves that the
+      pattern matches nothing but the ARN of the target and ARNs that continue it
+      (``access_iam.Questions.confined_to``): a literal ARN that names the node, by
+      the text the input states for it or spelled out around its name, and the ARN of
+      the node followed by a wildcard, as in the ARN of a bucket and ``*``. A grant
+      written for one node is scoped to it however the ARN is spelled. It counts for
+      a node only: text that names something the input does not create is an external
+      scope;
+    - everything, any other glob, or any other literal text: ``UNSCOPED``;
     - a pattern the classifier cannot tell: ``UNDETERMINED``.
 
     ``NotResource`` is always ``UNSCOPED``; the caller knows that it has an exclusion
@@ -667,26 +725,43 @@ def grant_scope(pattern: PolicyValue, target: Target) -> GrantScope | None:
         return None
     if shape.kind is PatternKind.UNKNOWN:
         return GrantScope.UNDETERMINED
+    if confined and target.kind is TargetKind.NODE and shape.kind in _CONFINABLE_KINDS:
+        return GrantScope.TARGET
     return GrantScope.UNSCOPED
 
 
 def own_targets(entry: EntryPoint, graph: InfraGraph) -> frozenset[str]:
     """The addresses that are the entry's own: reach to them is inventory.
 
-    The entry itself, and every node its properties refer to directly: each
-    ``NodeAttribute`` read in ``InfraNode.references`` of the entry, definite or
-    conditional (the role it runs as, its memory, its image repository). A conditional
-    reference counts, because a Terraform plan has no other kind; unknown reach
-    (``AnyInstance``) and reads that were not followed do not. References of other
-    nodes to the entry do not make them its own, and neither does a second step: what
-    the entry's memory refers to is not the entry's.
+    The rule, in one sentence: an entry's own targets are the entry itself and every
+    node its properties refer to directly that is not itself a runtime, a harness or a
+    gateway.
+
+    "Refer to directly" is each ``NodeAttribute`` read in ``InfraNode.references`` of
+    the entry, definite or conditional (the role it runs as, its memory, its image
+    repository, a code interpreter it is handed). A conditional reference counts,
+    because a Terraform plan has no other kind; unknown reach (``AnyInstance``) and
+    reads that were not followed do not. References of other nodes to the entry do not
+    make them its own, and neither does a second step: what the entry's memory refers
+    to is not the entry's.
+
+    A runtime, a harness and a gateway are never another entry's own, however the entry
+    names them (``NOT_OWNED_KINDS``): each is an agent, or a door to agents, with
+    callers, a role and guardrails of its own. A coordinator that holds the ARN of a
+    worker runtime does not own the worker, so a shell command in the worker is a hop
+    into another agent, and changing the worker is tampering and never
+    self-modification. The same holds for a gateway with inbound auth, which is no
+    entry point: several agents call it, and none of them owns it.
     """
     own = {entry.address}
     node = graph.get_node(entry.address)
     if node is not None:
         for reads in node.references.values():
             for read in reads:
-                if isinstance(read, NodeAttribute) and graph.get_node(read.address) is not None:
+                if not isinstance(read, NodeAttribute):
+                    continue
+                named = graph.get_node(read.address)
+                if named is not None and adapters.kind_of(named) not in NOT_OWNED_KINDS:
                     own.add(read.address)
     return frozenset(own)
 
@@ -822,9 +897,11 @@ def is_unscoped_grant_finding(
     of the input or a thousand. A role no entry reaches raises nothing.
 
     For this finding a scope is ``UNSCOPED`` when it is not confined to named
-    resources: ``*``, a glob or an exclusion, for every action the capability needs on
-    its target. One resource named by text is a named resource: the analysis passes
-    its scope as ``TARGET`` here, and reports the reach to it as a path.
+    resources: ``*``, a glob or an exclusion, for every action the capability needs,
+    in every place it asks on, and able to name a target of the capability there (the
+    module docstring says how that is decided). One resource named by text is a named
+    resource, and so is one node of the input with what continues its ARN: the
+    analysis passes such a scope as ``TARGET`` here.
     """
     return (
         reached_from_entry

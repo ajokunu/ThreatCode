@@ -20,7 +20,10 @@ that package is a change here and nowhere else. It holds four things:
   ARN names are its parents (a policy engine for its policies): a pattern on what
   lies under a parent stays in the question, and a pattern that names one resource by
   several nodes (a policy by the ids of its engine and itself) is about that resource
-  and no other.
+  and no other. The one exception is stated by the input itself: nodes for which it
+  gives the very same ARN are one resource under several addresses
+  (``Questions.same_resource``), and a pattern anchored to one of them, a Deny above
+  all, is kept in the questions about the others.
 - ``proposed_assumptions``: a literal account, region or partition in a pattern
   matches the ARN of a node only if the input is deployed there. The evaluator takes
   an assumption as a reference and the text it is taken to have, so the text comes from
@@ -67,11 +70,13 @@ from threatcode.iam.policy import (
 )
 from threatcode.iam.roles import (
     ACCOUNT_REFERENCE,
+    ARN,
     PARTITION_REFERENCE,
     REGION_REFERENCE,
     RoleModel,
     RolePolicy,
     split_node_reference,
+    written_attribute,
 )
 from threatcode.models.threat import (
     AssumptionKind,
@@ -85,6 +90,7 @@ from threatcode.models.threat import (
 __all__ = [
     "ASSUME_ROLE",
     "EVERY_RESOURCE",
+    "GENERATED_SUFFIX",
     "ROLE_STEP_BUDGET",
     "CallerPin",
     "Cited",
@@ -118,6 +124,13 @@ PASS_ROLE: Final = "iam:PassRole"
 # The resource of an action that takes no resource type: only `*` grants it
 EVERY_RESOURCE: Final = PolicyValue.known("*")
 
+# The attribute that stands for what AWS adds to a name to make an id: the six
+# characters after the name of a secret. An ARN that ends in it is the ARN of one
+# resource, and everything that starts as the ARN does up to there continues it:
+# ``secret:name-??????`` is the way AWS documents to name one secret
+# (``access_adapters.RoleArns``, ``Questions.confined_to``).
+GENERATED_SUFFIX: Final = written_attribute("generated-suffix")
+
 # Raised by every question when the evaluator runs out of steps or meets a value over
 # its size cap. The role it was asked about is not evaluable.
 LimitExceeded = iam.MatchLimitError
@@ -146,6 +159,14 @@ class PatternShape:
     ``node`` is the address of the node. ``exact`` says that the pattern names that
     node and nothing else; an anchored pattern that is not exact names what lies under
     the node (its ARN followed by ``/`` or ``:`` and more) and never the node itself.
+
+    A ``GLOB`` has a ``node`` too when it begins as one node of the input does: its one
+    node reference stands before every wildcard, as in the ARN of a bucket followed by
+    ``*``. Whatever such a pattern matches starts with the text up to that reference.
+    It is still a glob: whether that text is the ARN of the node, so that the pattern
+    is confined to the node and what continues its ARN, is for the matcher to say
+    (``Questions.confined_to``), and it may match a second resource whose ARN starts
+    the same way.
     """
 
     kind: PatternKind
@@ -182,7 +203,23 @@ def shape_of(pattern: PolicyValue) -> PatternShape:
         exact = not isinstance(last, Known) and last.ref == scope.reference
         return PatternShape(PatternKind.ANCHORED, named[0], exact)
     plain = _PLAIN_KINDS.get(kind)
-    return _NOT_KNOWN if plain is None else PatternShape(plain)
+    if plain is None:
+        return _NOT_KNOWN
+    if plain is PatternKind.GLOB:
+        return PatternShape(plain, _begins_as(pattern))
+    return PatternShape(plain)
+
+
+def _begins_as(pattern: PolicyValue) -> str:
+    """The node whose reference a glob holds before its first wildcard; empty for none."""
+    for segment in pattern.segments:
+        if isinstance(segment, Known):
+            if iam.has_wildcard(segment.text):
+                return ""
+        elif segment.node:
+            named = split_node_reference(segment.ref)
+            return named[0] if named is not None else ""
+    return ""
 
 
 def references_in(value: PolicyValue) -> frozenset[str]:
@@ -475,20 +512,33 @@ _NO_POSITIONS: Final[_Positions] = MappingProxyType({})
 
 
 # The nodes a pattern names when it can match nothing that does not name them, and
-# whether it names exactly one resource (and not what lies under one)
-_Anchor = tuple[frozenset[str], bool]
+# whether it names exactly one resource (True), only what lies under one (False), or
+# the resource and what lies under it alike (None)
+_Anchor = tuple[frozenset[str], "bool | None"]
+_NOTHING_SEALED: Final[frozenset[str]] = frozenset()
 
 
-def _anchor_of(pattern: PolicyValue) -> _Anchor | None:
+def _anchor_of(pattern: PolicyValue, sealed: frozenset[str] = _NOTHING_SEALED) -> _Anchor | None:
     """What a pattern is anchored to; None for one that may match other resources.
 
     A pattern the classifier anchors to one node, and one that is nothing but text
     without a wildcard and references to several nodes: the ARN of a resource that
     lies under another, written with the ids of both.
+
+    ``sealed`` are the nodes whose ARN no ARN of another resource begins with
+    (``Questions.no_arn_begins_as``). The ARN reference of such a node followed by a
+    wildcard matches that node and what lies under it, and nothing of any other node,
+    so it is anchored like a reference. For any other node such a pattern stays a
+    glob: a second resource may have an ARN that starts the same way.
     """
     shape = shape_of(pattern)
     if shape.kind is PatternKind.ANCHORED:
         return frozenset({shape.node}), shape.exact
+    if shape.kind is PatternKind.GLOB and shape.node in sealed:
+        first = pattern.segments[0]
+        named = None if isinstance(first, Known) else split_node_reference(first.ref)
+        if named is not None and named == (shape.node, ARN):
+            return frozenset({shape.node}), None
     if shape.kind is not PatternKind.UNKNOWN:
         return None
     nodes: set[str] = set()
@@ -515,20 +565,23 @@ class _Asked:
     ``node`` is the address of the node, empty for a resource that is no node.
     ``parents`` are the nodes its ARN names. ``under`` says that the question is about
     a sub-resource of the node (its ARN followed by a suffix), not the node itself.
+    ``same`` are the other nodes the input states the very same ARN for: one resource
+    under several addresses, so a pattern anchored to any of them is about it.
     """
 
     node: str = ""
     parents: frozenset[str] = frozenset()
     under: bool = False
+    same: frozenset[str] = frozenset()
 
     def keeps(self, anchor: _Anchor) -> bool:
         """Whether a pattern that names the nodes of ``anchor`` can match what is asked about."""
         nodes, exact = anchor
         if len(nodes) == 1:
             (node,) = nodes
-            if node == self.node:
-                return exact is not self.under
-            return node in self.parents and not exact
+            if node == self.node or node in self.same:
+                return exact is None or exact is not self.under
+            return node in self.parents and exact is not True
         # One resource named by several nodes (a policy by its engine and itself): it
         # is the node asked about only if it names that node and its parents and no other
         return not self.under and self.node in nodes and nodes <= self.parents | {self.node}
@@ -567,7 +620,7 @@ class _RoleView:
     without one excludes nothing.
     """
 
-    def __init__(self, role: RoleModel) -> None:
+    def __init__(self, role: RoleModel, sealed: frozenset[str] = _NOTHING_SEALED) -> None:
         self.full = role.policy_set()
         self._anchors: dict[int, tuple[tuple[_Anchor | None, ...] | None, ...]] = {}
         anchored: set[str] = set()
@@ -576,7 +629,9 @@ class _RoleView:
                 continue
             per_statement: list[tuple[_Anchor | None, ...] | None] = []
             for statement in document.statements:
-                anchors = tuple(_anchor_of(pattern) for pattern in statement.resources or ())
+                anchors = tuple(
+                    _anchor_of(pattern, sealed) for pattern in statement.resources or ()
+                )
                 if any(anchor is not None for anchor in anchors):
                     for anchor in anchors:
                         if anchor is not None:
@@ -602,8 +657,9 @@ class _RoleView:
         if not self.anchored:
             return self._full
         # Questions that differ only in nodes no pattern is anchored to see the same policies
-        node = asked.node if asked.node in self.anchored else ""
-        key = _Asked(node, asked.parents & self.anchored, asked.under and bool(node))
+        same = asked.same & self.anchored
+        node = asked.node if asked.node in self.anchored or same else ""
+        key = _Asked(node, asked.parents & self.anchored, asked.under and bool(node), same)
         view = self._views.get(key)
         if view is None:
             view = self._build(key)
@@ -830,6 +886,90 @@ def _stands_for_itself(segment: Segment) -> bool:
     return not isinstance(segment, Known) and segment.literal
 
 
+def _before_the_suffix(arn: PolicyValue) -> tuple[Segment, ...]:
+    """The segments of an ARN without the characters AWS adds at its end, if it has such."""
+    segments = arn.segments
+    if segments:
+        last = segments[-1]
+        named = None if isinstance(last, Known) else split_node_reference(last.ref)
+        if named is not None and named[1] == GENERATED_SUFFIX:
+            return segments[:-1]
+    return segments
+
+
+# What stands for a wildcard in a witness: one character a name can hold, and no
+# separator of an ARN
+_SAMPLE: Final = "x"
+
+
+def _witness(pattern: PolicyValue, form: PolicyValue, budget: StepBudget) -> bool:
+    """Whether a text a glob matches is itself an ARN of the form ``form``.
+
+    A proof that the glob names a resource of the form, by an example. The examples
+    tried are texts the pattern matches by construction: the pattern with a letter put
+    for every wildcard, and, for a pattern that ends in ``*``, the same with the rest
+    of the form after that letter (``runtime/prod-*`` reaches the endpoints of such a
+    runtime, ``arn:aws:s3:::logs-*`` the objects of such a bucket). An example is an
+    ARN of the form when it can be equal to the form (``iam.texts_equal``) without a
+    name of the form taking a slash: it has as many slashes as the form writes.
+
+    So ``memory/prod-*`` is shown to name a memory, by ``memory/prod-x``. A pattern for
+    what lies under a resource (``policy-engine/*/policy/*``) is not shown to name the
+    resource above, because that would take a name with a slash in it, and which
+    resource types allow one is not known here; for the same reason a pattern that
+    names its resources by such a name is not shown to name any.
+
+    False means "not shown". Both values are read under the bindings already.
+    """
+    if not iam.has_wildcard(pattern):
+        return False
+    stated = {part.ref for part in form.segments if not isinstance(part, Known)}
+    if any(not isinstance(part, Known) and part.ref not in stated for part in pattern.segments):
+        # Text the input does not state, other than the place the form is in as well:
+        # an example made with it shows nothing
+        return False
+    wanted = _slashes(form)
+    for sample in _samples(pattern, form):
+        if _slashes(sample) == wanted and (
+            iam.texts_equal(sample, form, budget=budget) is not iam.Tri.NO
+        ):
+            return True
+    return False
+
+
+def _samples(pattern: PolicyValue, form: PolicyValue) -> Iterable[PolicyValue]:
+    """Texts a glob matches: a letter for every wildcard, then the rest of the form too."""
+    parts: list[str | Segment] = [
+        segment.text.replace("*", _SAMPLE).replace("?", _SAMPLE)
+        if isinstance(segment, Known)
+        else segment
+        for segment in pattern.segments
+    ]
+    yield PolicyValue.of(*parts)
+    last = pattern.segments[-1]
+    if not isinstance(last, Known) or not last.text.endswith("*"):
+        return
+    # What the form writes after its last reference, with a letter for every name: the
+    # path of the resource. A star that ends the pattern can stand for a name and for
+    # everything the form writes after any of its slashes.
+    path = ""
+    for segment in reversed(form.segments):
+        if isinstance(segment, Known):
+            path = segment.text + path
+        elif not segment.ref:
+            path = _SAMPLE + path
+        else:
+            break
+    for position, char in enumerate(path):
+        if char == "/":
+            yield PolicyValue.of(*parts, path[position:])
+
+
+def _slashes(value: PolicyValue) -> int:
+    """How many slashes the known text of a value holds."""
+    return sum(part.text.count("/") for part in value.segments if isinstance(part, Known))
+
+
 def references_of(*values: object) -> frozenset[str]:
     """Every reference in the values: in a policy value, and in whatever holds one.
 
@@ -898,6 +1038,10 @@ class Questions:
         self._views: dict[str, _RoleView] = {}
         self._raw: dict[tuple[str, str], tuple[iam.Grant, ...]] = {}
         self._proposed: dict[tuple[str, str], tuple[tuple[iam.Assumption, ...], ...]] = {}
+        self._same: dict[str, frozenset[str]] = {}
+        self._sealed: frozenset[str] = _NOTHING_SEALED
+        self._confined: dict[tuple[PolicyValue, PolicyValue], bool] = {}
+        self._names: dict[tuple[PolicyValue, PolicyValue, bool], iam.Tri] = {}
         self.operations = 0
 
     # -- helpers --------------------------------------------------------------------------
@@ -905,7 +1049,7 @@ class Questions:
     def _view(self, role: RoleModel) -> _RoleView:
         view = self._views.get(role.address)
         if view is None:
-            view = _RoleView(role)
+            view = _RoleView(role, self._sealed)
             self._views[role.address] = view
         return view
 
@@ -949,6 +1093,190 @@ class Questions:
             premises = iam.Premises(chosen, (*self._base.assumptions, *assumed))
             self._premises[key] = premises
         return premises
+
+    def read(self, value: PolicyValue) -> PolicyValue:
+        """A literal value as the evaluator reads it: with what the premises bind written out."""
+        return _read(value, self._texts, pattern=False)
+
+    def same_resource(self, arns: Mapping[str, PolicyValue]) -> None:
+        """Say which nodes are one resource: those whose ARN, as it is read, is the same text.
+
+        ``arns`` gives the ARN of each node by its address. Two nodes are taken to be
+        two resources, which is what lets a pattern anchored to one be left out of the
+        questions about the other. That does not hold where the input itself states
+        one ARN for both: the text of an ARN that exists, or the same name for two
+        resources of one type. Only an ARN that is stated in full counts, text and the
+        references of the deployment: an ARN that holds the node's own reference is
+        that node's and no other's.
+        """
+        place = frozenset({PARTITION_REFERENCE, REGION_REFERENCE, ACCOUNT_REFERENCE})
+        groups: dict[PolicyValue, list[str]] = {}
+        for address in sorted(arns):
+            value = self.read(arns[address])
+            stated = any(isinstance(part, Known) for part in value.segments) and all(
+                isinstance(part, Known) or part.ref in place for part in value.segments
+            )
+            if stated:
+                groups.setdefault(value, []).append(address)
+        self._same = {
+            address: frozenset(group) - {address}
+            for group in groups.values()
+            if len(group) > 1
+            for address in group
+        }
+
+    def no_arn_begins_as(self, nodes: Iterable[str]) -> None:
+        """Say of which nodes no other resource has an ARN that begins with theirs.
+
+        The ARN of a node followed by a wildcard (``${Runtime.Arn}*``) also matches a
+        resource whose ARN merely starts the same way, which is why such a pattern is
+        a glob and a Deny written that way may apply to any node of the kind. For the
+        nodes named here that cannot happen: their ids have a shape no id of the type
+        begins another of (``access_adapters.SEALED_KINDS``), so the pattern is about
+        that node and what lies under it, and is left out of the questions about every
+        other node. To be said before the first question.
+        """
+        self._sealed = frozenset(nodes)
+        self._views.clear()
+
+    def _about(self, node: str, parents: frozenset[str], under: bool) -> _Asked:
+        """What a question about a node is about, as far as anchored patterns go."""
+        if not node:
+            return _NOTHING_ASKED
+        return _Asked(node, parents, under, self._same.get(node, frozenset()))
+
+    def _readings(self, pattern: PolicyValue) -> Iterable[Mapping[str, PolicyValue | str]]:
+        """What a pattern may be read under: the bindings, then each place it writes out.
+
+        First the bindings of the analysis alone. Then, for a pattern that writes out a
+        partition, a region or an account that is not bound, the bindings with those
+        taken as the place the input is deployed to (``proposed_assumptions``). A
+        question about what the pattern itself covers may be asked under the second
+        reading: where the pattern reaches a node only if the input is deployed there,
+        what it covers is said for that case.
+        """
+        yield self._texts
+        for assumed in proposed_assumptions((pattern,), self._bound):
+            yield {**self._texts, **{entry.ref: entry.text for entry in assumed}}
+
+    def confined_to(self, pattern: PolicyValue, arn: PolicyValue, budget: StepBudget) -> bool:
+        """Whether a pattern provably matches nothing but one resource and what continues its ARN.
+
+        ``arn`` is the ARN of a node of the input. True when every ARN the pattern can
+        match begins with that ARN: the pattern is the ARN itself, the ARN followed by
+        a sub-resource, or the ARN followed by a wildcard, however it is written: by
+        reference, spelled out around the id of the node, or as the text the input
+        states for it. Such a grant was written for that node, and is scoped to it as
+        a reference to the node is.
+
+        It is asked of the matcher (``iam.arn_covers``: the ARN followed by ``*`` covers
+        the pattern), under the bindings of the analysis, and for a pattern that writes
+        out a partition, a region or an account also on the assumption that the input
+        is deployed there (``_readings``): a pattern that reaches the node only under
+        that assumption is confined to it under the same one.
+
+        An ARN that ends in characters AWS adds to the name the input states (the
+        suffix of a secret, ``GENERATED_SUFFIX``) is continued by whatever stands for
+        those characters: ``secret:name-??????`` and ``secret:name-*`` are confined to
+        the secret of that name.
+
+        False means "not proven", and that is the answer for an ARN that is not known
+        well enough to say what begins with it.
+        """
+        key = (pattern, arn)
+        found = self._confined.get(key)
+        if found is None:
+            found = False
+            for texts in self._readings(pattern):
+                whole = _read(arn, texts, pattern=False)
+                if iam.has_wildcard(whole):
+                    # Text that would be read as a wildcard names no one resource
+                    continue
+                outer = PolicyValue((*_before_the_suffix(whole), Known("*")))
+                if iam.arn_covers(outer, _read(pattern, texts, pattern=True), budget=budget):
+                    found = True
+                    break
+            self._confined[key] = found
+        return found
+
+    def covers(
+        self, pattern: PolicyValue, form: PolicyValue, budget: StepBudget, *, excluded: bool = False
+    ) -> bool:
+        """Whether a pattern provably matches every resource that has the ARN form ``form``.
+
+        Every resource of the form in the place the input is deployed to, whatever its
+        name. ``excluded`` says that the pattern stands in a ``NotResource`` element,
+        which is read by another colon rule: an excluded pattern that covers the form
+        takes every resource of that kind out of what its statement grants. False
+        means "not proven".
+        """
+        answer = iam.match_arn(
+            _read(pattern, self._texts, pattern=True),
+            _read(form, self._texts, pattern=False),
+            not_resource=excluded,
+            budget=budget,
+        )
+        return answer is iam.Tri.YES
+
+    def is_a(self, literal: PolicyValue, form: PolicyValue, budget: StepBudget) -> bool:
+        """Whether a literal ARN is the ARN of a resource that has the ARN form ``form``.
+
+        It can be equal to the form without a name of the form taking a slash, in the
+        place the input is deployed to or in the one the ARN itself writes out. The
+        ARN of one directory of workload identities is a directory; the ARN of a
+        workload identity in it is none.
+        """
+        for texts in self._readings(literal):
+            written = _read(literal, texts, pattern=False)
+            resource = _read(form, texts, pattern=False)
+            if _slashes(written) == _slashes(resource) and (
+                iam.texts_equal(written, resource, budget=budget) is not iam.Tri.NO
+            ):
+                return True
+        return False
+
+    def names(self, pattern: PolicyValue, form: PolicyValue, budget: StepBudget) -> iam.Tri:
+        """Whether a pattern can name a resource that has the ARN form ``form``.
+
+        ``form`` is the ARN of a resource the input does not name: the ARN format of a
+        resource type with a reference for the region and the account and an anonymous
+        segment for every name (``access.Capability.probe``). The question is whether
+        the pattern and the form can meet, and it is put to the matcher of the IAM
+        package (``iam.match_arn``), which knows how a wildcard of IAM runs: ``*`` and
+        ``?`` cross colons, so ``arn:aws:bedrock-agentcore:*`` names a memory as ``*``
+        does, and a pattern for gateways names none.
+
+        - ``YES``: it provably names one. Either it covers every resource of the form,
+          in the place the input is deployed to or in the partition, region and
+          account the pattern itself writes out; or it covers the ones whose name fits
+          a narrower glob (``memory/prod-*``), which is shown by a text the pattern
+          matches that is itself an ARN of the form (``_witness``).
+        - ``NO``: it can match no ARN of the form, whatever the names and the place.
+        - ``MAYBE``: neither is proven. The matcher knows a name, a region and an
+          account as text without a colon and nothing more, so it cannot rule out a
+          resource whose name holds a slash, or a pattern that is no ARN at all.
+
+        A literal ARN is asked about in the same way: it names a resource of the form
+        unless the answer is ``NO``.
+        """
+        key = (pattern, form, False)
+        found = self._names.get(key)
+        if found is None:
+            found = iam.Tri.NO
+            for index, texts in enumerate(self._readings(pattern)):
+                written = _read(pattern, texts, pattern=True)
+                resource = _read(form, texts, pattern=False)
+                answer = iam.match_arn(written, resource, budget=budget)
+                if answer is iam.Tri.MAYBE and _witness(written, resource, budget):
+                    answer = iam.Tri.YES
+                if answer is iam.Tri.YES or (index == 0 and answer is iam.Tri.NO):
+                    # A proof for the place the input is in holds for every place
+                    found = answer
+                    break
+                if answer is iam.Tri.MAYBE:
+                    found = iam.Tri.MAYBE
+            self._names[key] = found
+        return found
 
     def _grants(self, role: RoleModel, action: str, budget: StepBudget) -> tuple[iam.Grant, ...]:
         key = (role.address, action)
@@ -1093,7 +1421,7 @@ class Questions:
         statements that allow it, each with its own certainty; an empty tuple when only
         a policy that could not be read may allow it.
         """
-        asked = _Asked(node, parents, under) if node else _NOTHING_ASKED
+        asked = self._about(node, parents, under)
         view = self._view(role).view(asked)
         trust: PolicyDocument | None = None
         if assumed_role is not None and action.lower() == ASSUME_ROLE.lower():
@@ -1208,7 +1536,7 @@ class Questions:
         """
         if not policies:
             return iam.Tri.YES
-        asked = _Asked(node, parents, under) if node else _NOTHING_ASKED
+        asked = self._about(node, parents, under)
         view = self._view(role).view(asked)
         base = self._decision(role, view, action, resource, budget)
         allowed = _RANK[base.certainty] if base is not None else 0
