@@ -21,6 +21,12 @@ apply. An alternative in which the attribute is not set holds no statement, so n
 is certain then; one that cannot be read may allow and deny anything, so the policy as
 a whole is opaque.
 
+That one policy is what the evaluator takes. Beside it, a policy in which a condition
+decides anything lists the documents it is in each way the conditions can fall
+(``RolePolicy.alternatives``, up to ``roles.MAX_ALTERNATIVES``), so that a fact about
+one document as deployed is definite when every way has it, however the ways differ
+in where they have it.
+
 What cannot be read is never read as if it stated nothing. A document is opaque, with
 the reason, when:
 
@@ -53,6 +59,7 @@ from threatcode.iam.policy import (
     load_policy,
 )
 from threatcode.iam.roles import (
+    MAX_ALTERNATIVES,
     AttributePath,
     RolePolicy,
     ValuePosition,
@@ -68,7 +75,7 @@ if TYPE_CHECKING:
     from threatcode.ir.graph import InfraGraph
     from threatcode.ir.nodes import InfraNode
 
-__all__ = ["conditional_as_a_whole", "read_policy", "unknown_reason"]
+__all__ = ["conditional_as_a_whole", "read_policy", "holds_choice", "unknown_reason", "ways_of"]
 
 _NEGATED = frozenset({"NotAction", "NotResource", "NotPrincipal"})
 _VALUE_LISTS = {
@@ -102,10 +109,6 @@ class _Reading:
         self.assumptions: dict[PathAssumption, None] = {}
         # The statements, by position, that hold only under an assumption
         self.marked: set[int] = set()
-        # Those of them whose actions a condition decides: the statement is there only
-        # under a condition, or its Action holds a value that is; see
-        # RolePolicy.conditional_actions
-        self.conditional_actions: set[int] = set()
 
     def assume(self, index: int, assumptions: Sequence[PathAssumption]) -> None:
         self.marked.add(index)
@@ -135,13 +138,15 @@ def read_policy(node: InfraNode, attribute: AttributePath, graph: InfraGraph) ->
     reading = _Reading(node, attribute, graph)
     provenance = PolicyProvenance.RENDERED
     whole: tuple[PathAssumption, ...] = ()
-    conditional: frozenset[int] = frozenset()
+    options: Sequence[ir_documents.SingleDocument | None] = ()
+    texts: Sequence[str | None] = ()
     try:
         value = node.attribute(attribute)
         found = node.policy_document(attribute)
         document: PolicyDocument
         if isinstance(found, ir_documents.DocumentChoice):
-            document, recovered, conditional = _chosen(found, _texts(value, found), label, reading)
+            options, texts = found.options, _texts(value, found)
+            document, recovered = _chosen(found, texts, label, reading)
             whole = (_choice_of_documents(label), *recovered)
             if recovered:
                 provenance = PolicyProvenance.RECOVERED_ASSUMED
@@ -149,16 +154,156 @@ def read_policy(node: InfraNode, attribute: AttributePath, graph: InfraGraph) ->
             if isinstance(found, ir_documents.RecoveredDocument):
                 provenance = PolicyProvenance.RECOVERED_ASSUMED
                 whole = (_recovered(found),)
+            options, texts = (found,), (_text(value),)
             document = _document(found, _text(value), label, reading)
-            conditional = frozenset(reading.conditional_actions)
     except _UnreadableError as problem:
         document = OpaquePolicy(str(problem), label, over_limit=problem.over_limit)
     if isinstance(document, OpaquePolicy):
         return RolePolicy(label, PolicyProvenance.OPAQUE, document, node.id, attribute)
-    if provenance is PolicyProvenance.RECOVERED_ASSUMED:
+    recovered_as_a_whole = provenance is PolicyProvenance.RECOVERED_ASSUMED
+    if recovered_as_a_whole:
         document = _marked(document, range(len(document.statements)))
+    ways = _alternatives(options, texts, document, reading, recovered_as_a_whole)
     assumptions = (*whole, *(entry for entry in reading.assumptions if entry not in whole))
-    return RolePolicy(label, provenance, document, node.id, attribute, assumptions, conditional)
+    return RolePolicy(
+        label,
+        provenance,
+        document,
+        node.id,
+        attribute,
+        assumptions,
+        alternatives=ways or (),
+        too_many_ways=ways is None,
+    )
+
+
+def _alternatives(
+    options: Sequence[ir_documents.SingleDocument | None],
+    texts: Sequence[str | None],
+    union: Policy,
+    reading: _Reading,
+    recovered: bool,
+) -> tuple[PolicyDocument, ...] | None:
+    """``RolePolicy.alternatives`` of a policy that was read as ``union``.
+
+    ``options`` are the documents a condition chooses between, or the one document
+    when none does, each with its text where the input holds it as text. Empty when
+    no condition decides anything; None when the ways are more than
+    ``MAX_ALTERNATIVES``. With ``recovered`` every statement of every alternative is
+    marked, as every statement of ``union`` is.
+    """
+    label = union.source
+    if len(options) == 1 and not _holds_choice(options[0]):
+        return ()
+    found: list[PolicyDocument] = []
+    for option, text in zip(options, texts):
+        if option is None:
+            # The attribute is not set in this case: no statement at all
+            found.append(Policy((), union.version, label))
+            continue
+        if isinstance(option, ir_documents.OpaqueDocument):
+            found.append(OpaquePolicy(option.explanation, label))
+            continue
+        if text is not None and isinstance(option, ir_documents.RenderedDocument):
+            # Text holds no choice: the document is what AWS is given
+            found.append(load_policy(text, source=label))
+            continue
+        ways = _ways(option.document, MAX_ALTERNATIVES - len(found))
+        if ways is None:
+            return None
+        for way in ways:
+            if not isinstance(way, ir.MapValue):
+                continue  # dropping keys keeps a mapping a mapping; never reached
+            local = _Reading(reading.node, reading.attribute, reading.graph)
+            try:
+                parsed = load_policy(_tree(way, local), source=label)
+            except _UnreadableError as problem:
+                found.append(OpaquePolicy(str(problem), label, over_limit=problem.over_limit))
+                continue
+            if isinstance(parsed, Policy):
+                parsed = _marked(parsed, local.marked)
+            found.append(parsed)
+    if len(found) > MAX_ALTERNATIVES:
+        return None
+    if recovered:
+        found = [
+            _marked(way, range(len(way.statements))) if isinstance(way, Policy) else way
+            for way in found
+        ]
+    return tuple(dict.fromkeys(found))
+
+
+def _holds_choice(option: ir_documents.SingleDocument | None) -> bool:
+    """Whether a condition of the template decides a value inside a document tree."""
+    if not isinstance(option, (ir_documents.RenderedDocument, ir_documents.RecoveredDocument)):
+        return False
+    return holds_choice(option.document)
+
+
+def holds_choice(value: ir.Value | None) -> bool:
+    """Whether a condition of the template decides ``value`` or a part of it."""
+    stack: list[ir.Value | None] = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, ir.Choice):
+            return True
+        if isinstance(current, ir.ListValue):
+            stack.extend(current.items)
+        elif isinstance(current, ir.MapValue):
+            stack.extend(child for _, child in current.entries)
+    return False
+
+
+def ways_of(value: ir.Value | None) -> list[ir.Value | None] | None:
+    """``value`` in each way the conditions of the template in it can fall.
+
+    Each way holds no ``Choice``; the conditions are taken as independent of each
+    other, and a way may repeat another. None when there are more than
+    ``MAX_ALTERNATIVES``.
+    """
+    return _ways(value, MAX_ALTERNATIVES)
+
+
+def _ways(value: ir.Value | None, cap: int) -> list[ir.Value | None] | None:
+    """``value`` in each way the choices in it can fall, each with no choice left.
+
+    The choices are taken as independent of each other. An option that is not set
+    (``AWS::NoValue``) leaves the member of a list, or the key of a mapping, out. None
+    when the ways are more than ``cap``.
+    """
+    if value is None or isinstance(value, ir.Scalar):
+        return [value]
+    if isinstance(value, ir.Choice):
+        found: list[ir.Value | None] = []
+        for option in value.options:
+            more = _ways(option, cap - len(found))
+            if more is None:
+                return None
+            found.extend(more)
+        return found if len(found) <= cap else None
+    if isinstance(value, ir.ListValue):
+        lists: list[tuple[ir.Value, ...]] = [()]
+        for item in value.items:
+            choices = _ways(item, cap)
+            if choices is None or len(lists) * len(choices) > cap:
+                return None
+            lists = [
+                (*done, choice) if choice is not None else done
+                for done in lists
+                for choice in choices
+            ]
+        return [ir.ListValue(items, value.rest) for items in lists]
+    maps: list[tuple[tuple[str, ir.Value], ...]] = [()]
+    for key, child in value.entries:
+        choices = _ways(child, cap)
+        if choices is None or len(maps) * len(choices) > cap:
+            return None
+        maps = [
+            (*done, (key, choice)) if choice is not None else done
+            for done in maps
+            for choice in choices
+        ]
+    return [ir.MapValue(entries, value.rest) for entries in maps]
 
 
 def conditional_as_a_whole(policy: RolePolicy, assumptions: Sequence[PathAssumption]) -> RolePolicy:
@@ -257,21 +402,16 @@ def _chosen(
     texts: Sequence[str | None],
     label: str,
     reading: _Reading,
-) -> tuple[Policy, tuple[PathAssumption, ...], frozenset[int]]:
+) -> tuple[Policy, tuple[PathAssumption, ...]]:
     """The documents a condition chooses between as one policy; see the module docstring.
 
-    Returns the policy, the assumptions of the alternatives that were rebuilt from a
-    data source, and the positions of the statements whose actions depend on a
-    condition (``RolePolicy.conditional_actions``): those that are not in every
-    alternative, and those of which an alternative says so itself. With a rebuilt
-    alternative the policy is a recovered one, of which the caller marks every
-    statement: what a rebuilt alternative states is not certain, whichever others state
-    it too.
+    Returns the policy and the assumptions of the alternatives that were rebuilt from a
+    data source. With a rebuilt alternative the policy is a recovered one, of which the
+    caller marks every statement: what a rebuilt alternative states is not certain,
+    whichever others state it too.
     """
     options: list[Policy | None] = []
     recovered: dict[PathAssumption, None] = {}
-    # The statements of which one alternative says that a condition decides their actions
-    undecided: set[Statement] = set()
     for option, text in zip(choice.options, texts):
         if option is None:
             # The attribute is not set in this case: no policy at all
@@ -292,7 +432,6 @@ def _chosen(
         # kept, and every statement of the union that is not in all options is marked
         for entry in local.assumptions:
             reading.assumptions.setdefault(entry)
-        undecided.update(parsed.statements[index] for index in local.conditional_actions)
         options.append(parsed)
     policies = [option for option in options if option is not None]
     if not policies:
@@ -305,16 +444,11 @@ def _chosen(
         for statement in dict.fromkeys(policy.statements):
             counts[statement] = counts.get(statement, 0) + 1
     # MAY: every statement of every alternative. MUST: the ones all of them hold.
-    statements: dict[Statement, bool] = {}
-    for statement, count in counts.items():
-        everywhere = count == len(options)
-        kept = statement if everywhere else assumed(statement)
-        open_actions = not everywhere or statement in undecided
-        statements[kept] = statements.get(kept, False) or open_actions
-    conditional = frozenset(
-        position for position, open_actions in enumerate(statements.values()) if open_actions
+    statements = dict.fromkeys(
+        statement if count == len(options) else assumed(statement)
+        for statement, count in counts.items()
     )
-    return Policy(tuple(statements), versions.pop(), label), tuple(recovered), conditional
+    return Policy(tuple(statements), versions.pop(), label), tuple(recovered)
 
 
 def unknown_reason(value: ir.Value | None) -> str:
@@ -369,7 +503,6 @@ def _statements(value: ir.Value, reading: _Reading) -> list[object]:
             raise _UnreadableError(f"statement {index} of the policy is not known: {reason}")
         if not element.definite:
             reading.chosen(index)
-            reading.conditional_actions.add(index)
         statements.append(_statement(element.value, index, reading))
     return statements
 
@@ -407,8 +540,6 @@ def _values(
                     f"{element} of statement {index} holds a value that depends on a condition"
                 )
             reading.chosen(index)
-            if element == "Action":
-                reading.conditional_actions.add(index)
         if isinstance(member.value, ir.MapValue):
             # A mapping where a string belongs: AWS refuses it, and the parser says so
             values.append({})

@@ -172,6 +172,7 @@ __all__ = [
     "ALL_ACTIONS_FACT",
     "ARN",
     "ID",
+    "MAX_ALTERNATIVES",
     "NAME",
     "OBJECT",
     "OPEN_TRUST_FACT",
@@ -777,6 +778,12 @@ def policy_label(holder: str, attribute: Sequence[str | int]) -> str:
     return f"{_escape(holder)}{_SEPARATOR}{path}"
 
 
+# The most alternatives a policy lists (RolePolicy.alternatives): the ways the conditions
+# of the template inside one document can fall. Each is one more document to read, and
+# their number is the product of the options of every choice in it.
+MAX_ALTERNATIVES: Final = 64
+
+
 @dataclass(frozen=True)
 class RolePolicy:
     """One policy that applies to a role, in the form the evaluator takes.
@@ -796,13 +803,24 @@ class RolePolicy:
     read): only those statements are marked, and a Deny that the input states for
     certain still denies for certain. Either way ``certainty_cap`` is conditional.
 
-    ``conditional_actions`` are the positions, in the statements of ``document``, of
-    the statements whose actions are not the same whichever way the conditions of the
-    template fall: a condition decides whether the statement is there at all, or which
-    values its ``Action`` holds. Each of them is marked with ``assumed`` too, but the
-    mark alone does not say this: a statement whose ``Resource`` depends on a condition
-    is marked as well, and allows its actions in every case. A fact about the actions a
-    document allows is definite only for a statement that is not listed here.
+    ``alternatives`` are the documents the policy is in each way the conditions of the
+    template (``Fn::If``) inside it can fall, for a fact that is about one document as
+    it is deployed: such a fact holds for certain when it holds in each of them, and
+    is certainly absent when it holds in none. ``document`` is what the evaluator
+    takes, the one policy that says what may and what must hold over them. The
+    conditions are taken to fall independently of each other, which may list ways the
+    template cannot take, never fewer than it can: what holds in every listed way holds
+    in every real one. An alternative is read as ``document`` is, without the marks a
+    choice puts on it; one that AWS would refuse, or that cannot be read, is an
+    ``OpaquePolicy``, and one in which the attribute is not set is a ``Policy``
+    without statements. ``each_way`` reads the field:
+
+    - empty, with ``too_many_ways`` False: no condition decides anything in the
+      document, which is then its only alternative (this is also so for an opaque
+      policy, which has no alternatives of its own);
+    - empty, with ``too_many_ways`` True: there are more than ``MAX_ALTERNATIVES``
+      ways, and they are not listed. A fact then has to be read from ``document``, on
+      which a statement that is not marked with ``assumed`` is there in every way.
     """
 
     label: str
@@ -811,7 +829,8 @@ class RolePolicy:
     holder: str = ""
     attribute: AttributePath = ()
     assumptions: tuple[PathAssumption, ...] = ()
-    conditional_actions: frozenset[int] = frozenset()
+    alternatives: tuple[PolicyDocument, ...] = ()
+    too_many_ways: bool = False
 
     def __post_init__(self) -> None:
         if not self.label:
@@ -834,14 +853,33 @@ class RolePolicy:
                 f"policy {self.label!r} is recovered, so it has to carry the assumption "
                 "that says so"
             )
-        statements = () if isinstance(self.document, OpaquePolicy) else self.document.statements
-        for position in self.conditional_actions:
-            if not 0 <= position < len(statements) or not statements[position].assumed:
+        if opaque and (self.alternatives or self.too_many_ways):
+            raise ValueError(f"policy {self.label!r} could not be read, so it has no alternatives")
+        if self.too_many_ways and self.alternatives:
+            raise ValueError(
+                f"policy {self.label!r}: the alternatives are either listed or too many"
+            )
+        if len(self.alternatives) > MAX_ALTERNATIVES:
+            raise ValueError(
+                f"policy {self.label!r} lists {len(self.alternatives)} alternatives, "
+                f"more than the {MAX_ALTERNATIVES} that are listed"
+            )
+        for alternative in self.alternatives:
+            if alternative.source != self.label:
                 raise ValueError(
-                    f"policy {self.label!r}: statement {position} is listed as one whose "
-                    "actions depend on a condition, so it has to be a statement of the "
-                    "document that is marked as assumed"
+                    f"an alternative of policy {self.label!r} is labelled "
+                    f"{alternative.source!r}; the two must be equal"
                 )
+
+    def each_way(self) -> tuple[PolicyDocument, ...] | None:
+        """The document in each way the conditions of the template can fall.
+
+        ``(document,)`` when no condition decides anything in it; None when the ways
+        are too many to list. See ``alternatives``.
+        """
+        if self.too_many_ways:
+            return None
+        return self.alternatives or (self.document,)
 
     @property
     def certainty_cap(self) -> ReachCertainty:
@@ -914,6 +952,14 @@ class RoleModel:
       ``OpaquePolicy()``, which adds unknown reach and caps everything else at
       conditional.
 
+    ``managed_ways`` is for a role whose own list of managed policy ARNs a condition of
+    the template decides (``Fn::If`` around a member or the list): the ARNs, as known
+    text, that the list holds in each way the conditions can fall, taken as independent
+    of each other; empty when none decides, or when the ways are more than
+    ``MAX_ALTERNATIVES``. An ARN that every way holds is attached for certain; one that
+    only some do is attached under the condition, which its policy in ``identity``
+    rests on.
+
     ``bound`` lists the resources that run as the role, sorted by address.
     ``not_evaluable`` lists why the role is not evaluated in full, each with the kind
     ``ROLE`` and the address of the role; it is empty for a role whose every policy was
@@ -929,6 +975,7 @@ class RoleModel:
     managed_vendored: tuple[str, ...] = ()
     managed_allow_only: tuple[str, ...] = ()
     managed_capping: tuple[str, ...] = ()
+    managed_ways: tuple[frozenset[str], ...] = ()
     bound: tuple[BoundResource, ...] = ()
     not_evaluable: tuple[NotEvaluable, ...] = ()
 
@@ -1072,7 +1119,8 @@ def role_policy(node: InfraNode, attribute: AttributePath, graph: InfraGraph) ->
       (MUST is their intersection) is marked with ``assumed``, so that an Allow under a
       condition is conditional and a Deny under a condition may apply. An alternative
       that cannot be read makes the policy opaque. A ``CONDITIONAL_REFERENCE``
-      assumption names the choice.
+      assumption names the choice. ``RolePolicy.alternatives`` lists the document in
+      each way the conditions can fall, for the facts about one deployed document.
     - A leaf whose conversion made assumptions (a computed read): the statement is
       marked with ``assumed`` and the policy carries the assumptions.
     - An opaque document, and one that ``load_policy`` cannot read (AWS would refuse
@@ -1186,10 +1234,12 @@ def assemble_roles(graph: InfraGraph) -> RoleAssembly:
 # (a policy resource, and a role for its inline policies): true when an Allow statement
 # of a document the resource itself holds has the action "*" alone, in string or list
 # form, whichever way the conditions of the template fall; false when every such
-# document was read in full and none has; unknown otherwise. Unknown are: a document
-# that is opaque, actions that are not all known, a wildcard that is there only under a
-# condition of the template (RolePolicy.conditional_actions), and an Allow with
-# NotAction. Such a statement allows every action but the ones it lists, which is
+# document was read in full and none has; unknown otherwise. Whichever way the
+# conditions fall means in each way of the document (RolePolicy.alternatives), in
+# whichever statement; Resource plays no part, the fact is about the actions. Unknown
+# are: a document that is opaque, actions that are not all known, a wildcard that only
+# some ways of the document have, and an Allow with NotAction. Such a statement allows
+# every action but the ones it lists, which is
 # neither the unrestricted access the rule reports nor its absence, so it is not judged
 # here; only a NotAction that lists "*" is read, as allowing nothing.
 # IAM_WILDCARD_ACTION fires on true, on the resource where the statement lives, once.
@@ -1198,11 +1248,13 @@ ALL_ACTIONS_FACT: Final = "grants_all_actions"
 # it whatever the request: an Allow without a condition, for an action that assumes a
 # role (sts:AssumeRole, sts:AssumeRoleWithWebIdentity or sts:AssumeRoleWithSAML, written
 # out or covered by a pattern), whose principal is "*", {"AWS": "*"} or {"AWS": ["*"]},
-# or the wildcard of the kind that calls the action: {"Federated": "*"} for the two
-# federated actions, {"Service": "*"} for sts:AssumeRole. threatcode.iam.trust answers,
+# or {"Federated": "*"} for the two federated actions. {"Service": "*"} lets nobody in:
+# IAM does not take it as a service principal. threatcode.iam.trust answers,
 # for AnonymousCaller and each of the three actions. False when the trust policy was
 # read and no statement lets anyone in; unknown otherwise, which includes a wildcard
-# principal under a condition. IAM_OVERPERMISSIVE_ROLE fires on true.
+# principal under a condition. Like ALL_ACTIONS_FACT it is worked out for each way the
+# conditions of the template can fall (RolePolicy.alternatives). IAM_OVERPERMISSIVE_ROLE
+# fires on true.
 OPEN_TRUST_FACT: Final = "trust_allows_anyone"
 
 

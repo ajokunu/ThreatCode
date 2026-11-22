@@ -85,7 +85,14 @@ from threatcode.agentcore import model as typed_model
 from threatcode.agentcore import snapshots, tc_facts
 from threatcode.agentcore.normalize import KIND_FACT, TC_KEY, UNKNOWN, FactValue
 from threatcode.iam import documents
-from threatcode.iam.evaluate import AnonymousCaller, Certainty, ServiceCaller, grants, trust
+from threatcode.iam.evaluate import (
+    AnonymousCaller,
+    Certainty,
+    ServiceCaller,
+    TrustDecision,
+    grants,
+    trust,
+)
 from threatcode.iam.match import MatchLimitError, action_covers, arn_covers
 from threatcode.iam.policy import (
     MAX_PATTERN_LENGTH,
@@ -370,7 +377,10 @@ class _Named:
     import): it is taken to name a role the input does not create where a resource says
     which role it runs as, and nothing is taken for granted about it where a policy is
     attached by name, because a name that is typed in can be that of any role.
-    ``text`` is the value as text, for a report.
+    ``text`` is the value as text, for a report. ``assumptions`` are what a name that
+    is ``outside`` rests on (each link carries its own): that a condition of the
+    template chooses it. ``why`` says, where it can, why a value that names nothing is
+    not known.
     """
 
     links: tuple[_Link, ...] = ()
@@ -379,6 +389,8 @@ class _Named:
     candidates: tuple[str, ...] = ()
     anything: bool = True
     text: str = ""
+    assumptions: tuple[PathAssumption, ...] = ()
+    why: str = ""
 
 
 def _assume(kind: AssumptionKind, subject: str, text: str) -> PathAssumption:
@@ -386,12 +398,22 @@ def _assume(kind: AssumptionKind, subject: str, text: str) -> PathAssumption:
 
 
 def _weakened(named: _Named, assumption: PathAssumption) -> _Named:
-    """``named`` as one option of a choice: every link holds under the assumption too."""
+    """``named`` as one option of a choice: every link, and a name outside the input, holds
+    under the assumption too."""
     links = tuple(
         _Link(link.address, tuple(dict.fromkeys((*link.assumptions, assumption))))
         for link in named.links
     )
-    return replace(named, links=links)
+    outside = tuple(dict.fromkeys((*named.assumptions, assumption)))
+    return replace(named, links=links, assumptions=outside)
+
+
+def _for_certain(named: _Named, always: frozenset[str]) -> _Named:
+    """``named`` with no condition on it when it is an ARN outside the input that every way
+    the conditions of the template can fall names (``_Assembler._in_every_way``)."""
+    if named.outside and named.assumptions and named.text in always:
+        return replace(named, assumptions=())
+    return named
 
 
 class _Assembler:
@@ -432,6 +454,8 @@ class _Assembler:
         self.vendored: dict[str, set[str]] = {a: set() for a in self.role_addresses}
         self.allow_only: dict[str, set[str]] = {a: set() for a in self.role_addresses}
         self.capping: dict[str, set[str]] = {a: set() for a in self.role_addresses}
+        # RoleModel.managed_ways, by role address, where a condition decides the list
+        self.managed_ways: dict[str, tuple[frozenset[str], ...]] = {}
         self.bound: dict[str, list[BoundResource]] = {a: [] for a in self.role_addresses}
         self.unresolved: list[UnresolvedRole] = []
         # Policies that may be attached to any role: (label, the policy as read, why)
@@ -594,7 +618,8 @@ class _Assembler:
         if isinstance(single, ir.Unknown):
             if single.reason in (ir.UnknownReason.PARAMETER, ir.UnknownReason.IMPORT_VALUE):
                 return _Named(outside=True, by_parameter=True, text=text)
-            return self._candidates(single.reads, targets, text)
+            found = self._candidates(single.reads, targets, text)
+            return replace(found, why=single.explanation) if not found.links else found
         return _Named(text=text)
 
     def _with_the_partition(self, value: ir.Scalar) -> str | None:
@@ -910,18 +935,61 @@ class _Assembler:
             isinstance(value, ir.Scalar) and self._not_set_by_the_role(role, value)
         ):
             return
+        ways = self._ways_of_the_list(value)
+        if ways:
+            self.managed_ways[role.id] = ways
+        always = frozenset.intersection(*ways) if ways else frozenset()
         if isinstance(value, ir.ListValue):
             for index, item in enumerate(value.items):
                 for named in self.named(role, (*path, index), item, policy=True):
+                    named = _for_certain(named, always)
                     self._managed_policy(role.id, role, (*path, index), named)
             if value.rest is not None:
                 self._more_managed(role, path, documents.unknown_reason(value.rest))
+            return
+        if isinstance(value, ir.Choice) and all(
+            option is None or (isinstance(option, ir.ListValue) and option.rest is None)
+            for option in value.options
+        ):
+            # A condition chooses between lists that are known in full: each member is
+            # attached under that condition, unless every list holds it
+            for named in self.named(role, path, value, policy=True):
+                self._managed_policy(role.id, role, path, _for_certain(named, always))
             return
         # The list as a whole is not known: what it reads is attached, and it may hold more
         for named in self.named(role, path, value, policy=True):
             if named.links:
                 self._managed_policy(role.id, role, path, named)
         self._more_managed(role, path, documents.unknown_reason(value))
+
+    def _ways_of_the_list(self, value: ir.Value) -> tuple[frozenset[str], ...]:
+        """``RoleModel.managed_ways`` of a list of managed policy ARNs.
+
+        A condition of the template may choose a member of the list or the list as a
+        whole (``documents.ways_of``); an ARN that every way holds is attached for
+        certain. Empty when no condition decides anything in the list, or when the ways
+        are too many to list.
+        """
+        if not documents.holds_choice(value):
+            return ()
+        ways = documents.ways_of(value)
+        if ways is None:
+            return ()
+        found = (
+            frozenset(
+                text
+                for member in ir.elements(way)
+                if isinstance(member.value, ir.Scalar)
+                and (text := self._arn_text(member.value)) is not None
+            )
+            for way in ways
+        )
+        return tuple(sorted(set(found), key=sorted))
+
+    def _arn_text(self, value: ir.Scalar) -> str | None:
+        """A managed policy ARN as known text, as ``_scalar`` reads it; else None."""
+        known = value.text
+        return known if known is not None else self._with_the_partition(value)
 
     def _more_managed(self, role: InfraNode, path: AttributePath, reason: str) -> None:
         policy = self._unread(role, path, reason or "the list is not known in full")
@@ -957,11 +1025,15 @@ class _Assembler:
         if named.links:
             return
         if named.outside and named.text.startswith("arn:"):
-            self._aws_managed(role, named.text, assumptions)
+            resting = tuple(dict.fromkeys((*named.assumptions, *assumptions)))
+            self._aws_managed(role, named.text, resting)
             return
         # Not known text, or text that is no ARN: nothing can be said about it
         label = policy_label(holder.id, path)
-        reason = f"the managed policy is named by {named.text or 'a value'} that is not known"
+        if named.why:
+            reason = f"the ARN of the managed policy is not known: {named.why}"
+        else:
+            reason = f"the managed policy is named by {named.text or 'a value'} that is not known"
         self.identity[role][label] = RolePolicy(
             label, PolicyProvenance.OPAQUE, OpaquePolicy(reason, label), holder.id, path
         )
@@ -1032,9 +1104,10 @@ class _Assembler:
                     )
                     targets = [(address, (assumption,)) for address in role.candidates]
                 else:
+                    # The role is what cannot be resolved: the label names where it is set
                     self.stray.append(
                         (
-                            policy_label(node.id, policies_path),
+                            policy_label(node.id, roles_path),
                             None,
                             f"{node.id} attaches a policy to a role that cannot be resolved "
                             f"({role.text})",
@@ -1189,6 +1262,7 @@ class _Assembler:
             managed_vendored=tuple(sorted(self.vendored[role.id])),
             managed_allow_only=tuple(sorted(self.allow_only[role.id])),
             managed_capping=tuple(sorted(self.capping[role.id])),
+            managed_ways=self.managed_ways.get(role.id, ()),
             bound=tuple(bound),
             not_evaluable=tuple(gaps),
         )
@@ -1363,46 +1437,86 @@ _Met = list[str]
 
 
 def _all_actions(policies: Sequence[RolePolicy], *, complete: bool, met: _Met) -> FactValue:
-    """``ALL_ACTIONS_FACT`` for the documents one resource holds; see ``roles``."""
+    """``ALL_ACTIONS_FACT`` for the documents one resource holds; see ``roles``.
+
+    True when one of them allows every action in each way the conditions of the
+    template can fall, false when none does in any way, and unknown otherwise. The
+    documents are separate policies, so the conditions inside one are independent of
+    those inside another.
+    """
     unknown = not complete
     try:
         for policy in policies:
-            if isinstance(policy.document, OpaquePolicy):
+            ways = policy.each_way()
+            if ways is None:
+                # Too many ways to list: a statement that is not marked is in each of them
+                found = _allows_every_action(policy.document, marked_is_open=True)
+            else:
+                found = _in_every_way(_allows_every_action(way) for way in ways)
+            if found is True:
+                return True
+            if found is not False:
                 unknown = True
-                continue
-            for position, statement in enumerate(policy.document.statements):
-                if statement.effect is not Effect.ALLOW:
-                    continue
-                everything = [action for action in statement.actions if action_covers(action, "*")]
-                if statement.not_action:
-                    # Every action but the listed ones: nothing at all when one of
-                    # them is every action, and otherwise not judged here
-                    if not everything:
-                        unknown = True
-                    continue
-                if everything and position not in policy.conditional_actions:
-                    return True
-                if everything or not all(action.is_known for action in statement.actions):
-                    # A wildcard that a condition of the template may leave out, or
-                    # an action that is not known and may be one
-                    unknown = True
     except MatchLimitError as limit:
         met.append(str(limit))
         return UNKNOWN
     return UNKNOWN if unknown else False
 
 
+def _allows_every_action(document: PolicyDocument, *, marked_is_open: bool = False) -> FactValue:
+    """Whether an Allow statement of one document has the action ``*``; see ``roles``.
+
+    ``marked_is_open`` reads a statement marked with ``assumed`` as one whose wildcard
+    a condition of the template may leave out; without it a mark (a computed read, a
+    recovered document) says nothing about the actions.
+    """
+    if isinstance(document, OpaquePolicy):
+        return UNKNOWN
+    unknown = False
+    for statement in document.statements:
+        if statement.effect is not Effect.ALLOW:
+            continue
+        everything = [action for action in statement.actions if action_covers(action, "*")]
+        if statement.not_action:
+            # Every action but the listed ones: nothing at all when one of them is
+            # every action, and otherwise not judged here
+            if not everything:
+                unknown = True
+            continue
+        if everything and not (marked_is_open and statement.assumed):
+            return True
+        if everything or not all(action.is_known for action in statement.actions):
+            # A wildcard that a condition of the template may leave out, or an action
+            # that is not known and may be one
+            unknown = True
+    return UNKNOWN if unknown else False
+
+
+def _in_every_way(values: Iterable[FactValue]) -> FactValue:
+    """A fact over the ways the conditions of the template can fall.
+
+    True or false when it is so in every way, unknown when it differs between them or
+    is not known in one of them.
+    """
+    found = set(values)
+    return found.pop() if len(found) == 1 else UNKNOWN
+
+
 def _tri(value: bool | None) -> FactValue:
     return UNKNOWN if value is None else value
 
 
-# The actions by which a role is assumed, each with the kinds of principal that call it
-# beside an IAM principal: a service assumes a role with sts:AssumeRole, and a federated
-# identity with one of the other two ("Requesting temporary security credentials", IAM
-# User Guide). A wildcard under one of those kinds lets in everyone who can call the
-# action that way, as "*" and {"AWS": "*"} let in everyone for each of the three.
+# The actions by which a role is assumed, each with the kinds of principal whose wildcard
+# lets in everyone who can call it, beside "*" and {"AWS": "*"}, which let in everyone
+# for each of the three. A federated identity assumes a role with one of the two
+# federated actions ("Requesting temporary security credentials", IAM User Guide), and
+# nothing AWS documents says that IAM refuses {"Federated": "*"}, so it is taken to let
+# in every federated identity. A service assumes a role with sts:AssumeRole, but
+# {"Service": "*"} lets nobody in: "The service principal in an IAM policy can't be
+# "Service": "*"" ("AWS JSON policy elements: Principal", AWS service principals, IAM
+# User Guide), so a trust policy that holds it names no service.
 _ASSUME_ACTIONS: Final[tuple[tuple[str, frozenset[PrincipalKind]], ...]] = (
-    ("sts:AssumeRole", frozenset({PrincipalKind.SERVICE})),
+    ("sts:AssumeRole", frozenset()),
     ("sts:AssumeRoleWithWebIdentity", frozenset({PrincipalKind.FEDERATED})),
     ("sts:AssumeRoleWithSAML", frozenset({PrincipalKind.FEDERATED})),
 )
@@ -1431,13 +1545,13 @@ def _wildcards_as_anyone(
     """``document`` with a wildcard principal of one of ``kinds`` written as anyone.
 
     The evaluator knows one principal that is everyone: ``"*"``, which is
-    ``{"AWS": "*"}``. ``{"Federated": "*"}`` and ``{"Service": "*"}`` are everyone of
-    their kind, which is everyone that the action in question lets in that way, so for
-    that action they are asked about as the same thing. A principal of such a kind
-    whose text is not known and may be that wildcard (``_may_be_anyone``) is asked
-    about as an ``AWS`` principal that is not known, which the evaluator takes as one
-    that may be ``"*"``. The statement is otherwise what it was: its effect, its
-    actions and its conditions decide as before.
+    ``{"AWS": "*"}``. ``{"Federated": "*"}`` is everyone of its kind, which is everyone
+    that a federated action lets in that way, so for that action it is asked about as
+    the same thing (``_ASSUME_ACTIONS`` says which kinds count for which action). A
+    principal of such a kind whose text is not known and may be that wildcard
+    (``_may_be_anyone``) is asked about as an ``AWS`` principal that is not known,
+    which the evaluator takes as one that may be ``"*"``. The statement is otherwise
+    what it was: its effect, its actions and its conditions decide as before.
     """
     if not isinstance(document, Policy):
         return document
@@ -1484,25 +1598,102 @@ def _without_allow_conditions(document: PolicyDocument) -> PolicyDocument:
 def _open_trust(role: RoleModel, met: _Met) -> FactValue:
     """``OPEN_TRUST_FACT``: whether anyone can assume the role whatever the request.
 
+    Worked out for the trust policy in each way the conditions of the template can
+    fall (``_in_every_way``); where those are too many, for the one policy that says
+    what may and what must hold over them, on which a statement under a condition lets
+    nobody in for certain.
+    """
+    try:
+        ways = role.trust.each_way()
+        if ways is None:
+            return _lets_anyone_in(role.trust.document)
+        return _in_every_way(_lets_anyone_in(way) for way in ways)
+    except MatchLimitError as limit:
+        met.append(str(limit))
+        return UNKNOWN
+
+
+def _lets_anyone_in(document: PolicyDocument) -> FactValue:
+    """Whether one trust policy lets anyone assume the role whatever the request.
+
     Asked once for each action that assumes a role, so that a trust policy written for
     web identity or SAML federation, or with a wildcard over the actions, is read like
     one written for ``sts:AssumeRole``. True when one answer is certain; false when the
     trust policy was read and every answer is that nobody is let in; unknown otherwise.
     """
-    document = role.trust.document
     unknown = not isinstance(document, Policy)
+    for action, kinds in _ASSUME_ACTIONS:
+        asked = _wildcards_as_anyone(document, kinds)
+        decision = trust(asked, AnonymousCaller(), action=action)
+        if decision.certainty is Certainty.DEFINITE:
+            return True
+        if decision.certainty is not None:
+            unknown = True
+    return UNKNOWN if unknown else False
+
+
+def _for_the_service(document: PolicyDocument, met: _Met) -> tuple[TrustDecision | None, bool]:
+    """What a trust policy answers the AgentCore service, and whether it names it.
+
+    The decision is None when the question met a limit of the evaluator, which then
+    names nothing.
+    """
+    service = ServiceCaller(AGENTCORE_SERVICE_PRINCIPAL)
+    named = (Certainty.DEFINITE, Certainty.CONDITIONAL)
     try:
-        for action, kinds in _ASSUME_ACTIONS:
-            asked = _wildcards_as_anyone(document, kinds)
-            decision = trust(asked, AnonymousCaller(), action=action)
-            if decision.certainty is Certainty.DEFINITE:
-                return True
-            if decision.certainty is not None:
-                unknown = True
+        trusted = trust(document, service)
+        names_service = trusted.certainty in named
+        if trusted.certainty is Certainty.UNKNOWN:
+            # A statement may name the service, or names it under a condition that is
+            # not known. The second is a statement for the service all the same: asked
+            # without the conditions of the Allow statements, it lets the service in
+            bare = trust(_without_allow_conditions(document), service)
+            names_service = bare.certainty in named
     except MatchLimitError as limit:
         met.append(str(limit))
-        return UNKNOWN
-    return UNKNOWN if unknown else False
+        return None, False
+    return trusted, names_service
+
+
+def _source_pinned(
+    role: RoleModel, trusted: TrustDecision | None, names_service: bool, met: _Met
+) -> FactValue:
+    """``trust_has_source_condition``: every statement for the service pins the source.
+
+    Worked out for the trust policy in each way the conditions of the template can
+    fall (``_in_every_way``), and for the one policy over them (``trusted``) where those
+    are too many. A way in which the service is not let in says nothing either way.
+    """
+    ways = role.trust.each_way()
+    if ways is None:
+        return _tri(_pins(trusted, names_service))
+    found: list[FactValue] = []
+    for way in ways:
+        decision, names = (
+            (trusted, names_service) if way is role.trust.document else _for_the_service(way, met)
+        )
+        found.append(_tri(_pins(decision, names)))
+    return _in_every_way(found)
+
+
+def _pins(trusted: TrustDecision | None, names_service: bool) -> bool | None:
+    """Whether every statement of one trust policy that lets the service in pins the source.
+
+    A statement does when one of its clauses pins one of the two keys; it does not when
+    every clause was read and none can; and it cannot be told when a clause may pin
+    (``ConditionClause.restricts`` is None) or the conditions are not all known.
+    """
+    if trusted is None or not names_service:
+        return None
+    pinned: bool | None = True
+    for grant in trusted.grants:
+        pins = [clause.restricts(key) for clause in grant.conditions for key in _SOURCE_KEYS]
+        if True in pins:
+            continue
+        if None not in pins and not grant.condition_unresolved:
+            return False
+        pinned = None
+    return pinned
 
 
 def _agentcore_bindings(role: RoleModel, graph: InfraGraph) -> list[BoundResource]:
@@ -1558,21 +1749,7 @@ def _role_facts(
     facts: dict[str, FactValue] = {OPEN_TRUST_FACT: _open_trust(role, met)}
     bindings = _agentcore_bindings(role, graph)
     undecided = unbound.may_be(role.address)
-    service = ServiceCaller(AGENTCORE_SERVICE_PRINCIPAL)
-    named = (Certainty.DEFINITE, Certainty.CONDITIONAL)
-    try:
-        trusted = trust(role.trust.document, service)
-        names_service = trusted.certainty in named
-        if trusted.certainty is Certainty.UNKNOWN:
-            # A statement may name the service, or names it under a condition that is
-            # not known. The second is a statement for the service all the same: asked
-            # without the conditions of the Allow statements, it lets the service in
-            bare = trust(_without_allow_conditions(role.trust.document), service)
-            names_service = bare.certainty in named
-    except MatchLimitError as limit:
-        met.append(str(limit))
-        trusted = None
-        names_service = False
+    trusted, names_service = _for_the_service(role.trust.document, met)
     readable = (
         trusted is not None
         and isinstance(role.trust.document, Policy)
@@ -1589,22 +1766,7 @@ def _role_facts(
     if is_execution_role is not True:
         return facts
 
-    # Every statement that lets the service in pins the source of the request. A
-    # statement does when one of its clauses pins one of the two keys; it does not when
-    # every clause was read and none can; and it cannot be told when a clause may pin
-    # (ConditionClause.restricts is None) or the conditions are not all known
-    pinned: bool | None = None
-    if trusted is not None and names_service:
-        pinned = True
-        for grant in trusted.grants:
-            pins = [clause.restricts(key) for clause in grant.conditions for key in _SOURCE_KEYS]
-            if True in pins:
-                continue
-            if None not in pins and not grant.condition_unresolved:
-                pinned = False
-                break
-            pinned = None
-    facts["trust_has_source_condition"] = _tri(pinned)
+    facts["trust_has_source_condition"] = _source_pinned(role, trusted, names_service, met)
     facts["grants_all_agentcore_actions"] = _grants_all_agentcore(role, met)
     facts["allows_user_id_token"] = _allows_user_id_token(role, met)
     facts["attaches_full_access_policy"] = _attaches_full_access(role)
@@ -1683,6 +1845,12 @@ def _allows_user_id_token(role: RoleModel, met: _Met) -> FactValue:
 
 
 def _attaches_full_access(role: RoleModel) -> FactValue:
+    """``attaches_full_access_policy``: a full-access AWS managed policy is attached.
+
+    True for one that is attached for certain; one that is attached only under a
+    condition of the template, or an attachment that cannot be resolved, leaves it
+    unknown.
+    """
     unknown = any(
         reason
         in (NotEvaluableReason.ATTACHMENT_UNRESOLVED, NotEvaluableReason.RESOLUTION_TRUNCATED)
@@ -1693,10 +1861,24 @@ def _attaches_full_access(role: RoleModel) -> FactValue:
         if not arn.startswith("arn:") or "<" in arn:
             unknown = True
             continue
-        found = snapshots.managed_policy(arn)
-        if found.policy is not None and found.name in FULL_ACCESS_MANAGED_POLICIES:
+        if not _full_access(text):
+            continue
+        attached = role.policy(text)
+        if attached is not None and not attached.assumptions:
             return True
+        unknown = True
+    if role.managed_ways and all(any(map(_full_access, way)) for way in role.managed_ways):
+        return True  # each way the role's own list can be holds one
     return UNKNOWN if unknown else False
+
+
+def _full_access(text: str) -> bool:
+    """Whether a managed policy ARN, as a role model writes it, is a vendored full-access one."""
+    arn = _in_a_partition(text)
+    if not arn.startswith("arn:") or "<" in arn:
+        return False
+    found = snapshots.managed_policy(arn)
+    return found.policy is not None and found.name in FULL_ACCESS_MANAGED_POLICIES
 
 
 # -- The pass --------------------------------------------------------------------------------------
