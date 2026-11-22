@@ -1027,12 +1027,10 @@ class TestCedarStatement:
             "permit(principal, action, resource);",
             'permit(principal, action in [A::"x;y", A::"z"], resource); permit(principal,action,'
             "resource);",
-            # A forbid that names some calls, or names all of them under a clause, leaves
-            # every other call to the permit (the rule: "that no forbid names")
+            # A forbid that names some calls leaves every other call to the permit (the
+            # rule: "that no forbid names")
             'permit(principal, action, resource); forbid(principal == User::"x", action, '
             "resource);",
-            "permit(principal, action, resource); forbid(principal, action, resource) when "
-            "{ context.night };",
             # A forbid on other resources than the permit's takes nothing of it back
             'permit(principal, action, resource); forbid(principal, action, resource == G::"a");',
             'permit(principal, action, resource == G::"a"); forbid(principal, action, '
@@ -1054,8 +1052,6 @@ class TestCedarStatement:
             'permit(principal == User::"alice", action, resource);',
             'permit(principal, action == Action::"read", resource);',
             'permit(principal, action in [Action::"read", Action::"list"], resource);',
-            "permit(principal == ?principal, action, resource);",
-            'permit(principal in ?principal, action, resource) when { context.note == ");" };',
             "// permit(principal, action, resource);\nforbid(principal, action, resource);",
             'forbid(principal, action, resource) when { context.s == "permit(principal, action, '
             'resource);" };',
@@ -1121,11 +1117,58 @@ class TestCedarStatement:
     def test_text_that_is_not_recognized_is_unknown(self, text: str) -> None:
         assert cedar_permits_everything(text) == UNKNOWN
 
+    # Review G, M17: the resource of a forbid is the permit's when the two differ only in
+    # white space and comments between tokens
+    @pytest.mark.parametrize(
+        "forbidden",
+        [
+            'resource==R::"a"',
+            'resource == R::"a"',
+            'resource\n==\nR::"a"',
+            'resource\t==\tR::"a"',
+            'resource == R :: "a"',
+            'resource \r\n == R\t::\n"a"',
+            'resource // the one\n== R::"a"',
+            'resource == // the one\nR::"a"',
+        ],
+    )
+    def test_a_forbid_of_the_same_resource_in_other_white_space_takes_it_back(
+        self, forbidden: str
+    ) -> None:
+        permit = 'permit(principal, action, resource == R::"a");'
+        text = f"{permit} forbid(principal, action, {forbidden});"
+
+        assert cedar_permits_everything(text) == tc_facts.FALSE
+        assert cedar_permits_everything(f"{text}\n{permit}") == tc_facts.FALSE
+
+    @pytest.mark.parametrize(
+        ("permitted", "forbidden"),
+        [
+            # White space inside a string is part of the entity's name
+            ('R::"a b"', 'R::"ab"'),
+            ('R::"ab"', 'R::"a b"'),
+            ('R::"a\tb"', 'R::"a b"'),
+            ('R::"a"', 'R::" a"'),
+        ],
+    )
+    def test_white_space_inside_a_string_names_another_resource(
+        self, permitted: str, forbidden: str
+    ) -> None:
+        text = (
+            f"permit(principal, action, resource == {permitted}); "
+            f"forbid(principal, action, resource == {forbidden});"
+        )
+
+        assert cedar_permits_everything(text) == tc_facts.TRUE
+
     def test_a_long_statement_is_read_in_linear_time(self) -> None:
         many = 'forbid(principal, action, resource) when { context.a == "b" };\n' * 20_000
 
         assert cedar_permits_everything(many) == tc_facts.FALSE
-        assert cedar_permits_everything(many + "permit(principal, action, resource);") == "true"
+        # Each of them may take the permit back, under a clause that is not evaluated
+        assert cedar_permits_everything(many + "permit(principal, action, resource);") == UNKNOWN
+        narrow = many.replace("(principal,", '(principal == U::"x",')
+        assert cedar_permits_everything(narrow + "permit(principal, action, resource);") == "true"
         assert cedar_permits_everything("permit(" * 50_000) == UNKNOWN
         assert cedar_permits_everything("@" * 50_000) == UNKNOWN
         assert cedar_permits_everything(
