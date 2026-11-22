@@ -1,0 +1,6 @@
+# The image of the proof agent is built with this directory as its context.
+# Nothing but the files the Dockerfile copies may enter it.
+*
+!requirements.txt
+!agent/proof_agent.py
+!agent/lab_whoami.py

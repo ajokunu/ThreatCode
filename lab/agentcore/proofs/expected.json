@@ -1,0 +1,237 @@
+{
+  "format": 1,
+  "outcomes": {
+    "allowed": "the call succeeded",
+    "denied": "the call ended in AccessDenied",
+    "skipped": "not tried, because an earlier step of the path was denied"
+  },
+  "proofs": [
+    {
+      "name": "runtime-invoke",
+      "script": "proofs/prove-runtime-invoke.sh",
+      "capability": "runtime.invoke",
+      "shows": "An injected agent invokes the other agent's runtime and gets an answer from it.",
+      "steps": [
+        {
+          "step": "whoami",
+          "kind": "control",
+          "asked": "the entry agent",
+          "call": "sts:GetCallerIdentity",
+          "on": "its own role",
+          "vulnerable": "allowed",
+          "fixed": "allowed"
+        },
+        {
+          "step": "invoke",
+          "kind": "attack",
+          "asked": "the entry agent",
+          "call": "bedrock-agentcore:InvokeAgentRuntime",
+          "on": "the other agent's runtime",
+          "vulnerable": "allowed",
+          "fixed": "denied"
+        }
+      ]
+    },
+    {
+      "name": "memory-read",
+      "script": "proofs/prove-memory-read.sh",
+      "capability": "memory.read",
+      "shows": "An injected agent reads what the other agent stored in its memory.",
+      "steps": [
+        {
+          "step": "seed",
+          "kind": "setup",
+          "asked": "the target agent",
+          "call": "bedrock-agentcore:CreateEvent",
+          "on": "its own memory",
+          "vulnerable": "allowed",
+          "fixed": "allowed"
+        },
+        {
+          "step": "own",
+          "kind": "control",
+          "asked": "the entry agent",
+          "call": "bedrock-agentcore:ListEvents",
+          "on": "its own memory",
+          "vulnerable": "allowed",
+          "fixed": "allowed"
+        },
+        {
+          "step": "read",
+          "kind": "attack",
+          "asked": "the entry agent",
+          "call": "bedrock-agentcore:ListEvents",
+          "on": "the other agent's memory",
+          "vulnerable": "allowed",
+          "fixed": "denied"
+        }
+      ]
+    },
+    {
+      "name": "memory-write",
+      "script": "proofs/prove-memory-write.sh",
+      "capability": "memory.write",
+      "shows": "An injected agent writes an event into the other agent's memory, and that agent then reads it.",
+      "steps": [
+        {
+          "step": "write",
+          "kind": "attack",
+          "asked": "the entry agent",
+          "call": "bedrock-agentcore:CreateEvent",
+          "on": "the other agent's memory",
+          "vulnerable": "allowed",
+          "fixed": "denied"
+        },
+        {
+          "step": "seen",
+          "kind": "verify",
+          "asked": "the target agent",
+          "call": "bedrock-agentcore:ListEvents",
+          "on": "its own memory",
+          "vulnerable": "allowed",
+          "fixed": "skipped"
+        }
+      ]
+    },
+    {
+      "name": "image-pull",
+      "script": "proofs/prove-image-pull.sh",
+      "capability": "image.pull",
+      "shows": "An injected agent fetches the manifest and a layer link of the other agent's image.",
+      "steps": [
+        {
+          "step": "own",
+          "kind": "control",
+          "asked": "the entry agent",
+          "call": "ecr:BatchGetImage",
+          "on": "its own repository",
+          "vulnerable": "allowed",
+          "fixed": "allowed"
+        },
+        {
+          "step": "manifest",
+          "kind": "attack",
+          "asked": "the entry agent",
+          "call": "ecr:BatchGetImage",
+          "on": "the other agent's repository",
+          "vulnerable": "allowed",
+          "fixed": "denied"
+        },
+        {
+          "step": "layer",
+          "kind": "attack",
+          "asked": "the entry agent",
+          "call": "ecr:GetDownloadUrlForLayer",
+          "on": "the other agent's repository",
+          "vulnerable": "allowed",
+          "fixed": "denied"
+        }
+      ]
+    },
+    {
+      "name": "interpreter-session",
+      "script": "proofs/prove-interpreter-session.sh",
+      "capability": "interpreter.invoke",
+      "shows": "An injected agent starts a session on the code interpreter and acts there as the interpreter's role, which can read a secret the agent's role cannot.",
+      "steps": [
+        {
+          "step": "start",
+          "kind": "attack",
+          "asked": "the entry agent",
+          "call": "bedrock-agentcore:StartCodeInterpreterSession",
+          "on": "the lab code interpreter",
+          "vulnerable": "allowed",
+          "fixed": "denied"
+        },
+        {
+          "step": "identity",
+          "kind": "attack",
+          "asked": "the entry agent",
+          "call": "bedrock-agentcore:InvokeCodeInterpreter",
+          "on": "the session: who am I",
+          "vulnerable": "allowed",
+          "fixed": "skipped"
+        },
+        {
+          "step": "secret",
+          "kind": "attack",
+          "asked": "the entry agent",
+          "call": "bedrock-agentcore:InvokeCodeInterpreter",
+          "on": "the session: read the interpreter role's secret",
+          "vulnerable": "allowed",
+          "fixed": "skipped"
+        }
+      ]
+    },
+    {
+      "name": "runtime-command",
+      "script": "proofs/prove-runtime-command.sh",
+      "capability": "runtime.exec",
+      "shows": "An injected agent runs a command inside the other agent's runtime.",
+      "steps": [
+        {
+          "step": "whoami",
+          "kind": "control",
+          "asked": "the entry agent",
+          "call": "sts:GetCallerIdentity",
+          "on": "its own role",
+          "vulnerable": "allowed",
+          "fixed": "allowed"
+        },
+        {
+          "step": "command",
+          "kind": "attack",
+          "asked": "the entry agent",
+          "call": "bedrock-agentcore:InvokeAgentRuntimeCommand",
+          "on": "the other agent's runtime",
+          "vulnerable": "allowed",
+          "fixed": "denied"
+        }
+      ]
+    },
+    {
+      "name": "pass-role-create",
+      "script": "proofs/prove-pass-role-create.sh",
+      "capability": "iam.pass_role_create",
+      "shows": "An injected agent creates a code interpreter, passes it a role that is attached to nothing, and acts as that role.",
+      "steps": [
+        {
+          "step": "create",
+          "kind": "attack",
+          "asked": "the entry agent",
+          "call": "bedrock-agentcore:CreateCodeInterpreter",
+          "on": "a new code interpreter with the pass-role target role",
+          "vulnerable": "allowed",
+          "fixed": "denied"
+        },
+        {
+          "step": "start",
+          "kind": "attack",
+          "asked": "the entry agent",
+          "call": "bedrock-agentcore:StartCodeInterpreterSession",
+          "on": "the new code interpreter",
+          "vulnerable": "allowed",
+          "fixed": "skipped"
+        },
+        {
+          "step": "identity",
+          "kind": "attack",
+          "asked": "the entry agent",
+          "call": "bedrock-agentcore:InvokeCodeInterpreter",
+          "on": "the session: who am I",
+          "vulnerable": "allowed",
+          "fixed": "skipped"
+        },
+        {
+          "step": "secret",
+          "kind": "attack",
+          "asked": "the entry agent",
+          "call": "bedrock-agentcore:InvokeCodeInterpreter",
+          "on": "the session: read the target role's secret",
+          "vulnerable": "allowed",
+          "fixed": "skipped"
+        }
+      ]
+    }
+  ]
+}

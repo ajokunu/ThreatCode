@@ -1,0 +1,544 @@
+"""The operator policy, the documents and the cost estimate of the lab kit.
+
+The policy must cover every AWS CLI operation the scripts can start and hold
+nothing that neither the scripts nor CloudFormation and Terraform need. The
+documents must say what the code does: the runbook names real scripts and
+options, the cost page shows the numbers the deploy scripts print, and every
+file of the kit keeps to the writing rules of the repository.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+from labkit import cli, costs, guard, naming, proofs, runner
+
+from tests.test_lab.conftest import LAB_DIR, REPO_DIR
+from threatcode.agentcore import snapshots
+
+POLICY_PATH = LAB_DIR / "iam" / "lab-operator-policy.json"
+DOCUMENTS = (LAB_DIR / "RUNBOOK.md", LAB_DIR / "COSTS.md", LAB_DIR / "iam" / "README.md")
+TEST_DIR = Path(__file__).resolve().parent
+
+
+def _policy() -> dict[str, Any]:
+    loaded: dict[str, Any] = json.loads(POLICY_PATH.read_text(encoding="utf-8"))
+    return loaded
+
+
+def _actions(statement: dict[str, Any]) -> list[str]:
+    actions = statement["Action"]
+    return [actions] if isinstance(actions, str) else list(actions)
+
+
+def _resources(statement: dict[str, Any]) -> list[str]:
+    resources = statement["Resource"]
+    return [resources] if isinstance(resources, str) else list(resources)
+
+
+def _granted() -> set[str]:
+    return {action for statement in _policy()["Statement"] for action in _actions(statement)}
+
+
+# What each AWS CLI operation of the scripts needs. For AgentCore the vendored service
+# reference is asked as well, in the test below.
+OPERATION_ACTIONS: dict[tuple[str, str], set[str]] = {
+    ("sts", "get-caller-identity"): {"sts:GetCallerIdentity"},
+    ("cloudformation", "describe-stacks"): {"cloudformation:DescribeStacks"},
+    ("cloudformation", "wait"): {"cloudformation:DescribeStacks"},
+    ("cloudformation", "deploy"): {
+        "cloudformation:CreateChangeSet",
+        "cloudformation:DescribeChangeSet",
+        "cloudformation:ExecuteChangeSet",
+        "cloudformation:DescribeStacks",
+        "cloudformation:GetTemplateSummary",
+    },
+    ("cloudformation", "delete-stack"): {"cloudformation:DeleteStack"},
+    ("bedrock-agentcore-control", "list-agent-runtimes"): {"bedrock-agentcore:ListAgentRuntimes"},
+    ("bedrock-agentcore-control", "get-agent-runtime"): {"bedrock-agentcore:GetAgentRuntime"},
+    ("bedrock-agentcore-control", "list-agent-runtime-endpoints"): {
+        "bedrock-agentcore:ListAgentRuntimeEndpoints"
+    },
+    ("bedrock-agentcore-control", "list-memories"): {"bedrock-agentcore:ListMemories"},
+    ("bedrock-agentcore-control", "get-memory"): {"bedrock-agentcore:GetMemory"},
+    ("bedrock-agentcore-control", "list-code-interpreters"): {
+        "bedrock-agentcore:ListCodeInterpreters"
+    },
+    ("bedrock-agentcore-control", "get-code-interpreter"): {"bedrock-agentcore:GetCodeInterpreter"},
+    ("bedrock-agentcore-control", "list-tags-for-resource"): {
+        "bedrock-agentcore:ListTagsForResource"
+    },
+    ("bedrock-agentcore-control", "list-workload-identities"): {
+        "bedrock-agentcore:ListWorkloadIdentities"
+    },
+    ("bedrock-agentcore-control", "delete-agent-runtime"): {"bedrock-agentcore:DeleteAgentRuntime"},
+    ("bedrock-agentcore-control", "delete-memory"): {"bedrock-agentcore:DeleteMemory"},
+    ("bedrock-agentcore-control", "delete-code-interpreter"): {
+        "bedrock-agentcore:DeleteCodeInterpreter"
+    },
+    ("bedrock-agentcore-control", "delete-workload-identity"): {
+        "bedrock-agentcore:DeleteWorkloadIdentity"
+    },
+    ("bedrock-agentcore", "list-code-interpreter-sessions"): {
+        "bedrock-agentcore:ListCodeInterpreterSessions"
+    },
+    ("bedrock-agentcore", "stop-code-interpreter-session"): {
+        "bedrock-agentcore:StopCodeInterpreterSession"
+    },
+    ("bedrock-agentcore", "invoke-agent-runtime"): {"bedrock-agentcore:InvokeAgentRuntime"},
+    ("iam", "list-roles"): {"iam:ListRoles"},
+    ("iam", "get-role"): {"iam:GetRole"},
+    ("iam", "list-role-policies"): {"iam:ListRolePolicies"},
+    ("iam", "get-role-policy"): {"iam:GetRolePolicy"},
+    ("iam", "list-attached-role-policies"): {"iam:ListAttachedRolePolicies"},
+    ("iam", "delete-role-policy"): {"iam:DeleteRolePolicy"},
+    ("iam", "detach-role-policy"): {"iam:DetachRolePolicy"},
+    ("iam", "delete-role"): {"iam:DeleteRole"},
+    ("ecr", "describe-repositories"): {"ecr:DescribeRepositories"},
+    ("ecr", "get-login-password"): {"ecr:GetAuthorizationToken"},
+    ("ecr", "delete-repository"): {"ecr:DeleteRepository"},
+    ("secretsmanager", "list-secrets"): {"secretsmanager:ListSecrets"},
+    ("secretsmanager", "describe-secret"): {"secretsmanager:DescribeSecret"},
+    ("secretsmanager", "put-secret-value"): {"secretsmanager:PutSecretValue"},
+    ("secretsmanager", "delete-secret"): {"secretsmanager:DeleteSecret"},
+    ("logs", "describe-log-groups"): {"logs:DescribeLogGroups"},
+    ("logs", "delete-log-group"): {"logs:DeleteLogGroup"},
+    ("resourcegroupstaggingapi", "get-resources"): {"tag:GetResources"},
+}
+
+# What CloudFormation and Terraform do with the caller's permissions to create, read,
+# update and delete the lab's resources, and what ``docker push`` needs. This list is
+# written from the AWS service reference and the tools' documented behaviour; it has not
+# been confirmed by a deployment (see iam/README.md).
+INFRASTRUCTURE_ACTIONS = {
+    "cloudformation:DeleteChangeSet",
+    "cloudformation:DescribeStackEvents",
+    "cloudformation:ValidateTemplate",
+    "cloudformation:TagResource",
+    "cloudformation:UntagResource",
+    "iam:CreateRole",
+    "iam:UpdateRole",
+    "iam:UpdateAssumeRolePolicy",
+    "iam:TagRole",
+    "iam:UntagRole",
+    "iam:ListRoleTags",
+    "iam:PutRolePolicy",
+    "iam:ListInstanceProfilesForRole",
+    "iam:PassRole",
+    "ecr:CreateRepository",
+    "ecr:TagResource",
+    "ecr:UntagResource",
+    "ecr:ListTagsForResource",
+    "ecr:PutLifecyclePolicy",
+    "ecr:GetLifecyclePolicy",
+    "ecr:DeleteLifecyclePolicy",
+    "ecr:GetRepositoryPolicy",
+    "ecr:PutImageScanningConfiguration",
+    "ecr:PutImageTagMutability",
+    "ecr:BatchGetImage",
+    "ecr:BatchCheckLayerAvailability",
+    "ecr:InitiateLayerUpload",
+    "ecr:UploadLayerPart",
+    "ecr:CompleteLayerUpload",
+    "ecr:PutImage",
+    "secretsmanager:CreateSecret",
+    "secretsmanager:UpdateSecret",
+    "secretsmanager:TagResource",
+    "secretsmanager:UntagResource",
+    "secretsmanager:GetResourcePolicy",
+    "bedrock-agentcore:CreateAgentRuntime",
+    "bedrock-agentcore:UpdateAgentRuntime",
+    "bedrock-agentcore:CreateAgentRuntimeEndpoint",
+    "bedrock-agentcore:GetAgentRuntimeEndpoint",
+    "bedrock-agentcore:UpdateAgentRuntimeEndpoint",
+    "bedrock-agentcore:DeleteAgentRuntimeEndpoint",
+    "bedrock-agentcore:CreateMemory",
+    "bedrock-agentcore:UpdateMemory",
+    "bedrock-agentcore:CreateCodeInterpreter",
+    "bedrock-agentcore:TagResource",
+    "bedrock-agentcore:UntagResource",
+    "bedrock-agentcore:CreateWorkloadIdentity",
+    "bedrock-agentcore:GetWorkloadIdentity",
+}
+# Actions the vendored reference lists for an operation that the lab never triggers:
+# it has no capacity provider, no memory strategy and no user id header
+NOT_NEEDED = {
+    "bedrock-agentcore:PassCapacityProvider",
+    "bedrock-agentcore:UpdateMemoryRecordExpirySpecification",
+    "bedrock-agentcore:InvokeAgentRuntimeForUser",
+}
+UNVENDORED_SERVICES = {"cloudformation", "logs", "tag"}
+
+
+def test_the_policy_is_a_policy() -> None:
+    policy = _policy()
+    assert policy["Version"] == "2012-10-17"
+    sids = [statement["Sid"] for statement in policy["Statement"]]
+    assert len(sids) == len(set(sids)) == 19
+    for statement in policy["Statement"]:
+        assert set(statement) <= {"Sid", "Effect", "Action", "Resource", "Condition"}
+        assert statement["Effect"] == "Allow"
+        assert re.fullmatch(r"[A-Za-z0-9]+", statement["Sid"])
+    # A customer managed policy holds at most 6,144 characters without white space
+    assert len(re.sub(r"\s", "", POLICY_PATH.read_text(encoding="utf-8"))) <= 6144
+
+
+def test_every_operation_the_scripts_can_start_is_covered_by_the_policy() -> None:
+    assert set(OPERATION_ACTIONS) == runner.READ_ONLY | runner.CHANGING
+    granted = _granted()
+    for operation, needed in OPERATION_ACTIONS.items():
+        assert needed <= granted, f"{operation}: the policy lacks {sorted(needed - granted)}"
+
+
+def test_the_policy_holds_what_the_vendored_reference_lists_for_agentcore_operations() -> None:
+    """AWS says which actions authorize an operation; the policy must hold them."""
+    granted = _granted()
+    asked = 0
+    operations = [
+        "".join(part.capitalize() for part in operation.split("-"))
+        for service, operation in sorted(runner.READ_ONLY | runner.CHANGING)
+        if service.startswith("bedrock-agentcore")
+    ]
+    # What CloudFormation and Terraform call for the lab's resources
+    operations += [
+        "CreateAgentRuntime",
+        "UpdateAgentRuntime",
+        "CreateMemory",
+        "CreateCodeInterpreter",
+    ]
+    for name in operations:
+        operation = snapshots.iam_operation("bedrock-agentcore", name)
+        assert operation is not None, name
+        if not operation.actions_published:
+            continue
+        needed = set(operation.action_names) - NOT_NEEDED
+        assert needed <= granted, f"{name}: the policy lacks {sorted(needed - granted)}"
+        asked += 1
+    assert asked >= 15
+
+
+def test_the_policy_holds_nothing_without_a_reason() -> None:
+    from_scripts = {action for needed in OPERATION_ACTIONS.values() for action in needed}
+    assert _granted() == from_scripts | INFRASTRUCTURE_ACTIONS
+    assert not from_scripts & INFRASTRUCTURE_ACTIONS
+
+
+def test_every_action_exists_and_sits_where_it_can_be_scoped() -> None:
+    for statement in _policy()["Statement"]:
+        wildcard = _resources(statement) == ["*"]
+        for action in _actions(statement):
+            assert "*" not in action and "?" not in action, action
+            service = action.split(":", 1)[0]
+            if service in UNVENDORED_SERVICES:
+                continue
+            assert snapshots.is_known_action(action), f"unknown action {action}"
+            scope = snapshots.action_scope(action)
+            if scope.scoping is snapshots.ActionScoping.WILDCARD_ONLY:
+                assert wildcard, f"{action} takes no resource; it belongs in a * statement"
+    in_wildcard_statements = {
+        action
+        for statement in _policy()["Statement"]
+        if _resources(statement) == ["*"]
+        for action in _actions(statement)
+    }
+    scopable = {
+        action
+        for action in in_wildcard_statements
+        if action.split(":", 1)[0] not in UNVENDORED_SERVICES
+        and snapshots.action_scope(action).scoping is snapshots.ActionScoping.RESOURCE_TYPES
+    }
+    # Listing every repository is the one call on * that could name a resource
+    assert scopable == {"ecr:DescribeRepositories"}
+
+
+def test_what_can_be_scoped_is_scoped_to_the_lab() -> None:
+    for statement in _policy()["Statement"]:
+        for resource in _resources(statement):
+            if resource == "*":
+                continue
+            assert re.search(r"[:/]tc[_-]aclab[_-]\*", resource) or resource.endswith(
+                "workload-identity-directory/default"
+            ), f"{statement['Sid']}: {resource} is not limited to the lab's names"
+    by_sid = {statement["Sid"]: statement for statement in _policy()["Statement"]}
+    assert by_sid["PassLabRolesToAgentCoreOnly"]["Condition"] == {
+        "StringEquals": {"iam:PassedToService": "bedrock-agentcore.amazonaws.com"}
+    }
+    assert by_sid["CreateTaggedLabAgentCoreResources"]["Condition"] == {
+        "StringEquals": {f"aws:RequestTag/{naming.PROJECT_TAG_KEY}": naming.PROJECT_TAG_VALUE}
+    }
+
+
+def test_the_policy_withholds_what_an_administrator_would_have() -> None:
+    granted = _granted()
+    for forbidden in (
+        "secretsmanager:GetSecretValue",
+        "iam:AttachRolePolicy",
+        "iam:CreatePolicy",
+        "iam:CreateUser",
+        "iam:CreateAccessKey",
+        "iam:PutRolePermissionsBoundary",
+        "sts:AssumeRole",
+        "bedrock:InvokeModel",
+        "bedrock-agentcore:InvokeAgentRuntimeCommand",
+        "bedrock-agentcore:InvokeCodeInterpreter",
+        "bedrock-agentcore:StartCodeInterpreterSession",
+        "bedrock-agentcore:CreateEvent",
+        "bedrock-agentcore:ListEvents",
+    ):
+        assert forbidden not in granted, forbidden
+    text = POLICY_PATH.read_text(encoding="utf-8")
+    assert "NotAction" not in text and "NotResource" not in text and '"Deny"' not in text
+
+
+def test_every_listed_operation_is_one_the_scripts_use() -> None:
+    """The allowlists hold no operation that no script starts."""
+    source = ""
+    for path in sorted((LAB_DIR / "labkit").glob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        if path.name == "runner.py":
+            start = text.index("READ_ONLY: Final")
+            end = text.index("_ERROR_LINE")
+            text = text[:start] + text[end:]
+        source += text
+    for _service, operation in sorted(runner.READ_ONLY | runner.CHANGING):
+        assert f'"{operation}"' in source, f"{operation} is listed and never started"
+    for forbidden in ("get-secret-value", "create-access-key", "attach-role-policy", "assume-role"):
+        assert forbidden not in source
+
+
+# ---------------------------------------------------------------------------
+# Documents
+# ---------------------------------------------------------------------------
+
+
+def _prose_lines(path: Path) -> list[tuple[int, str]]:
+    """The lines of a Markdown file that are prose: no code, no table, no heading."""
+    lines = []
+    in_code = False
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if line.lstrip().startswith("```"):
+            in_code = not in_code
+            continue
+        if in_code or not line.strip() or line.lstrip().startswith(("|", "#")):
+            continue
+        lines.append((number, line))
+    return lines
+
+
+@pytest.mark.parametrize("path", DOCUMENTS, ids=lambda path: path.name)
+def test_documents_have_one_sentence_per_line(path: Path) -> None:
+    for number, line in _prose_lines(path):
+        text = re.sub(r"`[^`]*`", "code", line.strip())
+        text = text.replace(
+            "(N. Virginia)", "(Virginia)"
+        )  # the name of a Region, not a sentence end
+        text = re.sub(r"^(?:[-*]|\d+\.)\s+", "", text)
+        # A sentence ends and another begins on the same line
+        assert not re.search(r"[.!?]\s+[A-Z]", text), f"{path.name}:{number}: {line.strip()}"
+
+
+def _kit_files() -> list[Path]:
+    files = [
+        path for path in LAB_DIR.rglob("*") if path.is_file() and "__pycache__" not in path.parts
+    ]
+    files += [path for path in TEST_DIR.rglob("*.py") if "__pycache__" not in path.parts]
+    return sorted(files)
+
+
+def test_no_emoji_and_no_em_dash_anywhere_in_the_kit() -> None:
+    assert len(_kit_files()) > 50
+    for path in _kit_files():
+        text = path.read_text(encoding="utf-8")
+        for number, line in enumerate(text.splitlines(), 1):
+            for character in line:
+                code = ord(character)
+                assert code not in (0x2013, 0x2014, 0x2015), (
+                    f"{path}:{number}: a dash that is not a hyphen"
+                )
+                assert not (0x1F000 <= code <= 0x1FAFF or 0x2600 <= code <= 0x27BF), (
+                    f"{path}:{number}"
+                )
+
+
+def test_only_documentation_account_ids_are_written_out() -> None:
+    allowed = {"123456789012", "111122223333", "444455556666"}
+    for path in _kit_files():
+        text = path.read_text(encoding="utf-8")
+        for digits in re.findall(r"(?<![0-9A-Za-z])[0-9]{12}(?![0-9A-Za-z])", text):
+            assert digits in allowed, f"{path}: {digits} is not a documentation account id"
+        # No home directory of a real person either; "jane" is the made-up one of a sample
+        for user in re.findall(r"/(?:Users|home)/([A-Za-z0-9._-]+)/", text):
+            assert user == "jane", f"{path}: a home directory path"
+
+
+def test_the_runbook_names_real_scripts_options_and_proofs() -> None:
+    text = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
+    mentioned = set(re.findall(r"\b((?:bin|proofs)/[a-z-]+\.sh)\b", text))
+    on_disk = {
+        f"{path.parent.name}/{path.name}"
+        for folder in ("bin", "proofs")
+        for path in (LAB_DIR / folder).glob("*.sh")
+        if path.name != "_run.sh"
+    }
+    assert mentioned <= on_disk, mentioned - on_disk
+    assert {name for name in on_disk if name.startswith("bin/")} <= mentioned
+    for name in proofs.PROOF_NAMES:
+        assert f"prove-{name}.sh" in text, name
+        assert name in text
+    assert guard.ACK_FLAG in text
+    for option in (
+        "--profile",
+        "--region",
+        "--run-id",
+        "--stack vulnerable",
+        "--stack fixed",
+        "--entry agent_a",
+    ):
+        assert option in text, option
+    for proof in proofs.PROOFS:
+        assert proof.capability in text, proof.capability
+    for heading in (
+        "## Prerequisites",
+        "## The commands, in order",
+        "## What each proof shows",
+        "## How long it takes",
+        "## What it costs",
+        "## How to stop at any point",
+        "## What is recorded, and where",
+        "## What is not yet known",
+        "## Open questions before the first run",
+    ):
+        assert heading in text, heading
+    assert "Exit code 0 means nothing of the run exists" in text
+    assert guard.DEFAULT_OUT_DIR in text
+    assert set(cli.COMMANDS) == {
+        path.name[: -len(".sh")]
+        for folder in ("bin", "proofs")
+        for path in (LAB_DIR / folder).glob("*.sh")
+    } - {"_run"}
+
+
+def test_the_cost_page_shows_the_numbers_the_scripts_print() -> None:
+    page = (LAB_DIR / "COSTS.md").read_text(encoding="utf-8")
+    runbook = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
+    assert costs.PRICES_CHECKED in page and costs.PRICES_CHECKED in runbook
+    for price in costs.PRICES:
+        shown = f"${price.usd:.5f}".rstrip("0").rstrip(".")
+        if "." in shown and len(shown.split(".")[1]) == 1:
+            shown += "0"
+        assert shown in page, (price.what, shown)
+        assert price.source in page
+        assert price.what in page
+    hour, day = f"${costs.idle_usd_per_hour():.4f}", f"${costs.idle_usd_per_day():.3f}"
+    typical, ceiling = (
+        f"${costs.proof_run_usd_typical():.2f}",
+        f"${costs.proof_run_usd_ceiling():.2f}",
+    )
+    assert (hour, day, typical, ceiling) == ("$0.0011", "$0.027", "$0.01", "$0.31")
+    for number in (hour, day, typical, ceiling):
+        assert number in page, number
+        assert number in runbook, number
+        assert number in costs.render_cost()
+    assert f"{costs.SESSIONS_PER_PROOF_RUN} sessions" in page
+    assert costs.SESSION_CAP_SECONDS == 300 and "300 second" in page
+    # Thirteen sessions per entry agent: the steps of the seven proofs that start one
+    assert costs.SESSIONS_PER_PROOF_RUN == 26
+
+
+def test_the_agent_image_is_small_arm64_and_not_root() -> None:
+    dockerfile = (LAB_DIR / "agent" / "Dockerfile").read_text(encoding="utf-8")
+    assert "FROM public.ecr.aws/docker/library/python:3.12-slim" in dockerfile
+    assert "EXPOSE 8080" in dockerfile
+    assert "USER 10001" in dockerfile
+    copies = [line for line in dockerfile.splitlines() if line.startswith("COPY ")]
+    assert copies == [
+        "COPY requirements.txt /app/requirements.txt",
+        "COPY agent/proof_agent.py agent/lab_whoami.py /app/",
+    ]
+    ignore = (LAB_DIR / ".dockerignore").read_text(encoding="utf-8").split()
+    assert [line for line in ignore if not line.startswith("#")][-4:] == [
+        "*",
+        "!requirements.txt",
+        "!agent/proof_agent.py",
+        "!agent/lab_whoami.py",
+    ]
+    requirements = [
+        line
+        for line in (LAB_DIR / "requirements.txt").read_text(encoding="utf-8").splitlines()
+        if line and not line.startswith("#")
+    ]
+    assert requirements == ["boto3>=1.40"]
+    assert "/app/lab_whoami.py" in fake_whoami_command()
+
+
+def fake_whoami_command() -> str:
+    from tests.test_lab import fake_tools
+
+    command: str = fake_tools.load_proof_agent().WHOAMI_COMMAND
+    return command
+
+
+def test_the_code_of_the_kit_is_python_3_10_and_uses_the_standard_library_only() -> None:
+    standard = {
+        "__future__", "argparse", "collections", "dataclasses", "datetime", "http", "json", "os",
+        "pathlib", "re", "secrets", "shutil", "subprocess", "sys", "tempfile", "time", "typing",
+        "uuid",
+    }  # fmt: skip
+    files = [*sorted((LAB_DIR / "labkit").glob("*.py")), LAB_DIR / "labctl.py"]
+    files += sorted((LAB_DIR / "agent").glob("*.py"))
+    assert len(files) == 16
+    for path in files:
+        tree = ast.parse(path.read_text(encoding="utf-8"), feature_version=(3, 10))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                modules = [alias.name.split(".")[0] for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                modules = [(node.module or "").split(".")[0]]
+            else:
+                continue
+            for module in modules:
+                # boto3 is imported inside a function of the agent only, where it is installed
+                allowed = (
+                    standard
+                    | {"labkit"}
+                    | ({"boto3", "botocore"} if path.parent.name == "agent" else set())
+                )
+                assert module in allowed, f"{path.name} imports {module}"
+    # The entry point must also parse on an older Python, to say that it is too old
+    ast.parse((LAB_DIR / "labctl.py").read_text(encoding="utf-8"), feature_version=(3, 7))
+
+
+def test_every_shell_script_parses(tmp_path: Path) -> None:
+    scripts = sorted([*(LAB_DIR / "bin").glob("*.sh"), *(LAB_DIR / "proofs").glob("*.sh")])
+    assert len(scripts) == 15
+    for script in scripts:
+        done = subprocess.run(
+            ["bash", "-n", str(script)], capture_output=True, text=True, timeout=30, check=False
+        )
+        assert done.returncode == 0, f"{script.name}: {done.stderr}"
+
+
+def test_the_kit_owns_its_two_directories_and_nothing_else() -> None:
+    assert LAB_DIR == REPO_DIR / "lab" / "agentcore"
+    top = sorted(path.name for path in LAB_DIR.iterdir() if path.name != "__pycache__")
+    assert top == [
+        ".dockerignore",
+        ".gitignore",
+        "COSTS.md",
+        "RUNBOOK.md",
+        "agent",
+        "bin",
+        "cloudformation",
+        "iam",
+        "labctl.py",
+        "labkit",
+        "proofs",
+        "requirements.txt",
+        "terraform",
+    ]

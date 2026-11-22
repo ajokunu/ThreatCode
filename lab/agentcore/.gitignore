@@ -1,0 +1,11 @@
+# Nothing a run of the lab writes belongs in git. The scripts keep transcripts,
+# recordings and Terraform state under --out-dir, outside every work tree, and
+# refuse a directory inside one. These lines are a second fence.
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+transcripts/
+recordings/
