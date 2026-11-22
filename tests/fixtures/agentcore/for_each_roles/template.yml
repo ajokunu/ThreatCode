@@ -1,0 +1,107 @@
+# AgentCore reference-resolution control: one execution role per agent.
+# Each runtime is bound to its own role and to no other, and each role may use only the
+# memory of its own agent. CloudFormation has no for_each, so the two agents are written
+# out; main.tf and plan.json hold the same stack as a Terraform for_each.
+# Hand-written with short-form intrinsic tags; template.json is its twin in the shape
+# "cdk synth" writes, and both must resolve to the same segments.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: AgentCore for_each_roles fixture, YAML twin
+
+Resources:
+  BillingMemory:
+    Type: AWS::BedrockAgentCore::Memory
+    Properties:
+      Name: billing_memory
+      EventExpiryDuration: 30
+
+  SupportMemory:
+    Type: AWS::BedrockAgentCore::Memory
+    Properties:
+      Name: support_memory
+      EventExpiryDuration: 30
+
+  BillingRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: agent-billing
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: own-memory
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: OwnMemory
+                Effect: Allow
+                Action:
+                  - bedrock-agentcore:CreateEvent
+                  - bedrock-agentcore:GetMemory
+                  - bedrock-agentcore:ListEvents
+                  - bedrock-agentcore:RetrieveMemoryRecords
+                Resource: !GetAtt BillingMemory.MemoryArn
+
+  SupportRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: agent-support
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: own-memory
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: OwnMemory
+                Effect: Allow
+                Action:
+                  - bedrock-agentcore:CreateEvent
+                  - bedrock-agentcore:GetMemory
+                  - bedrock-agentcore:ListEvents
+                  - bedrock-agentcore:RetrieveMemoryRecords
+                Resource: !GetAtt SupportMemory.MemoryArn
+
+  BillingRuntime:
+    Type: AWS::BedrockAgentCore::Runtime
+    Properties:
+      AgentRuntimeName: billing_agent
+      RoleArn: !GetAtt BillingRole.Arn
+      AgentRuntimeArtifact:
+        ContainerConfiguration:
+          ContainerUri: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/agents:billing"
+      NetworkConfiguration:
+        NetworkMode: PUBLIC
+      EnvironmentVariables:
+        MEMORY_ID: !GetAtt BillingMemory.MemoryId
+
+  SupportRuntime:
+    Type: AWS::BedrockAgentCore::Runtime
+    Properties:
+      AgentRuntimeName: support_agent
+      RoleArn: !GetAtt SupportRole.Arn
+      AgentRuntimeArtifact:
+        ContainerConfiguration:
+          ContainerUri: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/agents:support"
+      NetworkConfiguration:
+        NetworkMode: PUBLIC
+      EnvironmentVariables:
+        MEMORY_ID: !GetAtt SupportMemory.MemoryId

@@ -6,6 +6,10 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
+from threatcode.ir.attributes import ResolvedAttributes
+from threatcode.ir.policy_documents import RecoveredDocument
+from threatcode.ir.values import AttributePath, MapValue, Read
+
 if TYPE_CHECKING:
     from threatcode.parsers.base import Evidence
 
@@ -277,7 +281,7 @@ def infer_trust_zone(resource_type: str, properties: dict[str, Any]) -> TrustZon
 
 
 @dataclass
-class InfraNode:
+class InfraNode(ResolvedAttributes):
     id: str
     resource_type: str
     name: str
@@ -288,6 +292,14 @@ class InfraNode:
     module: str = ""
     boundary: str = ""  # declared boundary id; see ParsedResource.boundary
     evidence: Evidence = "config"  # see ParsedResource.evidence
+    # Attribute path to what the attribute reads; see ParsedResource.references
+    references: dict[AttributePath, tuple[Read, ...]] = field(default_factory=dict)
+    # The properties with references followed; see ParsedResource.resolved
+    resolved: MapValue | None = None
+    # Policy documents rebuilt on an assumption; see ParsedResource.recovered_policies
+    recovered_policies: dict[AttributePath, RecoveredDocument] = field(default_factory=dict)
+    # The resolution budget ran out on this node; see ParsedResource.truncated
+    truncated: bool = False
 
     @property
     def stride_element(self) -> str:

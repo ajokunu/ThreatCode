@@ -11,6 +11,7 @@ from threatcode.exceptions import ThreatCodeError
 from threatcode.ir.edges import EdgeType
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import NodeCategory, TrustZone
+from threatcode.ir.values import Unknown, UnknownReason, ValueState, unknown_map
 from threatcode.parsers.base import ParsedEdge, ParsedOutput, ParsedResource
 
 
@@ -122,6 +123,76 @@ class TestDeclaredZones:
             InfraGraph.from_parsed(parsed)
 
 
+class TestPropertiesThatAreNotAMapping:
+    """A parser that hands over properties of another shape does not take the graph down."""
+
+    @staticmethod
+    def _parsed(properties: Any, **resource: Any) -> ParsedOutput:
+        return ParsedOutput(
+            resources=[
+                ParsedResource(
+                    resource_type="aws_iam_role",
+                    address="aws_iam_role.app",
+                    name="app",
+                    provider="aws",
+                ),
+                # Types whose properties the graph reads to infer edges
+                ParsedResource(
+                    resource_type="aws_iam_role_policy_attachment",
+                    address="aws_iam_role_policy_attachment.bad",
+                    name="bad",
+                    provider="aws",
+                    properties=properties,
+                    dependencies=["aws_iam_role.app"],
+                    **resource,
+                ),
+                ParsedResource(
+                    resource_type="aws_instance",
+                    address="aws_instance.bad",
+                    name="bad",
+                    provider="aws",
+                    properties=properties,
+                ),
+            ]
+        )
+
+    @pytest.mark.parametrize("properties", [["role"], "text", 7, None, [{"role": "app"}]])
+    def test_the_graph_is_built_and_the_node_is_unknown_as_a_whole(self, properties: Any) -> None:
+        graph = InfraGraph.from_parsed(self._parsed(properties))
+        assert graph.node_count == 3
+        for address in ("aws_iam_role_policy_attachment.bad", "aws_instance.bad"):
+            node = graph.get_node(address)
+            assert node is not None
+            assert node.properties == {}
+            assert node.unresolved is not None
+            assert node.unresolved.reason is UnknownReason.MALFORMED_INPUT
+            assert node.attribute_state("role") is ValueState.UNKNOWN
+            assert node.attribute_state("subnet_id") is ValueState.UNKNOWN
+            assert graph.to_dict()["nodes"]
+        # What the parser declared is kept: the dependency is still an edge
+        assert [(edge.source, edge.target) for edge in graph.edges] == [
+            ("aws_iam_role_policy_attachment.bad", "aws_iam_role.app")
+        ]
+
+    def test_what_the_parser_resolved_is_kept(self) -> None:
+        resolved = unknown_map(UnknownReason.TRANSFORM, "MyMacro")
+        graph = InfraGraph.from_parsed(self._parsed(["role"], resolved=resolved))
+        node = graph.get_node("aws_iam_role_policy_attachment.bad")
+        assert node is not None
+        assert node.resolved is resolved
+        assert node.unresolved == Unknown(UnknownReason.TRANSFORM, "MyMacro")
+
+    def test_properties_that_are_a_mapping_are_passed_on_as_they_are(self) -> None:
+        properties = {"role": "app"}
+        graph = InfraGraph.from_parsed(self._parsed(properties))
+        node = graph.get_node("aws_iam_role_policy_attachment.bad")
+        assert node is not None
+        assert node.properties is properties
+        assert node.resolved is None and node.unresolved is None
+        assert node.attribute_state("role") is ValueState.KNOWN
+        assert node.attribute_state("policy_arn") is ValueState.ABSENT
+
+
 class TestEvidence:
     def test_evidence_and_boundary_reach_the_node(self) -> None:
         parsed = ParsedOutput(
@@ -210,6 +281,58 @@ class TestDeclaredEdges:
             graph = InfraGraph.from_parsed(parsed)
         assert len(graph.edges) == 1
         assert any("Edge limit" in r.message for r in caplog.records)
+
+    def test_edges_past_the_limit_are_counted_and_named_once(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # A plan in which every role reads every bucket has hundreds of thousands of
+        # dependencies. One line per edge that is not added was 250,000 lines for a
+        # plan of 300 KB.
+        monkeypatch.setattr("threatcode.ir.graph.MAX_EDGES", 2)
+        names = [f"design_service.n{index}" for index in range(8)]
+        parsed = ParsedOutput(
+            resources=[_res(name) for name in names],
+            edges=[ParsedEdge(names[0], name) for name in names[1:]],
+        )
+        with caplog.at_level(logging.WARNING, logger="threatcode.ir.graph"):
+            graph = InfraGraph.from_parsed(parsed)
+        assert len(graph.edges) == 2
+        assert graph.edges_skipped == 5
+        assert graph.metadata["edges_skipped"] == 5
+        messages = [record.getMessage() for record in caplog.records]
+        assert messages == [
+            "Edge limit reached (2) - skipping edge design_service.n0 -> design_service.n3 "
+            "and every edge after it",
+            "5 edges past the limit of 2 were not added to the graph",
+        ]
+
+    def test_an_edge_that_repeats_one_is_not_counted_as_skipped(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("threatcode.ir.graph.MAX_EDGES", 1)
+        parsed = ParsedOutput(
+            resources=[_res("design_service.a"), _res("design_service.b")],
+            edges=[
+                ParsedEdge("design_service.a", "design_service.b"),
+                ParsedEdge("design_service.a", "design_service.b"),
+            ],
+        )
+        graph = InfraGraph.from_parsed(parsed)
+        assert graph.edges_skipped == 0
+        assert "edges_skipped" not in graph.metadata
+
+    def test_a_graph_that_takes_every_edge_says_nothing_about_skipped_ones(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        parsed = ParsedOutput(
+            resources=[_res("design_service.a"), _res("design_service.b")],
+            edges=[ParsedEdge("design_service.a", "design_service.b")],
+        )
+        with caplog.at_level(logging.WARNING, logger="threatcode.ir.graph"):
+            graph = InfraGraph.from_parsed(parsed)
+        assert graph.edges_skipped == 0
+        assert "edges_skipped" not in graph.metadata
+        assert caplog.records == []
 
 
 class TestBoundaryCrossings:

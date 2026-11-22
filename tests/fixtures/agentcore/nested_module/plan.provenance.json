@@ -1,0 +1,22 @@
+{
+  "generated_by": "scripts/regen_terraform_fixtures.sh",
+  "date": "2026-11-20",
+  "terraform_version": "1.17.2",
+  "provider": {
+    "source": "registry.terraform.io/hashicorp/aws",
+    "version": "6.73.0"
+  },
+  "source": "tests/fixtures/agentcore/nested_module",
+  "commands": [
+    "terraform init -input=false",
+    "terraform validate",
+    "terraform plan -refresh=false -input=false -lock=false -out=tfplan",
+    "terraform show -json tfplan",
+    "python3 -m json.tool --indent 2 --no-ensure-ascii"
+  ],
+  "varies_between_runs": {
+    "timestamp": "the time the plan was made",
+    "relevant_attributes": "the order of its entries; the entries themselves are the same"
+  },
+  "note": "Real Terraform output, reformatted only by indentation. Planned offline with mock credentials and never applied, so every provider-computed attribute is unknown. Generating it again gives the same plan but for the fields under varies_between_runs; the script keeps the committed file when nothing else differs."
+}

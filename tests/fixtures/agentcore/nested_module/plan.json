@@ -1,0 +1,1865 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.17.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_kms_key.memory",
+          "mode": "managed",
+          "type": "aws_kms_key",
+          "name": "memory",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "bypass_policy_lockout_safety_check": false,
+            "custom_key_store_id": null,
+            "customer_master_key_spec": "SYMMETRIC_DEFAULT",
+            "deletion_window_in_days": null,
+            "description": "agent memory key",
+            "enable_key_rotation": true,
+            "is_enabled": true,
+            "key_usage": "ENCRYPT_DECRYPT",
+            "region": "us-east-1",
+            "tags": null,
+            "timeouts": null,
+            "xks_key_id": null
+          },
+          "sensitive_values": {
+            "tags_all": {}
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "id": null,
+            "region": null
+          }
+        },
+        {
+          "address": "aws_ssm_parameter.billing_role_arn",
+          "mode": "managed",
+          "type": "aws_ssm_parameter",
+          "name": "billing_role_arn",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "allowed_pattern": null,
+            "description": null,
+            "name": "/agents/billing/role-arn",
+            "overwrite": null,
+            "region": "us-east-1",
+            "tags": null,
+            "type": "String",
+            "value_wo": null,
+            "value_wo_version": null
+          },
+          "sensitive_values": {
+            "tags_all": {},
+            "value": true,
+            "value_wo": true
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null,
+            "region": null
+          }
+        },
+        {
+          "address": "aws_ssm_parameter.runtime_arn[\"billing\"]",
+          "mode": "managed",
+          "type": "aws_ssm_parameter",
+          "name": "runtime_arn",
+          "index": "billing",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "allowed_pattern": null,
+            "description": null,
+            "name": "/agents/billing/runtime-arn",
+            "overwrite": null,
+            "region": "us-east-1",
+            "tags": null,
+            "type": "String",
+            "value_wo": null,
+            "value_wo_version": null
+          },
+          "sensitive_values": {
+            "tags_all": {},
+            "value": true,
+            "value_wo": true
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null,
+            "region": null
+          }
+        },
+        {
+          "address": "aws_ssm_parameter.runtime_arn[\"support\"]",
+          "mode": "managed",
+          "type": "aws_ssm_parameter",
+          "name": "runtime_arn",
+          "index": "support",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "allowed_pattern": null,
+            "description": null,
+            "name": "/agents/support/runtime-arn",
+            "overwrite": null,
+            "region": "us-east-1",
+            "tags": null,
+            "type": "String",
+            "value_wo": null,
+            "value_wo_version": null
+          },
+          "sensitive_values": {
+            "tags_all": {},
+            "value": true,
+            "value_wo": true
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null,
+            "region": null
+          }
+        }
+      ],
+      "child_modules": [
+        {
+          "resources": [
+            {
+              "address": "module.agent[\"billing\"].aws_bedrockagentcore_agent_runtime.this",
+              "mode": "managed",
+              "type": "aws_bedrockagentcore_agent_runtime",
+              "name": "this",
+              "provider_name": "registry.terraform.io/hashicorp/aws",
+              "schema_version": 0,
+              "values": {
+                "agent_runtime_artifact": [
+                  {
+                    "code_configuration": [],
+                    "container_configuration": [
+                      {
+                        "container_uri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents:billing"
+                      }
+                    ]
+                  }
+                ],
+                "agent_runtime_name": "billing_agent",
+                "authorizer_configuration": [],
+                "description": null,
+                "environment_variables": null,
+                "filesystem_configuration": [],
+                "network_configuration": [
+                  {
+                    "network_mode": "PUBLIC",
+                    "network_mode_config": []
+                  }
+                ],
+                "protocol_configuration": [],
+                "region": "us-east-1",
+                "request_header_configuration": [],
+                "tags": null,
+                "tags_all": {},
+                "timeouts": null
+              },
+              "sensitive_values": {
+                "agent_runtime_artifact": [
+                  {
+                    "code_configuration": [],
+                    "container_configuration": [
+                      {}
+                    ]
+                  }
+                ],
+                "authorizer_configuration": [],
+                "filesystem_configuration": [],
+                "lifecycle_configuration": [],
+                "network_configuration": [
+                  {
+                    "network_mode_config": []
+                  }
+                ],
+                "protocol_configuration": [],
+                "request_header_configuration": [],
+                "tags_all": {},
+                "workload_identity_details": []
+              }
+            },
+            {
+              "address": "module.agent[\"billing\"].aws_bedrockagentcore_memory.this",
+              "mode": "managed",
+              "type": "aws_bedrockagentcore_memory",
+              "name": "this",
+              "provider_name": "registry.terraform.io/hashicorp/aws",
+              "schema_version": 0,
+              "values": {
+                "description": null,
+                "event_expiry_duration": 30,
+                "indexed_key": [],
+                "memory_execution_role_arn": null,
+                "name": "billing_memory",
+                "region": "us-east-1",
+                "stream_delivery_resources": [],
+                "tags": null,
+                "tags_all": {},
+                "timeouts": null
+              },
+              "sensitive_values": {
+                "indexed_key": [],
+                "stream_delivery_resources": [],
+                "tags_all": {}
+              }
+            }
+          ],
+          "address": "module.agent[\"billing\"]",
+          "child_modules": [
+            {
+              "resources": [
+                {
+                  "address": "module.agent[\"billing\"].module.role.aws_iam_role.this",
+                  "mode": "managed",
+                  "type": "aws_iam_role",
+                  "name": "this",
+                  "provider_name": "registry.terraform.io/hashicorp/aws",
+                  "schema_version": 0,
+                  "values": {
+                    "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"}}],\"Version\":\"2012-10-17\"}",
+                    "description": null,
+                    "force_detach_policies": false,
+                    "max_session_duration": 3600,
+                    "name": "agent-billing",
+                    "path": "/",
+                    "permissions_boundary": null,
+                    "tags": null
+                  },
+                  "sensitive_values": {
+                    "inline_policy": [],
+                    "managed_policy_arns": [],
+                    "tags_all": {}
+                  },
+                  "identity_schema_version": 0,
+                  "identity": {
+                    "account_id": null,
+                    "name": null
+                  }
+                },
+                {
+                  "address": "module.agent[\"billing\"].module.role.aws_iam_role_policy.memory",
+                  "mode": "managed",
+                  "type": "aws_iam_role_policy",
+                  "name": "memory",
+                  "provider_name": "registry.terraform.io/hashicorp/aws",
+                  "schema_version": 0,
+                  "values": {
+                    "name": "own-memory"
+                  },
+                  "sensitive_values": {},
+                  "identity_schema_version": 0,
+                  "identity": {
+                    "account_id": null,
+                    "name": null,
+                    "role": null
+                  }
+                },
+                {
+                  "address": "module.agent[\"billing\"].module.role.data.aws_iam_policy_document.memory",
+                  "mode": "data",
+                  "type": "aws_iam_policy_document",
+                  "name": "memory",
+                  "provider_name": "registry.terraform.io/hashicorp/aws",
+                  "schema_version": 0,
+                  "values": {
+                    "override_json": null,
+                    "override_policy_documents": null,
+                    "policy_id": null,
+                    "source_json": null,
+                    "source_policy_documents": null,
+                    "statement": [
+                      {
+                        "actions": [
+                          "bedrock-agentcore:GetMemory",
+                          "bedrock-agentcore:RetrieveMemoryRecords"
+                        ],
+                        "condition": [],
+                        "effect": null,
+                        "not_actions": null,
+                        "not_principals": [],
+                        "not_resources": null,
+                        "principals": [],
+                        "resources": [
+                          null
+                        ],
+                        "sid": null
+                      }
+                    ],
+                    "version": null
+                  },
+                  "sensitive_values": {
+                    "statement": [
+                      {
+                        "actions": [
+                          false,
+                          false
+                        ],
+                        "condition": [],
+                        "not_principals": [],
+                        "principals": [],
+                        "resources": [
+                          false
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ],
+              "address": "module.agent[\"billing\"].module.role"
+            }
+          ]
+        },
+        {
+          "resources": [
+            {
+              "address": "module.agent[\"support\"].aws_bedrockagentcore_agent_runtime.this",
+              "mode": "managed",
+              "type": "aws_bedrockagentcore_agent_runtime",
+              "name": "this",
+              "provider_name": "registry.terraform.io/hashicorp/aws",
+              "schema_version": 0,
+              "values": {
+                "agent_runtime_artifact": [
+                  {
+                    "code_configuration": [],
+                    "container_configuration": [
+                      {
+                        "container_uri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents:support"
+                      }
+                    ]
+                  }
+                ],
+                "agent_runtime_name": "support_agent",
+                "authorizer_configuration": [],
+                "description": null,
+                "environment_variables": null,
+                "filesystem_configuration": [],
+                "network_configuration": [
+                  {
+                    "network_mode": "PUBLIC",
+                    "network_mode_config": []
+                  }
+                ],
+                "protocol_configuration": [],
+                "region": "us-east-1",
+                "request_header_configuration": [],
+                "tags": null,
+                "tags_all": {},
+                "timeouts": null
+              },
+              "sensitive_values": {
+                "agent_runtime_artifact": [
+                  {
+                    "code_configuration": [],
+                    "container_configuration": [
+                      {}
+                    ]
+                  }
+                ],
+                "authorizer_configuration": [],
+                "filesystem_configuration": [],
+                "lifecycle_configuration": [],
+                "network_configuration": [
+                  {
+                    "network_mode_config": []
+                  }
+                ],
+                "protocol_configuration": [],
+                "request_header_configuration": [],
+                "tags_all": {},
+                "workload_identity_details": []
+              }
+            },
+            {
+              "address": "module.agent[\"support\"].aws_bedrockagentcore_memory.this",
+              "mode": "managed",
+              "type": "aws_bedrockagentcore_memory",
+              "name": "this",
+              "provider_name": "registry.terraform.io/hashicorp/aws",
+              "schema_version": 0,
+              "values": {
+                "description": null,
+                "event_expiry_duration": 30,
+                "indexed_key": [],
+                "memory_execution_role_arn": null,
+                "name": "support_memory",
+                "region": "us-east-1",
+                "stream_delivery_resources": [],
+                "tags": null,
+                "tags_all": {},
+                "timeouts": null
+              },
+              "sensitive_values": {
+                "indexed_key": [],
+                "stream_delivery_resources": [],
+                "tags_all": {}
+              }
+            }
+          ],
+          "address": "module.agent[\"support\"]",
+          "child_modules": [
+            {
+              "resources": [
+                {
+                  "address": "module.agent[\"support\"].module.role.aws_iam_role.this",
+                  "mode": "managed",
+                  "type": "aws_iam_role",
+                  "name": "this",
+                  "provider_name": "registry.terraform.io/hashicorp/aws",
+                  "schema_version": 0,
+                  "values": {
+                    "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"}}],\"Version\":\"2012-10-17\"}",
+                    "description": null,
+                    "force_detach_policies": false,
+                    "max_session_duration": 3600,
+                    "name": "agent-support",
+                    "path": "/",
+                    "permissions_boundary": null,
+                    "tags": null
+                  },
+                  "sensitive_values": {
+                    "inline_policy": [],
+                    "managed_policy_arns": [],
+                    "tags_all": {}
+                  },
+                  "identity_schema_version": 0,
+                  "identity": {
+                    "account_id": null,
+                    "name": null
+                  }
+                },
+                {
+                  "address": "module.agent[\"support\"].module.role.aws_iam_role_policy.memory",
+                  "mode": "managed",
+                  "type": "aws_iam_role_policy",
+                  "name": "memory",
+                  "provider_name": "registry.terraform.io/hashicorp/aws",
+                  "schema_version": 0,
+                  "values": {
+                    "name": "own-memory"
+                  },
+                  "sensitive_values": {},
+                  "identity_schema_version": 0,
+                  "identity": {
+                    "account_id": null,
+                    "name": null,
+                    "role": null
+                  }
+                },
+                {
+                  "address": "module.agent[\"support\"].module.role.data.aws_iam_policy_document.memory",
+                  "mode": "data",
+                  "type": "aws_iam_policy_document",
+                  "name": "memory",
+                  "provider_name": "registry.terraform.io/hashicorp/aws",
+                  "schema_version": 0,
+                  "values": {
+                    "override_json": null,
+                    "override_policy_documents": null,
+                    "policy_id": null,
+                    "source_json": null,
+                    "source_policy_documents": null,
+                    "statement": [
+                      {
+                        "actions": [
+                          "bedrock-agentcore:GetMemory",
+                          "bedrock-agentcore:RetrieveMemoryRecords"
+                        ],
+                        "condition": [],
+                        "effect": null,
+                        "not_actions": null,
+                        "not_principals": [],
+                        "not_resources": null,
+                        "principals": [],
+                        "resources": [
+                          null
+                        ],
+                        "sid": null
+                      }
+                    ],
+                    "version": null
+                  },
+                  "sensitive_values": {
+                    "statement": [
+                      {
+                        "actions": [
+                          false,
+                          false
+                        ],
+                        "condition": [],
+                        "not_principals": [],
+                        "principals": [],
+                        "resources": [
+                          false
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ],
+              "address": "module.agent[\"support\"].module.role"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "aws_kms_key.memory",
+      "mode": "managed",
+      "type": "aws_kms_key",
+      "name": "memory",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "bypass_policy_lockout_safety_check": false,
+          "custom_key_store_id": null,
+          "customer_master_key_spec": "SYMMETRIC_DEFAULT",
+          "deletion_window_in_days": null,
+          "description": "agent memory key",
+          "enable_key_rotation": true,
+          "is_enabled": true,
+          "key_usage": "ENCRYPT_DECRYPT",
+          "region": "us-east-1",
+          "tags": null,
+          "timeouts": null,
+          "xks_key_id": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "id": true,
+          "key_id": true,
+          "multi_region": true,
+          "policy": true,
+          "rotation_period_in_days": true,
+          "tags_all": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "tags_all": {}
+        },
+        "after_identity": {
+          "account_id": null,
+          "id": null,
+          "region": null
+        }
+      }
+    },
+    {
+      "address": "aws_ssm_parameter.billing_role_arn",
+      "mode": "managed",
+      "type": "aws_ssm_parameter",
+      "name": "billing_role_arn",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "allowed_pattern": null,
+          "description": null,
+          "name": "/agents/billing/role-arn",
+          "overwrite": null,
+          "region": "us-east-1",
+          "tags": null,
+          "type": "String",
+          "value_wo": null,
+          "value_wo_version": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "data_type": true,
+          "has_value_wo": true,
+          "id": true,
+          "insecure_value": true,
+          "key_id": true,
+          "tags_all": true,
+          "tier": true,
+          "value": true,
+          "version": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "tags_all": {},
+          "value": true,
+          "value_wo": true
+        },
+        "after_identity": {
+          "account_id": null,
+          "name": null,
+          "region": null
+        }
+      }
+    },
+    {
+      "address": "aws_ssm_parameter.runtime_arn[\"billing\"]",
+      "mode": "managed",
+      "type": "aws_ssm_parameter",
+      "name": "runtime_arn",
+      "index": "billing",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "allowed_pattern": null,
+          "description": null,
+          "name": "/agents/billing/runtime-arn",
+          "overwrite": null,
+          "region": "us-east-1",
+          "tags": null,
+          "type": "String",
+          "value_wo": null,
+          "value_wo_version": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "data_type": true,
+          "has_value_wo": true,
+          "id": true,
+          "insecure_value": true,
+          "key_id": true,
+          "tags_all": true,
+          "tier": true,
+          "value": true,
+          "version": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "tags_all": {},
+          "value": true,
+          "value_wo": true
+        },
+        "after_identity": {
+          "account_id": null,
+          "name": null,
+          "region": null
+        }
+      }
+    },
+    {
+      "address": "aws_ssm_parameter.runtime_arn[\"support\"]",
+      "mode": "managed",
+      "type": "aws_ssm_parameter",
+      "name": "runtime_arn",
+      "index": "support",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "allowed_pattern": null,
+          "description": null,
+          "name": "/agents/support/runtime-arn",
+          "overwrite": null,
+          "region": "us-east-1",
+          "tags": null,
+          "type": "String",
+          "value_wo": null,
+          "value_wo_version": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "data_type": true,
+          "has_value_wo": true,
+          "id": true,
+          "insecure_value": true,
+          "key_id": true,
+          "tags_all": true,
+          "tier": true,
+          "value": true,
+          "version": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "tags_all": {},
+          "value": true,
+          "value_wo": true
+        },
+        "after_identity": {
+          "account_id": null,
+          "name": null,
+          "region": null
+        }
+      }
+    },
+    {
+      "address": "module.agent[\"billing\"].aws_bedrockagentcore_agent_runtime.this",
+      "module_address": "module.agent[\"billing\"]",
+      "mode": "managed",
+      "type": "aws_bedrockagentcore_agent_runtime",
+      "name": "this",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "agent_runtime_artifact": [
+            {
+              "code_configuration": [],
+              "container_configuration": [
+                {
+                  "container_uri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents:billing"
+                }
+              ]
+            }
+          ],
+          "agent_runtime_name": "billing_agent",
+          "authorizer_configuration": [],
+          "description": null,
+          "environment_variables": null,
+          "filesystem_configuration": [],
+          "network_configuration": [
+            {
+              "network_mode": "PUBLIC",
+              "network_mode_config": []
+            }
+          ],
+          "protocol_configuration": [],
+          "region": "us-east-1",
+          "request_header_configuration": [],
+          "tags": null,
+          "tags_all": {},
+          "timeouts": null
+        },
+        "after_unknown": {
+          "agent_runtime_arn": true,
+          "agent_runtime_artifact": [
+            {
+              "code_configuration": [],
+              "container_configuration": [
+                {}
+              ]
+            }
+          ],
+          "agent_runtime_id": true,
+          "agent_runtime_version": true,
+          "authorizer_configuration": [],
+          "filesystem_configuration": [],
+          "lifecycle_configuration": true,
+          "network_configuration": [
+            {
+              "network_mode_config": []
+            }
+          ],
+          "platform_version": true,
+          "protocol_configuration": [],
+          "request_header_configuration": [],
+          "role_arn": true,
+          "tags_all": {},
+          "workload_identity_details": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "agent_runtime_artifact": [
+            {
+              "code_configuration": [],
+              "container_configuration": [
+                {}
+              ]
+            }
+          ],
+          "authorizer_configuration": [],
+          "filesystem_configuration": [],
+          "lifecycle_configuration": [],
+          "network_configuration": [
+            {
+              "network_mode_config": []
+            }
+          ],
+          "protocol_configuration": [],
+          "request_header_configuration": [],
+          "tags_all": {},
+          "workload_identity_details": []
+        }
+      }
+    },
+    {
+      "address": "module.agent[\"billing\"].aws_bedrockagentcore_memory.this",
+      "module_address": "module.agent[\"billing\"]",
+      "mode": "managed",
+      "type": "aws_bedrockagentcore_memory",
+      "name": "this",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "description": null,
+          "event_expiry_duration": 30,
+          "indexed_key": [],
+          "memory_execution_role_arn": null,
+          "name": "billing_memory",
+          "region": "us-east-1",
+          "stream_delivery_resources": [],
+          "tags": null,
+          "tags_all": {},
+          "timeouts": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "encryption_key_arn": true,
+          "id": true,
+          "indexed_key": [],
+          "stream_delivery_resources": [],
+          "tags_all": {}
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "indexed_key": [],
+          "stream_delivery_resources": [],
+          "tags_all": {}
+        }
+      }
+    },
+    {
+      "address": "module.agent[\"support\"].aws_bedrockagentcore_agent_runtime.this",
+      "module_address": "module.agent[\"support\"]",
+      "mode": "managed",
+      "type": "aws_bedrockagentcore_agent_runtime",
+      "name": "this",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "agent_runtime_artifact": [
+            {
+              "code_configuration": [],
+              "container_configuration": [
+                {
+                  "container_uri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents:support"
+                }
+              ]
+            }
+          ],
+          "agent_runtime_name": "support_agent",
+          "authorizer_configuration": [],
+          "description": null,
+          "environment_variables": null,
+          "filesystem_configuration": [],
+          "network_configuration": [
+            {
+              "network_mode": "PUBLIC",
+              "network_mode_config": []
+            }
+          ],
+          "protocol_configuration": [],
+          "region": "us-east-1",
+          "request_header_configuration": [],
+          "tags": null,
+          "tags_all": {},
+          "timeouts": null
+        },
+        "after_unknown": {
+          "agent_runtime_arn": true,
+          "agent_runtime_artifact": [
+            {
+              "code_configuration": [],
+              "container_configuration": [
+                {}
+              ]
+            }
+          ],
+          "agent_runtime_id": true,
+          "agent_runtime_version": true,
+          "authorizer_configuration": [],
+          "filesystem_configuration": [],
+          "lifecycle_configuration": true,
+          "network_configuration": [
+            {
+              "network_mode_config": []
+            }
+          ],
+          "platform_version": true,
+          "protocol_configuration": [],
+          "request_header_configuration": [],
+          "role_arn": true,
+          "tags_all": {},
+          "workload_identity_details": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "agent_runtime_artifact": [
+            {
+              "code_configuration": [],
+              "container_configuration": [
+                {}
+              ]
+            }
+          ],
+          "authorizer_configuration": [],
+          "filesystem_configuration": [],
+          "lifecycle_configuration": [],
+          "network_configuration": [
+            {
+              "network_mode_config": []
+            }
+          ],
+          "protocol_configuration": [],
+          "request_header_configuration": [],
+          "tags_all": {},
+          "workload_identity_details": []
+        }
+      }
+    },
+    {
+      "address": "module.agent[\"support\"].aws_bedrockagentcore_memory.this",
+      "module_address": "module.agent[\"support\"]",
+      "mode": "managed",
+      "type": "aws_bedrockagentcore_memory",
+      "name": "this",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "description": null,
+          "event_expiry_duration": 30,
+          "indexed_key": [],
+          "memory_execution_role_arn": null,
+          "name": "support_memory",
+          "region": "us-east-1",
+          "stream_delivery_resources": [],
+          "tags": null,
+          "tags_all": {},
+          "timeouts": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "encryption_key_arn": true,
+          "id": true,
+          "indexed_key": [],
+          "stream_delivery_resources": [],
+          "tags_all": {}
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "indexed_key": [],
+          "stream_delivery_resources": [],
+          "tags_all": {}
+        }
+      }
+    },
+    {
+      "address": "module.agent[\"billing\"].module.role.data.aws_iam_policy_document.memory",
+      "module_address": "module.agent[\"billing\"].module.role",
+      "mode": "data",
+      "type": "aws_iam_policy_document",
+      "name": "memory",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "read"
+        ],
+        "before": null,
+        "after": {
+          "override_json": null,
+          "override_policy_documents": null,
+          "policy_id": null,
+          "source_json": null,
+          "source_policy_documents": null,
+          "statement": [
+            {
+              "actions": [
+                "bedrock-agentcore:GetMemory",
+                "bedrock-agentcore:RetrieveMemoryRecords"
+              ],
+              "condition": [],
+              "effect": null,
+              "not_actions": null,
+              "not_principals": [],
+              "not_resources": null,
+              "principals": [],
+              "resources": [
+                null
+              ],
+              "sid": null
+            }
+          ],
+          "version": null
+        },
+        "after_unknown": {
+          "id": true,
+          "json": true,
+          "minified_json": true,
+          "statement": [
+            {
+              "actions": [
+                false,
+                false
+              ],
+              "condition": [],
+              "not_principals": [],
+              "principals": [],
+              "resources": [
+                true
+              ]
+            }
+          ]
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "statement": [
+            {
+              "actions": [
+                false,
+                false
+              ],
+              "condition": [],
+              "not_principals": [],
+              "principals": [],
+              "resources": [
+                false
+              ]
+            }
+          ]
+        }
+      },
+      "action_reason": "read_because_config_unknown"
+    },
+    {
+      "address": "module.agent[\"billing\"].module.role.aws_iam_role.this",
+      "module_address": "module.agent[\"billing\"].module.role",
+      "mode": "managed",
+      "type": "aws_iam_role",
+      "name": "this",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"}}],\"Version\":\"2012-10-17\"}",
+          "description": null,
+          "force_detach_policies": false,
+          "max_session_duration": 3600,
+          "name": "agent-billing",
+          "path": "/",
+          "permissions_boundary": null,
+          "tags": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "create_date": true,
+          "id": true,
+          "inline_policy": true,
+          "managed_policy_arns": true,
+          "name_prefix": true,
+          "tags_all": true,
+          "unique_id": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "inline_policy": [],
+          "managed_policy_arns": [],
+          "tags_all": {}
+        },
+        "after_identity": {
+          "account_id": null,
+          "name": null
+        }
+      }
+    },
+    {
+      "address": "module.agent[\"billing\"].module.role.aws_iam_role_policy.memory",
+      "module_address": "module.agent[\"billing\"].module.role",
+      "mode": "managed",
+      "type": "aws_iam_role_policy",
+      "name": "memory",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "name": "own-memory"
+        },
+        "after_unknown": {
+          "id": true,
+          "name_prefix": true,
+          "policy": true,
+          "role": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {},
+        "after_identity": {
+          "account_id": null,
+          "name": null,
+          "role": null
+        }
+      }
+    },
+    {
+      "address": "module.agent[\"support\"].module.role.data.aws_iam_policy_document.memory",
+      "module_address": "module.agent[\"support\"].module.role",
+      "mode": "data",
+      "type": "aws_iam_policy_document",
+      "name": "memory",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "read"
+        ],
+        "before": null,
+        "after": {
+          "override_json": null,
+          "override_policy_documents": null,
+          "policy_id": null,
+          "source_json": null,
+          "source_policy_documents": null,
+          "statement": [
+            {
+              "actions": [
+                "bedrock-agentcore:GetMemory",
+                "bedrock-agentcore:RetrieveMemoryRecords"
+              ],
+              "condition": [],
+              "effect": null,
+              "not_actions": null,
+              "not_principals": [],
+              "not_resources": null,
+              "principals": [],
+              "resources": [
+                null
+              ],
+              "sid": null
+            }
+          ],
+          "version": null
+        },
+        "after_unknown": {
+          "id": true,
+          "json": true,
+          "minified_json": true,
+          "statement": [
+            {
+              "actions": [
+                false,
+                false
+              ],
+              "condition": [],
+              "not_principals": [],
+              "principals": [],
+              "resources": [
+                true
+              ]
+            }
+          ]
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "statement": [
+            {
+              "actions": [
+                false,
+                false
+              ],
+              "condition": [],
+              "not_principals": [],
+              "principals": [],
+              "resources": [
+                false
+              ]
+            }
+          ]
+        }
+      },
+      "action_reason": "read_because_config_unknown"
+    },
+    {
+      "address": "module.agent[\"support\"].module.role.aws_iam_role.this",
+      "module_address": "module.agent[\"support\"].module.role",
+      "mode": "managed",
+      "type": "aws_iam_role",
+      "name": "this",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"}}],\"Version\":\"2012-10-17\"}",
+          "description": null,
+          "force_detach_policies": false,
+          "max_session_duration": 3600,
+          "name": "agent-support",
+          "path": "/",
+          "permissions_boundary": null,
+          "tags": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "create_date": true,
+          "id": true,
+          "inline_policy": true,
+          "managed_policy_arns": true,
+          "name_prefix": true,
+          "tags_all": true,
+          "unique_id": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "inline_policy": [],
+          "managed_policy_arns": [],
+          "tags_all": {}
+        },
+        "after_identity": {
+          "account_id": null,
+          "name": null
+        }
+      }
+    },
+    {
+      "address": "module.agent[\"support\"].module.role.aws_iam_role_policy.memory",
+      "module_address": "module.agent[\"support\"].module.role",
+      "mode": "managed",
+      "type": "aws_iam_role_policy",
+      "name": "memory",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "name": "own-memory"
+        },
+        "after_unknown": {
+          "id": true,
+          "name_prefix": true,
+          "policy": true,
+          "role": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {},
+        "after_identity": {
+          "account_id": null,
+          "name": null,
+          "role": null
+        }
+      }
+    }
+  ],
+  "prior_state": {
+    "format_version": "1.0",
+    "terraform_version": "1.17.2",
+    "values": {
+      "root_module": {
+        "child_modules": [
+          {
+            "address": "module.agent[\"billing\"]",
+            "child_modules": [
+              {
+                "resources": [
+                  {
+                    "address": "module.agent[\"billing\"].module.role.data.aws_iam_policy_document.trust",
+                    "mode": "data",
+                    "type": "aws_iam_policy_document",
+                    "name": "trust",
+                    "provider_name": "registry.terraform.io/hashicorp/aws",
+                    "schema_version": 0,
+                    "values": {
+                      "id": "4217861921",
+                      "json": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": \"sts:AssumeRole\",\n      \"Principal\": {\n        \"Service\": \"bedrock-agentcore.amazonaws.com\"\n      }\n    }\n  ]\n}",
+                      "minified_json": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"}}]}",
+                      "override_json": null,
+                      "override_policy_documents": null,
+                      "policy_id": null,
+                      "source_json": null,
+                      "source_policy_documents": null,
+                      "statement": [
+                        {
+                          "actions": [
+                            "sts:AssumeRole"
+                          ],
+                          "condition": [],
+                          "effect": "Allow",
+                          "not_actions": [],
+                          "not_principals": [],
+                          "not_resources": [],
+                          "principals": [
+                            {
+                              "identifiers": [
+                                "bedrock-agentcore.amazonaws.com"
+                              ],
+                              "type": "Service"
+                            }
+                          ],
+                          "resources": [],
+                          "sid": ""
+                        }
+                      ],
+                      "version": "2012-10-17"
+                    },
+                    "sensitive_values": {
+                      "statement": [
+                        {
+                          "actions": [
+                            false
+                          ],
+                          "condition": [],
+                          "not_actions": [],
+                          "not_principals": [],
+                          "not_resources": [],
+                          "principals": [
+                            {
+                              "identifiers": [
+                                false
+                              ]
+                            }
+                          ],
+                          "resources": []
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "address": "module.agent[\"billing\"].module.role"
+              }
+            ]
+          },
+          {
+            "address": "module.agent[\"support\"]",
+            "child_modules": [
+              {
+                "resources": [
+                  {
+                    "address": "module.agent[\"support\"].module.role.data.aws_iam_policy_document.trust",
+                    "mode": "data",
+                    "type": "aws_iam_policy_document",
+                    "name": "trust",
+                    "provider_name": "registry.terraform.io/hashicorp/aws",
+                    "schema_version": 0,
+                    "values": {
+                      "id": "4217861921",
+                      "json": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": \"sts:AssumeRole\",\n      \"Principal\": {\n        \"Service\": \"bedrock-agentcore.amazonaws.com\"\n      }\n    }\n  ]\n}",
+                      "minified_json": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"}}]}",
+                      "override_json": null,
+                      "override_policy_documents": null,
+                      "policy_id": null,
+                      "source_json": null,
+                      "source_policy_documents": null,
+                      "statement": [
+                        {
+                          "actions": [
+                            "sts:AssumeRole"
+                          ],
+                          "condition": [],
+                          "effect": "Allow",
+                          "not_actions": [],
+                          "not_principals": [],
+                          "not_resources": [],
+                          "principals": [
+                            {
+                              "identifiers": [
+                                "bedrock-agentcore.amazonaws.com"
+                              ],
+                              "type": "Service"
+                            }
+                          ],
+                          "resources": [],
+                          "sid": ""
+                        }
+                      ],
+                      "version": "2012-10-17"
+                    },
+                    "sensitive_values": {
+                      "statement": [
+                        {
+                          "actions": [
+                            false
+                          ],
+                          "condition": [],
+                          "not_actions": [],
+                          "not_principals": [],
+                          "not_resources": [],
+                          "principals": [
+                            {
+                              "identifiers": [
+                                false
+                              ]
+                            }
+                          ],
+                          "resources": []
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "address": "module.agent[\"support\"].module.role"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "configuration": {
+    "provider_config": {
+      "aws": {
+        "name": "aws",
+        "full_name": "registry.terraform.io/hashicorp/aws",
+        "version_constraint": "6.73.0",
+        "expressions": {
+          "region": {
+            "constant_value": "us-east-1"
+          },
+          "skip_credentials_validation": {
+            "constant_value": true
+          },
+          "skip_metadata_api_check": {
+            "constant_value": true
+          },
+          "skip_region_validation": {
+            "constant_value": true
+          },
+          "skip_requesting_account_id": {
+            "constant_value": true
+          }
+        }
+      }
+    },
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_kms_key.memory",
+          "mode": "managed",
+          "type": "aws_kms_key",
+          "name": "memory",
+          "provider_config_key": "aws",
+          "expressions": {
+            "description": {
+              "constant_value": "agent memory key"
+            },
+            "enable_key_rotation": {
+              "constant_value": true
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_ssm_parameter.billing_role_arn",
+          "mode": "managed",
+          "type": "aws_ssm_parameter",
+          "name": "billing_role_arn",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "/agents/billing/role-arn"
+            },
+            "type": {
+              "constant_value": "String"
+            },
+            "value": {
+              "references": [
+                "module.agent[\"billing\"].role_arn",
+                "module.agent[\"billing\"]"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_ssm_parameter.runtime_arn",
+          "mode": "managed",
+          "type": "aws_ssm_parameter",
+          "name": "runtime_arn",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "references": [
+                "each.key"
+              ]
+            },
+            "type": {
+              "constant_value": "String"
+            },
+            "value": {
+              "references": [
+                "module.agent",
+                "each.key"
+              ]
+            }
+          },
+          "schema_version": 0
+        }
+      ],
+      "module_calls": {
+        "agent": {
+          "source": "./modules/agent",
+          "expressions": {
+            "memory_key_arn": {
+              "references": [
+                "aws_kms_key.memory.arn",
+                "aws_kms_key.memory"
+              ]
+            },
+            "name": {
+              "references": [
+                "each.key"
+              ]
+            }
+          },
+          "module": {
+            "outputs": {
+              "role_arn": {
+                "expression": {
+                  "references": [
+                    "module.role.arn",
+                    "module.role"
+                  ]
+                }
+              },
+              "runtime_arn": {
+                "expression": {
+                  "references": [
+                    "aws_bedrockagentcore_agent_runtime.this.agent_runtime_arn",
+                    "aws_bedrockagentcore_agent_runtime.this"
+                  ]
+                }
+              }
+            },
+            "resources": [
+              {
+                "address": "aws_bedrockagentcore_agent_runtime.this",
+                "mode": "managed",
+                "type": "aws_bedrockagentcore_agent_runtime",
+                "name": "this",
+                "provider_config_key": "aws",
+                "expressions": {
+                  "agent_runtime_artifact": [
+                    {
+                      "container_configuration": [
+                        {
+                          "container_uri": {
+                            "references": [
+                              "var.name"
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ],
+                  "agent_runtime_name": {
+                    "references": [
+                      "var.name"
+                    ]
+                  },
+                  "network_configuration": [
+                    {
+                      "network_mode": {
+                        "constant_value": "PUBLIC"
+                      }
+                    }
+                  ],
+                  "role_arn": {
+                    "references": [
+                      "module.role.arn",
+                      "module.role"
+                    ]
+                  }
+                },
+                "schema_version": 0
+              },
+              {
+                "address": "aws_bedrockagentcore_memory.this",
+                "mode": "managed",
+                "type": "aws_bedrockagentcore_memory",
+                "name": "this",
+                "provider_config_key": "aws",
+                "expressions": {
+                  "encryption_key_arn": {
+                    "references": [
+                      "var.memory_key_arn"
+                    ]
+                  },
+                  "event_expiry_duration": {
+                    "constant_value": 30
+                  },
+                  "name": {
+                    "references": [
+                      "var.name"
+                    ]
+                  }
+                },
+                "schema_version": 0
+              }
+            ],
+            "module_calls": {
+              "role": {
+                "source": "./modules/role",
+                "expressions": {
+                  "memory_arn": {
+                    "references": [
+                      "aws_bedrockagentcore_memory.this.arn",
+                      "aws_bedrockagentcore_memory.this"
+                    ]
+                  },
+                  "name": {
+                    "references": [
+                      "var.name"
+                    ]
+                  }
+                },
+                "module": {
+                  "outputs": {
+                    "arn": {
+                      "expression": {
+                        "references": [
+                          "aws_iam_role.this.arn",
+                          "aws_iam_role.this"
+                        ]
+                      }
+                    }
+                  },
+                  "resources": [
+                    {
+                      "address": "aws_iam_role.this",
+                      "mode": "managed",
+                      "type": "aws_iam_role",
+                      "name": "this",
+                      "provider_config_key": "aws",
+                      "expressions": {
+                        "assume_role_policy": {
+                          "references": [
+                            "data.aws_iam_policy_document.trust.json",
+                            "data.aws_iam_policy_document.trust"
+                          ]
+                        },
+                        "name": {
+                          "references": [
+                            "var.name"
+                          ]
+                        }
+                      },
+                      "schema_version": 0
+                    },
+                    {
+                      "address": "aws_iam_role_policy.memory",
+                      "mode": "managed",
+                      "type": "aws_iam_role_policy",
+                      "name": "memory",
+                      "provider_config_key": "aws",
+                      "expressions": {
+                        "name": {
+                          "constant_value": "own-memory"
+                        },
+                        "policy": {
+                          "references": [
+                            "data.aws_iam_policy_document.memory.json",
+                            "data.aws_iam_policy_document.memory"
+                          ]
+                        },
+                        "role": {
+                          "references": [
+                            "aws_iam_role.this.id",
+                            "aws_iam_role.this"
+                          ]
+                        }
+                      },
+                      "schema_version": 0
+                    },
+                    {
+                      "address": "data.aws_iam_policy_document.memory",
+                      "mode": "data",
+                      "type": "aws_iam_policy_document",
+                      "name": "memory",
+                      "provider_config_key": "aws",
+                      "expressions": {
+                        "statement": [
+                          {
+                            "actions": {
+                              "constant_value": [
+                                "bedrock-agentcore:GetMemory",
+                                "bedrock-agentcore:RetrieveMemoryRecords"
+                              ]
+                            },
+                            "resources": {
+                              "references": [
+                                "var.memory_arn"
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      "schema_version": 0
+                    },
+                    {
+                      "address": "data.aws_iam_policy_document.trust",
+                      "mode": "data",
+                      "type": "aws_iam_policy_document",
+                      "name": "trust",
+                      "provider_config_key": "aws",
+                      "expressions": {
+                        "statement": [
+                          {
+                            "actions": {
+                              "constant_value": [
+                                "sts:AssumeRole"
+                              ]
+                            },
+                            "principals": [
+                              {
+                                "identifiers": {
+                                  "constant_value": [
+                                    "bedrock-agentcore.amazonaws.com"
+                                  ]
+                                },
+                                "type": {
+                                  "constant_value": "Service"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      "schema_version": 0
+                    }
+                  ],
+                  "variables": {
+                    "memory_arn": {},
+                    "name": {}
+                  }
+                }
+              }
+            },
+            "variables": {
+              "memory_key_arn": {},
+              "name": {}
+            }
+          }
+        }
+      }
+    }
+  },
+  "relevant_attributes": [
+    {
+      "resource": "module.agent[\"support\"].module.role.data.aws_iam_policy_document.trust",
+      "attribute": [
+        "json"
+      ]
+    },
+    {
+      "resource": "aws_kms_key.memory",
+      "attribute": [
+        "arn"
+      ]
+    },
+    {
+      "resource": "module.agent[\"billing\"].aws_bedrockagentcore_agent_runtime.this",
+      "attribute": [
+        "agent_runtime_arn"
+      ]
+    },
+    {
+      "resource": "module.agent[\"support\"].aws_bedrockagentcore_agent_runtime.this",
+      "attribute": [
+        "agent_runtime_arn"
+      ]
+    },
+    {
+      "resource": "module.agent[\"billing\"].module.role.data.aws_iam_policy_document.trust",
+      "attribute": [
+        "json"
+      ]
+    },
+    {
+      "resource": "module.agent.module.role.aws_iam_role.this",
+      "attribute": [
+        "arn"
+      ]
+    },
+    {
+      "resource": "module.agent[\"support\"].module.role.data.aws_iam_policy_document.memory",
+      "attribute": [
+        "json"
+      ]
+    },
+    {
+      "resource": "module.agent[\"billing\"].module.role.aws_iam_role.this",
+      "attribute": [
+        "arn"
+      ]
+    },
+    {
+      "resource": "module.agent[\"support\"].module.role.aws_iam_role.this",
+      "attribute": [
+        "arn"
+      ]
+    },
+    {
+      "resource": "module.agent[\"support\"].module.role.aws_iam_role.this",
+      "attribute": [
+        "id"
+      ]
+    },
+    {
+      "resource": "module.agent.aws_bedrockagentcore_agent_runtime.this",
+      "attribute": [
+        "agent_runtime_arn"
+      ]
+    },
+    {
+      "resource": "module.agent[\"billing\"].module.role.data.aws_iam_policy_document.memory",
+      "attribute": [
+        "json"
+      ]
+    },
+    {
+      "resource": "module.agent[\"billing\"].module.role.aws_iam_role.this",
+      "attribute": [
+        "id"
+      ]
+    },
+    {
+      "resource": "module.agent[\"support\"].aws_bedrockagentcore_memory.this",
+      "attribute": [
+        "arn"
+      ]
+    },
+    {
+      "resource": "module.agent[\"billing\"].aws_bedrockagentcore_memory.this",
+      "attribute": [
+        "arn"
+      ]
+    }
+  ],
+  "timestamp": "2026-11-20T01:01:19Z",
+  "applyable": true,
+  "complete": true,
+  "errored": false
+}
