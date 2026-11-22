@@ -31,6 +31,7 @@ theme:
 nav:
   - Home: index.md
   - Getting Started: getting-started.md
+  - Amazon Bedrock AgentCore: agentcore.md
   - API Reference: api-reference.md
   - Rule Writing Guide: writing-rules.md
   - MITRE ATT&CK: mitre-attack.md
