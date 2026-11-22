@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import pytest
 
+from tests.values_support import (
+    unknown_map,
+)
 from threatcode.engine.rules.loader import Rule
 from threatcode.engine.rules.matcher import could_not_be_read, evaluate_condition, matches_rule
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode, NodeCategory, TrustZone
-from threatcode.ir.values import UnknownReason, unknown_map
+from threatcode.ir.values import (
+    UnknownReason,
+)
 from threatcode.parsers.cloudformation import CloudFormationParser
 
 
@@ -138,11 +143,11 @@ class TestEvaluateCondition:
 
 
 class TestNodesThatCouldNotBeRead:
-    """A rule fires on what the input shows, never on properties that could not be read."""
+    """A node whose properties could not be read is matched like one that sets nothing."""
 
     ABSENCE = _make_rule("aws_s3_bucket", {"server_side_encryption": {"not_exists": True}})
 
-    def test_no_rule_matches_a_node_whose_properties_are_not_a_mapping(self) -> None:
+    def test_a_node_whose_properties_are_not_a_mapping_is_matched_on_no_properties(self) -> None:
         template = {
             "Resources": {
                 "Unreadable": {"Type": "AWS::S3::Bucket", "Properties": [{"BucketName": "x"}]},
@@ -155,7 +160,10 @@ class TestNodesThatCouldNotBeRead:
         # Both have no raw properties; only one of them shows that nothing is set
         assert unreadable.properties == {} and empty.properties == {}
         assert matches_rule(self.ABSENCE, empty) is True
-        assert matches_rule(self.ABSENCE, unreadable) is False
+        # As a scan always matched it; that it could not be read is said beside it
+        assert matches_rule(self.ABSENCE, unreadable) is True
+        assert could_not_be_read(unreadable) is not None
+        assert could_not_be_read(empty) is None
 
     def test_the_reason_is_the_one_the_parser_gave(self) -> None:
         template = {"Resources": {"Unreadable": {"Type": "AWS::S3::Bucket", "Properties": 7}}}

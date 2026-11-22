@@ -625,30 +625,13 @@ class TestRoleAssembly:
 class TestReasonClasses:
     """Decision 4 of the contract: only input that was not analyzed makes a scan incomplete."""
 
-    def test_every_reason_said_of_a_role_is_in_exactly_one_class(self) -> None:
-        from threatcode.iam.roles import (
-            ROLE_REASONS_INPUT_NOT_ANALYZED,
-            ROLE_REASONS_OUTSIDE_THE_INPUT,
-        )
+    def test_the_reasons_the_role_pass_gives_are_classified_on_the_type(self) -> None:
+        """One place says which class a reason is of: ``NotEvaluableReason.reason_class``."""
+        from threatcode.iam import roles
+        from threatcode.models.report import NotEvaluableClass
 
-        assert not ROLE_REASONS_INPUT_NOT_ANALYZED & ROLE_REASONS_OUTSIDE_THE_INPUT
-        # The one reason that is only ever said of a resource
-        resource_only = {NotEvaluableReason.NORMALIZATION_FAILED}
-        assert (
-            ROLE_REASONS_INPUT_NOT_ANALYZED | ROLE_REASONS_OUTSIDE_THE_INPUT | resource_only
-        ) == set(NotEvaluableReason)
-
-    def test_the_classes_are_those_the_exit_code_of_scan_uses(self) -> None:
-        """Turns on once the stream that owns the exit code is merged."""
-        from threatcode.iam.roles import (
-            ROLE_REASONS_INPUT_NOT_ANALYZED,
-            ROLE_REASONS_OUTSIDE_THE_INPUT,
-        )
-        from threatcode.scanner import fs
-
-        outside = getattr(fs, "OUTSIDE_THE_INPUT", None)
-        analyzed = getattr(fs, "INPUT_NOT_ANALYZED", None)
-        if outside is None or analyzed is None:
-            pytest.skip("the scanner does not classify the reasons on this branch")
-        assert outside >= ROLE_REASONS_OUTSIDE_THE_INPUT
-        assert analyzed >= ROLE_REASONS_INPUT_NOT_ANALYZED
+        assert not hasattr(roles, "ROLE_REASONS_INPUT_NOT_ANALYZED")
+        assert not hasattr(roles, "ROLE_REASONS_OUTSIDE_THE_INPUT")
+        assert {reason.reason_class for reason in NotEvaluableReason} == set(NotEvaluableClass)
+        assert NotEvaluableReason.RESOLUTION_TRUNCATED.leaves_scan_incomplete
+        assert not NotEvaluableReason.MANAGED_POLICY_NOT_VENDORED.leaves_scan_incomplete

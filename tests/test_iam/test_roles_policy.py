@@ -16,21 +16,16 @@ from tests.test_iam.test_roles_support import (
     cfn_role,
     document,
     graph_of,
+    over_budget,
     plan_graph,
     resource,
     template_graph,
 )
 from threatcode import iam
 from threatcode.iam.policy import OpaquePolicy, Policy
-from threatcode.iam.roles import (
-    ASSUMED_CONDITION_KEY,
-    RolePolicy,
-    assumed,
-    holds_under_assumption,
-    node_arn,
-    role_policy,
-)
+from threatcode.iam.roles import RolePolicy, assumed, node_arn, role_policy
 from threatcode.ir import values as ir
+from threatcode.ir._build import text_scalar
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.threat import AssumptionKind, PolicyProvenance, ReachCertainty
 from threatcode.parsers import detect_and_parse
@@ -175,8 +170,8 @@ class TestChoices:
         )
 
         plain, chosen = statements(policy)
-        assert not holds_under_assumption(plain)
-        assert holds_under_assumption(chosen)
+        assert not plain.assumed
+        assert chosen.assumed
         assert {str(value) for value in chosen.resources or ()} == {
             "<node:MemoryA#arn>",
             "<node:MemoryB#arn>",
@@ -198,7 +193,7 @@ class TestChoices:
             **CONDITIONS,
         )
 
-        assert [(s.actions[0].text, holds_under_assumption(s)) for s in statements(policy)] == [
+        assert [(s.actions[0].text, s.assumed) for s in statements(policy)] == [
             ("s3:GetObject", False),
             ("s3:PutObject", True),
         ]
@@ -231,9 +226,9 @@ class TestChoices:
             (GET_MEMORY, "<node:MemoryB#arn>"),
         }
         # What every option states holds whichever is deployed
-        assert not holds_under_assumption(found["s3:GetObject", "*"])
-        assert holds_under_assumption(found[GET_MEMORY, "<node:MemoryA#arn>"])
-        assert holds_under_assumption(found[GET_MEMORY, "<node:MemoryB#arn>"])
+        assert not found["s3:GetObject", "*"].assumed
+        assert found[GET_MEMORY, "<node:MemoryA#arn>"].assumed
+        assert found[GET_MEMORY, "<node:MemoryB#arn>"].assumed
         assert policy.provenance is PolicyProvenance.RENDERED
         assert policy.assumptions[0].kind is AssumptionKind.CONDITIONAL_REFERENCE
         assert policy.assumptions[0].subject == policy.label
@@ -243,7 +238,186 @@ class TestChoices:
             choose(document(allow("s3:GetObject", "*")), {"Ref": "AWS::NoValue"}), **CONDITIONS
         )
 
-        assert [holds_under_assumption(s) for s in statements(policy)] == [True]
+        assert [s.assumed for s in statements(policy)] == [True]
+
+    def test_what_every_document_of_a_choice_states_must_hold_and_the_rest_may(self) -> None:
+        """MUST is what all alternatives state, MAY what any of them does."""
+        common = allow("s3:GetObject", "*")
+        deny = {"Effect": "Deny", "Action": "s3:DeleteObject", "Resource": "*"}
+        graph, policy = inline(
+            choose(
+                document(common, allow(GET_MEMORY, arn("MemoryA")), allow("s3:DeleteObject")),
+                document(common, deny, allow("s3:DeleteObject")),
+            ),
+            **CONDITIONS,
+        )
+
+        def certainty(action: str, address: str = "MemoryA") -> iam.Certainty | None:
+            return decide(graph, policy, action, address).certainty
+
+        assert certainty("s3:GetObject") is iam.Certainty.DEFINITE
+        assert certainty(GET_MEMORY) is iam.Certainty.CONDITIONAL
+        # A Deny that one alternative states may apply; it does not take the Allow away
+        assert certainty("s3:DeleteObject") is iam.Certainty.CONDITIONAL
+
+    def test_a_choice_between_choices_of_documents_is_read_over_all_of_them(self) -> None:
+        common = allow("s3:GetObject", "*")
+        conditions = {
+            "Conditions": {
+                "Prod": {"Fn::Equals": [{"Ref": "AWS::Region"}, "us-east-1"]},
+                "Big": {"Fn::Equals": [{"Ref": "AWS::Partition"}, "aws"]},
+            }
+        }
+        nested = {
+            "Fn::If": [
+                "Prod",
+                {
+                    "Fn::If": [
+                        "Big",
+                        document(common, allow(GET_MEMORY, arn("MemoryA"))),
+                        document(common, allow("sqs:SendMessage")),
+                    ]
+                },
+                document(common, allow(GET_MEMORY, arn("MemoryB"))),
+            ]
+        }
+        graph, policy = inline(nested, **conditions)
+
+        found = {
+            (s.actions[0].text, str((s.resources or ())[0])): s.assumed for s in statements(policy)
+        }
+        assert found == {
+            ("s3:GetObject", "*"): False,
+            (GET_MEMORY, "<node:MemoryA#arn>"): True,
+            ("sqs:SendMessage", "*"): True,
+            (GET_MEMORY, "<node:MemoryB#arn>"): True,
+        }
+        assert policy.assumptions[0].subject == policy.label
+        assert decide(graph, policy, "s3:GetObject", "MemoryA").certainty is iam.Certainty.DEFINITE
+
+    def test_a_statement_that_all_but_an_unset_alternative_state_is_not_certain(self) -> None:
+        common = allow("s3:GetObject", "*")
+        conditions = {
+            "Conditions": {
+                "Prod": {"Fn::Equals": [{"Ref": "AWS::Region"}, "us-east-1"]},
+                "Big": {"Fn::Equals": [{"Ref": "AWS::Partition"}, "aws"]},
+            }
+        }
+        nested = {
+            "Fn::If": [
+                "Prod",
+                {"Fn::If": ["Big", document(common), {"Ref": "AWS::NoValue"}]},
+                document(common),
+            ]
+        }
+        _, policy = inline(nested, **conditions)
+
+        assert [s.assumed for s in statements(policy)] == [True]
+
+    def test_a_document_of_a_choice_that_is_held_as_text_is_judged_on_the_text(self) -> None:
+        """A tree made from the text would hide the first Effect of the second document."""
+        twice = (
+            '{"Version":"2012-10-17","Statement":[{"Effect":"Deny","Effect":"Allow",'
+            '"Action":"*","Resource":"*"}]}'
+        )
+        once = json.dumps(document(allow("s3:GetObject", "*")))
+        _, refused = inline(choose(once, twice), **CONDITIONS)
+        _, read = inline(choose(once, json.dumps(document(allow("sqs:SendMessage")))), **CONDITIONS)
+
+        assert "more than once" in reason(refused)
+        assert sorted(s.actions[0].text or "" for s in statements(read)) == [
+            "s3:GetObject",
+            "sqs:SendMessage",
+        ]
+
+    @pytest.mark.parametrize("text_first", [True, False])
+    def test_text_beside_a_mapping_is_the_text_of_its_own_alternative(
+        self, text_first: bool
+    ) -> None:
+        text = json.dumps(document(allow("s3:GetObject", "*")))
+        mapping = document(allow("sqs:SendMessage"))
+        _, policy = inline(
+            choose(text, mapping) if text_first else choose(mapping, text), **CONDITIONS
+        )
+
+        assert sorted(s.actions[0].text or "" for s in statements(policy)) == [
+            "s3:GetObject",
+            "sqs:SendMessage",
+        ]
+
+    def test_each_document_of_a_choice_is_read_from_its_own_text(self) -> None:
+        """Three alternatives, two of them text: none is read in place of another."""
+        conditions = {
+            "Conditions": {
+                "Prod": {"Fn::Equals": [{"Ref": "AWS::Region"}, "us-east-1"]},
+                "Big": {"Fn::Equals": [{"Ref": "AWS::Partition"}, "aws"]},
+            }
+        }
+        nested = {
+            "Fn::If": [
+                "Prod",
+                {
+                    "Fn::If": [
+                        "Big",
+                        json.dumps(document(allow("s3:GetObject", "*"))),
+                        document(allow("sqs:SendMessage")),
+                    ]
+                },
+                json.dumps(document(allow("sns:Publish"))),
+            ]
+        }
+        _, policy = inline(nested, **conditions)
+
+        assert sorted(s.actions[0].text or "" for s in statements(policy)) == [
+            "s3:GetObject",
+            "sns:Publish",
+            "sqs:SendMessage",
+        ]
+
+    def test_an_alternative_that_was_rebuilt_from_a_data_source_is_assumed_as_a_whole(self) -> None:
+        """No dialect writes this today; if one does, a rebuilt document proves nothing."""
+        from threatcode.ir._build import Unknowns, parse_policy_json
+        from threatcode.ir.policy_documents import RecoveredDocument
+        from threatcode.parsers.base import ParsedOutput, ParsedResource
+
+        stated = parse_policy_json(json.dumps(document(allow("s3:GetObject", "*"))))
+        assert stated is not None
+        unknown = Unknowns("P").scalar(ir.UnknownReason.EXPRESSION_NOT_IN_PLAN)
+        holder = ParsedResource(
+            resource_type="aws_iam_policy",
+            address="P",
+            name="P",
+            provider="aws",
+            properties={},
+            resolved=ir.MapValue((("policy", ir.Choice((unknown, stated))),)),
+            recovered_policies={
+                ("policy",): RecoveredDocument(stated, "data.aws_iam_policy_document.d", "why")
+            },
+        )
+        graph = InfraGraph.from_parsed(ParsedOutput(resources=[holder], format_type=TERRAFORM_PLAN))
+        node = graph.get_node("P")
+        assert node is not None
+
+        policy = role_policy(node, ("policy",), graph)
+
+        # Both alternatives state the statement, and one of them only on an assumption
+        assert [s.assumed for s in statements(policy)] == [True]
+        assert policy.provenance is PolicyProvenance.RECOVERED_ASSUMED
+        assert [entry.kind for entry in policy.assumptions] == [
+            AssumptionKind.CONDITIONAL_REFERENCE,
+            AssumptionKind.RECOVERED_DOCUMENT,
+        ]
+        assert policy.assumptions[1].subject == "data.aws_iam_policy_document.d"
+
+    def test_an_alternative_that_cannot_be_read_makes_the_policy_opaque(self) -> None:
+        _, policy = inline(
+            choose(document(allow("s3:GetObject", "*")), {"Ref": "Document"}),
+            Parameters={"Document": {"Type": "String"}},
+            **CONDITIONS,
+        )
+
+        assert "one of the documents a condition chooses between" in reason(policy)
+        assert "template parameter" in reason(policy)
 
     @pytest.mark.parametrize(
         ("policy", "clue"),
@@ -357,7 +531,7 @@ class TestWhatCannotBeRead:
                 ir.Scalar((ir.Unknown(ir.UnknownReason.TRANSFORM, "a macro"),)),
             ),
             # the list of statements is cut short
-            ir.MapValue((("Statement", ir.ListValue((), ir.OVER_BUDGET)),)),
+            ir.MapValue((("Statement", ir.ListValue((), over_budget())),)),
             # one statement may hold more elements
             ir.MapValue(
                 (
@@ -367,11 +541,11 @@ class TestWhatCannotBeRead:
                             (
                                 ir.MapValue(
                                     (
-                                        ("Effect", ir.text_scalar("Allow")),
-                                        ("Action", ir.text_scalar("s3:GetObject")),
-                                        ("Resource", ir.text_scalar("*")),
+                                        ("Effect", text_scalar("Allow")),
+                                        ("Action", text_scalar("s3:GetObject")),
+                                        ("Resource", text_scalar("*")),
                                     ),
-                                    ir.OVER_BUDGET,
+                                    over_budget(),
                                 ),
                             )
                         ),
@@ -393,12 +567,12 @@ class TestWhatCannotBeRead:
         assert "not known" in reason(role_policy(node, ("PolicyDocument",), graph))
 
     def test_an_open_list_of_condition_values_leaves_the_conditions_unlisted(self) -> None:
-        values = ir.ListValue((ir.text_scalar("111122223333"),), ir.OVER_BUDGET)
+        values = ir.ListValue((text_scalar("111122223333"),), over_budget())
         statement = ir.MapValue(
             (
-                ("Effect", ir.text_scalar("Allow")),
-                ("Action", ir.text_scalar("s3:GetObject")),
-                ("Resource", ir.text_scalar("*")),
+                ("Effect", text_scalar("Allow")),
+                ("Action", text_scalar("s3:GetObject")),
+                ("Resource", text_scalar("*")),
                 (
                     "Condition",
                     ir.MapValue((("StringEquals", ir.MapValue((("aws:SourceAccount", values),))),)),
@@ -406,7 +580,7 @@ class TestWhatCannotBeRead:
             )
         )
         resolved = ir.MapValue(
-            (("Version", ir.text_scalar("2012-10-17")), ("Statement", ir.ListValue((statement,))))
+            (("Version", text_scalar("2012-10-17")), ("Statement", ir.ListValue((statement,))))
         )
         graph = graph_of(
             resource("aws_iam_policy", "P", resolved=ir.MapValue((("PolicyDocument", resolved),)))
@@ -452,15 +626,17 @@ class TestTheMarkOfAnAssumption:
         assert self.answer(self.ALLOW, self.DENY) is None
         assert self.answer(self.ALLOW, assumed(self.DENY)) is iam.Certainty.CONDITIONAL
 
-    def test_the_mark_is_one_clause_on_a_key_no_policy_holds(self) -> None:
-        marked = assumed(assumed(self.ALLOW))
+    def test_the_mark_is_a_flag_of_the_statement_and_no_condition_of_it(self) -> None:
+        marked = assumed(self.ALLOW)
 
-        assert holds_under_assumption(marked)
-        assert not holds_under_assumption(self.ALLOW)
-        assert [(clause.operator, clause.key) for clause in marked.conditions] == [
-            ("Bool", ASSUMED_CONDITION_KEY)
-        ]
-        assert not ASSUMED_CONDITION_KEY.startswith("aws:")
+        assert marked.assumed and not self.ALLOW.assumed
+        assert assumed(marked) is marked
+        assert marked.conditions == self.ALLOW.conditions == ()
+        assert not marked.condition_unresolved
+        (grant,) = iam.grants(
+            iam.PolicySet(identity=(Policy((marked,), "2012-10-17", "p"),)), "s3:GetObject"
+        )
+        assert grant.assumed and grant.conditions == ()
 
     def test_the_mark_does_not_pin_the_source_of_a_trust(self) -> None:
         trust = iam.parse_policy(
@@ -534,7 +710,7 @@ class TestPlanDocument:
         assert AssumptionKind.COMPUTED_READ in {entry.kind for entry in policy.assumptions}
         assert policy.certainty_cap is ReachCertainty.CONDITIONAL
         allowed, denied = statements(policy)
-        assert holds_under_assumption(allowed) and holds_under_assumption(denied)
+        assert allowed.assumed and denied.assumed
         assert not allowed.condition_unresolved
         assert "<node:aws_s3_bucket.data#arn>" in {str(value) for value in allowed.resources or ()}
         # The Deny of an assumed document may apply; it is never certain to
@@ -590,16 +766,19 @@ class TestPlanDocument:
         assert statements(role_policy(node, ("policy",), graph))[0].actions[0].text == "*"
 
 
+# A value the budget did not reach: one of a few unknown parts of the holder, so that a
+# tree holds the same part twice as well as two different ones
+OVER_BUDGET = st.integers(min_value=0, max_value=3).map(lambda serial: over_budget("P", serial))
 LEAVES = st.one_of(
-    st.text(max_size=8).map(ir.text_scalar),
+    st.text(max_size=8).map(text_scalar),
     st.sampled_from(
         [
             ir.Scalar((ir.Unknown(ir.UnknownReason.PARAMETER, "P"),)),
             ir.Scalar((ir.NodeAttribute("MemoryA", "MemoryArn", ir.Access.GET_ATT),)),
             ir.Scalar((ir.Literal("arn:"), ir.PseudoParameter("AWS::Region"))),
-            ir.OVER_BUDGET,
         ]
     ),
+    OVER_BUDGET,
 )
 KEYS = st.sampled_from(
     [
@@ -619,7 +798,7 @@ KEYS = st.sampled_from(
         "x",
     ]
 )
-RESTS = st.one_of(st.none(), st.just(ir.OVER_BUDGET))
+RESTS = st.one_of(st.none(), OVER_BUDGET)
 TREES = st.recursive(
     LEAVES,
     lambda children: st.one_of(
@@ -651,6 +830,6 @@ class TestReadingNeverFails:
 
         assert policy.document.source == policy.label == "P#PolicyDocument"
         if isinstance(policy.document, Policy):
-            marked = [holds_under_assumption(s) for s in policy.document.statements]
+            marked = [s.assumed for s in policy.document.statements]
             if policy.assumptions:
                 assert any(marked)

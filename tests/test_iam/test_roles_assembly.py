@@ -13,7 +13,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from tests.test_iam.test_roles_policy import TREES
+from tests.test_iam.test_roles_policy import OVER_BUDGET, TREES
 from tests.test_iam.test_roles_support import (
     allow,
     cfn_role,
@@ -23,6 +23,7 @@ from tests.test_iam.test_roles_support import (
     resource,
     template_graph,
     trust,
+    unknown_as_a_whole,
 )
 from tests.test_parsers.terraform_plans import block, change, const, plan, planned, refs
 from threatcode import iam
@@ -33,10 +34,10 @@ from threatcode.iam.roles import (
     RoleAssembly,
     RoleModel,
     assemble_roles,
-    holds_under_assumption,
     node_arn,
 )
 from threatcode.ir import values as ir
+from threatcode.ir._build import parse_policy_json, text_scalar, unreadable_properties
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import NotEvaluableKind, NotEvaluableReason
 from threatcode.models.threat import AssumptionKind, PolicyProvenance, ReachCertainty
@@ -67,6 +68,11 @@ def reasons(role: RoleModel) -> set[NotEvaluableReason]:
 
 def labels(role: RoleModel) -> list[str]:
     return [policy.label for policy in role.identity]
+
+
+def statements_of(policy: Any) -> tuple[iam.Statement, ...]:
+    assert isinstance(policy.document, Policy), policy.document
+    return policy.document.statements
 
 
 def arn_of(logical_id: str) -> dict[str, Any]:
@@ -313,9 +319,9 @@ class TestAttachments:
         assert conditional.assumptions[0].kind is AssumptionKind.CONDITIONAL_REFERENCE
         assert conditional.certainty_cap is ReachCertainty.CONDITIONAL
         assert isinstance(conditional.document, Policy)
-        assert all(holds_under_assumption(s) for s in conditional.document.statements)
+        assert all(s.assumed for s in conditional.document.statements)
         assert isinstance(certain.document, Policy)
-        assert not any(holds_under_assumption(s) for s in certain.document.statements)
+        assert not any(s.assumed for s in certain.document.statements)
         assert model(graph, "RoleB").evaluable
 
     def test_a_policy_attached_for_certain_and_under_a_condition_is_there_for_certain(self) -> None:
@@ -450,6 +456,33 @@ class TestAttachments:
         assert policy.assumptions == ()
         assert model(graph).evaluable
         assert model(graph, "Other").evaluable
+
+    def test_a_part_looked_up_below_a_parameter_is_not_the_parameter_itself(self) -> None:
+        """Only the parameter as a whole is one text wherever it stands."""
+        trusting = parse_policy_json(json.dumps(trust()))
+        reading = parse_policy_json(json.dumps(document(READ)))
+        assert trusting is not None and reading is not None
+
+        def named_by(name: ir.Scalar) -> RoleModel:
+            role = ir.MapValue((("AssumeRolePolicyDocument", trusting), ("RoleName", name)))
+            policy = ir.MapValue((("PolicyDocument", reading), ("Roles", ir.ListValue((name,)))))
+            return model(
+                graph_of(
+                    resource("aws_iam_role", "Role", resolved=role),
+                    resource("aws_iam_policy", "Extra", resolved=policy),
+                )
+            )
+
+        whole = ir.Unknown(ir.UnknownReason.PARAMETER, "Names")
+        below = ir.Unknown(ir.UnknownReason.PARAMETER, "Names", (), ir.Occurrence("", 0, ("0",)))
+
+        # The parameter that is the name of the role names that role, for certain
+        certain = named_by(ir.Scalar((whole,)))
+        assert labels(certain) == ["Extra#PolicyDocument"] and certain.evaluable
+        # A member of it is another text, and the policy may be attached to any role
+        uncertain = named_by(ir.Scalar((below,)))
+        assert "Extra#PolicyDocument" not in labels(uncertain)
+        assert reasons(uncertain) == {NotEvaluableReason.ATTACHMENT_UNRESOLVED}
 
 
 class TestBoundary:
@@ -965,12 +998,15 @@ class TestWhatWasCutShort:
     @pytest.mark.parametrize(
         ("resolved", "reason"),
         [
-            (ir.UNREADABLE_PROPERTIES, NotEvaluableReason.PROPERTIES_UNREADABLE),
+            (unreadable_properties("Role"), NotEvaluableReason.PROPERTIES_UNREADABLE),
             (
-                ir.unknown_map(ir.UnknownReason.TRANSFORM, "a macro"),
+                unknown_as_a_whole("Role", ir.UnknownReason.TRANSFORM, "a macro"),
                 NotEvaluableReason.REWRITTEN_BY_TRANSFORM,
             ),
-            (ir.unknown_map(ir.UnknownReason.BUDGET), NotEvaluableReason.RESOLUTION_TRUNCATED),
+            (
+                unknown_as_a_whole("Role", ir.UnknownReason.BUDGET),
+                NotEvaluableReason.RESOLUTION_TRUNCATED,
+            ),
         ],
     )
     def test_a_role_that_is_unknown_as_a_whole_is_not_read_as_stating_nothing(
@@ -1013,32 +1049,439 @@ class TestWhatWasCutShort:
         assert all(len(role.not_evaluable) == 1 for role in graph.roles.roles)
 
 
-class TestHostilePolicy:
-    def test_one_hostile_policy_makes_one_role_not_evaluable(self) -> None:
-        """Inside every size cap, and still more work than one comparison may cost."""
-        hostile = inline(
-            allow("s3:GetObject", "*a" * 1000 + "b"),
-            {"Effect": "Deny", "Action": "s3:GetObject", "Resource": "*a" * 900 + "c*"},
-        )
+TWO_CONDITIONS = {
+    "Conditions": {
+        "Prod": {"Fn::Equals": [{"Ref": "AWS::Region"}, "us-east-1"]},
+        "Big": {"Fn::Equals": [{"Ref": "AWS::Partition"}, "aws"]},
+    }
+}
+
+
+def under(condition: str | None, definition: dict[str, Any]) -> dict[str, Any]:
+    """A template resource that is created only when ``condition`` holds; always, for None."""
+    return definition if condition is None else {**definition, "Condition": condition}
+
+
+def extra_policy(*statements: dict[str, Any], roles: list[Any]) -> dict[str, Any]:
+    properties = {"PolicyName": "x", "Roles": roles, "PolicyDocument": document(*statements)}
+    return {"Type": "AWS::IAM::Policy", "Properties": properties}
+
+
+class TestResourcesThatExistUnderACondition:
+    """What a resource with a ``Condition`` says about a role holds only while it is there."""
+
+    # (the condition of the role, the condition of the resource that names it, certain)
+    PAIRS = [
+        pytest.param(None, None, True, id="neither"),
+        pytest.param(None, "Prod", False, id="the resource only"),
+        pytest.param("Prod", "Prod", True, id="both under the same condition"),
+        pytest.param("Big", "Prod", False, id="each under its own condition"),
+        pytest.param("Prod", None, True, id="the role only"),
+    ]
+
+    @pytest.mark.parametrize(("of_role", "of_policy", "certain"), PAIRS)
+    def test_a_policy_resource_under_a_condition_applies_under_that_condition(
+        self, of_role: str | None, of_policy: str | None, certain: bool
+    ) -> None:
         graph = template_graph(
-            {"Hostile": cfn_role(Policies=[hostile]), "Honest": cfn_role(Policies=[inline(READ)])}
+            {
+                "Role": under(of_role, cfn_role()),
+                "Extra": under(of_policy, extra_policy(READ, roles=[{"Ref": "Role"}])),
+            },
+            **TWO_CONDITIONS,
         )
 
-        # Assembly reads both roles; the limit is met when the hostile one is evaluated
+        (policy,) = model(graph).identity
+        granted = iam.grants(model(graph).policy_set(), "s3:GetObject")
+
+        assert isinstance(policy.document, Policy)
+        assert [s.assumed for s in policy.document.statements] == [not certain]
+        expected = iam.Certainty.DEFINITE if certain else iam.Certainty.CONDITIONAL
+        assert [grant.certainty for grant in granted] == [expected]
+        if certain:
+            assert policy.assumptions == ()
+            assert policy.certainty_cap is ReachCertainty.DEFINITE
+        else:
+            (assumption,) = policy.assumptions
+            assert assumption.kind is AssumptionKind.CONDITIONAL_REFERENCE
+            assert assumption.subject == "Extra"
+            assert "the condition Prod" in assumption.text
+            assert policy.certainty_cap is ReachCertainty.CONDITIONAL
+        # The role was read in full either way: a condition is no gap
+        assert model(graph).evaluable
+
+    def test_a_deny_of_such_a_policy_may_apply_and_does_not_take_the_allow_away(self) -> None:
+        deny = {"Effect": "Deny", "Action": "s3:GetObject", "Resource": "*"}
+        graph = template_graph(
+            {
+                "Role": cfn_role(Policies=[inline(READ)]),
+                "Extra": under("Prod", extra_policy(deny, roles=[{"Ref": "Role"}])),
+            },
+            **TWO_CONDITIONS,
+        )
+
+        granted = iam.grants(model(graph).policy_set(), "s3:GetObject")
+
+        assert [grant.certainty for grant in granted] == [iam.Certainty.CONDITIONAL]
+
+    def test_a_managed_policy_resource_under_a_condition_names_its_roles_under_it(self) -> None:
+        managed = {
+            "Type": "AWS::IAM::ManagedPolicy",
+            "Properties": {"PolicyDocument": document(READ), "Roles": [{"Ref": "Role"}]},
+        }
+        graph = template_graph(
+            {"Role": cfn_role(), "Managed": under("Prod", managed)}, **TWO_CONDITIONS
+        )
+
+        (policy,) = model(graph).identity
+
+        assert [entry.subject for entry in policy.assumptions] == ["Managed"]
+
+    def test_a_policy_a_role_lists_itself_is_attached_whenever_the_role_exists(self) -> None:
+        """A reference to a resource that is not created fails the deployment as a whole."""
+        managed = {
+            "Type": "AWS::IAM::ManagedPolicy",
+            "Properties": {"PolicyDocument": document(READ)},
+        }
+        graph = template_graph(
+            {
+                "Role": under("Big", cfn_role(ManagedPolicyArns=[{"Ref": "Managed"}])),
+                "Managed": under("Prod", managed),
+            },
+            **TWO_CONDITIONS,
+        )
+
+        (policy,) = model(graph).identity
+
+        assert policy.assumptions == ()
+        assert not any(s.assumed for s in statements_of(policy))
+
+    @pytest.mark.parametrize(("of_role", "of_runtime", "certain"), PAIRS)
+    def test_a_runtime_under_a_condition_runs_as_its_role_under_that_condition(
+        self, of_role: str | None, of_runtime: str | None, certain: bool
+    ) -> None:
+        graph = template_graph(
+            {
+                "Role": under(of_role, cfn_role()),
+                "Runtime": under(of_runtime, runtime(arn_of("Role"))),
+            },
+            kinds={"Runtime": "runtime"},
+            **TWO_CONDITIONS,
+        )
+
+        (binding,) = model(graph).bound
+
+        if certain:
+            assert binding == BoundResource("Runtime", ("RoleArn",))
+        else:
+            assert binding.certainty is ReachCertainty.CONDITIONAL
+            (assumption,) = binding.assumptions
+            assert assumption.kind is AssumptionKind.CONDITIONAL_REFERENCE
+            assert assumption.subject == "Runtime"
+            assert "Runtime is created only when the condition Prod" in assumption.text
+        assert graph.roles.unresolved == ()
+
+    def test_a_reference_under_a_condition_in_such_a_resource_keeps_both_assumptions(self) -> None:
+        chosen = {"Fn::If": ["Big", {"Ref": "Role"}, {"Ref": "AWS::NoValue"}]}
+        graph = template_graph(
+            {"Role": cfn_role(), "Extra": under("Prod", extra_policy(READ, roles=[chosen]))},
+            **TWO_CONDITIONS,
+        )
+
+        (policy,) = model(graph).identity
+
+        # The reference under Fn::If (the value, and the reference in it), and the resource
+        assert sorted(entry.subject for entry in policy.assumptions) == [
+            "Extra",
+            "Extra#Roles",
+            "node:Role#name",
+        ]
+
+
+# A cross product that no shortcut of the matcher settles: 2,495 Allow patterns against
+# 2,495 Deny patterns is more comparisons than one question may cost, inside every size cap
+_NAMES = [
+    f"{a}{b}{c}"
+    for a in "abcdefghijklmnopqrstuvwxyz"
+    for b in "abcdefghijklmnopqrstuvwxyz"
+    for c in "abcd"
+]
+
+
+def flood(action: str) -> dict[str, Any]:
+    """An inline policy that is inside every size cap and costs more steps than a query has."""
+    return inline(
+        allow(action, [f"?{name}?" for name in _NAMES[:2495]]),
+        {
+            "Effect": "Deny",
+            "Action": action,
+            "Resource": [f"?{name}?" for name in _NAMES[2495:4990]],
+        },
+    )
+
+
+def named_inline(name: str, *statements: dict[str, Any]) -> dict[str, Any]:
+    return {"PolicyName": name, "PolicyDocument": document(*statements)}
+
+
+USER_ID_TOKEN = "bedrock-agentcore:GetWorkloadAccessTokenForUserId"
+# Each limit error of the IAM package, as an inline policy list that provokes it: the
+# error the package raises, a word of its message, and the policies
+LIMITS = [
+    pytest.param(
+        iam.MatchLimitError,
+        "steps",
+        [flood("bedrock-agentcore:*")],
+        id="MatchLimitError: more steps than the budget of a query",
+    ),
+    pytest.param(
+        iam.MatchLimitError,
+        "policies",
+        [named_inline(f"p{n}", READ) for n in range(iam.MAX_POLICIES + 1)],
+        id="MatchLimitError: more policies than a role may hold",
+    ),
+    pytest.param(
+        iam.PolicyLimitError,
+        "statements",
+        [inline(*[READ] * (iam.MAX_STATEMENTS + 1))],
+        id="PolicyLimitError: statements",
+    ),
+    pytest.param(
+        iam.PolicyLimitError,
+        "values",
+        [inline(allow(["s3:GetObject"] * (iam.MAX_VALUES + 1)))],
+        id="PolicyLimitError: values",
+    ),
+    pytest.param(
+        iam.PolicyLimitError,
+        "size",
+        [inline(allow("s3:GetObject", "a" * (iam.MAX_PATTERN_LENGTH + 1)))],
+        id="PolicyLimitError: one value",
+    ),
+]
+
+
+class TestHostilePolicy:
+    """A limit of the IAM package leaves one role not evaluable, and changes nothing else."""
+
+    @staticmethod
+    def honest_alone() -> InfraGraph:
+        return template_graph({"Honest": cfn_role(Policies=[inline(READ)])})
+
+    @pytest.mark.parametrize(("error", "says", "policies"), LIMITS)
+    def test_the_iam_package_raises_this_error_for_the_input(
+        self, error: type[Exception], says: str, policies: list[dict[str, Any]]
+    ) -> None:
+        """The inputs below really are over the limits as they are now."""
+        with pytest.raises(error, match=says) as raised:
+            documents = [iam.parse_policy(entry["PolicyDocument"]) for entry in policies]
+            iam.grants(iam.PolicySet(identity=tuple(documents)), USER_ID_TOKEN)
+
+        assert type(raised.value) is error
+
+    @pytest.mark.parametrize(("error", "says", "policies"), LIMITS)
+    def test_each_limit_error_makes_one_role_not_evaluable_and_nothing_else(
+        self, error: type[Exception], says: str, policies: list[dict[str, Any]]
+    ) -> None:
+        graph = template_graph(
+            {"Hostile": cfn_role(Policies=policies), "Honest": cfn_role(Policies=[inline(READ)])}
+        )
+
+        hostile = model(graph, "Hostile")
+        assert [entry.reason for entry in hostile.not_evaluable] == [
+            NotEvaluableReason.EVALUATION_LIMIT
+        ]
+        assert says in hostile.not_evaluable[0].detail
+        # What rests on the question that was not answered is unknown, never false
+        facts = graph.nodes["Hostile"].properties["_tc"]
+        assert facts["allows_user_id_token"] == "unknown"
+        # The other role is what it is without the hostile one
+        alone = self.honest_alone()
+        assert model(graph, "Honest") == model(alone, "Honest")
+        assert graph.nodes["Honest"].properties == alone.nodes["Honest"].properties
+        granted = iam.grants(model(graph, "Honest").policy_set(), "s3:GetObject")
+        assert [grant.certainty for grant in granted] == [iam.Certainty.DEFINITE]
+
+    def test_a_limit_that_only_another_question_meets_is_left_to_whoever_asks_it(self) -> None:
+        """The pass asks about one action; the access analysis asks about the others."""
+        graph = template_graph(
+            {
+                "Hostile": cfn_role(Policies=[flood("s3:GetObject")]),
+                "Honest": cfn_role(Policies=[inline(READ)]),
+            }
+        )
+
         assert model(graph, "Hostile").evaluable
+        assert graph.nodes["Hostile"].properties["_tc"]["allows_user_id_token"] is False
+        with pytest.raises(iam.MatchLimitError, match="steps"):
+            iam.grants(model(graph, "Hostile").policy_set(), "s3:GetObject")
         honest = iam.grants(model(graph, "Honest").policy_set(), "s3:GetObject")
         assert [grant.certainty for grant in honest] == [iam.Certainty.DEFINITE]
-        with pytest.raises(iam.MatchLimitError):
-            iam.grants(model(graph, "Hostile").policy_set(), "s3:GetObject")
 
-    def test_a_policy_over_a_size_limit_is_opaque_for_its_role_only(self) -> None:
-        many = [allow("s3:GetObject", f"arn:aws:s3:::b{n}") for n in range(1001)]
-        graph = template_graph(
-            {"Big": cfn_role(Policies=[inline(*many)]), "Small": cfn_role(Policies=[inline(READ)])}
+    def test_a_role_that_holds_too_many_policies_says_so_once_and_without_being_asked(self) -> None:
+        """A role that no fact asks the evaluator about is refused all the same."""
+        many = [named_inline(f"p{n}", READ) for n in range(iam.MAX_POLICIES + 1)]
+        plain_trust = {"AssumeRolePolicyDocument": trust("lambda.amazonaws.com"), "Policies": many}
+        graph = template_graph({"Role": {"Type": "AWS::IAM::Role", "Properties": plain_trust}})
+
+        role = model(graph)
+
+        assert graph.nodes["Role"].properties["_tc"]["is_agentcore_execution_role"] is False
+        assert [entry.reason for entry in role.not_evaluable] == [
+            NotEvaluableReason.EVALUATION_LIMIT
+        ]
+        assert "1001 policies" in role.not_evaluable[0].detail
+        with pytest.raises(iam.MatchLimitError, match="policies"):
+            iam.grants(role.policy_set(), "s3:GetObject")
+
+    def test_a_role_whose_arn_is_over_the_size_cap_is_not_evaluable(self) -> None:
+        arn = "arn:aws:iam::123456789012:role/" + "r" * iam.MAX_PATTERN_LENGTH
+        graph = plan_graph(
+            plan(
+                [planned_role("big", arn=arn), planned_role("small")],
+                [role_block("big"), role_block("small")],
+                changes=[
+                    change("aws_iam_role.big", {"id": True, "inline_policy": True}),
+                    role_change("small"),
+                ],
+            )
         )
 
-        assert reasons(model(graph, "Big")) == {NotEvaluableReason.POLICY_OPAQUE}
-        assert model(graph, "Small").evaluable
+        big = model(graph, "aws_iam_role.big")
+
+        assert reasons(big) == {NotEvaluableReason.EVALUATION_LIMIT}
+        assert "the ARN of the role" in big.not_evaluable[0].detail
+        with pytest.raises(iam.MatchLimitError, match="the ARN of the caller"):
+            iam.grants(big.policy_set(), "s3:GetObject")
+        assert model(graph, "aws_iam_role.small").evaluable
+
+    def test_policy_text_over_the_size_cap_is_a_limit_too(self) -> None:
+        text = json.dumps(document(READ)) + " " * iam.MAX_DOCUMENT_CHARS
+        graph = plan_graph(
+            plan(
+                [planned_role(), planned("aws_iam_role_policy", "p", role="agent", policy=text)],
+                [role_block()],
+                changes=[role_change(), change("aws_iam_role_policy.p", {"id": True})],
+            )
+        )
+
+        role = model(graph, "aws_iam_role.agent")
+
+        assert reasons(role) == {NotEvaluableReason.EVALUATION_LIMIT}
+        assert "characters" in role.not_evaluable[0].detail
+
+    def test_a_trust_policy_and_a_boundary_over_a_cap_are_limits_too(self) -> None:
+        big = document(*[READ] * (iam.MAX_STATEMENTS + 1))
+        graph = template_graph(
+            {
+                "Boundary": {
+                    "Type": "AWS::IAM::ManagedPolicy",
+                    "Properties": {"PolicyDocument": big},
+                },
+                "Bounded": cfn_role(PermissionsBoundary={"Ref": "Boundary"}),
+                "Trusting": {
+                    "Type": "AWS::IAM::Role",
+                    "Properties": {
+                        "AssumeRolePolicyDocument": {
+                            "Version": "2012-10-17",
+                            "Statement": [trust()["Statement"][0]] * (iam.MAX_STATEMENTS + 1),
+                        }
+                    },
+                },
+            }
+        )
+
+        assert reasons(model(graph, "Bounded")) == {NotEvaluableReason.EVALUATION_LIMIT}
+        assert reasons(model(graph, "Trusting")) == {NotEvaluableReason.EVALUATION_LIMIT}
+        bounded = model(graph, "Bounded").boundary
+        assert bounded is not None
+        assert isinstance(bounded.document, OpaquePolicy) and bounded.document.over_limit
+        trusting = model(graph, "Trusting").trust.document
+        assert isinstance(trusting, OpaquePolicy) and trusting.over_limit
+
+    def test_a_policy_resource_over_a_cap_limits_the_roles_it_applies_to_and_no_other(self) -> None:
+        big = document(*[READ] * (iam.MAX_STATEMENTS + 1))
+        graph = template_graph(
+            {
+                "A": cfn_role(),
+                "B": cfn_role(),
+                "C": cfn_role(),
+                "Big": {
+                    "Type": "AWS::IAM::Policy",
+                    "Properties": {
+                        "PolicyName": "big",
+                        "PolicyDocument": big,
+                        "Roles": [{"Ref": "A"}, {"Ref": "B"}],
+                    },
+                },
+            }
+        )
+
+        assert reasons(model(graph, "A")) == {NotEvaluableReason.EVALUATION_LIMIT}
+        assert reasons(model(graph, "B")) == {NotEvaluableReason.EVALUATION_LIMIT}
+        assert model(graph, "C").evaluable
+
+    def test_a_limit_met_on_a_document_reaches_the_roles_the_document_applies_to(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Whatever question about a held document is refused, no role it applies to looks clean."""
+        from threatcode.iam import assembly
+
+        covers = assembly.action_covers
+
+        def refusing(outer: Any, inner: Any) -> bool:
+            if "hostile" in str(outer):
+                raise iam.MatchLimitError("match needs more than 50000 steps")
+            return covers(outer, inner)
+
+        def plain_role(**properties: Any) -> dict[str, Any]:
+            # No execution role: the one question asked is about the documents held
+            assume = {"AssumeRolePolicyDocument": trust("lambda.amazonaws.com")}
+            return {"Type": "AWS::IAM::Role", "Properties": {**assume, **properties}}
+
+        monkeypatch.setattr(assembly, "action_covers", refusing)
+        graph = template_graph(
+            {
+                "Own": plain_role(Policies=[inline(allow("hostile:Act"))]),
+                "Attached": plain_role(),
+                "Other": plain_role(Policies=[inline(READ)]),
+                "Shared": {
+                    "Type": "AWS::IAM::Policy",
+                    "Properties": {
+                        "PolicyName": "shared",
+                        "PolicyDocument": document(allow("hostile:Act")),
+                        "Roles": [{"Ref": "Attached"}],
+                    },
+                },
+            }
+        )
+
+        for address in ("Own", "Attached"):
+            (gap,) = model(graph, address).not_evaluable
+            assert gap.reason is NotEvaluableReason.EVALUATION_LIMIT
+            assert "50000 steps" in gap.detail
+        assert graph.nodes["Own"].properties["_tc"]["grants_all_actions"] == "unknown"
+        assert graph.nodes["Shared"].properties["_tc"]["grants_all_actions"] == "unknown"
+        assert model(graph, "Other").evaluable
+        assert graph.nodes["Other"].properties["_tc"]["grants_all_actions"] is False
+
+    def test_one_document_of_a_choice_over_a_cap_is_a_limit(self) -> None:
+        big = document(*[READ] * (iam.MAX_STATEMENTS + 1))
+        chosen = {"Fn::If": ["Prod", big, document(READ)]}
+        graph = template_graph(
+            {"Role": cfn_role(Policies=[{"PolicyName": "p", "PolicyDocument": chosen}])},
+            **CONDITIONS,
+        )
+
+        assert reasons(model(graph)) == {NotEvaluableReason.EVALUATION_LIMIT}
+
+    def test_a_policy_aws_would_refuse_is_opaque_and_no_limit(self) -> None:
+        refused = {"Version": "2012-10-17", "Statement": []}
+        graph = template_graph(
+            {"Role": cfn_role(Policies=[{"PolicyName": "p", "PolicyDocument": refused}])}
+        )
+
+        assert reasons(model(graph)) == {NotEvaluableReason.POLICY_OPAQUE}
 
 
 def shared_template() -> dict[str, Any]:
@@ -1104,30 +1547,23 @@ class TestDeterminism:
 class TestReasons:
     def test_what_was_cut_short_says_so_with_a_reason_of_its_own_class(self) -> None:
         """A truncated input must not look like one whose answer lies outside it."""
-        from threatcode.iam.roles import (
-            ROLE_REASONS_INPUT_NOT_ANALYZED,
-            ROLE_REASONS_OUTSIDE_THE_INPUT,
-        )
+
+        def incomplete(role: RoleModel) -> set[bool]:
+            return {reason.leaves_scan_incomplete for reason in role.reasons()}
 
         truncated = graph_of(
             resource("aws_iam_role", "A", {"AssumeRolePolicyDocument": trust()}, truncated=True),
             resolution_truncated=True,
         )
-        unreadable = graph_of(resource("aws_iam_role", "A", resolved=ir.UNREADABLE_PROPERTIES))
+        unreadable = graph_of(resource("aws_iam_role", "A", resolved=unreadable_properties("A")))
         outside = template_graph(
             {"A": cfn_role(ManagedPolicyArns=[CUSTOMER], PermissionsBoundary={"Ref": "P"})},
             Parameters={"P": {"Type": "String"}},
         )
 
-        assert reasons(model(truncated, "A")) & ROLE_REASONS_INPUT_NOT_ANALYZED
-        assert reasons(model(unreadable, "A")) & ROLE_REASONS_INPUT_NOT_ANALYZED
-        assert reasons(model(outside, "A")) <= ROLE_REASONS_OUTSIDE_THE_INPUT
-        for graph in (truncated, unreadable, outside):
-            for role in graph.roles.roles:
-                assert (
-                    reasons(role)
-                    <= ROLE_REASONS_INPUT_NOT_ANALYZED | ROLE_REASONS_OUTSIDE_THE_INPUT
-                )
+        assert True in incomplete(model(truncated, "A"))
+        assert True in incomplete(model(unreadable, "A"))
+        assert incomplete(model(outside, "A")) == {False}
 
 
 PROPERTY_NAMES = st.sampled_from(
@@ -1187,9 +1623,9 @@ ROLE_VALUES = st.one_of(
                     ),
                 )
             ),
-            ir.text_scalar("R0"),
-            ir.text_scalar("arn:aws:iam::aws:policy/AdministratorAccess"),
-            ir.text_scalar("arn:aws:iam::123456789012:role/R1"),
+            text_scalar("R0"),
+            text_scalar("arn:aws:iam::aws:policy/AdministratorAccess"),
+            text_scalar("arn:aws:iam::123456789012:role/R1"),
             ir.Scalar((ir.Unknown(ir.UnknownReason.COMPUTED),)),
         ]
     ),
@@ -1197,7 +1633,7 @@ ROLE_VALUES = st.one_of(
 RESOLVED = st.builds(
     ir.MapValue,
     st.dictionaries(PROPERTY_NAMES, ROLE_VALUES, max_size=5).map(lambda d: tuple(d.items())),
-    st.one_of(st.none(), st.just(ir.OVER_BUDGET)),
+    st.one_of(st.none(), OVER_BUDGET),
 )
 
 

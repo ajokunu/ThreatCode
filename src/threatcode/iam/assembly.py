@@ -31,6 +31,14 @@ reported as not attached because it could not be read):
   that is typed in can be that of a role of the input. Where a resource says which role
   it runs as, the same value is a role the input does not create, as the interface
   defines it.
+
+A resource that exists only under a condition (``InfraNode.existence``, the ``Condition``
+of a CloudFormation resource) says what it says only while it is there. The policy such a
+resource attaches to a role, and that such a resource runs as a role, are conditional,
+with an assumption that names the condition. A role that is created under the very same
+condition exists exactly when the resource does, so nothing is assumed for it. What a
+role says about itself (its trust policy, its inline and managed policies, its boundary)
+holds whenever the role exists, whatever its own condition.
 """
 
 from __future__ import annotations
@@ -47,6 +55,8 @@ from threatcode.iam import documents
 from threatcode.iam.evaluate import AnonymousCaller, Certainty, ServiceCaller, grants, trust
 from threatcode.iam.match import MatchLimitError, action_covers, arn_covers
 from threatcode.iam.policy import (
+    MAX_PATTERN_LENGTH,
+    MAX_POLICIES,
     Effect,
     OpaquePolicy,
     Policy,
@@ -358,6 +368,10 @@ class _Assembler:
         segment = value.segments[0]
         if not isinstance(segment, ir.Unknown) or not segment.detail:
             return ""
+        if segment.occurrence is not None:
+            # A part of its own, such as what was looked up below a parameter: not the
+            # text of the parameter itself
+            return ""
         if segment.reason is ir.UnknownReason.PARAMETER:
             return parameter_reference(segment.detail)
         if segment.reason is ir.UnknownReason.IMPORT_VALUE:
@@ -400,7 +414,7 @@ class _Assembler:
         if isinstance(policy.document, OpaquePolicy):
             self.gap(
                 role,
-                NotEvaluableReason.POLICY_OPAQUE,
+                _why_opaque(policy.document, NotEvaluableReason.POLICY_OPAQUE),
                 f"{policy.label}: {policy.document.reason}",
             )
 
@@ -436,8 +450,38 @@ class _Assembler:
                         "a condition of the template (Fn::If) decides between them.",
                     ),
                 )
+            if not policy:
+                named = self._while_it_exists(node, named)
             found.append(named)
         return found
+
+    def _while_it_exists(self, node: InfraNode, named: _Named) -> _Named:
+        """What ``node`` says of the roles it names, where ``node`` is not always there.
+
+        See the module docstring: every link holds only while ``node`` exists, except
+        to a role that is created under the same condition.
+        """
+        if node.existence is not ir.Certainty.CONDITIONAL or not named.links:
+            return named
+        condition = f"the condition {node.condition}" if node.condition else "a condition"
+        assumption = _assume(
+            AssumptionKind.CONDITIONAL_REFERENCE,
+            node.id,
+            f"{node.id} is created only when {condition} of the template holds.",
+        )
+        links: list[_Link] = []
+        for link in named.links:
+            role = self.graph.get_node(link.address)
+            # The same named condition decides for both: one exists exactly when the other does
+            together = (
+                role is not None and bool(node.condition) and role.condition == node.condition
+            )
+            if together:
+                links.append(link)
+            else:
+                resting = tuple(dict.fromkeys((*link.assumptions, assumption)))
+                links.append(_Link(link.address, resting))
+        return replace(named, links=tuple(links))
 
     def _scalar(
         self, node: InfraNode, path: AttributePath, value: ir.Scalar, *, policy: bool, by_arn: bool
@@ -921,17 +965,34 @@ class _Assembler:
         if isinstance(trust_policy.document, OpaquePolicy):
             self.gap(
                 role.id,
-                NotEvaluableReason.TRUST_POLICY_OPAQUE,
+                _why_opaque(trust_policy.document, NotEvaluableReason.TRUST_POLICY_OPAQUE),
                 f"{trust_policy.label}: {trust_policy.document.reason}",
             )
         boundary = None if cut else self._boundary(role)
         identity = self.identity[role.id]
+        arn = node_arn(role)
+        # What the evaluator refuses to answer about, whatever is asked; see
+        # threatcode.iam.PolicySet and threatcode.iam.RoleCaller
+        held = len(identity) + (boundary is not None)
+        if held > MAX_POLICIES:
+            self.gap(
+                role.id,
+                NotEvaluableReason.EVALUATION_LIMIT,
+                f"the role holds {held} policies, the evaluator takes {MAX_POLICIES}",
+            )
+        if arn.size > MAX_PATTERN_LENGTH:
+            self.gap(
+                role.id,
+                NotEvaluableReason.EVALUATION_LIMIT,
+                f"the ARN of the role is of size {arn.size}, the evaluator takes values "
+                f"of up to {MAX_PATTERN_LENGTH}",
+            )
         gaps = sorted(self.gaps[role.id], key=lambda gap: (gap.reason.value, gap.detail))
         bound = sorted(self.bound[role.id], key=lambda entry: (entry.address, entry.attribute))
         return RoleModel(
             address=role.id,
             name=role.name,
-            arn=node_arn(role),
+            arn=arn,
             trust=trust_policy,
             identity=tuple(identity[label] for label in sorted(identity)),
             boundary=boundary,
@@ -951,6 +1012,8 @@ class _Assembler:
         label = policy_label(role.id, path)
         found = self.named(role, path, value, policy=True)
         reason = "the permissions boundary cannot be resolved to one policy"
+        why = NotEvaluableReason.BOUNDARY_OPAQUE
+        over_limit = False
         if len(found) == 1 and len(found[0].links) == 1:
             link = found[0].links[0]
             node = self.graph.get_node(link.address)
@@ -959,6 +1022,8 @@ class _Assembler:
                 read = self.policy(node, (shape.document,))
                 if isinstance(read.document, OpaquePolicy):
                     reason = f"{read.label}: {read.document.reason}"
+                    why = _why_opaque(read.document, why)
+                    over_limit = read.document.over_limit
                 elif link.assumptions or read.assumptions:
                     # A boundary that is assumed must not take away what the one that is
                     # deployed may allow: it only caps
@@ -980,10 +1045,9 @@ class _Assembler:
             reason = (
                 f"the permissions boundary is named by a value that is not known: {found[0].text}"
             )
-        self.gap(role.id, NotEvaluableReason.BOUNDARY_OPAQUE, reason)
-        return RolePolicy(
-            label, PolicyProvenance.OPAQUE, OpaquePolicy(reason, label), role.id, path
-        )
+        self.gap(role.id, why, reason)
+        unread = OpaquePolicy(reason, label, over_limit=over_limit)
+        return RolePolicy(label, PolicyProvenance.OPAQUE, unread, role.id, path)
 
 
 def _kind(node: InfraNode) -> str:
@@ -992,6 +1056,16 @@ def _kind(node: InfraNode) -> str:
     facts = properties.get(TC_KEY) if isinstance(properties, Mapping) else None
     kind = facts.get(KIND_FACT) if isinstance(facts, Mapping) else None
     return kind if isinstance(kind, str) else ""
+
+
+def _why_opaque(document: OpaquePolicy, otherwise: NotEvaluableReason) -> NotEvaluableReason:
+    """Why a policy that could not be read leaves its role not evaluable.
+
+    A policy over a size cap of the evaluator is there in full and was not analyzed:
+    that is a limit of the evaluation. Any other one is ``otherwise``: what it says
+    is not in the input.
+    """
+    return NotEvaluableReason.EVALUATION_LIMIT if document.over_limit else otherwise
 
 
 def _whole_reason(unresolved: ir.Unknown | None) -> NotEvaluableReason:
@@ -1006,7 +1080,13 @@ def _whole_reason(unresolved: ir.Unknown | None) -> NotEvaluableReason:
 # -- Facts -------------------------------------------------------------------------------------
 
 
-def _all_actions(policies: Sequence[RolePolicy], *, complete: bool) -> FactValue:
+# What the facts below are handed to write down each limit of the evaluator they run
+# into: the message of the ``MatchLimitError``. A fact that could not be worked out
+# within the limits is unknown, and the role it is about is not evaluable in full.
+_Met = list[str]
+
+
+def _all_actions(policies: Sequence[RolePolicy], *, complete: bool, met: _Met) -> FactValue:
     """``ALL_ACTIONS_FACT`` for the documents one resource holds; see ``roles``."""
     unknown = not complete
     try:
@@ -1022,7 +1102,8 @@ def _all_actions(policies: Sequence[RolePolicy], *, complete: bool) -> FactValue
                         return True
                     if not action.is_known:
                         unknown = True
-    except MatchLimitError:
+    except MatchLimitError as limit:
+        met.append(str(limit))
         return UNKNOWN
     return UNKNOWN if unknown else False
 
@@ -1031,11 +1112,12 @@ def _tri(value: bool | None) -> FactValue:
     return UNKNOWN if value is None else value
 
 
-def _open_trust(role: RoleModel) -> FactValue:
+def _open_trust(role: RoleModel, met: _Met) -> FactValue:
     """``OPEN_TRUST_FACT``: whether anyone can assume the role whatever the request."""
     try:
         decision = trust(role.trust.document, AnonymousCaller())
-    except MatchLimitError:
+    except MatchLimitError as limit:
+        met.append(str(limit))
         return UNKNOWN
     if decision.certainty is Certainty.DEFINITE:
         return True
@@ -1088,19 +1170,20 @@ def _unbound(assembly: RoleAssembly, graph: InfraGraph) -> _Unbound:
 
 def role_facts(role: RoleModel, assembly: RoleAssembly, graph: InfraGraph) -> dict[str, FactValue]:
     """The derived facts of a role; see ``threatcode.iam.roles.role_facts``."""
-    return _role_facts(role, assembly, graph, _unbound(assembly, graph))
+    return _role_facts(role, assembly, graph, _unbound(assembly, graph), [])
 
 
 def _role_facts(
-    role: RoleModel, assembly: RoleAssembly, graph: InfraGraph, unbound: _Unbound
+    role: RoleModel, assembly: RoleAssembly, graph: InfraGraph, unbound: _Unbound, met: _Met
 ) -> dict[str, FactValue]:
-    facts: dict[str, FactValue] = {OPEN_TRUST_FACT: _open_trust(role)}
+    facts: dict[str, FactValue] = {OPEN_TRUST_FACT: _open_trust(role, met)}
     bindings = _agentcore_bindings(role, graph)
     undecided = unbound.may_be(role.address)
     service = ServiceCaller(AGENTCORE_SERVICE_PRINCIPAL)
     try:
         trusted = trust(role.trust.document, service)
-    except MatchLimitError:
+    except MatchLimitError as limit:
+        met.append(str(limit))
         trusted = None
     names_service = trusted is not None and trusted.certainty in (
         Certainty.DEFINITE,
@@ -1134,8 +1217,8 @@ def _role_facts(
                 break
             pinned = None
     facts["trust_has_source_condition"] = _tri(pinned)
-    facts["grants_all_agentcore_actions"] = _grants_all_agentcore(role)
-    facts["allows_user_id_token"] = _allows_user_id_token(role)
+    facts["grants_all_agentcore_actions"] = _grants_all_agentcore(role, met)
+    facts["allows_user_id_token"] = _allows_user_id_token(role, met)
     facts["attaches_full_access_policy"] = _attaches_full_access(role)
 
     # A resource that names this role and no other, however sure the reference is
@@ -1166,7 +1249,7 @@ def _covers(values: Sequence[PolicyValue], covers: Callable[[PolicyValue], bool]
     return None if undecided else False
 
 
-def _grants_all_agentcore(role: RoleModel) -> FactValue:
+def _grants_all_agentcore(role: RoleModel, met: _Met) -> FactValue:
     """One statement the input writes gives every AgentCore action on every resource."""
     unknown = False
     try:
@@ -1194,15 +1277,17 @@ def _grants_all_agentcore(role: RoleModel) -> FactValue:
                     return True
                 # Under a condition, on an assumption, or a value that is not known
                 unknown = True
-    except MatchLimitError:
+    except MatchLimitError as limit:
+        met.append(str(limit))
         return UNKNOWN
     return UNKNOWN if unknown else False
 
 
-def _allows_user_id_token(role: RoleModel) -> FactValue:
+def _allows_user_id_token(role: RoleModel, met: _Met) -> FactValue:
     try:
         found = grants(role.policy_set(), _USER_ID_TOKEN_ACTION)
-    except MatchLimitError:
+    except MatchLimitError as limit:
+        met.append(str(limit))
         return UNKNOWN
     if any(grant.certainty is Certainty.DEFINITE for grant in found):
         return True
@@ -1253,8 +1338,14 @@ def assemble(graph: InfraGraph) -> Assembled:
 
     facts: dict[str, dict[str, FactValue]] = {}
     unbound = _unbound(assembly, graph)
+    # The limits of the evaluator that working out the facts ran into: by role, and by
+    # the resource that holds the document a question was about
+    limited: dict[str, _Met] = {}
     for model in models:
-        facts[model.address] = _role_facts(model, assembly, graph, unbound)
+        met: _Met = []
+        facts[model.address] = _role_facts(model, assembly, graph, unbound, met)
+        if met:
+            limited[model.address] = met
     for node in assembler.nodes:
         holder = assembler.shape.holders.get(node.resource_type)
         inline_role = node.resource_type == _ROLE
@@ -1264,5 +1355,39 @@ def assemble(graph: InfraGraph) -> Assembled:
         complete = node.id not in assembler.incomplete
         if inline_role and not held and complete:
             continue  # a role without inline policies holds no identity policy document
-        facts.setdefault(node.id, {})[ALL_ACTIONS_FACT] = _all_actions(held, complete=complete)
+        met = []
+        facts.setdefault(node.id, {})[ALL_ACTIONS_FACT] = _all_actions(
+            held, complete=complete, met=met
+        )
+        if met:
+            limited.setdefault(node.id, []).extend(met)
+    if limited:
+        models = tuple(_limited(model, limited) for model in models)
+        assembly = RoleAssembly(roles=models, unresolved=assembly.unresolved)
     return Assembled(assembly, facts)
+
+
+def _limited(role: RoleModel, limited: Mapping[str, _Met]) -> RoleModel:
+    """``role`` with the gap that says a question about it met a limit of the evaluator.
+
+    ``limited`` holds the limits that were met, by the address of the role that was
+    asked about and of the resource that holds a document that was. A role is not
+    evaluable in full when a question about itself, or about a document that applies
+    to it, could not be answered: the facts that rest on it are unknown, and so is
+    what the role reaches through it. A role that already says that a limit of the
+    evaluator was met says it once.
+    """
+    met = list(limited.get(role.address, ()))
+    for policy in role.identity:
+        if policy.holder != role.address:
+            met.extend(limited.get(policy.holder, ()))
+    if not met or NotEvaluableReason.EVALUATION_LIMIT in role.reasons():
+        return role
+    gap = NotEvaluable(
+        role.address,
+        NotEvaluableKind.ROLE,
+        NotEvaluableReason.EVALUATION_LIMIT,
+        f"a question about the policies of the role was not answered: {sorted(met)[0]}",
+    )
+    gaps = sorted({*role.not_evaluable, gap}, key=lambda entry: (entry.reason.value, entry.detail))
+    return replace(role, not_evaluable=tuple(gaps))

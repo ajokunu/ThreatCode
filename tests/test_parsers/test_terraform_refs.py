@@ -23,6 +23,14 @@ from tests.test_parsers.terraform_plans import (
     planned,
     refs,
 )
+from tests.values_support import (
+    unknown,
+)
+from threatcode.ir._build import (
+    Unknowns,
+    node_attributes,
+    text_scalar,
+)
 from threatcode.ir.edges import EdgeType
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.policy_documents import (
@@ -35,6 +43,7 @@ from threatcode.ir.values import (
     Access,
     AnyInstance,
     Certainty,
+    GapReason,
     ListValue,
     Literal,
     MapValue,
@@ -48,10 +57,8 @@ from threatcode.ir.values import (
     ValueState,
     elements,
     lookup,
-    node_attributes,
     node_scope,
     reads_of,
-    text_scalar,
 )
 from threatcode.parsers import detect_and_parse
 from threatcode.parsers.base import ParsedOutput, ParsedResource
@@ -67,6 +74,7 @@ FIXTURES = Path(__file__).parent.parent / "fixtures"
 
 DEFINITE = Certainty.DEFINITE
 CONDITIONAL = Certainty.CONDITIONAL
+DYNAMIC = UnknownReason.DYNAMIC_BLOCK
 
 
 def attr(node: str, name: str, certainty: Certainty = DEFINITE) -> NodeAttribute:
@@ -104,12 +112,12 @@ AGENTS = ('["billing"]', '["support"]')
 
 def not_in_plan(*reads: Read, detail: str = "") -> Scalar:
     """The value of an attribute that is computed from an expression."""
-    return Scalar((Unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, detail, reads),))
+    return Scalar((unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, detail, reads),))
 
 
 def unmarked(*reads: Read, detail: str = "") -> Scalar:
     """The value of an attribute that a plan without after_unknown leaves out."""
-    return Scalar((Unknown(UnknownReason.NO_UNKNOWN_MARKS, detail, reads),))
+    return Scalar((unknown(UnknownReason.NO_UNKNOWN_MARKS, detail, reads),))
 
 
 def assumed(owner: ParsedResource, path: str) -> Value | None:
@@ -127,7 +135,7 @@ def assumed(owner: ParsedResource, path: str) -> Value | None:
     return lookup(document.document, rest)
 
 
-COMPUTED = Scalar((Unknown(UnknownReason.COMPUTED),))
+COMPUTED = Scalar((unknown(UnknownReason.COMPUTED),))
 LOST_CHAIN = UnknownReason.REFERENCE_CHAIN
 
 
@@ -234,6 +242,84 @@ class TestForEachRoles:
         assert scope.reference == memory[0]
         assert scope.certainty is CONDITIONAL
         assert scope.unknown_reach == (memory[1],)
+
+    def test_dependencies_say_how_sure_they_are(
+        self, for_each_roles: ParsedOutput, nested_blocks: ParsedOutput
+    ) -> None:
+        # Real output: a policy is bound to the role of its own key by each.key, which
+        # a plan does not record, so that dependency is inferred; a reference to a
+        # resource with one instance is stated
+        stated = InfraGraph.from_parsed(nested_blocks)
+        assert {e.certainty for e in stated.edges if e.edge_type is EdgeType.DEPENDENCY} == {
+            DEFINITE
+        }
+        assert all(not r.dependency_certainty for r in nested_blocks.resources)
+        graph = InfraGraph.from_parsed(for_each_roles)
+        dependencies = [e for e in graph.edges if e.edge_type is EdgeType.DEPENDENCY]
+        assert CONDITIONAL in {edge.certainty for edge in dependencies}
+        for parsed_resource in for_each_roles.resources:
+            assert set(parsed_resource.dependency_certainty) <= set(parsed_resource.dependencies)
+            for edge in dependencies:
+                if edge.source != parsed_resource.address:
+                    continue
+                expected = parsed_resource.dependency_certainty.get(edge.target, DEFINITE)
+                assert edge.certainty is expected, (edge.source, edge.target)
+            # A dependency is conditional exactly when every read of that node is
+            for target in parsed_resource.dependencies:
+                reads = [
+                    read
+                    for found in parsed_resource.references.values()
+                    for read in found
+                    if isinstance(read, NodeAttribute) and read.address == target
+                ]
+                if reads:
+                    sure = any(read.certainty is DEFINITE for read in reads)
+                    listed = target in parsed_resource.dependency_certainty
+                    assert listed is not sure, (parsed_resource.address, target)
+
+    def test_a_dependency_that_depends_on_names_is_definite(self) -> None:
+        parsed = parse(
+            plan(
+                [
+                    planned("aws_sqs_queue", "q", key="a"),
+                    planned("aws_sqs_queue", "q", key="b"),
+                    planned("aws_sns_topic", "t", key="a"),
+                ],
+                [
+                    block("aws_sqs_queue", "q", for_each_expression=refs("var.names")),
+                    block(
+                        "aws_sns_topic",
+                        "t",
+                        for_each_expression=refs("var.names"),
+                        expressions={"name": refs("aws_sqs_queue.q", "each.key")},
+                        depends_on=['aws_sqs_queue.q["b"]'],
+                    ),
+                ],
+            )
+        )
+        topic = resource(parsed, 'aws_sns_topic.t["a"]')
+        assert topic.dependencies == ['aws_sqs_queue.q["b"]', 'aws_sqs_queue.q["a"]']
+        # Paired by key: inferred. Named by depends_on: stated
+        assert topic.dependency_certainty == {'aws_sqs_queue.q["a"]': CONDITIONAL}
+        edges = {
+            edge.target: edge.certainty
+            for edge in InfraGraph.from_parsed(parsed).edges
+            if edge.source == 'aws_sns_topic.t["a"]'
+        }
+        assert edges == {'aws_sqs_queue.q["b"]': DEFINITE, 'aws_sqs_queue.q["a"]': CONDITIONAL}
+
+    def test_gaps_are_typed(self) -> None:
+        document = plan(
+            [planned("aws_sqs_queue", "q"), planned("aws_sns_topic", "t")],
+            [block("aws_sqs_queue", "q"), block("aws_sns_topic", "t")],
+        )
+        document["planned_values"]["root_module"]["resources"][1]["values"] = ["oops"]
+        parsed = parse(document)
+        by_reason = {gap.reason: gap for gap in parsed.gaps}
+        assert set(by_reason) == {GapReason.NO_UNKNOWN_MARKS, GapReason.PROPERTIES_NOT_READABLE}
+        assert by_reason[GapReason.NO_UNKNOWN_MARKS].detail == "aws_sqs_queue.q"
+        assert by_reason[GapReason.PROPERTIES_NOT_READABLE].count == 1
+        assert parsed.metadata["resolution_gaps"] == [gap.sentence for gap in parsed.gaps]
 
     def test_dependency_edges_pair_instance_to_instance(self, for_each_roles: ParsedOutput) -> None:
         edges = dependency_edges(for_each_roles)
@@ -411,11 +497,20 @@ class TestNestedBlocks:
         # aws_security_group.ingress is an attribute in block syntax: the plan records
         # one expression for all its blocks
         app = resource(nested_blocks, "aws_security_group.app")
-        both = (attr("aws_lb.app", "security_groups"), attr("aws_security_group.bastion", "id"))
-        assert app.references == {("ingress",): both}
+        # The expression names what the blocks written out refer to. A dynamic block
+        # among them would not show, so that is recorded as a read that was not followed
+        reads = (
+            attr("aws_lb.app", "security_groups"),
+            attr("aws_security_group.bastion", "id"),
+            Unfollowed(DYNAMIC, "ingress"),
+        )
+        assert app.references == {("ingress",): reads}
         for index in (0, 1):
-            assert app.attribute(("ingress", index, "security_groups")) == not_in_plan(*both)
+            assert app.attribute(("ingress", index, "security_groups")) == not_in_plan(
+                *reads, detail=f"ingress: {DYNAMIC.explanation}"
+            )
             assert app.attribute_state(("ingress", index, "from_port")) is ValueState.KNOWN
+        assert app.dependencies == ["aws_lb.app", "aws_security_group.bastion"]
 
     def test_a_dynamic_block_is_not_in_the_configuration(self, nested_blocks: ParsedOutput) -> None:
         admin = resource(nested_blocks, "aws_security_group.admin")
@@ -1495,15 +1590,103 @@ class TestBlockPairing:
             ("rule", 1, "security_groups"): both,
         }
 
-    def test_a_planned_block_that_fits_no_configuration_block_gets_all_of_them(self) -> None:
+    GENERATED = Unfollowed(UnknownReason.DYNAMIC_BLOCK, "rule")
+
+    def test_a_planned_block_that_fits_no_configuration_block_may_be_generated(self) -> None:
         parsed = _ingress_plan(
             [{"port": 8443}],  # a constant the provider rewrote, or a dynamic block
             [{"port": const(22), "security_groups": refs("aws_security_group.a.id")}],
         )
         acl = resource(parsed, "aws_network_acl.acl")
+        # What the block reads is what the configuration block reads that fits no
+        # planned block, if the provider rewrote its constant, or what a dynamic block
+        # reads, which is not in the plan: recorded once, at the block
+        reads = (attr("aws_security_group.a", "id", CONDITIONAL), self.GENERATED)
+        assert acl.references == {("rule", 0): reads}
+        unknown = acl.attribute("rule.0.security_groups")
+        assert unknown == not_in_plan(*reads, detail=f"rule: {DYNAMIC.explanation}")
+        # A value that may be set by a block the plan does not carry stands for no node
+        assert node_scope(unknown) is None
+        assert acl.dependencies == ["aws_security_group.a"]
+
+    def test_one_planned_block_that_two_configuration_blocks_fit_is_not_exact(self) -> None:
+        # Two blocks of a set that turn out equal are one planned block, and nothing
+        # says which of the two it is
+        parsed = _ingress_plan(
+            [{"port": 22}],
+            [
+                {"port": const(22), "security_groups": refs("aws_security_group.a.id")},
+                {"port": const(22), "security_groups": refs("aws_security_group.b.id")},
+            ],
+        )
+        acl = resource(parsed, "aws_network_acl.acl")
         assert acl.references == {
-            ("rule", 0, "security_groups"): (attr("aws_security_group.a", "id", CONDITIONAL),)
+            ("rule", 0, "security_groups"): (
+                attr("aws_security_group.a", "id", CONDITIONAL),
+                attr("aws_security_group.b", "id", CONDITIONAL),
+            )
         }
+
+    def test_more_planned_blocks_than_configuration_blocks_were_generated(self) -> None:
+        # The configuration of a plan does not carry dynamic blocks. Two blocks were
+        # generated here, and the one written out is told by its constant
+        parsed = _ingress_plan(
+            [{"port": 8080}, {"port": 22}, {"port": 8081}],
+            [{"port": const(22), "security_groups": refs("aws_security_group.a.id")}],
+        )
+        acl = resource(parsed, "aws_network_acl.acl")
+        assert acl.references == {
+            ("rule", 0): (self.GENERATED,),
+            ("rule", 1, "security_groups"): (self.A,),
+            ("rule", 2): (self.GENERATED,),
+        }
+        generated = not_in_plan(self.GENERATED, detail=f"rule: {DYNAMIC.explanation}")
+        assert acl.attribute("rule.0.security_groups") == generated
+        assert acl.attribute("rule.1.security_groups") == not_in_plan(self.A)
+        assert acl.attribute("rule.2.security_groups") == generated
+        assert acl.dependencies == ["aws_security_group.a"]
+
+    def test_a_generated_block_that_looks_like_the_written_one_makes_both_uncertain(
+        self,
+    ) -> None:
+        parsed = _ingress_plan(
+            [{"port": 22}, {"port": 22}],
+            [{"port": const(22), "security_groups": refs("aws_security_group.a.id")}],
+        )
+        acl = resource(parsed, "aws_network_acl.acl")
+        reads = (attr("aws_security_group.a", "id", CONDITIONAL), self.GENERATED)
+        for index in (0, 1):
+            assert acl.references[("rule", index, "security_groups")] == reads
+            assert node_scope(acl.attribute(f"rule.{index}.security_groups")) is None
+
+    def test_a_write_only_name_in_a_block_that_may_be_generated_is_not_absent(self) -> None:
+        # Nothing shows that a generated block does not set it
+        parsed = parse(
+            plan(
+                [planned("aws_x", "y", login=[{"user": "app", "password_wo": None, "note": None}])],
+                [block("aws_x", "y", expressions={})],
+                changes=[change("aws_x.y", {"login": [{}]})],
+            )
+        )
+        thing = resource(parsed, "aws_x.y")
+        # The configuration does not state the blocks at all: they were generated
+        assert thing.attribute("login.0.password_wo") == not_recorded()
+        assert thing.attribute_state("login.0.note") is ValueState.ABSENT
+        parsed = parse(
+            plan(
+                [planned("aws_x", "y", login=[{"user": "app", "password_wo": None, "note": None}])],
+                [block("aws_x", "y", expressions={"login": []})],
+                changes=[change("aws_x.y", {"login": [{}]})],
+            )
+        )
+        thing = resource(parsed, "aws_x.y")
+        value = thing.attribute("login.0.password_wo")
+        assert isinstance(value, Scalar)
+        (unknown,) = value.segments
+        assert isinstance(unknown, Unknown) and unknown.reason is UnknownReason.WRITE_ONLY
+        assert unknown.reads == (Unfollowed(UnknownReason.DYNAMIC_BLOCK, "login"),)
+        assert thing.attribute_state("login.0.note") is ValueState.ABSENT
+        assert thing.attribute_state("login.0.user") is ValueState.KNOWN
 
     def test_blocks_are_told_apart_by_the_blocks_nested_in_them(self) -> None:
         parsed = _ingress_plan(
@@ -1768,12 +1951,34 @@ class TestPolicyDocumentRecovery:
         ]
         assert assumed(policy, "policy.Statement.0.Effect") == text_scalar("Deny")
 
-    def test_a_merge_with_a_repeated_sid_is_not_evaluable(self) -> None:
+    def test_an_override_with_the_sid_of_a_statement_takes_its_place(self) -> None:
+        # What the provider does: the later statement with a Sid replaces the earlier
+        # one where it stands (the fixture policy_twins shows it on real output)
+        source = json.dumps({"Statement": [{"Sid": "Same", "Effect": "Deny", "Action": "*"}]})
+        document = _document_plan(
+            [
+                {"sid": "Same", "actions": ["s3:GetObject"], "resources": [None]},
+                {"sid": "Other", "actions": ["s3:PutObject"], "resources": ["*"]},
+            ],
+            [{"resources": [True]}, {}],
+            [{"resources": refs("aws_s3_bucket.b.arn")}, {}],
+            values={"override_policy_documents": [source]},
+        )
+        policy = resource(parse(document), "aws_iam_role_policy.p")
+        statements = assumed(policy, "policy.Statement")
+        assert isinstance(statements, ListValue) and len(statements.items) == 2
+        assert assumed(policy, "policy.Statement.0.Sid") == text_scalar("Same")
+        assert assumed(policy, "policy.Statement.0.Effect") == text_scalar("Deny")
+        assert assumed(policy, "policy.Statement.0.Action") == text_scalar("*")
+        assert assumed(policy, "policy.Statement.0.Resource") is None
+        assert assumed(policy, "policy.Statement.1.Sid") == text_scalar("Other")
+
+    def test_a_merge_with_a_sid_that_is_not_known_is_not_evaluable(self) -> None:
         source = json.dumps({"Statement": [{"Sid": "Same", "Effect": "Allow", "Action": "*"}]})
         document = _document_plan(
-            [{"sid": "Same", "actions": ["s3:GetObject"], "resources": [None]}],
-            [{"resources": [True]}],
-            [{"resources": refs("aws_s3_bucket.b.arn")}],
+            [{"sid": None, "actions": ["s3:GetObject"], "resources": ["*"]}],
+            [{"sid": True}],
+            [{"sid": refs("aws_s3_bucket.b.arn")}],
             values={"override_policy_documents": [source]},
         )
         policy = resource(parse(document), "aws_iam_role_policy.p")
@@ -1795,6 +2000,52 @@ class TestPolicyDocumentRecovery:
         policy = resource(parse(document), "aws_iam_role_policy.p")
         assert policy.attribute_state("policy") is ValueState.UNKNOWN
         assert isinstance(policy.attribute("policy"), Scalar)
+
+    def test_a_path_finds_the_same_document_however_it_is_spelled(self) -> None:
+        # A policy in a nested block, assigned from a deferred document
+        document_address = "data.aws_iam_policy_document.doc"
+        document = plan(
+            [
+                planned("aws_s3_bucket", "b"),
+                planned("aws_x", "y", blk=[{}]),
+                planned(
+                    "aws_iam_policy_document",
+                    "doc",
+                    mode="data",
+                    statement=[{"actions": ["s3:GetObject"], "resources": [None]}],
+                ),
+            ],
+            [
+                block("aws_s3_bucket", "b"),
+                block(
+                    "aws_x",
+                    "y",
+                    expressions={
+                        "blk": [{"policy": refs(f"{document_address}.json", document_address)}]
+                    },
+                ),
+                block(
+                    "aws_iam_policy_document",
+                    "doc",
+                    mode="data",
+                    expressions={"statement": [{"resources": refs("aws_s3_bucket.b.arn")}]},
+                ),
+            ],
+            changes=[
+                change("aws_x.y", {"blk": [{"policy": True}]}),
+                change(document_address, {"json": True, "statement": [{"resources": [True]}]}),
+            ],
+        )
+        thing = resource(parse(document), "aws_x.y")
+        assert list(thing.recovered_policies) == [("blk", 0, "policy")]
+        by_parts = thing.policy_document(("blk", 0, "policy"))
+        assert isinstance(by_parts, RecoveredDocument)
+        for spelling in ("blk.0.policy", ("blk", "0", "policy"), ["blk", 0, "policy"]):
+            assert thing.policy_document(spelling) == by_parts, spelling
+            assert thing.attribute(spelling) == thing.attribute(("blk", 0, "policy"))
+            assert thing.reads(spelling) == thing.references[("blk", 0, "policy")]
+        assert thing.reads("blk.0.policy") == (BUCKET_ARN,)
+        assert thing.reads("blk.1.policy") == ()
 
     def test_a_policy_built_from_a_document_and_something_else_is_opaque(self) -> None:
         document = _document_plan([{"actions": ["s3:GetObject"]}], [{}], [{}])
@@ -2005,7 +2256,7 @@ MISPLACED = "after_unknown does not have the shape of the planned value"
 
 def misplaced(*reads: Read) -> Scalar:
     """The value of an attribute whose unknown marks do not fit its planned value."""
-    return Scalar((Unknown(UnknownReason.MALFORMED_INPUT, MISPLACED, reads),))
+    return Scalar((unknown(UnknownReason.MALFORMED_INPUT, MISPLACED, reads),))
 
 
 def _marked(values: Json, marks: Json, expressions: Json | None = None) -> ParsedResource:
@@ -2236,10 +2487,10 @@ class TestBudget:
     def test_references_that_fan_out_past_the_budget_are_cut_and_reported(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
-        import threatcode.ir.values as values_module
+        import threatcode.ir._build as build_module
 
-        monkeypatch.setattr(values_module, "BASE_BUDGET", 50)
-        monkeypatch.setattr(values_module, "BUDGET_PER_INPUT_VALUE", 1)
+        monkeypatch.setattr(build_module, "BASE_BUDGET", 50)
+        monkeypatch.setattr(build_module, "BUDGET_PER_INPUT_VALUE", 1)
         count = 40
         document = plan(
             [planned("aws_a", "x", key) for key in range(count)]
@@ -2359,13 +2610,12 @@ class TestParserEdges:
             parsed = TerraformPlanParser().parse(document, source_path="plan.json")
         assert [record.getMessage() for record in caplog.records] == [
             "plan.json: the planned values of 1 resource(s) are not an object (the first is "
-            "aws_iam_role_policy.p); they are reported as unknown and no rule is evaluated "
-            "on them"
+            "aws_iam_role_policy.p); they are reported as unknown and as not evaluable"
         ]
         policy = resource(parsed, "aws_iam_role_policy.p")
         assert policy.properties == {}
         # What the configuration assigns is still what the unknown resource reads
-        assert policy.unresolved == Unknown(
+        assert policy.unresolved == unknown(
             UnknownReason.MALFORMED_INPUT, "the planned values are not an object", (BUCKET_ARN,)
         )
         for path in ("policy", "policy.Statement.0.Action", "name"):
@@ -2815,7 +3065,7 @@ class TestBudgetNeverHides:
         assert z.properties["policy"]
         assert z.resolved != MapValue()
         assert z.attribute_state("policy") is ValueState.UNKNOWN
-        assert z.unresolved == Unknown(UnknownReason.BUDGET)
+        assert z.unresolved == unknown(UnknownReason.BUDGET)
         assert z.truncated
         opaque = z.policy_document("policy")
         assert isinstance(opaque, OpaqueDocument)
@@ -3463,22 +3713,78 @@ class TestUnknownReachThroughModulesAndDataSources:
 class TestDocumentsThatWereNotResolvedInFull:
     """What reshaping a data source does with parts that are open or unknown."""
 
-    CUT = Scalar((Unknown(UnknownReason.BUDGET),))
+    CUT = Scalar((unknown(UnknownReason.BUDGET),))
 
     def _statement(self, **arguments: Value) -> Value | None:
         source = MapValue((("statement", ListValue((MapValue(tuple(arguments.items())),))),))
-        return lookup(to_policy_document(source), "Statement.0")
+        return lookup(to_policy_document(source, Unknowns("doc")), "Statement.0")
 
     def test_statements_that_were_cut_stay_an_unknown_member(self) -> None:
         source = MapValue((("statement", ListValue((MapValue(),), self.CUT)),))
-        document = to_policy_document(source)
+        document = to_policy_document(source, Unknowns("doc"))
         assert lookup(document, "Statement.1") == self.CUT
-        assert merge_documents([document], document, []) is None
+        assert merge_documents([document], document, [], Unknowns("doc")) is None
 
-    def test_a_data_source_without_statements_renders_an_empty_list(self) -> None:
-        assert to_policy_document(MapValue()) == MapValue(
-            (("Version", text_scalar("2012-10-17")), ("Statement", ListValue()))
+    def test_a_data_source_without_statements_renders_no_statement_at_all(self) -> None:
+        # As the provider renders it: see bare_known in the fixture policy_twins
+        assert to_policy_document(MapValue(), Unknowns("doc")) == MapValue(
+            (("Version", text_scalar("2012-10-17")),)
         )
+        assert to_policy_document(
+            MapValue((("statement", ListValue()),)), Unknowns("doc")
+        ) == MapValue((("Version", text_scalar("2012-10-17")),))
+
+    UNKNOWN = Scalar((unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN),))
+
+    @staticmethod
+    def _doc(**entries: Value) -> MapValue:
+        return MapValue(tuple(entries.items()))
+
+    def test_a_merge_hands_on_the_last_id_that_is_set(self) -> None:
+        own = self._doc(Version=text_scalar("2012-10-17"))
+        base = self._doc(Id=text_scalar("base"))
+        second = self._doc(Id=text_scalar("second"))
+        merged = merge_documents([base, second], own, [], Unknowns("doc"))
+        assert merged is not None and merged.get("Id") == text_scalar("second")
+        with_own = self._doc(Version=text_scalar("2012-10-17"), Id=text_scalar("own"))
+        merged = merge_documents([base], with_own, [self._doc()], Unknowns("doc"))
+        assert merged is not None and merged.get("Id") == text_scalar("own")
+        merged = merge_documents([], with_own, [second], Unknowns("doc"))
+        assert merged is not None and merged.get("Id") == text_scalar("second")
+        merged = merge_documents([self._doc()], own, [], Unknowns("doc"))
+        assert merged is not None and merged.get("Id") is None
+
+    def test_an_id_that_is_not_known_is_unknown_after_the_merge(self) -> None:
+        own = self._doc(Version=text_scalar("2012-10-17"), Id=self.UNKNOWN)
+        # It may be empty, in which case the Id of the source stays: either of the two
+        merged = merge_documents([self._doc(Id=text_scalar("base"))], own, [], Unknowns("doc"))
+        assert merged is not None
+        found = merged.get("Id")
+        assert isinstance(found, Scalar) and found.text is None
+        # A later document that has one decides it again
+        merged = merge_documents([], own, [self._doc(Id=text_scalar("over"))], Unknowns("doc"))
+        assert merged is not None and merged.get("Id") == text_scalar("over")
+        # Nothing before it to stay: it is the Id of the document itself
+        merged = merge_documents([], own, [self._doc()], Unknowns("doc"))
+        assert merged is not None and merged.get("Id") == self.UNKNOWN
+
+    def test_a_merge_keeps_the_higher_version(self) -> None:
+        old = self._doc(Version=text_scalar("2008-10-17"))
+        new = self._doc(Version=text_scalar("2012-10-17"))
+        for sources, own, overrides in (([new], old, []), ([], old, [new]), ([old], new, [])):
+            merged = merge_documents(sources, own, overrides, Unknowns("doc"))
+            assert merged is not None and merged.get("Version") == text_scalar("2012-10-17")
+        merged = merge_documents([old], old, [self._doc()], Unknowns("doc"))
+        assert merged is not None and merged.get("Version") == text_scalar("2008-10-17")
+        merged = merge_documents([self._doc(Version=self.UNKNOWN)], new, [], Unknowns("doc"))
+        assert merged is not None
+        found = merged.get("Version")
+        assert isinstance(found, Scalar) and found.text is None
+
+    def test_a_merge_without_any_statement_renders_none(self) -> None:
+        own = self._doc(Version=text_scalar("2012-10-17"))
+        merged = merge_documents([self._doc(Id=text_scalar("base"))], own, [], Unknowns("doc"))
+        assert merged == self._doc(Version=text_scalar("2012-10-17"), Id=text_scalar("base"))
 
     def test_blocks_that_were_cut_make_the_element_unknown(self) -> None:
         block_ = MapValue((("type", text_scalar("AWS")), ("identifiers", ListValue())))
@@ -3519,7 +3825,7 @@ def write_only() -> ParsedOutput:
 
 def not_recorded(*reads: Read) -> Scalar:
     """The value of an argument that the configuration sets and the plan holds null for."""
-    return Scalar((Unknown(UnknownReason.WRITE_ONLY, "", reads),))
+    return Scalar((unknown(UnknownReason.WRITE_ONLY, "", reads),))
 
 
 # The write-only arguments the fixture sets: from a constant, a variable, an ephemeral one
@@ -3738,9 +4044,23 @@ class TestWriteOnlyArguments:
                 ]
             },
         )
-        assert thing.attribute("login.0.password_wo") == not_recorded()
+        value = thing.attribute("login.0.password_wo")
+        assert isinstance(value, Scalar)
+        (unknown,) = value.segments
+        assert isinstance(unknown, Unknown) and unknown.reason is UnknownReason.WRITE_ONLY
+        # The block fits no configuration block, so it may also be a generated one
+        assert unknown.reads == (Unfollowed(UnknownReason.DYNAMIC_BLOCK, "login"),)
         assert thing.attribute_state("login.0.note") is ValueState.ABSENT
         assert thing.attribute_state("login.0.user") is ValueState.KNOWN
+
+    def test_a_block_that_is_written_out_and_does_not_set_the_argument(self) -> None:
+        # The configuration block is paired for certain and shows that nothing is set
+        thing = _marked(
+            {"login": [{"user": "app", "password_wo": None}]},
+            {"login": [{}]},
+            {"login": [{"user": const("app")}]},
+        )
+        assert thing.attribute_state("login.0.password_wo") is ValueState.ABSENT
 
     def test_under_a_budget_that_runs_out_the_argument_is_still_not_absent(self) -> None:
         document = plan(

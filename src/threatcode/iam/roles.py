@@ -47,8 +47,19 @@ same name, and two different things never the same one.
   the same way in both dialects.
 - A template parameter: ``parameter_reference(name)``. A value imported from
   another stack: ``import_reference(export)``, when the export name is text.
-- Everything else that is not known gets no name (an empty ``ref``): nothing
-  says that two such values hold the same text.
+  Both are the same text wherever they stand, which is why the name alone
+  identifies them.
+- Any other part that the input does not determine is the same text only as
+  the very same part: ``threatcode.ir.values`` gives each one the occurrence it
+  is (the resource it was found in, its number there, and the path that was
+  looked up below it), and two parts that were written the same way, or that
+  read the same attribute, are two occurrences. Its name is
+  ``unknown_reference(resource, serial, below)``, for example
+  ``unknown:Role#3``.
+- A part whose occurrence names no resource gets no name (an empty ``ref``):
+  nothing says that two such values hold the same text. What was looked up
+  below a parameter is of that kind: the ``Statement`` of a document given by a
+  parameter is a part of its own, not the text of the parameter.
 
 Flags
 =====
@@ -75,11 +86,15 @@ CloudFormation segments:
   and None where the table does not state it. The certainty of the reference
   is not a flag: a reference inside an option of an ``Fn::If`` reaches the
   policy as a statement that is conditional (see ``role_policy``).
-- ``Unknown`` with the reason "parameter": ``parameter_segment(name)``:
-  ``literal`` False (a person types the value), ``colons`` None, ``node`` False.
-- ``Unknown`` with the reason "import_value" and an export name: the same with
-  ``import_reference``.
-- Any other ``Unknown``: ``Unresolved()``, which promises nothing.
+- ``Unknown`` with the reason "parameter" and no occurrence:
+  ``parameter_segment(name)``: ``literal`` False (a person types the value),
+  ``colons`` None, ``node`` False.
+- ``Unknown`` with the reason "import_value", an export name and no
+  occurrence: the same with ``import_reference``.
+- Any other ``Unknown``: a segment named by its occurrence
+  (``unknown_reference``) that promises nothing else: ``literal`` False,
+  ``colons`` None, ``node`` False. Without an occurrence that names a resource:
+  ``Unresolved()``.
 
 Terraform values:
 
@@ -99,7 +114,7 @@ Terraform values:
   else. What the same expression may read besides (``AnyInstance``) is listed
   in ``ConvertedValue.unknown_reach`` and is never a finding.
 - Any other unknown value (several reads, a read that was not followed, no
-  read at all): ``Unresolved()``.
+  read at all): a segment named by its occurrence, as in a template.
 
 Recovered documents (``aws_iam_policy_document`` rebuilt from configuration):
 their leaves are converted like any other Terraform value. The document as a
@@ -128,7 +143,6 @@ from typing import TYPE_CHECKING, Final
 from threatcode.iam import identity
 from threatcode.iam.evaluate import PolicySet, RoleCaller
 from threatcode.iam.policy import (
-    ConditionClause,
     Known,
     OpaquePolicy,
     PolicyDocument,
@@ -156,7 +170,6 @@ __all__ = [
     "ACCOUNT_REFERENCE",
     "ALL_ACTIONS_FACT",
     "ARN",
-    "ASSUMED_CONDITION_KEY",
     "ID",
     "NAME",
     "OBJECT",
@@ -165,8 +178,6 @@ __all__ = [
     "PSEUDO_PARAMETERS",
     "REF",
     "REGION_REFERENCE",
-    "ROLE_REASONS_INPUT_NOT_ANALYZED",
-    "ROLE_REASONS_OUTSIDE_THE_INPUT",
     "AttributePath",
     "AttributeShape",
     "BoundResource",
@@ -180,7 +191,6 @@ __all__ = [
     "assemble_roles",
     "assumed",
     "attribute_shape",
-    "holds_under_assumption",
     "import_reference",
     "node_arn",
     "node_attribute_segment",
@@ -194,6 +204,7 @@ __all__ = [
     "role_facts",
     "role_policy",
     "split_node_reference",
+    "unknown_reference",
     "written_attribute",
 ]
 
@@ -208,6 +219,7 @@ _PSEUDO_PREFIX: Final = "pseudo:"
 _PARAMETER_PREFIX: Final = "param:"
 _IMPORT_PREFIX: Final = "import:"
 _WRITTEN_PREFIX: Final = "attr:"
+_UNKNOWN_PREFIX: Final = "unknown:"
 _SEPARATOR: Final = "#"
 
 # The canonical attributes of a node; see the module docstring. The first four are the
@@ -285,6 +297,20 @@ def parameter_reference(name: str) -> str:
 def import_reference(export: str) -> str:
     """The name of a value imported from another stack: ``import:<export name>``."""
     return _IMPORT_PREFIX + export
+
+
+def unknown_reference(resource: str, serial: int, below: Sequence[str] = ()) -> str:
+    """The name of one unknown part of one resource: ``unknown:<resource>#<serial>``.
+
+    The three arguments are those of ``threatcode.ir.values.Occurrence``: the address
+    of the resource the part was found in, its number among the unknown parts of that
+    resource, and the path that was looked up below it, which follows as
+    ``#<part>#<part>``. Two parts get the same name exactly when they are the same
+    occurrence, so the name says "the same unknown text" and nothing about what the
+    text is. Each component is escaped, so no two occurrences share a name.
+    """
+    parts = (resource, str(serial), *below)
+    return _UNKNOWN_PREFIX + _SEPARATOR.join(_escape(part) for part in parts)
 
 
 # The account, region and partition the input is deployed to. CloudFormation writes them
@@ -533,12 +559,27 @@ def _node_segment(read: ir.NodeAttribute, graph: InfraGraph) -> Unresolved:
 
 
 def _unknown_segment(segment: ir.Unknown) -> Unresolved:
-    """The policy segment of a part the input does not determine."""
-    if segment.reason is ir.UnknownReason.PARAMETER and segment.detail:
-        return parameter_segment(segment.detail)
-    if segment.reason is ir.UnknownReason.IMPORT_VALUE and segment.detail:
-        return Unresolved(import_reference(segment.detail), None, literal=False, node=False)
-    return Unresolved()
+    """The policy segment of a part the input does not determine.
+
+    Two segments carry the same name only when the parts are the same unknown text. A
+    part without an occurrence is identified by its reason and its name, which holds
+    for a parameter and for an import under a known name. Every other part is the
+    occurrence it is: the name is made of that, and of nothing the part has in common
+    with another one (its reason, how it was written, what it reads). A part whose
+    occurrence names no resource cannot be told from another such part, so it gets no
+    name at all.
+    """
+    occurrence = segment.occurrence
+    if occurrence is None:
+        if segment.reason is ir.UnknownReason.PARAMETER and segment.detail:
+            return parameter_segment(segment.detail)
+        if segment.reason is ir.UnknownReason.IMPORT_VALUE and segment.detail:
+            return Unresolved(import_reference(segment.detail), None, literal=False, node=False)
+        return Unresolved()
+    if not occurrence.resource:
+        return Unresolved()
+    name = unknown_reference(occurrence.resource, occurrence.serial, occurrence.below)
+    return Unresolved(name, None, literal=False, node=False)
 
 
 def _conditional_reference(address: str, reference: str) -> PathAssumption:
@@ -665,37 +706,16 @@ def _stated_arn(node: InfraNode) -> str | None:
 # -- The role model ----------------------------------------------------------------------------
 
 
-# How a statement that holds only under an assumption is told to the evaluator.
-#
-# Such a statement must come out of the evaluator as conditional: an Allow that may
-# grant and must not be relied on, a Deny that may apply. The evaluator has no word for
-# "under an assumption", and the two it has are these: a statement whose Condition block
-# is not known (``condition_unresolved``) is answered with unknown, which is never a
-# finding, and a statement with a Condition block is answered with conditional. So the
-# mark is one condition clause that no policy can hold, on a key outside every AWS
-# namespace. It changes nothing else: the evaluator reads conditions only to tell
-# conditional from definite and to look for the keys that pin the source of a request.
-ASSUMED_CONDITION_KEY: Final = "threatcode:Assumed"
-_ASSUMED: Final = ConditionClause("Bool", ASSUMED_CONDITION_KEY, (PolicyValue.known("true"),))
-
-
 def assumed(statement: Statement) -> Statement:
     """``statement`` marked as one that holds only under an assumption.
 
-    The evaluator then answers conditional where it would answer definite: for an Allow
-    of the statement, and for a request a Deny of it would otherwise take away. What
-    the assumption is stands in ``RolePolicy.assumptions``. A consumer that lists the
-    conditions of a grant leaves the mark out (``Grant.conditions`` carries it;
-    ``ASSUMED_CONDITION_KEY`` is its key).
+    The mark is ``threatcode.iam.Statement.assumed``. The evaluator then answers
+    conditional where it would answer definite: for an Allow of the statement, and for
+    a request a Deny of it would otherwise take away. What the assumption is stands in
+    ``RolePolicy.assumptions``. The conditions of the statement stay as the input
+    writes them, and a grant says that its statement is marked in ``Grant.assumed``.
     """
-    if holds_under_assumption(statement):
-        return statement
-    return replace(statement, conditions=(*statement.conditions, _ASSUMED))
-
-
-def holds_under_assumption(statement: Statement) -> bool:
-    """True when ``assumed`` marked the statement."""
-    return _ASSUMED in statement.conditions
+    return statement if statement.assumed else replace(statement, assumed=True)
 
 
 def policy_label(holder: str, attribute: Sequence[str | int]) -> str:
@@ -975,25 +995,30 @@ def role_policy(node: InfraNode, attribute: AttributePath, graph: InfraGraph) ->
 
     ``node`` is the holder and ``attribute`` the path of the document in its
     properties; the document is read through ``InfraNode.policy_document``, which says
-    where it comes from. The label is ``policy_label(node.id, attribute)``.
+    where it comes from (``threatcode.ir.policy_documents``). The label is
+    ``policy_label(node.id, attribute)``.
 
     - A rendered document: every leaf is converted with ``policy_value`` and the tree
       is parsed with ``threatcode.iam.load_policy`` as a whole document, with its
       ``Version``. Provenance ``RENDERED``.
     - A recovered document: the same, with the provenance ``RECOVERED_ASSUMED`` and a
       ``RECOVERED_DOCUMENT`` assumption that carries the sentence of the resolver.
-    - A choice (``Fn::If`` around an element, a statement or the whole document): the
-      union of what the options state, with every statement that is not in all of them
-      marked with ``assumed``, so that an Allow under a condition is conditional and a
-      Deny under a condition may apply. A ``CONDITIONAL_REFERENCE`` assumption names
-      the choice.
+    - A choice (``Fn::If`` around an element or a statement, or a ``DocumentChoice``:
+      ``Fn::If`` around the whole document, also one ``Fn::If`` inside another): what
+      may and what must hold over the alternatives. The policy holds the statements of
+      all of them (MAY is their union), and every statement that is not in all of them
+      (MUST is their intersection) is marked with ``assumed``, so that an Allow under a
+      condition is conditional and a Deny under a condition may apply. An alternative
+      that cannot be read makes the policy opaque. A ``CONDITIONAL_REFERENCE``
+      assumption names the choice.
     - A leaf whose conversion made assumptions (a computed read): the statement is
       marked with ``assumed`` and the policy carries the assumptions.
     - An opaque document, and one that ``load_policy`` cannot read (AWS would refuse
       it): ``OpaquePolicy`` with the reason as text, provenance ``OPAQUE``.
 
     The function never raises for input the resolvers can produce; a document over a
-    size limit of the evaluator is opaque with that reason.
+    size limit of the evaluator is opaque with that reason, and says that a limit is
+    the reason (``OpaquePolicy.over_limit``).
 
     Three things are opaque that a reader might expect to be read
     (``threatcode.iam.documents`` says why): a document in which a list or a mapping is
@@ -1038,12 +1063,19 @@ def assemble_roles(graph: InfraGraph) -> RoleAssembly:
       docstring says; every one that is not vendored adds a ``not_evaluable`` entry
       (``MANAGED_POLICY_NOT_VENDORED`` or ``MANAGED_POLICY_UNKNOWN``).
     - A policy that cannot be read adds ``POLICY_OPAQUE`` (``TRUST_POLICY_OPAQUE``,
-      ``BOUNDARY_OPAQUE``) with the reason of the resolver as detail.
+      ``BOUNDARY_OPAQUE``) with the reason of the resolver as detail. One that is there
+      and is over a size cap of the evaluator adds ``EVALUATION_LIMIT`` instead: it is
+      input that was not analyzed, not an answer that lies outside the input.
     - A reference from a policy resource or an attachment to a role is definite,
       conditional or unknown as ``BoundResource`` describes for bindings. A conditional
       one makes the policy conditional as a whole for that role. One that cannot be
       resolved may be about any role: every role gets ``ATTACHMENT_UNRESOLVED`` and the
       policy as an ``OpaquePolicy``.
+    - A resource that exists only under a condition (``InfraNode.existence``) says what
+      it says only while it is there: the policy it attaches and the role it runs as
+      are conditional, with an assumption that names the condition, unless the role is
+      created under the same condition. What a role states about itself holds whenever
+      the role exists.
     - A node whose resolution was cut short (``InfraNode.truncated``) or that is
       unknown as a whole is not read as if it stated nothing: a role in that state has
       an opaque trust policy and one opaque identity policy, and a policy resource in
@@ -1053,9 +1085,15 @@ def assemble_roles(graph: InfraGraph) -> RoleAssembly:
     - The result is deterministic: it does not depend on the order of the nodes of the
       graph or on the hash seed.
 
-    It never raises for a graph the parsers can produce. A role whose policies exceed a
-    limit of the evaluator gets ``EVALUATION_LIMIT`` when it is evaluated, not here.
-    The time is linear in the number of nodes plus the size of the policies.
+    It never raises for a graph the parsers can produce, and no limit error of the IAM
+    package (``PolicyLimitError``, ``MatchLimitError``) leaves it: each makes the one
+    role it concerns not evaluable, with ``EVALUATION_LIMIT``, and changes nothing
+    else. The pass says so for what it meets itself: a policy over a size cap, more
+    policies than the evaluator takes (``MAX_POLICIES``), an ARN over the size cap, and
+    a question of its own (the facts it derives) that the evaluator refuses. A limit
+    that only another question meets is found by whoever asks it: the access analysis
+    adds ``EVALUATION_LIMIT`` when it evaluates a role, to a role that does not carry
+    it yet. The time is linear in the number of nodes plus the size of the policies.
 
     ``threatcode.iam.assembly`` is the pass, and says how each dialect names what it
     reads and which readings of the input are its own decisions.
@@ -1063,43 +1101,6 @@ def assemble_roles(graph: InfraGraph) -> RoleAssembly:
     from threatcode.iam.assembly import assemble
 
     return assemble(graph).roles
-
-
-# Why a role is not evaluated in full falls into two classes, and only the first makes a
-# scan incomplete (the scan-incomplete exit code is about it):
-#
-# - the input is there and could not be analyzed: the resolution budget ran out, the
-#   properties of the role cannot be read, the evaluator ran over a limit, the analysis
-#   failed. The pass says so with a reason of this class of its own, also where the
-#   policies of such a role are opaque as a consequence.
-# - the answer lies outside the input or beyond what a template or a plan can show: a
-#   managed policy that is not vendored or not in the input, a document that is computed
-#   at plan time, given by a parameter or written by a transform, a role or an
-#   attachment that cannot be resolved.
-#
-# Every reason ``assemble_roles`` gives is in one of the two sets, and the access
-# analysis adds ``EVALUATION_LIMIT`` and ``ANALYSIS_ERROR`` when it evaluates a role.
-ROLE_REASONS_INPUT_NOT_ANALYZED: Final = frozenset(
-    {
-        NotEvaluableReason.RESOLUTION_TRUNCATED,
-        NotEvaluableReason.PROPERTIES_UNREADABLE,
-        NotEvaluableReason.EVALUATION_LIMIT,
-        NotEvaluableReason.ANALYSIS_ERROR,
-    }
-)
-ROLE_REASONS_OUTSIDE_THE_INPUT: Final = frozenset(
-    {
-        NotEvaluableReason.REWRITTEN_BY_TRANSFORM,
-        NotEvaluableReason.ROLE_NOT_IN_INPUT,
-        NotEvaluableReason.ROLE_REFERENCE_UNKNOWN,
-        NotEvaluableReason.POLICY_OPAQUE,
-        NotEvaluableReason.TRUST_POLICY_OPAQUE,
-        NotEvaluableReason.BOUNDARY_OPAQUE,
-        NotEvaluableReason.MANAGED_POLICY_NOT_VENDORED,
-        NotEvaluableReason.MANAGED_POLICY_UNKNOWN,
-        NotEvaluableReason.ATTACHMENT_UNRESOLVED,
-    }
-)
 
 
 # The facts of the two rules that move from text matching to derived facts. Both are
@@ -1139,7 +1140,9 @@ def role_facts(role: RoleModel, assembly: RoleAssembly, graph: InfraGraph) -> di
     the statement.
 
     A question the evaluator cannot answer within its limits (``MatchLimitError``) makes
-    the facts that rest on it unknown for this role, and no other.
+    the facts that rest on it unknown for this role, and no other. The pass then lists
+    the role as not evaluable in full (``EVALUATION_LIMIT``); this function only
+    returns the facts.
     """
     from threatcode.iam import assembly as role_assembly
 

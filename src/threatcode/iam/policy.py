@@ -545,6 +545,17 @@ class Statement:
     is an unresolved value, so the statement may carry conditions that are not
     listed in ``conditions``.
 
+    ``assumed`` is True for a statement that holds only under an assumption of
+    whoever built it: the statement is in the policy, or says what it says,
+    only if something that the input does not settle is true. A document that
+    was rebuilt and not read, and a statement that a condition of a template
+    may leave out, are the cases. Such a statement can never make an answer
+    certain. The evaluator answers ``conditional`` at most for an Allow that
+    is ``assumed``, and a Deny that is ``assumed`` may apply: it caps what it
+    covers at ``conditional`` and takes nothing away. What the assumption is
+    stays with the caller; ``parse_policy`` never sets the flag, and a caller
+    sets it on a parsed statement with ``dataclasses.replace``.
+
     A statement that AWS refuses cannot be built. ``parse_policy`` and a
     statement made by hand go through the same check, ``_shape_problem``: an
     ``Action``, ``Resource`` or ``Principal`` element that is there holds at
@@ -574,6 +585,7 @@ class Statement:
     conditions: tuple[ConditionClause, ...] = ()
     condition_unresolved: bool = False
     sid: str | None = None
+    assumed: bool = False
 
     def __post_init__(self) -> None:
         problem = _shape_problem(self)
@@ -587,8 +599,11 @@ class Statement:
 
     @property
     def unconditional(self) -> bool:
-        """True when the statement applies whatever the request context is."""
-        return not self.conditions and not self.condition_unresolved
+        """True when the statement applies for certain, whatever the request context is.
+
+        That is a statement without a condition that does not rest on an assumption.
+        """
+        return not self.conditions and not self.condition_unresolved and not self.assumed
 
 
 def _shape_problem(statement: Statement) -> str:
@@ -652,11 +667,17 @@ class OpaquePolicy:
     on any resource, but it leaves the answers that come from the other
     policies as they are. Set it only on that knowledge: a Deny that was
     promised away turns a wrong ``definite`` into a false finding.
+
+    ``over_limit`` says why the policy could not be read: it is larger than one
+    of the ``MAX_*`` caps (``PolicyLimitError``). Such a policy is there in
+    full and was not analyzed, which is a different thing to report than a
+    policy whose text is not available. The evaluator treats both alike.
     """
 
     reason: str
     source: str = ""
     allow_only: bool = False
+    over_limit: bool = False
 
 
 PolicyDocument: TypeAlias = Policy | OpaquePolicy
@@ -758,12 +779,14 @@ def load_policy(document: object, *, source: str = "") -> PolicyDocument:
 
     Use this when the result goes straight to the evaluator: a policy that
     cannot be read then counts as "may allow and may deny anything" instead of
-    being dropped.
+    being dropped. One that is over a size cap says so (``over_limit``).
     """
     try:
         return parse_policy(document, source=source)
     except PolicyParseError as error:
-        return OpaquePolicy(reason=str(error), source=source)
+        return OpaquePolicy(
+            reason=str(error), source=source, over_limit=isinstance(error, PolicyLimitError)
+        )
 
 
 class _ValueCounter:

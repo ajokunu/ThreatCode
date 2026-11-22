@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from threatcode.ir.attributes import ResolvedAttributes
 from threatcode.ir.policy_documents import RecoveredDocument
-from threatcode.ir.values import AttributePath, MapValue, Read
+from threatcode.ir.values import AttributePath, Certainty, MapValue, Read
 
 if TYPE_CHECKING:
     from threatcode.parsers.base import Evidence
@@ -300,6 +300,10 @@ class InfraNode(ResolvedAttributes):
     recovered_policies: dict[AttributePath, RecoveredDocument] = field(default_factory=dict)
     # The resolution budget ran out on this node; see ParsedResource.truncated
     truncated: bool = False
+    # Whether the node exists once the input is deployed, and the condition that
+    # decides it; see ParsedResource.existence
+    existence: Certainty = Certainty.DEFINITE
+    condition: str = ""
 
     @property
     def stride_element(self) -> str:

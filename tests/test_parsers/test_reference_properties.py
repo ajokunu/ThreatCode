@@ -20,8 +20,17 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+import threatcode.ir._build as build_module
 import threatcode.ir.values as values_module
 from tests.test_parsers.terraform_plans import Json, address, block, change, plan, planned, refs
+from tests.values_support import (
+    unknown,
+)
+from threatcode.ir._build import (
+    collect_references,
+    count_distinct_values,
+    size_of,
+)
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.values import (
     AnyInstance,
@@ -35,12 +44,9 @@ from threatcode.ir.values import (
     Segment,
     Unknown,
     Value,
-    collect_references,
-    count_distinct_values,
     elements,
     lookup,
     reads_of,
-    size_of,
     state_of,
 )
 from threatcode.parsers.base import ParsedOutput
@@ -92,7 +98,7 @@ def rename_segment(segment: Segment, names: dict[str, str]) -> Segment:
         return rename_node(segment, names)
     if isinstance(segment, Unknown):
         reads = tuple(rename_reference(read, names) for read in segment.reads)
-        return Unknown(segment.reason, segment.detail, reads)
+        return unknown(segment.reason, segment.detail, reads)
     return segment
 
 
@@ -748,8 +754,8 @@ class TestStaysWithinTheBudget:
 
     @pytest.fixture(autouse=True)
     def small_budget(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(values_module, "BASE_BUDGET", self.BASE)
-        monkeypatch.setattr(values_module, "BUDGET_PER_INPUT_VALUE", self.PER_VALUE)
+        monkeypatch.setattr(build_module, "BASE_BUDGET", self.BASE)
+        monkeypatch.setattr(build_module, "BUDGET_PER_INPUT_VALUE", self.PER_VALUE)
 
     def limit(self, document: Any) -> int:
         # A value that is spent on can be a scalar with one segment: two parts per unit,

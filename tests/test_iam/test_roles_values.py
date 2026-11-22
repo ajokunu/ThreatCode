@@ -6,7 +6,13 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from tests.test_iam.test_roles_support import TERRAFORM_PLAN, graph_of, resource
+from tests.test_iam.test_roles_support import (
+    TERRAFORM_PLAN,
+    graph_of,
+    plan_graph,
+    resource,
+    template_graph,
+)
 from threatcode import iam
 from threatcode.iam.policy import Known, PolicyValue, Unresolved
 from threatcode.iam.roles import (
@@ -17,6 +23,7 @@ from threatcode.iam.roles import (
     node_reference,
     policy_value,
     split_node_reference,
+    unknown_reference,
 )
 from threatcode.ir import values as ir
 from threatcode.ir.graph import InfraGraph
@@ -63,6 +70,19 @@ def getatt(address: str, attribute: str) -> ir.NodeAttribute:
 
 def unknown(reason: ir.UnknownReason, detail: str = "", *reads: ir.Read) -> ir.Unknown:
     return ir.Unknown(reason, detail, tuple(reads))
+
+
+def occurrence(
+    reason: ir.UnknownReason,
+    address: str,
+    serial: int,
+    below: tuple[str, ...] = (),
+    *,
+    detail: str = "",
+    reads: tuple[ir.Read, ...] = (),
+) -> ir.Unknown:
+    """An unknown part as a resolver makes it: with the occurrence it is."""
+    return ir.Unknown(reason, detail, reads, ir.Occurrence(address, serial, below))
 
 
 def computed(*reads: ir.Read) -> ir.Scalar:
@@ -116,10 +136,32 @@ TEMPLATE_SEGMENTS = [
     ),
     (unknown(ir.UnknownReason.IMPORT_VALUE), Unresolved()),
     (unknown(ir.UnknownReason.PARAMETER), Unresolved()),
+    # a part without an occurrence that is neither: nothing says which part it is
     (unknown(ir.UnknownReason.FIND_IN_MAP, "Map"), Unresolved()),
     (unknown(ir.UnknownReason.DYNAMIC_REFERENCE), Unresolved()),
     (unknown(ir.UnknownReason.TRANSFORM, "", getatt("Role", "Arn")), Unresolved()),
     (unknown(ir.UnknownReason.BUDGET), Unresolved()),
+    # every other part is named by the occurrence it is, and promises nothing else
+    (
+        occurrence(ir.UnknownReason.FIND_IN_MAP, "Role", 3, detail="Map"),
+        Unresolved("unknown:Role#3", None, False, False),
+    ),
+    (
+        occurrence(ir.UnknownReason.TRANSFORM, "Role", 0, ("Policies", "0")),
+        Unresolved("unknown:Role#0#Policies#0", None, False, False),
+    ),
+    (
+        occurrence(ir.UnknownReason.IMPORT_VALUE, "Role", 1),
+        Unresolved("unknown:Role#1", None, False, False),
+    ),
+    # what was looked up below a parameter is not the text of the parameter
+    (
+        occurrence(ir.UnknownReason.PARAMETER, "", 0, ("Statement",), detail="Document"),
+        Unresolved(),
+    ),
+    (occurrence(ir.UnknownReason.IMPORT_VALUE, "", 0, ("0",), detail="SharedList"), Unresolved()),
+    # an occurrence that names no resource cannot be told from another such one
+    (occurrence(ir.UnknownReason.MALFORMED_INPUT, "", 2), Unresolved()),
 ]
 
 
@@ -311,6 +353,27 @@ class TestPlanValues:
     def test_any_other_unknown_value_promises_nothing(self, value: ir.Scalar) -> None:
         assert policy_value(value, plan(), RESOURCE) == ConvertedValue(PolicyValue((Unresolved(),)))
 
+    @pytest.mark.parametrize(
+        "part",
+        [
+            occurrence(ir.UnknownReason.EXPRESSION_NOT_IN_PLAN, "aws_iam_policy.p", 4),
+            occurrence(
+                ir.UnknownReason.EXPRESSION_NOT_IN_PLAN,
+                "aws_iam_policy.p",
+                4,
+                reads=(read("aws_iam_role.agent", "arn"), read("aws_sqs_queue.jobs", "arn")),
+            ),
+            occurrence(ir.UnknownReason.COMPUTED, "aws_iam_policy.p", 4),
+            occurrence(ir.UnknownReason.HCL_NOT_EVALUATED, "aws_iam_policy.p", 4),
+        ],
+    )
+    def test_an_unknown_value_of_a_resource_is_named_by_its_occurrence_and_nothing_else(
+        self, part: ir.Unknown
+    ) -> None:
+        named = Unresolved("unknown:aws_iam_policy.p#4", None, literal=False, node=False)
+
+        assert policy_value(scalar(part), plan(), RESOURCE) == ConvertedValue(PolicyValue((named,)))
+
     def test_a_computed_part_inside_text_is_not_taken_for_the_attribute(self) -> None:
         """Only a value that is one unknown part can be the attribute it reads."""
         value = scalar(
@@ -319,6 +382,154 @@ class TestPlanValues:
         )
 
         assert policy_value(value, plan(), RESOURCE).value.segments == (Known("arn:"), Unresolved())
+
+
+class TestUnknownParts:
+    """Two unknown parts carry one name only when they are the same unknown text."""
+
+    @staticmethod
+    def name(part: ir.Unknown) -> str:
+        (segment,) = policy_value(scalar(part), template(), OTHER).value.segments
+        assert isinstance(segment, Unresolved)
+        return segment.ref
+
+    def test_what_is_written_the_same_way_twice_is_two_names(self) -> None:
+        first = occurrence(ir.UnknownReason.FIND_IN_MAP, "Role", 0, detail="Map")
+        second = occurrence(ir.UnknownReason.FIND_IN_MAP, "Role", 1, detail="Map")
+        elsewhere = occurrence(ir.UnknownReason.FIND_IN_MAP, "Other", 0, detail="Map")
+
+        assert len({self.name(first), self.name(second), self.name(elsewhere)}) == 3
+        assert self.name(first) == self.name(
+            occurrence(ir.UnknownReason.FIND_IN_MAP, "Role", 0, detail="Map")
+        )
+
+    def test_two_parts_that_read_the_same_attribute_are_two_names(self) -> None:
+        """A plan records an ARN and a pattern built on it as the same read."""
+        reads = (read("Role", "arn"), read("Memory", "arn"))
+        whole = occurrence(ir.UnknownReason.EXPRESSION_NOT_IN_PLAN, "P", 0, reads=reads)
+        pattern = occurrence(ir.UnknownReason.EXPRESSION_NOT_IN_PLAN, "P", 1, reads=reads)
+
+        assert self.name(whole) != self.name(pattern)
+
+    def test_each_path_below_an_unknown_part_is_a_name_of_its_own(self) -> None:
+        base = occurrence(ir.UnknownReason.TRANSFORM, "Role", 0)
+
+        names = {
+            self.name(part)
+            for part in (base, base.below(("Policies",)), base.below(("Policies", "0")))
+        }
+
+        assert names == {"unknown:Role#0", "unknown:Role#0#Policies", "unknown:Role#0#Policies#0"}
+
+    def test_the_evaluator_takes_one_name_for_one_text_and_two_names_for_two(self) -> None:
+        graph = template()
+        first = occurrence(ir.UnknownReason.FIND_IN_MAP, "Role", 0, detail="Map")
+        second = occurrence(ir.UnknownReason.FIND_IN_MAP, "Role", 1, detail="Map")
+
+        def converted(part: ir.Unknown) -> PolicyValue:
+            return policy_value(scalar(ir.Literal("arn:"), part), graph, RESOURCE).value
+
+        assert iam.texts_equal(converted(first), converted(first)) is iam.Tri.YES
+        assert iam.texts_equal(converted(first), converted(second)) is iam.Tri.MAYBE
+
+    def test_no_two_occurrences_share_a_name_whatever_their_parts_hold(self) -> None:
+        assert unknown_reference("a#b", 1) != unknown_reference("a", 1, ("b",))
+        assert unknown_reference("a", 1, ("b#c",)) != unknown_reference("a", 1, ("b", "c"))
+        assert unknown_reference("a%23b", 1) != unknown_reference("a#b", 1)
+        assert unknown_reference("a", 12) != unknown_reference("a", 1, ("2",))
+
+    @given(
+        first=st.tuples(
+            st.text(min_size=1, max_size=6),
+            st.integers(0, 30),
+            st.lists(st.text(max_size=4), max_size=3),
+        ),
+        second=st.tuples(
+            st.text(min_size=1, max_size=6),
+            st.integers(0, 30),
+            st.lists(st.text(max_size=4), max_size=3),
+        ),
+    )
+    def test_a_name_is_shared_exactly_by_equal_occurrences(
+        self, first: tuple[str, int, list[str]], second: tuple[str, int, list[str]]
+    ) -> None:
+        same_name = unknown_reference(*first) == unknown_reference(*second)
+
+        assert same_name is (first == second)
+
+    def test_what_a_template_holds_below_a_parameter_is_not_the_parameter(self) -> None:
+        """Real output: a path below a parameter is a part of its own, never ``param:``."""
+        graph = template_graph(
+            {
+                "Role": {
+                    "Type": "AWS::IAM::Role",
+                    "Properties": {"Whole": {"Ref": "Document"}, "Also": {"Ref": "Document"}},
+                }
+            },
+            Parameters={"Document": {"Type": "String"}},
+        )
+        node = graph.get_node("Role")
+        assert node is not None
+
+        def named(path: str) -> list[str]:
+            value = node.attribute(path)
+            assert isinstance(value, ir.Scalar)
+            return [
+                part.ref
+                for part in policy_value(value, graph, OTHER).value.segments
+                if isinstance(part, Unresolved)
+            ]
+
+        assert named("Whole") == named("Also") == ["param:Document"]
+        assert named("Whole.Statement.0.Action") == [""]
+        assert named("Whole.Statement.0.Resource") == [""]
+
+    def test_what_a_template_writes_twice_the_same_way_is_two_names(self) -> None:
+        lookup = {"Fn::FindInMap": ["Map", "a", "b"]}
+        graph = template_graph(
+            {"Role": {"Type": "AWS::IAM::Role", "Properties": {"A": lookup, "B": lookup}}},
+            Mappings={"Map": {"a": {"b": "c"}}},
+        )
+        node = graph.get_node("Role")
+        assert node is not None
+        first, second = node.attribute("A"), node.attribute("B")
+        assert isinstance(first, ir.Scalar) and isinstance(second, ir.Scalar)
+
+        one = policy_value(first, graph, OTHER).value
+        other = policy_value(second, graph, OTHER).value
+
+        assert str(one) == "<unknown:Role#0>" and str(other) == "<unknown:Role#1>"
+        assert policy_value(first, graph, OTHER).value == one
+
+    def test_what_a_plan_cannot_name_is_a_name_per_attribute(self) -> None:
+        """Real shape: a plan without unknown marks; each missing key is its own unknown."""
+        graph = plan_graph(
+            {
+                "planned_values": {
+                    "root_module": {
+                        "resources": [
+                            {
+                                "address": "aws_x.y",
+                                "mode": "managed",
+                                "type": "aws_x",
+                                "name": "y",
+                                "values": {"name": "y"},
+                            }
+                        ]
+                    }
+                }
+            }
+        )
+        node = graph.get_node("aws_x.y")
+        assert node is not None
+        first, second = node.attribute("arn"), node.attribute("id")
+        assert isinstance(first, ir.Scalar) and isinstance(second, ir.Scalar)
+
+        one = policy_value(first, graph, OTHER).value
+        other = policy_value(second, graph, OTHER).value
+
+        assert one != other
+        assert {str(one), str(other)} == {"<unknown:aws_x.y#0#arn>", "<unknown:aws_x.y#0#id>"}
 
 
 class TestWhatTheNamesProve:
@@ -471,6 +682,12 @@ SEGMENTS = st.one_of(
         st.sampled_from(list(ir.UnknownReason)),
         TEXT,
         st.lists(READS, max_size=3).map(tuple),
+        st.one_of(
+            st.none(),
+            st.builds(
+                ir.Occurrence, ADDRESSES, st.integers(0, 3), st.lists(TEXT, max_size=2).map(tuple)
+            ),
+        ),
     ),
 )
 SCALARS = st.lists(SEGMENTS, max_size=5).map(lambda parts: ir.Scalar(tuple(parts)))
@@ -494,5 +711,8 @@ class TestConversionNeverFails:
             if isinstance(part, Unresolved) and part.node:
                 named = split_node_reference(part.ref)
                 assert named is not None and graph.get_node(named[0]) is not None
+            if isinstance(part, Unresolved) and part.ref.startswith("unknown:"):
+                # The name of an occurrence says which part it is and promises nothing
+                assert (part.colons, part.literal, part.node) == (None, False, False)
         if found.assumptions:
             assert not found.value.is_known

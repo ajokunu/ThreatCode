@@ -25,6 +25,7 @@ from threatcode.exceptions import (
     ThreatCodeError,
     UnsupportedFormatError,
 )
+from threatcode.ir.values import ValueState
 from threatcode.parsers import (
     _REGISTRY,
     _detect_cloudformation,
@@ -1232,6 +1233,9 @@ BUCKET_JSON = json.dumps(
     }
 )
 POD_YAML = "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\nspec:\n  hostNetwork: true\n"
+BUCKET_HCL = (
+    'resource "aws_s3_bucket" "public" {\n  bucket = "assets"\n  acl    = "public-read"\n}\n'
+)
 
 # (file name, content that does not load, the parser whose input it looks like)
 UNLOADABLE: list[tuple[str, str, str | None]] = [
@@ -1397,6 +1401,7 @@ class TestByteOrderMark:
             ("pod.yaml", POD_YAML),
             (".mcp.json", '{"mcpServers": {"files": {"command": "npx", "args": ["-y", "pkg"]}}}'),
             ("Dockerfile", "FROM ubuntu:latest\nUSER root\n"),
+            ("main.tf", BUCKET_HCL),
         ],
         ids=[
             "cloudformation_json",
@@ -1404,6 +1409,7 @@ class TestByteOrderMark:
             "kubernetes",
             "mcp_config",
             "dockerfile",
+            "terraform_hcl",
         ],
     )
     def test_file_with_a_byte_order_mark_parses_like_its_twin(
@@ -1437,6 +1443,37 @@ class TestByteOrderMark:
     def test_byte_order_mark_inside_the_text_is_not_dropped(self, tmp_path: Path) -> None:
         path = _write(tmp_path / "data.json", '{"a": \ufeff1}')
         with pytest.raises(MalformedInputError, match="Invalid JSON"):
+            detect_and_parse(path)
+
+    def test_scan_reports_the_findings_of_a_terraform_file_with_a_byte_order_mark(
+        self, tmp_path: Path, run_cli: Any
+    ) -> None:
+        marked = tmp_path / "main.tf"
+        marked.write_text(BUCKET_HCL, encoding="utf-8-sig")
+        assert marked.read_bytes().startswith(b"\xef\xbb\xbf")
+
+        threats = _threats(marked, tmp_path, run_cli)
+
+        assert "S3_PUBLIC_ACCESS" in {t["rule_id"] for t in threats}
+        assert {t["resource_address"] for t in threats} == {"aws_s3_bucket.public"}
+
+    def test_a_terraform_file_with_a_byte_order_mark_resolves_like_its_twin(
+        self, tmp_path: Path
+    ) -> None:
+        """The mark is dropped before the text is read: every literal is still shown."""
+        plain = _write(tmp_path / "plain.tf", BUCKET_HCL)
+        marked = tmp_path / "marked.tf"
+        marked.write_text(BUCKET_HCL, encoding="utf-8-sig")
+
+        with_mark, without = detect_and_parse(marked), detect_and_parse(plain)
+
+        assert [r.resolved for r in with_mark.resources] == [r.resolved for r in without.resources]
+        (bucket,) = with_mark.resources
+        assert bucket.attribute_state("acl") is ValueState.KNOWN
+
+    def test_a_byte_order_mark_inside_a_terraform_file_is_not_dropped(self, tmp_path: Path) -> None:
+        path = _write(tmp_path / "main.tf", BUCKET_HCL.replace("bucket =", "\ufeffbucket ="))
+        with pytest.raises(ParseError, match="Failed to parse HCL file"):
             detect_and_parse(path)
 
 

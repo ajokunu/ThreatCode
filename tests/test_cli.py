@@ -22,12 +22,12 @@ from threatcode.cli import (
 )
 from threatcode.models.report import (
     NotEvaluable,
+    NotEvaluableClass,
     NotEvaluableKind,
     NotEvaluableReason,
     ThreatReport,
 )
 from threatcode.models.threat import Severity
-from threatcode.scanner.fs import INPUT_NOT_ANALYZED, OUTSIDE_THE_INPUT
 
 if TYPE_CHECKING:
     from tests.conftest import FakeLLMServer
@@ -417,42 +417,26 @@ class TestScanExitCodeFunction:
         assert code == expected
 
     @pytest.mark.parametrize("reason", list(NotEvaluableReason), ids=lambda r: r.value)
-    def test_every_reason_is_in_exactly_one_class(self, reason: NotEvaluableReason) -> None:
-        """A reason added later has to be put in one of the two sets, deliberately."""
-        assert (reason in INPUT_NOT_ANALYZED) != (reason in OUTSIDE_THE_INPUT)
-
-    @pytest.mark.parametrize("reason", list(NotEvaluableReason), ids=lambda r: r.value)
     def test_only_input_that_was_not_analyzed_ends_the_scan(
         self, reason: NotEvaluableReason
     ) -> None:
+        """The class of the reason decides (``NotEvaluableReason.reason_class``)."""
         report = ThreatReport(not_evaluable=[_gap(reason)])
         code = _scan_exit_code(report, has_findings=False, allow_unanalyzed=False)
-        assert code == (EXIT_INCOMPLETE_SCAN if reason in INPUT_NOT_ANALYZED else 0)
-
-    def test_the_two_classes_are_the_ones_the_decision_names(self) -> None:
-        """Input present but not analyzed, against an answer outside the input."""
-        assert INPUT_NOT_ANALYZED == {
-            NotEvaluableReason.PROPERTIES_UNREADABLE,
-            NotEvaluableReason.RESOLUTION_TRUNCATED,
-            NotEvaluableReason.NORMALIZATION_FAILED,
-            NotEvaluableReason.EVALUATION_LIMIT,
-            NotEvaluableReason.ANALYSIS_ERROR,
-        }
-        assert {
-            NotEvaluableReason.MANAGED_POLICY_NOT_VENDORED,
-            NotEvaluableReason.MANAGED_POLICY_UNKNOWN,
-            NotEvaluableReason.ROLE_NOT_IN_INPUT,
-            NotEvaluableReason.POLICY_OPAQUE,
-        } <= OUTSIDE_THE_INPUT
+        expected = reason.reason_class is NotEvaluableClass.INPUT_NOT_ANALYZED
+        assert code == (EXIT_INCOMPLETE_SCAN if expected else 0)
 
     def test_a_reason_nobody_classified_ends_the_scan(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """An unexplained gap must not read as a complete scan."""
-        from threatcode.scanner import fs
+        from threatcode.models import report as report_model
 
         reason = NotEvaluableReason.POLICY_OPAQUE
-        monkeypatch.setattr(fs, "OUTSIDE_THE_INPUT", OUTSIDE_THE_INPUT - {reason})
+        unlisted = {
+            key: kind for key, kind in report_model._REASON_CLASSES.items() if key is not reason
+        }
+        monkeypatch.setattr(report_model, "_REASON_CLASSES", unlisted)
         report = ThreatReport(not_evaluable=[_gap(reason)])
         code = _scan_exit_code(report, has_findings=False, allow_unanalyzed=False)
         assert code == EXIT_INCOMPLETE_SCAN
@@ -478,25 +462,44 @@ class TestScanExitCode:
         ("flags", "expected"),
         [
             ([], 3),
+            (["--min-severity", "low"], 3),
             (["--min-severity", "critical"], 3),
             (["--allow-unanalyzed"], 1),
+            # The rules are evaluated on the queue as on one that sets nothing: what
+            # they find is at least low, and nothing of it is critical
+            (["--allow-unanalyzed", "--min-severity", "low"], 1),
             (["--allow-unanalyzed", "--min-severity", "critical"], 0),
             (["--scanners", "misconfig,secret"], 3),
+            (["--scanners", "misconfig,secret", "--min-severity", "low"], 3),
             (["--scanners", "misconfig,secret", "--min-severity", "critical"], 3),
             (["--scanners", "misconfig,secret", "--allow-unanalyzed"], 1),
             (
                 ["--scanners", "misconfig,secret", "--allow-unanalyzed", "--min-severity", "low"],
+                1,
+            ),
+            (
+                [
+                    "--scanners",
+                    "misconfig,secret",
+                    "--allow-unanalyzed",
+                    "--min-severity",
+                    "critical",
+                ],
                 0,
             ),
         ],
         ids=[
             "gap",
+            "gap_filtered_low",
             "gap_filtered",
             "allowed",
+            "allowed_filtered_low",
             "allowed_filtered",
             "multi_scanner",
+            "multi_scanner_filtered_low",
             "multi_scanner_filtered",
             "multi_scanner_allowed",
+            "multi_scanner_allowed_filtered_low",
             "multi_scanner_allowed_filtered",
         ],
     )
@@ -515,6 +518,7 @@ class TestScanExitCode:
                 "address": "Queue",
                 "kind": "resource",
                 "reason": "properties_unreadable",
+                "reason_class": "input_not_analyzed",
                 "detail": "Properties is not a mapping",
             }
         ]

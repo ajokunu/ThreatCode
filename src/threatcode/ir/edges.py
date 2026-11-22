@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
+from threatcode.ir.values import Certainty
+
 
 class EdgeType(str, Enum):
     DEPENDENCY = "dependency"
@@ -21,6 +23,10 @@ class InfraEdge:
     target: str
     edge_type: EdgeType
     metadata: dict[str, Any] = field(default_factory=dict)
+    # Whether the edge is there for certain once the input is deployed. Conditional
+    # when the dependency behind it is (see ParsedResource.dependency_certainty), or
+    # when one of its two nodes exists only under a condition.
+    certainty: Certainty = Certainty.DEFINITE
 
     @property
     def crosses_trust_boundary(self) -> bool:

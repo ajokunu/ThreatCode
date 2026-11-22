@@ -166,7 +166,6 @@ def scan(
     from threatcode.ir.graph import InfraGraph
     from threatcode.models.threat import Severity
     from threatcode.parsers import detect_and_parse, require_resources
-    from threatcode.scanner.fs import list_not_evaluable_resources
 
     scanner_list = [s.strip() for s in scanners.split(",") if s.strip()]
     valid_scanners = {"misconfig", "secret", "vuln", "license"}
@@ -231,9 +230,8 @@ def scan(
             click.echo(f"Error during analysis: {type(e).__name__}: {e}", err=True)
             sys.exit(1)
 
-        # Both read the report as the engine returned it: the severity filter below
-        # drops findings they count
-        list_not_evaluable_resources(report)
+        # Read from the report as the engine returned it: the severity filter below
+        # drops findings it counts
         agent_line = _agent_summary_line(report)
         misconfig_report = report
 
@@ -961,9 +959,9 @@ def _scan_exit_code(report: ThreatReport, *, has_findings: bool, allow_unanalyze
     ``repo`` when a file could not be analyzed: the result is neither clean nor a full
     list of what is wrong. ``allow_unanalyzed`` turns that off and leaves 0 and 1.
 
-    What decides is ``ThreatReport.not_evaluable``, and of its entries only those whose
-    reason says the input was present and could not be analyzed
-    (``threatcode.scanner.fs.leaves_scan_incomplete``): properties that cannot be read,
+    What decides is ``ThreatReport.incomplete``: whether ``not_evaluable`` holds an
+    entry whose reason says the input was present and could not be analyzed
+    (``threatcode.models.report.NotEvaluableClass``): properties that cannot be read,
     a budget that ran out, an analysis that failed. An entry whose answer lies outside
     the input (a managed policy that is not vendored, a role of another stack, a policy
     computed when the plan is applied) is reported and never ends a scan with this
@@ -980,9 +978,7 @@ def _scan_exit_code(report: ThreatReport, *, has_findings: bool, allow_unanalyze
     the ones that leave the scan incomplete under ``resources_not_evaluable``, and
     ``_scan_is_incomplete`` is true when that count is not zero.
     """
-    from threatcode.scanner.fs import unanalyzed
-
-    if not allow_unanalyzed and unanalyzed(report.not_evaluable):
+    if not allow_unanalyzed and report.incomplete:
         return EXIT_INCOMPLETE_SCAN
     return 1 if has_findings else 0
 
@@ -1031,12 +1027,7 @@ def _agent_summary_line(report: ThreatReport) -> str | None:
 
 def _unanalyzed_in_report(report: ThreatReport) -> list[tuple[str, str, str]]:
     """What ``_not_evaluated_line`` names for a report: address, kind and reason."""
-    from threatcode.scanner.fs import unanalyzed
-
-    return [
-        (entry.address, entry.kind.value, entry.reason.value)
-        for entry in unanalyzed(report.not_evaluable)
-    ]
+    return [(entry.address, entry.kind.value, entry.reason.value) for entry in report.unanalyzed()]
 
 
 def _unanalyzed_in_result(result: dict[str, Any]) -> list[tuple[str, str, str]]:

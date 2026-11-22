@@ -21,6 +21,7 @@ from threatcode.models.report import (
     AggregatedReach,
     EntryKind,
     NotEvaluable,
+    NotEvaluableClass,
     NotEvaluableKind,
     NotEvaluableReason,
     Reach,
@@ -588,6 +589,7 @@ class TestBlastRadius:
                     "address": "InterpreterRole",
                     "kind": "role",
                     "reason": "managed_policy_not_vendored",
+                    "reason_class": "outside_the_input",
                     "detail": "arn:aws:iam::aws:policy/SomePolicy",
                 }
             ],
@@ -668,6 +670,7 @@ class TestReport:
                 "address": "UploadsBucket",
                 "kind": "resource",
                 "reason": "properties_unreadable",
+                "reason_class": "input_not_analyzed",
                 "detail": "",
             }
         ]
@@ -682,27 +685,48 @@ class TestReport:
 
         assert list(report.to_dict())[-3:] == ["threats", "agent_blast_radius", "not_evaluable"]
 
-    def test_a_report_that_lists_a_gap_is_incomplete(self) -> None:
+    def test_a_report_that_lists_input_that_was_not_analyzed_is_incomplete(self) -> None:
         report = self.report()
-        report.not_evaluable.append(
-            NotEvaluable("Role", NotEvaluableKind.ROLE, NotEvaluableReason.POLICY_OPAQUE)
+        cut_short = NotEvaluable(
+            "Role", NotEvaluableKind.ROLE, NotEvaluableReason.RESOLUTION_TRUNCATED
         )
+        report.not_evaluable.append(cut_short)
 
         assert report.incomplete
+        assert report.unanalyzed() == [cut_short]
+
+    def test_a_gap_whose_answer_lies_outside_the_input_leaves_the_report_complete(self) -> None:
+        """It is listed and serialized all the same; it is not a reason to fail a scan."""
+        report = self.report()
+        outside = NotEvaluable("Role", NotEvaluableKind.ROLE, NotEvaluableReason.POLICY_OPAQUE)
+        report.not_evaluable.append(outside)
+
+        assert not report.incomplete
+        assert report.unanalyzed() == []
+        assert report.to_dict()["not_evaluable"] == [outside.to_dict()]
+
+    def test_one_entry_of_the_first_class_among_others_makes_the_report_incomplete(self) -> None:
+        report = self.report()
+        outside = NotEvaluable("A", NotEvaluableKind.ROLE, NotEvaluableReason.ROLE_NOT_IN_INPUT)
+        limit = NotEvaluable("B", NotEvaluableKind.ROLE, NotEvaluableReason.EVALUATION_LIMIT)
+        report.not_evaluable.extend([outside, limit])
+
+        assert report.incomplete
+        assert report.unanalyzed() == [limit]
 
     def test_a_severity_filter_does_not_make_a_report_complete(self) -> None:
         """The info finding about a gap can be filtered out; the gap stays on the report."""
         report = self.report()
         report.add(threat(severity=Severity.INFO, rule_id=ROLE_NOT_EVALUABLE_RULE_ID))
         report.not_evaluable.append(
-            NotEvaluable("Role", NotEvaluableKind.ROLE, NotEvaluableReason.POLICY_OPAQUE)
+            NotEvaluable("Role", NotEvaluableKind.ROLE, NotEvaluableReason.EVALUATION_LIMIT)
         )
 
         report.threats = report.filter_by_severity(Severity.LOW)
 
         assert report.threats == []
         assert report.incomplete
-        assert report.to_dict()["not_evaluable"][0]["reason"] == "policy_opaque"
+        assert report.to_dict()["not_evaluable"][0]["reason"] == "evaluation_limit"
 
     def test_reports_do_not_share_their_lists(self) -> None:
         first, second = self.report(), self.report()
@@ -719,6 +743,94 @@ class TestReport:
 
         assert len(values) == len(set(values))
         assert all(value == value.lower() and " " not in value for value in values)
+
+
+class TestReasonClasses:
+    """The two classes of "not evaluable", said in one place: on the reason itself."""
+
+    INPUT_NOT_ANALYZED = {
+        NotEvaluableReason.PROPERTIES_UNREADABLE,
+        NotEvaluableReason.RESOLUTION_TRUNCATED,
+        NotEvaluableReason.NORMALIZATION_FAILED,
+        NotEvaluableReason.EVALUATION_LIMIT,
+        NotEvaluableReason.ANALYSIS_ERROR,
+    }
+    OUTSIDE_THE_INPUT = {
+        NotEvaluableReason.REWRITTEN_BY_TRANSFORM,
+        NotEvaluableReason.ROLE_NOT_IN_INPUT,
+        NotEvaluableReason.ROLE_REFERENCE_UNKNOWN,
+        NotEvaluableReason.POLICY_OPAQUE,
+        NotEvaluableReason.TRUST_POLICY_OPAQUE,
+        NotEvaluableReason.BOUNDARY_OPAQUE,
+        NotEvaluableReason.MANAGED_POLICY_NOT_VENDORED,
+        NotEvaluableReason.MANAGED_POLICY_UNKNOWN,
+        NotEvaluableReason.ATTACHMENT_UNRESOLVED,
+    }
+
+    def test_the_two_classes_are_the_ones_the_decision_names(self) -> None:
+        """Input present but not analyzed, against an answer outside the input."""
+        by_class = {
+            kind: {reason for reason in NotEvaluableReason if reason.reason_class is kind}
+            for kind in NotEvaluableClass
+        }
+
+        assert by_class == {
+            NotEvaluableClass.INPUT_NOT_ANALYZED: self.INPUT_NOT_ANALYZED,
+            NotEvaluableClass.OUTSIDE_THE_INPUT: self.OUTSIDE_THE_INPUT,
+        }
+        assert [kind.value for kind in NotEvaluableClass] == [
+            "input_not_analyzed",
+            "outside_the_input",
+        ]
+
+    @pytest.mark.parametrize("reason", list(NotEvaluableReason), ids=lambda r: r.value)
+    def test_every_reason_is_given_its_class_and_not_left_to_the_default(
+        self, reason: NotEvaluableReason
+    ) -> None:
+        """A reason added later has to be put in the table, deliberately."""
+        from threatcode.models import report
+
+        assert reason in report._REASON_CLASSES
+
+    @pytest.mark.parametrize("reason", list(NotEvaluableReason), ids=lambda r: r.value)
+    def test_only_input_that_was_not_analyzed_leaves_a_scan_incomplete(
+        self, reason: NotEvaluableReason
+    ) -> None:
+        entry = NotEvaluable("Thing", NotEvaluableKind.ROLE, reason)
+        report = ThreatReport(not_evaluable=[entry])
+        expected = reason in self.INPUT_NOT_ANALYZED
+
+        assert reason.leaves_scan_incomplete is expected
+        assert entry.leaves_scan_incomplete is expected
+        assert report.incomplete is expected
+        assert entry.to_dict()["reason_class"] == reason.reason_class.value
+
+    def test_a_reason_nobody_classified_leaves_the_scan_incomplete(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An unexplained gap must not read as a complete scan."""
+        from threatcode.models import report
+
+        reason = NotEvaluableReason.POLICY_OPAQUE
+        assert not reason.leaves_scan_incomplete
+        unlisted = {key: kind for key, kind in report._REASON_CLASSES.items() if key is not reason}
+        monkeypatch.setattr(report, "_REASON_CLASSES", unlisted)
+
+        assert reason.reason_class is NotEvaluableClass.INPUT_NOT_ANALYZED
+        assert ThreatReport(
+            not_evaluable=[NotEvaluable("R", NotEvaluableKind.ROLE, reason)]
+        ).incomplete
+
+    def test_the_class_is_written_between_the_reason_and_the_detail(self) -> None:
+        entry = NotEvaluable("R", NotEvaluableKind.ROLE, NotEvaluableReason.ROLE_NOT_IN_INPUT, "d")
+
+        assert entry.to_dict() == {
+            "address": "R",
+            "kind": "role",
+            "reason": "role_not_in_input",
+            "reason_class": "outside_the_input",
+            "detail": "d",
+        }
 
 
 def test_a_frozen_path_cannot_be_changed_into_an_invalid_one() -> None:

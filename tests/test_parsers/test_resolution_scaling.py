@@ -48,20 +48,29 @@ from tests.test_parsers.terraform_plans import (
     planned,
     refs,
 )
-from threatcode.ir.values import (
+from tests.test_parsers.work_count import counted, most_calls
+from threatcode.ir._build import (
     BASE_BUDGET,
-    AnyInstance,
-    Certainty,
-    NodeAttribute,
+    BUDGET_PER_INPUT_VALUE,
+    Complete,
     ResolutionBudget,
-    Scalar,
-    Unfollowed,
-    ValueState,
     budget_for,
+    count_distinct_values,
     scalar,
     text_scalar,
 )
-from threatcode.ir.values import Literal as LiteralSegment
+from threatcode.ir.values import (
+    AnyInstance,
+    Certainty,
+    Choice,
+    NodeAttribute,
+    Scalar,
+    Unfollowed,
+    ValueState,
+)
+from threatcode.ir.values import (
+    Literal as LiteralSegment,
+)
 from threatcode.parsers.base import ParsedOutput, ParsedResource
 from threatcode.parsers.cloudformation import CloudFormationParser
 from threatcode.parsers.cloudformation_refs import TemplateResolver
@@ -158,7 +167,8 @@ def assert_linear_units(units: Callable[[int], int], size: int) -> None:
 
 def template_units(properties: Any) -> int:
     budget = ResolutionBudget(10**12)
-    TemplateResolver({"Resources": {"Bucket": {}}}, budget).resolve_properties(properties)
+    resolver = TemplateResolver({"Resources": {"Bucket": {}}}, budget)
+    resolver.resolve_properties(properties, "Role", Complete.STATED_IN_FULL)
     assert not budget.exhausted
     return budget.spent
 
@@ -593,3 +603,181 @@ class TestLongChains:
         # The first sixteen modules are within the limit; the others say why they are not
         assert len(cut) == 400 - 16
         assert "resolution_truncated" not in parsed.metadata
+
+
+# -- Work that once hid from the budget ----------------------------------------------------------
+#
+# The two inputs below took minutes while the budget saw almost nothing of it: the
+# work was in comparisons that no unit was charged for. They are held to two bounds
+# that need no clock: the units the budget charges (steps), which are linear in the
+# input, and the calls the interpreter makes, which may be at most a fixed number per
+# step (tests/test_parsers/work_count.py). ``counted`` stops a run that makes more
+# calls than that, so neither test can run away.
+
+
+def linear_steps(document: Any) -> int:
+    """The steps an input may cost when nothing in it multiplies: those per input value."""
+    return BUDGET_PER_INPUT_VALUE * count_distinct_values(document)
+
+
+def nested_conditions(depth: int, width: int) -> Json:
+    """Fn::If nested ``depth`` deep; the branches are long lists that differ at their end."""
+    node: Any = ["tail"]
+    for level in range(depth):
+        node = {"Fn::If": ["Condition", ["x"] * width + [f"end{level}"], node]}
+    return {
+        "Conditions": {"Condition": {"Fn::Equals": ["a", "b"]}},
+        "Resources": {"Role": {"Type": "AWS::IAM::Role", "Properties": {"Value": node}}},
+    }
+
+
+def blocks_with_their_own_constants(planned_blocks: int, config_blocks: int, members: int) -> Json:
+    """One resource whose planned set blocks fit none of many configuration blocks.
+
+    Every configuration block sets a constant under a name of its own, so each is a
+    shape of its own to look a planned block up by, and every planned block holds a
+    long list under the one name they all share.
+    """
+    blocks_planned = [
+        {"k": [f"v{member}" for member in range(members)], "n": index}
+        for index in range(planned_blocks)
+    ]
+    blocks_config = [{"k": const("x"), f"u{index}": const("y")} for index in range(config_blocks)]
+    return plan(
+        [planned("aws_security_group", "sg", ingress=blocks_planned)],
+        [block("aws_security_group", "sg", expressions={"ingress": blocks_config})],
+        changes=[change("aws_security_group.sg", {"id": True})],
+    )
+
+
+class TestNestedConditions:
+    def test_long_branches_that_differ_at_their_end_cost_what_they_hold(self) -> None:
+        # 90 levels of 2,400 members, 1 MB, took 46 seconds: every option was compared
+        # with every other, member by member, at every level
+        document = nested_conditions(60, 300)
+        values = count_distinct_values(document)
+        with counted(most_calls(2 * values, values)) as work:
+            parsed = cloudformation(document)
+        steps = parsed.metadata["resolution_steps"]
+        assert steps <= 2 * values
+        assert work.calls <= most_calls(steps, values)
+        value = only(parsed, "Role").attribute("Value")
+        assert isinstance(value, Choice) and len(value.options) == 61
+        assert "resolution_truncated" not in parsed.metadata
+
+    def test_units_grow_with_the_width_of_the_branches(self) -> None:
+        def units(size: int) -> int:
+            document = nested_conditions(30, size)
+            return template_units(document["Resources"]["Role"]["Properties"])
+
+        assert_linear_units(units, 200)
+
+    def test_branches_that_agree_are_one_option(self) -> None:
+        same = {"Fn::If": ["Condition", ["x"] * 50, ["x"] * 50]}
+        resolver = TemplateResolver({"Resources": {}}, ResolutionBudget(10_000))
+        value = resolver.resolve_properties({"Value": same}, "Role", Complete.STATED_IN_FULL).get(
+            "Value"
+        )
+        assert isinstance(value, Choice) and len(value.options) == 1
+
+
+class TestBlockPairingCost:
+    def test_many_configuration_blocks_with_constants_of_their_own(self) -> None:
+        # 200 planned blocks, 2,000 configuration blocks and a list of 1,000 members,
+        # 1.7 MB, took 111 seconds: the list was written out for comparison once per
+        # planned block and configuration block
+        document = blocks_with_their_own_constants(60, 600, 300)
+        values = count_distinct_values(document)
+        with counted(most_calls(linear_steps(document), values)) as work:
+            parsed = terraform(document)
+        steps = parsed.metadata["resolution_steps"]
+        assert steps <= linear_steps(document)
+        assert work.calls <= most_calls(steps, values)
+        group = only(parsed, "aws_security_group.sg")
+        assert group.attribute_state("ingress.0.k.299") is ValueState.KNOWN
+        assert not group.truncated
+
+    def test_units_grow_with_the_number_of_blocks(self) -> None:
+        assert_linear_units(
+            lambda size: plan_units(blocks_with_their_own_constants(size, 4 * size, 20)), 40
+        )
+
+    def test_a_long_constant_is_written_out_once_for_all_instances(self) -> None:
+        # 200 instances of a block whose nested block sets a list of 2,000 members: the
+        # constant belongs to the configuration, which the instances share
+        instances, members = 200, 2_000
+        constant = [f"m{member}" for member in range(members)]
+        document = plan(
+            [
+                planned("aws_x", "y", key=index, rule=[{"k": list(constant), "n": index}])
+                for index in range(instances)
+            ],
+            [
+                block(
+                    "aws_x",
+                    "y",
+                    count_expression=const(instances),
+                    expressions={"rule": [{"k": const(constant)}]},
+                )
+            ],
+            changes=[change(address("aws_x", "y", index), {}) for index in range(instances)],
+        )
+        steps = plan_units(document)
+        # Each instance writes out its own planned list and reads it, two steps per
+        # member; the constant is written out once, not once per instance
+        assert steps <= 2.5 * instances * members
+        assert steps <= linear_steps(document)
+
+    def test_a_planned_block_is_written_out_once_for_all_it_is_compared_with(self) -> None:
+        # One block with 100 nested configuration blocks and 100 nested planned blocks
+        # that each hold a list of 200 members: every nested configuration block is
+        # compared with every nested planned block
+        nested, members = 100, 200
+
+        def members_of(index: int) -> list[str]:
+            return [f"v{index}-{member}" for member in range(members)]
+
+        # Each nested configuration block fits one planned block, which is found by
+        # comparing it with the planned blocks before that one
+        planned_nested = [{"k": members_of(index)} for index in range(nested)]
+        config_nested = [{"k": const(members_of(index))} for index in range(nested)]
+        document = plan(
+            [planned("aws_x", "y", rule=[{"port": 22, "match": planned_nested}])],
+            [
+                block(
+                    "aws_x",
+                    "y",
+                    expressions={"rule": [{"port": const(22), "match": config_nested}]},
+                )
+            ],
+            changes=[change("aws_x.y", {})],
+        )
+        steps = plan_units(document)
+        assert steps <= linear_steps(document)
+
+    def test_blocks_that_all_fit_each_other_are_charged_per_pair(self) -> None:
+        # Every planned block fits every configuration block: the pairs are the result,
+        # and the budget pays for each of them
+        size = 40
+        blocks_planned = [{"port": 22} for _ in range(size)]
+        blocks_config = [
+            {"port": const(22), "security_groups": refs("aws_security_group.a.id")}
+            for _ in range(size)
+        ]
+        document = plan(
+            [
+                planned("aws_security_group", "a"),
+                planned("aws_network_acl", "acl", rule=blocks_planned),
+            ],
+            [
+                block("aws_security_group", "a"),
+                block("aws_network_acl", "acl", expressions={"rule": blocks_config}),
+            ],
+            changes=[change("aws_network_acl.acl", {"rule": [{"security_groups": True}] * size})],
+        )
+        values = count_distinct_values(document)
+        with counted(most_calls(BASE_BUDGET, values)) as work:
+            parsed = terraform(document)
+        steps = parsed.metadata["resolution_steps"]
+        assert size * size <= steps
+        assert work.calls <= most_calls(steps, values)

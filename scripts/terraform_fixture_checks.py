@@ -23,10 +23,21 @@ are the same block to it. What is not on a list here is refused:
 - data sources: only the types in ``ALLOWED_DATA_SOURCES``, which are computed locally;
 - resources: only types of the ``aws`` provider, with no provisioner;
 - providers: exactly one ``provider "aws"`` block, in the root ``main.tf``, with every
-  ``skip_*`` switch set to true and no credentials; ``required_providers`` may name
-  ``aws`` from ``hashicorp/aws`` and nothing else, written in the one form
-  ``aws = { source = "hashicorp/aws", version = "..." }``;
+  ``skip_*`` switch set to true and nothing but the arguments of
+  ``ALLOWED_PROVIDER_ARGUMENTS`` (no credentials, no proxy, no endpoint, no nested
+  block); ``required_providers`` may name ``aws`` from ``hashicorp/aws`` and nothing
+  else, written in the one form ``aws = { source = "hashicorp/aws", version = "..." }``;
+  a ``provider`` meta-argument may only say ``aws``, and a module takes no
+  ``providers`` argument;
 - modules: only local directories below the fixture (``./name``, with no ``..`` in it);
+- functions: only the ones in ``ALLOWED_FUNCTIONS``, which compute a value from their
+  arguments and nothing else. A fixture is committed, so a function that reads a file
+  (``file``, ``templatefile``, ``fileset``), a path of this machine (``abspath``,
+  ``pathexpand``), the clock or a random source would put what it reads into the
+  repository. They are looked for in every argument of every block, also inside the
+  ``${...}`` and ``%{...}`` of a string;
+- names of the run: ``path.module``, ``path.root``, ``path.cwd`` and
+  ``terraform.workspace`` are refused for the same reason;
 - no backend and no cloud block.
 
 The reader here is not Terraform's, so the check is only as good as their agreement on
@@ -105,6 +116,52 @@ SKIPS = (
 # Provider arguments and blocks that configure credentials, by the start of their name
 CREDENTIALS = ("profile", "access_key", "secret_key", "token", "assume_role", "shared_")
 
+# Everything a provider block may hold: the region and the switches above. A proxy, a
+# CA bundle or an endpoint would decide where the provider connects to; nothing else is
+# needed to plan offline, so nothing else is allowed.
+ALLOWED_PROVIDER_ARGUMENTS = frozenset(("region",) + SKIPS)
+
+# The functions a fixture may call. Each computes its result from its arguments alone:
+# none reads a file, a directory, the environment, the clock or a random source.
+ALLOWED_FUNCTIONS = frozenset(
+    {
+        "coalesce",
+        "compact",
+        "concat",
+        "contains",
+        "distinct",
+        "element",
+        "flatten",
+        "format",
+        "join",
+        "jsondecode",
+        "jsonencode",
+        "keys",
+        "length",
+        "lookup",
+        "lower",
+        "merge",
+        "range",
+        "replace",
+        "split",
+        "substr",
+        "tolist",
+        "tomap",
+        "toset",
+        "tostring",
+        "upper",
+        "values",
+        "zipmap",
+    }
+)
+
+# What is written like a call in a type constraint: list(string), object({...})
+TYPE_CONSTRUCTORS = frozenset({"list", "map", "object", "optional", "set", "tuple"})
+
+# Names that stand for the machine or the run a plan is made on, and not for anything
+# the sources state: path.module, path.root, path.cwd, terraform.workspace
+RUN_NAMES = frozenset({"path", "terraform"})
+
 # The parts of ``terraform show -json`` that differ between two runs over the same
 # sources, and how. Two plans are the same fixture if they are equal without these.
 VARIES_BETWEEN_RUNS = {
@@ -143,6 +200,8 @@ class Token:
     text: str
     line: int
     literal: bool = True
+    # For a string: the tokens of the expressions inside its ``${...}`` and ``%{...}``
+    inner: tuple[Token, ...] = ()
 
 
 @dataclass
@@ -199,7 +258,7 @@ def scan(text: str) -> tuple[list[Token], list[str]]:
             line += text.count("\n", position, end)
             position = end
         elif char == '"':
-            end, content, decoded = _string(text, position)
+            end, content, decoded, spans = _string(text, position)
             if not decoded:
                 problems.append(
                     f'line {line}: only the escapes \\n, \\r, \\t, \\" and \\\\ are allowed in '
@@ -208,7 +267,13 @@ def scan(text: str) -> tuple[list[Token], list[str]]:
             if end < 0:
                 problems.append(f"line {line}: a string that does not end on its line")
                 end = _line_end(text, position)
-            tokens.append(Token("string", content or "", line, content is not None))
+            inner: list[Token] = []
+            for first, last in spans:
+                # What stands inside a template sequence is an expression of its own
+                found, refused = scan(text[first:last])
+                inner.extend(Token(t.kind, t.text, line, t.literal, t.inner) for t in found)
+                problems.extend(f"line {line}:{problem.split(':', 1)[1]}" for problem in refused)
+            tokens.append(Token("string", content or "", line, content is not None, tuple(inner)))
             position = end
         elif text.startswith("<<", position):
             problems.append(
@@ -241,26 +306,29 @@ def _line_end(text: str, position: int) -> int:
     return len(text) if end < 0 else end
 
 
-def _string(text: str, start: int) -> tuple[int, str | None, bool]:
+def _string(text: str, start: int) -> tuple[int, str | None, bool, list[tuple[int, int]]]:
     """Read a quoted string that opens at ``start``.
 
     Return the position after its closing quote, or -1 if it does not end on the line
-    it starts on; its content, or None if it holds a template sequence; and whether
+    it starts on; its content, or None if it holds a template sequence; whether
     every backslash escape in it, and in the strings of its template sequences, is one
-    of ``ESCAPES``. Only then is the content the text that HCL reads: any other escape
-    is stepped over as the character after the backslash, and the caller refuses it.
+    of ``ESCAPES``; and where the inside of each of its template sequences starts and
+    ends. Only with every escape known is the content the text that HCL reads: any
+    other escape is stepped over as the character after the backslash, and the caller
+    refuses it.
     """
     position = start + 1
     length = len(text)
     content: list[str] = []
     literal = True
     decoded = True
+    spans: list[tuple[int, int]] = []
     while position < length:
         char = text[position]
         if char == "\n":
-            return -1, None, decoded
+            return -1, None, decoded, spans
         if char == '"':
-            return position + 1, "".join(content) if literal else None, decoded
+            return position + 1, "".join(content) if literal else None, decoded, spans
         if char == "\\" and position + 1 < length and text[position + 1] != "\n":
             escaped = text[position + 1]
             if escaped not in ESCAPES:
@@ -273,14 +341,16 @@ def _string(text: str, start: int) -> tuple[int, str | None, bool]:
             position += 3
         elif char in "$%" and text.startswith("{", position + 1):
             literal = False
-            position, inner_decoded = _template(text, position + 2)
+            inside = position + 2
+            position, inner_decoded = _template(text, inside)
             decoded = decoded and inner_decoded
             if position < 0:
-                return -1, None, decoded
+                return -1, None, decoded, spans
+            spans.append((inside, position - 1))
         else:
             content.append(char)
             position += 1
-    return -1, None, decoded
+    return -1, None, decoded, spans
 
 
 def _template(text: str, position: int) -> tuple[int, bool]:
@@ -299,7 +369,7 @@ def _template(text: str, position: int) -> tuple[int, bool]:
         if char in "\n#" or text.startswith(("//", "/*", "<<"), position):
             return -1, decoded
         if char == '"':
-            position, _, inner_decoded = _string(text, position)
+            position, _, inner_decoded, _ = _string(text, position)
             decoded = decoded and inner_decoded
             if position < 0:
                 return -1, decoded
@@ -418,6 +488,8 @@ def check_sources(root: Path) -> list[str]:
             if statement.kind == "provider":
                 providers += 1
             found.extend(_check_block(statement, name))
+            found.extend(_check_expressions(statement))
+            found.extend(_check_provider_choice(statement))
             found.extend(
                 f"line {inner.line}: a {inner.kind} block inside a {statement.kind} block"
                 for inner in _blocks_below(statement)
@@ -455,6 +527,75 @@ def _check_block(block: Block, file_name: str) -> list[str]:
     elif kind == "provider":
         return _check_provider(block, shown, file_name)
     return []
+
+
+def _check_expressions(block: Block) -> list[str]:
+    """Say what the arguments of a block, at any depth, call or name that is not allowed."""
+    problems: list[str] = []
+    pending = [block]
+    while pending:
+        current = pending.pop()
+        for statement in current.body:
+            if isinstance(statement, Block):
+                pending.append(statement)
+            else:
+                problems.extend(_check_expression(statement.value))
+    return problems
+
+
+def _check_expression(tokens: list[Token] | tuple[Token, ...]) -> list[str]:
+    """The functions and names of one expression that are on no list.
+
+    A call is a name followed by an opening parenthesis. The expressions inside the
+    template sequences of a string are read the same way.
+    """
+    problems: list[str] = []
+    count = len(tokens)
+    for index, token in enumerate(tokens):
+        if token.kind == "string" and token.inner:
+            problems.extend(_check_expression(token.inner))
+        if token.kind != "ident":
+            continue
+        before = tokens[index - 1] if index else None
+        after = tokens[index + 1] if index + 1 < count else None
+        follows_dot = before is not None and (before.kind, before.text) == ("punct", ".")
+        if after is not None and (after.kind, after.text) == ("punct", "("):
+            if token.text not in ALLOWED_FUNCTIONS and token.text not in TYPE_CONSTRUCTORS:
+                problems.append(
+                    f"line {token.line}: the function {token.text} is not allowed (only "
+                    "functions that compute from their arguments are; one that reads a "
+                    "file, a path, the environment or the clock is not)"
+                )
+        elif (
+            token.text in RUN_NAMES
+            and not follows_dot
+            and after is not None
+            and (after.kind, after.text) == ("punct", ".")
+        ):
+            problems.append(
+                f"line {token.line}: {token.text}.* names the machine or the run a plan "
+                "is made on and is not allowed"
+            )
+    return problems
+
+
+def _check_provider_choice(block: Block) -> list[str]:
+    """A ``provider`` meta-argument may only say ``aws``; a module takes no ``providers``."""
+    problems: list[str] = []
+    for statement in block.body:
+        if not isinstance(statement, Attribute):
+            continue
+        if statement.name == "providers" and block.kind == "module":
+            problems.append(
+                f"line {statement.line}: a providers argument on a module is not allowed"
+            )
+        elif statement.name == "provider" and block.kind in ("resource", "data"):
+            if [(token.kind, token.text) for token in statement.value] != [("ident", PROVIDER)]:
+                problems.append(
+                    f"line {statement.line}: the provider argument of a {block.kind} may only "
+                    f"be {PROVIDER}"
+                )
+    return problems
 
 
 def _blocks_below(block: Block) -> list[Block]:
@@ -564,6 +705,14 @@ def _check_provider(block: Block, shown: str, file_name: str) -> list[str]:
     names = [s.name if isinstance(s, Attribute) else s.kind for s in block.body]
     if any(name.startswith(CREDENTIALS) for name in names):
         problems.append("the provider block must not configure credentials")
+    for statement in block.body:
+        name = statement.name if isinstance(statement, Attribute) else statement.kind
+        if isinstance(statement, Block) or name not in ALLOWED_PROVIDER_ARGUMENTS:
+            if not name.startswith(CREDENTIALS):
+                problems.append(
+                    f"line {statement.line}: the provider block may only set region and the "
+                    f"skip switches, not {name or '(not a plain name)'}"
+                )
     return problems
 
 

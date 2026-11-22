@@ -10,6 +10,17 @@ the contract. This module is the walk over a resolved document that it needs:
   from a data source) is turned into a plain tree whose leaves are ``PolicyValue``, and
   that tree is parsed as a whole document.
 
+A document that is one of several, where a condition of the template decides
+(``threatcode.ir.policy_documents.DocumentChoice``), is read as one policy that says
+what may and what must hold over the alternatives. MAY is their union: the policy holds
+the statements of every alternative, because what any of them allows may be allowed and
+what any of them denies may be denied. MUST is their intersection: only a statement
+that every alternative holds is there whichever one is deployed. Every other statement
+is marked with ``roles.assumed``, so that its Allow is conditional and its Deny may
+apply. An alternative in which the attribute is not set holds no statement, so nothing
+is certain then; one that cannot be read may allow and deny anything, so the policy as
+a whole is opaque.
+
 What cannot be read is never read as if it stated nothing. A document is opaque, with
 the reason, when:
 
@@ -69,7 +80,15 @@ _VALUE_LISTS = {
 
 
 class _UnreadableError(Exception):
-    """The document cannot be read; the message is the reason, as one clause."""
+    """The document cannot be read; the message is the reason, as one clause.
+
+    ``over_limit`` says that the reason is a size cap of the evaluator
+    (``OpaquePolicy.over_limit``).
+    """
+
+    def __init__(self, reason: str, *, over_limit: bool = False) -> None:
+        super().__init__(reason)
+        self.over_limit = over_limit
 
 
 class _Reading:
@@ -114,21 +133,20 @@ def read_policy(node: InfraNode, attribute: AttributePath, graph: InfraGraph) ->
     whole: tuple[PathAssumption, ...] = ()
     try:
         value = node.attribute(attribute)
-        if isinstance(value, ir.Choice):
-            document: PolicyDocument = _chosen(value, label, reading)
-            whole = (_choice_of_documents(label),)
+        found = node.policy_document(attribute)
+        document: PolicyDocument
+        if isinstance(found, ir_documents.DocumentChoice):
+            document, recovered = _chosen(found, _texts(value, found), label, reading)
+            whole = (_choice_of_documents(label), *recovered)
+            if recovered:
+                provenance = PolicyProvenance.RECOVERED_ASSUMED
         else:
-            found = node.policy_document(attribute)
             if isinstance(found, ir_documents.RecoveredDocument):
                 provenance = PolicyProvenance.RECOVERED_ASSUMED
-                whole = (
-                    PathAssumption(
-                        AssumptionKind.RECOVERED_DOCUMENT, found.source, found.assumption
-                    ),
-                )
-            document = _document(value, found, label, reading)
+                whole = (_recovered(found),)
+            document = _document(found, _text(value), label, reading)
     except _UnreadableError as problem:
-        document = OpaquePolicy(str(problem), label)
+        document = OpaquePolicy(str(problem), label, over_limit=problem.over_limit)
     if isinstance(document, OpaquePolicy):
         return RolePolicy(label, PolicyProvenance.OPAQUE, document, node.id, attribute)
     if provenance is PolicyProvenance.RECOVERED_ASSUMED:
@@ -148,6 +166,37 @@ def conditional_as_a_whole(policy: RolePolicy, assumptions: Sequence[PathAssumpt
     document = _marked(policy.document, range(len(policy.document.statements)))
     merged = dict.fromkeys((*policy.assumptions, *assumptions))
     return replace(policy, document=document, assumptions=tuple(merged))
+
+
+def _recovered(found: ir_documents.RecoveredDocument) -> PathAssumption:
+    """The assumption a document that was rebuilt from a data source rests on."""
+    return PathAssumption(AssumptionKind.RECOVERED_DOCUMENT, found.source, found.assumption)
+
+
+def _text(value: ir.Value | None) -> str | None:
+    """The text of a value the input holds as text, else None."""
+    return value.text if isinstance(value, ir.Scalar) else None
+
+
+def _texts(value: ir.Value | None, choice: ir_documents.DocumentChoice) -> tuple[str | None, ...]:
+    """For each document of a choice, the text the input holds it as, where it does.
+
+    The documents of a choice are those of the options of the value, in order, with an
+    option that is itself a choice replaced by what it chooses between. Should the two
+    ever not line up, no document is taken to be held as text: each is then read from
+    its tree, which says the same except for what AWS refuses in the text itself.
+    """
+    leaves: list[ir.Value | None] = []
+    stack: list[ir.Value | None] = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, ir.Choice):
+            stack.extend(reversed(current.options))
+        else:
+            leaves.append(current)
+    if len(leaves) != len(choice.options):
+        return (None,) * len(choice.options)
+    return tuple(_text(leaf) for leaf in leaves)
 
 
 def _choice_of_documents(label: str) -> PathAssumption:
@@ -172,17 +221,19 @@ def _marked(policy: Policy, indexes: Iterable[int]) -> Policy:
 
 
 def _document(
-    value: ir.Value | None,
-    found: ir_documents.PolicyDocument | None,
+    found: ir_documents.SingleDocument | None,
+    text: str | None,
     label: str,
     reading: _Reading,
 ) -> PolicyDocument:
-    """One document that is not a choice, as the evaluator takes it."""
+    """One document that is not a choice, as the evaluator takes it.
+
+    ``text`` is the document as text, where the input holds it so.
+    """
     if found is None:
         raise _UnreadableError("the input sets no policy document here")
     if isinstance(found, ir_documents.OpaqueDocument):
         raise _UnreadableError(found.explanation)
-    text = value.text if isinstance(value, ir.Scalar) else None
     if text is not None and isinstance(found, ir_documents.RenderedDocument):
         # The input holds the text: what AWS is given
         return load_policy(text, source=label)
@@ -192,22 +243,40 @@ def _document(
     return _marked(parsed, reading.marked)
 
 
-def _chosen(choice: ir.Choice, label: str, reading: _Reading) -> PolicyDocument:
-    """The union of the documents a choice is between; see the module docstring."""
+_ONE_OF_SEVERAL = "one of the documents a condition chooses between"
+
+
+def _chosen(
+    choice: ir_documents.DocumentChoice,
+    texts: Sequence[str | None],
+    label: str,
+    reading: _Reading,
+) -> tuple[Policy, tuple[PathAssumption, ...]]:
+    """The documents a condition chooses between as one policy; see the module docstring.
+
+    Returns the policy, and the assumptions of the alternatives that were rebuilt from
+    a data source. With one of those the policy is a recovered one, of which the caller
+    marks every statement: what a rebuilt alternative states is not certain, whichever
+    others state it too.
+    """
     options: list[Policy | None] = []
-    for option in choice.options:
+    recovered: dict[PathAssumption, None] = {}
+    for option, text in zip(choice.options, texts):
         if option is None:
-            # The property is not set in this case: no policy at all
+            # The attribute is not set in this case: no policy at all
             options.append(None)
             continue
-        if isinstance(option, ir.Choice):
-            raise _UnreadableError("a choice between choices of policy documents is not read")
         local = _Reading(reading.node, reading.attribute, reading.graph)
-        parsed = _document(option, ir_documents.policy_document(option), label, local)
+        try:
+            parsed = _document(option, text, label, local)
+        except _UnreadableError as problem:
+            raise _UnreadableError(f"{_ONE_OF_SEVERAL}: {problem}") from None
         if isinstance(parsed, OpaquePolicy):
             raise _UnreadableError(
-                f"one of the documents a condition chooses between: {parsed.reason}"
+                f"{_ONE_OF_SEVERAL}: {parsed.reason}", over_limit=parsed.over_limit
             )
+        if isinstance(option, ir_documents.RecoveredDocument):
+            recovered.setdefault(_recovered(option))
         # The positions of one option are not those of the union: its assumptions are
         # kept, and every statement of the union that is not in all options is marked
         for entry in local.assumptions:
@@ -223,11 +292,12 @@ def _chosen(choice: ir.Choice, label: str, reading: _Reading) -> PolicyDocument:
     for policy in policies:
         for statement in dict.fromkeys(policy.statements):
             counts[statement] = counts.get(statement, 0) + 1
-    statements = tuple(
+    # MAY: every statement of every alternative. MUST: the ones all of them hold.
+    statements = dict.fromkeys(
         statement if count == len(options) else assumed(statement)
         for statement, count in counts.items()
     )
-    return Policy(statements=statements, version=versions.pop(), source=label)
+    return Policy(tuple(statements), versions.pop(), label), tuple(recovered)
 
 
 def unknown_reason(value: ir.Value | None) -> str:

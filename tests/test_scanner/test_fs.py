@@ -19,15 +19,7 @@ from threatcode.models.report import (
     NotEvaluableReason,
     ThreatReport,
 )
-from threatcode.models.threat import Severity, Threat, ThreatSource
-from threatcode.scanner.fs import (
-    _is_dockerfile,
-    _is_iac_candidate,
-    leaves_scan_incomplete,
-    list_not_evaluable_resources,
-    scan_filesystem,
-    unanalyzed,
-)
+from threatcode.scanner.fs import _is_dockerfile, _is_iac_candidate, scan_filesystem
 
 
 class TestHelpers:
@@ -1113,106 +1105,6 @@ UNREADABLE_PROPERTIES = (
 )
 
 
-def _not_evaluable_finding(address: str, reason: str = "malformed_input") -> Threat:
-    """The engine's finding for a resource no rule could be evaluated on."""
-    return Threat(
-        id=f"id-{address}",
-        title="Resource could not be evaluated",
-        description="...",
-        stride_category="information_disclosure",
-        severity=Severity.INFO,
-        source=ThreatSource.RULE,
-        resource_type="AWS::SQS::Queue",
-        resource_address=address,
-        rule_id="RESOURCE_NOT_EVALUABLE",
-        metadata={"reason": reason, "detail": f"why {address}"},
-    )
-
-
-class TestListNotEvaluableResources:
-    """The engine's findings about unreadable resources, put where no filter drops them."""
-
-    def test_the_rule_id_is_the_engines(self) -> None:
-        from threatcode.engine.hybrid import NOT_EVALUABLE_RULE_ID
-        from threatcode.scanner import fs
-
-        assert fs._RESOURCE_NOT_EVALUABLE_RULE_ID == NOT_EVALUABLE_RULE_ID
-
-    def test_each_resource_is_listed_once_in_order(self) -> None:
-        report = ThreatReport()
-        for address in ("Zeta", "Alpha", "Zeta"):
-            report.add(_not_evaluable_finding(address))
-
-        list_not_evaluable_resources(report)
-
-        assert report.not_evaluable == [
-            NotEvaluable(
-                address,
-                NotEvaluableKind.RESOURCE,
-                NotEvaluableReason.PROPERTIES_UNREADABLE,
-                f"why {address}",
-            )
-            for address in ("Alpha", "Zeta")
-        ]
-
-    def test_other_findings_list_nothing(self) -> None:
-        report = agent_reports.agent_report()
-        before = list(report.not_evaluable)
-        list_not_evaluable_resources(report)
-        assert report.not_evaluable == before
-
-    def test_a_resource_the_engine_listed_itself_is_left_alone(self) -> None:
-        """Once the engine fills the list, this adds nothing and changes no reason."""
-        listed = NotEvaluable(
-            "Queue", NotEvaluableKind.RESOURCE, NotEvaluableReason.NORMALIZATION_FAILED, "engine"
-        )
-        report = ThreatReport(not_evaluable=[listed])
-        report.add(_not_evaluable_finding("Queue"))
-
-        list_not_evaluable_resources(report)
-
-        assert report.not_evaluable == [listed]
-
-    def test_a_role_of_the_same_address_does_not_stand_for_the_resource(self) -> None:
-        role = NotEvaluable("Queue", NotEvaluableKind.ROLE, NotEvaluableReason.POLICY_OPAQUE)
-        report = ThreatReport(not_evaluable=[role])
-        report.add(_not_evaluable_finding("Queue"))
-
-        list_not_evaluable_resources(report)
-
-        assert [entry.kind for entry in report.not_evaluable] == [
-            NotEvaluableKind.RESOURCE,
-            NotEvaluableKind.ROLE,
-        ]
-
-    @pytest.mark.parametrize("reason", ["malformed_input", "budget", "something_new"])
-    def test_whatever_the_finding_says_the_entry_leaves_the_scan_incomplete(
-        self, reason: str
-    ) -> None:
-        """One cause raises the finding today; a later one must not read as a complete scan."""
-        report = ThreatReport()
-        report.add(_not_evaluable_finding("Queue", reason))
-        list_not_evaluable_resources(report)
-        assert [entry.reason for entry in report.not_evaluable] == [
-            NotEvaluableReason.PROPERTIES_UNREADABLE
-        ]
-        assert unanalyzed(report.not_evaluable) == report.not_evaluable
-
-    def test_metadata_of_another_shape_does_not_raise(self) -> None:
-        finding = _not_evaluable_finding("Queue")
-        finding.metadata = {"reason": ["not", "text"], "detail": 7}
-        report = ThreatReport()
-        report.add(finding)
-
-        list_not_evaluable_resources(report)
-
-        assert report.not_evaluable == [
-            NotEvaluable(
-                "Queue", NotEvaluableKind.RESOURCE, NotEvaluableReason.PROPERTIES_UNREADABLE
-            )
-        ]
-
-
 class TestResourcesNotEvaluable:
     """A resource that was not evaluated is counted and named, whatever the severity filter."""
 
@@ -1229,6 +1121,7 @@ class TestResourcesNotEvaluable:
                 "address": "Queue",
                 "kind": "resource",
                 "reason": "properties_unreadable",
+                "reason_class": "input_not_analyzed",
                 "detail": "Properties is not a mapping",
                 "scan_incomplete": True,
                 "source_file": str(stack.resolve()),
@@ -1283,11 +1176,26 @@ class TestResourcesNotEvaluable:
         ]
 
     @pytest.mark.parametrize("reason", list(NotEvaluableReason), ids=lambda r: r.value)
-    def test_every_reason_has_an_answer(self, reason: NotEvaluableReason) -> None:
-        from threatcode.scanner.fs import INPUT_NOT_ANALYZED
+    def test_the_class_of_the_reason_decides_what_is_counted(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: NotEvaluableReason
+    ) -> None:
+        """One place says which reasons leave a scan incomplete: the reason itself."""
+        from threatcode.engine.hybrid import HybridEngine
 
+        (tmp_path / "stack.yml").write_text(INSECURE_STACK.read_text())
         entry = NotEvaluable("Thing", NotEvaluableKind.ROLE, reason)
-        assert leaves_scan_incomplete(entry) is (reason in INPUT_NOT_ANALYZED)
+        monkeypatch.setattr(
+            HybridEngine,
+            "analyze",
+            lambda self, graph, input_file="": ThreatReport(not_evaluable=[entry]),
+        )
+
+        misconfig = scan_filesystem(tmp_path, scanners=("misconfig",))["misconfig"]
+
+        (listed,) = misconfig["not_evaluable"]
+        assert listed["scan_incomplete"] is reason.leaves_scan_incomplete
+        assert listed["reason_class"] == reason.reason_class.value
+        assert misconfig["resources_not_evaluable"] == int(reason.leaves_scan_incomplete)
 
 
 class TestResourcesNotEvaluableInCli:

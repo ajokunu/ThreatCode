@@ -27,6 +27,9 @@ The rules that follow from that:
 - An Allow with a ``Condition`` block is ``conditional``. Conditions are not
   evaluated, because there is no request context to evaluate them against.
 - An Allow that depends on unresolved text is ``unknown``.
+- A statement that holds only under an assumption of whoever built the policy
+  (``Statement.assumed``) proves nothing: its Allow is ``conditional`` at
+  most, and its Deny is one that may apply, whatever else it says.
 - An explicit Deny removes a request from MAY only when it has no condition
   and provably covers the request. A Deny with a condition, or one that may
   cover the request, caps the answer at ``conditional``. A Deny covers a
@@ -345,6 +348,11 @@ class Grant:
     pattern without a wildcard that matched the ARN of the request for
     certain is that ARN and no other.
 
+    ``assumed`` is ``Statement.assumed`` of the statement: the grant holds
+    only under an assumption of whoever built the policy, so it is never
+    ``definite``. It is not a condition of the policy and is not listed among
+    ``conditions``.
+
     ``delegated`` marks a grant made to the caller's account as a whole.
     ``limited_by`` names what capped the certainty: Deny statements, the
     permissions boundary, a policy that could not be read, or a policy that
@@ -367,6 +375,7 @@ class Grant:
     limited_by: tuple[StatementRef, ...] = ()
     matched: tuple[PolicyValue, ...] = ()
     assumptions: tuple[Assumption, ...] = ()
+    assumed: bool = False
 
     @property
     def wildcard(self) -> bool:
@@ -1722,7 +1731,10 @@ def _allow_certainty(matched: Tri, statement: Statement) -> Certainty | None:
         return None
     if matched is Tri.MAYBE or statement.condition_unresolved:
         return Certainty.UNKNOWN
-    return Certainty.CONDITIONAL if statement.conditions else Certainty.DEFINITE
+    if statement.conditions or statement.assumed:
+        # Under a condition of the policy, or under an assumption of whoever built it
+        return Certainty.CONDITIONAL
+    return Certainty.DEFINITE
 
 
 def _grant(
@@ -1745,6 +1757,7 @@ def _grant(
         condition_unresolved=statement.condition_unresolved,
         delegated=delegated,
         matched=matched,
+        assumed=statement.assumed,
     )
 
 

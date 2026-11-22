@@ -7,17 +7,22 @@ it always did:
 - ``agent_blast_radius``: for every agent, what it can reach, findings and inventory
   alike (``AgentBlastRadius``);
 - ``not_evaluable``: the resources and roles that were not evaluated, in whole or in
-  part (``NotEvaluable``). A report that lists any is incomplete: the absence of a
-  finding on what it lists says nothing. Filtering threats by severity leaves the list
-  alone, so the exit code of a scan can rest on it.
+  part (``NotEvaluable``). The absence of a finding on what it lists says nothing.
+  Every entry has a reason, and every reason is of one of two classes
+  (``NotEvaluableClass``): the input is there and could not be analyzed, or the answer
+  lies outside the input. A report with an entry of the first class is incomplete
+  (``ThreatReport.incomplete``). Filtering threats by severity leaves the list alone,
+  so the exit code of a scan can rest on it.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any
+from types import MappingProxyType
+from typing import Any, Final
 
 from threatcode.models.threat import ReachCertainty, Severity, Threat
 
@@ -25,21 +30,44 @@ from threatcode.models.threat import ReachCertainty, Severity, Threat
 class NotEvaluableKind(str, Enum):
     """What was not evaluated."""
 
-    # A resource: no rule could be evaluated on it, or not on all of it
+    # A resource: what the rules found on it, and what they did not find, does not say
+    # what it sets, in whole or in part
     RESOURCE = "resource"
     # An IAM role: what it can reach is not known, or not in full
     ROLE = "role"
+
+
+class NotEvaluableClass(str, Enum):
+    """The two classes of reasons for which something was not evaluated.
+
+    They differ in whether a scan of the same input can close the gap, and only the
+    first makes a scan incomplete, which is what the scan-incomplete exit code says.
+    """
+
+    # The input holds the resource or the role, and it could not be analyzed: its
+    # properties cannot be read, a budget ran out, a limit of the evaluator was met,
+    # the analysis failed on it. Correcting the input, or ThreatCode, closes the gap,
+    # and until then "no finding" says nothing.
+    INPUT_NOT_ANALYZED = "input_not_analyzed"
+    # The answer lies outside the input or beyond static analysis: a role or a policy
+    # the input only names, a document that is computed when the plan is applied, what
+    # a transform writes. No scan of this input can close the gap. It is reported and
+    # never makes a scan incomplete: a pipeline that fails on it could not be made to
+    # pass.
+    OUTSIDE_THE_INPUT = "outside_the_input"
 
 
 class NotEvaluableReason(str, Enum):
     """Why a resource or a role was not evaluated, in whole or in part.
 
     The first group is said of resources and the second of roles. A role can have
-    several reasons; each says which part of its reach is missing.
+    several reasons; each says which part of its reach is missing. ``reason_class``
+    says of each reason which of the two classes it is of.
     """
 
     # -- resources ---------------------------------------------------------------------
-    # The properties of the resource are not a mapping, so they cannot be read
+    # The properties of the resource are not a mapping, so they cannot be read. The
+    # rules are evaluated on it as on a resource that sets nothing.
     PROPERTIES_UNREADABLE = "properties_unreadable"
     # The resolution budget ran out before the resource was resolved in full
     RESOLUTION_TRUNCATED = "resolution_truncated"
@@ -84,6 +112,43 @@ class NotEvaluableReason(str, Enum):
     # that a defect in the analysis is a visible gap and not a role without findings.
     ANALYSIS_ERROR = "analysis_error"
 
+    @property
+    def reason_class(self) -> NotEvaluableClass:
+        """Which of the two classes the reason is of; see ``NotEvaluableClass``.
+
+        A reason that the table below does not list, because it was added without one,
+        is of the first class: a gap nobody has classified must not read as a complete
+        scan.
+        """
+        return _REASON_CLASSES.get(self, NotEvaluableClass.INPUT_NOT_ANALYZED)
+
+    @property
+    def leaves_scan_incomplete(self) -> bool:
+        """True when an entry with this reason makes a scan incomplete."""
+        return self.reason_class is NotEvaluableClass.INPUT_NOT_ANALYZED
+
+
+# The class of every reason. This is the one place that says it: the exit code of a
+# scan, the per-file result of ``fs`` and ``repo`` and the role pass all read it here.
+_REASON_CLASSES: Final[Mapping[NotEvaluableReason, NotEvaluableClass]] = MappingProxyType(
+    {
+        NotEvaluableReason.PROPERTIES_UNREADABLE: NotEvaluableClass.INPUT_NOT_ANALYZED,
+        NotEvaluableReason.RESOLUTION_TRUNCATED: NotEvaluableClass.INPUT_NOT_ANALYZED,
+        NotEvaluableReason.NORMALIZATION_FAILED: NotEvaluableClass.INPUT_NOT_ANALYZED,
+        NotEvaluableReason.EVALUATION_LIMIT: NotEvaluableClass.INPUT_NOT_ANALYZED,
+        NotEvaluableReason.ANALYSIS_ERROR: NotEvaluableClass.INPUT_NOT_ANALYZED,
+        NotEvaluableReason.REWRITTEN_BY_TRANSFORM: NotEvaluableClass.OUTSIDE_THE_INPUT,
+        NotEvaluableReason.ROLE_NOT_IN_INPUT: NotEvaluableClass.OUTSIDE_THE_INPUT,
+        NotEvaluableReason.ROLE_REFERENCE_UNKNOWN: NotEvaluableClass.OUTSIDE_THE_INPUT,
+        NotEvaluableReason.POLICY_OPAQUE: NotEvaluableClass.OUTSIDE_THE_INPUT,
+        NotEvaluableReason.TRUST_POLICY_OPAQUE: NotEvaluableClass.OUTSIDE_THE_INPUT,
+        NotEvaluableReason.BOUNDARY_OPAQUE: NotEvaluableClass.OUTSIDE_THE_INPUT,
+        NotEvaluableReason.MANAGED_POLICY_NOT_VENDORED: NotEvaluableClass.OUTSIDE_THE_INPUT,
+        NotEvaluableReason.MANAGED_POLICY_UNKNOWN: NotEvaluableClass.OUTSIDE_THE_INPUT,
+        NotEvaluableReason.ATTACHMENT_UNRESOLVED: NotEvaluableClass.OUTSIDE_THE_INPUT,
+    }
+)
+
 
 @dataclass(frozen=True)
 class NotEvaluable:
@@ -92,7 +157,9 @@ class NotEvaluable:
     ``address`` is the node address. For a role that is not a node of the input it is
     the address of the resource that names the role, and ``detail`` says how it names
     it. ``detail`` is one clause for a report: which policy, which attribute, which
-    limit.
+    limit. The class of the reason (``NotEvaluableReason.reason_class``) is written
+    out with the entry, so that a reader of a report can tell a scan that is
+    incomplete from one whose answer lies outside the input.
     """
 
     address: str
@@ -100,11 +167,17 @@ class NotEvaluable:
     reason: NotEvaluableReason
     detail: str = ""
 
+    @property
+    def leaves_scan_incomplete(self) -> bool:
+        """True when the entry makes the scan incomplete; see ``NotEvaluableClass``."""
+        return self.reason.leaves_scan_incomplete
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "address": self.address,
             "kind": self.kind.value,
             "reason": self.reason.value,
+            "reason_class": self.reason.reason_class.value,
             "detail": self.detail,
         }
 
@@ -248,13 +321,22 @@ class ThreatReport:
 
     @property
     def incomplete(self) -> bool:
-        """True when a resource or a role was not evaluated: the scan is incomplete.
+        """True when the scan is incomplete: input that is there was not analyzed.
+
+        That is a report with an entry in ``not_evaluable`` whose reason is of the
+        class ``INPUT_NOT_ANALYZED``. An entry of the other class, whose answer lies
+        outside the input, is reported and leaves the scan complete; see
+        ``NotEvaluableClass``.
 
         This is what the scan-incomplete exit code rests on. It reads ``not_evaluable``
         and not the threats, so a severity filter that drops the info-severity findings
         about those resources and roles does not make the scan look complete.
         """
-        return bool(self.not_evaluable)
+        return any(entry.leaves_scan_incomplete for entry in self.not_evaluable)
+
+    def unanalyzed(self) -> list[NotEvaluable]:
+        """The entries that make the scan incomplete, in the order of ``not_evaluable``."""
+        return [entry for entry in self.not_evaluable if entry.leaves_scan_incomplete]
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {

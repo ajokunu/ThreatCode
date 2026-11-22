@@ -12,7 +12,13 @@ Followed inside the template:
 - ``Fn::GetAtt``, as a list or as ``Resource.Attribute`` text, is a node attribute with
   access ``getatt``;
 - ``Fn::Sub``, with or without a variable map, including ``${!Literal}``;
-- ``Fn::Join``;
+- ``Fn::Join``. ``AWS::NoValue`` as a member of ``Fn::Join``, or as a variable of
+  ``Fn::Sub``, makes the whole value unknown: the documentation says what
+  ``AWS::NoValue`` does as the return value of ``Fn::If`` for a property ("Removes the
+  corresponding resource property", AWS CloudFormation User Guide, pseudo parameters)
+  and the ``Fn::Join`` page does not mention it (Template Reference, both read
+  2026-11-21), so whether the member, its delimiter or the whole value is dropped is
+  not known;
 - ``Fn::If``: both branches are kept as a ``Choice`` and their references are marked
   conditional. Conditions are not evaluated.
 
@@ -54,12 +60,25 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
-from threatcode.ir.values import (
-    EMPTY_MAP,
+from threatcode.ir._build import (
     MAX_ALTERNATIVES,
     MAX_VALUE_DEPTH,
-    OVER_BUDGET,
-    TOO_DEEP,
+    Complete,
+    Proof,
+    ResolutionBudget,
+    Unknowns,
+    absent,
+    closed_list,
+    closed_map,
+    known,
+    literal_text,
+    open_list,
+    open_map,
+    scalar,
+    strongest,
+    unique_values,
+)
+from threatcode.ir.values import (
     Access,
     Certainty,
     Choice,
@@ -69,17 +88,12 @@ from threatcode.ir.values import (
     NodeAttribute,
     PseudoParameter,
     Read,
-    ResolutionBudget,
     Scalar,
     Segment,
     Unknown,
     UnknownReason,
     Value,
-    literal_text,
     reads_of,
-    scalar,
-    strongest,
-    unknown_map,
 )
 
 # The pseudo parameters CloudFormation defines. AWS::NoValue is not a value: it removes
@@ -163,9 +177,15 @@ def template_transforms(template: Mapping[str, Any]) -> TemplateTransforms:
       what its mappings and lists do not state is unknown, and what they state stays.
       That is wider than the two event sources on purpose, so that it does not depend
       on which property of which serverless type does the linking. An ordinary resource
-      that no serverless resource refers to is left as stated. What the transform
-      generates (roles, policies, permissions) is not in the template; the parser
-      reports that as a gap.
+      that no serverless resource refers to is left as stated, and that needs proof:
+      everything that is not shown to be one ordinary resource counts as a serverless
+      one (an entry that ``Fn::ForEach`` generates resources from, a definition a macro
+      rewrites, an entry without a plain type), ``Globals`` count as part of every
+      serverless resource, and as soon as one of them holds a reference that names
+      nothing the template defines (inside ``Fn::ForEach`` the name is built from the
+      loop variable), every ordinary resource is open; see ``named_as_written`` and
+      the parser. What the transform generates (roles, policies, permissions) is not
+      in the template; the parser reports that as a gap.
     - Any other name is a macro, or ``AWS::Include`` with a snippet that is not in the
       input. It can rewrite anything, so every resource of the template is unknown as a
       whole. The same holds for ``Fn::Transform`` as a key of the template or of its
@@ -215,103 +235,153 @@ class TemplateResolver:
         )
         self._parameters = frozenset(parameters if isinstance(parameters, Mapping) else ())
         self._budget = budget
+        # How many references could not be placed on a name the template defines, so
+        # far: see named_as_written
+        self._unplaced = 0
+        # The resource whose values are being resolved; see _begin
+        self._unknowns = Unknowns("")
+        self._unstated: Complete | tuple[UnknownReason, str] = Complete.STATED_IN_FULL
+        self._deep = False
 
-    def resolve_properties(self, properties: object) -> MapValue:
-        """Resolve the ``Properties`` of one resource.
+    def resolve_properties(
+        self,
+        properties: object,
+        address: str,
+        unstated: Complete | tuple[UnknownReason, str],
+        deep: bool = False,
+    ) -> MapValue:
+        """Resolve the ``Properties`` of the resource ``address``.
 
-        Properties that are missing or null are empty: the resource sets nothing.
-        Properties that cannot be resolved to a mapping make the resource unknown as a
-        whole, never empty.
+        ``unstated`` says what a key holds that the properties do not state. It is
+        either the proof that nothing is set there, which the caller has to bring
+        (``Complete.STATED_IN_FULL``: nothing rewrites the resource or writes into it),
+        or the reason and detail for which it is unknown (a transform sets what the
+        resource does not state). With ``deep`` that holds for every mapping and list
+        below the properties as well, and not only for the properties themselves.
+
+        Properties that are missing or null state nothing. Properties that cannot be
+        resolved to a mapping make the resource unknown as a whole, never empty.
         """
+        self._begin(address, unstated, deep)
         if properties is None:
-            return EMPTY_MAP
+            return self._map([], 0)
         if self._budget.exhausted:
-            return unknown_map(UnknownReason.BUDGET)
+            return self._unknowns.whole(UnknownReason.BUDGET)
         value = self._resolve(properties, 0, Certainty.DEFINITE)
         if isinstance(value, MapValue):
             return value
         if value is None:
             # AWS::NoValue in place of the properties
-            return EMPTY_MAP
+            return self._map([], 0)
         if isinstance(value, Scalar) and len(value.segments) == 1:
             if isinstance(value.segments[0], Unknown):
-                return MapValue((), value)
+                return open_map((), value)
         reason = (
             UnknownReason.CONDITION if isinstance(value, Choice) else UnknownReason.MALFORMED_INPUT
         )
-        return unknown_map(reason, "Properties is not a mapping", reads_of(value))
+        return self._unknowns.whole(reason, "Properties is not a mapping", self._reads(value))
 
     def unknown_properties(
-        self, properties: object, reason: UnknownReason, detail: str
+        self, properties: object, reason: UnknownReason, detail: str, address: str
     ) -> MapValue:
         """The properties of a resource that is unknown as a whole, for ``reason``.
 
         What the properties refer to as written is kept as what the unknown resource
         reads, with conditional certainty: the references hold if nothing rewrites them.
         """
+        self._begin(address, (reason, detail), True)
         if self._budget.exhausted:
-            return unknown_map(UnknownReason.BUDGET)
+            return self._unknowns.whole(UnknownReason.BUDGET)
         written = self._resolve(properties, 0, Certainty.CONDITIONAL)
-        return unknown_map(reason, detail, reads_of(written))
+        return self._unknowns.whole(reason, detail, self._reads(written))
 
-    def open_properties(
-        self, properties: object, reason: UnknownReason, detail: str, deep: bool = False
-    ) -> MapValue:
-        """The properties as stated, open: what they do not state is unknown, for ``reason``.
+    def _begin(
+        self, address: str, unstated: Complete | tuple[UnknownReason, str], deep: bool
+    ) -> None:
+        """Start on the values of one resource: its unknown parts, and what it leaves unstated."""
+        self._unknowns = Unknowns(address)
+        self._unstated = unstated
+        self._deep = deep
 
-        With ``deep`` every mapping and list below the properties is open as well: a
-        key or an item that is not stated is unknown at every level.
+    def _reads(self, value: Value | None) -> tuple[Read, ...]:
+        """What a value reads, to be carried by an unknown part that stands in for it.
+
+        One unit per read that is carried: an unknown part inside an unknown part
+        inside an unknown part hands the same reads on at every level, and that is work.
+        Reads the budget does not cover are not carried; the budget being used up marks
+        the resource as truncated.
         """
-        stated = self.resolve_properties(properties)
-        rest = Scalar((Unknown(reason, detail),))
-        if deep:
-            opened = self._opened(stated, rest)
-            return opened if isinstance(opened, MapValue) else MapValue((), OVER_BUDGET)
-        if stated.rest is not None:
-            return stated
-        return MapValue(stated.entries, rest)
+        reads = reads_of(value)
+        return reads if self._budget.spend(len(reads)) else ()
 
-    def _opened(self, value: Value, rest: Scalar) -> Value:
-        """``value`` with every container in it open; what is open already stays so.
+    def _map(self, entries: list[tuple[str, Value]], depth: int) -> MapValue:
+        """A mapping that the template states to its end; see ``_rest``."""
+        rest = self._rest(depth)
+        if isinstance(rest, Complete):
+            return closed_map(entries, rest)
+        return open_map(entries, rest)
 
-        A container the budget does not reach is unknown, never left closed.
+    def _list(self, items: list[Value], depth: int) -> ListValue:
+        """A list that the template states to its end; see ``_rest``."""
+        rest = self._rest(depth)
+        if isinstance(rest, Complete):
+            return closed_list(items, rest)
+        return open_list(items, rest)
+
+    def _rest(self, depth: int) -> Complete | Scalar:
+        """What a container at ``depth`` below the properties holds beyond what it states.
+
+        The proof that it holds nothing more is the one the caller of
+        ``resolve_properties`` brought; without it, an unknown part of its own that
+        says why. ``depth`` is 0 for the properties themselves.
         """
-        if isinstance(value, Scalar):
-            return value
-        if not self._budget.spend():
-            return OVER_BUDGET
-        if isinstance(value, MapValue):
-            return MapValue(
-                tuple((key, self._opened(child, rest)) for key, child in value.entries),
-                value.rest if value.rest is not None else rest,
-            )
-        if isinstance(value, ListValue):
-            return ListValue(
-                tuple(self._opened(item, rest) for item in value.items),
-                value.rest if value.rest is not None else rest,
-            )
-        return Choice(
-            tuple(
-                option if option is None else self._opened(option, rest) for option in value.options
-            )
-        )
+        if isinstance(self._unstated, Complete):
+            return self._unstated
+        if depth == 0 or self._deep:
+            reason, detail = self._unstated
+            return self._unknowns.scalar(reason, detail)
+        # Only the properties themselves are open: what a transform sets beside them.
+        # The containers below are as the template states them
+        return Complete.STATED_IN_FULL
 
     def reads_as_written(self, node: object) -> tuple[Read, ...]:
         """What a part of the template refers to as it is written, with conditional certainty."""
+        self._begin("", Complete.STATED_IN_FULL, False)
         return reads_of(self._resolve(node, 0, Certainty.CONDITIONAL))
+
+    def named_as_written(self, node: object) -> frozenset[str] | None:
+        """The resources a part of the template names; None when not all of them can be told.
+
+        The answer is a set only on proof that it is complete: every ``Ref``,
+        ``Fn::GetAtt`` and ``Fn::Sub`` variable in the part was placed on a name the
+        template defines (a resource, a parameter, a pseudo parameter), and the part was
+        read to its end. It is None as soon as one reference names something the
+        template does not define (inside ``Fn::ForEach`` the name is built from the loop
+        variable, ``Bucket${Name}``), has an argument that is not a plain name (the
+        language extensions allow a function there), stands in a function call of the
+        wrong shape or in a mapping that a macro rewrites, or was not reached because of
+        the depth limit or the budget.
+        """
+        before = self._unplaced
+        reads = self.reads_as_written(node)
+        if self._unplaced != before or self._budget.exhausted:
+            return None
+        return frozenset(read.address for read in reads if isinstance(read, NodeAttribute))
 
     # -- Values ----------------------------------------------------------------------------
 
     def _resolve(self, node: object, depth: int, certainty: Certainty) -> Value | None:
         """Resolve one value; None means that it is not set (null or AWS::NoValue)."""
-        if node is None:
-            return None
+        # One unit per value that is looked at, a null included
         if not self._budget.spend():
-            return OVER_BUDGET
+            return self._unknowns.over_budget()
+        if node is None:
+            return absent(Complete.NO_VALUE)
         if isinstance(node, (str, bool, int, float)):
-            return _finished(scalar((Literal(literal_text(node)),)))
+            return self._finished(scalar((known(literal_text(node), Proof.STATED),)))
         if depth >= MAX_VALUE_DEPTH:
-            return TOO_DEEP
+            self._unplaced += 1
+            return self._unknowns.too_deep()
         if isinstance(node, Mapping):
             if TRANSFORM_KEY in node:
                 return Scalar((self._transformed(node, depth),))
@@ -324,14 +394,14 @@ class TemplateResolver:
             for child in node:
                 if self._budget.exhausted:
                     # The members that were not reached are unknown, not missing
-                    return ListValue(tuple(items), OVER_BUDGET)
+                    return open_list(items, self._unknowns.over_budget())
                 value = self._resolve(child, depth + 1, certainty)
                 # AWS::NoValue as a list member removes the member
                 if value is not None:
                     items.append(value)
-            return ListValue(tuple(items))
+            return self._list(items, depth)
         # A type neither loader produces (a date from a caller's own YAML load, for one)
-        return scalar((Literal(str(node)),))
+        return scalar((known(str(node), Proof.STATED),))
 
     def _mapping(self, node: Mapping[Any, Any], depth: int, certainty: Certainty) -> MapValue:
         """Resolve a mapping that is not an intrinsic function call."""
@@ -341,21 +411,24 @@ class TemplateResolver:
         for key, child in node.items():
             if self._budget.exhausted:
                 # The keys that were not reached are unknown, not missing
-                return MapValue(tuple(entries), OVER_BUDGET)
+                return open_map(entries, self._unknowns.over_budget())
             if isinstance(key, str) and key.startswith(FOR_EACH_PREFIX):
                 # The keys it generates are not in the template. What its body refers to
                 # holds for each generated key, which may be none.
                 generated = generated or key
                 body = self._resolve(child, depth + 1, Certainty.CONDITIONAL)
-                generated_reads.extend(reads_of(body))
+                generated_reads.extend(self._reads(body))
                 continue
             value = self._resolve(child, depth + 1, certainty)
             if value is not None:
                 entries.append((str(key), value))
         if not generated:
-            return MapValue(tuple(entries))
-        rest = Unknown(UnknownReason.TRANSFORM, generated, strongest(generated_reads))
-        return MapValue(tuple(entries), Scalar((rest,)))
+            return self._map(entries, depth)
+        # Fn::ForEach generates keys into this mapping
+        return open_map(
+            entries,
+            self._unknowns.scalar(UnknownReason.TRANSFORM, generated, strongest(generated_reads)),
+        )
 
     def _transformed(self, node: Mapping[Any, Any], depth: int) -> Unknown:
         """The unknown value of a mapping that ``Fn::Transform`` hands to a macro.
@@ -368,39 +441,50 @@ class TemplateResolver:
         for child in node.values():
             if self._budget.exhausted:
                 break
-            reads.extend(reads_of(self._resolve(child, depth + 1, Certainty.CONDITIONAL)))
+            reads.extend(self._reads(self._resolve(child, depth + 1, Certainty.CONDITIONAL)))
         name = transform_name(node[TRANSFORM_KEY])
-        return Unknown(UnknownReason.TRANSFORM, name, strongest(reads))
+        # The macro can add references of its own
+        self._unplaced += 1
+        return self._unknowns.part(UnknownReason.TRANSFORM, name, strongest(reads))
 
     def _intrinsic(
         self, function: str, argument: object, depth: int, certainty: Certainty
     ) -> Value | None:
         if function == "Ref":
             if argument == _NO_VALUE:
-                return None
+                return absent(Complete.NO_VALUE)
             return Scalar((self._ref(argument, certainty),))
         if function == "Fn::GetAtt":
             return Scalar((self._get_att(argument, depth, certainty),))
         if function == "Fn::Sub":
-            return _from_alternatives(self._sub(argument, depth, certainty))
+            return self._from_alternatives(self._sub(argument, depth, certainty))
         if function == "Fn::Join":
-            return _from_alternatives(self._join(argument, depth, certainty))
+            return self._from_alternatives(self._join(argument, depth, certainty))
         if function == "Fn::If":
             return self._if(argument, depth)
         return Scalar((self._not_evaluated(function, argument, depth, certainty),))
+
+    def _unplaceable(self, reason: UnknownReason, detail: str) -> Unknown:
+        """An unknown part for a reference, or a call that may hold one, that names nothing.
+
+        It is counted: a part of the template that holds one does not show everything
+        it refers to; see ``named_as_written``.
+        """
+        self._unplaced += 1
+        return self._unknowns.part(reason, detail)
 
     # -- Ref and Fn::GetAtt ------------------------------------------------------------------
 
     def _ref(self, name: object, certainty: Certainty) -> Segment:
         if not isinstance(name, str):
-            return Unknown(UnknownReason.MALFORMED_INTRINSIC, "Ref")
+            return self._unplaceable(UnknownReason.MALFORMED_INTRINSIC, "Ref")
         if name in PSEUDO_PARAMETERS:
             return PseudoParameter(name)
         if name in self._resources:
             return NodeAttribute(name, "", Access.REF, certainty)
         if name in self._parameters:
-            return Unknown(UnknownReason.PARAMETER, name)
-        return Unknown(UnknownReason.UNDEFINED_REFERENCE, name)
+            return self._unknowns.part(UnknownReason.PARAMETER, name)
+        return self._unplaceable(UnknownReason.UNDEFINED_REFERENCE, name)
 
     def _get_att(self, argument: object, depth: int, certainty: Certainty) -> Segment:
         resource: object
@@ -411,9 +495,9 @@ class TemplateResolver:
         elif isinstance(argument, (list, tuple)) and len(argument) == 2:
             resource, attribute = argument
         else:
-            return Unknown(UnknownReason.MALFORMED_INTRINSIC, "Fn::GetAtt")
+            return self._unplaceable(UnknownReason.MALFORMED_INTRINSIC, "Fn::GetAtt")
         if not isinstance(resource, str):
-            return Unknown(UnknownReason.MALFORMED_INTRINSIC, "Fn::GetAtt")
+            return self._unplaceable(UnknownReason.MALFORMED_INTRINSIC, "Fn::GetAtt")
 
         name: str | None
         if isinstance(attribute, str):
@@ -423,12 +507,12 @@ class TemplateResolver:
             resolved = self._resolve(attribute, depth + 1, certainty)
             name = resolved.text if isinstance(resolved, Scalar) else None
         if resource not in self._resources:
-            return Unknown(UnknownReason.UNDEFINED_REFERENCE, f"{resource}.{name or '?'}")
+            return self._unplaceable(UnknownReason.UNDEFINED_REFERENCE, f"{resource}.{name or '?'}")
         if name is None:
             # Which attribute is read is decided at deploy time; that the resource is
             # read is certain
             reads = (NodeAttribute(resource, "", Access.GET_ATT, certainty),)
-            return Unknown(UnknownReason.UNSUPPORTED_INTRINSIC, "Fn::GetAtt", reads)
+            return self._unknowns.part(UnknownReason.UNSUPPORTED_INTRINSIC, "Fn::GetAtt", reads)
         return NodeAttribute(resource, name, Access.GET_ATT, certainty)
 
     # -- Fn::Sub and Fn::Join ----------------------------------------------------------------
@@ -439,83 +523,116 @@ class TemplateResolver:
         if isinstance(argument, (list, tuple)) and len(argument) == 2:
             template, declared = argument
             if not isinstance(declared, Mapping):
-                return [(Unknown(UnknownReason.MALFORMED_INTRINSIC, "Fn::Sub"),)]
+                return [(self._unplaceable(UnknownReason.MALFORMED_INTRINSIC, "Fn::Sub"),)]
             variables = declared
         if not isinstance(template, str):
-            return [(Unknown(UnknownReason.MALFORMED_INTRINSIC, "Fn::Sub"),)]
+            return [(self._unplaceable(UnknownReason.MALFORMED_INTRINSIC, "Fn::Sub"),)]
 
         pieces: list[_Alternatives] = []
+        removed = False
         position = 0
         for match in _SUB_VARIABLE.finditer(template):
-            pieces.append([(Literal(template[position : match.start()]),)])
+            pieces.append([(known(template[position : match.start()], Proof.STATED),)])
             position = match.end()
             name = match.group(1).strip()
             if name.startswith("!"):
                 # ${!Literal} is the text ${Literal}
-                pieces.append([(Literal("${" + name[1:] + "}"),)])
+                pieces.append([(known("${" + name[1:] + "}", Proof.STATED),)])
             elif name in variables:
-                pieces.append(self._text(variables[name], depth + 1, certainty))
+                text, no_value = self._text(variables[name], depth + 1, certainty)
+                removed = removed or no_value
+                pieces.append(text)
             elif "." in name and name not in PSEUDO_PARAMETERS:
                 pieces.append([(self._get_att(name, depth, certainty),)])
             elif name == _NO_VALUE:
-                pieces.append([()])
+                removed = True
             else:
                 pieces.append([(self._ref(name, certainty),)])
             if not self._budget.spend():
-                return [(Unknown(UnknownReason.BUDGET),)]
-        pieces.append([(Literal(template[position:]),)])
+                return [self._unknowns.over_budget().segments]
+        pieces.append([(known(template[position:], Proof.STATED),)])
+        if removed:
+            return [(self._not_documented("Fn::Sub", pieces),)]
         return self._concatenate(pieces, "Fn::Sub")
 
     def _join(self, argument: object, depth: int, certainty: Certainty) -> _Alternatives:
         if not (isinstance(argument, (list, tuple)) and len(argument) == 2):
-            return [(Unknown(UnknownReason.MALFORMED_INTRINSIC, "Fn::Join"),)]
+            return [(self._unplaceable(UnknownReason.MALFORMED_INTRINSIC, "Fn::Join"),)]
         delimiter, members = argument
         if not isinstance(delimiter, str):
-            return [(Unknown(UnknownReason.MALFORMED_INTRINSIC, "Fn::Join"),)]
+            return [(self._unplaceable(UnknownReason.MALFORMED_INTRINSIC, "Fn::Join"),)]
         if not isinstance(members, (list, tuple)):
             # The list comes from a function (Fn::Split, a list parameter): its members
             # are not in the template
             return [(self._not_evaluated("Fn::Join", members, depth, certainty),)]
 
         pieces: list[_Alternatives] = []
+        removed = False
         for member in members:
-            text = self._text(member, depth + 1, certainty)
+            text, no_value = self._text(member, depth + 1, certainty)
+            removed = removed or no_value
             if pieces:
-                pieces.append([(Literal(delimiter),)])
+                pieces.append([(known(delimiter, Proof.STATED),)])
             pieces.append(text)
             if self._budget.exhausted:
-                return [(Unknown(UnknownReason.BUDGET),)]
+                return [self._unknowns.over_budget().segments]
+        if removed:
+            return [(self._not_documented("Fn::Join", pieces),)]
         return self._concatenate(pieces, "Fn::Join")
 
-    def _text(self, node: object, depth: int, certainty: Certainty) -> _Alternatives:
+    def _not_documented(self, function: str, pieces: list[_Alternatives]) -> Unknown:
+        """The unknown value of a function that holds ``AWS::NoValue`` where text stands.
+
+        What CloudFormation makes of it is not documented; see the module docstring.
+        What the other members read is kept.
+        """
+        return self._unknowns.part(
+            UnknownReason.NOT_DOCUMENTED,
+            f"AWS::NoValue inside {function}",
+            self._reads_of_pieces(pieces),
+        )
+
+    def _text(self, node: object, depth: int, certainty: Certainty) -> tuple[_Alternatives, bool]:
         """Resolve a value that stands where text is expected.
+
+        The second part of the result says that the value is, or under a condition may
+        be, ``AWS::NoValue``: what that makes of the text around it is not documented,
+        so the caller does not use the alternatives as text, only for what they read.
 
         Plain text is taken as it is written: a dynamic reference may be put together
         from several members, so it is looked for in the text they make as a whole.
         """
         if depth >= MAX_VALUE_DEPTH:
-            return [TOO_DEEP.segments]
+            self._unplaced += 1
+            return [self._unknowns.too_deep().segments], False
         if isinstance(node, str):
             if not self._budget.spend():
-                return [OVER_BUDGET.segments]
-            return [(Literal(node),)]
+                return [self._unknowns.over_budget().segments], False
+            return [(known(node, Proof.STATED),)], False
         return self._alternatives(self._resolve(node, depth, certainty))
 
-    def _alternatives(self, value: Value | None) -> _Alternatives:
+    def _alternatives(self, value: Value | None) -> tuple[_Alternatives, bool]:
         if value is None:
-            # AWS::NoValue where text is expected contributes nothing
-            return [()]
+            return [()], True
         if isinstance(value, Scalar):
-            return [value.segments]
+            return [value.segments], False
         if isinstance(value, Choice):
-            found: _Alternatives = []
+            found: dict[tuple[Segment, ...], None] = {}
+            removed = False
             for option in value.options:
-                for alternative in self._alternatives(option):
-                    if alternative not in found:
-                        found.append(alternative)
-            return found
+                # One unit per option: telling it from the others is one lookup
+                if not self._budget.spend():
+                    return [self._unknowns.over_budget().segments], False
+                alternatives, no_value = self._alternatives(option)
+                removed = removed or no_value
+                for alternative in alternatives:
+                    found.setdefault(alternative)
+            return list(found), removed
         # A list or a mapping where text is expected
-        return [(Unknown(UnknownReason.MALFORMED_INTRINSIC, "not text", reads_of(value)),)]
+        not_text = self._unknowns.part(
+            UnknownReason.MALFORMED_INTRINSIC, "not text", self._reads(value)
+        )
+        return [(not_text,)], False
 
     def _concatenate(self, pieces: list[_Alternatives], function: str) -> _Alternatives:
         """Every way to pick one alternative per piece, each joined into one run.
@@ -528,38 +645,108 @@ class TemplateResolver:
         for piece in pieces:
             total *= len(piece)
             if total > MAX_ALTERNATIVES:
-                reads = reads_of(
-                    ListValue(
-                        tuple(Scalar(alternative) for piece in pieces for alternative in piece)
-                    )
+                too_many = self._unknowns.part(
+                    UnknownReason.TOO_MANY_ALTERNATIVES, function, self._reads_of_pieces(pieces)
                 )
-                return [(Unknown(UnknownReason.TOO_MANY_ALTERNATIVES, function, reads),)]
+                return [(too_many,)]
         runs: list[list[Segment]] = [[]]
         for piece in pieces:
+            # One unit per segment that is copied: into every run for a piece with one
+            # alternative, and every run over again for a piece with several
+            if len(piece) == 1:
+                copied = len(runs) * (1 + len(piece[0]))
+            else:
+                copied = len(piece) * sum(len(run) for run in runs) + len(runs) * sum(
+                    1 + len(alternative) for alternative in piece
+                )
+            if not self._budget.spend(copied):
+                return [self._unknowns.over_budget().segments]
             if len(piece) == 1:
                 for run in runs:
                     run.extend(piece[0])
             else:
                 runs = [[*run, *alternative] for run in runs for alternative in piece]
-            if not self._budget.spend(len(runs)):
-                return [(Unknown(UnknownReason.BUDGET),)]
         return [tuple(run) for run in runs]
+
+    def _reads_of_pieces(self, pieces: list[_Alternatives]) -> tuple[Read, ...]:
+        """What the alternatives of some pieces of text read, once each; charged per segment."""
+        found: dict[Read, None] = {}
+        for piece in pieces:
+            for alternative in piece:
+                if not self._budget.spend(1 + len(alternative)):
+                    return ()
+                for segment in alternative:
+                    if isinstance(segment, NodeAttribute):
+                        found.setdefault(segment)
+                    elif isinstance(segment, Unknown):
+                        for read in segment.reads:
+                            found.setdefault(read)
+        return tuple(found)
+
+    def _from_alternatives(self, alternatives: _Alternatives) -> Value:
+        # At most MAX_ALTERNATIVES of them; see _concatenate
+        scalars = unique_values(self._finished(scalar(alternative)) for alternative in alternatives)
+        if len(scalars) == 1:
+            return scalars[0]
+        return Choice(scalars)
+
+    def _finished(self, value: Scalar) -> Scalar:
+        """Mark the dynamic references in the text of a scalar as unknown.
+
+        A reference that stands whole in literal text becomes one unknown segment, and
+        the text around it stays. One that is put together from parts that are not all
+        literal (``{{resolve:ssm:`` joined with a parameter) cannot be placed, so the
+        scalar as a whole is then one unknown segment that reads what the scalar reads.
+        """
+        if not any(
+            isinstance(segment, Literal) and _DYNAMIC_OPEN in segment.text
+            for segment in value.segments
+        ):
+            return value
+        segments: list[Segment] = []
+        for segment in value.segments:
+            if not isinstance(segment, Literal) or _DYNAMIC_OPEN not in segment.text:
+                segments.append(segment)
+                continue
+            position = 0
+            for match in _DYNAMIC_REFERENCE.finditer(segment.text):
+                if not self._budget.spend():
+                    return self._unknowns.over_budget()
+                segments.append(known(segment.text[position : match.start()], Proof.STATED))
+                segments.append(
+                    self._unknowns.part(UnknownReason.DYNAMIC_REFERENCE, match.group(1))
+                )
+                position = match.end()
+            rest = segment.text[position:]
+            if _DYNAMIC_OPEN in rest:
+                # Opened in this text and closed elsewhere, or not at all
+                return self._unknowns.scalar(
+                    UnknownReason.DYNAMIC_REFERENCE, "", self._reads(value)
+                )
+            segments.append(known(rest, Proof.STATED))
+        return scalar(segments)
 
     # -- Fn::If and everything that is not evaluated -----------------------------------------
 
     def _if(self, argument: object, depth: int) -> Value | None:
         if not (isinstance(argument, (list, tuple)) and len(argument) == 3):
-            return Scalar((Unknown(UnknownReason.MALFORMED_INTRINSIC, "Fn::If"),))
+            return Scalar((self._unplaceable(UnknownReason.MALFORMED_INTRINSIC, "Fn::If"),))
         _condition, when_true, when_false = argument
-        options: list[Value | None] = []
+        # Each option once. Values keep their hash, so an option is told from the others
+        # by one lookup and not by comparing it with each of them: long branches that
+        # differ only at their end cost what it costs to resolve them
+        options: dict[Value | None, None] = {}
         for branch in (when_true, when_false):
             option = self._resolve(branch, depth + 1, Certainty.CONDITIONAL)
             # A nested Fn::If adds its options to this one
-            for member in option.options if isinstance(option, Choice) else (option,):
-                if member not in options:
-                    options.append(member)
-        if options == [None]:
-            return None
+            members = option.options if isinstance(option, Choice) else (option,)
+            if not self._budget.spend(len(members)):
+                return self._unknowns.over_budget()
+            for member in members:
+                options.setdefault(member)
+        if len(options) == 1 and None in options:
+            # AWS::NoValue in both branches
+            return absent(Complete.NO_VALUE)
         return Choice(tuple(options))
 
     def _not_evaluated(
@@ -572,14 +759,16 @@ class TemplateResolver:
         makes of them is not known.
         """
         inner = self._resolve(argument, depth + 1, certainty)
-        reads = reads_of(inner)
+        reads = self._reads(inner)
         if function == "Fn::ImportValue":
             export = inner.text if isinstance(inner, Scalar) else None
-            return Unknown(UnknownReason.IMPORT_VALUE, export or "", reads)
+            return self._unknowns.part(UnknownReason.IMPORT_VALUE, export or "", reads)
         if function == "Fn::FindInMap":
             name = argument[0] if isinstance(argument, (list, tuple)) and argument else None
-            return Unknown(UnknownReason.FIND_IN_MAP, name if isinstance(name, str) else "", reads)
-        return Unknown(UnknownReason.UNSUPPORTED_INTRINSIC, function, reads)
+            return self._unknowns.part(
+                UnknownReason.FIND_IN_MAP, name if isinstance(name, str) else "", reads
+            )
+        return self._unknowns.part(UnknownReason.UNSUPPORTED_INTRINSIC, function, reads)
 
 
 def _intrinsic_name(node: Mapping[Any, Any]) -> str | None:
@@ -598,44 +787,3 @@ def _intrinsic_name(node: Mapping[Any, Any]) -> str | None:
     if isinstance(key, str) and key.startswith("Fn::") and not key.startswith(FOR_EACH_PREFIX):
         return key
     return None
-
-
-def _from_alternatives(alternatives: _Alternatives) -> Value:
-    scalars: list[Scalar] = []
-    for alternative in alternatives:
-        candidate = _finished(scalar(alternative))
-        if candidate not in scalars:
-            scalars.append(candidate)
-    if len(scalars) == 1:
-        return scalars[0]
-    return Choice(tuple(scalars))
-
-
-def _finished(value: Scalar) -> Scalar:
-    """Mark the dynamic references in the text of a scalar as unknown.
-
-    A reference that stands whole in literal text becomes one unknown segment, and the
-    text around it stays. One that is put together from parts that are not all literal
-    (``{{resolve:ssm:`` joined with a parameter) cannot be placed, so the scalar as a
-    whole is then one unknown segment that reads what the scalar reads.
-    """
-    if not any(
-        isinstance(segment, Literal) and _DYNAMIC_OPEN in segment.text for segment in value.segments
-    ):
-        return value
-    segments: list[Segment] = []
-    for segment in value.segments:
-        if not isinstance(segment, Literal) or _DYNAMIC_OPEN not in segment.text:
-            segments.append(segment)
-            continue
-        position = 0
-        for match in _DYNAMIC_REFERENCE.finditer(segment.text):
-            segments.append(Literal(segment.text[position : match.start()]))
-            segments.append(Unknown(UnknownReason.DYNAMIC_REFERENCE, match.group(1)))
-            position = match.end()
-        rest = segment.text[position:]
-        if _DYNAMIC_OPEN in rest:
-            # Opened in this text and closed elsewhere, or not at all
-            return Scalar((Unknown(UnknownReason.DYNAMIC_REFERENCE, "", reads_of(value)),))
-        segments.append(Literal(rest))
-    return scalar(segments)

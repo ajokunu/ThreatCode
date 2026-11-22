@@ -7,8 +7,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from threatcode.ir._build import Unknowns
 from threatcode.ir.graph import InfraGraph
-from threatcode.ir.values import MapValue
+from threatcode.ir.values import MapValue, Occurrence, Scalar, Unknown, UnknownReason
 from threatcode.parsers.base import ParsedOutput, ParsedResource
 from threatcode.parsers.cloudformation import CloudFormationParser
 from threatcode.parsers.terraform_plan import TerraformPlanParser
@@ -35,6 +36,20 @@ def resource(
         resolved=resolved,
         truncated=truncated,
     )
+
+
+def over_budget(address: str = "P", serial: int = 0) -> Scalar:
+    """What stands in for a value the resolution budget did not reach, as one occurrence.
+
+    A resolver gives every unknown part of a resource its own number; ``serial`` is that
+    number, so two calls with the same arguments are the same unknown part.
+    """
+    return Scalar((Unknown(UnknownReason.BUDGET, occurrence=Occurrence(address, serial)),))
+
+
+def unknown_as_a_whole(address: str, reason: UnknownReason, detail: str = "") -> MapValue:
+    """The resolved properties of a resource that is unknown as a whole, as a parser makes them."""
+    return Unknowns(address).whole(reason, detail)
 
 
 def graph_of(

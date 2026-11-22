@@ -7,11 +7,18 @@ from typing import Any
 
 import pytest
 
+from tests.values_support import (
+    unknown,
+    unknown_map,
+)
 from threatcode.exceptions import ThreatCodeError
 from threatcode.ir.edges import EdgeType
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import NodeCategory, TrustZone
-from threatcode.ir.values import Unknown, UnknownReason, ValueState, unknown_map
+from threatcode.ir.values import (
+    UnknownReason,
+    ValueState,
+)
 from threatcode.parsers.base import ParsedEdge, ParsedOutput, ParsedResource
 
 
@@ -180,7 +187,7 @@ class TestPropertiesThatAreNotAMapping:
         node = graph.get_node("aws_iam_role_policy_attachment.bad")
         assert node is not None
         assert node.resolved is resolved
-        assert node.unresolved == Unknown(UnknownReason.TRANSFORM, "MyMacro")
+        assert node.unresolved == unknown(UnknownReason.TRANSFORM, "MyMacro")
 
     def test_properties_that_are_a_mapping_are_passed_on_as_they_are(self) -> None:
         properties = {"role": "app"}

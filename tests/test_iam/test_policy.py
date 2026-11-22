@@ -1083,6 +1083,29 @@ class TestLimits:
         assert not loaded.allow_only
         assert OpaquePolicy(reason="not vendored", allow_only=True) != OpaquePolicy("not vendored")
 
+    @pytest.mark.parametrize(
+        "over",
+        [
+            pytest.param({"Statement": [allow("s3:*")] * (MAX_STATEMENTS + 1)}, id="statements"),
+            pytest.param(document(allow(["s3:*"] * (MAX_VALUES + 1))), id="values"),
+            pytest.param(document(allow("a" * (MAX_PATTERN_LENGTH + 1))), id="one value"),
+            pytest.param(" " * (MAX_DOCUMENT_CHARS + 1), id="text"),
+        ],
+    )
+    def test_a_policy_over_a_cap_says_that_a_limit_is_why_it_is_unreadable(self, over: Any) -> None:
+        loaded = load_policy(over)
+
+        assert isinstance(loaded, OpaquePolicy)
+        assert loaded.over_limit
+
+    def test_a_policy_aws_refuses_is_not_over_a_limit(self) -> None:
+        for refused in ("{not json", {"Statement": []}, document(allow("s3:*", Foo=1))):
+            loaded = load_policy(refused)
+
+            assert isinstance(loaded, OpaquePolicy), refused
+            assert not loaded.over_limit, refused
+        assert not OpaquePolicy("not vendored").over_limit
+
 
 STAR = known("*")
 GET_OBJECT = known("s3:GetObject")

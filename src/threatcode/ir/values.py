@@ -62,113 +62,83 @@ one node" is at best ``conditional`` for it. It is ``definite`` only for a Cloud
 scalar whose one segment is a definite ``NodeAttribute``, and for a Terraform value that
 is known at plan time, which is text to compare. ``node_scope`` returns this as data.
 
-This module depends on nothing else in ThreatCode, so parsers and the graph can both
-import it.
+Two unknown parts are equal only when they are the same unknown text. A parameter or an
+imported value is the same text wherever it stands, so it is identified by its reason
+and its name. Every other unknown part is an occurrence of its own (``Occurrence``): a
+Terraform plan records ``aws_s3_bucket.data.arn`` and ``"${aws_s3_bucket.data.arn}/*"``
+as the same read, and the two are different text, so they are different occurrences and
+do not compare equal. What ``lookup`` returns for a key that an open container does not
+list, or for a path below an unknown leaf, is the occurrence at that path: two
+different keys are never the same text because they are unknown for the same reason.
+
+This module holds what a consumer of resolved values reads: the types and the functions
+that read them (``__all__``). What parsers use to build values is in
+``threatcode.ir._build``, which is not part of the interface. This module depends on
+nothing else in ThreatCode, so parsers and the graph can both import it.
 """
 
 from __future__ import annotations
 
 import functools
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Final, NamedTuple
 
-# -- Limits ------------------------------------------------------------------------------
+__all__ = [
+    "Access",
+    "AnyInstance",
+    "AttributePath",
+    "Certainty",
+    "Choice",
+    "Element",
+    "Gap",
+    "GapReason",
+    "ListValue",
+    "Literal",
+    "MapValue",
+    "NodeAttribute",
+    "NodeKey",
+    "NodeScope",
+    "Occurrence",
+    "PathKey",
+    "PathPart",
+    "PseudoParameter",
+    "Read",
+    "Scalar",
+    "Segment",
+    "Unfollowed",
+    "Unknown",
+    "UnknownReason",
+    "Value",
+    "ValueState",
+    "elements",
+    "format_path",
+    "lookup",
+    "node_scope",
+    "path_key",
+    "reads_of",
+    "state_of",
+]
 
-# The deepest nesting of containers that is resolved. The loaders admit 200 levels and
-# resolution is recursive, with several interpreter frames per level; real properties
-# nest about 15 levels. A value below this depth becomes one unknown leaf.
-MAX_VALUE_DEPTH: Final = 100
-
-# The most alternatives one scalar may have through nested Fn::If. Each Fn::If inside an
-# Fn::Join or Fn::Sub doubles them; past this cap the scalar is one unknown segment.
-MAX_ALTERNATIVES: Final = 16
-
-# The resolution budget, in units: one per value that resolution creates and one per
-# reference it follows. A resolver may spend BASE_BUDGET units plus
-# BUDGET_PER_INPUT_VALUE for every distinct value of the input.
-#
-# The second part pays for everything that is linear in the input. Measured on the
-# fixtures and on built inputs of several megabytes: a real Terraform plan costs 0.3 to
-# 0.5 units per input value (most of a plan is not walked), a CloudFormation template
-# 0.7 to 0.8, a value passed through thousands of modules 2.3, and an Fn::Join of
-# 80,000 members 3. Eight per value leaves a wide margin over all of them.
-#
-# The first part pays for what is not linear in honest input. An expression that reaches
-# every instance of a counted resource costs one unit per instance, for every resource
-# that holds such an expression: 300 roles that each list 1,000 buckets three times are
-# 908,500 units in a 330 KB plan, which a base of 200,000 cut short. Four million units
-# cover that plan four times over, and a fan-out of 2,000 by 2,000. An Fn::Sub with
-# many variables is the other case: three units per variable in one input value, at
-# most 600,000 for a template of the largest size CloudFormation accepts (1 MB).
-#
-# What the budget stops is input that is built to multiply: a value shared many times
-# over, or fan-out far beyond what a deployment holds. A unit takes between 0.1 and 5
-# microseconds; the costliest input found for its size (2,000 instances of one block
-# that each name 2,000 resources, 1 MB) spends the base part in about six seconds.
-#
-# When the budget runs out nothing is dropped: every value that was not resolved is
-# unknown with the reason BUDGET, and the resource is marked as truncated.
-BASE_BUDGET: Final = 4_000_000
-BUDGET_PER_INPUT_VALUE: Final = 8
-# Counting the input stops here; no input that the loaders accept holds more values.
-_MAX_COUNTED_VALUES: Final = 50_000_000
+# -- Hashing -------------------------------------------------------------------------------
 
 
-class ResolutionBudget:
-    """A count of units that resolution may still spend."""
+def _hash_once(value: object, parts: tuple[object, ...]) -> int:
+    """The hash of a frozen value, worked out from ``parts`` once and then kept.
 
-    __slots__ = ("_remaining", "exhausted", "limit")
-
-    def __init__(self, limit: int) -> None:
-        self.limit = max(0, limit)
-        self._remaining = self.limit
-        self.exhausted = False
-
-    def spend(self, amount: int = 1) -> bool:
-        """Take ``amount`` from the budget; False, from then on, once it is used up."""
-        if self.exhausted or self._remaining < amount:
-            self.exhausted = True
-            self._remaining = 0
-            return False
-        self._remaining -= amount
-        return True
-
-    @property
-    def spent(self) -> int:
-        """The units taken so far; the whole limit once the budget is used up."""
-        return self.limit - self._remaining
-
-
-def budget_for(data: object, limit: int | None = None) -> ResolutionBudget:
-    """The budget for resolving ``data``: ``limit`` units, or sized by its distinct values."""
-    if limit is not None:
-        return ResolutionBudget(limit)
-    return ResolutionBudget(BASE_BUDGET + BUDGET_PER_INPUT_VALUE * count_distinct_values(data))
-
-
-def count_distinct_values(data: object) -> int:
-    """Count the values in ``data``, each container once however often it is shared.
-
-    A container that is reachable twice, or that contains itself, is one value here and
-    many to a walker, which is the difference the resolution budget cuts off.
+    Values are trees, and the hash a dataclass makes walks the whole tree every time it
+    is asked for. Kept on the value, the hash of a tree costs one walk in all, and
+    asking whether a value is among others (the options of a ``Choice``, the entries
+    of a set) costs one lookup, whatever the size of the values: two trees that differ
+    only in their last leaf are told apart without being compared.
     """
-    seen: set[int] = set()
-    stack: list[object] = [data]
-    count = 0
-    while stack and count < _MAX_COUNTED_VALUES:
-        value = stack.pop()
-        count += 1
-        if isinstance(value, Mapping):
-            if id(value) not in seen:
-                seen.add(id(value))
-                stack.extend(value.values())
-        elif isinstance(value, (list, tuple)):
-            if id(value) not in seen:
-                seen.add(id(value))
-                stack.extend(value)
-    return count
+    kept = value.__dict__
+    found: int | None = kept.get("_hash")
+    if found is None:
+        found = hash(parts)
+        kept["_hash"] = found
+    return found
 
 
 # -- Reads and segments --------------------------------------------------------------------
@@ -213,6 +183,7 @@ class UnknownReason(str, Enum):
     FIND_IN_MAP = "find_in_map"
     UNSUPPORTED_INTRINSIC = "unsupported_intrinsic"
     MALFORMED_INTRINSIC = "malformed_intrinsic"
+    NOT_DOCUMENTED = "not_documented"
     MALFORMED_INPUT = "malformed_input"
     UNDEFINED_REFERENCE = "undefined_reference"
     TRANSFORM = "transform"
@@ -224,6 +195,7 @@ class UnknownReason(str, Enum):
     WRITE_ONLY = "write_only"
     LOCAL_VALUE = "local_value"
     REFERENCE_CHAIN = "reference_chain"
+    DYNAMIC_BLOCK = "dynamic_block"
     HCL_NOT_EVALUATED = "hcl_not_evaluated"
     MALFORMED_POLICY = "malformed_policy"
     TOO_MANY_ALTERNATIVES = "too_many_alternatives"
@@ -243,6 +215,10 @@ _EXPLANATIONS: Final[Mapping[UnknownReason, str]] = {
     UnknownReason.UNSUPPORTED_INTRINSIC: "built with an intrinsic function that is not evaluated",
     UnknownReason.MALFORMED_INTRINSIC: (
         "an intrinsic function whose arguments do not have the documented shape"
+    ),
+    UnknownReason.NOT_DOCUMENTED: (
+        "written in a way whose result the CloudFormation documentation does not state, "
+        "so it is not guessed"
     ),
     UnknownReason.MALFORMED_INPUT: (
         "a part of the input that does not have the documented shape, so it cannot be read"
@@ -279,6 +255,10 @@ _EXPLANATIONS: Final[Mapping[UnknownReason, str]] = {
     UnknownReason.REFERENCE_CHAIN: (
         "reached through a chain of module inputs, module outputs and data sources that is "
         "longer than is followed, or that loops"
+    ),
+    UnknownReason.DYNAMIC_BLOCK: (
+        "set in a block that a dynamic block may have generated: the plan JSON does not "
+        "carry dynamic blocks, so what such a block reads is not in the plan"
     ),
     UnknownReason.HCL_NOT_EVALUATED: (
         "an HCL expression; raw .tf files are not evaluated, scan the plan JSON "
@@ -377,34 +357,34 @@ class Unfollowed:
 Read = NodeAttribute | AnyInstance | Unfollowed
 
 
-def strongest(reads: Iterable[Read]) -> tuple[Read, ...]:
-    """Each read once, in order of first appearance; a node reference definite if it ever is."""
-    found: dict[object, Read] = {}
-    for read in reads:
-        identity: object = read.key if isinstance(read, NodeAttribute) else read
-        known = found.get(identity)
-        if known is None or (
-            isinstance(known, NodeAttribute)
-            and isinstance(read, NodeAttribute)
-            and known.certainty is Certainty.CONDITIONAL
-            and read.certainty is Certainty.DEFINITE
-        ):
-            found[identity] = read
-    return tuple(found.values())
-
-
-def weaken(read: Read) -> Read:
-    """The same read with conditional certainty, where it has a certainty."""
-    if isinstance(read, NodeAttribute) and read.certainty is Certainty.DEFINITE:
-        return replace(read, certainty=Certainty.CONDITIONAL)
-    return read
-
-
 @dataclass(frozen=True)
 class PseudoParameter:
     """A CloudFormation pseudo parameter, such as ``AWS::AccountId``."""
 
     name: str
+
+
+# A path in its one spelling: every part as text. See path_key
+PathKey = tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Occurrence:
+    """Which unknown part an ``Unknown`` is: where it was found.
+
+    ``resource`` is the address of the resource it was found in and ``serial`` its
+    number among the unknown parts of that resource, in the order in which they were
+    found. ``below`` is the path that was looked up below it: the part of an unknown
+    value at a key, or the key that an open container does not list.
+
+    An occurrence says nothing about the value. It is there so that two unknown parts
+    that were written the same way, or that read the same attribute, are not taken for
+    the same text.
+    """
+
+    resource: str
+    serial: int
+    below: PathKey = ()
 
 
 @dataclass(frozen=True)
@@ -414,11 +394,28 @@ class Unknown:
     ``detail`` names what was unresolved (a parameter, an export, a function). ``reads``
     lists what the part is computed from, in no order: they are not text that stands at
     this position, and nothing says that the value equals any of them.
+
+    ``occurrence`` says which unknown part this is. Two unknown parts are equal only
+    when they are the same unknown text: with no occurrence, a part is identified by
+    its reason and detail, which holds for a template parameter and an imported value
+    (the same name is the same text wherever it stands); every other part carries the
+    occurrence it is, and equals no other.
     """
 
     reason: UnknownReason
     detail: str = ""
     reads: tuple[Read, ...] = ()
+    occurrence: Occurrence | None = None
+
+    def __hash__(self) -> int:
+        return _hash_once(self, (self.reason, self.detail, self.reads, self.occurrence))
+
+    def below(self, parts: PathKey) -> Unknown:
+        """The unknown part that stands at ``parts`` below this one."""
+        base = self.occurrence or Occurrence("", 0)
+        return replace(
+            self, occurrence=Occurrence(base.resource, base.serial, (*base.below, *parts))
+        )
 
     @property
     def explanation(self) -> str:
@@ -444,6 +441,9 @@ class Scalar:
 
     segments: tuple[Segment, ...] = ()
 
+    def __hash__(self) -> int:
+        return _hash_once(self, (Scalar, self.segments))
+
     @property
     def text(self) -> str | None:
         """The text of the value when the input states all of it, else None."""
@@ -462,6 +462,9 @@ class ListValue:
     items: tuple[Value, ...] = ()
     rest: Scalar | None = None
 
+    def __hash__(self) -> int:
+        return _hash_once(self, (ListValue, self.items, self.rest))
+
 
 @dataclass(frozen=True)
 class MapValue:
@@ -477,13 +480,23 @@ class MapValue:
     entries: tuple[tuple[str, Value], ...] = ()
     rest: Scalar | None = None
 
+    def __hash__(self) -> int:
+        return _hash_once(self, (MapValue, self.entries, self.rest))
+
     @functools.cached_property
     def _index(self) -> dict[str, Value]:
         return dict(self.entries)
 
     def get(self, key: str) -> Value | None:
-        """The value at ``key``; for a key that is not listed, ``rest``."""
-        return self._index.get(key, self.rest)
+        """The value at ``key``; for a key that is not listed, what ``rest`` says of it.
+
+        For an open mapping that is the unknown part that stands at ``key``: each key
+        that is not listed is an unknown of its own.
+        """
+        found = self._index.get(key)
+        if found is not None or self.rest is None:
+            return found
+        return _below(self.rest, (key,))
 
     def keys(self) -> tuple[str, ...]:
         """The keys the mapping lists."""
@@ -500,40 +513,11 @@ class Choice:
 
     options: tuple[Value | None, ...]
 
+    def __hash__(self) -> int:
+        return _hash_once(self, (Choice, self.options))
+
 
 Value = Scalar | ListValue | MapValue | Choice
-
-EMPTY_MAP: Final = MapValue()
-
-# What stands in for a value that is not resolved because a limit was reached
-TOO_DEEP: Final = Scalar((Unknown(UnknownReason.TOO_DEEP),))
-OVER_BUDGET: Final = Scalar((Unknown(UnknownReason.BUDGET),))
-
-
-def unknown_map(reason: UnknownReason, detail: str = "", reads: Iterable[Read] = ()) -> MapValue:
-    """The resolved properties of a resource that is unknown as a whole."""
-    return MapValue((), Scalar((Unknown(reason, detail, tuple(reads)),)))
-
-
-# The resolved properties of a resource whose properties are not a mapping, for a parser
-# that resolves nothing itself; see attribute_value and InfraGraph
-UNREADABLE_PROPERTIES: Final = unknown_map(
-    UnknownReason.MALFORMED_INPUT, "the properties of the resource are not a mapping"
-)
-
-
-def whole_unknown(resolved: MapValue | None) -> Unknown | None:
-    """Why a resource is unknown as a whole; None when it is not.
-
-    A resource is unknown as a whole when its resolved properties list nothing and are
-    open: every attribute of it then reads as unknown, for this reason.
-    """
-    if resolved is None or resolved.entries or resolved.rest is None:
-        return None
-    for segment in resolved.rest.segments:
-        if isinstance(segment, Unknown):
-            return segment
-    return None
 
 
 class ValueState(str, Enum):
@@ -581,14 +565,22 @@ PathPart = str | int
 AttributePath = tuple[PathPart, ...]
 
 
-def parse_path(path: str | Sequence[PathPart]) -> AttributePath:
-    """Read a path given as parts, or as dotted text in the syntax of rule conditions.
+def path_key(path: str | Sequence[PathPart]) -> PathKey:
+    """The one spelling of a path, whichever way it was given.
+
+    A path is given as parts, where an index into a list may be a number or its text,
+    or as dotted text in the syntax of rule conditions ("blk.0.policy"). All of them
+    name the same attribute, and every entry point that takes a path reads it through
+    this function, so that all of them find the same thing: ``("blk", 0, "policy")``,
+    ``("blk", "0", "policy")`` and ``"blk.0.policy"`` have one key. Within one resource
+    the key is unambiguous, because what stands at a place is a list or a mapping and
+    not both.
 
     Dotted text cannot name a mapping key that holds a dot; give such a path as parts.
     """
     if isinstance(path, str):
         return tuple(path.split(".")) if path else ()
-    return tuple(path)
+    return tuple(str(part) for part in path)
 
 
 def format_path(path: Sequence[PathPart]) -> str:
@@ -599,154 +591,109 @@ def format_path(path: Sequence[PathPart]) -> str:
 def lookup(value: Value | None, path: str | Sequence[PathPart]) -> Value | None:
     """Return the value at ``path`` below ``value``; None when nothing is set there.
 
-    A path that continues below a leaf that is not known returns that leaf: what lies
-    below an unknown value is unknown, not absent. A key or an index that an open
-    container does not list returns its ``rest``. Below a ``Choice`` the result is the
-    choice between what each option holds at the rest of the path.
+    What lies below a leaf that is not known is unknown, not absent: a path that
+    continues below such a leaf returns the leaf, with each unknown part of it as the
+    part at the rest of the path (``Unknown.below``). A key or an index that an open
+    container does not list returns its ``rest`` in the same way. Below a ``Choice``
+    the result is the choice between what each option holds at the rest of the path.
+
+    An index into a list is the index once the input is deployed. After a member that a
+    condition may remove, the members move up, so an index there is a choice between
+    the members that can stand at it and never one known value (``elements`` reads the
+    members of such a list without their positions).
     """
-    return _lookup(value, parse_path(path), 0)
+    return _lookup(value, path_key(path), 0)
 
 
-def _lookup(value: Value | None, parts: AttributePath, start: int) -> Value | None:
+def _lookup(value: Value | None, parts: PathKey, start: int) -> Value | None:
     current = value
     for position in range(start, len(parts)):
         part = parts[position]
         if current is None:
             return None
         if isinstance(current, MapValue):
-            current = current.get(str(part))
+            current = current.get(part)
         elif isinstance(current, ListValue):
             index = _list_index(part)
             if index is None:
                 return None
-            current = current.items[index] if index < len(current.items) else current.rest
+            current = _member(current, index, part)
         elif isinstance(current, Choice):
             return _choice(tuple(_lookup(option, parts, position) for option in current.options))
+        elif state_of(current) is ValueState.UNKNOWN:
+            return _below(current, parts[position:])
         else:
-            return current if state_of(current) is ValueState.UNKNOWN else None
+            # A known leaf has nothing below it
+            return None
     return current
 
 
-def _list_index(part: PathPart) -> int | None:
-    if isinstance(part, int):
-        return part if part >= 0 else None
+def _member(value: ListValue, index: int, part: str) -> Value | None:
+    """What stands at ``index`` of a list once the input is deployed.
+
+    A member that a condition may remove (a ``Choice`` with the option "not set", as
+    ``Fn::If`` with ``AWS::NoValue`` makes it) moves every member after it up by one
+    when it is removed. From that member on, an index does not name one stated member:
+    the result is the choice between the members that can stand there, and "not set"
+    when the list can end before it. Before the first such member, and in a list
+    without one, an index is the stated member.
+    """
+    items = value.items
+    first = next((at for at, item in enumerate(items) if _may_be_removed(item)), None)
+    if first is None or index < first:
+        if index < len(items):
+            return items[index]
+        return _below(value.rest, (part,)) if value.rest is not None else None
+    candidates: list[Value | None] = []
+    removable = 0
+    for position, item in enumerate(items):
+        if position - removable > index:
+            break
+        # The member stands at ``index`` when it is kept, and as many of the removable
+        # members before it are removed as it is further down than ``index``
+        optional = _may_be_removed(item)
+        if position >= index:
+            if isinstance(item, Choice) and optional:
+                candidates.extend(option for option in item.options if option is not None)
+            else:
+                candidates.append(item)
+        if optional:
+            removable += 1
+    if index >= len(items) - removable:
+        # With every removable member removed, the list ends before this index
+        candidates.append(_below(value.rest, (part,)) if value.rest is not None else None)
+    return _choice(tuple(candidates))
+
+
+def _may_be_removed(item: Value) -> bool:
+    return isinstance(item, Choice) and None in item.options
+
+
+def _below(leaf: Scalar, parts: PathKey) -> Scalar:
+    """An unknown leaf as what stands at ``parts`` below it; see ``Unknown.below``."""
+    return Scalar(
+        tuple(
+            segment.below(parts) if isinstance(segment, Unknown) else segment
+            for segment in leaf.segments
+        )
+    )
+
+
+def _list_index(part: str) -> int | None:
+    """The index into a list that a part of a path key names; None if it names none."""
     return int(part) if part.isascii() and part.isdigit() else None
 
 
 def _choice(options: tuple[Value | None, ...]) -> Value | None:
     """A choice between ``options``, without repeats; a single value when all agree."""
-    unique: list[Value | None] = []
-    for option in options:
-        if option not in unique:
-            unique.append(option)
+    # One lookup per option: values keep their hash
+    unique = tuple(dict.fromkeys(options))
     if len(unique) == 1:
         return unique[0]
-    return Choice(tuple(unique))
-
-
-def attribute_value(
-    resolved: MapValue | None, properties: Mapping[str, object], path: str | Sequence[PathPart]
-) -> Value | None:
-    """Look up ``path`` in the resolved properties of a resource.
-
-    A resource whose parser resolves nothing (``resolved`` is None) is read from its raw
-    ``properties``, where every value that is set is known. Properties that are not a
-    mapping cannot be read, which does not show that nothing is set: every path is then
-    unknown, with the reason "malformed_input".
-    """
-    parts = parse_path(path)
-    if resolved is not None:
-        return lookup(resolved, parts)
-    if not isinstance(properties, Mapping):
-        return UNREADABLE_PROPERTIES.rest
-    current: object = properties
-    for part in parts:
-        if isinstance(current, Mapping):
-            current = current.get(str(part))
-        elif isinstance(current, (list, tuple)):
-            index = _list_index(part)
-            if index is None or index >= len(current):
-                return None
-            current = current[index]
-        else:
-            return None
-    return literal_value(current, budget_for(current))
+    return Choice(unique)
 
 
 # -- Building and reading trees ------------------------------------------------------------
-
-
-def literal_text(value: str | bool | int | float) -> str:
-    """The text of a plain scalar: JSON text for a boolean or a number."""
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, str):
-        return value
-    return repr(value)
-
-
-def text_scalar(text: str) -> Scalar:
-    """A scalar that holds ``text`` and nothing else."""
-    return Scalar((Literal(text),)) if text else Scalar()
-
-
-def scalar(segments: Iterable[Segment]) -> Scalar:
-    """A scalar in its one normal form: neighbouring literals merged, empty ones dropped.
-
-    Two spellings of the same value, such as ``Fn::Join`` and ``Fn::Sub``, give equal
-    scalars. The cost is linear in the text: a run of literals is joined once.
-    """
-    merged: list[Segment] = []
-    run: list[str] = []
-    for segment in segments:
-        if isinstance(segment, Literal):
-            if segment.text:
-                run.append(segment.text)
-            continue
-        if run:
-            merged.append(Literal("".join(run)))
-            run = []
-        merged.append(segment)
-    if run:
-        merged.append(Literal("".join(run)))
-    return Scalar(tuple(merged))
-
-
-def literal_value(data: object, budget: ResolutionBudget, _depth: int = 0) -> Value | None:
-    """Turn plain data, in which nothing refers to anything, into a value.
-
-    ``None`` is "not set" and gives None, also as an entry of a mapping. Inside a list a
-    ``None`` keeps its place as an empty scalar, so that indexes stay those of the input.
-    When the budget runs out, what was not turned is unknown: a container that was cut
-    short is open.
-    """
-    if data is None:
-        return None
-    if not budget.spend():
-        return OVER_BUDGET
-    if isinstance(data, (str, bool, int, float)):
-        return text_scalar(literal_text(data))
-    if _depth >= MAX_VALUE_DEPTH:
-        return TOO_DEEP
-    if isinstance(data, Mapping):
-        entries: list[tuple[str, Value]] = []
-        for key, child in data.items():
-            if budget.exhausted:
-                return MapValue(tuple(entries), OVER_BUDGET)
-            value = literal_value(child, budget, _depth + 1)
-            if value is not None:
-                entries.append((str(key), value))
-        return MapValue(tuple(entries))
-    if isinstance(data, (list, tuple)):
-        items: list[Value] = []
-        for child in data:
-            if budget.exhausted:
-                return ListValue(tuple(items), OVER_BUDGET)
-            value = literal_value(child, budget, _depth + 1)
-            items.append(value if value is not None else Scalar())
-        return ListValue(tuple(items))
-    # A type neither loader produces (a date from a caller's own YAML load, for one)
-    return text_scalar(str(data))
 
 
 @dataclass(frozen=True)
@@ -811,70 +758,45 @@ def reads_of(value: Value | None) -> tuple[Read, ...]:
     return tuple(found)
 
 
-def node_attributes(value: Value | None) -> tuple[NodeAttribute, ...]:
-    """The reads of a value that name one node; see ``reads_of`` for all of them.
+# -- What the input holds beyond the result ---------------------------------------------------
 
-    A caller that needs to know what a value may reach must use ``reads_of``: unknown
-    reach (``AnyInstance``) and reads that were not followed are not node attributes.
+
+class GapReason(str, Enum):
+    """Why a part of the input is not in the result, or is in it only as unknown."""
+
+    # A macro or an included snippet can rewrite the template: every resource is unknown
+    # as a whole, and resources it adds are not in the result
+    TEMPLATE_REWRITTEN = "template_rewritten"
+    # The serverless transform generates resources (roles, policies, permissions) that
+    # are not in the template, and writes into resources that are
+    SERVERLESS_GENERATED = "serverless_generated"
+    # Fn::ForEach generates resources that are not in the template
+    FOR_EACH_GENERATED = "for_each_generated"
+    # Entries of Resources that are not a mapping: not resources that can be read
+    ENTRIES_NOT_RESOURCES = "entries_not_resources"
+    # Resources whose properties (planned values, body) are not a mapping
+    PROPERTIES_NOT_READABLE = "properties_not_readable"
+    # Resources for which a plan holds no after_unknown
+    NO_UNKNOWN_MARKS = "no_unknown_marks"
+    # Modules nested more deeply than is read: their resources are not in the result
+    MODULES_TOO_DEEP = "modules_too_deep"
+
+
+@dataclass(frozen=True)
+class Gap:
+    """Something the input holds that resolution could not make part of the result.
+
+    ``reason`` and ``count`` are for counting and reporting; ``detail`` names what the
+    gap is about (a transform, a key, the first resource concerned); ``sentence`` says
+    it in words, for a report. That the resolution budget ran out is not a gap of this
+    kind: it is reported per resource (``truncated``) and as ``resolution_truncated``.
     """
-    return tuple(read for read in reads_of(value) if isinstance(read, NodeAttribute))
 
-
-def size_of(value: Value | None) -> int:
-    """The number of values and segments a tree holds, each shared part counted once."""
-    seen: set[int] = set()
-    stack: list[Value | None] = [value]
-    while stack:
-        current = stack.pop()
-        if current is None or id(current) in seen:
-            continue
-        seen.add(id(current))
-        if isinstance(current, Scalar):
-            seen.update(id(segment) for segment in current.segments)
-        elif isinstance(current, ListValue):
-            stack.append(current.rest)
-            stack.extend(current.items)
-        elif isinstance(current, MapValue):
-            stack.append(current.rest)
-            stack.extend(child for _, child in current.entries)
-        else:
-            stack.extend(current.options)
-    return len(seen)
-
-
-def collect_references(value: Value | None) -> dict[AttributePath, tuple[Read, ...]]:
-    """Map each attribute path of a resolved tree to what the value there reads.
-
-    A path is that of the leaf that holds the reference. Everything inside a ``Choice``
-    is recorded at the path of the choice, because the paths below it differ per option.
-    What the ``rest`` of an open container reads is recorded at the path of the
-    container, which is the empty path for a resource that is unknown as a whole.
-    """
-    references: dict[AttributePath, tuple[Read, ...]] = {}
-    stack: list[tuple[AttributePath, Value | None]] = [((), value)]
-    while stack:
-        path, current = stack.pop()
-        if isinstance(current, ListValue):
-            _record_rest(references, path, current.rest)
-            stack.extend(
-                ((*path, index), item) for index, item in reversed(list(enumerate(current.items)))
-            )
-        elif isinstance(current, MapValue):
-            _record_rest(references, path, current.rest)
-            stack.extend(((*path, key), child) for key, child in reversed(current.entries))
-        elif current is not None:
-            found = reads_of(current)
-            if found:
-                references[path] = found
-    return references
-
-
-def _record_rest(
-    references: dict[AttributePath, tuple[Read, ...]], path: AttributePath, rest: Scalar | None
-) -> None:
-    found = reads_of(rest)
-    if found:
-        references[path] = found
+    reason: GapReason
+    sentence: str
+    detail: str = ""
+    # How many resources or entries it concerns; 0 when it concerns the input as a whole
+    count: int = 0
 
 
 # -- A value that stands for one node --------------------------------------------------------
