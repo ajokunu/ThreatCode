@@ -427,9 +427,11 @@ class TestExtraction:
         started = time.monotonic()
         assert synthesize.extract_output(tar_of(entries), destination, limits) is None
         elapsed = time.monotonic() - started
-        # one lstat and one mkdir per directory (and one for the destination), not one per
-        # directory per file
-        assert calls == {"lstat": depth, "mkdir": depth + 1}
+        # one lstat and one mkdir per directory, not one per directory per file; the
+        # destination itself is made through pathlib, which reaches os.mkdir by this name
+        # only from Python 3.11 on, so its one call is counted there and not on 3.10
+        assert calls["lstat"] == depth
+        assert calls["mkdir"] in (depth, depth + 1)
         assert len(files_under(destination)) == 5000
         assert elapsed < 60, elapsed
 
