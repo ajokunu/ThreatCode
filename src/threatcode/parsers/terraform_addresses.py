@@ -117,7 +117,11 @@ def block_address(address: str) -> str:
 
 
 def _quoted(text: str, position: int) -> tuple[str | None, int]:
-    """Read a quoted key up to its closing quote; return it and the position after."""
+    """Read a quoted key up to its closing quote; return it and the position after.
+
+    The key is None when it cannot be read, as for a ``\\u`` escape of a surrogate,
+    which is not a character.
+    """
     chars: list[str] = []
     length = len(text)
     while position < length:
@@ -130,9 +134,12 @@ def _quoted(text: str, position: int) -> tuple[str | None, int]:
             if digits is not None:
                 code = text[position + 2 : position + 2 + digits]
                 try:
-                    chars.append(chr(int(code, 16)))
+                    character = chr(int(code, 16))
                 except (ValueError, OverflowError):
                     return None, position
+                if "\ud800" <= character <= "\udfff":
+                    return None, position
+                chars.append(character)
                 position += 2 + digits
             else:
                 chars.append(_ESCAPES.get(escape, escape))

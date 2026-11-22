@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -688,3 +689,67 @@ class TestHostileTextInDiff:
         entries = [line for line in lines if line.startswith("- ")]
         assert len(entries) == 2
         assert all(line.count("alpha") == 2 and line.count("omega") == 2 for line in entries)
+
+
+class TestSeverityFilterLine:
+    """A report that a severity filter emptied says so, and how much it left out."""
+
+    @staticmethod
+    def _empty(*, incomplete: bool = False) -> ThreatReport:
+        from tests.test_formatters import agent_reports
+
+        report = ThreatReport(scanned_resources=4)
+        if incomplete:
+            report.not_evaluable = [agent_reports.RESOURCE_GAP]
+        return report
+
+    def test_without_a_filter_nothing_changes(self) -> None:
+        assert "No threats detected." in format_markdown(self._empty())
+
+    def test_a_filter_that_left_out_nothing_changes_nothing(self) -> None:
+        from threatcode.formatters.markdown import SeverityFilter
+
+        report = self._empty()
+        assert format_markdown(
+            report, severity_filter=SeverityFilter(Severity.CRITICAL, 0)
+        ) == format_markdown(report)
+
+    def test_a_filter_that_emptied_the_report_says_so(self) -> None:
+        from threatcode.formatters.markdown import SeverityFilter
+
+        text = format_markdown(self._empty(), severity_filter=SeverityFilter(Severity.HIGH, 5))
+        assert "No threats detected." not in text
+        assert (
+            "No threats at or above high severity are shown. The severity filter left out "
+            "5 findings below it." in text
+        )
+        one = format_markdown(self._empty(), severity_filter=SeverityFilter(Severity.HIGH, 1))
+        assert "left out 1 finding below it." in one
+
+    def test_an_incomplete_filtered_scan_says_both(self) -> None:
+        from threatcode.formatters.markdown import SeverityFilter
+
+        text = format_markdown(
+            self._empty(incomplete=True), severity_filter=SeverityFilter(Severity.CRITICAL, 2)
+        )
+        assert "left out 2 findings below it." in text
+        assert "The scan is incomplete" in text
+
+    def test_scan_end_to_end(self) -> None:
+        from click.testing import CliRunner
+
+        from threatcode.cli import cli
+
+        fixture = Path(__file__).resolve().parents[1] / "fixtures" / "terraform" / "simple.tf"
+        args = ["scan", str(fixture), "--no-llm", "-f", "markdown"]
+        filtered = CliRunner().invoke(cli, [*args, "--min-severity", "critical"])
+        everything = CliRunner().invoke(cli, args)
+
+        assert "**Total threats:** 0" in filtered.stdout
+        assert "No threats detected." not in filtered.stdout
+        total = everything.stdout.split("**Total threats:** ")[1].split("\n")[0]
+        assert int(total) > 0
+        assert (
+            f"No threats at or above critical severity are shown. The severity filter left "
+            f"out {total} findings below it." in filtered.stdout
+        )

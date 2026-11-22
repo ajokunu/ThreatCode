@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 if TYPE_CHECKING:
     from threatcode.config import ThreatCodeConfig
     from threatcode.engine.llm.client import BaseLLMClient
+    from threatcode.formatters.markdown import SeverityFilter
     from threatcode.image.scanner import ImageScanResult
     from threatcode.ir.graph import InfraGraph
     from threatcode.models.report import ThreatReport
@@ -237,8 +238,13 @@ def scan(
         agent_counts = AgentCounts.of(report)
         misconfig_report = report
 
+        from threatcode.formatters.markdown import SeverityFilter
+
+        severity_filter: SeverityFilter | None = None
         if min_severity != "info":
+            before = len(report.threats)
             report.threats = report.filter_by_severity(Severity(min_severity))
+            severity_filter = SeverityFilter(Severity(min_severity), before - len(report.threats))
         agent_line = (
             None
             if agent_counts is None
@@ -250,18 +256,13 @@ def scan(
         # If misconfig is the only scanner, use the original output path
         if len(scanner_list) == 1:
             output = _format_output(
-                report, output_format, graph=graph, allow_unanalyzed=allow_unanalyzed
+                report,
+                output_format,
+                graph=graph,
+                allow_unanalyzed=allow_unanalyzed,
+                severity_filter=severity_filter,
             )
-            if output_path:
-                out = Path(output_path)
-                if out.is_dir():
-                    click.echo("Error: output path is a directory, not a file.", err=True)
-                    sys.exit(1)
-                out.parent.mkdir(parents=True, exist_ok=True)
-                out.write_text(output, encoding="utf-8")
-                click.echo(f"Output written to {out.name}")
-            else:
-                click.echo(output)
+            _emit_output(output, output_path, json_text=output_format in _JSON_SCAN_FORMATS)
 
             total = len(report.threats)
             click.echo(
@@ -398,16 +399,7 @@ def scan(
 
     # ── Multi-scanner output ─────────────────────────────────────────
     output = json_mod.dumps(combined, indent=2)
-    if output_path:
-        out = Path(output_path)
-        if out.is_dir():
-            click.echo("Error: output path is a directory, not a file.", err=True)
-            sys.exit(1)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(output, encoding="utf-8")
-        click.echo(f"Output written to {out.name}")
-    else:
-        click.echo(output)
+    _emit_output(output, output_path, json_text=True)
 
     if misconfig_report is None:
         exit_code = 1 if has_issues else 0
@@ -442,7 +434,7 @@ def diff(baseline: str, current: str, output_format: str) -> None:
     except Exception as e:
         click.echo(f"Error computing diff: {type(e).__name__}: {e}", err=True)
         sys.exit(1)
-    click.echo(output)
+    _emit_output(output, None, json_text=output_format == "json")
 
 
 @cli.command()
@@ -480,13 +472,7 @@ def secret(path: str, output_format: str, output_path: str | None) -> None:
         indent=2,
     )
 
-    if output_path:
-        out = Path(output_path)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(output, encoding="utf-8")
-        click.echo(f"Output written to {out.name}")
-    else:
-        click.echo(output)
+    _emit_output(output, output_path, json_text=True)
 
     click.echo(f"\nFound {len(findings)} secrets.", err=True)
     if findings:
@@ -546,13 +532,7 @@ def vuln(path: str, output_format: str, output_path: str | None, ignore_unfixed:
         indent=2,
     )
 
-    if output_path:
-        out = Path(output_path)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(output, encoding="utf-8")
-        click.echo(f"Output written to {out.name}")
-    else:
-        click.echo(output)
+    _emit_output(output, output_path, json_text=True)
 
     click.echo(
         f"\nScanned {len(deps)} dependencies, found {len(findings)} vulnerabilities.",
@@ -592,13 +572,7 @@ def sbom(path: str, output_format: str, output_path: str | None) -> None:
 
     output = format_cyclonedx(deps, source_path=path)
 
-    if output_path:
-        out = Path(output_path)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(output, encoding="utf-8")
-        click.echo(f"SBOM written to {out.name}")
-    else:
-        click.echo(output)
+    _emit_output(output, output_path, json_text=True, written="SBOM written to")
 
     click.echo(f"\nGenerated SBOM with {len(deps)} components.", err=True)
 
@@ -645,13 +619,7 @@ def license_cmd(path: str, output_format: str, output_path: str | None) -> None:
         indent=2,
     )
 
-    if output_path:
-        out = Path(output_path)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(output, encoding="utf-8")
-        click.echo(f"Output written to {out.name}")
-    else:
-        click.echo(output)
+    _emit_output(output, output_path, json_text=True)
 
     click.echo(
         f"\nScanned {len(deps)} dependencies, found {len(findings)} license issues.",
@@ -768,13 +736,7 @@ def fs_cmd(
         click.echo(f"({len(ignore_ids)} rules suppressed via .threatcodeignore)", err=True)
 
     output = json_mod.dumps(result, indent=2)
-    if output_path:
-        out = Path(output_path)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(output, encoding="utf-8")
-        click.echo(f"Output written to {out.name}")
-    else:
-        click.echo(output)
+    _emit_output(output, output_path, json_text=True)
 
     exit_code = _directory_scan_exit_code(result, allow_unanalyzed=allow_unanalyzed)
     if exit_code:
@@ -874,13 +836,7 @@ def repo_cmd(
     _echo_scan_summary(result, allow_unanalyzed=allow_unanalyzed)
 
     output = json_mod.dumps(result, indent=2)
-    if output_path:
-        out = Path(output_path)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(output, encoding="utf-8")
-        click.echo(f"Output written to {out.name}")
-    else:
-        click.echo(output)
+    _emit_output(output, output_path, json_text=True)
 
     exit_code = _directory_scan_exit_code(result, allow_unanalyzed=allow_unanalyzed)
     if exit_code:
@@ -1150,6 +1106,44 @@ def _display_path(source_file: str, target: str) -> str:
 def _printable(text: str) -> str:
     """``text`` safe to print on one line: a name can hold line breaks and control characters."""
     return "".join(ch if ch.isprintable() else "?" for ch in text)
+
+
+# The formats of scan whose report is JSON
+_JSON_SCAN_FORMATS: Final = frozenset({"json", "sarif", "bitbucket", "matrix"})
+
+
+def _emit_output(
+    output: str,
+    output_path: str | None,
+    *,
+    json_text: bool,
+    written: str = "Output written to",
+) -> None:
+    """Write a report to ``output_path``, or print it when there is none.
+
+    This is the one place where the text of a report leaves the program, so it is where
+    the text is made valid Unicode, whatever reached it (``report_text``): a write that
+    fails part way leaves no report at all.
+
+    Args:
+        output: The report as its formatter wrote it.
+        output_path: The file to write, or None for standard output.
+        json_text: The report is JSON, where a lone surrogate can be an escape.
+        written: The start of the line that names the file written.
+    """
+    from threatcode.formatters.report_text import report_text
+
+    text = report_text(output, json_text=json_text)
+    if not output_path:
+        click.echo(text)
+        return
+    out = Path(output_path)
+    if out.is_dir():
+        click.echo("Error: output path is a directory, not a file.", err=True)
+        sys.exit(1)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text, encoding="utf-8")
+    click.echo(f"{written} {_printable(out.name)}")
 
 
 def _apply_ignore_to_result(result: dict[str, Any], ignore_ids: frozenset[str]) -> None:
@@ -1477,13 +1471,7 @@ def image(
     else:
         output = json_mod.dumps(result.to_dict(), indent=2)
 
-    if output_path:
-        out = Path(output_path)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(output, encoding="utf-8")
-        click.echo(f"Output written to {out.name}")
-    else:
-        click.echo(output)
+    _emit_output(output, output_path, json_text=output_format != "table")
 
     total = result.total_vulnerabilities
     click.echo(
@@ -1613,6 +1601,7 @@ def _format_output(
     *,
     graph: InfraGraph | None = None,
     allow_unanalyzed: bool = False,
+    severity_filter: SeverityFilter | None = None,
 ) -> str:
     if fmt == "json":
         from threatcode.formatters.json_out import format_json
@@ -1625,7 +1614,7 @@ def _format_output(
     elif fmt == "markdown":
         from threatcode.formatters.markdown import format_markdown
 
-        return format_markdown(report)
+        return format_markdown(report, severity_filter=severity_filter)
     elif fmt == "bitbucket":
         from threatcode.formatters.bitbucket import format_bitbucket
 

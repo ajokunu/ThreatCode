@@ -39,13 +39,13 @@ is read in any letter case, as AWS reads it.
 from __future__ import annotations
 
 import datetime
-import json
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import TypeAlias
 
-from threatcode.exceptions import ThreatCodeError
+from threatcode.exceptions import ParseError, ThreatCodeError
+from threatcode.parsers.loading import load_json_text
 
 # Largest policy accepted as a JSON string, in characters. The largest policy
 # AWS stores is a 32 KiB KMS key policy.
@@ -820,8 +820,8 @@ def _decode(document: object) -> Mapping[object, object]:
                 f"policy text is {len(document)} characters, the cap is {MAX_DOCUMENT_CHARS}"
             )
         try:
-            data = json.loads(document, object_pairs_hook=_reject_duplicate_keys)
-        except (ValueError, RecursionError) as error:
+            data = load_json_text(document, object_pairs_hook=_reject_duplicate_keys)
+        except ParseError as error:
             raise PolicyParseError(f"policy is not valid JSON: {error}") from error
     if isinstance(data, PolicyValue):
         raise PolicyParseError("policy document is an unresolved value")

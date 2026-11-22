@@ -10,6 +10,7 @@ returned it; a row whose finding a severity filter left out says so, and is not
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any
 
 from threatcode.formatters._utils import escape_md as _escape_md
@@ -22,6 +23,7 @@ from threatcode.models.threat import (
     PathAssumption,
     PathHop,
     ReachCertainty,
+    Severity,
     Threat,
     ThreatSource,
 )
@@ -35,8 +37,24 @@ _METADATA_EVIDENCE = "evidence"
 _METADATA_REASONS = "reasons"
 
 
-def format_markdown(report: ThreatReport) -> str:
-    """Format threat report as Markdown suitable for PR comments."""
+@dataclass(frozen=True)
+class SeverityFilter:
+    """The severity filter a report went through, as the report's text needs to know it.
+
+    ``minimum`` is the lowest severity kept and ``left_out`` how many findings the filter
+    dropped from the report as the engine returned it.
+    """
+
+    minimum: Severity
+    left_out: int
+
+
+def format_markdown(report: ThreatReport, *, severity_filter: SeverityFilter | None = None) -> str:
+    """Format threat report as Markdown suitable for PR comments.
+
+    ``severity_filter`` is the filter ``report.threats`` went through, if any: a report
+    that it emptied says so instead of "No threats detected."
+    """
     lines: list[str] = []
 
     lines.append("# ThreatCode Threat Model Report")
@@ -103,7 +121,11 @@ def format_markdown(report: ThreatReport) -> str:
         for reach in agent.reach
     )
     if not report.threats:
-        lines.append(_no_threats_line(incomplete=report.incomplete, left_out=left_out))
+        lines.append(
+            _no_threats_line(
+                incomplete=report.incomplete, left_out=left_out, severity_filter=severity_filter
+            )
+        )
         lines.append("")
 
     if report.agent_blast_radius:
@@ -275,11 +297,22 @@ def _words(value: object) -> str:
     return str(value).replace("_", " ")
 
 
-def _no_threats_line(*, incomplete: bool, left_out: bool) -> str:
+def _no_threats_line(
+    *, incomplete: bool, left_out: bool, severity_filter: SeverityFilter | None
+) -> str:
     """What a report without threats says in their place: never "clean" when it is not."""
-    if not incomplete and not left_out:
+    filtered = severity_filter is not None and severity_filter.left_out > 0
+    if not incomplete and not left_out and not filtered:
         return "No threats detected."
-    parts = ["No threats are shown."]
+    if severity_filter is not None and filtered:
+        count = severity_filter.left_out
+        parts = [
+            f"No threats at or above {severity_filter.minimum.value} severity are shown. "
+            f"The severity filter left out {count} finding{'' if count == 1 else 's'} "
+            "below it."
+        ]
+    else:
+        parts = ["No threats are shown."]
     if left_out:
         parts.append("A filter left out the findings the agent blast radius below cites.")
     if incomplete:

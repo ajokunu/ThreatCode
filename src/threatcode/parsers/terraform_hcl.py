@@ -338,7 +338,9 @@ def _literal_text(written: str) -> str | None:
     """The text of a quoted HCL string from what stands between its quotes.
 
     None when the string is a template (it holds an interpolation or a directive), or
-    holds something HCL does not define: another backslash escape, or a line end.
+    holds something HCL does not define: another backslash escape, a line end, or a
+    ``\\u`` escape of a surrogate, which is not a character, and which Python text
+    carries until the first time it is encoded, where it fails.
     """
     parts: list[str] = []
     position = 0
@@ -356,9 +358,12 @@ def _literal_text(written: str) -> str | None:
             if digits is None or len(code) != digits:
                 return None
             try:
-                parts.append(chr(int(code, 16)))
+                character = chr(int(code, 16))
             except (ValueError, OverflowError):
                 return None
+            if "\ud800" <= character <= "\udfff":
+                return None
+            parts.append(character)
             position += 2 + digits
         elif char in _OPENERS and written.startswith(char + "{", position + 1):
             # "$${" and "%%{" stand for the opener itself
