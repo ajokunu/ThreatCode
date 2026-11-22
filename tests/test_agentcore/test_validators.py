@@ -506,7 +506,7 @@ class TestBuiltinRules:
     def test_every_builtin_agentcore_rule_cites_verified_facts(self) -> None:
         """The guard on the real rules: all of them cited, none on a dropped or stale fact."""
         rules = validators.builtin_agentcore_rules()
-        assert len(rules) == 25
+        assert len(rules) == 26
         assert {path.name for path, _ in rules} == {"bedrock_agentcore.yml"}
         assert validators.check_builtin_rules() == []
 

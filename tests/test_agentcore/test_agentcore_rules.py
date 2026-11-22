@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from threatcode.agentcore import facts, model, snapshots, tc_facts, validators
+from threatcode.agentcore import facts, model, normalize, snapshots, tc_facts, validators
 from threatcode.agentcore.model import Kind
 from threatcode.agentcore.tc_facts import FactType
 from threatcode.engine.hybrid import HybridEngine
@@ -44,6 +44,7 @@ UNKNOWN = "unknown"
 EXPECTED: dict[str, str] = {
     # gateway
     "AGENTCORE_GATEWAY_NO_AUTH": "high",
+    "AGENTCORE_GATEWAY_AUTHENTICATE_ONLY": "medium",
     "AGENTCORE_GATEWAY_NO_POLICY_ENGINE": "low",
     "AGENTCORE_GATEWAY_POLICY_ENGINE_LOG_ONLY": "medium",
     "AGENTCORE_GATEWAY_DEBUG_EXCEPTIONS": "low",
@@ -54,7 +55,7 @@ EXPECTED: dict[str, str] = {
     "AGENTCORE_TARGET_GATEWAY_ROLE_CREDENTIALS": "low",
     "AGENTCORE_TARGET_STATIC_API_KEY": "low",
     # runtime and harness
-    "AGENTCORE_RUNTIME_PUBLIC_NETWORK": "low",
+    "AGENTCORE_RUNTIME_PUBLIC_NETWORK": "info",  # a hardening recommendation
     "AGENTCORE_RUNTIME_SECRET_IN_ENV": "high",
     "AGENTCORE_RESOURCE_POLICY_ANY_PRINCIPAL": "high",
     # code interpreter and browser
@@ -77,9 +78,11 @@ EXPECTED: dict[str, str] = {
 }
 
 # What each rule is meant to fire on, written here and not read from the rule file: the
-# kinds, and the one value of each fact. A rule file whose polarity or kind drifts fails.
+# kinds, and the one value of each fact, or the values when a rule takes several (a
+# tuple). A rule file whose polarity or kind drifts fails.
 INTENT: dict[str, tuple[tuple[str, ...], dict[str, Any]]] = {
     "AGENTCORE_GATEWAY_NO_AUTH": (("gateway",), {"inbound_auth": "none"}),
+    "AGENTCORE_GATEWAY_AUTHENTICATE_ONLY": (("gateway",), {"inbound_auth": "authenticate_only"}),
     "AGENTCORE_GATEWAY_NO_POLICY_ENGINE": (("gateway",), {"policy_engine_mode": "none"}),
     "AGENTCORE_GATEWAY_POLICY_ENGINE_LOG_ONLY": (
         ("gateway",),
@@ -91,7 +94,12 @@ INTENT: dict[str, tuple[tuple[str, ...], dict[str, Any]]] = {
     "AGENTCORE_TARGET_REMOTE_MCP_SERVER": (("gateway_target",), {"target_kind": "mcp_server"}),
     "AGENTCORE_TARGET_GATEWAY_ROLE_CREDENTIALS": (
         ("gateway_target",),
-        {"credential_provider_type": "gateway_iam_role"},
+        {
+            "credential_provider_type": "gateway_iam_role",
+            # the target types that can be called with the caller's own identity; a
+            # Lambda function, which takes no other credential, is not among them
+            "target_kind": ("http_agentcore_runtime", "mcp_open_api_schema", "mcp_server"),
+        },
     ),
     "AGENTCORE_TARGET_STATIC_API_KEY": (
         ("gateway_target",),
@@ -231,7 +239,7 @@ RULE_IDS = sorted(EXPECTED)
 class TestRuleFile:
     def test_the_rules_and_their_severities(self) -> None:
         assert {rule.id: rule.severity for rule in RULES} == EXPECTED
-        assert len(RULES) == 25
+        assert len(RULES) == 26
 
     def test_the_engine_loads_them_with_the_other_builtin_rules(self) -> None:
         loaded = {rule.id for rule in load_all_rules()}
@@ -385,6 +393,9 @@ class TestConditions:
             assert wanted.pop("is_agentcore_execution_role") == (True,)
         assert set(wanted) == set(values)
         for name, value in values.items():
+            if isinstance(value, tuple):
+                assert wanted[name] == value, name
+                continue
             (held,) = wanted[name]
             assert held is value or (held == value and type(held) is type(value)), name
 
@@ -411,6 +422,17 @@ class TestEveryRule:
         assert cases
         for resource_type, tc in cases:
             assert _fired(resource_type, {"_tc": tc}) == {rule_id}, (resource_type, tc)
+
+    def test_fires_on_every_value_it_accepts(self, rule_id: str) -> None:
+        """A rule that takes several values of a fact fires on each of them."""
+        rule = BY_ID[rule_id]
+        for resource_type, tc in _firing_cases(rule):
+            for name, accepted in _wanted(rule).items():
+                if name == "kind":
+                    continue
+                for value in accepted:
+                    fired = _fired(resource_type, {"_tc": {**tc, name: value}})
+                    assert rule_id in fired, (name, value)
 
     def test_does_not_fire_on_any_other_value_of_a_fact(self, rule_id: str) -> None:
         rule = BY_ID[rule_id]
@@ -589,6 +611,7 @@ class TestThroughTheEngine:
             ("aws_bedrockagentcore_gateway.tools", "AGENTCORE_GATEWAY_DEBUG_EXCEPTIONS"),
             ("aws_bedrockagentcore_gateway.tools", "AGENTCORE_GATEWAY_NO_CMK"),
             ("aws_bedrockagentcore_gateway_target.search", "AGENTCORE_TARGET_REMOTE_MCP_SERVER"),
+            # an MCP server can be called with the caller's identity, so the role is a choice
             (
                 "aws_bedrockagentcore_gateway_target.search",
                 "AGENTCORE_TARGET_GATEWAY_ROLE_CREDENTIALS",
@@ -616,3 +639,295 @@ def test_the_rule_file_sits_where_the_package_data_ships_rules() -> None:
     """Rule files ship as package data of the rules package; this one sits beside them."""
     siblings = {path.name for path in Path(RULE_FILE.parent).glob("*.yml")}
     assert {"iam.yml", "s3.yml", "bedrock_agentcore.yml"} <= siblings
+
+
+# ---------------------------------------------------------------------------
+# The reserved key: facts are read only where the normalizer writes them (M2)
+# ---------------------------------------------------------------------------
+
+IAM_GATEWAY = model.Gateway(
+    inbound_auth=model.InboundAuth.AWS_IAM,
+    jwt_issuer_only=model.TriState.FALSE,
+    policy_engine_mode=model.PolicyEngineMode.ENFORCE,
+    policy_engine=None,
+    debug_exceptions=model.TriState.FALSE,
+    uses_customer_managed_key=model.TriState.TRUE,
+    execution_role=None,
+)
+"""A gateway no rule fires on."""
+
+PLANTED_GATEWAY = {"kind": "gateway", "inbound_auth": "none"}
+"""What a template would write under ``_tc`` to make itself look open."""
+
+GATEWAY_TYPE = "aws_bedrockagentcore_gateway"
+
+
+class TestTheReservedKey:
+    def test_every_condition_reads_one_fact_under_the_top_level_reserved_key(self) -> None:
+        for rule in RULES:
+            for key in rule.condition:
+                reserved, _, name = key.partition(".")
+                assert reserved == model.RESERVED_KEY == normalize.TC_KEY, (rule.id, key)
+                assert name in tc_facts.FACT_NAMES and "." not in name, (rule.id, key)
+        text = RULE_FILE.read_text(encoding="utf-8")
+        assert "_tc is reserved: it is always computed and never read from the input" in text
+
+    def test_a_fact_stated_anywhere_else_fires_nothing(self) -> None:
+        """Only the top-level ``_tc`` mapping counts: not a flat key, not a nested one."""
+        elsewhere: list[dict[str, Any]] = [
+            dict(PLANTED_GATEWAY),  # the facts as plain properties
+            {f"_tc.{name}": value for name, value in PLANTED_GATEWAY.items()},  # flat keys
+            {"Properties": {"_tc": PLANTED_GATEWAY}},
+            {"tags": {"_tc": PLANTED_GATEWAY}},
+            {"_TC": PLANTED_GATEWAY},
+            {" _tc": PLANTED_GATEWAY},
+            {"_tc": [PLANTED_GATEWAY]},
+            {"_tc": "kind=gateway,inbound_auth=none"},
+            {"_tc_": PLANTED_GATEWAY},
+            {"tc": PLANTED_GATEWAY},
+        ]
+        for properties in elsewhere:
+            assert _fired(GATEWAY_TYPE, properties) == set(), properties
+        # the one place that counts
+        assert _fired(GATEWAY_TYPE, {"_tc": PLANTED_GATEWAY}) == {"AGENTCORE_GATEWAY_NO_AUTH"}
+
+    def test_the_writer_path_replaces_a_planted_key_with_the_computed_facts(self) -> None:
+        """The reviewer's case: an AWS_IAM gateway whose template plants ``_tc``."""
+        from_input = {"AuthorizerType": "AWS_IAM", "_tc": dict(PLANTED_GATEWAY)}
+        computed = IAM_GATEWAY.to_facts()
+        stored = normalize.with_facts(normalize.without_facts(from_input), computed)
+        assert stored["_tc"] == computed
+        assert stored["AuthorizerType"] == "AWS_IAM"
+        assert _fired(GATEWAY_TYPE, stored) == set()
+        # and the input was not changed on the way
+        assert from_input["_tc"] == PLANTED_GATEWAY
+
+    def test_a_writer_that_does_not_strip_first_fails_or_keeps_what_was_planted(self) -> None:
+        """Why the key has to be dropped from the input, for every resource type."""
+        from_input = {"AuthorizerType": "AWS_IAM", "_tc": dict(PLANTED_GATEWAY)}
+        # a planted fact that contradicts a computed one stops the writer ...
+        with pytest.raises(ValueError, match="already stored with another value"):
+            normalize.with_facts(from_input, IAM_GATEWAY.to_facts())
+        # ... and one the writer has no value for survives, on any type of resource
+        role = {
+            "assume_role_policy": "{}",
+            "_tc": {"is_agentcore_execution_role": True, "grants_all_agentcore_actions": True},
+        }
+        merged = normalize.with_facts(role, {"trust_allows_anyone": False})
+        assert _fired(ROLE_TYPE, merged) == {"AGENTCORE_ROLE_SERVICE_WILDCARD"}
+        stripped = normalize.with_facts(
+            normalize.without_facts(role), {"trust_allows_anyone": False}
+        )
+        assert _fired(ROLE_TYPE, stripped) == set()
+
+    def test_a_planted_key_is_dropped_whatever_it_holds(self) -> None:
+        for planted in (PLANTED_GATEWAY, [PLANTED_GATEWAY], "none", None, 0, {"kind": 1}):
+            properties = {"Name": "tools", "_tc": planted}
+            assert normalize.without_facts(properties) == {"Name": "tools"}
+        untouched = {"Name": "tools"}
+        assert normalize.without_facts(untouched) is untouched
+
+
+# ---------------------------------------------------------------------------
+# What the review changed in single rules
+# ---------------------------------------------------------------------------
+
+
+def _text(rule_id: str) -> str:
+    rule = BY_ID[rule_id]
+    return " ".join(f"{rule.title} {rule.description} {rule.mitigation}".split())
+
+
+def _cited(rule_id: str) -> list[str]:
+    cited = BY_ID[rule_id].metadata["facts"]
+    assert isinstance(cited, list)
+    return cited
+
+
+class TestReviewedRules:
+    def test_a_secret_in_the_environment_is_a_value_and_never_a_name(self) -> None:
+        text = _text("AGENTCORE_RUNTIME_SECRET_IN_ENV")
+        assert "a credential by its shape" in text
+        assert "A name alone never counts" in text
+        assert "SECRET_ARN is the setup this rule recommends" in text
+        # the rule and the fact agree on what the setup it recommends looks like
+        recommended: list[tuple[str, tc_facts.EnvValue]] = [
+            (
+                "SECRET_ARN",
+                "arn:aws:secretsmanager:us-east-1:123456789012:secret:prod/search-AbCdEf",
+            ),
+            ("OAUTH_TOKEN_URL", "https://auth.example.com/oauth2/token"),
+            ("AUTH_MODE", "cognito-jwt"),
+            ("MAX_OUTPUT_TOKENS", "16000000"),
+        ]
+        fact = tc_facts.literal_secret_env(recommended)
+        assert fact is model.TriState.FALSE
+        runtime = {**_base_facts(Kind.RUNTIME), "has_literal_secret_env": fact.as_property()}
+        for resource_type in _node_types(Kind.RUNTIME):
+            assert _fired(resource_type, {"_tc": runtime}) == set()
+        leaked = tc_facts.literal_secret_env(
+            [*recommended, ("API_KEY", "sk-proj-Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56")]
+        )
+        runtime["has_literal_secret_env"] = leaked.as_property()
+        assert _fired("aws_bedrockagentcore_agent_runtime", {"_tc": runtime}) == {
+            "AGENTCORE_RUNTIME_SECRET_IN_ENV"
+        }
+
+    def test_the_gateway_role_rule_does_not_fire_on_a_lambda_target(self) -> None:
+        """A Lambda target takes no other credential (the table of the outbound page)."""
+        rule_id = "AGENTCORE_TARGET_GATEWAY_ROLE_CREDENTIALS"
+        base = {**_base_facts(Kind.GATEWAY_TARGET), "credential_provider_type": "gateway_iam_role"}
+        fires_on = {"http_agentcore_runtime", "mcp_open_api_schema", "mcp_server"}
+        for kind in tc_facts.fact("target_kind").values:
+            fired = _fired(
+                "aws_bedrockagentcore_gateway_target", {"_tc": {**base, "target_kind": kind}}
+            )
+            assert (rule_id in fired) == (kind in fires_on), kind
+        assert rule_id not in _fired(
+            "aws_bedrockagentcore_gateway_target", {"_tc": {**base, "target_kind": UNKNOWN}}
+        )
+        assert "aws.gateway.outbound-auth-by-target" in _cited(rule_id)
+        text = _text(rule_id)
+        assert "It does not fire on a Lambda function, which takes no other credential" in text
+        # the claim of the fact names the same three target types and the Lambda function
+        claim = facts.fact("aws.gateway.outbound-auth-by-target").claim
+        for name in ("Lambda function", "MCP server", "OpenAPI schema", "AgentCore runtime"):
+            assert name in claim
+
+    def test_an_authenticate_only_gateway_has_a_rule_of_its_own(self) -> None:
+        rule_id = "AGENTCORE_GATEWAY_AUTHENTICATE_ONLY"
+        gateway = {**_base_facts(Kind.GATEWAY), "inbound_auth": "authenticate_only"}
+        assert _fired(GATEWAY_TYPE, {"_tc": gateway}) == {rule_id}
+        assert set(_cited(rule_id)) >= {
+            "aws.gateway.authenticate-only",
+            "aws.gateway.authenticate-only-no-identity-rules",
+        }
+        text = _text(rule_id)
+        assert "any authenticated IAM principal can invoke the gateway" in text
+        assert "no typed caller identity" in text
+        # every inbound auth a gateway can have but the two that authorize raises a rule
+        by_auth = {
+            auth: _fired(GATEWAY_TYPE, {"_tc": {**_base_facts(Kind.GATEWAY), "inbound_auth": auth}})
+            for auth in tc_facts.fact("inbound_auth").values
+        }
+        assert by_auth == {
+            "aws_iam": set(),
+            "custom_jwt": set(),
+            "none": {"AGENTCORE_GATEWAY_NO_AUTH"},
+            "authenticate_only": {rule_id},
+        }
+
+    @pytest.mark.parametrize(
+        ("rule_id", "phrase", "fact_id"),
+        [
+            (
+                "AGENTCORE_GATEWAY_NO_POLICY_ENGINE",
+                "this rule does not look at interceptors",
+                "aws.policy.offloaded-gateways-engine",
+            ),
+            (
+                "AGENTCORE_TARGET_REMOTE_MCP_SERVER",
+                "fetches the tools from that server with tools/list",
+                "aws.gateway.mcp-server-tool-sync",
+            ),
+            (
+                "AGENTCORE_POLICY_LOG_ONLY",
+                "says no more about what the engine does with the policy's decision meanwhile",
+                "aws.policy.policy-enforcement-mode",
+            ),
+            (
+                "AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION",
+                "A condition on either key counts as a pin here, whatever its value",
+                "aws.execution-role.trust-policy",
+            ),
+            (
+                "AGENTCORE_CODE_INTERPRETER_EXECUTION_ROLE",
+                "A role whose reference is computed at plan time counts as attached",
+                "research.beyondtrust.role-optional",
+            ),
+            (
+                "AGENTCORE_BROWSER_EXECUTION_ROLE",
+                "A role whose reference is computed at plan time counts as attached",
+                "research.beyondtrust.role-optional",
+            ),
+            (
+                "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+                "A hardening recommendation.",
+                "aws.network.vpc-mode-no-internet-by-default",
+            ),
+            (
+                "AGENTCORE_BROWSER_PUBLIC_NETWORK",
+                "which lets it access public internet resources",
+                "aws.browser.public-network",
+            ),
+            (
+                "AGENTCORE_GATEWAY_DEBUG_EXCEPTIONS",
+                "granular exception messages",
+                "aws.gateway.exception-level-debug",
+            ),
+            (
+                "AGENTCORE_JWT_ISSUER_ONLY",
+                "only when they are configured",
+                "aws.jwt.claims-checked-if-configured",
+            ),
+            (
+                "AGENTCORE_GATEWAY_NO_CMK",
+                "a key the service manages",
+                "aws.gateway.default-service-key",
+            ),
+            (
+                "AGENTCORE_MEMORY_NO_CMK",
+                "a key the service manages",
+                "aws.memory.default-service-key",
+            ),
+            (
+                "AGENTCORE_POLICY_VALIDATION_IGNORED",
+                "FAIL_ON_ANY_FINDINGS, the default",
+                "aws.policy.validation-default",
+            ),
+        ],
+    )
+    def test_what_a_rule_says_and_the_fact_it_says_it_on(
+        self, rule_id: str, phrase: str, fact_id: str
+    ) -> None:
+        assert phrase in _text(rule_id), rule_id
+        assert fact_id in _cited(rule_id), rule_id
+        assert facts.is_verified(fact_id)
+
+    def test_no_rule_rests_on_schema_shape_and_a_link_alone(self) -> None:
+        """Every rule cites a verified fact about behaviour, not only where a property is."""
+        for rule in RULES:
+            behaviour = [
+                fact_id
+                for fact_id in rule.metadata["facts"]
+                if fact_id.split(".", 1)[0] in ("aws", "iam", "research")
+            ]
+            assert behaviour, rule.id
+
+    def test_the_policy_log_only_rule_no_longer_cites_the_gateway_mode(self) -> None:
+        cited = _cited("AGENTCORE_POLICY_LOG_ONLY")
+        assert "aws.policy.log-only" not in cited
+        assert "aws.policy.log-only" in _cited("AGENTCORE_GATEWAY_POLICY_ENGINE_LOG_ONLY")
+        assert "blocks nothing" in _text("AGENTCORE_POLICY_LOG_ONLY")
+
+    def test_the_trust_rule_claims_no_more_than_the_documented_conditions_give(self) -> None:
+        text = _text("AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION")
+        assert "ends in a wildcard" in text
+        assert "tied to the account, not to one resource" in text
+        assert "so a role written for one can be attached to another" not in text
+        (derivation,) = tc_facts.fact("trust_has_source_condition").derivations
+        assert "whatever its operator and its value" in derivation.rule
+
+    def test_the_public_network_rules_rate_what_aws_states(self) -> None:
+        severity = {rule_id: BY_ID[rule_id].severity for rule_id in EXPECTED if "PUBLIC" in rule_id}
+        assert severity == {
+            "AGENTCORE_RUNTIME_PUBLIC_NETWORK": "info",
+            "AGENTCORE_BROWSER_PUBLIC_NETWORK": "low",
+            "AGENTCORE_CODE_INTERPRETER_PUBLIC_NETWORK": "medium",
+        }
+        runtime = _text("AGENTCORE_RUNTIME_PUBLIC_NETWORK")
+        assert "outside any VPC of the account" not in runtime
+        assert "AWS documents no such limit for PUBLIC mode" in runtime
+        assert "an inference" in (
+            facts.fact("aws.network.vpc-mode-no-internet-by-default").note or ""
+        )

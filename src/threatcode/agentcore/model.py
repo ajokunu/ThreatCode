@@ -31,7 +31,16 @@ reads ``_tc.inbound_auth``. ``Resource.to_facts`` writes that mapping and
 
 What each fact means and how it is derived in each dialect is the table in
 ``threatcode.agentcore.tc_facts``; the fields of the classes here and the
-entries of that table are kept equal by the tests.
+entries of that table (``tc_facts.FACTS``) are kept equal by the tests.
+
+``_tc`` is reserved: it is always computed and never read from the input. The
+readers below take the mapping the normalizer and the role pass wrote; a
+``_tc`` that a template or a plan holds is dropped before any fact is written
+and never reaches them. Three facts under ``_tc`` have no field here, because
+other modules define and read them: ``grants_all_actions`` and
+``trust_allows_anyone`` of the general IAM rules and the normalizer's
+``normalization_problem`` (``tc_facts.OTHER_FACTS``). A reader that meets a
+key it has no field for ignores it.
 """
 
 from __future__ import annotations
@@ -44,7 +53,8 @@ from types import MappingProxyType
 from typing import Any, ClassVar
 
 RESERVED_KEY = "_tc"
-"""The properties key that holds the derived facts of a resource."""
+"""The properties key that holds the derived facts of a resource. It is written by the
+normalizer and the role pass only, and a key of this name in the input is dropped."""
 
 UNKNOWN = "unknown"
 """How "unknown" is spelt under ``_tc``, for a fact of any type."""
@@ -319,7 +329,8 @@ class InboundAuth(str, Enum):
     NONE = "none"
     """A gateway that authenticates nobody."""
     AUTHENTICATE_ONLY = "authenticate_only"
-    """A gateway that checks the SigV4 signature and authorizes nothing."""
+    """A gateway that checks the SigV4 signature and authorizes nothing: any authenticated
+    IAM principal is forwarded, whatever its permissions."""
     UNKNOWN = "unknown"
 
 

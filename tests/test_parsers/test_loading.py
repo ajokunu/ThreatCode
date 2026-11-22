@@ -1105,6 +1105,29 @@ def least_cpu_seconds(run: Callable[[], object], repeats: int = 3) -> float:
     return best
 
 
+def calls_made(run: Callable[[], object]) -> int:
+    """How many functions ``run`` calls, Python functions and built-in ones alike.
+
+    A count of what the interpreter does and not of how long it takes, so the load on
+    the machine cannot change it. It sees work that is done in calls; work inside one
+    built-in call, such as arithmetic on a long integer, it does not see.
+    """
+    count = 0
+
+    def profile(frame: object, event: str, arg: object) -> None:
+        nonlocal count
+        if event in ("call", "c_call"):
+            count += 1
+
+    previous = sys.getprofile()
+    sys.setprofile(profile)
+    try:
+        run()
+    finally:
+        sys.setprofile(previous)
+    return count
+
+
 def _one_hash_value(count: int) -> list[int]:
     """``count`` different integers that Python gives one hash value.
 
@@ -1515,7 +1538,11 @@ class TestLoadTimeIsLinear:
         assert large_seconds < 3 * control_seconds
 
     def test_long_base_60_integer_is_refused_in_linear_time(self) -> None:
-        """Without the fix: nothing is raised, after 0.05 s, and the test fails there."""
+        """Without the fix: nothing is raised, after 0.05 s, and the test fails there.
+
+        The refusal takes five milliseconds at the small size, too little for a clock
+        on a busy machine, so the work is counted in function calls and not in seconds.
+        """
 
         def refuse(parts: int) -> Callable[[], None]:
             text = "k: " + _base_60(parts) + "\n"
@@ -1526,7 +1553,11 @@ class TestLoadTimeIsLinear:
 
             return load
 
-        small_seconds = least_cpu_seconds(refuse(BASE_60_PARTS))
-        large_seconds = least_cpu_seconds(refuse(BASE_60_PARTS * SCALE))
+        refuse(BASE_60_PARTS)()  # Whatever the first call sets up is not part of the measure
+        small_calls = calls_made(refuse(BASE_60_PARTS))
+        large_calls = calls_made(refuse(BASE_60_PARTS * SCALE))
 
-        assert large_seconds < MAX_GROWTH * small_seconds
+        assert small_calls > BASE_60_PARTS  # the scanner works on every part
+        assert large_calls < MAX_GROWTH * small_calls
+        # the count is the same every time, which a time is not
+        assert calls_made(refuse(BASE_60_PARTS)) == small_calls

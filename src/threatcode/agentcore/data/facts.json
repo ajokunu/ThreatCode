@@ -1422,16 +1422,16 @@
   },
   {
    "id": "iam.agentcore.browser-sessions",
-   "claim": "StartBrowserSession applies to the browser (AWS-owned), browser-custom and browser-profile resource types; ConnectBrowserAutomationStream and ConnectBrowserLiveViewStream, which open the streams of a session, list no resource type, so only * scopes them.",
+   "claim": "StartBrowserSession applies to the browser (AWS-owned), browser-custom and browser-profile resource types; ConnectBrowserAutomationStream and ConnectBrowserLiveViewStream, which open the streams of a session, list no resource type.",
    "status": "verified",
    "source": "https://servicereference.us-east-1.amazonaws.com/v1/bedrock-agentcore/bedrock-agentcore.json",
    "evidence": "Actions[StartBrowserSession].Resources; Actions[ConnectBrowserAutomationStream] has no Resources",
-   "checked": "2026-11-21",
+   "checked": "2026-11-22",
    "references": [
     {
      "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/browser-resource-session-management.html",
-     "evidence": "section Permissions: the policy lists StartBrowserSession and ConnectBrowserAutomationStream",
-     "checked": "2026-11-21"
+     "evidence": "section Permissions: one statement lists StartBrowserSession and ConnectBrowserAutomationStream, Resource browser/* of the account",
+     "checked": "2026-11-22"
     },
     {
      "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/browser-invoke.html",
@@ -1443,7 +1443,7 @@
     "design 5: a capability for driving a custom browser needs StartBrowserSession and ConnectBrowserAutomationStream",
     "step 8: capability catalog"
    ],
-   "note": "AWS's example policy scopes all browser actions to browser/*, but the service reference gives ConnectBrowserAutomationStream no resource type, so a statement that names only a browser-custom ARN may not grant it. The AWS-owned browser has no customer role; only browser-custom can lend one. A session can also be driven through the InvokeBrowser API (mouse, keyboard, screenshots). The service reference lists that operation without an authorizing action and has no action of that name, so which permission a call needs is not published; the check fails the day AWS adds the action.",
+   "note": "Corrected on 2026-11-22: the claim used to add that only * scopes the two stream actions, which is an inference AWS's own example policy contradicts (facts iam.actions.no-resource-type, aws.policies.scope-unlisted-actions and iam.agentcore.unlisted-action-scoped-grant). The AWS-owned browser has no customer role; only browser-custom can lend one. A session can also be driven through the InvokeBrowser API (mouse, keyboard, screenshots). The service reference lists that operation without an authorizing action and has no action of that name, so which permission a call needs is not published; the check fails the day AWS adds the action.",
    "checks": [
     {
      "kind": "iam-action",
@@ -2005,6 +2005,152 @@
    ]
   },
   {
+   "id": "iam.actions.no-resource-type",
+   "claim": "An IAM action whose Resource types column is empty supports no resource-level permission: a policy has to name all resources (*) for it, and a statement that names a resource that is not valid for the action does not apply.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/service-authorization/latest/reference/reference_policies_actions-resources-contextkeys.html",
+   "evidence": "section The actions table, paragraph on the Resource types column: empty means all resources; otherwise the statement's Effect does not apply",
+   "checked": "2026-11-22",
+   "used_by": [
+    "design 5: capability catalog, On.ANY_RESOURCE and Requirement.unlisted",
+    "capability image.pull: ecr:GetAuthorizationToken"
+   ],
+   "note": "This is IAM's rule for a column that is right. Whether the column is complete for an action is a second question; see iam.agentcore.unlisted-action-scoped-grant.",
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "ecr:GetAuthorizationToken",
+     "resources": []
+    }
+   ]
+  },
+  {
+   "id": "aws.policies.scope-unlisted-actions",
+   "claim": "AWS's own policies grant bedrock-agentcore actions that list no resource type on ARN patterns and not on *: the browser pages grant CreateBrowser and ConnectBrowserAutomationStream on browser/* of the account, and BedrockAgentCoreFullAccess allows bedrock-agentcore:* only on arn:aws:bedrock-agentcore:*:*:*.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/browser-resource-session-management.html",
+   "evidence": "section Permissions: CreateBrowser and ConnectBrowserAutomationStream, Resource arn:aws:bedrock-agentcore:us-east-1:111122223333:browser/*",
+   "checked": "2026-11-22",
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/browser-quickstart.html",
+     "evidence": "prerequisites, IAM policy: the same eleven browser actions on browser/* of the account",
+     "checked": "2026-11-22"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/aws-managed-policy/latest/reference/BedrockAgentCoreFullAccess.html",
+     "evidence": "policy version v21, Sid BedrockAgentCoreFullAccess: Action bedrock-agentcore:*, Resource arn:aws:bedrock-agentcore:*:*:*",
+     "checked": "2026-11-22"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/code-interpreter-resource-session-management.html",
+     "evidence": "section Permissions: Resource arn:aws:bedrock-agentcore:us-east-1:111122223333:code-interpreter/*",
+     "checked": "2026-11-22"
+    }
+   ],
+   "used_by": [
+    "design 5: capability catalog, Requirement.unlisted",
+    "capabilities browser.drive and iam.pass_role_create"
+   ],
+   "note": "The example policies write browser/* and code-interpreter/* for resources of the account, where the service reference gives a custom browser and a custom code interpreter the ARN forms browser-custom/ and code-interpreter-custom/. The catalog tests a grant against the forms of the service reference.",
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:CreateBrowser",
+     "resources": []
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:ConnectBrowserAutomationStream",
+     "resources": []
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:CreateAgentRuntime",
+     "resources": []
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:CreateHarness",
+     "resources": []
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:CreateCodeInterpreter",
+     "resources": []
+    },
+    {
+     "kind": "managed-policy",
+     "name": "BedrockAgentCoreFullAccess",
+     "has_deny": false
+    },
+    {
+     "kind": "iam-resource",
+     "service": "bedrock-agentcore",
+     "name": "browser-custom",
+     "arn": "arn:${Partition}:bedrock-agentcore:${Region}:${Account}:browser-custom/${BrowserId}"
+    }
+   ]
+  },
+  {
+   "id": "iam.agentcore.unlisted-action-scoped-grant",
+   "claim": "Whether a statement that names an ARN grants a bedrock-agentcore action for which the service reference lists no resource type, such as CreateAgentRuntime, CreateBrowser or ConnectBrowserAutomationStream.",
+   "status": "unresolved",
+   "reason": "A lab call settles it: create a browser, or connect to its automation stream, with a role that is allowed the action on a browser ARN pattern and on nothing else.",
+   "used_by": [
+    "design 5: capability catalog, Requirement.unlisted: a scoped grant is conditional, a grant on * definite"
+   ],
+   "alternatives": [
+    {
+     "answer": "It does not: only a statement on * grants such an action.",
+     "references": [
+      {
+       "source": "https://docs.aws.amazon.com/service-authorization/latest/reference/reference_policies_actions-resources-contextkeys.html",
+       "evidence": "section The actions table: an empty Resource types column means the policy must name all resources",
+       "checked": "2026-11-22"
+      },
+      {
+       "source": "https://servicereference.us-east-1.amazonaws.com/v1/bedrock-agentcore/bedrock-agentcore.json",
+       "evidence": "Actions[CreateAgentRuntime], [CreateBrowser] and [ConnectBrowserAutomationStream] have no Resources",
+       "checked": "2026-11-22"
+      }
+     ]
+    },
+    {
+     "answer": "It does: the service authorizes the action on an ARN, and the service reference is incomplete.",
+     "references": [
+      {
+       "source": "https://docs.aws.amazon.com/aws-managed-policy/latest/reference/BedrockAgentCoreFullAccess.html",
+       "evidence": "the full-access policy allows bedrock-agentcore:* on arn:aws:bedrock-agentcore:*:*:* only, so it could create nothing otherwise",
+       "checked": "2026-11-22"
+      },
+      {
+       "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/browser-resource-session-management.html",
+       "evidence": "section Permissions grants CreateBrowser and ConnectBrowserAutomationStream on browser/* of the account",
+       "checked": "2026-11-22"
+      }
+     ]
+    }
+   ],
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:CreateAgentRuntime",
+     "resources": []
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:CreateBrowser",
+     "resources": []
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:ConnectBrowserAutomationStream",
+     "resources": []
+    }
+   ]
+  },
+  {
    "id": "aws.execution-role.documented",
    "claim": "The execution role AWS documents for a runtime grants ecr:BatchGetImage and ecr:GetDownloadUrlForLayer on repository/* and the three GetWorkloadAccessToken actions on its workload identity.",
    "status": "verified",
@@ -2042,16 +2188,17 @@
   },
   {
    "id": "aws.execution-role.trust-policy",
-   "claim": "The trust policy AWS documents names the service principal bedrock-agentcore.amazonaws.com with a StringEquals condition on aws:SourceAccount and an ArnLike condition on aws:SourceArn.",
+   "claim": "The trust policy AWS documents names the service principal bedrock-agentcore.amazonaws.com with a StringEquals condition on aws:SourceAccount and an ArnLike condition on aws:SourceArn whose value ends in a wildcard: every AgentCore resource of one account and Region.",
    "status": "verified",
    "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-permissions.html",
-   "evidence": "section AgentCore Runtime trust policy: Principal.Service, Condition.StringEquals, Condition.ArnLike",
-   "checked": "2026-11-20",
+   "evidence": "section AgentCore Runtime trust policy: Principal.Service, StringEquals aws:SourceAccount, ArnLike aws:SourceArn arn:aws:bedrock-agentcore:us-east-1:123456789012:*",
+   "checked": "2026-11-22",
    "used_by": [
     "plan: verified facts",
     "design 6: trust policy without source conditions",
     "step 5: role assembly"
-   ]
+   ],
+   "note": "The documented conditions pin the account, and with it the Region, not one resource or one kind of resource."
   },
   {
    "id": "aws.managed.full-access",
@@ -2149,6 +2296,47 @@
    ]
   },
   {
+   "id": "aws.resource-policy.evaluation",
+   "claim": "For a request to an AgentCore resource AWS evaluates the caller's identity policies and the resource policy together: an explicit Deny in either denies the request, and without one an Allow in either is enough.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/resource-based-policies.html",
+   "evidence": "section Policy evaluation: the table of nine combinations and the key principles (explicit Deny always wins; either policy can allow)",
+   "checked": "2026-11-22",
+   "used_by": [
+    "design 5: gate target_resource_policy_admits_caller",
+    "design 3: resource policy input to the evaluator"
+   ],
+   "note": "The section on runtimes and endpoints adds that the resource policy of each must allow the action if a policy exists. The catalog follows the table, by which a policy that is silent about a caller of the same account does not deny it; AWS's own example for keeping others out of a runtime adds an explicit Deny for that reason (fact aws.resource-policy.caller-pin). The page lists the actions a resource policy supports per resource; capabilities.RESOURCE_POLICY holds that list.",
+   "checks": [
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:InvokeAgentRuntime",
+     "resources": [
+      "runtime",
+      "runtime-endpoint"
+     ]
+    },
+    {
+     "kind": "iam-action",
+     "action": "bedrock-agentcore:InvokeGateway",
+     "resources": [
+      "gateway"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "aws.resource-policy.caller-pin",
+   "claim": "To restrict a SigV4 runtime to one caller AWS documents a resource policy that allows the gateway's role and denies every principal whose aws:PrincipalArn is not that role's ARN; the Deny overrides identity policies of the same account.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-oauth.html",
+   "evidence": "section Restrict IAM (SigV4) inbound invocation to your gateway: Sid DenyOtherPrincipals, Principal AWS *, ArnNotEquals aws:PrincipalArn; the Tip below it",
+   "checked": "2026-11-22",
+   "used_by": [
+    "design 5: gate target_resource_policy_admits_caller, the caller pin"
+   ]
+  },
+  {
    "id": "aws.mmds.credentials",
    "claim": "Code running inside a runtime, code interpreter or browser microVM can read the execution role's credentials from the metadata endpoint, whatever the network mode.",
    "status": "verified",
@@ -2172,6 +2360,29 @@
    ]
   },
   {
+   "id": "aws.browser.public-network",
+   "claim": "AWS describes the public network mode of a browser as the mode that allows the tool to access public internet resources.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/browser-resource-session-management.html",
+   "evidence": "section on custom browsers: the public network mode allows the tool to access public internet resources",
+   "checked": "2026-11-22",
+   "used_by": [
+    "design 6: browser in PUBLIC network mode"
+   ]
+  },
+  {
+   "id": "aws.network.vpc-mode-no-internet-by-default",
+   "claim": "A runtime or a built-in tool that is connected to a VPC has no internet access by default and can communicate only with resources inside that VPC.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-vpc.html",
+   "evidence": "section Internet access considerations, first paragraph",
+   "checked": "2026-11-22",
+   "used_by": [
+    "design 6: runtime in PUBLIC network mode, as a hardening recommendation"
+   ],
+   "note": "No page read states what a runtime in PUBLIC mode can reach. That it is not bound by the account's VPC controls is the converse of this fact, an inference, so the rule on a runtime is a hardening recommendation of severity info."
+  },
+  {
    "id": "aws.gateway.none-unauthenticated",
    "claim": "A gateway with AuthorizerType NONE performs no inbound authentication or authorization: unauthenticated requests are forwarded to the target.",
    "status": "verified",
@@ -2189,11 +2400,12 @@
    "claim": "An AUTHENTICATE_ONLY gateway verifies the SigV4 signature and makes no authorization decision: any authenticated IAM principal is forwarded to the target.",
    "status": "verified",
    "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-inbound-auth.html",
-   "evidence": "section Offloaded inbound authorization, item Authenticate only (AUTHENTICATE_ONLY)",
-   "checked": "2026-11-20",
+   "evidence": "section Authenticate-only authorization: any authenticated IAM principal can invoke the gateway regardless of their permissions",
+   "checked": "2026-11-22",
    "used_by": [
     "design 4: _tc.inbound_auth",
-    "design 6: gateway no policy engine"
+    "design 6: gateway no policy engine",
+    "design 6: gateway authenticate only"
    ]
   },
   {
@@ -2202,12 +2414,118 @@
    "status": "verified",
    "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/memory-gateway-connector.html",
    "evidence": "section Inbound authorizer types, item AUTHENTICATE_ONLY",
-   "checked": "2026-11-20",
+   "checked": "2026-11-22",
    "used_by": [
     "plan: not yet verified (AUTHENTICATE_ONLY and identity-based Cedar rules)",
-    "design 6: gateway rules"
+    "design 6: gateway rules",
+    "design 6: gateway authenticate only"
    ],
    "note": "Closed as a negative. A policy engine can still be attached; rules that match on the principal have nothing to match."
+  },
+  {
+   "id": "aws.gateway.exception-level-debug",
+   "claim": "With exceptionLevel DEBUG a gateway returns granular exception messages to whoever invokes it; when the value is omitted the caller gets a generic error message.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore-control/latest/APIReference/API_CreateGateway.html",
+   "evidence": "request parameter exceptionLevel: DEBUG returns granular exception messages; omitted, a generic error message; Valid Values: DEBUG",
+   "checked": "2026-11-22",
+   "used_by": [
+    "design 6: gateway debug exceptions",
+    "derived fact debug_exceptions"
+   ]
+  },
+  {
+   "id": "aws.gateway.default-service-key",
+   "claim": "A gateway encrypts its data at rest with a service-managed KMS key by default; a customer managed key is optional.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-encryption.html",
+   "evidence": "opening paragraph: by default Gateway encrypts data at rest using a service-managed AWS KMS key",
+   "checked": "2026-11-22",
+   "used_by": [
+    "design 6: gateway without a customer managed key"
+   ]
+  },
+  {
+   "id": "aws.memory.default-service-key",
+   "claim": "A memory is encrypted with a service managed key when no customer managed key is given, and CloudFormation cannot change the key of a memory after it is created.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/storage-encryption.html",
+   "evidence": "opening paragraph: the service still encrypts data using a service managed key, even without a CMK",
+   "checked": "2026-11-22",
+   "references": [
+    {
+     "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
+     "evidence": "aws-bedrockagentcore-memory.json: createOnlyProperties lists /properties/EncryptionKeyArn",
+     "checked": "2026-11-22"
+    }
+   ],
+   "used_by": [
+    "design 6: memory without a customer managed key"
+   ],
+   "checks": [
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::Memory",
+     "path": "EncryptionKeyArn"
+    }
+   ]
+  },
+  {
+   "id": "aws.gateway.mcp-server-tool-sync",
+   "claim": "For an MCP server target the gateway fetches the tools from the server with tools/list, when the target is created, updated or synchronized, or at invocation in DYNAMIC listing mode; a static tool schema (mcpToolSchema) replaces that fetch.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-target-MCPservers.html",
+   "evidence": "sections Listing Mode and Implicit Synchronization; the passage on providing the tool schema with mcpToolSchema",
+   "checked": "2026-11-22",
+   "used_by": [
+    "design 6: gateway target is a remote MCP server"
+   ],
+   "checks": [
+    {
+     "kind": "cfn-property",
+     "type": "AWS::BedrockAgentCore::GatewayTarget",
+     "path": "TargetConfiguration.Mcp.McpServer.McpToolSchema"
+    },
+    {
+     "kind": "cfn-enum",
+     "type": "AWS::BedrockAgentCore::GatewayTarget",
+     "path": "TargetConfiguration.Mcp.McpServer.ListingMode",
+     "values": [
+      "DEFAULT",
+      "DYNAMIC"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "aws.gateway.outbound-auth-by-target",
+   "claim": "Which outbound authorization a target can use depends on its type: a Lambda function only the gateway service role; an MCP server and an OpenAPI schema also OAuth with the authorization code and token exchange grants; an AgentCore runtime (HTTP) also caller IAM credentials and token passthrough.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-outbound-auth.html",
+   "evidence": "table of target types by authorization type, rows Lambda function, MCP server, OpenAPI schema and AgentCore Runtime (HTTP)",
+   "checked": "2026-11-22",
+   "used_by": [
+    "design 6: target gateway-role credentials fires only where another mode carries the caller"
+   ],
+   "note": "An API Gateway stage can use the service role, an API key or no authorization, and a Smithy schema the service role or OAuth client credentials: neither has a mode that carries the caller's identity."
+  },
+  {
+   "id": "aws.jwt.claims-checked-if-configured",
+   "claim": "A JWT authorizer checks the client_id claim against allowedClients and the aud claim against allowedAudience only when they are configured.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-oauth.html",
+   "evidence": "section on OAuth error responses: client_id must match allowedClients if provided; aud must match allowedAudience, if provided",
+   "checked": "2026-11-22",
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/bedrock-agentcore-control/latest/APIReference/API_CustomJWTAuthorizerConfiguration.html",
+     "evidence": "discoveryUrl is Required: Yes; allowedAudience, allowedClients, allowedScopes and customClaims are Required: No",
+     "checked": "2026-11-22"
+    }
+   ],
+   "used_by": [
+    "design 6: JWT authorizer that accepts any token of the issuer"
+   ]
   },
   {
    "id": "aws.policy.aws-iam-principal",
@@ -2278,14 +2596,50 @@
    ]
   },
   {
+   "id": "aws.policy.policy-enforcement-mode",
+   "claim": "A policy has an enforcement mode of its own, ACTIVE by default; AWS describes LOG_ONLY as the mode for collecting data on how the policy affects an application before it is switched to ACTIVE.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore-control/latest/APIReference/API_CreatePolicy.html",
+   "evidence": "request parameter enforcementMode: run in LOG_ONLY to collect data, then switch to ACTIVE; Defaults to ACTIVE",
+   "checked": "2026-11-22",
+   "used_by": [
+    "design 6: policy LOG_ONLY enforcement"
+   ],
+   "note": "The page does not say what the engine does with the decision of a LOG_ONLY policy. That every call succeeds is stated for the engine's mode on a gateway (fact aws.policy.log-only), not for a single policy.",
+   "checks": [
+    {
+     "kind": "cfn-enum",
+     "type": "AWS::BedrockAgentCore::Policy",
+     "path": "EnforcementMode",
+     "values": [
+      "ACTIVE",
+      "LOG_ONLY"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "aws.policy.validation-default",
+   "claim": "validationMode defaults to FAIL_ON_ANY_FINDINGS, which fails the creation of a policy when the Cedar analyzer finds an issue; IGNORE_ALL_FINDINGS creates the policy even then.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore-control/latest/APIReference/API_CreatePolicy.html",
+   "evidence": "request parameter validationMode: FAIL_ON_ANY_FINDINGS (default) fails creation; IGNORE_ALL_FINDINGS allows creation even if issues are detected",
+   "checked": "2026-11-22",
+   "used_by": [
+    "design 6: policy created with validation findings ignored",
+    "derived fact ignores_validation_findings"
+   ]
+  },
+  {
    "id": "aws.policy.update-gateway-disables",
-   "claim": "bedrock-agentcore:UpdateGateway alone can switch a gateway's engine from ENFORCE to LOG_ONLY or remove it; no separate action or condition key protects the mode.",
+   "claim": "AWS's page on enforcement modes says that with the bedrock-agentcore:UpdateGateway permission a principal can switch a gateway's engine from ENFORCE to LOG_ONLY or remove it, and that no separate action or condition key protects the mode. It does not say whether iam:PassRole is needed as well.",
    "status": "verified",
    "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/policy-enforcement-modes.html",
    "evidence": "section Restrict permission to change enforcement mode",
-   "checked": "2026-11-20",
+   "checked": "2026-11-22",
    "used_by": [
-    "design 5: capability control.tamper"
+    "design 5: capability control.tamper",
+    "design 6: policy engine in LOG_ONLY, mitigation"
    ],
    "checks": [
     {
@@ -2294,8 +2648,32 @@
      "resources": [
       "gateway"
      ]
+    },
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "UpdateGateway",
+     "actions": [
+      "bedrock-agentcore:CreateGateway",
+      "bedrock-agentcore:UpdateGateway",
+      "iam:PassRole"
+     ],
+     "passed_to_service": "bedrock-agentcore.amazonaws.com"
     }
-   ]
+   ],
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/bedrock-agentcore-control/latest/APIReference/API_UpdateGateway.html",
+     "evidence": "request parameter roleArn: Required: Yes",
+     "checked": "2026-11-22"
+    },
+    {
+     "source": "https://servicereference.us-east-1.amazonaws.com/v1/bedrock-agentcore/bedrock-agentcore.json",
+     "evidence": "Operations[UpdateGateway].AuthorizedActions lists iam:PassRole",
+     "checked": "2026-11-22"
+    }
+   ],
+   "note": "Corrected on 2026-11-22: the claim used to read 'UpdateGateway alone'. Every UpdateGateway request names a role and the service reference lists iam:PassRole for the operation, so the catalog takes the update with iam:PassRole as certain and without it as conditional (capabilities.UPDATE_WITHOUT_PASS_ROLE)."
   },
   {
    "id": "aws.gateway.role-shared-by-targets",

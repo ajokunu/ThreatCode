@@ -15,6 +15,10 @@
 # "unknown"). Rules use equals and matches_any on definite values only, so an
 # unknown fact fires nothing. Do not use is_true here: it reads "unknown" as true.
 #
+# _tc is reserved: it is always computed and never read from the input. Every
+# condition key here starts with _tc. and reads the top-level _tc mapping of the
+# node's properties, which only the normalizer and the role pass write.
+#
 # metadata.facts cites verified facts of src/threatcode/agentcore/data/facts.json;
 # a test fails when a rule cites none, or one that was dropped or superseded.
 # metadata.owasp.agentic_top_10 maps to the OWASP Top 10 for Agentic
@@ -57,14 +61,57 @@ rules:
         - aws.gateway.none-unauthenticated
         - aws.policy.offloaded-gateways-engine
 
+  - id: AGENTCORE_GATEWAY_AUTHENTICATE_ONLY
+    title: AgentCore gateway authenticates callers and authorizes none
+    description: >
+      The gateway's authorizer type is AUTHENTICATE_ONLY. It verifies that a
+      request is signed with SigV4 and makes no authorization decision: any
+      authenticated IAM principal can invoke the gateway whatever its
+      permissions, and the request is forwarded to the target. A policy engine
+      on such a gateway gets no typed caller identity, so its rules cannot
+      tell one caller from another. Authorization is left to the targets, or
+      to an interceptor Lambda function.
+    stride_category: elevation_of_privilege
+    severity: medium
+    resource_type: aws_bedrockagentcore_
+    condition:
+      _tc.kind:
+        equals: "gateway"
+      _tc.inbound_auth:
+        equals: "authenticate_only"
+    mitigation: >
+      Use AWS_IAM inbound authorization, which checks
+      bedrock-agentcore:InvokeGateway for the caller, or CUSTOM_JWT. Keep
+      AUTHENTICATE_ONLY for a gateway that forwards the caller's own identity
+      to a target that authorizes it (CALLER_IAM_CREDENTIALS in front of a
+      runtime with IAM inbound auth), and make sure every other target
+      authorizes its callers itself.
+    metadata:
+      mitre:
+        techniques: ["T1078.004"]
+        tactics: ["TA0001"]
+      owasp:
+        agentic_top_10: ["ASI03"]
+      references:
+        - https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-inbound-auth.html
+        - https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/memory-gateway-connector.html
+      facts:
+        - cfn.gateway.authorizer-type
+        - tf.gateway.arguments
+        - aws.gateway.authenticate-only
+        - aws.gateway.authenticate-only-no-identity-rules
+        - aws.policy.offloaded-gateways-engine
+
   - id: AGENTCORE_GATEWAY_NO_POLICY_ENGINE
     title: AgentCore gateway without a policy engine
     description: >
-      No policy engine is attached to the gateway, so nothing decides per tool
-      call who may call which tool with which input: every caller the gateway
-      lets in can call every tool of every target. On a gateway that offloads
-      authorization (NONE or AUTHENTICATE_ONLY) a policy engine is one of the
-      three places AWS names for enforcing it.
+      No policy engine is attached to the gateway. A policy engine is where
+      the gateway itself decides per tool call who may call which tool with
+      which input. Without one, every caller the gateway lets in can call
+      every tool of every target unless an interceptor Lambda function or the
+      target decides otherwise; this rule does not look at interceptors. On a
+      gateway that offloads authorization (NONE or AUTHENTICATE_ONLY) a policy
+      engine is one of the three places AWS names for enforcing it.
     stride_category: elevation_of_privilege
     severity: low
     resource_type: aws_bedrockagentcore_
@@ -75,7 +122,9 @@ rules:
         equals: "none"
     mitigation: >
       Attach a policy engine in ENFORCE mode with policies that permit only the
-      tool calls each caller needs. An enforcing engine denies by default.
+      tool calls each caller needs. An enforcing engine denies by default. Where
+      an interceptor Lambda function already authorizes every call, this
+      finding can be accepted.
     metadata:
       mitre:
         techniques: ["T1548"]
@@ -155,6 +204,7 @@ rules:
       facts:
         - cfn.gateway.exception-level
         - tf.gateway.arguments
+        - aws.gateway.exception-level-debug
 
   - id: AGENTCORE_JWT_ISSUER_ONLY
     title: AgentCore JWT authorizer accepts any token of the issuer
@@ -189,6 +239,7 @@ rules:
       facts:
         - cfn.jwt-authorizer.properties
         - cfn.runtime.inbound-auth-shape
+        - aws.jwt.claims-checked-if-configured
 
   - id: AGENTCORE_GATEWAY_NO_CMK
     title: AgentCore gateway not encrypted with a customer managed key
@@ -219,15 +270,19 @@ rules:
       facts:
         - cfn.encryption-key-properties
         - tf.gateway.arguments
+        - aws.gateway.default-service-key
 
   # ----- Gateway targets -----
   - id: AGENTCORE_TARGET_REMOTE_MCP_SERVER
     title: AgentCore gateway target is a remote MCP server
     description: >
-      The target is an MCP server reached at an endpoint URL. The tools the
-      gateway offers for it, their descriptions and their results come from
-      that server, so whoever operates or compromises it decides what the agent
-      reads as tool descriptions and tool output.
+      The target is an MCP server reached at an endpoint URL. The gateway
+      fetches the tools from that server with tools/list, when the target is
+      created, updated or synchronized, or at invocation in DYNAMIC listing
+      mode, and every tool result comes from it. So whoever operates or
+      compromises the server decides what the agent reads as tool descriptions
+      and tool output. A static tool schema on the target pins the
+      descriptions; the results still come from the server.
     stride_category: tampering
     severity: low
     resource_type: aws_bedrockagentcore_
@@ -238,9 +293,10 @@ rules:
         equals: "mcp_server"
     mitigation: >
       Add only MCP servers whose operator you trust, pin the endpoint to a
-      server you control where you can, authenticate to it with OAuth instead
-      of leaving outbound authorization off, and restrict with a policy engine
-      which of its tools may be called.
+      server you control where you can, give the target a static tool schema
+      so that the server cannot change its tool descriptions, authenticate to
+      it with OAuth instead of leaving outbound authorization off, and restrict
+      with a policy engine which of its tools may be called.
     metadata:
       mitre:
         techniques: ["T1199", "T1195.002"]
@@ -248,18 +304,24 @@ rules:
       owasp:
         agentic_top_10: ["ASI04"]
       references:
+        - https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-target-MCPservers.html
         - https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-outbound-auth.html
       facts:
         - cfn.gateway-target.mcp-kinds
         - tf.gateway-target.target-kinds
+        - aws.gateway.mcp-server-tool-sync
 
   - id: AGENTCORE_TARGET_GATEWAY_ROLE_CREDENTIALS
     title: AgentCore gateway target uses the gateway's execution role
     description: >
       The target is called with the gateway's execution role
-      (GATEWAY_IAM_ROLE). That one role is shared by every target configured
+      (GATEWAY_IAM_ROLE), although a target of its type can be called with the
+      caller's own identity. That one role is shared by every target configured
       this way, and its permissions are the upper bound of what any caller the
-      gateway lets in can do through it, whoever the caller is.
+      gateway lets in can do through it, whoever the caller is. The rule fires
+      on an AgentCore runtime, an MCP server and an OpenAPI target. It does not
+      fire on a Lambda function, which takes no other credential, nor on a
+      target type for which AWS lists no mode that carries the caller.
     stride_category: elevation_of_privilege
     severity: low
     resource_type: aws_bedrockagentcore_
@@ -268,11 +330,15 @@ rules:
         equals: "gateway_target"
       _tc.credential_provider_type:
         equals: "gateway_iam_role"
+      _tc.target_kind:
+        matches_any: ["http_agentcore_runtime", "mcp_open_api_schema", "mcp_server"]
     mitigation: >
-      Scope the gateway role to exactly the functions and APIs its targets
-      need, use a separate gateway for targets that need more, and where the
-      target can authorize callers itself forward their identity instead
-      (CALLER_IAM_CREDENTIALS or JWT_PASSTHROUGH).
+      Forward the caller's identity where the target can authorize it: caller
+      IAM credentials (CALLER_IAM_CREDENTIALS) or token passthrough
+      (JWT_PASSTHROUGH) for an AgentCore runtime, OAuth with the authorization
+      code or token exchange grant for an MCP server or an OpenAPI target.
+      Otherwise scope the gateway role to exactly what its targets need and
+      use a separate gateway for targets that need more.
     metadata:
       mitre:
         techniques: ["T1078.004"]
@@ -285,6 +351,7 @@ rules:
         - cfn.gateway-target.credential-provider-type
         - tf.gateway-target.credential-blocks
         - aws.gateway.role-shared-by-targets
+        - aws.gateway.outbound-auth-by-target
 
   - id: AGENTCORE_TARGET_STATIC_API_KEY
     title: AgentCore gateway target authenticates with a stored API key
@@ -324,14 +391,16 @@ rules:
   - id: AGENTCORE_RUNTIME_PUBLIC_NETWORK
     title: AgentCore runtime in PUBLIC network mode
     description: >
-      The runtime or harness runs in PUBLIC network mode, outside any VPC of
-      the account. No security group, route table, VPC endpoint policy or VPC
-      flow log of the account applies to what the agent connects to. Code in
-      the microVM can read the execution role's credentials in every network
-      mode, so nothing on the network path limits where a prompt-injected agent
-      sends them or the data it reads.
+      A hardening recommendation. The runtime or harness runs in PUBLIC network
+      mode. In VPC mode it would have no internet access by default and could
+      reach only what the VPC's subnets, security groups and endpoints let it
+      reach; AWS documents no such limit for PUBLIC mode, so this rule takes it
+      that none of the account's network controls applies. Code in the microVM
+      can read the execution role's credentials in every network mode, so
+      network egress is what limits where a prompt-injected agent sends them
+      or the data it reads.
     stride_category: information_disclosure
-    severity: low
+    severity: info
     resource_type: aws_bedrockagentcore_
     condition:
       _tc.kind:
@@ -356,15 +425,21 @@ rules:
         - cfn.runtime.network-mode
         - cfn.harness.shape
         - tf.runtime.arguments
+        - aws.network.vpc-mode-no-internet-by-default
         - aws.mmds.credentials
 
   - id: AGENTCORE_RUNTIME_SECRET_IN_ENV
     title: Literal credential in AgentCore runtime environment variables
     description: >
-      An environment variable of the runtime or harness holds a literal
-      credential. The value sits in the template or plan and in the resource's
-      configuration, and it is readable by everything that runs in the agent's
-      container: the agent's own code, and any shell command run there with
+      An environment variable of the runtime or harness holds a literal value
+      that is a credential by its shape: a key or token in a format its vendor
+      documents, a URL that carries a password, or opaque generated material
+      in a variable whose name ends in a word for a secret. A name alone never
+      counts: the ARN, the name or the URL of a secret in a variable such as
+      SECRET_ARN is the setup this rule recommends. The value sits in the
+      template or plan and in the resource's configuration, and it is readable
+      by everything that runs in the agent's container: the agent's own code,
+      and any shell command run there with
       bedrock-agentcore:InvokeAgentRuntimeCommand, which executes in the
       agent's environment.
     stride_category: information_disclosure
@@ -377,8 +452,8 @@ rules:
         equals: true
     mitigation: >
       Remove the value and rotate the credential. Keep it in Secrets Manager or
-      in an AgentCore credential provider and let the agent fetch it at run
-      time with its execution role.
+      in an AgentCore credential provider, pass the agent its ARN or name, and
+      let the agent fetch it at run time with its execution role.
     metadata:
       mitre:
         techniques: ["T1552.001"]
@@ -471,7 +546,9 @@ rules:
       bedrock-agentcore:StartCodeInterpreterSession and InvokeCodeInterpreter
       on this interpreter, and to anyone whose input ends up as code in a
       session that an agent starts. The role is optional: without one there are
-      no credentials to expose.
+      no credentials to expose. A role whose reference is computed at plan
+      time counts as attached: a Terraform plan leaves the argument unknown
+      only when the configuration assigns it.
     stride_category: elevation_of_privilege
     severity: medium
     resource_type: aws_bedrockagentcore_
@@ -505,11 +582,12 @@ rules:
   - id: AGENTCORE_BROWSER_PUBLIC_NETWORK
     title: AgentCore browser in PUBLIC network mode
     description: >
-      The custom browser runs in PUBLIC network mode, outside any VPC of the
-      account, so no security group or flow log of the account applies to the
-      sites it loads. A browser reads pages an attacker can write, and the
-      execution role's credentials, if a role is attached, are readable in the
-      microVM in every network mode.
+      The custom browser runs in PUBLIC network mode, which lets it access
+      public internet resources. In VPC mode it would have no internet access
+      by default and could reach only what the VPC lets it reach. A browser
+      reads pages an attacker can write, and the execution role's credentials,
+      if a role is attached, are readable in the microVM in every network
+      mode.
     stride_category: information_disclosure
     severity: low
     resource_type: aws_bedrockagentcore_
@@ -529,11 +607,14 @@ rules:
       owasp:
         agentic_top_10: ["ASI02"]
       references:
+        - https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/browser-resource-session-management.html
         - https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-vpc.html
         - https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-credentials-management.html
       facts:
         - cfn.browser.schema
         - tf.interpreter-and-browser.arguments
+        - aws.browser.public-network
+        - aws.network.vpc-mode-no-internet-by-default
         - aws.mmds.credentials
 
   - id: AGENTCORE_BROWSER_EXECUTION_ROLE
@@ -543,7 +624,9 @@ rules:
       served by the metadata service of the browser's microVM, in every network
       mode. Anyone allowed bedrock-agentcore:StartBrowserSession and
       ConnectBrowserAutomationStream can drive a session and obtain them. The
-      role is optional: without one there are no credentials to expose.
+      role is optional: without one there are no credentials to expose. A role
+      whose reference is computed at plan time counts as attached: a Terraform
+      plan leaves the argument unknown only when the configuration assigns it.
     stride_category: elevation_of_privilege
     severity: medium
     resource_type: aws_bedrockagentcore_
@@ -605,16 +688,19 @@ rules:
       facts:
         - cfn.encryption-key-properties
         - tf.memory-and-engine.encryption
+        - aws.memory.default-service-key
 
   # ----- Policy -----
   - id: AGENTCORE_POLICY_LOG_ONLY
     title: AgentCore policy in LOG_ONLY enforcement mode
     description: >
-      The policy's enforcement mode is LOG_ONLY, the mode AWS offers for
-      collecting data on what a policy would do before it is switched to
-      ACTIVE. Until then the policy is evaluated and not applied, so a forbid in
-      this mode blocks nothing. Terraform cannot set the mode in provider
-      6.73.0, so the rule fires on CloudFormation only.
+      The policy's enforcement mode is LOG_ONLY. AWS describes it as the mode
+      for collecting data on how a policy affects an application before the
+      policy is switched to ACTIVE, and says no more about what the engine does
+      with the policy's decision meanwhile. So a policy in this mode cannot be
+      counted on as a control: a forbid that is only logged blocks nothing.
+      For a permit the mode errs on the safe side. Terraform cannot set the
+      mode in provider 6.73.0, so the rule fires on CloudFormation only.
     stride_category: elevation_of_privilege
     severity: low
     resource_type: aws_bedrockagentcore_
@@ -624,7 +710,7 @@ rules:
       _tc.enforcement_mode:
         equals: "log_only"
     mitigation: >
-      Switch the policy to ACTIVE once the logged decisions are as intended.
+      Switch the policy to ACTIVE once the collected data is as intended.
     metadata:
       mitre:
         techniques: ["T1548"]
@@ -633,10 +719,9 @@ rules:
         agentic_top_10: ["ASI02"]
       references:
         - https://docs.aws.amazon.com/bedrock-agentcore-control/latest/APIReference/API_CreatePolicy.html
-        - https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/policy-enforcement-modes.html
       facts:
         - cfn.policy.enforcement-mode
-        - aws.policy.log-only
+        - aws.policy.policy-enforcement-mode
 
   - id: AGENTCORE_POLICY_VALIDATION_IGNORED
     title: AgentCore policy created with validation findings ignored
@@ -667,6 +752,7 @@ rules:
         - https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/policy-core-concepts.html
       facts:
         - cfn.policy.validation-mode
+        - aws.policy.validation-default
 
   - id: AGENTCORE_POLICY_PERMITS_EVERYTHING
     title: AgentCore policy permits every principal and every action
@@ -773,12 +859,14 @@ rules:
   - id: AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION
     title: AgentCore execution role trust policy without source conditions
     description: >
-      The trust policy lets the AgentCore service assume the role without a
-      condition on aws:SourceAccount or aws:SourceArn. The trust policy AWS
-      documents carries both. Without them nothing ties the role to this
-      account's own resources or to one kind of resource: runtimes, code
-      interpreters, browsers and gateways all use the same service principal,
-      so a role written for one can be attached to another.
+      The trust policy lets the AgentCore service assume the role in a
+      statement that has neither a condition on aws:SourceAccount nor one on
+      aws:SourceArn. The trust policy AWS documents carries both, and they are
+      what keeps the service from assuming the role for a resource of another
+      account. A condition on either key counts as a pin here, whatever its
+      value: the value AWS documents for aws:SourceArn ends in a wildcard and
+      covers every AgentCore resource of the account and Region, so a role
+      that passes this rule is tied to the account, not to one resource.
     stride_category: spoofing
     severity: medium
     resource_type: aws_iam_role
@@ -789,8 +877,9 @@ rules:
         equals: false
     mitigation: >
       Add a StringEquals condition on aws:SourceAccount for this account and an
-      ArnLike condition on aws:SourceArn for the ARN pattern of the resources
-      that may use the role.
+      ArnLike condition on aws:SourceArn, as AWS documents. To tie the role to
+      one resource, name that resource's ARN in aws:SourceArn in place of the
+      documented wildcard.
     metadata:
       mitre:
         techniques: ["T1078.004"]

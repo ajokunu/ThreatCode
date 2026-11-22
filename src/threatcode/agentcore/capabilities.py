@@ -15,17 +15,34 @@ For each capability the catalog states:
   capability applies to, with the kind of AgentCore resource or the
   CloudFormation and Terraform type that declares one;
 - ``hop``: ``assume`` when the caller gains another role, which makes the hop
-  transitive, or ``influence`` for a single hop that gains none;
-- ``gates``: facts about the target that must hold for the hop to exist;
+  transitive; ``influence`` when it drives or changes another agent or the
+  controls around one; ``access`` for a terminal read or write of a resource;
+- ``gates``: what must hold of the target, or of the pair, for the hop to
+  exist, and how each is decided (``GATES``);
 - severity, OWASP Agentic and ATT&CK ids, the registry facts it rests on, and
   its ``provenance``.
 
 Every capability is ``docs-derived`` until the live lab has performed it: the
 action sets come from AWS's service reference, AWS's documentation and the
 published write-ups, and none has been run against an account by this project.
-Where those sources leave open whether an action is enough on its own, the
-catalog asks for more and says so under ``caveats``: a requirement that is too
-strict loses a finding, one that is too loose invents one.
+
+What the sources leave open
+    Where the sources do not settle whether a grant is enough, the catalog
+    does not pick a side. It names the open point as an ``Assumed`` and the
+    reach that rests on it is conditional: never definite, and never absent.
+    There are three such points. An action for which the service reference
+    lists no resource type (``Requirement.unlisted``): a statement on ``*``
+    grants it for certain, a statement on an ARN grants it only if the service
+    authorizes the action on that ARN. A target the service reference does not
+    list for the capability's actions (``Target.assumed``). And an update that
+    always names a role, asked for without ``iam:PassRole``
+    (``Requirement.without_pass_role``). Everything else the sources leave open
+    is said under ``caveats``.
+
+Ids
+    A capability id is unique. Capabilities that are one thing done four ways
+    share a ``family``: the four ``iam.pass_role_create.*`` members are the
+    family ``iam.pass_role_create``, and a consumer may name either (``resolve``).
 """
 
 from __future__ import annotations
@@ -36,12 +53,13 @@ from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
 
-from threatcode.agentcore import snapshots
+from threatcode.agentcore import snapshots, tc_facts
 from threatcode.agentcore.model import (
     AGENTCORE_SERVICE_PRINCIPAL,
     IAM_ROLE_CLOUDFORMATION_TYPE,
     IAM_ROLE_TERRAFORM_TYPE,
     OPTIONAL_ROLE_KINDS,
+    FactValue,
     Kind,
     resource_type,
 )
@@ -60,10 +78,18 @@ def _ac(*names: str) -> tuple[str, ...]:
 
 
 class HopKind(str, Enum):
+    """What a hop gives the caller. The values are those of
+    ``threatcode.models.threat.HopKind``."""
+
     ASSUME = "assume"
     """The caller gains another role; what that role reaches is reached too."""
     INFLUENCE = "influence"
-    """One hop: the caller reads, changes or drives the target and gains no role."""
+    """The caller drives or changes another agent, or the controls around one, and gains
+    no role: it invokes it, calls its tools, plants what it remembers, rewrites its
+    configuration."""
+    ACCESS = "access"
+    """A terminal read or write of a resource with the role in hand: its data, its image,
+    a secret, a token."""
 
 
 class Gains(str, Enum):
@@ -94,30 +120,203 @@ class On(str, Enum):
     """On the workload identity the caller presents, and its directory. The service creates
     it with the agent, so a template seldom names its ARN."""
     ANY_RESOURCE = "any-resource"
-    """The action takes no resource type: only ``*`` scopes it."""
+    """The action acts on no resource of its own, the service reference lists no resource
+    type for it, and nothing AWS publishes scopes it. By IAM's rule (fact
+    ``iam.actions.no-resource-type``) only a statement on ``*`` grants it: on any other
+    resource the statement's effect does not apply."""
+
+
+@dataclass(frozen=True)
+class Assumed:
+    """Something no source settles, which a reach may rest on.
+
+    A reach that needs it is conditional and names it; it is never definite and never
+    absent. ``id`` is stable and goes into a report as the subject of the assumption,
+    ``text`` is one sentence that says what is taken to be true, ``facts`` are the
+    verified registry facts that state what is known on either side, and ``either`` the
+    unresolved facts that record the question itself: a conditional answer holds
+    whichever of their answers is right.
+    """
+
+    id: str
+    text: str
+    facts: tuple[str, ...]
+    either: tuple[str, ...] = ()
+
+
+SCOPED_GRANT_OF_UNLISTED_ACTION = Assumed(
+    "unlisted-action-scoped-grant",
+    "The service authorizes the action on the ARN the statement names. The service "
+    "reference lists no resource type for the action, which by IAM's rule leaves only "
+    "a statement on *; AWS's own policies grant the same action on ARNs.",
+    ("iam.actions.no-resource-type", "aws.policies.scope-unlisted-actions"),
+    either=("iam.agentcore.unlisted-action-scoped-grant",),
+)
+"""See ``Requirement.unlisted``."""
+
+COMMAND_ON_HARNESS_ARN = Assumed(
+    "command-on-harness-arn",
+    "A command is authorized against the ARN of the harness. The service reference "
+    "lists the command actions for a runtime and its endpoint only; one write-up "
+    "reports that the harness ARN is accepted.",
+    ("research.beyondtrust.existing-resource-permissions", "iam.agentcore.runtime-exec"),
+)
+"""See ``Target.assumed``."""
+
+UPDATE_WITHOUT_PASS_ROLE = Assumed(
+    "update-without-pass-role",
+    "The update is accepted without iam:PassRole on the role it names. The request "
+    "always carries a role ARN and the service reference lists iam:PassRole for the "
+    "operation; AWS's page on enforcement modes speaks of the update permission alone.",
+    ("aws.policy.update-gateway-disables", "iam.agentcore.operation-actions"),
+)
+"""See ``Requirement.without_pass_role``."""
+
+ASSUMED: tuple[Assumed, ...] = (
+    SCOPED_GRANT_OF_UNLISTED_ACTION,
+    COMMAND_ON_HARNESS_ARN,
+    UPDATE_WITHOUT_PASS_ROLE,
+)
+"""Every open point the catalog names."""
 
 
 class Gate(str, Enum):
-    """A fact about the target, or about the pair, without which the hop does not exist."""
+    """What must hold of the target, or of the pair, for the hop to exist.
 
-    TARGET_USES_IAM_INBOUND_AUTH = "target-uses-iam-inbound-auth"
-    TARGET_HAS_EXECUTION_ROLE = "target-has-execution-role"
-    TARGET_ROLE_TRUSTS_AGENTCORE = "target-role-trusts-agentcore"
-    TARGET_ROLE_TRUSTS_CALLER = "target-role-trusts-caller"
-    TARGET_IS_NOT_OWN = "target-is-not-own"
-    TARGET_IS_OWN = "target-is-own"
+    The values are spelt as ``threatcode.agentcore.access.Gate`` spells them.
+    """
+
+    TARGET_USES_IAM_INBOUND_AUTH = "target_uses_iam_inbound_auth"
+    TARGET_HAS_EXECUTION_ROLE = "target_has_execution_role"
+    TARGET_ROLE_TRUSTS_AGENTCORE = "target_role_trusts_agentcore"
+    TARGET_ROLE_TRUSTS_CALLER = "target_role_trusts_caller"
+    TARGET_RESOURCE_POLICY_ADMITS_CALLER = "target_resource_policy_admits_caller"
+    TARGET_IS_NOT_OWN = "target_is_not_own"
+    TARGET_IS_OWN = "target_is_own"
+
+
+class GateBasis(str, Enum):
+    """What decides a gate."""
+
+    FACT = "fact"
+    """A derived fact of the target: the gate is open when it has ``GateInfo.value``,
+    closed when it has another definite value, and not decided when it is unknown."""
+    TRUST_POLICY = "trust_policy"
+    """The trust policy of the target role, asked with ``threatcode.iam.trust``."""
+    RESOURCE_POLICY = "resource_policy"
+    """The resource policy attached to the target; ``RESOURCE_POLICY`` says how."""
+    OWNERSHIP = "ownership"
+    """Whether the target is the entry itself or a resource its properties refer to."""
 
 
 @dataclass(frozen=True)
 class GateInfo:
+    """How a gate is decided. A gate that is not decided makes the hop conditional."""
+
     meaning: str
+    basis: GateBasis
     fact: str | None = None
-    """The derived fact of the target that decides the gate, when one does."""
-    value: str | None = None
-    """The value of that fact that opens the gate, as ``tc_facts`` writes values."""
+    """For ``GateBasis.FACT``: the derived fact of the target that decides the gate."""
+    value: FactValue | None = None
+    """The value of that fact that opens the gate, as it is stored under ``_tc``: the
+    boolean ``True`` for a tri-state fact, the text of an enum value otherwise."""
     facts: tuple[str, ...] = ()
     """Registry facts the gate rests on."""
 
+
+@dataclass(frozen=True)
+class ResourcePolicy:
+    """Where the resource policy of a target is, and how it decides who reaches it.
+
+    The policy of a target is the document of every resource of kind ``kind`` whose
+    reference fact ``attached_by`` names the target; for a runtime, also of those that
+    name one of its endpoints. It is evaluated with the IAM package, as the policy of
+    the resource: ``threatcode.iam.decide(policies, action, arn,
+    resource_policy=document)``, once per action the capability needs on the target.
+
+    - No such resource in the input, and none whose ``attached_by`` is unknown: the
+      gate is open. A policy the input does not create is outside what a scan sees.
+    - An explicit Deny without a condition that covers the caller, the action and the
+      target: the evaluator takes the request out of reach, and the gate is closed.
+    - A caller pin, the form AWS documents for letting one role in: a Deny whose
+      principal is ``*`` and whose only condition is one of ``caller_pin_operators`` on
+      ``caller_pin_key``. It denies every caller whose role ARN matches none of the
+      listed values (``threatcode.iam.match_arn``): closed for such a caller, no effect
+      on a caller that matches one for certain, not decided when a match cannot be
+      told. The evaluator alone reads any Deny with a condition as "may apply".
+    - Any other Deny that may apply, a document that cannot be read, and a policy
+      resource whose ``attached_by`` is unknown, which may be attached to any target of
+      ``resource_types``: not decided, so the hop is conditional.
+
+    ``document`` names the property that holds the policy in each dialect.
+    ``governed_actions`` are the actions AWS lists as supported in a resource policy.
+    """
+
+    resource_types: tuple[str, ...]
+    kind: Kind
+    attached_by: str
+    document: tuple[tuple[str, str, str], ...]
+    """Dialect, resource type and property path of the policy document."""
+    governed_actions: tuple[str, ...]
+    caller_pin_operators: tuple[str, ...]
+    """Condition operators, in lower case and without ``IfExists``."""
+    caller_pin_key: str
+    facts: tuple[str, ...]
+
+
+_RUNTIME_POLICY_ACTIONS = (
+    "InvokeAgentRuntime",
+    "InvokeAgentRuntimeForUser",
+    "InvokeAgentRuntimeCommand",
+    "InvokeAgentRuntimeCommandShell",
+    "InvokeAgentRuntimeWithWebSocketStream",
+    "InvokeAgentRuntimeWithWebSocketStreamForUser",
+    "StopRuntimeSession",
+    "GetAgentCard",
+)
+_MEMORY_POLICY_ACTIONS = (
+    "GetMemory",
+    "UpdateMemory",
+    "DeleteMemory",
+    "CreateEvent",
+    "GetEvent",
+    "DeleteEvent",
+    "ListEvents",
+    "ListActors",
+    "ListSessions",
+    "GetMemoryRecord",
+    "ListMemoryRecords",
+    "RetrieveMemoryRecords",
+    "DeleteMemoryRecord",
+    "BatchCreateMemoryRecords",
+    "BatchUpdateMemoryRecords",
+    "BatchDeleteMemoryRecords",
+    "StartMemoryExtractionJob",
+    "ListMemoryExtractionJobs",
+)
+
+
+def _policy_document() -> tuple[tuple[str, str, str], ...]:
+    """The property that holds a resource policy, from the derived-fact table."""
+    derivation = tc_facts.fact("allows_any_principal").derivation(Kind.RESOURCE_POLICY)
+    return tuple((r.dialect.value, r.type_name, r.path) for r in derivation.readings)
+
+
+RESOURCE_POLICY = ResourcePolicy(
+    resource_types=(f"{_AC}:runtime", f"{_AC}:runtime-endpoint", f"{_AC}:gateway", f"{_AC}:memory"),
+    kind=Kind.RESOURCE_POLICY,
+    attached_by="attached_to",
+    document=_policy_document(),
+    governed_actions=_ac(*_RUNTIME_POLICY_ACTIONS, "InvokeGateway", *_MEMORY_POLICY_ACTIONS),
+    caller_pin_operators=("arnnotequals", "arnnotlike", "stringnotequals", "stringnotlike"),
+    caller_pin_key="aws:PrincipalArn",
+    facts=(
+        "aws.resource-policy.supported-resources",
+        "aws.resource-policy.evaluation",
+        "aws.resource-policy.caller-pin",
+    ),
+)
+"""The one kind of resource policy the catalog knows: that of an AgentCore resource."""
 
 GATES: Mapping[Gate, GateInfo] = MappingProxyType(
     {
@@ -125,6 +324,7 @@ GATES: Mapping[Gate, GateInfo] = MappingProxyType(
             "The target authenticates callers with SigV4. A runtime, a harness or a gateway "
             "with a JWT authorizer rejects a call that is only signed, so IAM permissions do "
             "not reach it. An unknown inbound auth leaves the hop unproven, never open.",
+            GateBasis.FACT,
             fact="inbound_auth",
             value="aws_iam",
             facts=(
@@ -136,14 +336,16 @@ GATES: Mapping[Gate, GateInfo] = MappingProxyType(
         Gate.TARGET_HAS_EXECUTION_ROLE: GateInfo(
             "An execution role is attached to the code interpreter or the browser. Without "
             "one there are no credentials in the microVM and the hop gains nothing.",
+            GateBasis.FACT,
             fact="has_execution_role",
-            value="true",
+            value=True,
             facts=("research.beyondtrust.role-optional", "aws.mmds.credentials"),
         ),
         Gate.TARGET_ROLE_TRUSTS_AGENTCORE: GateInfo(
             f"The trust policy of the role lets the service principal "
             f"{AGENTCORE_SERVICE_PRINCIPAL} assume it. iam:PassRole on a role the service "
             "cannot assume creates nothing that runs as it.",
+            GateBasis.TRUST_POLICY,
             facts=(
                 "research.beyondtrust.agentcore-service-principal",
                 "iam.agentcore.operation-actions",
@@ -152,13 +354,25 @@ GATES: Mapping[Gate, GateInfo] = MappingProxyType(
         Gate.TARGET_ROLE_TRUSTS_CALLER: GateInfo(
             "The trust policy of the role allows the caller's role to assume it. An identity "
             "policy that allows sts:AssumeRole is not enough on its own.",
+            GateBasis.TRUST_POLICY,
             facts=("iam.escalation-actions",),
+        ),
+        Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER: GateInfo(
+            "The resource policy of the target does not deny the caller. An explicit Deny "
+            "there overrides every Allow of the caller's own policies, which is how AWS "
+            "says to keep other principals out of a runtime. A policy that cannot be read "
+            "leaves the hop unproven. A target that carries no resource policy, or is of a "
+            "type that cannot carry one, passes.",
+            GateBasis.RESOURCE_POLICY,
+            facts=RESOURCE_POLICY.facts,
         ),
         Gate.TARGET_IS_NOT_OWN: GateInfo(
             "The target is not the entry itself nor a resource its properties refer to.",
+            GateBasis.OWNERSHIP,
         ),
         Gate.TARGET_IS_OWN: GateInfo(
             "The target is the entry itself or a resource its properties refer to.",
+            GateBasis.OWNERSHIP,
         ),
     }
 )
@@ -176,8 +390,17 @@ class Requirement:
     """For ``NEW_RESOURCE`` and ``CALLER_WORKLOAD_IDENTITY``: the IAM resource types, as
     ``service:name``, on every one of which the action must be allowed."""
     with_pass_role: tuple[str, ...] = ()
-    """The actions of ``any_of`` whose request always names a role: each counts only when
-    iam:PassRole is also allowed on the role the target runs as."""
+    """The actions of ``any_of`` whose request always names a role: each counts for certain
+    only when iam:PassRole is also allowed on the role the target runs as."""
+    without_pass_role: Assumed | None = None
+    """What an action of ``with_pass_role`` counts as when iam:PassRole is not allowed on
+    that role: it holds conditionally, under this assumption. None: it does not count."""
+    unlisted: Assumed | None = None
+    """Set when the service reference lists no resource type for the actions. A statement
+    whose resource is ``*`` then grants them for certain. A statement on a narrower
+    resource that covers what ``on`` names (the target's ARN, or the ARNs of
+    ``resource_types``) grants them conditionally, under this assumption. A statement
+    that covers neither grants nothing."""
     note: str = ""
 
 
@@ -196,9 +419,16 @@ class Target:
     terraform_type: str = ""
     """The types that declare the target when it is not an AgentCore resource of the model.
     Empty when no vendored schema or no provider resource declares it."""
-    caveat: str = ""
+    only: tuple[str, ...] = ()
+    """When set: the only actions that count on this target. Without it every action
+    counts that the service reference lists for the target's resource type; this
+    narrows that where an action lists the type and acts on another resource."""
+    assumed: Assumed | None = None
     """Set when the service reference does not list the resource type for the actions and
-    the target rests on another cited source."""
+    the target rests on another cited source: the capability holds on this target
+    conditionally, under this assumption."""
+    caveat: str = ""
+    """What the sources say and do not say about the target, for a reader."""
 
     @property
     def declared_as(self) -> tuple[str, str]:
@@ -219,11 +449,12 @@ class Target:
 @dataclass(frozen=True)
 class Capability:
     id: str
+    """Unique in the catalog."""
     summary: str
     """What the caller can do, in one sentence."""
     hop: HopKind
     needs: tuple[Requirement, ...]
-    """Every requirement must be met."""
+    """Every requirement must be met, on the same target."""
     targets: tuple[Target, ...]
     severity: Severity
     owasp_agentic: tuple[str, ...]
@@ -238,6 +469,22 @@ class Capability:
     provenance: Provenance = Provenance.DOCS_DERIVED
     caveats: tuple[str, ...] = ()
     """What the sources leave open, and which way the catalog decided."""
+    family: str = ""
+    """The id the capability shares with others that are the same thing done another way;
+    empty when it stands alone. A member's id is the family's, a dot and its own name."""
+
+    @property
+    def family_id(self) -> str:
+        """The id of the family: ``family``, or the capability's own id when it has none."""
+        return self.family or self.id
+
+    @property
+    def assumptions(self) -> tuple[Assumed, ...]:
+        """Every open point a reach through the capability can rest on."""
+        found = [target.assumed for target in self.targets]
+        for requirement in self.needs:
+            found.extend((requirement.unlisted, requirement.without_pass_role))
+        return tuple(dict.fromkeys(item for item in found if item is not None))
 
     @property
     def actions(self) -> tuple[str, ...]:
@@ -262,6 +509,7 @@ _RUNTIME = Target(f"{_AC}:runtime", Kind.RUNTIME, also=(f"{_AC}:runtime-endpoint
 _HARNESS_BY_COMMAND = Target(
     f"{_AC}:harness",
     Kind.HARNESS,
+    assumed=COMMAND_ON_HARNESS_ARN,
     caveat=(
         "The vendored service reference scopes the two command actions to runtime and "
         "runtime-endpoint and not to harness. That a command is authorized against the "
@@ -274,7 +522,12 @@ _GATEWAY = Target(f"{_AC}:gateway", Kind.GATEWAY)
 _MEMORY = Target(f"{_AC}:memory", Kind.MEMORY)
 _CODE_INTERPRETER = Target(f"{_AC}:code-interpreter-custom", Kind.CODE_INTERPRETER)
 _BROWSER = Target(f"{_AC}:browser-custom", Kind.BROWSER)
-_POLICY_ENGINE = Target(f"{_AC}:policy-engine", Kind.POLICY_ENGINE)
+_POLICY_ENGINE = Target(
+    f"{_AC}:policy-engine",
+    Kind.POLICY_ENGINE,
+    # UpdatePolicy and DeletePolicy list the engine too, and act on a policy
+    only=_ac("UpdatePolicyEngine", "CreatePolicy"),
+)
 _POLICY = Target(f"{_AC}:policy", Kind.POLICY, also=(f"{_AC}:policy-engine",))
 _WORKLOAD_IDENTITY = Target(
     f"{_AC}:workload-identity",
@@ -364,6 +617,7 @@ _TAMPER = _ac(
     "UpdateGatewayTarget",
     "PutResourcePolicy",
     "UpdatePolicyEngine",
+    "CreatePolicy",
     "UpdatePolicy",
     "DeletePolicy",
     "DeleteMemory",
@@ -385,9 +639,16 @@ _TAMPER_FACTS = (
 _TAMPER_CAVEATS = (
     "UpdateAgentRuntime and UpdateGateway always name a role in the request (roleArn is "
     "required in the API reference of both, read on 2026-11-22), and the service reference "
-    "lists iam:PassRole for both operations, so each counts only with iam:PassRole on the "
-    "role the target runs as. AWS's page on enforcement modes speaks of UpdateGateway alone "
-    "(fact aws.policy.update-gateway-disables); the catalog asks for both.",
+    "lists iam:PassRole for both operations, so each is certain only with iam:PassRole on "
+    "the role the target runs as. AWS's page on enforcement modes speaks of the "
+    "UpdateGateway permission alone (fact aws.policy.update-gateway-disables), and no "
+    "source says whether a request that repeats the role the resource already has needs "
+    "iam:PassRole. Without it either update is therefore conditional, not absent.",
+    "CreatePolicy adds a policy to an engine: a permit that covers every call is one "
+    "request, and the service reference lists no other action for the operation.",
+    "On a policy engine only UpdatePolicyEngine and CreatePolicy count. UpdatePolicy and "
+    "DeletePolicy list the engine as a resource type too; they act on a policy and count "
+    "on a policy, with its engine.",
     "UpdateHarness and UpdateMemory are not counted: the service reference lists further "
     "actions for their operations and no source read says which a plain request needs.",
     "CreateGatewayTarget and UpdateGatewayTarget are counted alone, although the service "
@@ -406,13 +667,24 @@ _PASS_ROLE_CAVEAT = (
     "so a role may succeed with less than the catalog asks for. The condition key "
     "iam:PassedToService is not evaluated."
 )
+_CREATE_CAVEAT = (
+    "The create action lists no resource type in the service reference. Allowed on * it "
+    "is certain; allowed on a resource that covers the ARNs of what it creates, as "
+    "BedrockAgentCoreFullAccess allows it, it is conditional "
+    "(SCOPED_GRANT_OF_UNLISTED_ACTION)."
+)
+
+
+PASS_ROLE_CREATE = "iam.pass_role_create"
+"""The family of the capabilities that create a resource with a role of the caller's choosing."""
 
 
 def _pass_role(
     suffix: str, what: str, needs: tuple[Requirement, ...], caveats: tuple[str, ...] = ()
 ) -> Capability:
     return Capability(
-        id=f"iam.pass_role_create.{suffix}",
+        id=f"{PASS_ROLE_CREATE}.{suffix}",
+        family=PASS_ROLE_CREATE,
         summary=(
             f"Create {what} that runs as a role of the caller's choosing and read that "
             "role's credentials from inside it."
@@ -426,20 +698,27 @@ def _pass_role(
         owasp_agentic=("ASI03",),
         attack=("T1548.005", "T1098.003"),
         facts=_PASS_ROLE_FACTS,
-        caveats=(_PASS_ROLE_CAVEAT, *caveats),
+        caveats=(_PASS_ROLE_CAVEAT, _CREATE_CAVEAT, *caveats),
     )
-
-
-def _any(*names: str) -> Requirement:
-    return Requirement(_ac(*names), On.ANY_RESOURCE)
 
 
 def _new(resource_types: tuple[str, ...], *names: str) -> Requirement:
     return Requirement(_ac(*names), On.NEW_RESOURCE, resource_types)
 
 
+def _create(created: str, *names: str) -> Requirement:
+    """A create or stream action for which the service reference lists no resource type,
+    asked for on the resource it creates or opens."""
+    return Requirement(
+        _ac(*names),
+        On.NEW_RESOURCE,
+        (f"{_AC}:{created}",),
+        unlisted=SCOPED_GRANT_OF_UNLISTED_ACTION,
+    )
+
+
 _NEW_RUNTIME_STEPS = (
-    _any("CreateAgentRuntime"),
+    _create("runtime", "CreateAgentRuntime"),
     _new((f"{_AC}:runtime",), "CreateAgentRuntimeEndpoint"),
     _new(_CALLER_IDENTITY, "CreateWorkloadIdentity"),
     Requirement(_EXEC, On.NEW_RESOURCE, _NEW_RUNTIME),
@@ -453,9 +732,15 @@ def _control(
         id=capability_id,
         summary=summary,
         hop=HopKind.INFLUENCE,
-        needs=(Requirement(_TAMPER, with_pass_role=_TAMPER_WITH_ROLE),),
+        needs=(
+            Requirement(
+                _TAMPER,
+                with_pass_role=_TAMPER_WITH_ROLE,
+                without_pass_role=UPDATE_WITHOUT_PASS_ROLE,
+            ),
+        ),
         targets=_TAMPER_TARGETS,
-        gates=(gate,),
+        gates=(gate, Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER),
         severity=severity,
         owasp_agentic=owasp,
         attack=("T1098", "T1548"),
@@ -475,7 +760,7 @@ CAPABILITIES: tuple[Capability, ...] = (
         hop=HopKind.INFLUENCE,
         needs=(Requirement(_ac("InvokeAgentRuntime")),),
         targets=(_RUNTIME,),
-        gates=(Gate.TARGET_USES_IAM_INBOUND_AUTH,),
+        gates=(Gate.TARGET_USES_IAM_INBOUND_AUTH, Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER),
         severity=Severity.MEDIUM,
         owasp_agentic=("ASI07", "ASI03"),
         attack=("T1078.004",),
@@ -504,7 +789,7 @@ CAPABILITIES: tuple[Capability, ...] = (
         gains=Gains.TARGET_EXECUTION_ROLE,
         needs=(Requirement(_EXEC),),
         targets=(_RUNTIME, _HARNESS_BY_COMMAND),
-        gates=(Gate.TARGET_USES_IAM_INBOUND_AUTH,),
+        gates=(Gate.TARGET_USES_IAM_INBOUND_AUTH, Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER),
         severity=Severity.HIGH,
         owasp_agentic=("ASI05", "ASI03"),
         attack=("T1651", "T1552.005"),
@@ -520,6 +805,9 @@ CAPABILITIES: tuple[Capability, ...] = (
         caveats=(
             "Command execution works on runtimes created after 2026-03-17 (fact "
             "aws.runtime.command-launch-date); a template does not show the creation date.",
+            "On a harness the hop is conditional at best: which ARN IAM checks for a "
+            "command sent to a harness is not in the service reference "
+            "(COMMAND_ON_HARNESS_ARN).",
         ),
     ),
     Capability(
@@ -558,7 +846,10 @@ CAPABILITIES: tuple[Capability, ...] = (
         gains=Gains.TARGET_EXECUTION_ROLE,
         needs=(
             Requirement(_ac("StartBrowserSession")),
-            _any("ConnectBrowserAutomationStream"),
+            Requirement(
+                _ac("ConnectBrowserAutomationStream"),
+                unlisted=SCOPED_GRANT_OF_UNLISTED_ACTION,
+            ),
         ),
         targets=(_BROWSER,),
         gates=(Gate.TARGET_HAS_EXECUTION_ROLE,),
@@ -572,8 +863,14 @@ CAPABILITIES: tuple[Capability, ...] = (
             "aws.mmds.credentials",
         ),
         caveats=(
-            "ConnectBrowserAutomationStream lists no resource type in the service reference, "
-            "so the catalog asks for it on *; AWS's example policy scopes it to browser ARNs. "
+            "ConnectBrowserAutomationStream lists no resource type in the service reference "
+            "and AWS's example policy scopes it to browser ARNs. On * it is certain; on a "
+            "resource that covers the browser it is conditional "
+            "(SCOPED_GRANT_OF_UNLISTED_ACTION).",
+            "AWS's example policies name browsers of the account as browser/*, where the "
+            "service reference gives a custom browser the ARN form browser-custom/. The "
+            "catalog tests a grant against the form of the service reference, so a role "
+            "that copies the example is not reported for a custom browser.",
             "A session can also be driven through the InvokeBrowser API, whose permission "
             "is not published.",
         ),
@@ -581,9 +878,10 @@ CAPABILITIES: tuple[Capability, ...] = (
     Capability(
         id="memory.read",
         summary="Read the conversations and the extracted records another agent keeps.",
-        hop=HopKind.INFLUENCE,
+        hop=HopKind.ACCESS,
         needs=(Requirement(_MEMORY_READ),),
         targets=(_MEMORY,),
+        gates=(Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER,),
         severity=Severity.HIGH,
         owasp_agentic=("ASI06", "ASI03"),
         attack=("T1213",),
@@ -602,6 +900,7 @@ CAPABILITIES: tuple[Capability, ...] = (
         hop=HopKind.INFLUENCE,
         needs=(Requirement(_MEMORY_WRITE),),
         targets=(_MEMORY,),
+        gates=(Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER,),
         severity=Severity.HIGH,
         owasp_agentic=("ASI06",),
         attack=("T1565.001",),
@@ -619,7 +918,7 @@ CAPABILITIES: tuple[Capability, ...] = (
     Capability(
         id="image.pull",
         summary="Pull another agent's container image, with its code and whatever is baked in.",
-        hop=HopKind.INFLUENCE,
+        hop=HopKind.ACCESS,
         needs=(
             Requirement(("ecr:BatchGetImage",)),
             Requirement(("ecr:GetDownloadUrlForLayer",)),
@@ -642,7 +941,7 @@ CAPABILITIES: tuple[Capability, ...] = (
             "Issue a workload access token for a user id the caller supplies, and so act "
             "as any user of the workload."
         ),
-        hop=HopKind.INFLUENCE,
+        hop=HopKind.ACCESS,
         needs=(Requirement(_ac("GetWorkloadAccessTokenForUserId")),),
         targets=(_WORKLOAD_IDENTITY,),
         severity=Severity.HIGH,
@@ -658,7 +957,7 @@ CAPABILITIES: tuple[Capability, ...] = (
     Capability(
         id="vault.read",
         summary="Read an API key, an OAuth token or a payment token stored in the token vault.",
-        hop=HopKind.INFLUENCE,
+        hop=HopKind.ACCESS,
         needs=(
             Requirement(_VAULT_READ),
             Requirement(_VAULT_READ, On.CALLER_WORKLOAD_IDENTITY, _CALLER_IDENTITY),
@@ -680,7 +979,7 @@ CAPABILITIES: tuple[Capability, ...] = (
         hop=HopKind.INFLUENCE,
         needs=(Requirement(_ac("InvokeGateway")),),
         targets=(_GATEWAY,),
-        gates=(Gate.TARGET_USES_IAM_INBOUND_AUTH,),
+        gates=(Gate.TARGET_USES_IAM_INBOUND_AUTH, Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER),
         severity=Severity.MEDIUM,
         owasp_agentic=("ASI02", "ASI07"),
         attack=("T1078.004",),
@@ -710,12 +1009,21 @@ CAPABILITIES: tuple[Capability, ...] = (
         Severity.MEDIUM,
         ("ASI10",),
     ),
-    _pass_role("runtime", "a runtime", _NEW_RUNTIME_STEPS),
+    _pass_role(
+        "runtime",
+        "a runtime",
+        _NEW_RUNTIME_STEPS,
+        (
+            "The last step is the command action, as the write-up lists it. Invoking the "
+            "new runtime would run the caller's own image as the role too; the write-up's "
+            "table does not list that, so InvokeAgentRuntime is not counted in its place.",
+        ),
+    ),
     _pass_role(
         "harness",
         "a harness",
         (
-            _any("CreateHarness"),
+            _create("harness", "CreateHarness"),
             *_NEW_RUNTIME_STEPS[:-1],
             _new((f"{_AC}:runtime",), "GetAgentRuntime"),
             _NEW_RUNTIME_STEPS[-1],
@@ -729,7 +1037,7 @@ CAPABILITIES: tuple[Capability, ...] = (
         "code_interpreter",
         "a code interpreter",
         (
-            _any("CreateCodeInterpreter"),
+            _create("code-interpreter-custom", "CreateCodeInterpreter"),
             _new((f"{_AC}:code-interpreter-custom",), "StartCodeInterpreterSession"),
             _new((f"{_AC}:code-interpreter-custom",), "InvokeCodeInterpreter"),
         ),
@@ -738,9 +1046,9 @@ CAPABILITIES: tuple[Capability, ...] = (
         "browser",
         "a custom browser",
         (
-            _any("CreateBrowser"),
+            _create("browser-custom", "CreateBrowser"),
             _new((f"{_AC}:browser-custom",), "StartBrowserSession"),
-            _any("ConnectBrowserAutomationStream"),
+            _create("browser-custom", "ConnectBrowserAutomationStream"),
         ),
     ),
     Capability(
@@ -778,7 +1086,7 @@ CAPABILITIES: tuple[Capability, ...] = (
     Capability(
         id="secrets.read",
         summary="Read the value of a secret in Secrets Manager.",
-        hop=HopKind.INFLUENCE,
+        hop=HopKind.ACCESS,
         needs=(Requirement(("secretsmanager:GetSecretValue",)),),
         targets=(_SECRET,),
         severity=Severity.HIGH,
@@ -793,7 +1101,7 @@ CAPABILITIES: tuple[Capability, ...] = (
     Capability(
         id="data.read",
         summary="Read objects of an S3 bucket or items of a DynamoDB table.",
-        hop=HopKind.INFLUENCE,
+        hop=HopKind.ACCESS,
         needs=(
             Requirement(
                 (
@@ -818,7 +1126,7 @@ CAPABILITIES: tuple[Capability, ...] = (
     Capability(
         id="data.write",
         summary="Write or delete objects of an S3 bucket or items of a DynamoDB table.",
-        hop=HopKind.INFLUENCE,
+        hop=HopKind.ACCESS,
         needs=(
             Requirement(
                 (
@@ -841,7 +1149,7 @@ CAPABILITIES: tuple[Capability, ...] = (
     Capability(
         id="payments.process",
         summary="Process a payment through a payment manager.",
-        hop=HopKind.INFLUENCE,
+        hop=HopKind.ACCESS,
         needs=(Requirement(_ac("ProcessPayment")),),
         targets=(_PAYMENT_MANAGER,),
         severity=Severity.HIGH,
@@ -860,8 +1168,65 @@ _BY_ID: Mapping[str, Capability] = MappingProxyType({item.id: item for item in C
 
 
 def capability(capability_id: str) -> Capability:
-    """The capability with this id. Raises ``KeyError`` when the catalog has none."""
+    """The capability with this id. Raises ``KeyError`` when the catalog has none.
+
+    A family id is not the id of a capability; ``resolve`` takes either.
+    """
     return _BY_ID[capability_id]
+
+
+def families() -> tuple[str, ...]:
+    """The id of every family that has more than its own member, in catalog order."""
+    return tuple(dict.fromkeys(item.family for item in CAPABILITIES if item.family))
+
+
+def members(family_id: str) -> tuple[Capability, ...]:
+    """The capabilities of a family, in catalog order; empty when there is no such family."""
+    return tuple(item for item in CAPABILITIES if item.family == family_id)
+
+
+def resolve(capability_or_family_id: str) -> tuple[Capability, ...]:
+    """The capabilities an id stands for: the one with that id, or the members of that family.
+
+    Raises ``KeyError`` when the id is neither.
+    """
+    found = _BY_ID.get(capability_or_family_id)
+    if found is not None:
+        return (found,)
+    of_family = members(capability_or_family_id)
+    if not of_family:
+        raise KeyError(capability_or_family_id)
+    return of_family
+
+
+def known_ids() -> frozenset[str]:
+    """Every id a consumer may name: the id of each capability and of each family."""
+    return frozenset(_BY_ID) | frozenset(families())
+
+
+def actions_on(requirement: Requirement, target: Target) -> tuple[str, ...]:
+    """The actions of a requirement that count on a target, in the order it names them.
+
+    For a requirement on the target these are the actions the service reference lists
+    for the target's resource type, narrowed to ``Target.only`` when that is set. A
+    target with an ``assumed`` is not listed for them, and an ``unlisted`` requirement
+    lists no type at all: there every action counts. A requirement that is not asked
+    for on the target (a new resource, the caller's identity, any resource) does not
+    depend on the target, and every action of it counts.
+    """
+    if requirement.on is not On.TARGET or requirement.unlisted is not None:
+        return requirement.any_of
+    if target.assumed is not None:
+        fitting = requirement.any_of
+    else:
+        fitting = tuple(
+            action
+            for action in requirement.any_of
+            if target.resource_type in (_applies_to(action) or ())
+        )
+    if target.only:
+        fitting = tuple(action for action in fitting if action in target.only)
+    return fitting
 
 
 def all_actions() -> tuple[str, ...]:
@@ -878,8 +1243,17 @@ def capabilities_naming(action: str) -> tuple[Capability, ...]:
 
 
 def citations() -> tuple[Citation, ...]:
-    """The registry facts each capability cites, for ``validators.check_citations``."""
-    return tuple(Citation(item.id, item.facts, item.either) for item in CAPABILITIES)
+    """The registry facts the catalog cites, for ``validators.check_citations``.
+
+    One entry per capability, then one per open point (``ASSUMED``), one per gate that
+    cites facts, and one for the resource policy.
+    """
+    found = [Citation(item.id, item.facts, item.either) for item in CAPABILITIES]
+    found.extend(Citation(f"assumption {item.id}", item.facts, item.either) for item in ASSUMED)
+    found.extend(
+        Citation(f"gate {gate.value}", info.facts, ()) for gate, info in GATES.items() if info.facts
+    )
+    return tuple(found)
 
 
 # ---------------------------------------------------------------------------
@@ -893,6 +1267,11 @@ def _applies_to(action: str) -> tuple[str, ...] | None:
     if entry is None:
         return None
     return tuple(f"{entry.service}:{name}" for name in entry.resource_types)
+
+
+def _has_resource_type(name: str) -> bool:
+    service, _, short = name.partition(":")
+    return snapshots.iam_resource_type(service, short) is not None
 
 
 def _requirement_problems(item: Capability, requirement: Requirement) -> list[str]:
@@ -915,26 +1294,56 @@ def _requirement_problems(item: Capability, requirement: Requirement) -> list[st
         operation = snapshots.iam_operation(service, name)
         if operation is None or PASS_ROLE not in operation.action_names:
             problems.append(f"{where}: the reference lists no iam:PassRole for {action}")
+    if requirement.without_pass_role is not None and not requirement.with_pass_role:
+        problems.append(f"{where}: without_pass_role goes with actions that name a role")
     needs_types = requirement.on in (On.NEW_RESOURCE, On.CALLER_WORKLOAD_IDENTITY)
     if needs_types != bool(requirement.resource_types):
         problems.append(f"{where}: resource types go with a new resource or the caller's identity")
+    for wanted in requirement.resource_types:
+        if not _has_resource_type(wanted):
+            problems.append(f"{where}: {wanted} is not a resource type of the reference")
+    if requirement.unlisted is not None:
+        if requirement.on not in (On.TARGET, On.NEW_RESOURCE):
+            problems.append(
+                f"{where}: an unlisted action is asked for on the target or on a new one"
+            )
+        for action, applies in scopes.items():
+            if applies:
+                problems.append(
+                    f"{where}: {action} takes a resource type, so it is not an unlisted action"
+                )
+        return problems
     if requirement.on is On.ANY_RESOURCE:
         for action, applies in scopes.items():
             if applies:
                 problems.append(f"{where}: {action} takes a resource type, so it is not on *")
-    elif requirement.on is On.TARGET:
+        return problems
+    for action, applies in scopes.items():
+        if not applies:
+            problems.append(
+                f"{where}: {action} takes no resource type; say what a scoped grant of it "
+                "counts as (unlisted), or ask for it on any resource"
+            )
+    if requirement.on is On.TARGET:
         for target in item.targets:
             fitting = [a for a, applies in scopes.items() if target.resource_type in applies]
-            if not fitting and not target.caveat:
+            if not fitting and target.assumed is None:
                 problems.append(f"{where}: no action applies to {target.resource_type}")
+            if fitting and target.assumed is not None:
+                problems.append(
+                    f"{where}: the reference lists {target.resource_type} for "
+                    f"{', '.join(fitting)}, so the target needs no assumption"
+                )
             for action in fitting:
                 for extra in target.also:
                     if extra not in scopes[action]:
                         problems.append(f"{where}: {action} does not apply to {extra}")
+            if not actions_on(requirement, target):
+                problems.append(f"{where}: no action counts on {target.resource_type}")
     else:
         for action, applies in scopes.items():
             for wanted in requirement.resource_types:
-                if wanted not in applies:
+                if applies and wanted not in applies:
                     problems.append(f"{where}: {action} does not apply to {wanted}")
     return problems
 
@@ -945,8 +1354,7 @@ def _target_problems(item: Capability, target: Target) -> list[str]:
     if not target.arn_formats:
         problems.append(f"{where}: the vendored service reference has no such resource type")
     for extra in target.also:
-        service, _, name = extra.partition(":")
-        if snapshots.iam_resource_type(service, name) is None:
+        if not _has_resource_type(extra):
             problems.append(f"{where}: also names {extra}, which the reference does not have")
     cloudformation, terraform = target.declared_as
     if target.kind is not None and (target.cloudformation_type or target.terraform_type):
@@ -957,27 +1365,102 @@ def _target_problems(item: Capability, target: Target) -> list[str]:
         problems.append(f"{where}: names no type that declares it")
     if cloudformation and not snapshots.has_resource_type(cloudformation):
         problems.append(f"{where}: the schema of {cloudformation} is not vendored")
+    for action in target.only:
+        if action not in item.actions:
+            problems.append(f"{where}: only names {action}, which the capability does not")
+        elif target.resource_type not in (_applies_to(action) or ()):
+            problems.append(f"{where}: only names {action}, which does not apply to it")
+    if target.assumed is not None and not target.caveat.strip():
+        problems.append(f"{where}: a target that rests on an assumption says so in its caveat")
     return problems
+
+
+def _gate_problems() -> list[str]:
+    problems: list[str] = []
+    for gate in Gate:
+        info = GATES.get(gate)
+        if info is None:
+            problems.append(f"the gate {gate.value} is not described")
+            continue
+        if (info.basis is GateBasis.FACT) != (info.fact is not None and info.value is not None):
+            problems.append(f"gate {gate.value}: a fact and its value go with the basis fact")
+        elif info.fact is not None:
+            try:
+                entry = tc_facts.fact(info.fact)
+            except KeyError:
+                problems.append(f"gate {gate.value}: {info.fact} is not a derived fact")
+                continue
+            if not any(
+                info.value is held or (info.value == held and type(info.value) is type(held))
+                for held in entry.stored_values
+            ):
+                problems.append(
+                    f"gate {gate.value}: {info.value!r} is not a value {entry.key} is stored with"
+                )
+    policy = RESOURCE_POLICY
+    for name in policy.resource_types:
+        if not _has_resource_type(name):
+            problems.append(f"resource policy: {name} is not a resource type of the reference")
+    for action in policy.governed_actions:
+        if not snapshots.is_known_action(action):
+            problems.append(f"resource policy: {action} is not in the vendored service reference")
+    try:
+        attached = tc_facts.fact(policy.attached_by)
+    except KeyError:
+        problems.append(f"resource policy: {policy.attached_by} is not a derived fact")
+    else:
+        if policy.kind not in attached.kinds or attached.type is not tc_facts.FactType.REFERENCE:
+            problems.append(
+                f"resource policy: {attached.key} is not a reference fact of {policy.kind.value}"
+            )
+    if not policy.document or not policy.caller_pin_operators or not policy.caller_pin_key:
+        problems.append("resource policy: names no document or no caller pin")
+    if any(operator != operator.lower() for operator in policy.caller_pin_operators):
+        problems.append("resource policy: caller pin operators are written in lower case")
+    return problems
+
+
+def _governed_by_resource_policy(item: Capability) -> bool:
+    """Whether a resource policy can decide the capability on one of its targets."""
+    governed = set(RESOURCE_POLICY.governed_actions)
+    for target in item.targets:
+        if target.resource_type not in RESOURCE_POLICY.resource_types:
+            continue
+        for requirement in item.needs:
+            if requirement.on is On.TARGET and governed & set(actions_on(requirement, target)):
+                return True
+    return False
 
 
 def check_catalog() -> list[str]:
     """Problems with the catalog; an empty list means it agrees with the vendored data.
 
-    For every capability: its id and its mappings are well formed; an ``assume`` hop
-    says which role it gains and an ``influence`` hop gains none; every action exists in
-    the vendored service reference and applies to the resource types it is asked for on
-    (a target with a ``caveat`` is the stated exception); an action asked for on ``*``
-    takes no resource type; ``with_pass_role`` is backed by the operation's entry in the
-    reference; every target is a resource type of the reference; and every gate fits the
-    targets. Citations are checked by ``validators.check_citations`` with ``citations``.
+    For every capability: its id, its family and its mappings are well formed; an
+    ``assume`` hop says which role it gains and no other hop gains one; every action
+    exists in the vendored service reference and applies to the resource types it is
+    asked for on (a target with an ``assumed`` is the stated exception); an action the
+    reference lists no resource type for is asked for as ``unlisted`` or on any
+    resource, and no other action is; ``with_pass_role`` is backed by the operation's
+    entry in the reference; every target is a resource type of the reference; every
+    gate fits the targets, and the resource policy gate is on exactly the capabilities
+    a resource policy can decide. The gates and the resource policy are checked
+    against the derived-fact table. Citations are checked by
+    ``validators.check_citations`` with ``citations``.
     """
-    problems: list[str] = []
+    problems: list[str] = _gate_problems()
     ids = [item.id for item in CAPABILITIES]
     for duplicate in sorted({i for i in ids if ids.count(i) > 1}):
         problems.append(f"the capability {duplicate} is in the catalog twice")
+    listed = {item.id for item in ASSUMED}
+    if len(listed) != len(ASSUMED):
+        problems.append("two open points share an id")
     for item in CAPABILITIES:
         if not _ID_RE.fullmatch(item.id):
             problems.append(f"{item.id!r} is not a capability id such as runtime.exec")
+        if item.family and (item.family in ids or not item.id.startswith(f"{item.family}.")):
+            problems.append(
+                f"{item.id}: a family is no capability's id and is the start of its members' ids"
+            )
         if not item.summary.strip() or not item.needs or not item.targets or not item.facts:
             problems.append(f"{item.id}: needs a summary, actions, targets and facts")
         if (item.hop is HopKind.ASSUME) != (item.gains is not None):
@@ -990,10 +1473,15 @@ def check_catalog() -> list[str]:
         for technique in item.attack:
             if technique not in TECHNIQUE_DB:
                 problems.append(f"{item.id}: {technique} is not in threatcode.engine.mitre")
+        for assumed in item.assumptions:
+            if assumed.id not in listed:
+                problems.append(f"{item.id}: the open point {assumed.id} is not in ASSUMED")
         kinds = {target.kind for target in item.targets}
         for gate in item.gates:
             if gate not in GATES:
                 problems.append(f"{item.id}: the gate {gate} is not described")
+        if len(set(item.gates)) != len(item.gates):
+            problems.append(f"{item.id}: names a gate twice")
         if Gate.TARGET_HAS_EXECUTION_ROLE in item.gates and not kinds <= set(OPTIONAL_ROLE_KINDS):
             problems.append(f"{item.id}: only a code interpreter or a browser may lack a role")
         if Gate.TARGET_USES_IAM_INBOUND_AUTH in item.gates and not kinds <= {
@@ -1004,6 +1492,12 @@ def check_catalog() -> list[str]:
             problems.append(f"{item.id}: only a runtime, a harness or a gateway has inbound auth")
         if {Gate.TARGET_IS_OWN, Gate.TARGET_IS_NOT_OWN} <= set(item.gates):
             problems.append(f"{item.id}: a target cannot be own and not own")
+        gated = Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER in item.gates
+        if gated != _governed_by_resource_policy(item):
+            problems.append(
+                f"{item.id}: the resource policy gate goes with, and only with, an action a "
+                "resource policy governs on a target that can carry one"
+            )
         for requirement in item.needs:
             problems.extend(_requirement_problems(item, requirement))
         for target in item.targets:

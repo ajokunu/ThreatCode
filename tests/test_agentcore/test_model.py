@@ -363,3 +363,34 @@ class TestFullAccessManagedPolicies:
         names = {check.get("name") for check in facts.fact("aws.managed.full-access").checks}
         assert {"BedrockAgentCoreFullAccess", "AdministratorAccess"} <= names
         assert names <= set(FULL_ACCESS_MANAGED_POLICIES)
+
+
+class TestKeysTheModelHasNoFieldFor:
+    """Facts other modules write under ``_tc`` pass the readers without changing them."""
+
+    OTHER = {
+        "grants_all_actions": True,
+        "trust_allows_anyone": True,
+        "normalization_problem": "the properties are not a mapping",
+    }
+
+    def test_a_resource_is_read_the_same_with_and_without_them(self) -> None:
+        stored = {"kind": "gateway", "inbound_auth": "none", "debug_exceptions": True}
+        plain = model.resource_from_facts(stored)
+        assert isinstance(plain, model.Gateway)
+        assert model.resource_from_facts({**stored, **self.OTHER}) == plain
+        assert not set(self.OTHER) & set(plain.to_facts())
+
+    def test_role_facts_are_read_the_same_with_and_without_them(self) -> None:
+        stored = {"is_agentcore_execution_role": True, "allows_user_id_token": "unknown"}
+        plain = model.role_facts_from(stored)
+        assert plain is not None
+        assert model.role_facts_from({**stored, **self.OTHER}) == plain
+        assert not set(self.OTHER) & set(plain.to_facts())
+        # the two facts of the general IAM rules alone do not make a role an AgentCore role
+        assert model.role_facts_from({"trust_allows_anyone": True}) is None
+
+    def test_the_model_says_the_reserved_key_is_computed(self) -> None:
+        text = " ".join((model.__doc__ or "").split())
+        assert "``_tc`` is reserved: it is always computed and never read from the input" in text
+        assert "tc_facts.OTHER_FACTS" in text

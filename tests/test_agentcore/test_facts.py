@@ -483,7 +483,11 @@ class TestReviewAdditions:
         }
         assert resources["StartBrowserSession"] == ("browser", "browser-custom", "browser-profile")
         assert resources["ConnectBrowserAutomationStream"] == ()
-        assert "only * scopes them" in item.claim
+        # what the reference lists is the fact; what a statement on an ARN then grants is
+        # a second question, which AWS's own policies answer the other way
+        assert item.claim.endswith("list no resource type.")
+        assert "only * scopes" not in item.claim
+        assert "iam.agentcore.unlisted-action-scoped-grant" in (item.note or "")
 
     def test_the_other_way_to_drive_a_browser_session_is_recorded_as_unpublished(self) -> None:
         """InvokeBrowser is an API without a published permission; the fact says so and
@@ -523,7 +527,10 @@ class TestUnresolvedRef:
 
     def test_one_fact_holds_the_evidence_of_both_sides(self) -> None:
         registry = facts.load_facts()
-        assert [item.id for item in registry.unresolved] == ["cfn.ref.runtime-value"]
+        assert [item.id for item in registry.unresolved] == [
+            "cfn.ref.runtime-value",
+            "iam.agentcore.unlisted-action-scoped-grant",
+        ]
         assert registry.get("cfn.ref.runtime-sources-disagree") is None
         item = facts.fact("cfn.ref.runtime-value")
         for name in ("Runtime", "CodeInterpreterCustom", "BrowserCustom"):
@@ -1134,3 +1141,115 @@ class TestFactChecks:
         registry = facts.parse_facts(_registry_bytes(_fact(checks=checks)))
         assert validators.check_fact_evidence(registry) == []
         assert registry.get("test.fact").checks[0].get("properties") == ("Arn",)  # type: ignore[union-attr]
+
+
+class TestKnowFixRound:
+    """Facts the review of the fact table, the rules and the catalog added or corrected."""
+
+    ADDED = (
+        "iam.actions.no-resource-type",
+        "aws.policies.scope-unlisted-actions",
+        "aws.resource-policy.evaluation",
+        "aws.resource-policy.caller-pin",
+        "aws.gateway.exception-level-debug",
+        "aws.gateway.default-service-key",
+        "aws.memory.default-service-key",
+        "aws.gateway.mcp-server-tool-sync",
+        "aws.gateway.outbound-auth-by-target",
+        "aws.jwt.claims-checked-if-configured",
+        "aws.policy.policy-enforcement-mode",
+        "aws.policy.validation-default",
+        "aws.browser.public-network",
+        "aws.network.vpc-mode-no-internet-by-default",
+    )
+
+    def test_every_added_fact_is_verified_against_an_aws_page_on_the_day_of_the_round(self) -> None:
+        for fact_id in self.ADDED:
+            item = facts.fact(fact_id)
+            assert item.verified, fact_id
+            assert item.checked == "2026-11-22", fact_id
+            assert item.primary is not None and item.primary.host == "docs.aws.amazon.com", fact_id
+        assert validators.check_fact_evidence([facts.fact(i) for i in self.ADDED]) == []
+
+    def test_iam_s_rule_for_an_action_without_a_resource_type(self) -> None:
+        item = facts.fact("iam.actions.no-resource-type")
+        assert "does not apply" in item.claim and "all resources (*)" in item.claim
+        assert item.source is not None and "service-authorization" in item.source
+
+    def test_aws_s_own_policies_scope_actions_that_list_no_resource_type(self) -> None:
+        item = facts.fact("aws.policies.scope-unlisted-actions")
+        listed = {
+            str(check.get("action")): check.get("resources")
+            for check in item.checks
+            if check.kind == "iam-action"
+        }
+        assert listed == {
+            f"bedrock-agentcore:{name}": ()
+            for name in (
+                "CreateBrowser",
+                "ConnectBrowserAutomationStream",
+                "CreateAgentRuntime",
+                "CreateHarness",
+                "CreateCodeInterpreter",
+            )
+        }
+        hosts = {reference.source.rsplit("/", 1)[-1] for reference in item.all_references}
+        assert "BedrockAgentCoreFullAccess.html" in hosts
+        assert "browser-quickstart.html" in hosts
+        # the vendored policy is the one the fact describes
+        document = snapshots.managed_policy("BedrockAgentCoreFullAccess").policy
+        assert document is not None
+        granting = [
+            statement
+            for statement in document.document["Statement"]
+            if "bedrock-agentcore:*" in statement.get("Action", [])
+        ]
+        assert [statement["Resource"] for statement in granting] == [
+            "arn:aws:bedrock-agentcore:*:*:*"
+        ]
+
+    def test_what_a_scoped_grant_of_such_an_action_is_worth_is_recorded_as_open(self) -> None:
+        item = facts.fact("iam.agentcore.unlisted-action-scoped-grant")
+        assert item.status is facts.FactStatus.UNRESOLVED
+        answers = [alternative.answer for alternative in item.alternatives]
+        assert len(answers) == 2
+        assert answers[0].startswith("It does not") and answers[1].startswith("It does:")
+        assert item.reason is not None and "lab" in item.reason
+        cite = validators.Citation
+        assert validators.check_citations([cite("C", (item.id,))])
+        both = cite("C", ("iam.actions.no-resource-type",), either=(item.id,))
+        assert validators.check_citations([both]) == []
+
+    def test_update_gateway_is_no_longer_said_to_be_enough_alone(self) -> None:
+        item = facts.fact("aws.policy.update-gateway-disables")
+        assert "alone" not in item.claim
+        assert "iam:PassRole" in item.claim
+        (operation,) = [check for check in item.checks if check.kind == "iam-operation"]
+        assert "iam:PassRole" in operation.get("actions")
+        assert operation.get("passed_to_service") == "bedrock-agentcore.amazonaws.com"
+        assert any("roleArn: Required: Yes" in r.evidence for r in item.references)
+        assert validators.check_fact_evidence([item]) == []
+
+    def test_the_documented_trust_policy_pins_an_account_not_a_resource(self) -> None:
+        item = facts.fact("aws.execution-role.trust-policy")
+        assert "ends in a wildcard" in item.claim
+        assert item.evidence is not None and item.evidence.endswith(":123456789012:*")
+
+    def test_a_lambda_target_has_one_credential_mode(self) -> None:
+        item = facts.fact("aws.gateway.outbound-auth-by-target")
+        assert "a Lambda function only the gateway service role" in item.claim
+        assert "caller IAM credentials and token passthrough" in item.claim
+
+    def test_the_resource_policy_facts_say_who_wins(self) -> None:
+        assert (
+            "an explicit Deny in either denies"
+            in facts.fact("aws.resource-policy.evaluation").claim
+        )
+        pin = facts.fact("aws.resource-policy.caller-pin")
+        assert "aws:PrincipalArn" in pin.claim
+        assert pin.evidence is not None and "ArnNotEquals" in pin.evidence
+
+    def test_what_public_network_mode_rests_on(self) -> None:
+        vpc = facts.fact("aws.network.vpc-mode-no-internet-by-default")
+        assert "an inference" in (vpc.note or "")
+        assert "public internet resources" in facts.fact("aws.browser.public-network").claim

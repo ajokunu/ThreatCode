@@ -11,11 +11,24 @@ says what it means in one sentence and what "unknown" means for it, lists per
 kind the properties each dialect reads, and cites the facts of the registry
 that support it.
 
+The reserved key
+    ``_tc`` is always computed and never read from the input. A property named
+    ``_tc`` that a template or a plan itself holds is not a fact: it is dropped,
+    for every resource of every type, AgentCore or not, before any fact is
+    written (``threatcode.agentcore.normalize.without_facts``), so an input
+    cannot state its own facts to raise or to silence a finding. Facts are
+    written in one place only, the top-level ``_tc`` mapping of a node's
+    properties, by ``normalize.with_facts``, and the rules and the analysis read
+    them nowhere else. ``FACTS`` are the facts of the typed model;
+    ``OTHER_FACTS`` are the facts other modules define and write under the same
+    key; ``ALL_FACTS`` is every fact that may appear under ``_tc``.
+
 Types and stored values
     A tri-state fact is stored as ``true``, ``false`` or ``"unknown"``; in this
-    table its values are written ``"true"`` and ``"false"``. An enum fact is
-    stored as one of ``values`` or ``"unknown"``. A reference fact is stored as
-    the address of a resource of the same input, or ``"unknown"``.
+    table its values are written ``"true"`` and ``"false"``, and ``stored``
+    turns one into the other. An enum fact is stored as one of ``values`` or
+    ``"unknown"``. A reference fact is stored as the address of a resource of
+    the same input, or ``"unknown"``. A text fact is stored as one sentence.
 
 Reading a property
     A ``Reading`` names one property and what it decides on its own:
@@ -29,14 +42,16 @@ Reading a property
       not set: it is missing, is ``AWS::NoValue``, is an empty list or map, or
       is null in a plan that does not mark it unknown;
     - ``computed``, in Terraform only, is the fact value when the plan marks
-      the value unknown until apply.
+      the value unknown until apply and the configuration assigns the argument.
 
     A field that is None decides nothing, and whatever no field decides is
     unknown: a CloudFormation parameter or ``Fn::If`` where a literal is
     needed, a literal ``values`` does not list (AWS adds enum values faster
-    than a snapshot is refreshed), properties that could not be read. Where a
-    fact needs several properties, ``Derivation.rule`` says how they combine;
-    the rule wins over the single readings.
+    than a snapshot is refreshed), properties that could not be read.
+    ``Reading.gives`` is that rule as code: what one reading gives for one
+    state of its property (``PropertyState``). Where a fact needs several
+    properties, ``Derivation.rule`` says how they combine; the rule wins over
+    the single readings.
 
 Paths
     A CloudFormation path is dotted, with ``*`` for the items of a list and
@@ -59,18 +74,25 @@ Who derives a fact
     the rules run.
 
 Terraform values that are computed
-    For "is it set" facts a value that is unknown until apply counts as set:
-    Terraform plans an argument as unknown only when the configuration assigns
-    it an expression, and it evaluates a condition it can already decide, so
-    an argument that a known condition turns off is planned as null. The one
-    case this gets wrong is an expression that still yields null at apply
-    time. Every other fact is unknown for a computed value.
+    For "is it set" facts a value that is unknown until apply counts as set
+    when the configuration assigns the argument: Terraform evaluates a
+    condition it can already decide, so an argument that a known condition
+    turns off is planned as null, and what is left unknown is an expression
+    that is there. The one case this gets wrong is an expression that still
+    yields null at apply time. It does not hold for an argument the provider
+    itself computes when the configuration leaves it out (optional and
+    computed, for example ``environment_variables`` of
+    ``aws_bedrockagentcore_harness``): the plan marks it unknown although
+    nothing was set, so it is ``PropertyState.UNDETERMINED``, not
+    ``COMPUTED``. Every other fact is unknown for a computed value.
 """
 
 from __future__ import annotations
 
+import math
 import re
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
@@ -89,6 +111,7 @@ from threatcode.agentcore.model import (
     TERRAFORM_PREFIX,
     TERRAFORM_PROVIDER_VERSION,
     UNKNOWN,
+    FactValue,
     IamRoleFacts,
     Kind,
     TriState,
@@ -102,7 +125,24 @@ TRUE = "true"
 FALSE = "false"
 
 LIVE_CHECK_DATE = "2026-11-21"
-"""The day the pages under ``DerivedFact.pages`` were read."""
+"""The day the pages under ``DerivedFact.pages`` were read, where a page names no other."""
+
+RECHECK_DATE = "2026-11-22"
+"""The day the pages added in the review round were read."""
+
+
+def stored(value: str) -> FactValue:
+    """A fact value as it is stored under ``_tc``, from the way this table writes it.
+
+    ``"true"`` and ``"false"`` are the booleans; every other value, ``"unknown"`` and the
+    values of an enum fact among them, is stored as the text it is.
+    """
+    if value == TRUE:
+        return True
+    if value == FALSE:
+        return False
+    return value
+
 
 _NAME_RE = re.compile(r"[a-z][a-z0-9_]*")
 _DEVGUIDE = "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/"
@@ -128,6 +168,8 @@ class FactType(str, Enum):
     ENUM = "enum"
     REFERENCE = "reference"
     """Text: the address of a resource of the same input."""
+    TEXT = "text"
+    """One sentence, for a reader. No rule conditions on a text fact."""
 
 
 class Carrier(str, Enum):
@@ -137,6 +179,9 @@ class Carrier(str, Enum):
     """An AgentCore resource; ``DerivedFact.kinds`` says of which kinds."""
     IAM_ROLE = "iam-role"
     """An IAM role: ``AWS::IAM::Role`` or ``aws_iam_role``."""
+    IAM_POLICY_HOLDER = "iam-policy-holder"
+    """A resource that holds an identity policy document itself: a role, for its inline
+    policies, and a policy resource."""
 
 
 class Deriver(str, Enum):
@@ -149,6 +194,25 @@ class Deriver(str, Enum):
 class Dialect(str, Enum):
     CLOUDFORMATION = "cloudformation"
     TERRAFORM = "terraform"
+
+
+class PropertyState(str, Enum):
+    """What the input shows of one property a reading names."""
+
+    ABSENT = "absent"
+    """The input shows that the property is not set: it is missing, is ``AWS::NoValue``,
+    is an empty list or map, or is null in a plan that does not mark it unknown."""
+    LITERAL = "literal"
+    """The property holds a literal, which the input states in full."""
+    PRESENT = "present"
+    """The property holds a value that is not one literal: a reference, the result of a
+    function, or a list or a map with at least one entry."""
+    COMPUTED = "computed"
+    """Terraform only: the configuration assigns the argument and the plan marks its
+    value unknown until apply."""
+    UNDETERMINED = "undetermined"
+    """Whether the property is set, or what it holds, cannot be read: a parameter or a
+    condition decides it, the provider computes it, or the properties could not be read."""
 
 
 @dataclass(frozen=True)
@@ -176,6 +240,33 @@ class Reading:
         found = [value for _, value in self.values]
         found.extend(v for v in (self.present, self.absent, self.computed) if v is not None)
         return tuple(dict.fromkeys(found))
+
+    def gives(self, state: PropertyState, literal: str | None = None) -> str:
+        """The fact value this reading gives on its own for one state of its property.
+
+        ``literal`` is the text of the literal for ``PropertyState.LITERAL``. A literal
+        that ``values`` lists gives the value listed for it; any other literal gives
+        ``present`` when the reading has one, because a literal is a value like any
+        other. Whatever the reading does not decide is ``"unknown"``: a literal it does
+        not list, a state whose field is None, and always ``UNDETERMINED``. The answer
+        is written as this table writes values; ``stored`` gives the stored form.
+
+        Raises:
+            ValueError: if a literal is given for another state than ``LITERAL``, or
+                none for ``LITERAL``.
+        """
+        if (state is PropertyState.LITERAL) != (literal is not None):
+            raise ValueError("a literal goes with PropertyState.LITERAL, and only with it")
+        decided: str | None = None
+        if state is PropertyState.ABSENT:
+            decided = self.absent
+        elif state is PropertyState.LITERAL:
+            decided = dict(self.values).get(literal or "", self.present)
+        elif state is PropertyState.PRESENT:
+            decided = self.present
+        elif state is PropertyState.COMPUTED:
+            decided = self.computed
+        return UNKNOWN if decided is None else decided
 
 
 @dataclass(frozen=True)
@@ -223,6 +314,14 @@ class DerivedFact:
     carrier: Carrier = Carrier.AGENTCORE
     deriver: Deriver = Deriver.PARSER
     pages: tuple[Page, ...] = ()
+    defined_in: str = ""
+    """For a fact of ``OTHER_FACTS``: the constant of another module that names it. Such a
+    fact has no field in the typed model, and the module named there says who writes it."""
+
+    @property
+    def in_model(self) -> bool:
+        """Whether the typed model (``threatcode.agentcore.model``) has a field for the fact."""
+        return not self.defined_in
 
     @property
     def key(self) -> str:
@@ -247,6 +346,331 @@ class DerivedFact:
         if self.type is FactType.TRI_STATE:
             return (TRUE, FALSE)
         return self.values
+
+    @property
+    def stored_values(self) -> tuple[FactValue, ...]:
+        """Every definite value as it is stored under ``_tc``: booleans for a tri-state fact."""
+        return tuple(stored(value) for value in self.definite_values)
+
+
+# ---------------------------------------------------------------------------
+# Credentials by shape: the derivation of has_literal_secret_env
+# ---------------------------------------------------------------------------
+#
+# The fact is about the value. A name that sounds like a secret proves nothing: the
+# setup AWS recommends keeps the secret in Secrets Manager or in a credential provider
+# and hands the agent its ARN, its name or its URL in variables called SECRET_ARN,
+# API_KEY_SECRET_NAME or OAUTH_TOKEN_URL. So a value counts only when the value itself
+# has the shape of a credential: a format a vendor documents for its keys and tokens,
+# or opaque material under a name whose last word says that the value is the secret.
+
+
+class CredentialShape(str, Enum):
+    """Why a literal value is a credential by its shape."""
+
+    PRIVATE_KEY = "private-key"
+    """A PEM block that begins a private key."""
+    JSON_WEB_TOKEN = "json-web-token"
+    """Three base64url parts joined by dots, the first two of which begin ``eyJ``."""
+    GITHUB_TOKEN = "github-token"
+    """``ghp_``, ``gho_``, ``ghu_``, ``ghs_``, ``ghr_`` or ``github_pat_`` and a long body."""
+    SLACK_TOKEN = "slack-token"
+    """``xoxb-``, ``xoxp-``, ``xoxa-``, ``xoxr-`` or ``xoxs-`` and a long body."""
+    STRIPE_LIVE_KEY = "stripe-live-key"
+    """``sk_live_`` or ``rk_live_`` and a long body."""
+    SK_PREFIXED_KEY = "sk-prefixed-key"
+    """``sk-`` and a long opaque body, the form of OpenAI and Anthropic API keys."""
+    GOOGLE_API_KEY = "google-api-key"
+    """``AIza`` and 35 more characters."""
+    URL_WITH_PASSWORD = "url-with-password"
+    """A URL whose authority part holds ``user:password@``."""
+    OPAQUE_UNDER_SECRET_NAME = "opaque-value-under-secret-name"
+    """Opaque material in a variable whose name ends in a word for a secret."""
+
+
+EnvValue = str | int | float | bool | None
+"""The value of one environment variable as the input holds it: a literal, or None when
+the input does not state it (a reference, a parameter, a dynamic reference, a value
+computed at plan time)."""
+
+MAX_ENV_VALUE_CHARS = 8192
+"""How much of a value is looked at; what lies past it is not examined."""
+
+MIN_OPAQUE_CHARS = 16
+"""The least opaque material that counts as a credential under a secret-like name."""
+
+MIN_OPAQUE_ENTROPY = 3.0
+"""The least Shannon entropy, in bits per character, of such a value."""
+
+_MAX_NAME_CHARS = 256
+_MAX_URLS = 16
+_MAX_AUTHORITY_CHARS = 512
+_NAME_WORD_RE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
+_SECRET_NOUNS = frozenset(
+    {
+        "password",
+        "passwd",
+        "pwd",
+        "passphrase",
+        "secret",
+        "token",
+        "apikey",
+        "credential",
+        "credentials",
+    }
+)
+_KEY_QUALIFIERS = frozenset(
+    {
+        "api",
+        "secret",
+        "access",
+        "private",
+        "auth",
+        "signing",
+        "encryption",
+        "master",
+        "client",
+        "app",
+        "application",
+        "license",
+        "licence",
+        "service",
+        "account",
+        "session",
+        "shared",
+        "hmac",
+        "webhook",
+        "bearer",
+        "admin",
+    }
+)
+_VALUE_SUFFIXES = frozenset({"value", "string", "plaintext"})
+_ALNUM = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
+_ALNUM_DASH = _ALNUM | {"-"}
+_ALNUM_UNDERSCORE = _ALNUM | {"_"}
+_BASE64URL = _ALNUM | {"-", "_"}
+_WORD_RE = re.compile(r"[A-Za-z0-9_.\-]+")
+_WORD_LIKE_RE = re.compile(r"[A-Za-z]+[0-9]{0,3}|[0-9]{1,4}")
+_NAME_SEPARATORS_RE = re.compile(r"[-_.:,;=@/]")
+_OPAQUE_SEPARATORS_RE = re.compile(r"[-_.:,;=@]")
+_UUID_RE = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+_AWS_IDENTIFIER_RE = re.compile(
+    r"(?:AKIA|ASIA|AIDA|AROA|AGPA|ANPA|ANVA|AIPA|ABIA|ACCA)[A-Z0-9]{16}"
+    r"|mrk-[0-9a-f]{32}"
+    r"|[a-z]{1,10}-[0-9a-f]{8,17}"
+)
+_TEMPLATE_MARKS = ("${", "{{", "}}", "<", ">", "$(", "%(")
+_PLACEHOLDER_MARK = "EXAMPLE"
+_PLACEHOLDER_PASSWORDS = frozenset({"password", "passwd", "pass", "secret", "changeme"})
+# prefix, the characters of the body, the least length of the body
+_PREFIXED: tuple[tuple[CredentialShape, tuple[str, ...], frozenset[str], int], ...] = (
+    (CredentialShape.GITHUB_TOKEN, ("ghp_", "gho_", "ghu_", "ghs_", "ghr_"), _ALNUM, 36),
+    (CredentialShape.GITHUB_TOKEN, ("github_pat_",), _ALNUM_UNDERSCORE, 60),
+    (
+        CredentialShape.SLACK_TOKEN,
+        ("xoxb-", "xoxp-", "xoxa-", "xoxr-", "xoxs-"),
+        _ALNUM_DASH,
+        20,
+    ),
+    (CredentialShape.STRIPE_LIVE_KEY, ("sk_live_", "rk_live_"), _ALNUM, 16),
+    (CredentialShape.SK_PREFIXED_KEY, ("sk-",), _BASE64URL, 20),
+    (CredentialShape.GOOGLE_API_KEY, ("AIza",), _BASE64URL, 35),
+)
+
+
+def names_a_secret(name: str) -> bool:
+    """Whether the last word of a variable's name says that its value is a secret.
+
+    The name is split into words at separators and at camel-case humps; trailing
+    numbers and one trailing ``VALUE``, ``STRING`` or ``PLAINTEXT`` are set aside. True
+    when the last word left is a word for a secret (``PASSWORD``, ``SECRET``,
+    ``TOKEN``, ``APIKEY``, ``CREDENTIALS`` and their kin), or is ``KEY`` after a word
+    that makes it one (``API_KEY``, ``SECRET_ACCESS_KEY``, ``PRIVATE_KEY``).
+
+    A secret word anywhere else names something about a secret and not the secret:
+    ``SECRET_ARN``, ``API_KEY_SECRET_NAME``, ``OAUTH_TOKEN_URL``, ``AUTH_MODE``,
+    ``TOKEN_BUDGET`` and ``MAX_OUTPUT_TOKENS`` are all false, and so is every name
+    with the word ``PUBLIC`` in it.
+    """
+    words = [word.lower() for word in _NAME_WORD_RE.findall(name[:_MAX_NAME_CHARS])]
+    while words and words[-1].isdigit():
+        words.pop()
+    if len(words) > 1 and words[-1] in _VALUE_SUFFIXES:
+        words.pop()
+    if not words or "public" in words:
+        return False
+    if words[-1] in _SECRET_NOUNS:
+        return True
+    return words[-1] == "key" and len(words) > 1 and words[-2] in _KEY_QUALIFIERS
+
+
+def _entropy(text: str) -> float:
+    """The Shannon entropy of a text, in bits per character."""
+    size = len(text)
+    return -sum(n / size * math.log2(n / size) for n in Counter(text).values())
+
+
+def _word_like(piece: str) -> bool:
+    return _WORD_LIKE_RE.fullmatch(piece) is not None
+
+
+def is_opaque_material(value: str) -> bool:
+    """Whether a value is opaque material: text that reads as a generated secret.
+
+    True when all of this holds. The value has ``MIN_OPAQUE_CHARS`` to
+    ``MAX_ENV_VALUE_CHARS`` printable ASCII characters, no white space, letters and
+    digits both, and at least eight different characters. It is not an ARN, a URL, a
+    template or a placeholder, a UUID, an AWS access key id or resource id, and does not
+    hold the word EXAMPLE, which AWS writes into its sample keys. It is not a name or a
+    path: cut at ``- _ . : , ; = @ /``, at least one piece is neither a word, a word
+    with up to three digits behind it, nor a number of up to four digits. The pieces
+    that are no such word (cut the same way, but keeping ``/``, which base64 uses) add
+    up to ``MIN_OPAQUE_CHARS`` or more. And its entropy is at least
+    ``MIN_OPAQUE_ENTROPY`` bits per character.
+
+    So an identifier of a secret, a mode name and a number are never opaque material,
+    and a short or a plain-word password is not either: this asks for the shape of a
+    generated key, and does not guess from the name what a short word may be.
+    """
+    if not MIN_OPAQUE_CHARS <= len(value) <= MAX_ENV_VALUE_CHARS:
+        return False
+    if not value.isascii() or not value.isprintable() or " " in value:
+        return False
+    if not any(ch.isalpha() for ch in value) or not any(ch.isdigit() for ch in value):
+        return False
+    if len(set(value)) < 8:
+        return False
+    if value.lower().startswith("arn:") or "://" in value or _PLACEHOLDER_MARK in value:
+        return False
+    if any(mark in value for mark in _TEMPLATE_MARKS):
+        return False
+    if _UUID_RE.fullmatch(value) or _AWS_IDENTIFIER_RE.fullmatch(value):
+        return False
+    if all(_word_like(piece) for piece in _NAME_SEPARATORS_RE.split(value) if piece):
+        return False
+    opaque = sum(
+        len(piece)
+        for piece in _OPAQUE_SEPARATORS_RE.split(value)
+        if piece and not _word_like(piece)
+    )
+    return opaque >= MIN_OPAQUE_CHARS and _entropy(value) >= MIN_OPAQUE_ENTROPY
+
+
+def _is_placeholder(text: str) -> bool:
+    return not text or _PLACEHOLDER_MARK in text or any(mark in text for mark in _TEMPLATE_MARKS)
+
+
+def _url_password(text: str) -> bool:
+    """Whether a URL in the text holds ``user:password@`` with a password that is one."""
+    start = 0
+    for _ in range(_MAX_URLS):
+        at = text.find("://", start)
+        if at < 0:
+            return False
+        start = at + 3
+        authority = text[start : start + _MAX_AUTHORITY_CHARS]
+        for stop in ("/", "?", "#", " ", '"', "'"):
+            authority = authority.split(stop, 1)[0]
+        userinfo, found, _host = authority.rpartition("@")
+        if not found or ":" not in userinfo:
+            continue
+        password = userinfo.split(":", 1)[1]
+        if _is_placeholder(password) or password.lower() in _PLACEHOLDER_PASSWORDS:
+            continue
+        if password.strip("*xX") != "":
+            return True
+    return False
+
+
+def _prefixed(word: str) -> CredentialShape | None:
+    for shape, prefixes, alphabet, least in _PREFIXED:
+        for prefix in prefixes:
+            if not word.startswith(prefix):
+                continue
+            body = word[len(prefix) :]
+            if len(body) < least or not set(body) <= alphabet:
+                continue
+            if shape is CredentialShape.GOOGLE_API_KEY and len(body) != least:
+                continue
+            if shape is CredentialShape.SK_PREFIXED_KEY and all(
+                _word_like(piece) for piece in re.split(r"[-_]", body) if piece
+            ):
+                continue  # sk-some-words-here is prose, not a key
+            return shape
+    return None
+
+
+def _json_web_token(word: str) -> bool:
+    parts = word.split(".")
+    return (
+        len(parts) == 3
+        and parts[0].startswith("eyJ")
+        and parts[1].startswith("eyJ")
+        and all(len(part) >= 8 and set(part) <= _BASE64URL for part in parts)
+    )
+
+
+def credential_format(value: str) -> CredentialShape | None:
+    """The documented key or token format a value holds, whatever its variable is called.
+
+    None when it holds none. The value is searched, not matched as a whole, so a token
+    inside ``Bearer ...`` or inside a URL counts. The work is linear in the length of
+    the value, of which ``MAX_ENV_VALUE_CHARS`` characters are looked at.
+    """
+    text = value[:MAX_ENV_VALUE_CHARS]
+    if _PLACEHOLDER_MARK in text:
+        return None
+    if "-----BEGIN" in text and "PRIVATE KEY-----" in text:
+        return CredentialShape.PRIVATE_KEY
+    for word in _WORD_RE.findall(text):
+        if _json_web_token(word):
+            return CredentialShape.JSON_WEB_TOKEN
+        found = _prefixed(word)
+        if found is not None:
+            return found
+    if _url_password(text):
+        return CredentialShape.URL_WITH_PASSWORD
+    return None
+
+
+def credential_shape(name: str, value: str) -> CredentialShape | None:
+    """Why the literal value of an environment variable is a credential; None when it is not.
+
+    It is one when the value holds a documented key or token format
+    (``credential_format``), or when the name ends in a word for a secret
+    (``names_a_secret``) and the value is opaque material (``is_opaque_material``).
+    Never for an ARN, a URL without a password, the name or the id of a secret, a
+    mode, or a number, whatever the variable is called.
+    """
+    found = credential_format(value)
+    if found is not None:
+        return found
+    if names_a_secret(name) and is_opaque_material(value):
+        return CredentialShape.OPAQUE_UNDER_SECRET_NAME
+    return None
+
+
+def literal_secret_env(entries: Iterable[tuple[str, EnvValue]]) -> TriState:
+    """The ``has_literal_secret_env`` fact of a map of environment variables that is set.
+
+    ``entries`` are the name and the value of each variable; a value is None when the
+    input does not state it. True when a literal is a credential by shape
+    (``credential_shape``). Otherwise unknown when at least one value is not stated,
+    because what a reference or a parameter resolves to is not in the input. False when
+    every value is a literal and none is a credential; a literal number or boolean is
+    never one. An empty map is false.
+
+    Whether the map is set at all is the reading's business: absent is false, and a
+    map that is given as a whole by a parameter, a condition or a computed value is
+    unknown.
+    """
+    stated_in_full = True
+    for name, value in entries:
+        if value is None:
+            stated_in_full = False
+        elif isinstance(value, str) and credential_shape(name, value) is not None:
+            return TriState.TRUE
+    return TriState.FALSE if stated_in_full else TriState.UNKNOWN
 
 
 # ---------------------------------------------------------------------------
@@ -571,7 +995,11 @@ FACTS: tuple[DerivedFact, ...] = (
             "inbound_auth is unknown, or a restriction is given by a parameter, a condition or "
             "a value computed at plan time, so it may or may not hold an entry."
         ),
-        facts=("cfn.jwt-authorizer.properties", "cfn.runtime.inbound-auth-shape"),
+        facts=(
+            "cfn.jwt-authorizer.properties",
+            "cfn.runtime.inbound-auth-shape",
+            "aws.jwt.claims-checked-if-configured",
+        ),
         pages=(
             Page(
                 f"{_DEVGUIDE}runtime-oauth.html",
@@ -643,23 +1071,34 @@ FACTS: tuple[DerivedFact, ...] = (
     DerivedFact(
         name="has_literal_secret_env",
         type=FactType.TRI_STATE,
-        meaning="An environment variable of the resource holds a literal credential.",
+        meaning=(
+            "An environment variable of the resource holds, as a literal in the input, a "
+            "value that is a credential by its shape."
+        ),
         derivations=tuple(
             _pair(
                 kind,
                 "EnvironmentVariables",
                 "environment_variables",
-                "true when threatcode.parsers.mcp_config._literal_secret_keys, the detector "
-                "behind MCP_SECRET_IN_CONFIG, reports at least one entry of the map whose "
-                "value is a literal in the input; false when the map is absent, or every "
-                "entry is a literal the detector passes or is not a literal. A reference, a "
-                "CloudFormation dynamic reference ({{resolve:...}}) and a Terraform value "
-                "computed at plan time are not literals",
+                "false when the map is absent. When it is set, the answer of "
+                "threatcode.agentcore.tc_facts.literal_secret_env for its entries: true "
+                "when a literal value is a credential by shape (credential_shape: a "
+                "documented key or token format, or opaque material under a name that "
+                "ends in a word for a secret), never because of the name alone; unknown "
+                "when no literal is one and at least one value is not a literal (a "
+                "reference, a parameter, a CloudFormation dynamic reference such as "
+                "{{resolve:...}}, a Terraform value computed at plan time); false when "
+                "every value is a literal and none is a credential. The harness of "
+                "provider 6.73.0 computes the map when the configuration leaves it out, "
+                "so an unset Terraform harness map is unknown",
                 absent=FALSE,
             )
             for kind in (Kind.RUNTIME, Kind.HARNESS)
         ),
-        unknown="The map as a whole is given by a parameter, a condition or a computed value.",
+        unknown=(
+            "The map as a whole is given by a parameter, a condition or a computed value, or "
+            "no literal in it is a credential and at least one value is not a literal."
+        ),
         facts=("cfn.environment-variables", "tf.runtime.arguments"),
     ),
     DerivedFact(
@@ -692,7 +1131,8 @@ FACTS: tuple[DerivedFact, ...] = (
         ),
         unknown=(
             "Whether a role is set depends on a CloudFormation condition, or the properties "
-            "could not be read."
+            "could not be read. A Terraform reference that is computed at plan time counts "
+            "as a role that is attached."
         ),
         facts=(
             "cfn.execution-role-properties",
@@ -770,7 +1210,11 @@ FACTS: tuple[DerivedFact, ...] = (
             "The level is given by a parameter or a condition, or is a value the vendored "
             "schema does not list."
         ),
-        facts=("cfn.gateway.exception-level", "tf.gateway.arguments"),
+        facts=(
+            "cfn.gateway.exception-level",
+            "tf.gateway.arguments",
+            "aws.gateway.exception-level-debug",
+        ),
         pages=(
             Page(
                 f"{_CONTROL_API}API_CreateGateway.html",
@@ -800,6 +1244,8 @@ FACTS: tuple[DerivedFact, ...] = (
             "cfn.encryption-key-properties",
             "tf.gateway.arguments",
             "tf.memory-and-engine.encryption",
+            "aws.gateway.default-service-key",
+            "aws.memory.default-service-key",
         ),
         pages=(
             Page(
@@ -980,7 +1426,11 @@ FACTS: tuple[DerivedFact, ...] = (
             "The policy is declared in Terraform, or the mode is given by a parameter or a "
             "condition, or is one the vendored schema does not list."
         ),
-        facts=("cfn.policy.enforcement-mode", "tf.policy.no-enforcement-mode"),
+        facts=(
+            "cfn.policy.enforcement-mode",
+            "tf.policy.no-enforcement-mode",
+            "aws.policy.policy-enforcement-mode",
+        ),
     ),
     DerivedFact(
         name="ignores_validation_findings",
@@ -1014,7 +1464,7 @@ FACTS: tuple[DerivedFact, ...] = (
             "The mode is given by a parameter or a condition, or is one the vendored schema "
             "does not list."
         ),
-        facts=("cfn.policy.validation-mode",),
+        facts=("cfn.policy.validation-mode", "aws.policy.validation-default"),
         pages=(
             Page(
                 f"{_CONTROL_API}API_CreatePolicy.html",
@@ -1169,15 +1619,17 @@ FACTS: tuple[DerivedFact, ...] = (
         name="trust_has_source_condition",
         type=FactType.TRI_STATE,
         meaning=(
-            "Every statement that lets the AgentCore service assume the role pins the source "
-            "account or the source ARN."
+            "Every statement that lets the AgentCore service assume the role carries a "
+            "condition on the source account or on the source ARN."
         ),
         derivations=_role(
             _TRUST_READINGS,
             f"Take the Allow statements of the trust policy whose service principal is "
             f"{AGENTCORE_SERVICE_PRINCIPAL}. true when each has a Condition on aws:SourceAccount "
             "or aws:SourceArn; false when at least one has neither; unknown when there is no "
-            "such statement",
+            "such statement. A condition on either key counts whatever its operator and its "
+            "value, which are not judged: the value AWS documents for aws:SourceArn ends in a "
+            "wildcard, so true says that the account is pinned, not that one resource is",
         ),
         unknown="The trust policy cannot be read, or it does not name the AgentCore service.",
         facts=("aws.execution-role.trust-policy",),
@@ -1192,9 +1644,10 @@ FACTS: tuple[DerivedFact, ...] = (
             "every resource in one statement."
         ),
         derivations=_role(
-            _IDENTITY_POLICY_READINGS,
+            (*_IDENTITY_POLICY_READINGS, *_ATTACHMENT_READINGS),
             "Take the identity policies of the role that the input itself holds: its inline "
-            "policies, and the policy resources attached to it. true when one has an Allow "
+            "policies, the policy resources that name the role, and the customer managed "
+            "policies of the input that are attached to it. true when one has an Allow "
             "statement with no Condition whose Action (not NotAction) holds * or "
             "bedrock-agentcore:* and whose Resource (not NotResource) holds * or a pattern "
             "that covers arn:aws:bedrock-agentcore:*:*:*. false when every one of these "
@@ -1277,11 +1730,86 @@ FACTS: tuple[DerivedFact, ...] = (
         deriver=Deriver.GRAPH,
     ),
 )
+"""The facts of the typed model: every fact a class of ``threatcode.agentcore.model`` has a
+field for, and ``kind``. ``facts_of_kind`` and ``role_facts`` read this table."""
+
+_POLICY_DOCUMENT_READINGS = tuple(
+    reading
+    for reading in _IDENTITY_POLICY_READINGS
+    if reading.path.lower().endswith(("policydocument", "policy"))
+)
+
+OTHER_FACTS: tuple[DerivedFact, ...] = (
+    DerivedFact(
+        name="grants_all_actions",
+        type=FactType.TRI_STATE,
+        meaning=(
+            "An identity policy document the resource itself holds allows the action * "
+            "alone in one statement."
+        ),
+        derivations=_role(
+            _POLICY_DOCUMENT_READINGS,
+            "true when an Allow statement of a document the resource itself holds has the "
+            "action * alone, in string or list form; false when every such document was "
+            "read in full and none has. Written on the resource where the statement "
+            "lives: a policy resource, and a role for its inline policies",
+        ),
+        unknown="A document the resource holds is opaque, or its actions are not all known.",
+        facts=(),
+        carrier=Carrier.IAM_POLICY_HOLDER,
+        deriver=Deriver.GRAPH,
+        defined_in="threatcode.iam.roles.ALL_ACTIONS_FACT",
+    ),
+    DerivedFact(
+        name="trust_allows_anyone",
+        type=FactType.TRI_STATE,
+        meaning="The trust policy of the role lets anyone assume it, whatever the request.",
+        derivations=_role(
+            _TRUST_READINGS,
+            "true when the trust policy has an Allow statement without a Condition for the "
+            "principal *; false when the trust policy was read and no statement trusts "
+            "anyone. Written on every IAM role",
+        ),
+        unknown=(
+            "The trust policy cannot be read, or it names a wildcard principal only under a "
+            "condition."
+        ),
+        facts=(),
+        carrier=Carrier.IAM_ROLE,
+        deriver=Deriver.GRAPH,
+        defined_in="threatcode.iam.roles.OPEN_TRUST_FACT",
+    ),
+    DerivedFact(
+        name="normalization_problem",
+        type=FactType.TEXT,
+        meaning=(
+            "One sentence that says why the normalizer failed on the resource. Present "
+            "only then; every other fact of the resource but its kind is unknown."
+        ),
+        derivations=tuple(
+            Derivation(
+                kind=kind,
+                readings=(),
+                rule="written by the normalizer in place of the facts it could not derive",
+            )
+            for kind in Kind
+        ),
+        unknown="Never unknown: the fact is absent unless the normalizer failed.",
+        facts=(),
+        defined_in="threatcode.agentcore.normalize.PROBLEM_FACT",
+    ),
+)
+"""Facts that other modules define and write under ``_tc``, listed here so that the table
+names every key that may appear there. The typed model has no field for them, and
+``DerivedFact.defined_in`` names the constant that holds each name."""
+
+ALL_FACTS: tuple[DerivedFact, ...] = (*FACTS, *OTHER_FACTS)
 """Every fact that may appear under ``_tc``."""
 
-_BY_NAME: Mapping[str, DerivedFact] = MappingProxyType({item.name: item for item in FACTS})
+_BY_NAME: Mapping[str, DerivedFact] = MappingProxyType({item.name: item for item in ALL_FACTS})
 
 FACT_NAMES: frozenset[str] = frozenset(_BY_NAME)
+"""The name of every fact of ``ALL_FACTS``."""
 
 
 def fact(name: str) -> DerivedFact:
@@ -1294,12 +1822,16 @@ def fact(name: str) -> DerivedFact:
 
 
 def facts_of_kind(kind: Kind) -> tuple[DerivedFact, ...]:
-    """The facts an AgentCore resource of this kind carries, ``kind`` itself included."""
+    """The facts of the typed model an AgentCore resource of this kind carries, ``kind``
+    itself included. ``OTHER_FACTS`` are not among them."""
     return tuple(item for item in FACTS if kind in item.kinds)
 
 
 def role_facts() -> tuple[DerivedFact, ...]:
-    """The facts an IAM role carries."""
+    """The facts of the typed model an IAM role carries (``model.IamRoleFacts``).
+
+    ``OTHER_FACTS`` names two more a role may carry, which the role pass writes.
+    """
     return tuple(item for item in FACTS if item.carrier is Carrier.IAM_ROLE)
 
 
@@ -1309,7 +1841,7 @@ def schema_rows() -> tuple[SchemaRow, ...]:
     One row per property path a derivation reads, and one per literal it maps.
     """
     rows: list[SchemaRow] = []
-    for item in FACTS:
+    for item in ALL_FACTS:
         for derivation in item.derivations:
             for reading in derivation.of(Dialect.CLOUDFORMATION):
                 where = f"{item.key} ({reading.type_name})"
@@ -1330,7 +1862,7 @@ def terraform_readings() -> tuple[tuple[DerivedFact, Derivation, Reading], ...]:
     """Every Terraform reading of the table: what a provider schema would have to confirm."""
     return tuple(
         (item, derivation, reading)
-        for item in FACTS
+        for item in ALL_FACTS
         for derivation in item.derivations
         for reading in derivation.of(Dialect.TERRAFORM)
     )
@@ -1392,7 +1924,7 @@ def _reading_problems(item: DerivedFact, derivation: Derivation) -> list[str]:
             tag not in page
         ):
             problems.append(f"{where}: {page} is not a provider page at {tag.strip('/')}")
-    if item.deriver is Deriver.PARSER and item.name != KIND_FACT:
+    if item.deriver is Deriver.PARSER and item.name != KIND_FACT and item.in_model:
         if not derivation.of(Dialect.CLOUDFORMATION):
             problems.append(f"{where}: a parser fact reads no CloudFormation property")
         if not terraform and not derivation.terraform_gap:
@@ -1432,6 +1964,10 @@ def _model_problems() -> list[str]:
     for kind in Kind:
         if kind not in RESOURCE_CLASSES:
             problems.append(f"model has no class for the kind {kind.value}")
+    fields_of_the_model = {name for _, _, declared in classes for name in declared}
+    for item in OTHER_FACTS:
+        if item.name in fields_of_the_model:
+            problems.append(f"{item.key} has a field in the model and belongs in FACTS")
     return problems
 
 
@@ -1440,19 +1976,26 @@ def check_fact_table() -> list[str]:
 
     This checks what needs no snapshot: names, types and values, that every reading
     belongs to the type of its kind, that Terraform readings cite a provider page at the
-    pinned release, and that the table and the classes of the model name the same facts
-    with the same types. ``schema_rows`` and ``citations`` are checked by the validators.
+    pinned release, that the table and the classes of the model name the same facts
+    with the same types, and that a fact another module defines names where. It covers
+    ``ALL_FACTS``. ``schema_rows`` and ``citations`` are checked by the validators.
     """
     problems: list[str] = []
-    names = [item.name for item in FACTS]
+    names = [item.name for item in ALL_FACTS]
     for name in sorted({name for name in names if names.count(name) > 1}):
         problems.append(f"the fact {name} is in the table twice")
     for item in FACTS:
+        if item.defined_in:
+            problems.append(f"{item.key}: a fact another module defines belongs in OTHER_FACTS")
+    for item in OTHER_FACTS:
+        if not re.fullmatch(r"threatcode(\.[a-z_]+)+\.[A-Z_]+", item.defined_in):
+            problems.append(f"{item.key}: names no constant of another module that defines it")
+    for item in ALL_FACTS:
         if not _NAME_RE.fullmatch(item.name):
             problems.append(f"{item.name!r} is not a fact name (lower case, digits, underscores)")
         if not item.meaning.strip() or not item.unknown.strip():
             problems.append(f"{item.key}: needs a meaning and what unknown means")
-        if not item.facts:
+        if not item.facts and item.in_model:
             problems.append(f"{item.key}: cites no fact of the registry")
         if (item.type is FactType.ENUM) != bool(item.values):
             problems.append(f"{item.key}: an enum fact, and only an enum fact, lists values")
@@ -1463,8 +2006,10 @@ def check_fact_table() -> list[str]:
         kinds = [d.kind for d in item.derivations]
         if len(set(kinds)) != len(kinds) or not kinds:
             problems.append(f"{item.key}: needs one derivation per kind")
-        if (item.carrier is Carrier.IAM_ROLE) != (kinds == [None]):
-            problems.append(f"{item.key}: a role fact has exactly one derivation, for the role")
+        if (item.carrier is not Carrier.AGENTCORE) != (kinds == [None]):
+            problems.append(
+                f"{item.key}: a fact of an IAM resource has exactly one derivation, with no kind"
+            )
         for page in item.pages:
             if not page.url.startswith("https://docs.aws.amazon.com/") or not page.says.strip():
                 problems.append(f"{item.key}: {page.url} is not an AWS documentation page")
