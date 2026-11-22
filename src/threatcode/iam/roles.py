@@ -15,10 +15,11 @@ how much the evaluator can prove, so it is a contract and not a convenience:
    what the role is bound to, and what about it could not be evaluated
    (``RoleModel``, ``assemble_roles``).
 
-The reference names, the pseudo parameter table and the consistency checks of
-the model are implemented here. ``assemble_roles``, ``policy_value``,
-``attribute_shape``, ``role_policy`` and ``role_facts`` are the work of stream
-ROLES and raise ``NotImplementedError`` until it lands.
+The reference names, the pseudo parameter table, the conversion and the
+consistency checks of the model are implemented here. The identity table is
+``threatcode.iam.identity``, the reading of a policy document
+``threatcode.iam.documents`` and the pass over the graph, with the facts it
+derives, ``threatcode.iam.assembly``.
 
 Reference names
 ===============
@@ -119,13 +120,24 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
+from threatcode.iam import identity
 from threatcode.iam.evaluate import PolicySet, RoleCaller
-from threatcode.iam.policy import OpaquePolicy, PolicyDocument, PolicyValue, Unresolved
+from threatcode.iam.policy import (
+    ConditionClause,
+    Known,
+    OpaquePolicy,
+    PolicyDocument,
+    PolicyValue,
+    Segment,
+    Statement,
+    Unresolved,
+)
+from threatcode.ir import values as ir
 from threatcode.models.report import NotEvaluable, NotEvaluableKind, NotEvaluableReason
 from threatcode.models.threat import (
     AssumptionKind,
@@ -144,6 +156,7 @@ __all__ = [
     "ACCOUNT_REFERENCE",
     "ALL_ACTIONS_FACT",
     "ARN",
+    "ASSUMED_CONDITION_KEY",
     "ID",
     "NAME",
     "OBJECT",
@@ -152,6 +165,8 @@ __all__ = [
     "PSEUDO_PARAMETERS",
     "REF",
     "REGION_REFERENCE",
+    "ROLE_REASONS_INPUT_NOT_ANALYZED",
+    "ROLE_REASONS_OUTSIDE_THE_INPUT",
     "AttributePath",
     "AttributeShape",
     "BoundResource",
@@ -163,7 +178,9 @@ __all__ = [
     "UnresolvedRole",
     "ValuePosition",
     "assemble_roles",
+    "assumed",
     "attribute_shape",
+    "holds_under_assumption",
     "import_reference",
     "node_arn",
     "node_attribute_segment",
@@ -193,11 +210,12 @@ _IMPORT_PREFIX: Final = "import:"
 _WRITTEN_PREFIX: Final = "attr:"
 _SEPARATOR: Final = "#"
 
-# The canonical attributes of a node; see the module docstring
-ARN: Final = "arn"
-ID: Final = "id"
-NAME: Final = "name"
-REF: Final = "ref"
+# The canonical attributes of a node; see the module docstring. The first four are the
+# ones the identity table can name.
+ARN: Final = identity.ARN
+ID: Final = identity.ID
+NAME: Final = identity.NAME
+REF: Final = identity.REF
 OBJECT: Final = "object"
 _CANONICAL: Final = frozenset({ARN, ID, NAME, REF, OBJECT})
 
@@ -341,7 +359,7 @@ def node_attribute_segment(address: str, shape: AttributeShape) -> Unresolved:
 
 
 def attribute_shape(resource_type: str, access: Access, attribute: str) -> AttributeShape:
-    """Say what an attribute of a resource is: the identity table. Stream ROLES.
+    """Say what an attribute of a resource is: the identity table.
 
     ``resource_type`` is the ThreatCode resource type of the node
     (``InfraNode.resource_type``), ``access`` how the input referred to it and
@@ -367,8 +385,57 @@ def attribute_shape(resource_type: str, access: Access, attribute: str) -> Attri
        not know: ``REF``), ``literal`` False, ``colons`` None.
 
     A pure function of its arguments and the table; it never raises for an unknown type.
+
+    The table is ``threatcode.iam.identity``. Two points the rules leave open are
+    settled there: rule 3 is not applied to the few types whose ``Arn`` is not text AWS
+    constrains (``identity.ARN_NOT_CONSTRAINED``), and for a type the table knows, rule
+    3 gives the colon count of the table, or does not apply when the table says that
+    the resource has no ARN.
     """
-    raise NotImplementedError("stream ROLES: the identity table and attribute_shape")
+    template = access in (ir.Access.REF, ir.Access.GET_ATT)
+    row = (
+        identity.template_identity(resource_type)
+        if template
+        else identity.plan_identity(resource_type)
+    )
+    if row is not None:
+        canonical: str | None = None
+        if access is ir.Access.REF:
+            canonical = row.ref
+        elif access is ir.Access.GET_ATT:
+            canonical = row.getatt_attribute(attribute)
+        elif access is ir.Access.ATTRIBUTE:
+            canonical = row.plan_attribute(attribute)
+        if canonical in (ARN, ID, NAME):
+            return AttributeShape(canonical, literal=True, colons=row.colons(canonical))
+        if canonical == REF:
+            return AttributeShape(REF, literal=True, colons=None)
+    if access is ir.Access.OBJECT:
+        return AttributeShape(OBJECT, literal=False, colons=None)
+    if access is ir.Access.REF:
+        return AttributeShape(REF, literal=False, colons=None)
+    if attribute == ("Arn" if access is ir.Access.GET_ATT else "arn"):
+        arn = _arn_shape(resource_type, row)
+        if arn is not None:
+            return arn
+    return AttributeShape(written_attribute(attribute), literal=False, colons=None)
+
+
+def _arn_shape(resource_type: str, row: identity.Identity | None) -> AttributeShape | None:
+    """The shape of the ARN of a resource; None when it has none that is literal text.
+
+    ``row`` is the row of the identity table for the type in the dialect at hand. For a
+    type of the table the shape has its colon count. For any other ``aws_`` type it is
+    an ARN whose colon count is not known, except for the types whose ARN holds text
+    AWS does not constrain.
+    """
+    if row is not None:
+        if row.arn_colons is None:
+            return None
+        return AttributeShape(ARN, literal=True, colons=row.arn_colons)
+    if resource_type.startswith("aws_") and resource_type not in identity.ARN_NOT_CONSTRAINED:
+        return AttributeShape(ARN, literal=True, colons=None)
+    return None
 
 
 # -- Conversion of resolved values -------------------------------------------------------------
@@ -394,8 +461,12 @@ class ConvertedValue:
 
     ``assumptions`` is empty when the value is exactly what the input states. Otherwise
     whatever rests on the value is at best conditional and names these. ``unknown_reach``
-    are the addresses of nodes the value may stand for besides the one it was converted
-    to (an ``AnyInstance`` read): inventory at unknown certainty, never a finding.
+    are the addresses of the nodes the value may stand for instead of the one it was
+    converted to (an ``AnyInstance`` read): inventory at unknown certainty, never a
+    finding. They are every instance of the block the expression reads without saying
+    which, so the node the value was converted to is among them when it is such an
+    instance. For one such read the tuple is the one the resolver shares between all
+    reads of the block: listing it costs nothing, however many instances there are.
     """
 
     value: PolicyValue
@@ -404,7 +475,7 @@ class ConvertedValue:
 
 
 def policy_value(value: Scalar, graph: InfraGraph, position: ValuePosition) -> ConvertedValue:
-    """Turn a resolved scalar into a ``PolicyValue``. Stream ROLES.
+    """Turn a resolved scalar into a ``PolicyValue``.
 
     The module docstring states, segment by segment, which ``ref`` each part gets and
     how ``literal``, ``colons`` and ``node`` are set; this function is that table and
@@ -417,14 +488,134 @@ def policy_value(value: Scalar, graph: InfraGraph, position: ValuePosition) -> C
     policy language: ``${aws:username}`` in known text stays known text, and
     ``parse_policy`` decides what it means from the version of the document.
 
+    A reference that holds under a condition (a node attribute inside an option of an
+    ``Fn::If``) is converted like any other, and the result carries a
+    ``CONDITIONAL_REFERENCE`` assumption: the text is that attribute only where the
+    option is the one deployed.
+
     It never raises for a value the resolvers can produce, and it takes time linear in
     the number of segments.
     """
-    raise NotImplementedError("stream ROLES: policy_value")
+    computed = _computed_read(value)
+    if computed is not None:
+        return _computed_value(computed, graph, position)
+    segments: list[Segment] = []
+    assumptions: dict[PathAssumption, None] = {}
+    for segment in value.segments:
+        if isinstance(segment, ir.Literal):
+            segments.append(Known(segment.text))
+        elif isinstance(segment, ir.PseudoParameter):
+            segments.append(pseudo_parameter_segment(segment.name))
+        elif isinstance(segment, ir.NodeAttribute):
+            converted = _node_segment(segment, graph)
+            segments.append(converted)
+            if converted.ref and segment.certainty is ir.Certainty.CONDITIONAL:
+                assumptions.setdefault(_conditional_reference(segment.address, converted.ref))
+        else:
+            segments.append(_unknown_segment(segment))
+    return ConvertedValue(PolicyValue(tuple(segments)), tuple(assumptions))
+
+
+def _computed_read(value: Scalar) -> ir.NodeScope | None:
+    """The one node a Terraform value that is unknown at plan time reads; None otherwise."""
+    if len(value.segments) != 1 or not isinstance(value.segments[0], ir.Unknown):
+        return None
+    return ir.node_scope(value)
+
+
+def _node_segment(read: ir.NodeAttribute, graph: InfraGraph) -> Unresolved:
+    """The policy segment of a node attribute; anonymous when the graph has no such node."""
+    node = graph.get_node(read.address)
+    if node is None:
+        return Unresolved()
+    shape = attribute_shape(node.resource_type, read.access, read.attribute)
+    return node_attribute_segment(read.address, shape)
+
+
+def _unknown_segment(segment: ir.Unknown) -> Unresolved:
+    """The policy segment of a part the input does not determine."""
+    if segment.reason is ir.UnknownReason.PARAMETER and segment.detail:
+        return parameter_segment(segment.detail)
+    if segment.reason is ir.UnknownReason.IMPORT_VALUE and segment.detail:
+        return Unresolved(import_reference(segment.detail), None, literal=False, node=False)
+    return Unresolved()
+
+
+def _conditional_reference(address: str, reference: str) -> PathAssumption:
+    return PathAssumption(
+        AssumptionKind.CONDITIONAL_REFERENCE,
+        reference,
+        f"The reference to {address} holds under a condition of the input or is inferred "
+        "from it: a branch of Fn::If, or the instance of the same key of a counted "
+        "resource.",
+    )
+
+
+_ARN_POSITIONS: Final = frozenset(
+    {ValuePosition.RESOURCE, ValuePosition.PRINCIPAL, ValuePosition.ARN}
+)
+
+
+def _computed_value(
+    scope: ir.NodeScope, graph: InfraGraph, position: ValuePosition
+) -> ConvertedValue:
+    """A Terraform computed read as the attribute it reads, on the assumption that it is it."""
+    read = scope.reference
+    node = graph.get_node(read.address)
+    if node is None:
+        return ConvertedValue(PolicyValue((Unresolved(),)))
+    shape = attribute_shape(node.resource_type, read.access, read.attribute)
+    if read.access is ir.Access.OBJECT and position in _ARN_POSITIONS:
+        # The plan does not name the attribute; where an ARN is expected it is taken to
+        # be the ARN of the node
+        arn = _arn_shape(node.resource_type, identity.plan_identity(node.resource_type))
+        if arn is not None:
+            shape = arn
+    segment = node_attribute_segment(read.address, shape)
+    assumptions = [
+        PathAssumption(
+            AssumptionKind.COMPUTED_READ,
+            segment.ref,
+            f"The value is known only after apply and reads {read.address}; it is taken to "
+            f"be exactly the {_attribute_words(shape.canonical)} of that resource, which a "
+            "plan cannot show.",
+        )
+    ]
+    if read.certainty is ir.Certainty.CONDITIONAL:
+        assumptions.append(_conditional_reference(read.address, segment.ref))
+    return ConvertedValue(
+        PolicyValue((segment,)), tuple(assumptions), _unknown_reach(scope.unknown_reach)
+    )
+
+
+def _attribute_words(canonical: str) -> str:
+    """A canonical attribute in words, for the sentence of an assumption."""
+    if canonical == ARN:
+        return "ARN"
+    if canonical in (ID, NAME):
+        return canonical
+    if canonical == OBJECT:
+        return "value"
+    if canonical.startswith(_WRITTEN_PREFIX):
+        return f"attribute {canonical[len(_WRITTEN_PREFIX) :]}"
+    return "identifier"
+
+
+def _unknown_reach(reach: Sequence[ir.AnyInstance]) -> tuple[str, ...]:
+    """The addresses a value may stand for instead; see ``ConvertedValue.unknown_reach``."""
+    if not reach:
+        return ()
+    if len(reach) == 1:
+        return reach[0].addresses
+    found: dict[str, None] = {}
+    for entry in reach:
+        for address in entry.addresses:
+            found.setdefault(address)
+    return tuple(found)
 
 
 def node_arn(node: InfraNode) -> PolicyValue:
-    """The ARN of a node as the policies of the same input refer to it. Stream ROLES.
+    """The ARN of a node as the policies of the same input refer to it.
 
     For a node whose type the identity table knows this is one segment,
     ``node_attribute_segment(node.id, <the ARN shape of the type>)``, so that a policy
@@ -438,11 +629,73 @@ def node_arn(node: InfraNode) -> PolicyValue:
     of the node) match as well, it passes a binding from the ARN reference to the
     composed form, with ``ACCOUNT_REFERENCE``, ``REGION_REFERENCE`` and
     ``PARTITION_REFERENCE`` where the ARN format has the account, region and partition.
+    Where this function returns text, a policy of the same plan that reads the ARN
+    through a value that is not known yet names it by reference
+    (``node_reference(node.id, ARN)``); binding that reference to the text makes the two
+    meet.
+
+    A type that the two dialects use for resources of which only one has an ARN
+    (``aws_iam_policy``; see ``threatcode.iam.identity``) has none here, because a node
+    does not say which dialect it comes from.
     """
-    raise NotImplementedError("stream ROLES: node_arn")
+    colons = identity.arn_colons_of(node.resource_type)
+    if colons is None:
+        return PolicyValue((Unresolved(),))
+    stated = _stated_arn(node)
+    if stated is not None:
+        return PolicyValue.known(stated)
+    return PolicyValue((node_attribute_segment(node.id, AttributeShape(ARN, True, colons)),))
+
+
+def _stated_arn(node: InfraNode) -> str | None:
+    """The ARN of a node where a plan states it as text; None when it does not."""
+    row = identity.plan_identity(node.resource_type)
+    if row is None:
+        return None
+    for name, canonical in row.attributes:
+        if canonical != ARN:
+            continue
+        value = node.attribute((name,))
+        text = value.text if isinstance(value, ir.Scalar) else None
+        if text is not None and text.startswith("arn:"):
+            return text
+    return None
 
 
 # -- The role model ----------------------------------------------------------------------------
+
+
+# How a statement that holds only under an assumption is told to the evaluator.
+#
+# Such a statement must come out of the evaluator as conditional: an Allow that may
+# grant and must not be relied on, a Deny that may apply. The evaluator has no word for
+# "under an assumption", and the two it has are these: a statement whose Condition block
+# is not known (``condition_unresolved``) is answered with unknown, which is never a
+# finding, and a statement with a Condition block is answered with conditional. So the
+# mark is one condition clause that no policy can hold, on a key outside every AWS
+# namespace. It changes nothing else: the evaluator reads conditions only to tell
+# conditional from definite and to look for the keys that pin the source of a request.
+ASSUMED_CONDITION_KEY: Final = "threatcode:Assumed"
+_ASSUMED: Final = ConditionClause("Bool", ASSUMED_CONDITION_KEY, (PolicyValue.known("true"),))
+
+
+def assumed(statement: Statement) -> Statement:
+    """``statement`` marked as one that holds only under an assumption.
+
+    The evaluator then answers conditional where it would answer definite: for an Allow
+    of the statement, and for a request a Deny of it would otherwise take away. What
+    the assumption is stands in ``RolePolicy.assumptions``. A consumer that lists the
+    conditions of a grant leaves the mark out (``Grant.conditions`` carries it;
+    ``ASSUMED_CONDITION_KEY`` is its key).
+    """
+    if holds_under_assumption(statement):
+        return statement
+    return replace(statement, conditions=(*statement.conditions, _ASSUMED))
+
+
+def holds_under_assumption(statement: Statement) -> bool:
+    """True when ``assumed`` marked the statement."""
+    return _ASSUMED in statement.conditions
 
 
 def policy_label(holder: str, attribute: Sequence[str | int]) -> str:
@@ -469,11 +722,14 @@ class RolePolicy:
     when ``document`` is an ``OpaquePolicy``. ``holder`` and ``attribute`` say where
     the input states it; both are empty for a managed policy attached by ARN.
 
-    ``assumptions`` are what the policy as a whole rests on: that a recovered document
-    is the one deployed, that an attachment made through a conditional reference is in
-    place. A policy with any assumption is conditional as a whole: its ``document`` has
-    every statement marked ``condition_unresolved``, so the evaluator reports its Allow
-    statements as conditional and treats its Deny statements as ones that may apply.
+    ``assumptions`` are what the policy rests on. Some are about the policy as a whole:
+    that a recovered document is the one deployed, that an attachment made through a
+    conditional reference is in place. Its ``document`` then has every statement marked
+    with ``assumed``, so the evaluator reports its Allow statements as conditional and
+    treats its Deny statements as ones that may apply. The others are about single
+    statements (a value that a condition of the template decides, a Terraform computed
+    read): only those statements are marked, and a Deny that the input states for
+    certain still denies for certain. Either way ``certainty_cap`` is conditional.
     """
 
     label: str
@@ -715,7 +971,7 @@ class RoleAssembly:
 
 
 def role_policy(node: InfraNode, attribute: AttributePath, graph: InfraGraph) -> RolePolicy:
-    """Read the policy document a property holds, as a ``RolePolicy``. Stream ROLES.
+    """Read the policy document a property holds, as a ``RolePolicy``.
 
     ``node`` is the holder and ``attribute`` the path of the document in its
     properties; the document is read through ``InfraNode.policy_document``, which says
@@ -728,22 +984,31 @@ def role_policy(node: InfraNode, attribute: AttributePath, graph: InfraGraph) ->
       ``RECOVERED_DOCUMENT`` assumption that carries the sentence of the resolver.
     - A choice (``Fn::If`` around an element, a statement or the whole document): the
       union of what the options state, with every statement that is not in all of them
-      marked ``condition_unresolved``, so that an Allow under a condition is conditional
-      and a Deny under a condition may apply. A ``CONDITIONAL_REFERENCE`` assumption
-      names the choice.
+      marked with ``assumed``, so that an Allow under a condition is conditional and a
+      Deny under a condition may apply. A ``CONDITIONAL_REFERENCE`` assumption names
+      the choice.
     - A leaf whose conversion made assumptions (a computed read): the statement is
-      marked ``condition_unresolved`` and the policy carries the assumptions.
+      marked with ``assumed`` and the policy carries the assumptions.
     - An opaque document, and one that ``load_policy`` cannot read (AWS would refuse
       it): ``OpaquePolicy`` with the reason as text, provenance ``OPAQUE``.
 
     The function never raises for input the resolvers can produce; a document over a
     size limit of the evaluator is opaque with that reason.
+
+    Three things are opaque that a reader might expect to be read
+    (``threatcode.iam.documents`` says why): a document in which a list or a mapping is
+    open or a statement is not known; one whose ``Version`` or ``Effect`` depends on a
+    condition; and one in which a ``Not...`` element or a whole ``Principal`` holds a
+    value that depends on a condition. A property that is not set gives an opaque
+    policy too, with that reason: the caller decides what an absent document means.
     """
-    raise NotImplementedError("stream ROLES: role_policy")
+    from threatcode.iam import documents
+
+    return documents.read_policy(node, attribute, graph)
 
 
 def assemble_roles(graph: InfraGraph) -> RoleAssembly:
-    """Assemble a ``RoleModel`` for every role node of ``graph``. Stream ROLES.
+    """Assemble a ``RoleModel`` for every role node of ``graph``.
 
     One pass over the graph, run by ``InfraGraph.from_parsed`` after every node and
     edge is in place; the result is kept as ``InfraGraph.roles``. A graph built by hand
@@ -791,8 +1056,50 @@ def assemble_roles(graph: InfraGraph) -> RoleAssembly:
     It never raises for a graph the parsers can produce. A role whose policies exceed a
     limit of the evaluator gets ``EVALUATION_LIMIT`` when it is evaluated, not here.
     The time is linear in the number of nodes plus the size of the policies.
+
+    ``threatcode.iam.assembly`` is the pass, and says how each dialect names what it
+    reads and which readings of the input are its own decisions.
     """
-    raise NotImplementedError("stream ROLES: assemble_roles")
+    from threatcode.iam.assembly import assemble
+
+    return assemble(graph).roles
+
+
+# Why a role is not evaluated in full falls into two classes, and only the first makes a
+# scan incomplete (the scan-incomplete exit code is about it):
+#
+# - the input is there and could not be analyzed: the resolution budget ran out, the
+#   properties of the role cannot be read, the evaluator ran over a limit, the analysis
+#   failed. The pass says so with a reason of this class of its own, also where the
+#   policies of such a role are opaque as a consequence.
+# - the answer lies outside the input or beyond what a template or a plan can show: a
+#   managed policy that is not vendored or not in the input, a document that is computed
+#   at plan time, given by a parameter or written by a transform, a role or an
+#   attachment that cannot be resolved.
+#
+# Every reason ``assemble_roles`` gives is in one of the two sets, and the access
+# analysis adds ``EVALUATION_LIMIT`` and ``ANALYSIS_ERROR`` when it evaluates a role.
+ROLE_REASONS_INPUT_NOT_ANALYZED: Final = frozenset(
+    {
+        NotEvaluableReason.RESOLUTION_TRUNCATED,
+        NotEvaluableReason.PROPERTIES_UNREADABLE,
+        NotEvaluableReason.EVALUATION_LIMIT,
+        NotEvaluableReason.ANALYSIS_ERROR,
+    }
+)
+ROLE_REASONS_OUTSIDE_THE_INPUT: Final = frozenset(
+    {
+        NotEvaluableReason.REWRITTEN_BY_TRANSFORM,
+        NotEvaluableReason.ROLE_NOT_IN_INPUT,
+        NotEvaluableReason.ROLE_REFERENCE_UNKNOWN,
+        NotEvaluableReason.POLICY_OPAQUE,
+        NotEvaluableReason.TRUST_POLICY_OPAQUE,
+        NotEvaluableReason.BOUNDARY_OPAQUE,
+        NotEvaluableReason.MANAGED_POLICY_NOT_VENDORED,
+        NotEvaluableReason.MANAGED_POLICY_UNKNOWN,
+        NotEvaluableReason.ATTACHMENT_UNRESOLVED,
+    }
+)
 
 
 # The facts of the two rules that move from text matching to derived facts. Both are
@@ -814,7 +1121,7 @@ OPEN_TRUST_FACT: Final = "trust_allows_anyone"
 
 
 def role_facts(role: RoleModel, assembly: RoleAssembly, graph: InfraGraph) -> dict[str, bool | str]:
-    """The derived facts of a role, for the ``_tc`` key of its node. Stream ROLES.
+    """The derived facts of a role, for the ``_tc`` key of its node.
 
     The facts are those the derived-fact table (``threatcode.agentcore.tc_facts``) lists
     for IAM roles (``threatcode.agentcore.model.IamRoleFacts``:
@@ -830,5 +1137,10 @@ def role_facts(role: RoleModel, assembly: RoleAssembly, graph: InfraGraph) -> di
     The graph pass writes the result with ``threatcode.agentcore.normalize.with_facts``.
     Policy resources get ``ALL_ACTIONS_FACT`` the same way, on the resource that holds
     the statement.
+
+    A question the evaluator cannot answer within its limits (``MatchLimitError``) makes
+    the facts that rest on it unknown for this role, and no other.
     """
-    raise NotImplementedError("stream ROLES: role_facts")
+    from threatcode.iam import assembly as role_assembly
+
+    return role_assembly.role_facts(role, assembly, graph)

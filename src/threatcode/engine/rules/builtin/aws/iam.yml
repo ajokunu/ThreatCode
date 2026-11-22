@@ -7,10 +7,15 @@ rules:
       allow an attacker to escalate privileges across the account.
     stride_category: elevation_of_privilege
     severity: critical
-    resource_type: aws_iam_policy
+    # Every IAM resource that holds an identity policy document: a policy resource of
+    # either dialect, and a role, a user or a group for its inline policies. The fact is
+    # derived by the role pass (threatcode.iam.roles.ALL_ACTIONS_FACT) on the resource
+    # where the statement lives; it is true only for an Allow statement whose Action
+    # holds "*", however the document is written.
+    resource_type: aws_iam
     condition:
-      policy:
-        contains: '"Action":"*"'
+      _tc.grants_all_actions:
+        equals: true
     mitigation: >
       Replace wildcard actions with specific, scoped actions
       following the principle of least privilege. Use AWS Access
@@ -51,10 +56,13 @@ rules:
       unintended entities to assume the role.
     stride_category: elevation_of_privilege
     severity: high
+    # The fact is derived by the role pass (threatcode.iam.roles.OPEN_TRUST_FACT): true
+    # only when the trust policy lets anyone assume the role whatever the request, so a
+    # wildcard principal under a condition does not fire.
     resource_type: aws_iam_role
     condition:
-      assume_role_policy:
-        contains: '"Principal":"*"'
+      _tc.trust_allows_anyone:
+        equals: true
     mitigation: >
       Restrict the assume role policy to specific, known principals.
       Use conditions (e.g., aws:SourceAccount, aws:SourceArn) to

@@ -7,7 +7,9 @@ from typing import Any
 
 import networkx as nx
 
+from threatcode.agentcore.normalize import with_facts, without_facts
 from threatcode.exceptions import ThreatCodeError
+from threatcode.iam.roles import RoleAssembly
 from threatcode.ir.edges import EdgeType, InfraEdge
 from threatcode.ir.nodes import (
     InfraNode,
@@ -15,7 +17,7 @@ from threatcode.ir.nodes import (
     categorize_resource,
     infer_trust_zone,
 )
-from threatcode.ir.values import UNREADABLE_PROPERTIES
+from threatcode.ir.values import UNREADABLE_PROPERTIES, UnknownReason
 from threatcode.parsers.base import ParsedEdge, ParsedOutput, ParsedResource
 
 logger = logging.getLogger(__name__)
@@ -65,17 +67,27 @@ class InfraGraph:
         self.metadata: dict[str, Any] = {}
         # How many edges were not added because the graph already held MAX_EDGES
         self.edges_skipped = 0
+        # The format the graph was parsed from (ParsedOutput.format_type): "cloudformation",
+        # "terraform_plan", "terraform_hcl" and so on; empty for a graph built by hand. It
+        # says in which dialect the properties of the nodes are written.
+        self.format_type = ""
+        # Every IAM role of the graph with the policies that apply to it, and the
+        # resources whose role is not among them; see threatcode.iam.roles. Filled by
+        # from_parsed, and empty for a graph built by hand.
+        self.roles: RoleAssembly = RoleAssembly()
 
     @classmethod
     def from_parsed(cls, parsed: ParsedOutput) -> InfraGraph:
         """Build graph from parsed IaC output."""
         graph = cls()
         graph.metadata = dict(parsed.metadata)
+        graph.format_type = parsed.format_type
         for resource in parsed.resources:
             graph._add_resource(resource)
         graph._infer_edges(parsed.resources)
         graph._add_declared_edges(parsed.edges)
         graph._mark_trust_boundary_crossings()
+        graph._assemble_roles()
         if graph.edges_skipped:
             # One line for all of them: a plan in which every role reads every bucket
             # has hundreds of thousands of dependencies, and a line for each drowns
@@ -142,6 +154,31 @@ class InfraGraph:
                 for e in self._edges
             ],
         }
+
+    def _assemble_roles(self) -> None:
+        """The role pass: assemble the IAM roles and write the derived facts of IAM nodes.
+
+        It runs once every node and edge is in place, because what applies to a role is
+        spread over the graph: policy resources, attachments, the resources that run as
+        it. The facts go under the reserved key of the properties, on a copy: the
+        properties the parser handed over are not changed. Only IAM roles and resources
+        that hold identity policies get facts here, and no other writer gives those
+        nodes any, so a reserved key that is already on one of them came from the input
+        and is dropped first: an input cannot state its own facts to silence a rule.
+        """
+        # Imported here: the pass reads the graph, and its modules import this one
+        from threatcode.iam.assembly import assemble
+
+        assembled = assemble(self)
+        self.roles = assembled.roles
+        for address, facts in assembled.facts.items():
+            node = self._nodes[address]
+            unresolved = node.unresolved
+            if unresolved is not None and unresolved.reason is UnknownReason.MALFORMED_INPUT:
+                # Properties that could not be read stay empty: no rule is evaluated on
+                # such a node, and a fact that is missing reads as unknown
+                continue
+            node.properties = with_facts(without_facts(node.properties), facts)
 
     def _add_resource(self, resource: ParsedResource) -> None:
         if len(self._nodes) >= MAX_NODES:

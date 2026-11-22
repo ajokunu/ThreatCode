@@ -1,0 +1,446 @@
+"""The identity table: which attributes of a resource are its ARN, its id and its name.
+
+``threatcode.iam.roles.attribute_shape`` turns a reference to an attribute of a node
+into the name the IAM evaluator compares by, and promises the evaluator two things
+about the text behind it: that it holds no wildcard (``literal``) and how many colons
+it has. Both promises are only true of text AWS generates or constrains, and only for
+attributes this table lists. The table is data; it reads no template and no plan.
+
+One row describes one kind of resource in both dialects:
+
+- ``cloudformation`` is the CloudFormation type and ``template_types`` the ThreatCode
+  resource types a node of a template carries for it: the generic conversion of the
+  type name, and for an AgentCore type also the Terraform type, which the normalizer
+  gives the node once it knows the type.
+- ``terraform`` is the Terraform type, which is also the ThreatCode type of a node of a
+  plan or of a ``.tf`` file. It is empty when the provider has no such resource.
+- ``arn_colons`` is the number of colons in the ARN of the resource, None when the
+  resource has no ARN of its own (an inline policy, a gateway target). ``iam_resource``
+  names the resource type of the IAM service reference that has this ARN, as
+  ``service:name``; its ARN format is where the count comes from.
+- ``ref`` says what a CloudFormation ``Ref`` returns: ``ARN``, ``ID`` or ``NAME``;
+  ``REF`` when the sources AWS publishes disagree between the id and the ARN (fact
+  ``cfn.ref.runtime-value``); empty when it is none of them (several values joined, or
+  the ARN of another resource).
+- ``getatt`` lists the ``Fn::GetAtt`` attributes and ``attributes`` the Terraform
+  attributes that are the ARN, the id or the name of the resource itself. An attribute
+  that holds the ARN of another resource (the runtime of an endpoint) is not listed.
+
+The same ThreatCode type can stand for different resources in the two dialects:
+``aws_iam_policy`` is a managed policy in a plan and the conversion of
+``AWS::IAM::Policy``, an inline policy without an ARN, in a template. So a row is found
+by dialect (``template_identity``, ``plan_identity``), and ``arn_colons_of``, which is
+asked without a dialect, answers only where the dialects agree.
+
+Sources. The CloudFormation side is checked by the tests against the vendored resource
+type schemas (``threatcode.agentcore.snapshots``): every ``getatt`` name is a property
+of the schema, ``ref`` is its primary identifier, and the colon count is that of the
+pattern the schema gives the ARN and of the ARN format in the vendored IAM service
+reference. The Terraform attribute names of the AgentCore types
+are read from the documentation of hashicorp/aws 6.73.0 (the "Attribute Reference" of
+each resource page) and are not machine-checked, because no provider schema is vendored.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Final
+
+__all__ = [
+    "AGENTCORE_PREFIX",
+    "ARN",
+    "ARN_NOT_CONSTRAINED",
+    "ID",
+    "IDENTITIES",
+    "NAME",
+    "REF",
+    "TERRAFORM_PROVIDER_VERSION",
+    "Identity",
+    "arn_colons_of",
+    "plan_identity",
+    "template_identity",
+]
+
+# The canonical attributes a row can name; threatcode.iam.roles re-exports them
+ARN: Final = "arn"
+ID: Final = "id"
+NAME: Final = "name"
+# A CloudFormation Ref whose return value is not settled between the id and the ARN
+REF: Final = "ref"
+
+AGENTCORE_PREFIX: Final = "AWS::BedrockAgentCore::"
+# The release of hashicorp/aws whose documentation the Terraform attribute names are from
+TERRAFORM_PROVIDER_VERSION: Final = "6.73.0"
+
+
+@dataclass(frozen=True)
+class Identity:
+    """What IAM needs to know about one kind of resource; see the module docstring."""
+
+    cloudformation: str
+    terraform: str
+    arn_colons: int | None
+    ref: str = ""
+    getatt: tuple[tuple[str, str], ...] = ()
+    attributes: tuple[tuple[str, str], ...] = ()
+    template_types: tuple[str, ...] = ()
+    iam_resource: str = ""
+
+    @property
+    def is_agentcore(self) -> bool:
+        """True for an ``AWS::BedrockAgentCore::*`` resource."""
+        return self.cloudformation.startswith(AGENTCORE_PREFIX)
+
+    def getatt_attribute(self, name: str) -> str | None:
+        """The canonical attribute an ``Fn::GetAtt`` name stands for; None when not listed."""
+        return dict(self.getatt).get(name)
+
+    def plan_attribute(self, name: str) -> str | None:
+        """The canonical attribute a Terraform attribute stands for; None when not listed."""
+        return dict(self.attributes).get(name)
+
+    def colons(self, canonical: str) -> int | None:
+        """The number of colons in the text of a canonical attribute of this resource.
+
+        An id and a name hold none: every one listed in the table is generated by AWS or
+        limited by it to characters that exclude the colon. None for ``REF``, which is an
+        id or an ARN.
+        """
+        if canonical == ARN:
+            return self.arn_colons
+        if canonical in (ID, NAME):
+            return 0
+        return None
+
+
+def _agentcore(
+    cloudformation: str,
+    terraform: str,
+    *,
+    generic: str = "",
+    iam: str = "",
+    ref: str = "",
+    getatt: tuple[tuple[str, str], ...] = (),
+    attributes: tuple[tuple[str, str], ...] = (),
+) -> Identity:
+    """A row for an AgentCore type.
+
+    ``generic`` is the last part of the generic conversion of the CloudFormation name
+    where it differs from the Terraform name: a template node has that type until the
+    normalizer gives it the Terraform one, so both are listed. ``iam`` is the name of
+    the resource type in the service reference; without one the resource has no ARN.
+    Every AgentCore ARN has five colons.
+    """
+    plan_type = f"aws_bedrockagentcore_{terraform}" if terraform else ""
+    converted = f"aws_bedrockagentcore_{generic or terraform}"
+    types = tuple(dict.fromkeys(name for name in (converted, plan_type) if name))
+    return Identity(
+        cloudformation=f"{AGENTCORE_PREFIX}{cloudformation}",
+        terraform=plan_type,
+        arn_colons=5 if iam else None,
+        ref=ref,
+        getatt=getatt,
+        attributes=attributes,
+        template_types=types,
+        iam_resource=f"bedrock-agentcore:{iam}" if iam else "",
+    )
+
+
+IDENTITIES: Final[tuple[Identity, ...]] = (
+    # -- Amazon Bedrock AgentCore ----------------------------------------------------------
+    _agentcore(
+        "Runtime",
+        "agent_runtime",
+        iam="runtime",
+        generic="runtime",
+        ref=REF,
+        getatt=(("AgentRuntimeArn", ARN), ("AgentRuntimeId", ID)),
+        attributes=(("agent_runtime_arn", ARN), ("agent_runtime_id", ID)),
+    ),
+    _agentcore(
+        "RuntimeEndpoint",
+        "agent_runtime_endpoint",
+        iam="runtime-endpoint",
+        generic="runtime_endpoint",
+        ref=ARN,
+        getatt=(("AgentRuntimeEndpointArn", ARN), ("Id", ID)),
+        attributes=(("agent_runtime_endpoint_arn", ARN),),
+    ),
+    _agentcore(
+        "Harness",
+        "harness",
+        iam="harness",
+        ref=ARN,
+        getatt=(("Arn", ARN), ("HarnessId", ID)),
+        attributes=(("arn", ARN), ("harness_id", ID)),
+    ),
+    _agentcore(
+        "Gateway",
+        "gateway",
+        iam="gateway",
+        ref=ID,
+        getatt=(("GatewayArn", ARN), ("GatewayIdentifier", ID)),
+        attributes=(("gateway_arn", ARN), ("gateway_id", ID)),
+    ),
+    # A target has no ARN of its own, and its Ref is the gateway id and the target id
+    # joined by "|"
+    _agentcore(
+        "GatewayTarget",
+        "gateway_target",
+        getatt=(("TargetId", ID),),
+        attributes=(("target_id", ID),),
+    ),
+    _agentcore(
+        "CodeInterpreterCustom",
+        "code_interpreter",
+        iam="code-interpreter-custom",
+        generic="code_interpreter_custom",
+        ref=REF,
+        getatt=(("CodeInterpreterArn", ARN), ("CodeInterpreterId", ID)),
+        attributes=(("code_interpreter_arn", ARN), ("code_interpreter_id", ID)),
+    ),
+    _agentcore(
+        "BrowserCustom",
+        "browser",
+        iam="browser-custom",
+        generic="browser_custom",
+        ref=REF,
+        getatt=(("BrowserArn", ARN), ("BrowserId", ID)),
+        attributes=(("browser_arn", ARN), ("browser_id", ID)),
+    ),
+    _agentcore(
+        "Memory",
+        "memory",
+        iam="memory",
+        ref=ARN,
+        getatt=(("MemoryArn", ARN), ("MemoryId", ID)),
+        attributes=(("arn", ARN), ("id", ID)),
+    ),
+    _agentcore(
+        "PolicyEngine",
+        "policy_engine",
+        iam="policy-engine",
+        ref=ARN,
+        getatt=(("PolicyEngineArn", ARN), ("PolicyEngineId", ID)),
+        attributes=(("policy_engine_arn", ARN), ("policy_engine_id", ID)),
+    ),
+    _agentcore(
+        "Policy",
+        "policy",
+        iam="policy",
+        ref=ARN,
+        getatt=(("PolicyArn", ARN), ("PolicyId", ID)),
+        attributes=(("policy_arn", ARN), ("policy_id", ID)),
+    ),
+    # A resource policy has no ARN of its own; its Ref is the ARN of the resource it is
+    # attached to, which is not an attribute of this node
+    _agentcore("ResourcePolicy", "resource_policy"),
+    _agentcore(
+        "WorkloadIdentity",
+        "workload_identity",
+        iam="workload-identity",
+        ref=NAME,
+        getatt=(("WorkloadIdentityArn", ARN),),
+        attributes=(("workload_identity_arn", ARN), ("name", NAME)),
+    ),
+    _agentcore(
+        "OAuth2CredentialProvider",
+        "oauth2_credential_provider",
+        iam="oauth2credentialprovider",
+        generic="o_auth2_credential_provider",
+        ref=ARN,
+        getatt=(("CredentialProviderArn", ARN),),
+        attributes=(("credential_provider_arn", ARN),),
+    ),
+    _agentcore(
+        "ApiKeyCredentialProvider",
+        "api_key_credential_provider",
+        iam="apikeycredentialprovider",
+        ref=ARN,
+        getatt=(("CredentialProviderArn", ARN),),
+        attributes=(("credential_provider_arn", ARN),),
+    ),
+    # The provider documents no resource for the two payment types at the pinned release
+    _agentcore(
+        "PaymentCredentialProvider",
+        "",
+        iam="paymentcredentialprovider",
+        generic="payment_credential_provider",
+        ref=ARN,
+        getatt=(("CredentialProviderArn", ARN),),
+    ),
+    _agentcore(
+        "PaymentManager",
+        "",
+        iam="payment-manager",
+        generic="payment_manager",
+        ref=ARN,
+        getatt=(("PaymentManagerArn", ARN), ("PaymentManagerId", ID)),
+    ),
+    # -- IAM ---------------------------------------------------------------------------------
+    Identity(
+        cloudformation="AWS::IAM::Role",
+        terraform="aws_iam_role",
+        arn_colons=5,
+        ref=NAME,
+        getatt=(("Arn", ARN), ("RoleId", ID)),
+        # The id of an aws_iam_role is the name of the role
+        attributes=(("arn", ARN), ("name", NAME), ("id", NAME), ("unique_id", ID)),
+        template_types=("aws_iam_role",),
+        iam_resource="iam:role",
+    ),
+    Identity(
+        cloudformation="AWS::IAM::ManagedPolicy",
+        terraform="aws_iam_policy",
+        arn_colons=5,
+        ref=ARN,
+        getatt=(("PolicyArn", ARN), ("PolicyId", ID)),
+        # The id of an aws_iam_policy is its ARN
+        attributes=(("arn", ARN), ("id", ARN), ("policy_id", ID), ("name", NAME)),
+        template_types=("aws_iam_managed_policy",),
+        iam_resource="iam:policy",
+    ),
+    # Inline policies: they belong to the roles, users and groups they name and have no
+    # ARN. A template node of AWS::IAM::Policy has the ThreatCode type aws_iam_policy,
+    # which is a managed policy in a plan; see the module docstring.
+    Identity(
+        cloudformation="AWS::IAM::Policy",
+        terraform="",
+        arn_colons=None,
+        ref=ID,
+        getatt=(("Id", ID),),
+        template_types=("aws_iam_policy",),
+    ),
+    Identity(
+        cloudformation="AWS::IAM::RolePolicy",
+        terraform="aws_iam_role_policy",
+        arn_colons=None,
+        template_types=("aws_iam_role_policy",),
+    ),
+    # -- The other resources the capability catalog names as targets --------------------------
+    Identity(
+        cloudformation="AWS::Lambda::Function",
+        terraform="aws_lambda_function",
+        # arn:partition:lambda:region:account:function:name
+        arn_colons=6,
+        ref=NAME,
+        getatt=(("Arn", ARN),),
+        attributes=(("arn", ARN), ("function_name", NAME)),
+        template_types=("aws_lambda_function",),
+        iam_resource="lambda:function",
+    ),
+    Identity(
+        cloudformation="AWS::SecretsManager::Secret",
+        terraform="aws_secretsmanager_secret",
+        # arn:partition:secretsmanager:region:account:secret:name-suffix
+        arn_colons=6,
+        ref=ARN,
+        # Both the Id of a template secret and the id of a plan secret are its ARN
+        getatt=(("Id", ARN),),
+        attributes=(("arn", ARN), ("id", ARN)),
+        template_types=("aws_secretsmanager_secret",),
+        iam_resource="secretsmanager:Secret",
+    ),
+    Identity(
+        cloudformation="AWS::ECR::Repository",
+        terraform="aws_ecr_repository",
+        arn_colons=5,
+        ref=NAME,
+        getatt=(("Arn", ARN),),
+        attributes=(("arn", ARN), ("name", NAME)),
+        template_types=("aws_ecr_repository",),
+        iam_resource="ecr:repository",
+    ),
+    Identity(
+        cloudformation="AWS::S3::Bucket",
+        terraform="aws_s3_bucket",
+        arn_colons=5,
+        ref=NAME,
+        getatt=(("Arn", ARN),),
+        attributes=(("arn", ARN), ("bucket", NAME), ("id", NAME)),
+        template_types=("aws_s3_bucket",),
+        iam_resource="s3:bucket",
+    ),
+    Identity(
+        cloudformation="AWS::DynamoDB::Table",
+        terraform="aws_dynamodb_table",
+        arn_colons=5,
+        ref=NAME,
+        getatt=(("Arn", ARN),),
+        attributes=(("arn", ARN), ("name", NAME), ("id", NAME)),
+        template_types=("aws_dynamodb_table",),
+        iam_resource="dynamodb:table",
+    ),
+    Identity(
+        cloudformation="AWS::KMS::Key",
+        terraform="aws_kms_key",
+        arn_colons=5,
+        ref=ID,
+        getatt=(("Arn", ARN), ("KeyId", ID)),
+        attributes=(("arn", ARN), ("key_id", ID), ("id", ID)),
+        template_types=("aws_kms_key",),
+        iam_resource="kms:key",
+    ),
+)
+
+
+def _index(rows: tuple[Identity, ...], *, template: bool) -> Mapping[str, Identity]:
+    found: dict[str, Identity] = {}
+    for row in rows:
+        for name in row.template_types if template else (row.terraform,):
+            if not name:
+                continue
+            if name in found:
+                raise ValueError(f"the identity table lists the type {name} twice")
+            found[name] = row
+    return MappingProxyType(found)
+
+
+_BY_TEMPLATE_TYPE: Final = _index(IDENTITIES, template=True)
+_BY_PLAN_TYPE: Final = _index(IDENTITIES, template=False)
+
+# Types whose ``Arn`` or ``arn`` attribute is not text AWS generates and constrains, so
+# that the rule "the ARN attribute of any AWS resource is a literal ARN" must not be
+# applied to them:
+#
+# - a custom resource returns whatever the code behind it returns;
+# - the Arn of an AWS::Logs::LogGroup ends in ":*", which is a wildcard in a pattern;
+# - the ARN of an S3 object holds its key, in which a person may write any character.
+ARN_NOT_CONSTRAINED: Final = frozenset(
+    {
+        "aws_cloudformation_custom_resource",
+        "aws_logs_log_group",
+        "aws_s3_object",
+        "aws_s3_bucket_object",
+    }
+)
+
+
+def template_identity(resource_type: str) -> Identity | None:
+    """The row of a node of a CloudFormation template, by its ThreatCode resource type."""
+    return _BY_TEMPLATE_TYPE.get(resource_type)
+
+
+def plan_identity(resource_type: str) -> Identity | None:
+    """The row of a node of a Terraform plan or ``.tf`` file, by its resource type."""
+    return _BY_PLAN_TYPE.get(resource_type)
+
+
+def arn_colons_of(resource_type: str) -> int | None:
+    """The colons in the ARN of a node of this type, whichever dialect it comes from.
+
+    None when the table does not know the type, when the resource has no ARN, and when
+    the two dialects use the type for resources that differ in it (``aws_iam_policy``):
+    an ARN is promised only where it is true in both.
+    """
+    rows = [
+        row
+        for row in (_BY_TEMPLATE_TYPE.get(resource_type), _BY_PLAN_TYPE.get(resource_type))
+        if row is not None
+    ]
+    counts = {row.arn_colons for row in rows}
+    if len(counts) != 1:
+        return None
+    return counts.pop()

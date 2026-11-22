@@ -11,22 +11,11 @@ from typing import Any
 import pytest
 
 from threatcode.agentcore import access, normalize
-from threatcode.iam import roles
 from threatcode.models.threat import HopKind, ReachCertainty
 
 NOTHING: Any = None
 
 STUBS: list[tuple[str, str, Callable[[], object]]] = [
-    ("ROLES", "attribute_shape", lambda: roles.attribute_shape("aws_iam_role", NOTHING, "Arn")),
-    (
-        "ROLES",
-        "policy_value",
-        lambda: roles.policy_value(NOTHING, NOTHING, roles.ValuePosition.ARN),
-    ),
-    ("ROLES", "node_arn", lambda: roles.node_arn(NOTHING)),
-    ("ROLES", "role_policy", lambda: roles.role_policy(NOTHING, ("policy",), NOTHING)),
-    ("ROLES", "assemble_roles", lambda: roles.assemble_roles(NOTHING)),
-    ("ROLES", "role_facts", lambda: roles.role_facts(NOTHING, NOTHING, NOTHING)),
     (
         "NORMALIZE",
         "normalize",

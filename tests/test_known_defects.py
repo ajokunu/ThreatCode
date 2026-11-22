@@ -6,8 +6,8 @@ should do. Until its defect is fixed a test fails, and carries a strict xfail na
 defect and the plan step that fixes it. When that step lands the test passes, strict xfail
 reports the unexpected pass as a failure, and the step removes the marker.
 
-Plan step 1 fixed defects 1, 3, 4 and 5 and plan step 4 fixed defect 6; their tests carry
-no marker any more and stay as regression tests. Defect 2 is open until plan step 5.
+Plan step 1 fixed defects 1, 3, 4 and 5, plan step 4 fixed defect 6 and plan step 5 fixed
+defect 2; their tests carry no marker any more and stay as regression tests.
 
 The fixtures under ``fixtures/defects`` are not edited once recorded. Where a test needs
 a variant of one, it writes the variant to a temporary directory.
@@ -119,7 +119,7 @@ IAM_TEMPLATE = DEFECTS / "iam_rule_misses.cfn.yml"
 
 def _fired_on_iam_plan(tmp_path: Path) -> set[tuple[str, str]]:
     fired = _fired(_scan_report_or_fail(IAM_PLAN, tmp_path))
-    # The two control resources use the one shape the rules match today
+    # The two control resources use the one shape the rules matched before step 5
     controls = {
         ("IAM_WILDCARD_ACTION", "aws_iam_policy.minified_control"),
         ("IAM_OVERPERMISSIVE_ROLE", "aws_iam_role.minified_control"),
@@ -128,12 +128,6 @@ def _fired_on_iam_plan(tmp_path: Path) -> set[tuple[str, str]]:
     return fired
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="defect 2: IAM_WILDCARD_ACTION and IAM_OVERPERMISSIVE_ROLE never fire on "
-    "CloudFormation; fixed in plan step 5",
-)
 @pytest.mark.parametrize(
     ("rule_id", "address"),
     [
@@ -148,23 +142,12 @@ def test_iam_rules_fire_on_cloudformation(tmp_path: Path, rule_id: str, address:
     assert (rule_id, address) in _fired(report)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason='defect 2: IAM_WILDCARD_ACTION misses a list-form action such as ["*"]; '
-    "fixed in plan step 5",
-)
 def test_iam_wildcard_action_fires_on_list_form_action(tmp_path: Path) -> None:
     fired = _fired_on_iam_plan(tmp_path)
 
     assert ("IAM_WILDCARD_ACTION", "aws_iam_policy.list_form_action") in fired
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="defect 2: IAM_WILDCARD_ACTION misses a role's inline policies; fixed in plan step 5",
-)
 @pytest.mark.parametrize(
     "addresses",
     [
@@ -184,12 +167,6 @@ def test_iam_wildcard_action_fires_on_role_inline_policy(
     assert accepted & fired, f"none of {sorted(accepted)} fired: {sorted(fired)}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason='defect 2: the IAM rules miss policy JSON that is not minified ("Action": "*"); '
-    "fixed in plan step 5",
-)
 @pytest.mark.parametrize(
     ("rule_id", "address"),
     [
@@ -208,12 +185,6 @@ def test_iam_rules_fire_on_pretty_printed_policy_json(
 IAM_TRUST_PLAN = DEFECTS / "iam_trust_principal.plan.json"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason='defect 2: IAM_OVERPERMISSIVE_ROLE misses a trust principal of {"AWS": "*"} or '
-    '{"AWS": ["*"]} with no Condition; fixed in plan step 5',
-)
 @pytest.mark.parametrize(
     "address",
     ["aws_iam_role.aws_wildcard", "aws_iam_role.aws_wildcard_list"],
@@ -224,7 +195,7 @@ def test_iam_overpermissive_role_fires_on_unconditioned_aws_wildcard_principal(
 ) -> None:
     """A trust policy for {"AWS": "*"} with no Condition lets any AWS account assume the role."""
     fired = _fired(_scan_report_or_fail(IAM_TRUST_PLAN, tmp_path))
-    # The control role trusts the bare "*", the one shape the rule matches today
+    # The control role trusts the bare "*", the one shape the rule matched before step 5
     control = ("IAM_OVERPERMISSIVE_ROLE", "aws_iam_role.minified_control")
     _require(
         control in fired, f"the control finding is missing from {IAM_TRUST_PLAN.name}: {fired}"
