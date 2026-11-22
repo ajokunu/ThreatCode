@@ -626,7 +626,7 @@
       },
       {
         "confidence": 1.0,
-        "description": "aws_bedrockagentcore_agent_runtime.ops is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on aws_secretsmanager_secret.ledger, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. aws_bedrockagentcore_agent_runtime.ops -> aws_bedrockagentcore_agent_runtime.ledger: runtime.exec (assume, definite), allowed by bedrock-agentcore:InvokeAgentRuntimeCommand on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P (statement 0 of aws_iam_role_policy.ops#policy); bedrock-agentcore:InvokeAgentRuntimeCommand on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P/runtime-endpoint/* (statement 0 of aws_iam_role_policy.ops#policy). 2. aws_bedrockagentcore_agent_runtime.ledger -> aws_secretsmanager_secret.ledger: secrets.read (access, definite), allowed by secretsmanager:GetSecretValue on arn:aws:secretsmanager:us-east-1:123456789012:secret:finance/ledger-credentials-Q2v8Lm (statement 0 of aws_iam_role.ledger#inline_policy.0.policy).",
+        "description": "aws_bedrockagentcore_agent_runtime.ops is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on aws_secretsmanager_secret.ledger, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. aws_bedrockagentcore_agent_runtime.ops -> aws_bedrockagentcore_agent_runtime.ledger: runtime.exec (assume, definite), allowed by bedrock-agentcore:InvokeAgentRuntimeCommand on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P (statement 0 of aws_iam_role_policy.ops#policy); bedrock-agentcore:InvokeAgentRuntimeCommand on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/ledger_agent-Xq7Rz2Lm9P/runtime-endpoint/* (statement 0 of aws_iam_role_policy.ops#policy). 2. aws_bedrockagentcore_agent_runtime.ledger -> aws_secretsmanager_secret.ledger: secrets.read (access, definite), allowed by secretsmanager:GetSecretValue on arn:aws:secretsmanager:us-east-1:123456789012:secret:finance/ledger-credentials-Q2v8Lm (statement 0 of aws_iam_role_policy.ledger#policy).",
         "id": "fbd73af6d102",
         "metadata": {
           "capability": "secrets.read",
@@ -703,7 +703,7 @@
                 {
                   "action": "secretsmanager:GetSecretValue",
                   "assumptions": [],
-                  "policy": "aws_iam_role.ledger#inline_policy.0.policy",
+                  "policy": "aws_iam_role_policy.ledger#policy",
                   "provenance": "rendered",
                   "resource": "arn:aws:secretsmanager:us-east-1:123456789012:secret:finance/ledger-credentials-Q2v8Lm",
                   "role": "aws_iam_role.ledger",
