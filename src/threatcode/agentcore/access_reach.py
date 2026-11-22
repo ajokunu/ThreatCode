@@ -77,10 +77,13 @@ from threatcode.agentcore.access_adapters import (
     cut_above,
     kind_of,
     spelled,
+    suffix_added,
+    suffix_segment,
     while_it_exists,
 )
 from threatcode.agentcore.access_iam import (
     ASSUME_ROLE,
+    GENERATED_SUFFIX_LENGTH,
     PASS_ROLE,
     ROLE_STEP_BUDGET,
     CallerPin,
@@ -96,7 +99,7 @@ from threatcode.agentcore.access_iam import (
     trusted_principals,
 )
 from threatcode.iam.match import Tri
-from threatcode.iam.policy import Known, OpaquePolicy, PolicyValue
+from threatcode.iam.policy import Known, OpaquePolicy, PolicyValue, Segment
 from threatcode.iam.roles import RoleAssembly, RoleModel, RolePolicy
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode
@@ -323,6 +326,10 @@ class _Asked:
         # The patterns that are confined to a node they matched: grants on that node,
         # however they are spelled, and no wildcard grants of the role
         self.confined: set[PolicyValue] = set()
+        # A secret outside the input that ``name-??????`` names is the target the
+        # pattern writes; by that text, its ARN with a reference for the characters AWS
+        # adds, which is what a pattern is confined to (``RoleReaches._suffixed_outside``)
+        self.suffixed: dict[PolicyValue, PolicyValue] = {}
 
     def listed(self, action: str) -> tuple[Cited, ...]:
         found = self._listed.get(action)
@@ -525,7 +532,7 @@ class _Asked:
             # beside it is a grant on this node, as a reference to it is
             node = target.address if target.kind is TargetKind.NODE else ""
             confined = arn is not None and self.is_confined(
-                pattern, arn, target.resource_kind, node
+                pattern, self.suffixed.get(arn, arn), target.resource_kind, node
             )
             scope = grant_scope(
                 pattern, target, confined=confined, shape=self.questions.shape(pattern)
@@ -1151,6 +1158,11 @@ class RoleReaches:
         wildcard, is the ARN of a resource of the kind (``Questions.is_a``), and the
         pattern is confined to it (``Questions.confined_to``). ``other-*/*`` names no
         one bucket and stays a wildcard.
+
+        A secret is named the same way by its name followed by a hyphen and as many
+        question marks as AWS adds characters there (``_suffixed_outside``):
+        ``secret:other/db-??????`` is the one secret ``other/db``, and it is the
+        resource, written as the pattern writes it.
         """
         read = asked.questions.read(pattern)
         last = read.segments[-1] if read.segments else None
@@ -1163,6 +1175,10 @@ class RoleReaches:
         head = last.text[: min(marks)]
         for kind in kinds:
             form = capability.probe(kind)
+            if form is not None and suffix_added(kind):
+                one = self._suffixed_outside(asked, pattern, form, kind, (*before, Known(head)))
+                if one is not None:
+                    return one
             starts = continued_by(kind)
             if form is None or not starts:
                 continue
@@ -1178,6 +1194,51 @@ class RoleReaches:
                 ):
                     return one
         return None
+
+    def _suffixed_outside(
+        self,
+        asked: _Asked,
+        pattern: PolicyValue,
+        form: PolicyValue,
+        kind: str,
+        stem: tuple[Segment, ...],
+    ) -> PolicyValue | None:
+        """The one resource the input does not create that ``name-??????`` names; else None.
+
+        ``stem`` is the pattern up to its first wildcard. The pattern is that and the
+        question marks for the characters AWS adds, and nothing else; the stem ends in
+        the hyphen they follow, is the start of the ARN of a resource of the kind
+        (the stem and a sample of those characters is one, as ``external_kind`` reads a
+        literal ARN: ``Questions.names`` does not rule it out), and the
+        pattern is confined to the resource whose ARN is the stem and those characters
+        (``Questions.confined_to``, which reads them from ``suffix_segment``). A
+        pattern that was confined to a node already is about that node. The resource
+        is returned as the pattern writes it, which is its one name.
+        """
+        if pattern in asked.confined:
+            return None
+        read = asked.questions.read(pattern)
+        if read.segments[: len(stem) - 1] != stem[:-1]:
+            return None
+        last = read.segments[-1]
+        head = stem[-1]
+        if not (
+            isinstance(last, Known)
+            and isinstance(head, Known)
+            and head.text.endswith("-")
+            and last.text == head.text + "?" * GENERATED_SUFFIX_LENGTH
+        ):
+            return None
+        sample = PolicyValue.of(*stem, "x" * GENERATED_SUFFIX_LENGTH)
+        if self._node_spelled(sample) or (
+            asked.questions.names(sample, form, asked.budget) is Tri.NO
+        ):
+            return None
+        whole = PolicyValue((*stem, suffix_segment(_OUTSIDE)))
+        if not asked.is_confined(pattern, whole, kind):
+            return None
+        asked.suffixed[pattern] = whole
+        return pattern
 
     # -- the role-level grant -----------------------------------------------------------------
 
@@ -1269,13 +1330,13 @@ class RoleReaches:
                 return cited.certainty, cited.evidence(str(pattern)), None
             if kind is PatternKind.LITERAL:
                 if form is not None and form.shared and questions.is_a(pattern, form.arn, budget):
-                    return cited.certainty, cited.evidence(str(pattern)), None
+                    return self._in_its_partition(asked, cited, pattern)
                 continue
             if kind is not PatternKind.GLOB or self._confined_to_a_node(asked, pattern):
                 continue
             named = Tri.MAYBE if form is None else questions.names(pattern, form.arn, budget)
             if named is Tri.YES:
-                return cited.certainty, cited.evidence(str(pattern)), None
+                return self._in_its_partition(asked, cited, pattern)
             if named is Tri.MAYBE and undecided is None:
                 undecided = pattern
         if undecided is None:
@@ -1284,6 +1345,22 @@ class RoleReaches:
         # says of itself: it goes on the finding, beside the open points of the catalog
         certainty = weakest_certainty((cited.certainty, ReachCertainty.CONDITIONAL))
         return certainty, cited.evidence(str(undecided)), _may_name(undecided)
+
+    @staticmethod
+    def _in_its_partition(
+        asked: _Asked, cited: Cited, pattern: PolicyValue
+    ) -> tuple[ReachCertainty, GrantEvidence, PathAssumption | None]:
+        """A statement that names resources of a kind by ``pattern``, as sure as it is.
+
+        As sure as the statement, unless the pattern writes out a partition the input
+        does not bind: it then grants something only if the input is deployed there,
+        which is conditional and named (``Questions.partition_taken``).
+        """
+        taken = asked.questions.partition_taken(pattern)
+        if taken is None:
+            return cited.certainty, cited.evidence(str(pattern)), None
+        certainty = weakest_certainty((cited.certainty, ReachCertainty.CONDITIONAL))
+        return certainty, cited.evidence(str(pattern)), taken
 
     def _unscoped(
         self, asked: _Asked, action: str, forms: Sequence[_Form] | None
@@ -1402,6 +1479,10 @@ _NOT_FOR_CERTAIN: Final = PathAssumption(
     "",
     "The statements of the role do not show for certain that the grant holds.",
 )
+
+# The address the characters AWS adds to the name of a resource outside the input are
+# read under (``access_adapters.suffix_segment``): no node of the input has it
+_OUTSIDE: Final = "<outside the input>"
 
 _ROLE_FORMS: list[tuple[_Form, ...] | None] = []
 

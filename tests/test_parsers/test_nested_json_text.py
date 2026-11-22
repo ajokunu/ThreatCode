@@ -156,18 +156,31 @@ def _with_surrogate(document: str) -> str:
     return json.dumps(data)
 
 
-# Where JSON text sits in each kind of input: fixture, file, key, and whether a role
-# that holds the document must be listed as not evaluable (None: not asserted). In
-# passrole_privesc the trust policy of the role that is passed is unreadable either way
-# and nothing is listed for it today, which is a defect of role assembly or the access
-# analysis, not of the decode; here the surrogate is held only to the outcome for text
-# that is not JSON.
+# Where JSON text sits in each kind of input: fixture, file, key, and the roles that
+# hold such a document and that the access analysis reads, each of which is listed as
+# not evaluated in full. The input holds every one of these documents, so each entry
+# is of the class that leaves the scan incomplete.
 NESTED_POSITIONS = [
-    ("permissions_boundary", "template.json", "PolicyDocument", True),
-    ("passrole_privesc", "template.json", "AssumeRolePolicyDocument", None),
-    ("lambda_target_modify", "template.json", "AssumeRolePolicyDocument", True),
-    ("shared_wildcard_role", "plan.json", "policy", True),
-    ("shared_wildcard_role", "plan.json", "assume_role_policy", True),
+    ("permissions_boundary", "template.json", "PolicyDocument", ["AgentRoleF4A42D6B"]),
+    (
+        "passrole_privesc",
+        "template.json",
+        "AssumeRolePolicyDocument",
+        ["LedgerPipelineRole356E1380"],
+    ),
+    (
+        "lambda_target_modify",
+        "template.json",
+        "AssumeRolePolicyDocument",
+        ["OrderLookupServiceRoleC8B7C448"],
+    ),
+    ("shared_wildcard_role", "plan.json", "policy", ["aws_iam_role.agent"]),
+    (
+        "shared_wildcard_role",
+        "plan.json",
+        "assume_role_policy",
+        ["aws_iam_role.agent", "aws_iam_role.reports_interpreter"],
+    ),
 ]
 
 
@@ -190,9 +203,9 @@ def _input(tmp_path: Path, fixture: str, name: str, key: str, how: str) -> Path:
     return path
 
 
-def _scan(path: Path, output_format: str, out: Path) -> Any:
+def _scan(path: Path, output_format: str, out: Path, *options: str) -> Any:
     result = CliRunner().invoke(
-        cli, ["scan", str(path), "--no-llm", "-f", output_format, "-o", str(out)]
+        cli, ["scan", str(path), "--no-llm", "-f", output_format, "-o", str(out), *options]
     )
     assert result.exception is None or isinstance(result.exception, SystemExit), result.exception
     assert "Traceback" not in result.output
@@ -201,7 +214,7 @@ def _scan(path: Path, output_format: str, out: Path) -> Any:
 
 @pytest.mark.parametrize(("fixture", "name", "key", "listed"), NESTED_POSITIONS)
 def test_a_surrogate_in_nested_json_is_an_unreadable_document(
-    tmp_path: Path, fixture: str, name: str, key: str, listed: bool | None
+    tmp_path: Path, fixture: str, name: str, key: str, listed: list[str]
 ) -> None:
     outcomes: dict[str, tuple[int, list[tuple[str, str]], int]] = {}
     for how in ("surrogate", "not_json"):
@@ -218,51 +231,96 @@ def test_a_surrogate_in_nested_json_is_an_unreadable_document(
             len(report["threats"]),
         )
     assert outcomes["surrogate"] == outcomes["not_json"]
-    # The document is not dropped in silence: the role it belongs to is listed
-    if listed is not None:
-        assert bool(outcomes["surrogate"][1]) is listed
+    # The document is not dropped in silence: the role it belongs to is listed, and the
+    # scan is incomplete
+    code, entries, _ = outcomes["surrogate"]
+    assert entries == [(role, "policy_unreadable") for role in listed]
+    assert code == EXIT_INCOMPLETE
+
+
+# The role of runtime_exec that the unreadable policy belongs to, the policy, and how
+# the scan names them. The input holds the document and it cannot be read: the role is
+# not evaluated in full, under a reason of the class that leaves the scan incomplete.
+ROLE = "OpsAgentRole123AD4A9"
+POLICY = "OpsAgentRoleDefaultPolicy5478E692"
+REASON = "policy_unreadable"
+# What the scan exits with: incomplete (3), and with --allow-unanalyzed what its
+# findings give (1, since runtime_exec has findings)
+EXIT_INCOMPLETE = 3
+EXIT_FINDINGS = 1
+# The ATT&CK layer lists an entry of what was not evaluated as its address, kind and
+# reason (``threatcode.formatters.coverage``), without the detail that names the policy
+NAMES_NO_POLICY = frozenset({"matrix"})
+
+
+def _reproduction(tmp_path: Path, file: str) -> Path:
+    """The review's input: the runtime_exec policy given as text with a Sid escape."""
+    data = json.loads((FIXTURES / "runtime_exec" / "template.json").read_text(encoding="utf-8"))
+    policies = [
+        address
+        for address, resource in data["Resources"].items()
+        if resource["Type"] == "AWS::IAM::Policy"
+    ]
+    assert policies == [POLICY]
+    data["Resources"][POLICY]["Properties"]["PolicyDocument"] = SURROGATE_DOCUMENT
+    assert data["Resources"][POLICY]["Properties"]["Roles"] == [{"Ref": ROLE}]
+    path = tmp_path / file
+    text = json.dumps(data) if file.endswith(".json") else yaml.safe_dump(data)
+    path.write_text(text, encoding="ascii")
+    return path
+
+
+def _assert_the_role_and_the_policy_are_named(text: str, output_format: str) -> None:
+    assert ROLE in text
+    if output_format in NAMES_NO_POLICY:
+        assert f"{ROLE} (role, {REASON.replace('_', ' ')})" in text
+    else:
+        assert f"{POLICY}#PolicyDocument is in the input and cannot be read" in text
+    if output_format == "json":
+        report = json.loads(text)
+        assert [
+            (entry["address"], entry["kind"], entry["reason"], entry["reason_class"])
+            for entry in report["not_evaluable"]
+        ] == [(ROLE, "role", REASON, "input_not_analyzed")]
+        assert POLICY in report["not_evaluable"][0]["detail"]
 
 
 @pytest.mark.parametrize("output_format", _scan_formats())
 def test_the_reported_reproduction_writes_a_report_in_every_format(
     tmp_path: Path, output_format: str
 ) -> None:
-    """The review's input: the runtime_exec policy given as text with a Sid escape."""
-    data = json.loads((FIXTURES / "runtime_exec" / "template.json").read_text(encoding="utf-8"))
-    policies = [
-        resource
-        for resource in data["Resources"].values()
-        if resource["Type"] == "AWS::IAM::Policy"
-    ]
-    assert len(policies) == 1
-    policies[0]["Properties"]["PolicyDocument"] = SURROGATE_DOCUMENT
-    path = tmp_path / "template.json"
-    path.write_text(json.dumps(data), encoding="ascii")
+    path = _reproduction(tmp_path, "template.json")
     out = tmp_path / "report.out"
 
     result = _scan(path, output_format, out)
 
-    assert result.exit_code == 1, result.output
+    assert result.exit_code == EXIT_INCOMPLETE, result.output
     text = out.read_bytes().decode("utf-8")
-    assert "ud800" not in text and "�" not in text
+    assert "ud800" not in text and "\ufffd" not in text
     assert "1 role not evaluable" in result.stderr
+    assert f"1 role could not be evaluated: {ROLE} ({REASON})" in result.stderr
     if output_format in ("json", "sarif", "bitbucket", "matrix"):
         _strict_strings(json.loads(text))
+    _assert_the_role_and_the_policy_are_named(text, output_format)
+
+    allowed = tmp_path / "allowed.out"
+    result = _scan(path, output_format, allowed, "--allow-unanalyzed")
+
+    assert result.exit_code == EXIT_FINDINGS, result.output
+    _assert_the_role_and_the_policy_are_named(allowed.read_bytes().decode("utf-8"), output_format)
 
 
 def test_the_same_policy_text_in_yaml_is_unreadable_too(tmp_path: Path) -> None:
-    data = json.loads((FIXTURES / "runtime_exec" / "template.json").read_text(encoding="utf-8"))
-    for resource in data["Resources"].values():
-        if resource["Type"] == "AWS::IAM::Policy":
-            resource["Properties"]["PolicyDocument"] = SURROGATE_DOCUMENT
-    path = tmp_path / "template.yml"
-    path.write_text(yaml.safe_dump(data), encoding="ascii")
+    path = _reproduction(tmp_path, "template.yml")
     out = tmp_path / "report.md"
 
     result = _scan(path, "markdown", out)
 
-    assert result.exit_code == 1, result.output
+    assert result.exit_code == EXIT_INCOMPLETE, result.output
     assert "1 role not evaluable" in result.stderr
+    assert f"1 role could not be evaluated: {ROLE} ({REASON})" in result.stderr
+    _assert_the_role_and_the_policy_are_named(out.read_text(encoding="utf-8"), "markdown")
+    assert _scan(path, "markdown", out, "--allow-unanalyzed").exit_code == EXIT_FINDINGS
 
 
 # -- Surrogate pairs in YAML ---------------------------------------------------------------
@@ -332,7 +390,10 @@ def test_a_terraform_file_with_surrogate_escapes(tmp_path: Path, output_format: 
 
     result = _scan(path, output_format, out)
 
-    assert result.exit_code in (0, 1), result.output
+    # The bucket has findings; the role runs no agent, so the access analysis reads none
+    # of its policies and nothing is listed as not evaluated
+    assert result.exit_code == EXIT_FINDINGS, result.output
+    assert "not evaluable" not in result.stderr
     text = out.read_bytes().decode("utf-8")
     assert "\ufffd" not in text
     if output_format in ("json", "sarif", "bitbucket", "matrix"):

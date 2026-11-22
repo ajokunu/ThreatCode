@@ -63,6 +63,13 @@ it is not evaluated in full: what a transform generates lies outside the input
 (``REWRITTEN_BY_TRANSFORM``), a module that was not read is input that was not analyzed
 (``RESOLUTION_TRUNCATED``).
 
+A policy that cannot be read is filed under the reason of its part (``POLICY_OPAQUE``,
+``TRUST_POLICY_OPAQUE``, ``BOUNDARY_OPAQUE``) when the input does not hold its text: a
+value known only after apply, text built around references, a document a condition of
+the template decides, one rebuilt from a data source. When the input holds the document
+itself and it cannot be read, the input is there and was not analyzed: that is
+``POLICY_UNREADABLE`` (``read_policy`` decides it, ``why_opaque`` files it).
+
 A resource that exists only under a condition (``InfraNode.existence``, the ``Condition``
 of a CloudFormation resource) says what it says only while it is there. The policy such a
 resource attaches to a role, and that such a resource runs as a role, are conditional,
@@ -128,6 +135,7 @@ from threatcode.iam.roles import (
     policy_value,
     role_policy,
 )
+from threatcode.ir import policy_documents as ir_documents
 from threatcode.ir import values as ir
 from threatcode.models.report import NotEvaluable, NotEvaluableKind, NotEvaluableReason
 from threatcode.models.threat import (
@@ -507,7 +515,7 @@ class _Assembler:
         key = (node.id, path)
         found = self._policies.get(key)
         if found is None:
-            found = self._policies[key] = role_policy(node, path, self.graph)
+            found = self._policies[key] = read_policy(node, path, self.graph)
             self.held.setdefault(node.id, []).append(found)
         return found
 
@@ -525,7 +533,7 @@ class _Assembler:
         if isinstance(policy.document, OpaquePolicy):
             self.gap(
                 role,
-                _why_opaque(policy.document, NotEvaluableReason.POLICY_OPAQUE),
+                why_opaque(policy, NotEvaluableReason.POLICY_OPAQUE),
                 f"{policy.label}: {policy.document.reason}",
             )
 
@@ -1230,11 +1238,11 @@ class _Assembler:
         if cut:
             trust_policy = self._unread(role, trust_path, cut)
         else:
-            trust_policy = role_policy(role, trust_path, self.graph)
+            trust_policy = read_policy(role, trust_path, self.graph)
         if isinstance(trust_policy.document, OpaquePolicy):
             self.gap(
                 role.id,
-                _why_opaque(trust_policy.document, NotEvaluableReason.TRUST_POLICY_OPAQUE),
+                why_opaque(trust_policy, NotEvaluableReason.TRUST_POLICY_OPAQUE),
                 f"{trust_policy.label}: {trust_policy.document.reason}",
             )
         boundary = None if cut else self._boundary(role)
@@ -1284,7 +1292,7 @@ class _Assembler:
         found = self.named(role, path, value, policy=True)
         reason = "the permissions boundary cannot be resolved to one policy"
         why = NotEvaluableReason.BOUNDARY_OPAQUE
-        over_limit = False
+        over_limit = stated = False
         if len(found) == 1 and len(found[0].links) == 1:
             link = found[0].links[0]
             node = self.graph.get_node(link.address)
@@ -1293,8 +1301,8 @@ class _Assembler:
                 read = self.policy(node, (shape.document,))
                 if isinstance(read.document, OpaquePolicy):
                     reason = f"{read.label}: {read.document.reason}"
-                    why = _why_opaque(read.document, why)
-                    over_limit = read.document.over_limit
+                    why = why_opaque(read, why)
+                    over_limit, stated = read.document.over_limit, read.stated
                 elif link.assumptions or read.assumptions:
                     # A boundary that is assumed must not take away what the one that is
                     # deployed may allow: it only caps
@@ -1318,7 +1326,7 @@ class _Assembler:
             )
         self.gap(role.id, why, reason)
         unread = OpaquePolicy(reason, label, over_limit=over_limit)
-        return RolePolicy(label, PolicyProvenance.OPAQUE, unread, role.id, path)
+        return RolePolicy(label, PolicyProvenance.OPAQUE, unread, role.id, path, stated=stated)
 
 
 def _holds_no_deny(policy: RolePolicy | None) -> bool:
@@ -1414,14 +1422,125 @@ _UNSEEN_WHY: Final[Mapping[NotEvaluableReason, str]] = MappingProxyType(
 )
 
 
-def _why_opaque(document: OpaquePolicy, otherwise: NotEvaluableReason) -> NotEvaluableReason:
+def why_opaque(policy: RolePolicy, otherwise: NotEvaluableReason) -> NotEvaluableReason:
     """Why a policy that could not be read leaves its role not evaluable.
 
     A policy over a size cap of the evaluator is there in full and was not analyzed:
-    that is a limit of the evaluation. Any other one is ``otherwise``: what it says
-    is not in the input.
+    that is a limit of the evaluation. A document the input holds itself and that
+    cannot be read (``RolePolicy.stated``, which ``read_policy`` decides) is input that
+    was not analyzed: ``POLICY_UNREADABLE``. Any other one is ``otherwise``, the reason
+    of its part: what it says is not in the input. This is the one place that makes
+    the choice; the access analysis asks it as well, for the entry it writes in place
+    of the one filed here.
     """
-    return NotEvaluableReason.EVALUATION_LIMIT if document.over_limit else otherwise
+    document = policy.document
+    if isinstance(document, OpaquePolicy) and document.over_limit:
+        return NotEvaluableReason.EVALUATION_LIMIT
+    if policy.stated:
+        return NotEvaluableReason.POLICY_UNREADABLE
+    return otherwise
+
+
+def read_policy(node: InfraNode, attribute: AttributePath, graph: InfraGraph) -> RolePolicy:
+    """The policy at ``attribute`` of ``node``, with whether the input holds its document.
+
+    It is read as ``threatcode.iam.roles.role_policy`` reads it. When it cannot be read
+    and the input holds the document itself, ``RolePolicy.stated`` is True: text that
+    is no JSON or no policy (``MALFORMED_POLICY``), or a document the input states that
+    AWS refuses whatever the values the input leaves open turn out to be
+    (``_refused_as_stated``). A document over a size cap of the evaluator has a reason
+    of its own and is not marked. The decision is read from the kinds of document the
+    resolver tells apart (``threatcode.ir.policy_documents``) and from the shape of the
+    document, never from the words of a reason. Every policy the role assembly reads
+    from a node is read here, and so is every resource policy the access analysis
+    reads; an opaque policy that stands for what the input does not show is made
+    elsewhere and is never marked.
+    """
+    policy = role_policy(node, attribute, graph)
+    document = policy.document
+    if (
+        isinstance(document, OpaquePolicy)
+        and not document.over_limit
+        and not document.allow_only
+        and _stated(node.policy_document(attribute))
+    ):
+        return replace(policy, stated=True)
+    return policy
+
+
+def _stated(found: ir_documents.PolicyDocument | None) -> bool:
+    """Whether the input holds a document itself, and AWS refuses it as it stands.
+
+    True for text that is no policy document (``MALFORMED_POLICY``) and for a document
+    the input states that is refused whatever its open values are
+    (``_refused_as_stated``). For a choice between documents that holds when it holds
+    for every one of them that is set. A document that was rebuilt from a data source
+    is what is probably deployed and not what the input holds; an attribute that is not
+    set states nothing.
+    """
+    options = found.options if isinstance(found, ir_documents.DocumentChoice) else (found,)
+    stated = False
+    for option in options:
+        if option is None:
+            continue
+        if isinstance(option, ir_documents.OpaqueDocument):
+            if option.reason is not ir.UnknownReason.MALFORMED_POLICY:
+                return False
+        elif isinstance(option, ir_documents.RenderedDocument):
+            if not _refused_as_stated(option.document):
+                return False
+        else:
+            return False
+        stated = True
+    return stated
+
+
+# The elements of a document and of a statement that have to be known text for the
+# refusal of a document to be the input's own: the parser does not take an open value
+# in either ("Version is an unresolved value", "Effect is an unresolved value", in
+# ``threatcode.iam.policy``), so there the refusal may be the open value's.
+_KNOWN_FOR_A_REFUSAL: Final = frozenset({"Version", "Effect"})
+
+
+def _refused_as_stated(document: ir.Value) -> bool:
+    """Whether a rendered document that could not be read is refused for what it states.
+
+    The document reaches the parser as a tree when nothing keeps it from being read so
+    (``threatcode.iam.documents``): no list or mapping in it is open and no condition of
+    the template chooses a part of it. A value the input leaves open (a parameter, an
+    import, a value known after apply) is then handed to the parser as an open value,
+    which it takes wherever a string or a list of strings belongs, and next to which it
+    trusts no text that a value may complete (a ``${`` the value may close). So the
+    refusal is of what the input states, whatever the open values turn out to be,
+    unless an open value stands where the parser does not take one: as the ``Version``
+    or an ``Effect``, or as a whole statement. A value that reads another resource of
+    the same input is handed over the same way, and is judged alike.
+    """
+    stack: list[tuple[ir.Value | None, bool]] = [(document, False)]
+    while stack:
+        current, must_be_text = stack.pop()
+        if current is None:
+            continue
+        if isinstance(current, ir.Scalar):
+            if must_be_text and not all(
+                isinstance(segment, ir.Literal) for segment in current.segments
+            ):
+                return False
+        elif isinstance(current, ir.ListValue):
+            if current.rest is not None:
+                return False
+            stack.extend((item, must_be_text) for item in current.items)
+        elif isinstance(current, ir.MapValue):
+            if current.rest is not None:
+                return False
+            top = current is document
+            stack.extend(
+                (child, key in _KNOWN_FOR_A_REFUSAL or (top and key == "Statement"))
+                for key, child in current.entries
+            )
+        else:
+            return False
+    return True
 
 
 def _whole_reason(unresolved: ir.Unknown | None) -> NotEvaluableReason:

@@ -124,6 +124,7 @@ class TestShapes:
         class Scope:
             kind: Kind = Kind.IT
             reference: str = "node:MemoryA#id"
+            suffix: PolicyValue = PolicyValue.of("/*")
 
         monkeypatch.setattr(access_iam.iam, "classify_resource", lambda pattern: Scope())
 
@@ -411,14 +412,21 @@ class TestTwoNodesAreTwoResources:
 
         assert paths_of(analysis) == {direct("Agent", "MemoryB", "access", "memory.read")}
 
-    def test_a_deny_on_what_lies_under_one_node_leaves_the_others_definite(self) -> None:
+    def test_a_deny_on_the_arn_of_one_node_and_more_leaves_that_node_definite(self) -> None:
+        """The ARN of a memory followed by ``/`` names nothing under it, and not the memory.
+
+        Nothing lies under a memory in the ARN formats of the service
+        (``access_adapters.continued_by``), so ``${MemoryA}/*`` is a glob: it is whatever
+        a memory id with a slash would be, which may be another memory as far as the
+        matcher can tell, but never MemoryA itself, whose ARN ends where it goes on.
+        """
         analysis = run(
             self.stack(allow(READ, [pattern(AC, "memory/*")]), deny(READ, [under(MEMORY_A, "/*")]))
         )
 
         assert paths_of(analysis) == {
             direct("Agent", "MemoryA", "access", "memory.read"),
-            direct("Agent", "MemoryB", "access", "memory.read"),
+            direct("Agent", "MemoryB", "access", "memory.read", "conditional"),
         }
 
     def test_a_boundary_scoped_to_one_node_voids_the_grant_on_the_others(self) -> None:
