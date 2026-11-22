@@ -1,13 +1,14 @@
 # ThreatCode Threat Model Report
 
 **Scanned resources:** 36
-**Total threats:** 40
+**Total threats:** 41
 **Timestamp:** 2026-01-01T00:00:00+00:00
 
 ## Summary
 
 | Severity | Count |
 |----------|-------|
+| :red_circle: Critical | 1 |
 | :orange_circle: High | 3 |
 | :yellow_circle: Medium | 24 |
 | :blue_circle: Low | 13 |
@@ -159,6 +160,15 @@ The SQS queue does not have a dead-letter queue configured. Failed messages will
 > **Mitigation:** Configure a dead-letter queue for failed message handling.
 
 ## Elevation Of Privilege
+
+### :red_circle: IAM policy with wildcard actions
+
+**Severity:** Critical | **Resource:** `AuditLogAdminRole` | **Source:** rule
+**MITRE ATT&CK:** T1078.004
+
+The IAM policy grants wildcard \(*\) actions, providing unrestricted access to AWS services. This violates least privilege and could allow an attacker to escalate privileges across the account.
+
+> **Mitigation:** Replace wildcard actions with specific, scoped actions following the principle of least privilege. Use AWS Access Analyzer to identify required permissions.
 
 ### :yellow_circle: Lambda function not attached to VPC
 

@@ -191,6 +191,7 @@
     "input_file": "tests/fixtures/realistic/04_aws_java_microservices.json",
     "scanned_resources": 34,
     "summary": {
+      "critical": 1,
       "high": 7,
       "low": 1,
       "medium": 12
@@ -662,6 +663,41 @@
       },
       {
         "confidence": 1.0,
+        "description": "The IAM policy grants wildcard (*) actions, providing unrestricted access to AWS services. This violates least privilege and could allow an attacker to escalate privileges across the account.\n",
+        "id": "f92827427915",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0001",
+              "TA0003",
+              "TA0004",
+              "TA0005"
+            ],
+            "techniques": [
+              "T1078.004"
+            ]
+          }
+        },
+        "mitigation": "Replace wildcard actions with specific, scoped actions following the principle of least privilege. Use AWS Access Analyzer to identify required permissions.\n",
+        "mitre_tactics": [
+          "TA0001",
+          "TA0003",
+          "TA0004",
+          "TA0005"
+        ],
+        "mitre_techniques": [
+          "T1078.004"
+        ],
+        "resource_address": "aws_iam_role.payment_service_task_role",
+        "resource_type": "aws_iam_role",
+        "rule_id": "IAM_WILDCARD_ACTION",
+        "severity": "critical",
+        "source": "rule",
+        "stride_category": "elevation_of_privilege",
+        "title": "IAM policy with wildcard actions"
+      },
+      {
+        "confidence": 1.0,
         "description": "The EC2 instance is configured with a public IP address, directly exposing it to internet traffic. This increases the attack surface significantly.\n",
         "id": "91e316cf5d2e",
         "metadata": {
@@ -770,6 +806,6 @@
         "title": "Trust boundary crossing: dmz -> private"
       }
     ],
-    "total_threats": 20
+    "total_threats": 21
   }
 }

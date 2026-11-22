@@ -110,6 +110,31 @@
               }
             },
             {
+              "id": "IAM_WILDCARD_ACTION",
+              "name": "IamPolicyWithWildcardActions",
+              "shortDescription": {
+                "text": "IAM policy with wildcard actions"
+              },
+              "fullDescription": {
+                "text": "The IAM policy grants wildcard (*) actions, providing unrestricted access to AWS services. This violates least privilege and could allow an attacker to escalate privileges across the account."
+              },
+              "help": {
+                "text": "Replace wildcard actions with specific, scoped actions following the principle of least privilege. Use AWS Access Analyzer to identify required permissions.",
+                "markdown": "**Mitigation**: Replace wildcard actions with specific, scoped actions following the principle of least privilege. Use AWS Access Analyzer to identify required permissions."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1078.004"
+                ]
+              }
+            },
+            {
               "id": "DYNAMODB_NO_ENCRYPTION",
               "name": "DynamodbTableWithoutEncryption",
               "shortDescription": {
@@ -748,8 +773,39 @@
           }
         },
         {
-          "ruleId": "DYNAMODB_NO_ENCRYPTION",
+          "ruleId": "IAM_WILDCARD_ACTION",
           "ruleIndex": 4,
+          "level": "error",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] IAM policy with wildcard actions\n\nThe IAM policy grants wildcard (*) actions, providing unrestricted access to AWS services. This violates least privilege and could allow an attacker to escalate privileges across the account.\n\nResource: AuditLogAdminRole (aws_iam_role)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AuditLogAdminRole",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AuditLogAdminRole",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "critical",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role"
+          }
+        },
+        {
+          "ruleId": "DYNAMODB_NO_ENCRYPTION",
+          "ruleIndex": 5,
           "level": "warning",
           "message": {
             "text": "[INFORMATION_DISCLOSURE] DynamoDB table without encryption\n\nThe DynamoDB table does not use KMS encryption.\n\nResource: UsersTable (aws_dynamodb_table)"
@@ -780,7 +836,7 @@
         },
         {
           "ruleId": "DYNAMODB_NO_PITR",
-          "ruleIndex": 5,
+          "ruleIndex": 6,
           "level": "warning",
           "message": {
             "text": "[DENIAL_OF_SERVICE] DynamoDB without point-in-time recovery\n\nPoint-in-time recovery is not enabled for the DynamoDB table.\n\nResource: UsersTable (aws_dynamodb_table)"
@@ -811,7 +867,7 @@
         },
         {
           "ruleId": "DYNAMODB_NO_AUTOSCALING",
-          "ruleIndex": 6,
+          "ruleIndex": 7,
           "level": "note",
           "message": {
             "text": "[DENIAL_OF_SERVICE] DynamoDB without auto scaling\n\nThe DynamoDB table does not have auto scaling configured.\n\nResource: UsersTable (aws_dynamodb_table)"
@@ -842,7 +898,7 @@
         },
         {
           "ruleId": "DYNAMODB_NO_ENCRYPTION",
-          "ruleIndex": 4,
+          "ruleIndex": 5,
           "level": "warning",
           "message": {
             "text": "[INFORMATION_DISCLOSURE] DynamoDB table without encryption\n\nThe DynamoDB table does not use KMS encryption.\n\nResource: TransactionsTable (aws_dynamodb_table)"
@@ -873,7 +929,7 @@
         },
         {
           "ruleId": "DYNAMODB_NO_PITR",
-          "ruleIndex": 5,
+          "ruleIndex": 6,
           "level": "warning",
           "message": {
             "text": "[DENIAL_OF_SERVICE] DynamoDB without point-in-time recovery\n\nPoint-in-time recovery is not enabled for the DynamoDB table.\n\nResource: TransactionsTable (aws_dynamodb_table)"
@@ -904,7 +960,7 @@
         },
         {
           "ruleId": "DYNAMODB_NO_AUTOSCALING",
-          "ruleIndex": 6,
+          "ruleIndex": 7,
           "level": "note",
           "message": {
             "text": "[DENIAL_OF_SERVICE] DynamoDB without auto scaling\n\nThe DynamoDB table does not have auto scaling configured.\n\nResource: TransactionsTable (aws_dynamodb_table)"
@@ -935,7 +991,7 @@
         },
         {
           "ruleId": "DYNAMODB_NO_ENCRYPTION",
-          "ruleIndex": 4,
+          "ruleIndex": 5,
           "level": "warning",
           "message": {
             "text": "[INFORMATION_DISCLOSURE] DynamoDB table without encryption\n\nThe DynamoDB table does not use KMS encryption.\n\nResource: AuditLogTable (aws_dynamodb_table)"
@@ -966,7 +1022,7 @@
         },
         {
           "ruleId": "DYNAMODB_NO_PITR",
-          "ruleIndex": 5,
+          "ruleIndex": 6,
           "level": "warning",
           "message": {
             "text": "[DENIAL_OF_SERVICE] DynamoDB without point-in-time recovery\n\nPoint-in-time recovery is not enabled for the DynamoDB table.\n\nResource: AuditLogTable (aws_dynamodb_table)"
@@ -997,7 +1053,7 @@
         },
         {
           "ruleId": "DYNAMODB_NO_AUTOSCALING",
-          "ruleIndex": 6,
+          "ruleIndex": 7,
           "level": "note",
           "message": {
             "text": "[DENIAL_OF_SERVICE] DynamoDB without auto scaling\n\nThe DynamoDB table does not have auto scaling configured.\n\nResource: AuditLogTable (aws_dynamodb_table)"
@@ -1214,7 +1270,7 @@
         },
         {
           "ruleId": "SNS_NO_ENCRYPTION",
-          "ruleIndex": 7,
+          "ruleIndex": 8,
           "level": "warning",
           "message": {
             "text": "[INFORMATION_DISCLOSURE] SNS topic without encryption\n\nThe SNS topic is not encrypted with KMS.\n\nResource: AlertsTopic (aws_sns_topic)"
@@ -1245,7 +1301,7 @@
         },
         {
           "ruleId": "SNS_NO_HTTPS",
-          "ruleIndex": 8,
+          "ruleIndex": 9,
           "level": "warning",
           "message": {
             "text": "[INFORMATION_DISCLOSURE] SNS topic subscription without HTTPS\n\nSNS subscriptions should enforce HTTPS for delivery.\n\nResource: AlertsTopic (aws_sns_topic)"
@@ -1276,7 +1332,7 @@
         },
         {
           "ruleId": "S3_NO_ENCRYPTION",
-          "ruleIndex": 9,
+          "ruleIndex": 10,
           "level": "error",
           "message": {
             "text": "[INFORMATION_DISCLOSURE] S3 bucket without server-side encryption\n\nThe S3 bucket does not have server-side encryption configured. Data at rest may be accessible if storage media is compromised.\n\nResource: StatementsBucket (aws_s3_bucket)"
@@ -1307,7 +1363,7 @@
         },
         {
           "ruleId": "S3_NO_VERSIONING",
-          "ruleIndex": 10,
+          "ruleIndex": 11,
           "level": "warning",
           "message": {
             "text": "[TAMPERING] S3 bucket without versioning\n\nThe S3 bucket does not have versioning enabled. Without versioning, deleted or overwritten objects cannot be recovered, and tampering is harder to detect.\n\nResource: StatementsBucket (aws_s3_bucket)"
@@ -1338,7 +1394,7 @@
         },
         {
           "ruleId": "S3_NO_LOGGING",
-          "ruleIndex": 11,
+          "ruleIndex": 12,
           "level": "warning",
           "message": {
             "text": "[REPUDIATION] S3 bucket without access logging\n\nThe S3 bucket does not have access logging configured. Without logging, unauthorized access attempts cannot be detected and actions cannot be attributed to specific actors.\n\nResource: StatementsBucket (aws_s3_bucket)"
@@ -1369,7 +1425,7 @@
         },
         {
           "ruleId": "S3_NO_ENCRYPTION",
-          "ruleIndex": 9,
+          "ruleIndex": 10,
           "level": "error",
           "message": {
             "text": "[INFORMATION_DISCLOSURE] S3 bucket without server-side encryption\n\nThe S3 bucket does not have server-side encryption configured. Data at rest may be accessible if storage media is compromised.\n\nResource: PartnerDocsBucket (aws_s3_bucket)"
@@ -1400,7 +1456,7 @@
         },
         {
           "ruleId": "S3_NO_VERSIONING",
-          "ruleIndex": 10,
+          "ruleIndex": 11,
           "level": "warning",
           "message": {
             "text": "[TAMPERING] S3 bucket without versioning\n\nThe S3 bucket does not have versioning enabled. Without versioning, deleted or overwritten objects cannot be recovered, and tampering is harder to detect.\n\nResource: PartnerDocsBucket (aws_s3_bucket)"
@@ -1431,7 +1487,7 @@
         },
         {
           "ruleId": "S3_NO_LOGGING",
-          "ruleIndex": 11,
+          "ruleIndex": 12,
           "level": "warning",
           "message": {
             "text": "[REPUDIATION] S3 bucket without access logging\n\nThe S3 bucket does not have access logging configured. Without logging, unauthorized access attempts cannot be detected and actions cannot be attributed to specific actors.\n\nResource: PartnerDocsBucket (aws_s3_bucket)"
@@ -1462,7 +1518,7 @@
         },
         {
           "ruleId": "S3_NO_ENCRYPTION",
-          "ruleIndex": 9,
+          "ruleIndex": 10,
           "level": "error",
           "message": {
             "text": "[INFORMATION_DISCLOSURE] S3 bucket without server-side encryption\n\nThe S3 bucket does not have server-side encryption configured. Data at rest may be accessible if storage media is compromised.\n\nResource: PartnerDocsBucketPolicy (aws_s3_bucket_policy)"
@@ -1493,7 +1549,7 @@
         },
         {
           "ruleId": "S3_NO_VERSIONING",
-          "ruleIndex": 10,
+          "ruleIndex": 11,
           "level": "warning",
           "message": {
             "text": "[TAMPERING] S3 bucket without versioning\n\nThe S3 bucket does not have versioning enabled. Without versioning, deleted or overwritten objects cannot be recovered, and tampering is harder to detect.\n\nResource: PartnerDocsBucketPolicy (aws_s3_bucket_policy)"
@@ -1524,7 +1580,7 @@
         },
         {
           "ruleId": "S3_NO_LOGGING",
-          "ruleIndex": 11,
+          "ruleIndex": 12,
           "level": "warning",
           "message": {
             "text": "[REPUDIATION] S3 bucket without access logging\n\nThe S3 bucket does not have access logging configured. Without logging, unauthorized access attempts cannot be detected and actions cannot be attributed to specific actors.\n\nResource: PartnerDocsBucketPolicy (aws_s3_bucket_policy)"

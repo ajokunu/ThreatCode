@@ -185,6 +185,31 @@
               }
             },
             {
+              "id": "IAM_WILDCARD_ACTION",
+              "name": "IamPolicyWithWildcardActions",
+              "shortDescription": {
+                "text": "IAM policy with wildcard actions"
+              },
+              "fullDescription": {
+                "text": "The IAM policy grants wildcard (*) actions, providing unrestricted access to AWS services. This violates least privilege and could allow an attacker to escalate privileges across the account."
+              },
+              "help": {
+                "text": "Replace wildcard actions with specific, scoped actions following the principle of least privilege. Use AWS Access Analyzer to identify required permissions.",
+                "markdown": "**Mitigation**: Replace wildcard actions with specific, scoped actions following the principle of least privilege. Use AWS Access Analyzer to identify required permissions."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1078.004"
+                ]
+              }
+            },
+            {
               "id": "EC2_PUBLIC_IP",
               "name": "Ec2InstanceWithPublicIpAddress",
               "shortDescription": {
@@ -786,8 +811,39 @@
           }
         },
         {
-          "ruleId": "EC2_PUBLIC_IP",
+          "ruleId": "IAM_WILDCARD_ACTION",
           "ruleIndex": 7,
+          "level": "error",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] IAM policy with wildcard actions\n\nThe IAM policy grants wildcard (*) actions, providing unrestricted access to AWS services. This violates least privilege and could allow an attacker to escalate privileges across the account.\n\nResource: aws_iam_role.payment_service_task_role (aws_iam_role)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "aws_iam_role.payment_service_task_role",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_iam_role.payment_service_task_role",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "critical",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role"
+          }
+        },
+        {
+          "ruleId": "EC2_PUBLIC_IP",
+          "ruleIndex": 8,
           "level": "error",
           "message": {
             "text": "[INFORMATION_DISCLOSURE] EC2 instance with public IP address\n\nThe EC2 instance is configured with a public IP address, directly exposing it to internet traffic. This increases the attack surface significantly.\n\nResource: aws_instance.bastion (aws_instance)"
@@ -818,7 +874,7 @@
         },
         {
           "ruleId": "EC2_NO_MONITORING",
-          "ruleIndex": 8,
+          "ruleIndex": 9,
           "level": "note",
           "message": {
             "text": "[REPUDIATION] EC2 instance without detailed monitoring\n\nThe EC2 instance does not have detailed monitoring enabled. Without monitoring, unauthorized access or resource abuse may go undetected and actions cannot be attributed.\n\nResource: aws_instance.bastion (aws_instance)"
@@ -849,7 +905,7 @@
         },
         {
           "ruleId": "EC2_UNENCRYPTED_EBS",
-          "ruleIndex": 9,
+          "ruleIndex": 10,
           "level": "warning",
           "message": {
             "text": "[INFORMATION_DISCLOSURE] EC2 instance with unencrypted root volume\n\nThe EC2 instance root block device is not encrypted. Data on the volume can be accessed if the underlying storage media is compromised.\n\nResource: aws_instance.bastion (aws_instance)"
@@ -880,7 +936,7 @@
         },
         {
           "ruleId": "94d10e673dd1",
-          "ruleIndex": 10,
+          "ruleIndex": 11,
           "level": "warning",
           "message": {
             "text": "[TAMPERING] Trust boundary crossing: dmz -> private\n\nData flows from aws_subnet.public_a (dmz zone) to aws_vpc.microservices_vpc (private zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: aws_subnet.public_a (aws_subnet)"

@@ -285,6 +285,31 @@
               }
             },
             {
+              "id": "IAM_WILDCARD_ACTION",
+              "name": "IamPolicyWithWildcardActions",
+              "shortDescription": {
+                "text": "IAM policy with wildcard actions"
+              },
+              "fullDescription": {
+                "text": "The IAM policy grants wildcard (*) actions, providing unrestricted access to AWS services. This violates least privilege and could allow an attacker to escalate privileges across the account."
+              },
+              "help": {
+                "text": "Replace wildcard actions with specific, scoped actions following the principle of least privilege. Use AWS Access Analyzer to identify required permissions.",
+                "markdown": "**Mitigation**: Replace wildcard actions with specific, scoped actions following the principle of least privilege. Use AWS Access Analyzer to identify required permissions."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1078.004"
+                ]
+              }
+            },
+            {
               "id": "DYNAMODB_NO_ENCRYPTION",
               "name": "DynamodbTableWithoutEncryption",
               "shortDescription": {
@@ -1265,8 +1290,39 @@
           }
         },
         {
-          "ruleId": "DYNAMODB_NO_ENCRYPTION",
+          "ruleId": "IAM_WILDCARD_ACTION",
           "ruleIndex": 11,
+          "level": "error",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] IAM policy with wildcard actions\n\nThe IAM policy grants wildcard (*) actions, providing unrestricted access to AWS services. This violates least privilege and could allow an attacker to escalate privileges across the account.\n\nResource: EmergencyAdminRole (aws_iam_role)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "EmergencyAdminRole",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "EmergencyAdminRole",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "critical",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role"
+          }
+        },
+        {
+          "ruleId": "DYNAMODB_NO_ENCRYPTION",
+          "ruleIndex": 12,
           "level": "warning",
           "message": {
             "text": "[INFORMATION_DISCLOSURE] DynamoDB table without encryption\n\nThe DynamoDB table does not use KMS encryption.\n\nResource: SessionCacheTable (aws_dynamodb_table)"
@@ -1297,7 +1353,7 @@
         },
         {
           "ruleId": "DYNAMODB_NO_PITR",
-          "ruleIndex": 12,
+          "ruleIndex": 13,
           "level": "warning",
           "message": {
             "text": "[DENIAL_OF_SERVICE] DynamoDB without point-in-time recovery\n\nPoint-in-time recovery is not enabled for the DynamoDB table.\n\nResource: SessionCacheTable (aws_dynamodb_table)"
@@ -1328,7 +1384,7 @@
         },
         {
           "ruleId": "DYNAMODB_NO_AUTOSCALING",
-          "ruleIndex": 13,
+          "ruleIndex": 14,
           "level": "note",
           "message": {
             "text": "[DENIAL_OF_SERVICE] DynamoDB without auto scaling\n\nThe DynamoDB table does not have auto scaling configured.\n\nResource: SessionCacheTable (aws_dynamodb_table)"
@@ -1359,7 +1415,7 @@
         },
         {
           "ruleId": "CLOUDTRAIL_NO_ENCRYPTION",
-          "ruleIndex": 14,
+          "ruleIndex": 15,
           "level": "error",
           "message": {
             "text": "[INFORMATION_DISCLOSURE] CloudTrail logs not encrypted\n\nCloudTrail logs are not encrypted with KMS. Unencrypted logs can be read by anyone with S3 access.\n\nResource: HIPAACloudTrail (aws_cloudtrail_trail)"
@@ -1390,7 +1446,7 @@
         },
         {
           "ruleId": "CLOUDTRAIL_NO_S3_ACCESS_LOGGING",
-          "ruleIndex": 15,
+          "ruleIndex": 16,
           "level": "warning",
           "message": {
             "text": "[REPUDIATION] CloudTrail S3 bucket without access logging\n\nThe S3 bucket storing CloudTrail logs does not have access logging enabled.\n\nResource: HIPAACloudTrail (aws_cloudtrail_trail)"
@@ -1514,7 +1570,7 @@
         },
         {
           "ruleId": "SNS_NO_ENCRYPTION",
-          "ruleIndex": 16,
+          "ruleIndex": 17,
           "level": "warning",
           "message": {
             "text": "[INFORMATION_DISCLOSURE] SNS topic without encryption\n\nThe SNS topic is not encrypted with KMS.\n\nResource: HIPAAAlertsTopic (aws_sns_topic)"
@@ -1545,7 +1601,7 @@
         },
         {
           "ruleId": "SNS_NO_HTTPS",
-          "ruleIndex": 17,
+          "ruleIndex": 18,
           "level": "warning",
           "message": {
             "text": "[INFORMATION_DISCLOSURE] SNS topic subscription without HTTPS\n\nSNS subscriptions should enforce HTTPS for delivery.\n\nResource: HIPAAAlertsTopic (aws_sns_topic)"
@@ -1576,7 +1632,7 @@
         },
         {
           "ruleId": "e7c0af9bc881",
-          "ruleIndex": 18,
+          "ruleIndex": 19,
           "level": "warning",
           "message": {
             "text": "[TAMPERING] Trust boundary crossing: private -> data\n\nData flows from HIPAACloudTrail (private zone) to CloudTrailBucketPolicy (data zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: HIPAACloudTrail (aws_cloudtrail_trail)"

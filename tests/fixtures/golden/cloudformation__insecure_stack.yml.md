@@ -1,15 +1,36 @@
 # ThreatCode Threat Model Report
 
 **Scanned resources:** 5
-**Total threats:** 9
+**Total threats:** 11
 **Timestamp:** 2026-01-01T00:00:00+00:00
 
 ## Summary
 
 | Severity | Count |
 |----------|-------|
-| :orange_circle: High | 3 |
+| :red_circle: Critical | 1 |
+| :orange_circle: High | 4 |
 | :yellow_circle: Medium | 6 |
+
+## Elevation Of Privilege
+
+### :red_circle: IAM policy with wildcard actions
+
+**Severity:** Critical | **Resource:** `WildcardPolicy` | **Source:** rule
+**MITRE ATT&CK:** T1078.004
+
+The IAM policy grants wildcard \(*\) actions, providing unrestricted access to AWS services. This violates least privilege and could allow an attacker to escalate privileges across the account.
+
+> **Mitigation:** Replace wildcard actions with specific, scoped actions following the principle of least privilege. Use AWS Access Analyzer to identify required permissions.
+
+### :orange_circle: IAM role with overly broad assume role policy
+
+**Severity:** High | **Resource:** `OverpermissiveRole` | **Source:** rule
+**MITRE ATT&CK:** T1078.004, T1098
+
+The IAM role's trust policy allows assumption by overly broad principals \(e.g., all accounts, all services\). This could allow unintended entities to assume the role.
+
+> **Mitigation:** Restrict the assume role policy to specific, known principals. Use conditions \(e.g., aws:SourceAccount, aws:SourceArn\) to further limit role assumption.
 
 ## Information Disclosure
 

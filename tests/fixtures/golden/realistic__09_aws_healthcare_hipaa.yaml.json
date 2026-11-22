@@ -151,6 +151,7 @@
     "input_file": "tests/fixtures/realistic/09_aws_healthcare_hipaa.yaml",
     "scanned_resources": 34,
     "summary": {
+      "critical": 1,
       "high": 7,
       "low": 7,
       "medium": 22
@@ -883,6 +884,41 @@
       },
       {
         "confidence": 1.0,
+        "description": "The IAM policy grants wildcard (*) actions, providing unrestricted access to AWS services. This violates least privilege and could allow an attacker to escalate privileges across the account.\n",
+        "id": "8b1e252b81f7",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0001",
+              "TA0003",
+              "TA0004",
+              "TA0005"
+            ],
+            "techniques": [
+              "T1078.004"
+            ]
+          }
+        },
+        "mitigation": "Replace wildcard actions with specific, scoped actions following the principle of least privilege. Use AWS Access Analyzer to identify required permissions.\n",
+        "mitre_tactics": [
+          "TA0001",
+          "TA0003",
+          "TA0004",
+          "TA0005"
+        ],
+        "mitre_techniques": [
+          "T1078.004"
+        ],
+        "resource_address": "EmergencyAdminRole",
+        "resource_type": "aws_iam_role",
+        "rule_id": "IAM_WILDCARD_ACTION",
+        "severity": "critical",
+        "source": "rule",
+        "stride_category": "elevation_of_privilege",
+        "title": "IAM policy with wildcard actions"
+      },
+      {
+        "confidence": 1.0,
         "description": "The DynamoDB table does not use KMS encryption.\n",
         "id": "ea81ca61dd05",
         "metadata": {
@@ -1194,6 +1230,6 @@
         "title": "Trust boundary crossing: private -> data"
       }
     ],
-    "total_threats": 36
+    "total_threats": 37
   }
 }

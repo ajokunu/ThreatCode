@@ -160,6 +160,31 @@
               }
             },
             {
+              "id": "IAM_WILDCARD_ACTION",
+              "name": "IamPolicyWithWildcardActions",
+              "shortDescription": {
+                "text": "IAM policy with wildcard actions"
+              },
+              "fullDescription": {
+                "text": "The IAM policy grants wildcard (*) actions, providing unrestricted access to AWS services. This violates least privilege and could allow an attacker to escalate privileges across the account."
+              },
+              "help": {
+                "text": "Replace wildcard actions with specific, scoped actions following the principle of least privilege. Use AWS Access Analyzer to identify required permissions.",
+                "markdown": "**Mitigation**: Replace wildcard actions with specific, scoped actions following the principle of least privilege. Use AWS Access Analyzer to identify required permissions."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1078.004"
+                ]
+              }
+            },
+            {
               "id": "SNS_NO_ENCRYPTION",
               "name": "SnsTopicWithoutEncryption",
               "shortDescription": {
@@ -648,8 +673,39 @@
           }
         },
         {
-          "ruleId": "SNS_NO_ENCRYPTION",
+          "ruleId": "IAM_WILDCARD_ACTION",
           "ruleIndex": 6,
+          "level": "error",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] IAM policy with wildcard actions\n\nThe IAM policy grants wildcard (*) actions, providing unrestricted access to AWS services. This violates least privilege and could allow an attacker to escalate privileges across the account.\n\nResource: LambdaProcessorRole (aws_iam_role)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "LambdaProcessorRole",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "LambdaProcessorRole",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "critical",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role"
+          }
+        },
+        {
+          "ruleId": "SNS_NO_ENCRYPTION",
+          "ruleIndex": 7,
           "level": "warning",
           "message": {
             "text": "[INFORMATION_DISCLOSURE] SNS topic without encryption\n\nThe SNS topic is not encrypted with KMS.\n\nResource: AlertTopic (aws_sns_topic)"
@@ -680,7 +736,7 @@
         },
         {
           "ruleId": "SNS_NO_HTTPS",
-          "ruleIndex": 7,
+          "ruleIndex": 8,
           "level": "warning",
           "message": {
             "text": "[INFORMATION_DISCLOSURE] SNS topic subscription without HTTPS\n\nSNS subscriptions should enforce HTTPS for delivery.\n\nResource: AlertTopic (aws_sns_topic)"

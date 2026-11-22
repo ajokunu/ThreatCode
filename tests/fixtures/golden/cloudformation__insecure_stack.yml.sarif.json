@@ -85,6 +85,31 @@
               }
             },
             {
+              "id": "IAM_WILDCARD_ACTION",
+              "name": "IamPolicyWithWildcardActions",
+              "shortDescription": {
+                "text": "IAM policy with wildcard actions"
+              },
+              "fullDescription": {
+                "text": "The IAM policy grants wildcard (*) actions, providing unrestricted access to AWS services. This violates least privilege and could allow an attacker to escalate privileges across the account."
+              },
+              "help": {
+                "text": "Replace wildcard actions with specific, scoped actions following the principle of least privilege. Use AWS Access Analyzer to identify required permissions.",
+                "markdown": "**Mitigation**: Replace wildcard actions with specific, scoped actions following the principle of least privilege. Use AWS Access Analyzer to identify required permissions."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1078.004"
+                ]
+              }
+            },
+            {
               "id": "RDS_NO_ENCRYPTION",
               "name": "RdsInstanceWithoutEncryptionAtRest",
               "shortDescription": {
@@ -131,6 +156,32 @@
                   "stride/tampering",
                   "source/rule",
                   "mitre/T1485"
+                ]
+              }
+            },
+            {
+              "id": "IAM_OVERPERMISSIVE_ROLE",
+              "name": "IamRoleWithOverlyBroadAssumeRolePolicy",
+              "shortDescription": {
+                "text": "IAM role with overly broad assume role policy"
+              },
+              "fullDescription": {
+                "text": "The IAM role's trust policy allows assumption by overly broad principals (e.g., all accounts, all services). This could allow unintended entities to assume the role."
+              },
+              "help": {
+                "text": "Restrict the assume role policy to specific, known principals. Use conditions (e.g., aws:SourceAccount, aws:SourceArn) to further limit role assumption.",
+                "markdown": "**Mitigation**: Restrict the assume role policy to specific, known principals. Use conditions (e.g., aws:SourceAccount, aws:SourceArn) to further limit role assumption."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1078.004",
+                  "mitre/T1098"
                 ]
               }
             },
@@ -351,8 +402,39 @@
           }
         },
         {
-          "ruleId": "RDS_NO_ENCRYPTION",
+          "ruleId": "IAM_WILDCARD_ACTION",
           "ruleIndex": 3,
+          "level": "error",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] IAM policy with wildcard actions\n\nThe IAM policy grants wildcard (*) actions, providing unrestricted access to AWS services. This violates least privilege and could allow an attacker to escalate privileges across the account.\n\nResource: WildcardPolicy (aws_iam_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "WildcardPolicy",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "WildcardPolicy",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "critical",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_policy"
+          }
+        },
+        {
+          "ruleId": "RDS_NO_ENCRYPTION",
+          "ruleIndex": 4,
           "level": "error",
           "message": {
             "text": "[INFORMATION_DISCLOSURE] RDS instance without encryption at rest\n\nThe RDS instance does not have storage encryption enabled. Data stored in the database can be read if the underlying storage is compromised.\n\nResource: PublicDatabase (aws_db_instance)"
@@ -383,7 +465,7 @@
         },
         {
           "ruleId": "RDS_NO_BACKUP",
-          "ruleIndex": 4,
+          "ruleIndex": 5,
           "level": "warning",
           "message": {
             "text": "[TAMPERING] RDS instance without automated backups\n\nThe RDS instance has backup retention set to 0 or not configured. Without backups, data loss from deletion or corruption cannot be recovered.\n\nResource: PublicDatabase (aws_db_instance)"
@@ -413,8 +495,39 @@
           }
         },
         {
+          "ruleId": "IAM_OVERPERMISSIVE_ROLE",
+          "ruleIndex": 6,
+          "level": "error",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] IAM role with overly broad assume role policy\n\nThe IAM role's trust policy allows assumption by overly broad principals (e.g., all accounts, all services). This could allow unintended entities to assume the role.\n\nResource: OverpermissiveRole (aws_iam_role)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "OverpermissiveRole",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "OverpermissiveRole",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role"
+          }
+        },
+        {
           "ruleId": "04b001b43643",
-          "ruleIndex": 5,
+          "ruleIndex": 7,
           "level": "warning",
           "message": {
             "text": "[TAMPERING] Trust boundary crossing: private -> data\n\nData flows from PublicDatabase (private zone) to UnencryptedBucket (data zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: PublicDatabase (aws_db_instance)"

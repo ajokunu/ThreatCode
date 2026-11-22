@@ -1,13 +1,14 @@
 # ThreatCode Threat Model Report
 
 **Scanned resources:** 34
-**Total threats:** 36
+**Total threats:** 37
 **Timestamp:** 2026-01-01T00:00:00+00:00
 
 ## Summary
 
 | Severity | Count |
 |----------|-------|
+| :red_circle: Critical | 1 |
 | :orange_circle: High | 7 |
 | :yellow_circle: Medium | 22 |
 | :blue_circle: Low | 7 |
@@ -87,6 +88,15 @@ The DynamoDB table does not have auto scaling configured.
 > **Mitigation:** Configure auto scaling or use PAY_PER_REQUEST billing.
 
 ## Elevation Of Privilege
+
+### :red_circle: IAM policy with wildcard actions
+
+**Severity:** Critical | **Resource:** `EmergencyAdminRole` | **Source:** rule
+**MITRE ATT&CK:** T1078.004
+
+The IAM policy grants wildcard \(*\) actions, providing unrestricted access to AWS services. This violates least privilege and could allow an attacker to escalate privileges across the account.
+
+> **Mitigation:** Replace wildcard actions with specific, scoped actions following the principle of least privilege. Use AWS Access Analyzer to identify required permissions.
 
 ### :yellow_circle: Lambda function not attached to VPC
 

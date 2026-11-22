@@ -1,16 +1,28 @@
 # ThreatCode Threat Model Report
 
 **Scanned resources:** 34
-**Total threats:** 20
+**Total threats:** 21
 **Timestamp:** 2026-01-01T00:00:00+00:00
 
 ## Summary
 
 | Severity | Count |
 |----------|-------|
+| :red_circle: Critical | 1 |
 | :orange_circle: High | 7 |
 | :yellow_circle: Medium | 12 |
 | :blue_circle: Low | 1 |
+
+## Elevation Of Privilege
+
+### :red_circle: IAM policy with wildcard actions
+
+**Severity:** Critical | **Resource:** `aws_iam_role.payment_service_task_role` | **Source:** rule
+**MITRE ATT&CK:** T1078.004
+
+The IAM policy grants wildcard \(*\) actions, providing unrestricted access to AWS services. This violates least privilege and could allow an attacker to escalate privileges across the account.
+
+> **Mitigation:** Replace wildcard actions with specific, scoped actions following the principle of least privilege. Use AWS Access Analyzer to identify required permissions.
 
 ## Information Disclosure
 

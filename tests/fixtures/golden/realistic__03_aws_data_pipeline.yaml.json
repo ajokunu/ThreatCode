@@ -95,6 +95,7 @@
     "input_file": "tests/fixtures/realistic/03_aws_data_pipeline.yaml",
     "scanned_resources": 20,
     "summary": {
+      "critical": 1,
       "high": 3,
       "low": 2,
       "medium": 11
@@ -508,6 +509,41 @@
       },
       {
         "confidence": 1.0,
+        "description": "The IAM policy grants wildcard (*) actions, providing unrestricted access to AWS services. This violates least privilege and could allow an attacker to escalate privileges across the account.\n",
+        "id": "fa449570262b",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0001",
+              "TA0003",
+              "TA0004",
+              "TA0005"
+            ],
+            "techniques": [
+              "T1078.004"
+            ]
+          }
+        },
+        "mitigation": "Replace wildcard actions with specific, scoped actions following the principle of least privilege. Use AWS Access Analyzer to identify required permissions.\n",
+        "mitre_tactics": [
+          "TA0001",
+          "TA0003",
+          "TA0004",
+          "TA0005"
+        ],
+        "mitre_techniques": [
+          "T1078.004"
+        ],
+        "resource_address": "LambdaProcessorRole",
+        "resource_type": "aws_iam_role",
+        "rule_id": "IAM_WILDCARD_ACTION",
+        "severity": "critical",
+        "source": "rule",
+        "stride_category": "elevation_of_privilege",
+        "title": "IAM policy with wildcard actions"
+      },
+      {
+        "confidence": 1.0,
         "description": "The SNS topic is not encrypted with KMS.\n",
         "id": "fe6e28cdff94",
         "metadata": {
@@ -565,6 +601,6 @@
         "title": "SNS topic subscription without HTTPS"
       }
     ],
-    "total_threats": 16
+    "total_threats": 17
   }
 }
