@@ -6,7 +6,12 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from threatcode.agentcore.normalize import Dialect, link_facts, normalize  # stream NORMALIZE
+from threatcode.agentcore.normalize import (  # stream NORMALIZE
+    Dialect,
+    link_facts,
+    normalize,
+    resolved_without_facts,
+)
 from threatcode.exceptions import ParseError
 from threatcode.ir._build import Complete, budget_for, collect_references, whole_unknown
 from threatcode.ir.values import Certainty, Gap, GapReason, MapValue, UnknownReason
@@ -102,12 +107,16 @@ class CloudFormationParser(BaseParser):
             if isinstance(depends_on, str):
                 depends_on = [depends_on]
 
-            resolved = _resolve_resource(
-                resolver,
-                transforms,
-                definition,
-                str(logical_id),
-                linked=written is None or logical_id in written,
+            # stream NORMALIZE: a _tc of the input is no attribute, so nothing resolved
+            # from it is kept, and the references are collected without it
+            resolved = resolved_without_facts(
+                _resolve_resource(
+                    resolver,
+                    transforms,
+                    definition,
+                    str(logical_id),
+                    linked=written is None or logical_id in written,
+                )
             )
             unresolved = whole_unknown(resolved)
             if unresolved is not None and unresolved.reason is UnknownReason.MALFORMED_INPUT:

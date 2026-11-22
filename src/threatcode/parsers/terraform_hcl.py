@@ -56,7 +56,12 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
 
-from threatcode.agentcore.normalize import Dialect, link_facts, normalize  # stream NORMALIZE
+from threatcode.agentcore.normalize import (  # stream NORMALIZE
+    Dialect,
+    link_facts,
+    normalize,
+    resolved_without_facts,
+)
 from threatcode.exceptions import ParseError
 from threatcode.ir._build import (
     MAX_VALUE_DEPTH,
@@ -195,7 +200,9 @@ class TerraformHCLParser(BaseParser):
                         resolved = unknowns.whole(UnknownReason.MALFORMED_INPUT, _UNREADABLE_BODY)
                         malformed.append(f"{rtype}.{name}")
                     # stream NORMALIZE: the derived facts of an AgentCore resource; every
-                    # other resource passes through unchanged
+                    # other resource passes through unchanged. A _tc of the input is no
+                    # attribute, so nothing resolved from it is kept
+                    resolved = resolved_without_facts(resolved)
                     normalized = normalize(Dialect.TERRAFORM, rtype, props, resolved)
                     resources.append(
                         ParsedResource(
