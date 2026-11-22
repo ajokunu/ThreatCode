@@ -435,6 +435,35 @@ class TestManagedPolicies:
         decision = iam.decide(role.policy_set(), "s3:GetObject", "arn:aws:s3:::b/k")
         assert decision.certainty is iam.Certainty.DEFINITE
 
+    def test_a_partition_only_a_policy_names_does_not_settle_it(self) -> None:
+        """The grant is what is judged: it is no evidence of where the input is deployed."""
+        in_china = allow("s3:GetObject", "arn:aws-cn:s3:::b/*")
+        graph = template_graph(
+            {"Role": cfn_role(ManagedPolicyArns=[joined(ADMIN)], Policies=[inline(in_china)])}
+        )
+
+        role = model(graph)
+
+        assert deployment_partition(graph) is None
+        open_partition = "arn:<pseudo:AWS::Partition>:iam::aws:policy/AdministratorAccess"
+        assert role.managed_vendored == (open_partition,)
+        assert role.evaluable
+        vendored = role.policy(open_partition)
+        assert vendored is not None and vendored.provenance is PolicyProvenance.VENDORED
+
+    def test_a_literal_arn_outside_the_policies_settles_it_over_them(self) -> None:
+        in_china = allow("s3:GetObject", "arn:aws-cn:s3:::b/*")
+        topic = "arn:aws-cn:sns:cn-north-1:123456789012:t"
+        graph = template_graph(
+            {
+                "Role": cfn_role(ManagedPolicyArns=[joined(ADMIN)], Policies=[inline(in_china)]),
+                "Topic": elsewhere(topic),
+            }
+        )
+
+        assert deployment_partition(graph) == "aws-cn"
+        assert model(graph).managed_vendored == ("arn:aws-cn:iam::aws:policy/AdministratorAccess",)
+
     @pytest.mark.parametrize(
         "written",
         [
@@ -2416,12 +2445,145 @@ class TestHostilePolicy:
         assert reasons(model(graph)) == {NotEvaluableReason.EVALUATION_LIMIT}
 
     def test_a_policy_aws_would_refuse_is_opaque_and_no_limit(self) -> None:
+        """The input holds the document and it was not analyzed: the first class."""
         refused = {"Version": "2012-10-17", "Statement": []}
         graph = template_graph(
             {"Role": cfn_role(Policies=[{"PolicyName": "p", "PolicyDocument": refused}])}
         )
 
+        assert reasons(model(graph)) == {NotEvaluableReason.POLICY_UNREADABLE}
+        (policy,) = model(graph).identity
+        assert policy.stated
+        assert NotEvaluableReason.POLICY_UNREADABLE.leaves_scan_incomplete
+
+
+# What a parameter stands in for, in a document that is otherwise the input's own
+_SUPPLIED = {"Parameters": {"Supplied": {"Type": "String"}}, **CONDITIONS}
+_TRUSTED = {"Service": "bedrock-agentcore.amazonaws.com"}
+
+
+def _trust_with(**statement: object) -> dict[str, Any]:
+    base: dict[str, object] = {
+        "Effect": "Allow",
+        "Principal": _TRUSTED,
+        "Action": "sts:AssumeRole",
+    }
+    return {"Version": "2012-10-17", "Statement": [{**base, **statement}]}
+
+
+class TestWhetherTheInputHoldsAnUnreadableDocument:
+    """``POLICY_UNREADABLE`` when the input holds the document; the part's reason when not.
+
+    The role assembly decides it where it reads the document (``assembly.read_policy``)
+    and files it by ``why_opaque``, for each part of a role alike.
+    """
+
+    @pytest.mark.parametrize(
+        "trust",
+        [
+            "this is not json",
+            _trust_with(Effect="Maybe"),
+            # Refused whatever the parameter is: it stands where the parser takes a value
+            _trust_with(Effect="Maybe", Principal={"AWS": {"Ref": "Supplied"}}),
+            _trust_with(Bogus="x", Condition={"StringEquals": {"k": {"Ref": "Supplied"}}}),
+        ],
+        ids=["no-json", "refused", "refused-with-a-parameter", "unknown-element-with-a-parameter"],
+    )
+    def test_a_trust_policy_the_input_holds(self, trust: object) -> None:
+        graph = template_graph({"Role": cfn_role(AssumeRolePolicyDocument=trust)}, **_SUPPLIED)
+
+        role = model(graph)
+        assert role.trust.stated
+        assert reasons(role) == {NotEvaluableReason.POLICY_UNREADABLE}
+        (gap,) = role.not_evaluable
+        assert gap.detail.startswith(f"{role.trust.label}: ")
+
+    @pytest.mark.parametrize(
+        "trust",
+        [
+            {"Ref": "Supplied"},
+            _trust_with(Effect={"Ref": "Supplied"}),
+            _trust_with(Effect={"Fn::Join": ["", ["Al", {"Ref": "Supplied"}]]}),
+            {**_trust_with(), "Version": {"Ref": "Supplied"}},
+            {"Version": "2012-10-17", "Statement": [{"Ref": "Supplied"}]},
+            _trust_with(Effect="Maybe", Sid={"Fn::If": ["Prod", "A", "B"]}),
+        ],
+        ids=[
+            "a-parameter",
+            "effect-parameter",
+            "effect-around-a-parameter",
+            "version-parameter",
+            "statement-parameter",
+            "a-condition-inside",
+        ],
+    )
+    def test_a_trust_policy_decided_when_the_input_is_deployed(self, trust: object) -> None:
+        graph = template_graph({"Role": cfn_role(AssumeRolePolicyDocument=trust)}, **_SUPPLIED)
+
+        role = model(graph)
+        assert isinstance(role.trust.document, iam.OpaquePolicy)
+        assert not role.trust.stated
+        assert reasons(role) == {NotEvaluableReason.TRUST_POLICY_OPAQUE}
+
+    def test_an_identity_policy_by_a_parameter_keeps_its_reason(self) -> None:
+        graph = template_graph(
+            {
+                "Role": cfn_role(
+                    Policies=[{"PolicyName": "p", "PolicyDocument": {"Ref": "Supplied"}}]
+                )
+            },
+            **_SUPPLIED,
+        )
+
         assert reasons(model(graph)) == {NotEvaluableReason.POLICY_OPAQUE}
+
+    def test_a_policy_resource_the_input_holds(self) -> None:
+        graph = template_graph(
+            {
+                "Role": cfn_role(),
+                "Attached": {
+                    "Type": "AWS::IAM::Policy",
+                    "Properties": {
+                        "PolicyName": "x",
+                        "Roles": [{"Ref": "Role"}],
+                        "PolicyDocument": "{not json",
+                    },
+                },
+            }
+        )
+
+        assert reasons(model(graph)) == {NotEvaluableReason.POLICY_UNREADABLE}
+
+    def test_a_permissions_boundary_the_input_holds(self) -> None:
+        graph = template_graph(
+            {
+                "Role": cfn_role(PermissionsBoundary={"Ref": "Boundary"}),
+                "Boundary": {
+                    "Type": "AWS::IAM::ManagedPolicy",
+                    "Properties": {"PolicyDocument": {"Version": "2012-10-17", "Statement": []}},
+                },
+            }
+        )
+
+        role = model(graph)
+        assert role.boundary is not None and role.boundary.stated
+        assert reasons(role) == {NotEvaluableReason.POLICY_UNREADABLE}
+
+    def test_a_permissions_boundary_by_a_parameter_keeps_its_reason(self) -> None:
+        graph = template_graph(
+            {
+                "Role": cfn_role(PermissionsBoundary={"Ref": "Boundary"}),
+                "Boundary": {
+                    "Type": "AWS::IAM::ManagedPolicy",
+                    "Properties": {"PolicyDocument": {"Ref": "Supplied"}},
+                },
+            },
+            **_SUPPLIED,
+        )
+
+        role = model(graph)
+        assert role.boundary is not None and not role.boundary.stated
+        assert reasons(role) == {NotEvaluableReason.BOUNDARY_OPAQUE}
 
 
 def shared_template() -> dict[str, Any]:

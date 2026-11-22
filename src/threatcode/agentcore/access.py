@@ -168,17 +168,19 @@ is "not evaluated", never "absent".
 - A target of an open gateway whose gateway the input does not settle: reach of
   unknown certainty (``access_adapters.ForwardedTo.undecided``).
 
-What class the gap is of follows from whether the input holds the document
-(``access_adapters.stated_but_unreadable``). Text that is no JSON, a document that is
-no policy and one AWS would refuse are input that is there and was not analyzed: the
-role is filed under ``access_adapters.UNREADABLE_REASON``, which makes the scan
-incomplete. A document that is decided when the input is deployed (a parameter, a
-value known after apply, text built around references) keeps the reason the role
-assembly gave it, which is reported and leaves the scan complete. A document in which
-anything is decided outside the input counts as the second kind, also when AWS would
-refuse what the input does state of it: the first is claimed only where the input
-proves it. Each policy is one entry per role it leaves open, however many paths it
-concerns, and the entry names the policy, the entry points and the hops.
+What class the gap is of follows from whether the input holds the document, which the
+role assembly decides where it finds the policy opaque (``RolePolicy.stated``,
+``threatcode.iam.assembly.read_policy``). Text that is no JSON, a document that is no
+policy and one AWS would refuse are input that is there and was not analyzed: the role
+is filed under ``POLICY_UNREADABLE``, which makes the scan incomplete. A document that
+is decided when the input is deployed (a parameter, a value known after apply, text
+built around references) keeps the reason the role assembly gave it, which is reported
+and leaves the scan complete. A document that holds such a value counts as the first
+kind only where AWS refuses what the input states of it whatever the value turns out
+to be: the open value stands where the parser takes one, never as the ``Version``, an
+``Effect`` or a whole statement, and nothing in the document is open or chosen by a
+condition of the template. Each policy is one entry per role it leaves open, however
+many paths it concerns, and the entry names the policy, the entry points and the hops.
 
 What is a finding
 =================
@@ -257,10 +259,12 @@ finding of severity info and one ``NotEvaluable`` entry per reason.
 
 Per entry at most ``MAX_PATH_THREATS_PER_ENTRY`` paths become threats: the most severe
 capabilities first, then the surest paths, then the shortest, and among equals the
-capabilities take turns, so that a cap keeps the one path that reads a secret beside
-the many that run a command in another agent. At most ``MAX_LISTED_REACH_PER_ENTRY``
-reaches are listed
-one by one, the ones a threat reports first. What is not listed is counted per role
+capabilities take turns, the first path of each before the second of any, each in the
+order of ``AttackPath.order_key``, so that a cap keeps the one path that reads a secret
+beside the many that run a command in another agent. The paths that are kept are
+reported in the order of that key; the others stay in the blast radius as reach
+without a threat id. At most ``MAX_LISTED_REACH_PER_ENTRY`` reaches are listed one by
+one, the ones a threat reports first. What is not listed is counted per role
 and capability (``AggregatedReach``), and the entry's blast radius is marked
 ``truncated`` when a cap cut something; the same mark is set when the depth cap
 stopped a traversal that had an ``ASSUME`` hop left to follow.
@@ -375,8 +379,10 @@ __all__ = [
 MAX_ASSUME_DEPTH: Final = 4
 
 # The most path threats one entry raises. A role with a wildcard grant reaches every
-# node of a kind; past this number the remainder is counted, not listed, and the
-# unscoped grant itself is reported once per role and capability whatever the count.
+# node of a kind; past this number the paths that are not kept raise no threat and stay
+# in the blast radius as reach without a threat id (the module docstring says which are
+# kept), and the unscoped grant itself is reported once per role and capability
+# whatever the count.
 MAX_PATH_THREATS_PER_ENTRY: Final = 50
 
 # The most reaches listed one by one in the blast radius of one entry
@@ -1150,10 +1156,14 @@ def analysis_premises(graph: InfraGraph, *, arns: NodeArns | None = None) -> Pre
       id or name reference of the node), so that a policy that spells the ARN out
       matches the node as one that names it by reference does;
     - ``PARTITION_REFERENCE`` bound to the one partition the literal ARNs of the input
-      name, and to ``aws`` when they name none. A role can never reach a resource of
-      another partition, so a statement that names another partition than the
-      deployment's grants nothing, and a template is taken to be deployed where its own
-      ARNs point. When the literal ARNs name more than one partition, nothing is bound.
+      name outside its policy documents, and to ``aws`` when nothing names any. A role
+      can never reach a resource of another partition, so a statement that names
+      another partition than the deployment's grants nothing, and a template is taken
+      to be deployed where its own ARNs point. The statements being judged are no
+      evidence of it: when only a policy document names a partition other than
+      ``aws``, or the literal ARNs name more than one, nothing is bound, and a pattern
+      that writes out a partition matches under the assumption that the input is
+      deployed there (``access_iam.Questions.partition_taken`` for a wildcard grant).
       The partition is the one role assembly reads its managed policy ARNs with
       (``threatcode.iam.roles.deployment_partition``): one function says where the
       input is deployed, and it reads properties that share or contain themselves in

@@ -169,9 +169,12 @@ class PatternShape:
     the node (its ARN followed by ``/`` or ``:`` and more) and never the node itself.
 
     A pattern is anchored to a node when it is a reference to the ARN of the node, or
-    the text the input states for that ARN, alone or followed by a sub-resource
-    (``StatedArns``). The two are the same grant, and nothing that reads a shape can
-    tell them apart.
+    the text the input states for that ARN, alone or followed by a sub-resource: a
+    character that starts what lies under a resource of the node's kind
+    (``StatedArns.continued``), and more. The two are the same grant, and nothing that
+    reads a shape can tell them apart. The ARN of a role followed by ``/*`` is no
+    sub-resource of the role but every role on a longer path: a ``GLOB`` that begins as
+    the role does, as the same text written out is.
 
     A ``GLOB`` has a ``node`` too when it begins as one node of the input does: its one
     node reference, or the stated text of the node's ARN, stands before every wildcard,
@@ -180,14 +183,23 @@ class PatternShape:
     node, so that the pattern is confined to the node and what continues its ARN, is
     for the matcher to say (``Questions.confined_to``), and it may match a second
     resource whose ARN starts the same way.
+
+    ``beside`` marks a ``GLOB`` that is a reference to the ARN of its node followed by
+    a character that is no wildcard and does not start what lies under the node, as
+    ``${Role.Arn}/*``: such a pattern never matches the node itself, whatever else it
+    matches, which the matcher cannot see in a reference. The same text written out
+    needs no mark: it is a glob with no node (``StatedArns.holders``), and the matcher
+    compares it with the node's ARN as text.
     """
 
     kind: PatternKind
     node: str = ""
     exact: bool = False
+    beside: bool = False
 
 
-# What can follow the ARN of a resource in the ARN of something that lies under it
+# What can follow the ARN of a resource in the ARN of something that lies under it, for
+# a resource of a kind the analysis was not told about (``StatedArns.continued``)
 _SEPARATORS: Final = frozenset("/:")
 _WILDCARDS: Final = frozenset("*?")
 
@@ -207,13 +219,29 @@ class StatedArns:
     about any of them keeps what is anchored to the first.
     """
 
-    def __init__(self, by_text: Mapping[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        by_text: Mapping[str, str] | None = None,
+        continued: Mapping[str, frozenset[str]] | None = None,
+    ) -> None:
         self._by_text: dict[str, str] = {}
         for text in sorted(by_text or {}):
             if text and not _WILDCARDS.intersection(text):
                 # Text that would be read as a wildcard names no one resource
                 self._by_text[text] = (by_text or {})[text]
         self._lengths = tuple(sorted({len(text) for text in self._by_text}))
+        self._continued: Mapping[str, frozenset[str]] = MappingProxyType(dict(continued or {}))
+
+    def continued(self, node: str) -> frozenset[str]:
+        """The characters that start the ARN of what lies under ``node``.
+
+        What the ARN formats of the node's kind say (``access_adapters.continued_by``):
+        ``/`` for a bucket, ``:`` for a function, nothing for a role or a secret, whose
+        ARN followed by ``/`` and more is the ARN of another role or secret. The
+        analysis says it of every node (``Questions.same_resource``); for a node it was
+        not told about, ``/`` and ``:``, the separators of ARNs in general.
+        """
+        return self._continued.get(node, _SEPARATORS)
 
     def __bool__(self) -> bool:
         return bool(self._by_text)
@@ -226,9 +254,10 @@ class StatedArns:
         """The nodes whose stated ARN ``text`` begins with, each with what follows it.
 
         The shortest ARN first. An ARN counts only where it ends in ``text``: at the
-        end of the text, before a separator of an ARN (``/`` or ``:``), or before a
-        wildcard. Text that merely starts with the same characters is the ARN of
-        something else: ``runtime/a-0123456789x`` is not under ``runtime/a-0123456789``.
+        end of the text, before a character that starts what lies under the node
+        (``continued``), or before a wildcard. Text that merely starts with the same
+        characters is the ARN of something else: ``runtime/a-0123456789x`` is not under
+        ``runtime/a-0123456789``, and ``role/team/member`` is not under ``role/team``.
 
         The prefixes that are looked up are those as long as some stated ARN, so the
         cost follows the number of distinct lengths in the table and not the length of
@@ -238,11 +267,12 @@ class StatedArns:
         for length in self._lengths:
             if length > len(text):
                 break
-            if length < len(text) and text[length] not in _SEPARATORS | _WILDCARDS:
-                continue
             node = self._by_text.get(text[:length])
-            if node is not None:
-                found.append((node, text[length:]))
+            if node is None:
+                continue
+            if length < len(text) and text[length] not in self.continued(node) | _WILDCARDS:
+                continue
+            found.append((node, text[length:]))
         return tuple(found)
 
 
@@ -279,6 +309,10 @@ def shape_of(pattern: PolicyValue, stated: StatedArns = _NOTHING_STATED) -> Patt
         named = split_node_reference(scope.reference)
         if named is None:
             return _NOT_KNOWN
+        if kind == _BELOW_A_REFERENCE and not _starts_under(scope.suffix, named[0], stated):
+            # What follows the reference continues no ARN of the node's kind: the
+            # pattern also names other resources whose ARN begins as the node's does
+            return PatternShape(PatternKind.GLOB, named[0], beside=True)
         # The pattern names the node itself when nothing follows the reference; with
         # text after it, it names something under the node, one thing or all of them
         last = pattern.segments[-1]
@@ -297,6 +331,17 @@ def shape_of(pattern: PolicyValue, stated: StatedArns = _NOTHING_STATED) -> Patt
     return PatternShape(plain)
 
 
+# The kind of scope (``iam.ScopeKind``) of a reference followed by ``/`` or ``:`` and a
+# wildcard, which the IAM package reads as what lies below one resource
+_BELOW_A_REFERENCE: Final = "reference_subresources"
+
+
+def _starts_under(suffix: PolicyValue, node: str, stated: StatedArns) -> bool:
+    """Whether what follows the ARN of ``node`` in a pattern starts what lies under it."""
+    first = suffix.segments[0] if suffix.segments else None
+    return isinstance(first, Known) and bool(first.text) and first.text[0] in stated.continued(node)
+
+
 def _stated_shape(pattern: PolicyValue, stated: StatedArns) -> PatternShape | None:
     """The shape of text that begins with the stated ARN of a node; None for any other.
 
@@ -313,8 +358,9 @@ def _stated_shape(pattern: PolicyValue, stated: StatedArns) -> PatternShape | No
     node, rest = holders[-1]
     if not rest:
         return PatternShape(PatternKind.ANCHORED, node, exact=True)
-    if rest[0] in _SEPARATORS:
+    if rest[0] in stated.continued(node):
         return PatternShape(PatternKind.ANCHORED, node, exact=False)
+    # A wildcard: holders lists a node only where what follows its ARN continues it
     return PatternShape(PatternKind.GLOB, node)
 
 
@@ -364,15 +410,20 @@ def trusted_principals(document: PolicyDocument) -> tuple[PolicyValue, ...]:
 # -- Assumptions about where the input is deployed ---------------------------------------------
 
 _ARN_FIELDS: Final = 6
+# The fields up to the service: the partition is complete once a colon follows it
+_PARTITION_FIELDS: Final = 3
 _PLAIN_CHARACTERS: Final = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-")
 _ACCOUNT_DIGITS: Final = 12
 
 
-def _arn_fields(value: PolicyValue) -> list[list[Segment]]:
+def _arn_fields(value: PolicyValue, at_least: int = _ARN_FIELDS) -> list[list[Segment]]:
     """The six colon-separated fields of an ARN-shaped value, each as its segments.
 
-    Empty when the value does not start with ``arn:`` or has fewer than six fields. The
-    sixth field holds everything after the fifth colon.
+    Empty when the value does not start with ``arn:`` or has fewer than ``at_least``
+    fields (by default all six). The sixth field holds everything after the fifth
+    colon. A pattern can end in a wildcard before the sixth field
+    (``arn:aws-cn:bedrock-agentcore:*``): every field a colon follows is then complete,
+    and the last one may stand for several.
     """
     fields: list[list[Segment]] = [[]]
     for segment in value.segments:
@@ -383,7 +434,7 @@ def _arn_fields(value: PolicyValue) -> list[list[Segment]]:
         if first:
             fields[-1].append(Known(first))
         fields.extend([Known(piece)] if piece else [] for piece in rest)
-    if len(fields) < _ARN_FIELDS or fields[0] != [Known("arn")]:
+    if len(fields) < at_least or fields[0] != [Known("arn")]:
         return []
     return fields
 
@@ -441,14 +492,22 @@ def proposed_assumptions(
     given once, in the order of the patterns. A reference in ``bound`` is known and is
     never assumed; a field that is a wildcard, a reference or empty names nothing to
     assume. Nothing else is ever proposed: not a node reference, not a parameter, not
-    an import.
+    an import. A pattern that ends in a wildcard before its region
+    (``arn:aws-cn:bedrock-agentcore:*``) writes out its partition all the same, which is
+    proposed when the input does not bind it; the region and the account are read only
+    from a pattern with all six fields, as the wildcard may stand for both.
     """
     found: dict[tuple[iam.Assumption, ...], None] = {}
     for pattern in patterns:
-        fields = _arn_fields(pattern)
+        fields = _arn_fields(pattern, _PARTITION_FIELDS)
         if not fields:
             continue
-        partition, region, account = (_text_of(fields[index]) for index in (1, 3, 4))
+        partition = _text_of(fields[1])
+        region, account = (
+            (_text_of(fields[3]), _text_of(fields[4]))
+            if len(fields) == _ARN_FIELDS
+            else (None, None)
+        )
         assumed: list[iam.Assumption] = []
         if partition is not None and _is_plain(partition) and PARTITION_REFERENCE not in bound:
             assumed.append(iam.Assumption(PARTITION_REFERENCE, partition))
@@ -526,6 +585,16 @@ _REFERENCE_NAMES: Final[Mapping[str, str]] = MappingProxyType(
 )
 
 
+def _place_taken(assumed: iam.Assumption) -> PathAssumption:
+    """The assumption that the input is deployed to the place a policy writes out."""
+    name = _REFERENCE_NAMES.get(assumed.ref, assumed.ref)
+    return PathAssumption(
+        AssumptionKind.REFERENCE_VALUE,
+        assumed.ref,
+        f"{name} is taken to be {assumed.text}, which the policy writes out.",
+    )
+
+
 def _statement_label(policy: str, index: int | None) -> str:
     return policy if index is None else f"{policy}.Statement.{index}"
 
@@ -584,15 +653,7 @@ def _assumptions(
             )
         )
     found.extend(_limit(ref) for ref in grant.limited_by)
-    for assumed in grant.assumptions:
-        name = _REFERENCE_NAMES.get(assumed.ref, assumed.ref)
-        found.append(
-            PathAssumption(
-                AssumptionKind.REFERENCE_VALUE,
-                assumed.ref,
-                f"{name} is taken to be {assumed.text}, which the policy writes out.",
-            )
-        )
+    found.extend(_place_taken(assumed) for assumed in grant.assumptions)
     if grant.delegated:
         found.append(
             PathAssumption(
@@ -622,7 +683,10 @@ _NO_POSITIONS: Final[_Positions] = MappingProxyType({})
 # The nodes a pattern names when it can match nothing that does not name them, and
 # whether it names exactly one resource (True), only what lies under one (False), or
 # the resource and what lies under it alike (None)
-_Anchor = tuple[frozenset[str], "bool | None"]
+# What a pattern is anchored to: its nodes, and whether it names the node itself (True),
+# what lies under it (False), both (None), or everything but the node itself (_BESIDE)
+_BESIDE: Final = "beside"
+_Anchor = tuple[frozenset[str], "bool | str | None"]
 _NOTHING_SEALED: Final[frozenset[str]] = frozenset()
 
 
@@ -656,6 +720,9 @@ def _anchor_of(
         # reference does
         if pattern.is_known or (named is not None and named == (shape.node, ARN)):
             return frozenset({shape.node}), None
+    if shape.kind is PatternKind.GLOB and shape.beside:
+        # The whole ARN of the node and then text that ends it: never the node itself
+        return frozenset({shape.node}), _BESIDE
     if shape.kind is not PatternKind.UNKNOWN:
         return None
     nodes: set[str] = set()
@@ -699,6 +766,9 @@ class _Asked:
         nodes, exact = anchor
         if len(nodes) == 1:
             (node,) = nodes
+            if exact == _BESIDE:
+                # Not the node itself; anything else it may be
+                return self.under or (node != self.node and node not in self.same)
             if node == self.node or node in self.same:
                 return exact is None or exact is not self.under
             return node in self.parents and exact is not True
@@ -1283,7 +1353,11 @@ class Questions:
         """A literal value as the evaluator reads it: with what the premises bind written out."""
         return _read(value, self._texts, pattern=False)
 
-    def same_resource(self, arns: Mapping[str, PolicyValue]) -> None:
+    def same_resource(
+        self,
+        arns: Mapping[str, PolicyValue],
+        continued: Mapping[str, frozenset[str]] | None = None,
+    ) -> None:
         """Say which nodes are one resource: those whose ARN, as it is read, is the same text.
 
         ``arns`` gives the ARN of each node by its address. Two nodes are taken to be
@@ -1298,7 +1372,9 @@ class Questions:
         over deployed infrastructure states the ARN of what exists, and a template
         that of a resource whose ARN is its stated name and no account or region. A
         pattern that holds such a text is read as a reference to the node is
-        (``shape``). To be said before the first question.
+        (``shape``). ``continued`` says, by the address of each node, which characters
+        start the ARN of what lies under it (``StatedArns.continued``), for the ARN of a
+        node written either way. To be said before the first question.
         """
         place = frozenset({PARTITION_REFERENCE, REGION_REFERENCE, ACCOUNT_REFERENCE})
         groups: dict[PolicyValue, list[str]] = {}
@@ -1319,7 +1395,7 @@ class Questions:
             if len(group) > 1
             for address in group
         }
-        self._stated = StatedArns(by_text)
+        self._stated = StatedArns(by_text, continued)
         self._shapes.clear()
         self._views.clear()
 
@@ -1394,6 +1470,28 @@ class Questions:
         yield self._texts
         for assumed in proposed_assumptions((pattern,), self._bound):
             yield {**self._texts, **{entry.ref: entry.text for entry in assumed}}
+
+    def partition_taken(self, pattern: PolicyValue) -> PathAssumption | None:
+        """What an answer about a pattern rests on when only the pattern names the partition.
+
+        A role never reaches a resource of another partition, so a grant whose pattern
+        writes out a partition grants something only if the input is deployed there.
+        When the input does not bind the partition (``roles.deployment_partition``), a
+        pattern that writes one out names a resource of a kind (``names``, ``is_a``)
+        only under the assumption that the input is deployed to that partition, and
+        this is that assumption, worded as it is on the evidence of a grant. None when
+        the partition is bound, or the pattern writes none out (a wildcard, a
+        reference): the account and the region a pattern writes out are no such
+        condition, since a wildcard over another account is a wildcard grant all the
+        same.
+        """
+        if PARTITION_REFERENCE in self._bound:
+            return None
+        for assumed in proposed_assumptions((pattern,), self._bound):
+            for entry in assumed:
+                if entry.ref == PARTITION_REFERENCE:
+                    return _place_taken(entry)
+        return None
 
     def confined_to(
         self,

@@ -328,14 +328,40 @@ _PARTITION: Final = re.compile(r"\barn:(aws(?:-[a-z]+)*):")
 _DEFAULT_PARTITION: Final = "aws"
 
 
+# What marks a policy document wherever it stands in the properties of a node: the
+# element that holds the statements of a document (``Statement``, and ``statement`` in
+# the blocks of the ``aws_iam_policy_document`` data source), and the same element
+# quoted, which is how a document given as JSON text holds it
+_STATEMENT_KEYS: Final = frozenset({"Statement", "statement"})
+_STATEMENT_TEXT: Final = '"Statement"'
+
+
 def deployment_partition(graph: InfraGraph) -> str | None:
     """The partition the input is deployed to, as far as the input says; None when it does not.
 
-    That is the one partition the literal ARNs of the input name, wherever they stand
-    in the properties of its nodes, and ``aws`` when they name none: a role can never
-    reach a resource of another partition, so a template is taken to be deployed where
-    its own ARNs point. When the literal ARNs name more than one partition the input
-    does not settle it, and the result is None.
+    A role can never reach a resource of another partition, so a template is taken to
+    be deployed where its own ARNs point. The evidence is the literal ARNs the input
+    writes outside its policy documents, wherever they stand in the properties of its
+    nodes (the ARN of a resource a plan states, a literal ARN another resource is
+    given, the ARN a data source returns):
+
+    - they name one partition: that one;
+    - they name more than one: the input does not settle it, None;
+    - they name none: ``aws``, unless a policy document names another partition, and
+      then None.
+
+    A policy document is not evidence of where the input is deployed: its statements
+    are what the analysis judges, and an ARN in a grant may point at any partition. A
+    document is told by its shape (an element that holds statements, as a mapping or as
+    JSON text), wherever it stands, so that a resource policy, a trust policy and the
+    blocks of a policy document data source are all left out. Where only a document
+    names a partition other than ``aws``, which partition it is stays open, and a
+    pattern that names it matches under an assumption that names the partition
+    (``threatcode.agentcore.access_iam.proposed_assumptions``). A document that names
+    only ``aws`` leaves the default as it is: the default is what is taken when nothing
+    names any partition, and such a document does not contradict it. The pseudo
+    parameter of the partition (``AWS::Partition``) is no evidence of either kind: it
+    says only that the input is deployed somewhere.
 
     This is the rule by which the access analysis binds ``PARTITION_REFERENCE``
     (``threatcode.agentcore.access.analysis_premises``); role assembly reads a managed
@@ -344,27 +370,39 @@ def deployment_partition(graph: InfraGraph) -> str | None:
     never disagree about where the input is deployed.
 
     The properties are read as they are in memory: a mapping or a list is looked into
-    once, however often the properties hold it. Properties that a caller hands over
-    without copying them first can share one value many times over (a YAML alias bomb
-    is 41 lists that read as 2 ** 40 leaves) or contain themselves, and the walk must
-    cost what they take in memory, not what they spell out.
+    once (once inside a document and once outside), however often the properties hold
+    it. Properties that a caller hands over without copying them first can share one
+    value many times over (a YAML alias bomb is 41 lists that read as 2 ** 40 leaves) or
+    contain themselves, and the walk must cost what they take in memory, not what they
+    spell out.
     """
-    found: set[str] = set()
-    seen: set[int] = set()
-    pending: list[object] = [node.properties for node in graph.nodes.values()]
+    outside: set[str] = set()
+    in_documents: set[str] = set()
+    seen: set[tuple[int, bool]] = set()
+    pending: list[tuple[object, bool]] = [(node.properties, False) for node in graph.nodes.values()]
     while pending:
-        value = pending.pop()
+        value, in_document = pending.pop()
         if isinstance(value, str):
             if "arn:" in value:
-                found.update(_PARTITION.findall(value))
+                document = in_document or _STATEMENT_TEXT in value
+                (in_documents if document else outside).update(_PARTITION.findall(value))
             continue
-        if not isinstance(value, (Mapping, list, tuple)) or id(value) in seen:
+        if not isinstance(value, (Mapping, list, tuple)) or (id(value), in_document) in seen:
             continue
-        seen.add(id(value))
-        pending.extend(value.values() if isinstance(value, Mapping) else value)
-    if len(found) > 1:
+        seen.add((id(value), in_document))
+        if isinstance(value, Mapping):
+            pending.extend(
+                (child, in_document or key in _STATEMENT_KEYS) for key, child in value.items()
+            )
+        else:
+            pending.extend((child, in_document) for child in value)
+    if len(outside) > 1:
         return None
-    return next(iter(found), _DEFAULT_PARTITION)
+    if outside:
+        return next(iter(outside))
+    if in_documents - {_DEFAULT_PARTITION}:
+        return None
+    return _DEFAULT_PARTITION
 
 
 @dataclass(frozen=True)
@@ -794,6 +832,13 @@ class RolePolicy:
     when ``document`` is an ``OpaquePolicy``. ``holder`` and ``attribute`` say where
     the input states it; both are empty for a managed policy attached by ARN.
 
+    ``stated`` says of a policy that could not be read that the input holds its
+    document itself, so that it is input which is there and was not analyzed (text
+    that is no JSON, a document AWS would refuse). It is never True for a policy that
+    was read, and the role assembly is the one that sets it
+    (``threatcode.iam.assembly.read_policy``); every other opaque policy leaves it
+    False, which keeps the reason of a document the input does not hold.
+
     ``assumptions`` are what the policy rests on. Some are about the policy as a whole:
     that a recovered document is the one deployed, that an attachment made through a
     conditional reference is in place. Its ``document`` then has every statement marked
@@ -831,6 +876,7 @@ class RolePolicy:
     assumptions: tuple[PathAssumption, ...] = ()
     alternatives: tuple[PolicyDocument, ...] = ()
     too_many_ways: bool = False
+    stated: bool = False
 
     def __post_init__(self) -> None:
         if not self.label:
@@ -852,6 +898,10 @@ class RolePolicy:
             raise ValueError(
                 f"policy {self.label!r} is recovered, so it has to carry the assumption "
                 "that says so"
+            )
+        if self.stated and not opaque:
+            raise ValueError(
+                f"policy {self.label!r} was read, so it is not one that could not be read"
             )
         if opaque and (self.alternatives or self.too_many_ways):
             raise ValueError(f"policy {self.label!r} could not be read, so it has no alternatives")
@@ -1124,7 +1174,10 @@ def role_policy(node: InfraNode, attribute: AttributePath, graph: InfraGraph) ->
     - A leaf whose conversion made assumptions (a computed read): the statement is
       marked with ``assumed`` and the policy carries the assumptions.
     - An opaque document, and one that ``load_policy`` cannot read (AWS would refuse
-      it): ``OpaquePolicy`` with the reason as text, provenance ``OPAQUE``.
+      it): ``OpaquePolicy`` with the reason as text, provenance ``OPAQUE``. Whether
+      the input holds such a document itself (``RolePolicy.stated``) is decided by
+      ``threatcode.iam.assembly.read_policy``, which reads through this function; here
+      it is left False.
 
     The function never raises for input the resolvers can produce; a document over a
     size limit of the evaluator is opaque with that reason, and says that a limit is

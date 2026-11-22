@@ -89,6 +89,14 @@ class NotEvaluableReason(str, Enum):
     # refuse). What it allows is unknown, and what the other policies allow is at most
     # conditional, because it may deny it.
     POLICY_OPAQUE = "policy_opaque"
+    # A policy document of the role that the input holds itself cannot be read: text
+    # that is no JSON, a document that is no policy, one AWS would refuse whatever the
+    # values the input leaves open turn out to be. The input is there and was not
+    # analyzed. The identity policies, the permissions boundary and the trust policy
+    # are filed under it alike, with the policy named in the detail; the role assembly
+    # decides it (``threatcode.iam.assembly``), and a document whose text the input
+    # does not hold keeps the reason of its part (the one above and the two below).
+    POLICY_UNREADABLE = "policy_unreadable"
     # The trust policy of the role cannot be read, so who can assume it or pass it is
     # not known
     TRUST_POLICY_OPAQUE = "trust_policy_opaque"
@@ -137,6 +145,7 @@ _REASON_CLASSES: Final[Mapping[NotEvaluableReason, NotEvaluableClass]] = Mapping
         NotEvaluableReason.NORMALIZATION_FAILED: NotEvaluableClass.INPUT_NOT_ANALYZED,
         NotEvaluableReason.EVALUATION_LIMIT: NotEvaluableClass.INPUT_NOT_ANALYZED,
         NotEvaluableReason.ANALYSIS_ERROR: NotEvaluableClass.INPUT_NOT_ANALYZED,
+        NotEvaluableReason.POLICY_UNREADABLE: NotEvaluableClass.INPUT_NOT_ANALYZED,
         NotEvaluableReason.REWRITTEN_BY_TRANSFORM: NotEvaluableClass.OUTSIDE_THE_INPUT,
         NotEvaluableReason.ROLE_NOT_IN_INPUT: NotEvaluableClass.OUTSIDE_THE_INPUT,
         NotEvaluableReason.ROLE_REFERENCE_UNKNOWN: NotEvaluableClass.OUTSIDE_THE_INPUT,

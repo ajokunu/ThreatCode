@@ -18,9 +18,10 @@ following a change of one of them is a change of a few lines in one place:
 - ``open_gateway_targets`` and ``resource_policies``: the two readings of the graph
   that are about AgentCore resources and not about roles: which targets a gateway
   forwards to, and which resource policy is attached to what.
-- ``stated_but_unreadable``: whether a policy that could not be read is one the input
-  states. That decides the class of the gap it leaves: input that is there and was not
-  analyzed makes a scan incomplete, a document the input does not hold does not.
+
+Whether a policy that could not be read is one the input states, which decides the
+class of the gap it leaves, is the role assembly's to say (``RolePolicy.stated``,
+``threatcode.iam.assembly.read_policy``); a resource policy is read through it too.
 
 Nothing here decides anything about access.
 """
@@ -36,14 +37,13 @@ from typing import TYPE_CHECKING, Final, Protocol
 from threatcode.agentcore import capabilities, model, snapshots, tc_facts
 from threatcode.agentcore.access_iam import GENERATED_SUFFIX, GENERATED_SUFFIX_LENGTH
 from threatcode.agentcore.normalize import KIND_FACT, PROBLEM_FACT, TC_KEY, UNKNOWN
+from threatcode.iam import assembly as iam_assembly
 from threatcode.iam import identity
 from threatcode.iam import roles as iam_roles
 from threatcode.iam.evaluate import Binding
-from threatcode.iam.policy import Known, OpaquePolicy, PolicyValue, Segment, Unresolved
-from threatcode.iam.roles import AttributePath, RoleAssembly, RolePolicy, ValuePosition
-from threatcode.ir import policy_documents as ir_documents
+from threatcode.iam.policy import Known, PolicyValue, Segment, Unresolved
+from threatcode.iam.roles import RoleAssembly, RolePolicy, ValuePosition
 from threatcode.ir import values as ir
-from threatcode.models.report import NotEvaluableReason
 from threatcode.models.threat import AssumptionKind, PathAssumption
 
 if TYPE_CHECKING:
@@ -68,7 +68,6 @@ __all__ = [
     "OPTIONAL_ROLE_KINDS",
     "RUNTIME",
     "SEALED_KINDS",
-    "UNREADABLE_REASON",
     "AttachedPolicies",
     "EmptyCatalog",
     "ForwardedTo",
@@ -83,12 +82,14 @@ __all__ = [
     "facts_of",
     "graph_roles",
     "kind_of",
+    "misread_references",
     "normalization_problem",
     "open_gateway_targets",
     "resource_policies",
     "spelled",
-    "stated_but_unreadable",
     "stated_identity",
+    "suffix_added",
+    "suffix_segment",
     "while_it_exists",
 ]
 
@@ -424,6 +425,23 @@ _PARENT_FACTS: Final[Mapping[str, str]] = _parent_facts()
 _SUFFIXED: Final[Mapping[str, tuple[str, ...]]] = {"secretsmanager:Secret": ("Name", "name")}
 # How many characters AWS adds to the name of a secret, after the hyphen
 _SUFFIX_LENGTH: Final = GENERATED_SUFFIX_LENGTH
+_SUFFIX_SHAPE: Final = iam_roles.AttributeShape(GENERATED_SUFFIX, literal=True, colons=0)
+
+
+def suffix_added(kind: str) -> bool:
+    """Whether AWS adds a hyphen and characters to the name of a resource of a kind.
+
+    The id of a secret is its name followed by them (``_SUFFIXED``); a kind is the
+    ``kind`` fact of an AgentCore resource or the resource type of anything else.
+    """
+    return _resource_types_by_kind().get(kind, "") in _SUFFIXED
+
+
+def suffix_segment(address: str) -> Unresolved:
+    """The reference that stands for the characters AWS adds to the name of a resource."""
+    return iam_roles.node_attribute_segment(address, _SUFFIX_SHAPE)
+
+
 # The property that states the path of a role or a managed policy, in either dialect
 _PATH_PROPERTIES: Final = ("Path", "path")
 # The IAM resource types whose ARN holds a path, and the text the path follows
@@ -555,8 +573,7 @@ class RoleArns:
             added = self._stated_suffix(node, arn)
             if added is None:
                 return arn
-            shape = iam_roles.AttributeShape(GENERATED_SUFFIX, literal=True, colons=0)
-            return PolicyValue.of(added[0], iam_roles.node_attribute_segment(node.id, shape))
+            return PolicyValue.of(added[0], suffix_segment(node.id))
         resource = self._resource_type(node)
         if not resource:
             return arn
@@ -773,6 +790,74 @@ def _reading_paths(fact: str, kind: model.Kind, graph: InfraGraph) -> tuple[str,
     )
 
 
+# The facts by which an AgentCore resource names one other resource: the role it runs
+# as, the gateway of a target, the resource a policy is attached to
+# (``tc_facts.FactType.REFERENCE``)
+_ONE_REFERENCE: Final = tuple(
+    fact for fact in tc_facts.FACTS if fact.type is tc_facts.FactType.REFERENCE
+)
+
+
+def _raw(properties: object, path: str) -> object:
+    """The value at a dotted path of the raw properties; None where it is not a mapping."""
+    value = properties
+    for key in path.split("."):
+        if not isinstance(value, Mapping):
+            return None
+        value = value.get(key)
+    return value
+
+
+def _held(value: ir.Value | None, raw: object) -> str:
+    """What a property that takes one reference holds instead of one; empty when it is one."""
+    if isinstance(raw, bool):
+        return "a boolean"
+    if isinstance(raw, (int, float)):
+        return "a number"
+    stack: list[ir.Value | None] = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, ir.ListValue):
+            return "a list"
+        if isinstance(current, ir.MapValue):
+            return "a mapping"
+        if isinstance(current, ir.Choice):
+            stack.extend(current.options)
+    return ""
+
+
+def misread_references(node: InfraNode, graph: InfraGraph) -> tuple[tuple[str, str], ...]:
+    """The properties of a node that name one resource and hold a value of another type.
+
+    Each as the property, as the dialect writes it, and what it holds: a list, a
+    mapping, a number or a boolean where the ARN or the id of one resource belongs, also
+    in one branch of a condition of the template. That is a ``RoleArn`` given as a
+    list, or a ``GatewayIdentifier`` given as a number: the input holds the property
+    and it cannot be read as what it is, which no scan of the same input can settle
+    otherwise. The properties are those the normalizer reads the reference facts from
+    (``tc_facts.FactType.REFERENCE``), so every one of them is covered, now and when a
+    fact is added. A property that is not set, text, a reference and a parameter are
+    no such thing.
+    """
+    kind = kind_of(node)
+    if kind is None:
+        return ()
+    try:
+        typed = model.Kind(kind)
+    except ValueError:
+        return ()
+    dialect = _dialect(graph)
+    found: dict[str, str] = {}
+    for fact in _ONE_REFERENCE:
+        if typed not in fact.kinds:
+            continue
+        for reading in fact.derivation(typed).of(dialect):
+            held = _held(node.attribute(reading.path), _raw(node.properties, reading.path))
+            if held:
+                found.setdefault(reading.path, held)
+    return tuple(sorted(found.items()))
+
+
 def stated_identity(node: InfraNode) -> frozenset[str]:
     """The texts the input states for what identifies a node: its ARN, its id, its name.
 
@@ -917,7 +1002,7 @@ class AttachedPolicies:
     resource that can carry one. ``pin_operators`` and ``pin_key`` describe the one
     Deny with a condition that is read (``access_iam.CallerPin``). ``unreadable`` are
     the labels of the policies whose document the input states and that could not be
-    read (``stated_but_unreadable``): a hop that is conditional on one of them leaves
+    read (``RolePolicy.stated``): a hop that is conditional on one of them leaves
     the role that takes it not evaluated in full.
     """
 
@@ -944,9 +1029,10 @@ def resource_policies(graph: InfraGraph) -> AttachedPolicies:
 
     Where a resource policy is, which fact says what it is attached to, which property
     holds its document and what a caller pin looks like is what the capability catalog
-    says (``capabilities.RESOURCE_POLICY``). The document is read as every other policy
-    document is (``threatcode.iam.roles.role_policy``): one that cannot be read is
-    opaque, never one that says nothing.
+    says (``capabilities.RESOURCE_POLICY``). The document is read as the role assembly
+    reads every policy document (``threatcode.iam.assembly.read_policy``): one that
+    cannot be read is opaque, never one that says nothing, and says whether the input
+    holds it.
     """
     described = capabilities.RESOURCE_POLICY
     dialect = _dialect(graph).value
@@ -958,8 +1044,8 @@ def resource_policies(graph: InfraGraph) -> AttachedPolicies:
     for address, node in sorted(nodes.items()):
         if kind_of(node) != described.kind.value or not paths:
             continue
-        policy = iam_roles.role_policy(node, tuple(paths[0].split(".")), graph)
-        if stated_but_unreadable(policy, graph):
+        policy = iam_assembly.read_policy(node, tuple(paths[0].split(".")), graph)
+        if policy.stated:
             unreadable.add(policy.label)
         attached = facts_of(node).get(described.attached_by)
         target = nodes.get(attached) if isinstance(attached, str) else None
@@ -979,132 +1065,3 @@ def resource_policies(graph: InfraGraph) -> AttachedPolicies:
         described.caller_pin_key,
         frozenset(unreadable),
     )
-
-
-# -- What is in the input and could not be read -------------------------------------------------
-
-# The reason a role is filed under when a policy the input states for it could not be
-# read: of the class that makes a scan incomplete. The role assembly files every policy
-# it cannot read under a reason of the other class (``POLICY_OPAQUE`` and the two beside
-# it), because it does not tell a document that is computed when the input is deployed
-# from text that is there and is no policy. The analysis tells them apart
-# (``stated_but_unreadable``) and files the second kind under this reason. It is the one
-# place that names the reason, so a reason of its own is a change of this line.
-UNREADABLE_REASON: Final = NotEvaluableReason.PROPERTIES_UNREADABLE
-
-# The property that holds the document of a managed policy resource, in either dialect:
-# where the document of a permissions boundary is, seen from the role that names it
-_MANAGED_DOCUMENTS: Final[tuple[AttributePath, ...]] = (("PolicyDocument",), ("policy",))
-
-
-def _known_throughout(value: ir.Value) -> bool:
-    """Whether a value holds nothing that is decided outside the input.
-
-    No part of it is unknown (a parameter, an import, a value known after apply), no
-    list or mapping in it is open, and no condition of the template chooses a part of
-    it. A reference to a resource of the same input is something the input states.
-    """
-    stack: list[ir.Value | None] = [value]
-    while stack:
-        current = stack.pop()
-        if current is None:
-            continue
-        if isinstance(current, ir.Scalar):
-            if any(isinstance(segment, ir.Unknown) for segment in current.segments):
-                return False
-        elif isinstance(current, ir.ListValue):
-            if current.rest is not None:
-                return False
-            stack.extend(current.items)
-        elif isinstance(current, ir.MapValue):
-            if current.rest is not None:
-                return False
-            stack.extend(child for _, child in current.entries)
-        else:
-            return False
-    return True
-
-
-def _stated(found: ir_documents.PolicyDocument | None) -> bool:
-    """Whether the input holds a document itself, and all of it.
-
-    True for text that is no policy document (``MALFORMED_POLICY``) and for a document
-    the input states in which nothing is unknown: no parameter, no computed value, no
-    part a transform may add to, no value a condition of the template decides. For a
-    choice between documents that holds when it holds for every one of them that is
-    set. A document that was rebuilt from a data source is what is probably deployed
-    and not what the input holds; an attribute that is not set states nothing.
-    """
-    options = found.options if isinstance(found, ir_documents.DocumentChoice) else (found,)
-    stated = False
-    for option in options:
-        if option is None:
-            continue
-        if isinstance(option, ir_documents.OpaqueDocument):
-            if option.reason is not ir.UnknownReason.MALFORMED_POLICY:
-                return False
-        elif isinstance(option, ir_documents.RenderedDocument):
-            if not _known_throughout(option.document):
-                return False
-        else:
-            return False
-        stated = True
-    return stated
-
-
-def _reads_as(
-    node: InfraNode, attribute: AttributePath, graph: InfraGraph, policy: OpaquePolicy, reason: str
-) -> bool:
-    """Whether reading ``attribute`` of ``node`` is what gave an opaque policy its reason.
-
-    The attribute is read again as the role assembly read it
-    (``threatcode.iam.roles.role_policy``). So a policy that is opaque for another
-    cause than its document, as every policy of a role is whose resolution was cut
-    short, is never taken to be one the input states.
-    """
-    read = iam_roles.role_policy(node, attribute, graph).document
-    return (
-        isinstance(read, OpaquePolicy)
-        and not read.over_limit
-        and not policy.over_limit
-        and reason == policy.reason
-        and (read.reason == reason or f"{read.source}: {read.reason}" == reason)
-    )
-
-
-def stated_but_unreadable(policy: RolePolicy, graph: InfraGraph) -> bool:
-    """Whether a policy could not be read although the input holds its document.
-
-    That is input which is there and was not analyzed: text that is no JSON, a
-    document that is no policy or that AWS would refuse. It is told from a document
-    whose text the input does not hold (a value known only after apply, text built
-    around references, a document a condition of the template decides), from one the
-    input only names (a managed policy by ARN), and from one over a size limit of the
-    evaluator, which has a reason of its own (``EVALUATION_LIMIT``).
-
-    The answer is read from where the input states the document
-    (``RolePolicy.holder`` and ``RolePolicy.attribute``) and from the kinds of document
-    the resolver tells apart (``threatcode.ir.policy_documents``), never from the words
-    of a reason. A permissions boundary is stated by the policy resource the role
-    names: the document is looked for there. False for a policy that was read, and
-    whenever the input does not prove the document to be its own.
-    """
-    document = policy.document
-    if not isinstance(document, OpaquePolicy) or document.over_limit or document.allow_only:
-        return False
-    holder = graph.get_node(policy.holder) if policy.holder else None
-    if holder is None or not policy.attribute:
-        return False
-    if _reads_as(holder, policy.attribute, graph, document, document.reason):
-        return _stated(holder.policy_document(policy.attribute))
-    # A boundary: the attribute names a policy resource, and that one holds the document
-    for read in ir.reads_of(holder.attribute(policy.attribute)):
-        named = graph.get_node(read.address) if isinstance(read, ir.NodeAttribute) else None
-        if named is None or named.id == holder.id:
-            continue
-        for attribute in _MANAGED_DOCUMENTS:
-            if named.attribute(attribute) is None:
-                continue
-            if _reads_as(named, attribute, graph, document, document.reason):
-                return _stated(named.policy_document(attribute))
-    return False

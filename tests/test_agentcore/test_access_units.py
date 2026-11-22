@@ -659,12 +659,48 @@ class TestPremises:
         assert self.bound(self.stack("arn:aws:s3:::a", "arn:aws-cn:s3:::b")) == {}
 
     def test_a_partition_inside_json_text_is_found(self) -> None:
-        text = '{"Statement":[{"Effect":"Allow","Resource":"arn:aws-cn:s3:::bucket"}]}'
-        graph = graph_of(ParsedResource("aws_iam_policy", "P", "P", "aws", {"policy": text}))
+        text = '{"Targets":[{"Arn":"arn:aws-cn:s3:::bucket"}]}'
+        graph = graph_of(ParsedResource("aws_thing", "P", "P", "aws", {"config": text}))
 
         premises = analysis_premises(graph, arns=Stack().arns())
 
         assert premises.bindings == (Binding(PARTITION_REFERENCE, "aws-cn"),)
+
+    @pytest.mark.parametrize(
+        "properties",
+        [
+            {"policy": '{"Statement":[{"Effect":"Allow","Resource":"arn:aws-cn:s3:::bucket"}]}'},
+            {"PolicyDocument": {"Statement": [{"Resource": "arn:aws-cn:s3:::bucket"}]}},
+            {"statement": [{"resources": ["arn:aws-cn:s3:::bucket"]}]},
+        ],
+        ids=["json-text", "mapping", "data-source-blocks"],
+    )
+    def test_a_partition_only_a_policy_document_names_is_not_bound(
+        self, properties: dict[str, Any]
+    ) -> None:
+        """What a grant names is what is judged, not where the input is deployed."""
+        graph = graph_of(ParsedResource("aws_iam_policy", "P", "P", "aws", properties))
+
+        assert analysis_premises(graph, arns=Stack().arns()).bindings == ()
+
+    def test_a_policy_document_that_names_aws_keeps_the_default(self) -> None:
+        text = '{"Statement":[{"Effect":"Allow","Resource":"arn:aws:s3:::bucket"}]}'
+        graph = graph_of(ParsedResource("aws_iam_policy", "P", "P", "aws", {"policy": text}))
+
+        assert analysis_premises(graph, arns=Stack().arns()).bindings == (
+            Binding(PARTITION_REFERENCE, "aws"),
+        )
+
+    def test_a_partition_named_outside_the_documents_is_bound_over_them(self) -> None:
+        text = '{"Statement":[{"Effect":"Allow","Resource":"arn:aws-cn:s3:::bucket"}]}'
+        graph = graph_of(
+            ParsedResource("aws_iam_policy", "P", "P", "aws", {"policy": text}),
+            ParsedResource("aws_sns_topic", "T", "T", "aws", {"arn": "arn:aws:sns:r:1:t"}),
+        )
+
+        assert analysis_premises(graph, arns=Stack().arns()).bindings == (
+            Binding(PARTITION_REFERENCE, "aws"),
+        )
 
     def test_text_that_only_looks_like_an_arn_names_no_partition(self) -> None:
         graph = graph_of(
