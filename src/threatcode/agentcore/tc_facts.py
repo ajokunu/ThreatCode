@@ -1478,7 +1478,8 @@ FACTS: tuple[DerivedFact, ...] = (
         type=FactType.TRI_STATE,
         meaning=(
             "The policy holds a permit that constrains neither the principal nor the action "
-            "and has no condition."
+            "and has no condition, and no forbid of it takes back every call that permit "
+            "allows."
         ),
         derivations=(
             Derivation(
@@ -1494,22 +1495,29 @@ FACTS: tuple[DerivedFact, ...] = (
                     "strings, parentheses and braces, and drop @annotations in front of a "
                     "policy. A policy is recognized when it is permit or forbid, followed by a "
                     "parenthesized scope of three comma-separated parts that start with "
-                    "principal, action and resource, followed by any number of when { } and "
-                    "unless { } clauses and nothing else. true when a recognized policy is a "
-                    "permit whose first part is exactly principal, whose second part is exactly "
-                    "action, and that has no clause; the resource part may be constrained. "
-                    "false when every policy of the text is recognized and none is such a "
-                    "permit. unknown otherwise: a Definition.Policy statement is Dogwood, a "
-                    "superset of Cedar, so it is read the same way and is unknown as soon as "
-                    "it holds anything this grammar does not recognize"
+                    "principal, action and resource, each the word alone or the word followed "
+                    "by ==, in or is (action: == or in), followed by any number of when { } "
+                    "and unless { } clauses and nothing else. A policy whose first part is "
+                    "exactly principal and whose second part is exactly action opens "
+                    "everything; the resource part may be constrained. A forbid that opens "
+                    "everything and has no clause takes back such a permit when its resource "
+                    "part is exactly resource or the same text as the permit's, white space "
+                    "outside strings aside. true when every policy is recognized and a permit "
+                    "that opens everything and has no clause is not taken back: it allows every "
+                    "call no other forbid names. false when every policy is recognized and "
+                    "every permit that opens everything is taken back, or there is none. "
+                    "unknown otherwise: a permit that opens everything is left only under a "
+                    "clause, which is not evaluated (when { true }), or a Definition.Policy "
+                    "statement, which is Dogwood, a superset of Cedar, and is read the same "
+                    "way, holds anything this grammar does not recognize"
                 ),
                 terraform_pages=_page(Kind.POLICY),
             ),
         ),
         unknown=(
             "The statement is given by a parameter or a computed value, is not set, or holds "
-            "text the recognizer does not know, and no recognized policy of it permits "
-            "everything."
+            "text the recognizer does not know, or its only permits that open everything have "
+            "a when or unless clause, which is not evaluated."
         ),
         facts=("cfn.policy.definition", "aws.policy.default-deny"),
         pages=(

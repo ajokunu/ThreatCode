@@ -46,7 +46,9 @@ copy of its properties.
 
 ``_tc`` is reserved. A property of that name in the input is not a fact: it is dropped
 before any fact is written (``without_facts``), so a template cannot state its own
-facts to silence a rule.
+facts to silence a rule. It is dropped from what the parser resolved as well
+(``resolved_without_facts``), and nothing it reads is kept among the references or the
+recovered policies (``paths_without_facts``), so no consumer of a resource sees it.
 
 Where the parsers call the hook
 ===============================
@@ -126,7 +128,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
-from typing import Any, Final, Protocol
+from typing import Any, Final, Protocol, TypeVar, overload
 from weakref import WeakKeyDictionary
 
 from threatcode.agentcore import model, tc_facts
@@ -137,12 +139,16 @@ from threatcode.ir._build import Unknowns, budget_for, literal_value, unreadable
 from threatcode.ir.policy_documents import RenderedDocument, policy_document
 from threatcode.ir.values import (
     AnyInstance,
+    AttributePath,
     Choice,
     Gap,
     GapReason,
     ListValue,
     MapValue,
     NodeAttribute,
+    NodeKey,
+    PathPart,
+    Read,
     Scalar,
     Unknown,
     UnknownReason,
@@ -157,11 +163,14 @@ __all__ = [
     "UNKNOWN",
     "Dialect",
     "FactValue",
+    "KnownText",
     "Normalized",
     "cedar_permits_everything",
     "derivation_plan",
     "link_facts",
     "normalize",
+    "paths_without_facts",
+    "resolved_without_facts",
     "with_facts",
     "without_facts",
 ]
@@ -174,6 +183,10 @@ __all__ = [
 # The text fact a resource carries when the normalizer failed on it: one sentence that
 # says why. It is present only then.
 PROBLEM_FACT: Final = "normalization_problem"
+
+KnownText = Callable[[str, str], str | None]
+"""The text an input states for an attribute of one of its resources, by node address
+and attribute name; None when the input does not state it as text."""
 
 
 @dataclass(frozen=True)
@@ -200,6 +213,9 @@ def normalize(
     source_type: str,
     properties: dict[str, Any],
     resolved: MapValue | None,
+    *,
+    references: Mapping[AttributePath, tuple[Read, ...]] | None = None,
+    known_text: KnownText | None = None,
 ) -> Normalized:
     """Work out the derived facts of one resource.
 
@@ -210,6 +226,13 @@ def normalize(
     a mapping. ``resolved`` are the same properties with references followed; None
     means that the parser resolves nothing, and every property that is set is then
     known.
+
+    ``references`` and ``known_text`` are for a parser that records what each attribute
+    reads beside its resolved value, as the Terraform plan parser does: the references
+    of the resource (``ParsedResource.references``) and the text the input states for
+    the attributes of every resource of the input. With them, a reference fact is also
+    worked out for a value that is known when the plan is made, as on a plan of
+    infrastructure that is already deployed; see ``_View.literal_reads``.
 
     What it returns, by type:
 
@@ -249,7 +272,9 @@ def normalize(
         )
     clean: dict[str, Any] = without_facts(properties) if isinstance(given, dict) else {}
     try:
-        stored = with_facts(clean, _derive(dialect, kind, clean, resolved))
+        stored = with_facts(
+            clean, _derive(dialect, kind, clean, resolved, references or {}, known_text)
+        )
     except Exception as error:  # the hook never raises: the failure becomes a fact
         stored = with_facts(clean, _failed(kind, error))
     listed = kind is not Kind.OTHER
@@ -266,6 +291,39 @@ def without_facts(properties: dict[str, Any]) -> dict[str, Any]:
     if TC_KEY not in properties:
         return properties
     return {key: value for key, value in properties.items() if key != TC_KEY}
+
+
+@overload
+def resolved_without_facts(resolved: MapValue) -> MapValue: ...
+@overload
+def resolved_without_facts(resolved: None) -> None: ...
+@overload
+def resolved_without_facts(resolved: MapValue | None) -> MapValue | None: ...
+def resolved_without_facts(resolved: MapValue | None) -> MapValue | None:
+    """The resolved properties without a ``_tc`` entry that came from the input.
+
+    The counterpart of ``without_facts`` for what a parser resolved: the value itself
+    when it has no such entry, otherwise a copy without it. An open mapping stays open,
+    so a ``_tc`` it no longer lists reads as unknown, never as a value of the input.
+    Call it on what the resolver returns, before ``normalize`` and before the
+    references are collected from it.
+    """
+    if resolved is None or all(key != TC_KEY for key, _ in resolved.entries):
+        return resolved
+    kept = tuple((key, value) for key, value in resolved.entries if key != TC_KEY)
+    return MapValue(kept, resolved.rest)
+
+
+_ByPath = TypeVar("_ByPath")
+
+
+def paths_without_facts(by_path: Mapping[AttributePath, _ByPath]) -> dict[AttributePath, _ByPath]:
+    """What a parser records per attribute path, without the paths under ``_tc``.
+
+    For ``ParsedResource.references`` and ``ParsedResource.recovered_policies``: a
+    ``_tc`` of the input is not an attribute, so nothing it reads or holds is kept.
+    """
+    return {path: found for path, found in by_path.items() if not path or path[0] != TC_KEY}
 
 
 def with_facts(properties: dict[str, Any], facts: Mapping[str, FactValue]) -> dict[str, Any]:
@@ -493,6 +551,9 @@ class _Leaf:
     # False when the value is not what the input writes at the path: it stands for what
     # an open container does not list, or the path leads below a value that is unknown
     stated: bool = True
+    # Where the value stands in the properties, with the index of each list item: the
+    # path under which a parser records what the attribute reads
+    at: AttributePath = ()
 
 
 @dataclass(frozen=True)
@@ -519,37 +580,41 @@ _NOT_SET: Final = _Leaf(_Presence.ABSENT)
 
 
 def _find(
-    value: Value | None, steps: tuple[str, ...], position: int, blocks_are_lists: bool
+    value: Value | None,
+    steps: tuple[str, ...],
+    position: int,
+    blocks_are_lists: bool,
+    at: AttributePath = (),
 ) -> _Found:
-    """What stands at ``steps[position:]`` below ``value``.
+    """What stands at ``steps[position:]`` below ``value``, which stands at ``at``.
 
     ``blocks_are_lists`` is the Terraform shape: a nested block is a list, so a name
     that meets a list is looked up in each of its items.
     """
     if isinstance(value, Choice):
         return _OneOf(
-            tuple(_find(option, steps, position, blocks_are_lists) for option in value.options)
+            tuple(_find(option, steps, position, blocks_are_lists, at) for option in value.options)
         )
     if position == len(steps):
-        return _Leaf(_presence(value), value)
+        return _Leaf(_presence(value), value, at=at)
     if value is None:
         return _NOT_SET
     step = steps[position]
     if isinstance(value, MapValue):
         if step == _EVERY:
-            children = (child for _, child in value.entries)
-            return _each(children, value.rest, steps, position + 1, blocks_are_lists)
+            return _each(value.entries, value.rest, steps, position + 1, blocks_are_lists, at)
         stated, child = _entry(value, step)
         if stated:
-            return _find(child, steps, position + 1, blocks_are_lists)
+            return _find(child, steps, position + 1, blocks_are_lists, (*at, step))
         if value.rest is None:
             return _NOT_SET
         return _Leaf(_Presence.UNDETERMINED, value.rest, stated=False)
     if isinstance(value, ListValue):
+        items = tuple(enumerate(value.items))
         if step == _EVERY:
-            return _each(value.items, value.rest, steps, position + 1, blocks_are_lists)
+            return _each(items, value.rest, steps, position + 1, blocks_are_lists, at)
         if blocks_are_lists:
-            return _each(value.items, value.rest, steps, position, blocks_are_lists)
+            return _each(items, value.rest, steps, position, blocks_are_lists, at)
     # A value of another shape than the path expects, a scalar or a CloudFormation list
     # where a mapping belongs, or a value that is not known: what lies below it is not
     # shown, and that is not the same as not set
@@ -557,13 +622,19 @@ def _find(
 
 
 def _each(
-    children: Iterable[Value],
+    children: Iterable[tuple[PathPart, Value]],
     rest: Scalar | None,
     steps: tuple[str, ...],
     position: int,
     blocks_are_lists: bool,
+    at: AttributePath,
 ) -> _Found:
-    members = tuple(_find(child, steps, position, blocks_are_lists) for child in children)
+    members = tuple(
+        _find(child, steps, position, blocks_are_lists, (*at, part)) for part, child in children
+    )
+    # A list or mapping that lists no member is "not set" only when it is closed: an
+    # open one with no member is what a dynamic block that generates every member, or
+    # a value the input does not show, leaves behind
     if not members and rest is None:
         return _NOT_SET
     return _Each(members, rest is not None)
@@ -660,11 +731,68 @@ class _Plan:
 class _View:
     """The resolved properties of one resource, and the facts worked out from them so far."""
 
-    def __init__(self, root: Value | None, dialect: Dialect, plans: tuple[_Plan, ...]) -> None:
+    def __init__(
+        self,
+        root: Value | None,
+        dialect: Dialect,
+        plans: tuple[_Plan, ...],
+        references: Mapping[AttributePath, tuple[Read, ...]],
+        known_text: KnownText | None,
+    ) -> None:
         self._root = root
         self._blocks_are_lists = dialect is Dialect.TERRAFORM
         self._plans = {plan.fact.name: plan for plan in plans}
         self._answers: dict[str, str] = {}
+        self._references = references
+        self._known_text = known_text
+
+    def literal_reads(self, leaf: _Leaf, text: str) -> set[str] | None:
+        """The resource a value that the input states as text is, by what it reads.
+
+        A Terraform plan records the text of a value that is known when the plan is
+        made, and beside it what the expression that gave it refers to: a role that was
+        deployed before has its ARN in the plan, and the expression ``role_arn =
+        aws_iam_role.agent.arn`` is then the text of that ARN and a read of the role.
+        That the value is the attribute it reads is proven only by the text: a root
+        variable is known at plan time and refers to nothing, so ``coalesce(var.role,
+        aws_iam_role.agent.arn)`` reads the role and may hold another ARN. So the value
+        is the resource exactly when it reads one attribute of one resource and nothing
+        that could not be followed, and the plan holds the same text for that
+        attribute. A value that reads nothing names no resource (empty); every other
+        case is not told (None), and so is a value whose reads the parser records only
+        for a property above it, which one expression assigns as a whole.
+
+        A parser that passes no ``known_text`` (CloudFormation, where a reference is a
+        segment of the value, and a raw ``.tf`` file) has no such reads: text names no
+        resource there.
+        """
+        if self._known_text is None:
+            return set()
+        path = leaf.at
+        if any(self._references.get(path[:end]) for end in range(len(path))):
+            return None
+        nodes: set[NodeKey] = set()
+        for read in self._references.get(path, ()):
+            if isinstance(read, AnyInstance):
+                # Unknown reach beside the instance it was recorded with names no resource
+                continue
+            if not isinstance(read, NodeAttribute):
+                return None
+            # Whether the read is definite or paired by its key does not matter here:
+            # the text decides
+            nodes.add(read.key)
+        if not nodes:
+            return set()
+        if len(nodes) != 1:
+            return None
+        (node,) = nodes
+        if not node.attribute:
+            # The resource as a whole, or an attribute the plan does not name
+            # (aws_iam_role.agent[each.key].arn): there is no text to compare
+            return None
+        if self._known_text(node.address, node.attribute) != text:
+            return None
+        return {node.address}
 
     def found(self, source: _Source) -> _Found:
         """What the path of a reading leads to."""
@@ -700,29 +828,35 @@ def _reference(view: _View, plan: _Plan) -> str:
     """A reference fact: the address of the one resource of the input the property reads."""
     addresses: set[str] = set()
     for source in plan.sources:
-        read = _addresses(view.found(source))
+        read = _addresses(view.found(source), view)
         if read is None:
             return UNKNOWN
         addresses |= read
     return addresses.pop() if len(addresses) == 1 else UNKNOWN
 
 
-def _addresses(found: _Found) -> set[str] | None:
+def _addresses(found: _Found, view: _View) -> set[str] | None:
     """The resources everything a path leads to reads; None when that cannot be told.
 
     Under ``Fn::If`` these are the resources of every branch: a property that reads one
-    role in one branch and is not set in the other reads that role.
+    role in one branch and is not set in the other reads that role. A value the input
+    states as text is the resource ``_View.literal_reads`` proves it to be.
     """
     if isinstance(found, _Leaf):
         if found.presence is _Presence.ABSENT:
             return set()
         nodes = _nodes_read(found.value) if found.stated else None
-        return None if nodes is None else set(nodes)
+        if nodes is None:
+            return None
+        text = _text(found.value)
+        if text is not None:
+            return view.literal_reads(found, text)
+        return set(nodes)
     if isinstance(found, _Each) and found.open:
         return None
     collected: set[str] = set()
     for member in found.options if isinstance(found, _OneOf) else found.members:
-        read = _addresses(member)
+        read = _addresses(member, view)
         if read is None:
             return None
         collected |= read
@@ -864,23 +998,50 @@ def cedar_permits_everything(text: str) -> str:
     parts that start with ``principal``, ``action`` and ``resource``, and any number of
     ``when { }`` and ``unless { }`` clauses.
 
-    True when every policy is recognized and one is a permit whose first two parts are
-    exactly ``principal`` and ``action`` and that has no clause. False when every
-    policy is recognized and none is such a permit. Unknown as soon as the text holds
-    anything that is not recognized: a statement may be Dogwood, a superset of Cedar,
-    in which such text can change what the recognized policies beside it mean. Every
-    valid Cedar policy is recognized, so for Cedar this is the rule of the table.
+    A part of the scope is recognized when it is the word alone or the word followed by
+    ``==``, ``in`` or ``is`` (``action`` takes ``==`` and ``in``). A permit whose first
+    two parts are the words alone opens everything to everyone: with no clause it is a
+    permit for everything, and with a clause it is one exactly when the clause holds,
+    which is not evaluated (``when { true }``). A forbid whose first two parts are the
+    words alone and that has no clause takes back everything a permit allows on the
+    resources the forbid's third part covers; this is decided only where that part is
+    ``resource`` alone or the same text as the permit's.
+
+    True when every policy is recognized and a permit for everything is left that no
+    such forbid takes back: the policy lets every caller make every call that no other
+    forbid names. False when every policy is recognized and no permit opens everything
+    to everyone, or each one that does is taken back. Unknown otherwise: a permit with
+    a clause is left, or the text holds anything that is not recognized, since a
+    statement may be Dogwood, a superset of Cedar, in which such text can change what
+    the recognized policies beside it mean. Every valid Cedar policy is recognized, so
+    for Cedar this is the rule of the table.
     """
     policies = _cedar_policies(text)
     if not policies:
         return UNKNOWN
-    permits_all = False
+    recognized: list[_CedarPolicy] = []
     for policy in policies:
-        recognized = _recognize(policy)
-        if recognized is None:
+        found = _recognize(policy)
+        if found is None:
             return UNKNOWN
-        permits_all = permits_all or recognized
-    return tc_facts.TRUE if permits_all else tc_facts.FALSE
+        recognized.append(found)
+    # The resources on which an unconditional forbid takes back everything
+    taken_back = {
+        policy.resource
+        for policy in recognized
+        if not policy.permit and policy.opens_everything and not policy.clauses
+    }
+    left = [
+        policy
+        for policy in recognized
+        if policy.permit
+        and policy.opens_everything
+        and _RESOURCE not in taken_back
+        and policy.resource not in taken_back
+    ]
+    if any(not policy.clauses for policy in left):
+        return tc_facts.TRUE
+    return UNKNOWN if left else tc_facts.FALSE
 
 
 def _cedar_policies(text: str) -> list[str] | None:
@@ -983,8 +1144,47 @@ def _scope_parts(scope: str) -> list[str]:
     return parts
 
 
-def _recognize(policy: str) -> bool | None:
-    """Whether a recognized policy permits everything; None when it is not recognized."""
+@dataclass(frozen=True)
+class _CedarPolicy:
+    """What a recognized policy says, as ``cedar_permits_everything`` needs it."""
+
+    permit: bool
+    # The principal and the action are the words alone: the scope names every one
+    opens_everything: bool
+    # The third part of the scope, without the space outside strings
+    resource: str
+    clauses: int
+
+
+# The operators a part of a scope may hold after its word, for each word
+_OPERATORS: Final = {
+    "principal": re.compile(r"(?:==|(?:in|is)\b)"),
+    "action": re.compile(r"(?:==|in\b)"),
+    "resource": re.compile(r"(?:==|(?:in|is)\b)"),
+}
+_RESOURCE: Final = "resource"
+
+
+def _compact(text: str) -> str:
+    """``text`` without the white space outside string literals."""
+    kept: list[str] = []
+    position = 0
+    while position < len(text):
+        char = text[position]
+        if char == '"':
+            end = _string_end(text, position)
+            end = len(text) if end < 0 else end
+            kept.append(text[position:end])
+            position = end
+            continue
+        if not char.isspace():
+            kept.append(char)
+        position += 1
+    return "".join(kept)
+
+
+def _recognize(policy: str) -> _CedarPolicy | None:
+    """What a policy says; None when it is not recognized."""
     rest = policy.strip()
     while rest.startswith("@"):
         annotation = _ANNOTATION.match(rest)
@@ -1001,8 +1201,9 @@ def _recognize(policy: str) -> bool | None:
     if len(parts) != len(_SCOPE):
         return None
     for part, word in zip(parts, _SCOPE):
-        following = part[len(word) : len(word) + 1]
-        if not part.startswith(word) or following.isalnum() or following == "_":
+        following = part[len(word) :].lstrip()
+        if not part.startswith(word) or (following and not _OPERATORS[word].match(following)):
+            # Not the word, or the word followed by something no scope holds
             return None
     rest = rest[close + 1 :].lstrip()
     clauses = 0
@@ -1015,8 +1216,12 @@ def _recognize(policy: str) -> bool | None:
             return None
         clauses += 1
         rest = rest[close + 1 :].lstrip()
-    unconstrained = parts[0] == _SCOPE[0] and parts[1] == _SCOPE[1] and not clauses
-    return effect.group(1) == _PERMIT and unconstrained
+    return _CedarPolicy(
+        permit=effect.group(1) == _PERMIT,
+        opens_everything=parts[0] == _SCOPE[0] and parts[1] == _SCOPE[1],
+        resource=_compact(parts[2]),
+        clauses=clauses,
+    )
 
 
 # -- allows_any_principal -----------------------------------------------------------------
@@ -1188,11 +1393,16 @@ def _stored(fact: DerivedFact, answer: str) -> FactValue:
 
 
 def _derive(
-    dialect: Dialect, kind: Kind, properties: dict[str, Any], resolved: MapValue | None
+    dialect: Dialect,
+    kind: Kind,
+    properties: dict[str, Any],
+    resolved: MapValue | None,
+    references: Mapping[AttributePath, tuple[Read, ...]],
+    known_text: KnownText | None,
 ) -> dict[str, FactValue]:
     root = resolved if resolved is not None else _literal_properties(properties)
     plans = _PLANS[(dialect, kind)]
-    view = _View(root, dialect, plans)
+    view = _View(root, dialect, plans, references, known_text)
     facts: dict[str, FactValue] = {KIND_FACT: kind.value}
     for plan in plans:
         facts[plan.fact.name] = _stored(plan.fact, view.fact(plan.fact.name))
@@ -1299,7 +1509,8 @@ def link_facts(resources: Iterable[_Addressed]) -> list[Gap]:
     Call it once per input, on the resources that went through ``normalize``. Each
     AgentCore resource whose kind has such a fact gets a copy of its properties with
     the fact added, definite or ``UNKNOWN``; no other resource is touched. A resource
-    is found by its address, so two resources with one address name neither.
+    is found by its address, so two resources with one address name neither, and one
+    whose address is not text is not linked.
 
     Returns the gaps for the parser's ``ParsedOutput.gaps``: one
     (``GapReason.FACTS_NOT_DERIVED``, with the first resource as its detail and their
@@ -1312,35 +1523,42 @@ def link_facts(resources: Iterable[_Addressed]) -> list[Gap]:
     twice: set[str] = set()
     failed: list[tuple[str, str]] = []
     for resource in found:
-        facts = model.facts_of(resource.properties)
-        if facts is None:
+        try:
+            facts = model.facts_of(resource.properties)
+            if facts is None:
+                continue
+            named: object = resource.address
+            problem = facts.get(PROBLEM_FACT)
+            if isinstance(problem, str):
+                failed.append((str(named), problem))
+            kind = model.kind_of_facts(facts)
+            # A resource whose address is not text cannot be named by another one, and
+            # is not linked: the facts it would get stay missing, which reads as unknown
+            if kind is None or not isinstance(named, str):
+                continue
+        except Exception:  # never raises: a resource that cannot be read is not linked
             continue
-        problem = facts.get(PROBLEM_FACT)
-        if isinstance(problem, str):
-            failed.append((str(resource.address), problem))
-        kind = model.kind_of_facts(facts)
-        if kind is None:
-            continue
-        if resource.address in stored:
-            twice.add(resource.address)
-        stored[resource.address] = facts
-        kinds[resource.address] = kind
+        if named in stored:
+            twice.add(named)
+        stored[named] = facts
+        kinds[named] = kind
     for address in twice:
         del stored[address]
     typed = _TypedResources(stored)
     for resource in found:
-        if resource.address not in stored:
+        linked: object = resource.address
+        if not isinstance(linked, str) or linked not in stored:
             continue
         added: dict[str, FactValue] = {}
-        for fact, evaluate in _GRAPH_FACTS[kinds[resource.address]]:
+        for fact, evaluate in _GRAPH_FACTS[kinds[linked]]:
             try:
-                added[fact.name] = _stored(fact, evaluate(typed[resource.address], typed))
+                added[fact.name] = _stored(fact, evaluate(typed[linked], typed))
             except Exception:  # never raises: a fact that is not added reads as unknown
                 continue
         if added:
             try:
                 resource.properties = with_facts(resource.properties, added)
-            except (TypeError, ValueError):  # already linked with another answer
+            except Exception:  # already linked with another answer, or not writable
                 continue
     if not failed:
         return []

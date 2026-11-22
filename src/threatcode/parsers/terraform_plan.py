@@ -32,7 +32,14 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from threatcode.agentcore.normalize import Dialect, link_facts, normalize  # stream NORMALIZE
+from threatcode.agentcore.normalize import (  # stream NORMALIZE
+    Dialect,
+    KnownText,
+    link_facts,
+    normalize,
+    paths_without_facts,
+    resolved_without_facts,
+)
 from threatcode.exceptions import ParseError
 from threatcode.ir._build import budget_for
 from threatcode.ir.values import Gap, GapReason
@@ -43,6 +50,26 @@ from threatcode.parsers.terraform_refs import MAX_MODULE_DEPTH, PlanResolver
 logger = logging.getLogger(__name__)
 
 __all__ = ["MAX_MODULE_DEPTH", "TerraformPlanParser"]
+
+
+# stream NORMALIZE
+def _planned_text(instances: list[PlannedInstance]) -> KnownText:
+    """The text ``planned_values`` states for each attribute of each managed instance.
+
+    What a plan states is known when it is made; what is known only after apply is left
+    out of it. An address that two instances share names neither.
+    """
+    by_address: dict[str, PlannedInstance | None] = {}
+    for instance in instances:
+        if instance.mode == "managed" and instance.address:
+            by_address[instance.address] = None if instance.address in by_address else instance
+
+    def known_text(address: str, attribute: str) -> str | None:
+        instance = by_address.get(address)
+        value = instance.values.get(attribute) if instance is not None else None
+        return value if isinstance(value, str) else None
+
+    return known_text
 
 
 class TerraformPlanParser(BaseParser):
@@ -68,6 +95,8 @@ class TerraformPlanParser(BaseParser):
         instances: list[PlannedInstance] = [planned_instance(res) for res, _ in planned]
         budget = budget_for(data, self._budget_limit)
         resolver = PlanResolver(data, instances, budget)
+        # stream NORMALIZE: the text the plan states for the attributes of each instance
+        known_text = _planned_text(instances)
 
         resources: list[ParsedResource] = []
         for (res, module_prefix), instance in zip(planned, instances):
@@ -77,12 +106,18 @@ class TerraformPlanParser(BaseParser):
             values = res.get("values")
             # stream NORMALIZE: the derived facts of an AgentCore resource; every other
             # resource passes through unchanged. Values of another shape cannot be
-            # matched on; what they mean for the resource is in ``resolved``
+            # matched on; what they mean for the resource is in ``resolved``. A _tc of
+            # the input is no attribute: nothing resolved, read or recovered from it is
+            # kept
+            resolved = resolved_without_facts(resolution.resolved)
+            references = paths_without_facts(resolution.references)
             normalized = normalize(
                 Dialect.TERRAFORM,
                 res.get("type", ""),
                 values if isinstance(values, dict) else {},
-                resolution.resolved,
+                resolved,
+                references=references,
+                known_text=known_text,
             )
             resources.append(
                 ParsedResource(
@@ -94,9 +129,9 @@ class TerraformPlanParser(BaseParser):
                     dependencies=resolution.dependencies,
                     dependency_certainty=resolution.dependency_certainty,
                     module=module_prefix,
-                    references=resolution.references,
-                    resolved=resolution.resolved,
-                    recovered_policies=resolution.recovered,
+                    references=references,
+                    resolved=resolved,
+                    recovered_policies=paths_without_facts(resolution.recovered),
                     truncated=resolution.truncated,
                 )
             )

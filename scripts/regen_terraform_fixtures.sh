@@ -88,6 +88,9 @@ FIXTURES=(
   "runtime_exec|tests/fixtures/agentcore/runtime_exec|tests/fixtures/agentcore/runtime_exec/plan.json"
   "scoped_roles|tests/fixtures/agentcore/scoped_roles|tests/fixtures/agentcore/scoped_roles/plan.json"
   "shared_wildcard_role|tests/fixtures/agentcore/shared_wildcard_role|tests/fixtures/agentcore/shared_wildcard_role/plan.json"
+  # The plan that creates deployed_stack; its plan.json over the deployed stack is derived
+  # from this one by tests/test_agentcore/test_normalize_deployed.py (stream NORMALIZE-FIX)
+  "deployed_stack|tests/fixtures/agentcore/deployed_stack|tests/fixtures/agentcore/deployed_stack/plan.create.json"
   # The conditions none of them makes hold, for the normalizer tests (stream NORMALIZE)
   "remaining_conditions|tests/fixtures/agentcore_normalize/remaining_conditions|tests/fixtures/agentcore_normalize/remaining_conditions/plan.json"
 )

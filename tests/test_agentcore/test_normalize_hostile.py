@@ -1025,3 +1025,104 @@ def test_the_weakening_used_here_does_weaken() -> None:
     assert first["inbound_auth"] == UNKNOWN and first["uses_customer_managed_key"] is True
     assert second["inbound_auth"] == "none" and second["uses_customer_managed_key"] == UNKNOWN
     assert opened["inbound_auth"] == "none" and opened["policy_engine_mode"] == UNKNOWN
+
+
+# -- The pass that links resources of one input ----------------------------------------------
+
+
+class _Resource:
+    """Anything a parser could hand to ``link_facts``: an address and properties of any type."""
+
+    def __init__(self, address: Any, properties: Any) -> None:
+        self.address = address
+        self.properties = properties
+
+
+_ODD = st.one_of(
+    st.none(),
+    st.booleans(),
+    st.integers(),
+    st.text(max_size=4),
+    st.lists(st.text(max_size=2), max_size=2),
+    st.dictionaries(st.text(max_size=2), st.text(max_size=2), max_size=2),
+)
+_KIND_VALUES = st.sampled_from([kind.value for kind in Kind])
+# Facts that link_facts reads: a kind, a reference to another resource, an inbound auth
+_LINKED_FACTS = st.fixed_dictionaries(
+    {},
+    optional={
+        KIND_FACT: st.one_of(_KIND_VALUES, _ODD),
+        "attached_to": st.one_of(st.sampled_from(["A", "B", "E"]), _ODD),
+        "runtime": st.one_of(st.sampled_from(["A", "B"]), _ODD),
+        "inbound_auth": st.one_of(st.sampled_from(["aws_iam", "none", "custom_jwt"]), _ODD),
+        PROBLEM_FACT: st.one_of(st.text(max_size=8), _ODD),
+    },
+)
+_PROPERTIES = st.one_of(
+    _ODD,
+    st.fixed_dictionaries({TC_KEY: st.one_of(_LINKED_FACTS, _ODD)}),
+)
+_ADDRESSES = st.one_of(st.sampled_from(["A", "B", "E", "P"]), _ODD)
+
+
+@FUZZ
+@given(st.lists(st.tuples(_ADDRESSES, _PROPERTIES), max_size=6))
+def test_link_facts_raises_on_nothing_it_is_given(given_resources: list[tuple[Any, Any]]) -> None:
+    resources = [_Resource(address, properties) for address, properties in given_resources]
+    before = [copy.deepcopy(resource.properties) for resource in resources]
+
+    gaps = normalize.link_facts(resources)
+
+    assert all(gap.reason.value == "facts_not_derived" for gap in gaps)
+    for resource, original in zip(resources, before):
+        if not isinstance(resource.address, str):
+            # Not linked: an address that is not text names nothing
+            assert resource.properties == original
+        elif resource.properties != original:
+            # Only facts are added, and only to a mapping of facts that was there
+            assert isinstance(original, dict) and isinstance(original.get(TC_KEY), dict)
+            added = set(resource.properties[TC_KEY]) - set(original[TC_KEY])
+            assert added <= {"attached_to_inbound_auth"}
+            assert {k: v for k, v in resource.properties.items() if k != TC_KEY} == {
+                k: v for k, v in original.items() if k != TC_KEY
+            }
+
+
+def test_a_resource_whose_address_is_not_text_is_not_linked_and_raises_nothing() -> None:
+    """Review A, F3: an unhashable address made ``link_facts`` raise TypeError."""
+    runtime = {TC_KEY: {KIND_FACT: "runtime", "inbound_auth": "aws_iam"}}
+    policy = {TC_KEY: {KIND_FACT: "resource_policy", "attached_to": "A"}}
+    listed = _Resource(["A"], copy.deepcopy(runtime))
+    mapped = _Resource({"A": 1}, copy.deepcopy(policy))
+    good = _Resource("A", copy.deepcopy(runtime))
+    attached = _Resource("P", copy.deepcopy(policy))
+
+    assert normalize.link_facts([listed, mapped, good, attached]) == []
+
+    assert listed.properties == runtime and mapped.properties == policy
+    assert attached.properties[TC_KEY]["attached_to_inbound_auth"] == "aws_iam"
+
+
+def test_a_plan_with_an_address_that_is_not_text_does_not_fail_in_the_normalizer() -> None:
+    """The plan parser hands the address over as the plan writes it."""
+    plan = {
+        "format_version": "1.2",
+        "planned_values": {
+            "root_module": {
+                "resources": [
+                    {
+                        "address": ["aws_bedrockagentcore_gateway.g"],
+                        "mode": "managed",
+                        "type": "aws_bedrockagentcore_gateway",
+                        "name": "g",
+                        "values": {"authorizer_type": "NONE"},
+                    }
+                ]
+            }
+        },
+    }
+
+    parsed = TerraformPlanParser().parse(plan)
+
+    (gateway,) = parsed.resources
+    assert gateway.properties[TC_KEY]["inbound_auth"] == "none"

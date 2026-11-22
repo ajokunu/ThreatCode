@@ -67,6 +67,17 @@ TERRAFORM_UNKNOWN: dict[tuple[str, str, str], str] = {
     ),
 }
 
+# Where the Terraform plan of a fixture determines a fact the templates leave unknown, as
+# (fixture, resource, fact), each with the reason: only a plan over deployed
+# infrastructure states as text what a template writes as a reference
+TERRAFORM_KNOWS: dict[tuple[str, str, str], str] = {
+    ("deployed_stack", "ledger_runtime", "has_literal_secret_env"): (
+        "the environment variable holds the secret's ARN, by reference in the templates "
+        "and as the text the deployed stack has in the plan: a literal that is no "
+        "credential, so the plan proves the fact false where the templates cannot"
+    ),
+}
+
 # The conditions no fixture makes hold; tests/fixtures/agentcore/README.md lists them. The
 # rules for them fire in tests/test_agentcore/test_normalize.py on templates written there.
 CONDITIONS_WITHOUT_FIXTURE = frozenset(
@@ -77,7 +88,6 @@ CONDITIONS_WITHOUT_FIXTURE = frozenset(
         "gateway.jwt_without_audience_or_client",
         "target.static_api_key",
         "runtime.secret_in_environment",
-        "runtime.resource_policy_open",
         "code_interpreter.public_network",
         "policy.log_only_enforcement",
         "policy.validation_findings_ignored",
@@ -99,10 +109,21 @@ def _rule_kinds(rule_id: str) -> frozenset[Kind]:
 # -- The plans ---------------------------------------------------------------------------
 
 
+# The fixtures whose plan.json is a plan over deployed infrastructure, which the plan
+# script cannot make: it is derived from the plan the script made, plan.create.json
+DERIVED_PLANS = {"deployed_stack": "tests/test_agentcore/test_normalize_deployed.py"}
+
+
+def _made_by_terraform(name: str) -> str:
+    return "plan.create.json" if name in DERIVED_PLANS else "plan.json"
+
+
 @pytest.mark.parametrize("name", NAMES)
 def test_a_fixture_has_a_plan_that_terraform_made(name: str) -> None:
-    plan = json.loads((FIXTURES / name / "plan.json").read_text(encoding="utf-8"))
-    provenance = json.loads((FIXTURES / name / "plan.provenance.json").read_text(encoding="utf-8"))
+    made = _made_by_terraform(name)
+    plan = json.loads((FIXTURES / name / made).read_text(encoding="utf-8"))
+    provenance_file = made.removesuffix(".json") + ".provenance.json"
+    provenance = json.loads((FIXTURES / name / provenance_file).read_text(encoding="utf-8"))
 
     assert provenance["generated_by"] == "scripts/regen_terraform_fixtures.sh"
     assert provenance["source"] == f"tests/fixtures/agentcore/{name}"
@@ -125,10 +146,24 @@ def test_the_plan_holds_every_resource_the_intent_maps(name: str) -> None:
 def test_the_regeneration_script_lists_every_fixture() -> None:
     script = (REPO / "scripts" / "regen_terraform_fixtures.sh").read_text(encoding="utf-8")
     for name in NAMES:
-        entry = (
-            f'"{name}|tests/fixtures/agentcore/{name}|tests/fixtures/agentcore/{name}/plan.json"'
-        )
+        made = _made_by_terraform(name)
+        entry = f'"{name}|tests/fixtures/agentcore/{name}|tests/fixtures/agentcore/{name}/{made}"'
         assert entry in script, name
+
+
+@pytest.mark.parametrize("name", sorted(DERIVED_PLANS))
+def test_a_derived_plan_says_so_and_is_not_one_the_script_compares(name: str) -> None:
+    """The script's --check would compare the derived plan with Terraform's own and fail."""
+    script = (REPO / "scripts" / "regen_terraform_fixtures.sh").read_text(encoding="utf-8")
+    provenance = json.loads((FIXTURES / name / "plan.provenance.json").read_text(encoding="utf-8"))
+    plan = json.loads((FIXTURES / name / "plan.json").read_text(encoding="utf-8"))
+
+    assert f"tests/fixtures/agentcore/{name}/plan.json" not in script
+    assert provenance["generated_by"] == DERIVED_PLANS[name]
+    assert f"tests/fixtures/agentcore/{name}/plan.create.json" in provenance["derived_from"]
+    assert provenance["terraform_version"] == plan["terraform_version"]
+    assert provenance["provider"]["version"] == model.TERRAFORM_PROVIDER_VERSION
+    assert support.parsed(name, FORMS["terraform"]).format_type == "terraform_plan"
 
 
 # -- The same facts in every form --------------------------------------------------------
@@ -154,8 +189,12 @@ def test_every_agentcore_resource_carries_the_facts_of_its_kind(name: str) -> No
 
 
 def test_the_plan_gives_the_facts_of_the_templates_or_unknown() -> None:
-    """Terraform may not know what CloudFormation knows; it never says the opposite."""
+    """Terraform may not know what CloudFormation knows; it never says the opposite.
+
+    Where a plan over deployed infrastructure knows more, the difference is listed.
+    """
     differing: set[tuple[str, str, str]] = set()
+    knowing: set[tuple[str, str, str]] = set()
     for name in NAMES:
         templates = support.facts(name, "json")
         plan = support.facts(name, "terraform")
@@ -165,10 +204,14 @@ def test_the_plan_gives_the_facts_of_the_templates_or_unknown() -> None:
                 planned = plan[logical][fact]
                 if planned == value and type(planned) is type(value):
                     continue
+                if value == UNKNOWN:
+                    knowing.add((name, logical, fact))
+                    continue
                 assert planned == UNKNOWN, (name, logical, fact, value, planned)
                 differing.add((name, logical, fact))
 
     assert differing == set(TERRAFORM_UNKNOWN)
+    assert knowing == set(TERRAFORM_KNOWS)
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -556,6 +599,7 @@ def test_the_zones_of_the_other_kinds_follow_the_zone_table() -> None:
                     Kind.MEMORY: TrustZone.DATA,
                     Kind.POLICY: TrustZone.MANAGEMENT,
                     Kind.POLICY_ENGINE: TrustZone.MANAGEMENT,
+                    Kind.RESOURCE_POLICY: TrustZone.MANAGEMENT,
                 }.get(kind, TrustZone.PRIVATE)
                 assert zone is expected, (name, form, logical)
 
@@ -594,7 +638,7 @@ def _boundary_changes(file: str) -> Counter[tuple[str, str, str, str]]:
 def test_the_boundary_findings_the_zones_change_on_the_plans_are_these() -> None:
     """Every plan under tests/fixtures/agentcore, the two reference fixtures included.
 
-    21 findings are new, one is now high, and nine keep their severity under another
+    22 findings are new, one is now high, and nine keep their severity under another
     pair of zones.
     """
     medium_to_high = ("private->management medium", "internet->management high")
@@ -610,6 +654,8 @@ def test_the_boundary_findings_the_zones_change_on_the_plans_are_these() -> None
         ("gateway_target", "gateway", "none", "internet->dmz medium"): 1,
         ("gateway_target", "gateway", "none", "private->dmz medium"): 1,
         ("policy", "gateway", "none", "management->dmz medium"): 1,
+        # A resource policy names the runtime it governs, from the management zone
+        ("resource_policy", "agent_runtime", "none", "management->private medium"): 1,
         ("policy_engine", "aws_kms_key", "none", "management->private medium"): 1,
         # Findings that were there before, under the zones the two ends have now
         (

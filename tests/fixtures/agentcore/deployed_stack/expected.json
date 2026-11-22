@@ -1,0 +1,86 @@
+{
+  "fixture": "deployed_stack",
+  "recorded_by": "tests/test_agentcore/test_fixture_paths.py",
+  "paths": {
+    "json": [
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "OpsAgentRuntime344B97ED",
+        "target": "LedgerCredentials25B26841",
+        "hops": [
+          [
+            "OpsAgentRuntime344B97ED",
+            "LedgerAgentRuntime7D389B8C",
+            "assume",
+            "runtime.exec"
+          ],
+          [
+            "LedgerAgentRuntime7D389B8C",
+            "LedgerCredentials25B26841",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "definite"
+      }
+    ],
+    "yaml": [
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "OpsRuntime",
+        "target": "LedgerSecret",
+        "hops": [
+          [
+            "OpsRuntime",
+            "LedgerRuntime",
+            "assume",
+            "runtime.exec"
+          ],
+          [
+            "LedgerRuntime",
+            "LedgerSecret",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "definite"
+      }
+    ],
+    "terraform": [
+      {
+        "rule_id": "AGENTCORE_PATH_RUNTIME_EXEC",
+        "entry": "aws_bedrockagentcore_agent_runtime.ops",
+        "target": "aws_bedrockagentcore_agent_runtime.ledger",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.ops",
+            "aws_bedrockagentcore_agent_runtime.ledger",
+            "assume",
+            "runtime.exec"
+          ]
+        ],
+        "certainty": "definite"
+      },
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "aws_bedrockagentcore_agent_runtime.ops",
+        "target": "aws_secretsmanager_secret.ledger",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.ops",
+            "aws_bedrockagentcore_agent_runtime.ledger",
+            "assume",
+            "runtime.exec"
+          ],
+          [
+            "aws_bedrockagentcore_agent_runtime.ledger",
+            "aws_secretsmanager_secret.ledger",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "definite"
+      }
+    ]
+  }
+}

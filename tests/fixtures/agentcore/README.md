@@ -15,6 +15,7 @@ Directories without an `intent.json` (`for_each_roles`, `nested_module`) belong 
 - `main.tf` is the Terraform twin for `hashicorp/aws` 6.73.0, and the source that the guarded plan script makes `plan.json` from.
 - `plan.json` is what `terraform show -json` prints for the plan of `main.tf`, made by `scripts/regen_terraform_fixtures.sh` and reformatted only by indentation.
 - `plan.provenance.json` says which Terraform and provider versions made the plan, with which commands, and which two fields differ between runs.
+- `deployed_stack` alone also holds `plan.create.json`, the plan the script made, and `deployed.json`, the values of the deployed stack; its `plan.json` is derived from the two (see its section).
 - `intent.json` says what a correct analysis must report, and is written by hand.
 - `expected.json` is recorded from a scan and holds the path findings of each form: rule id, entry, target, hops and certainty.
 
@@ -24,7 +25,7 @@ For those types the value of `Ref` is a verified fact, so both forms are the sam
 No template uses `Ref` on a runtime, a code interpreter or a browser, because what it returns there is not settled.
 Every account id is one of the three documentation ids, every name is made up, and every file is plain ASCII.
 Nothing here is ever deployed, and no file was produced with the AWS CLI or with AWS credentials.
-A plan is made offline with mock credentials and is never applied, so every attribute the provider computes is unknown in it.
+A plan is made offline with mock credentials and is never applied, so every attribute the provider computes is unknown in it; the one exception is the derived plan of `deployed_stack`.
 The script checks with `--check` that a committed plan is what Terraform makes of its source now.
 The scan of a raw `main.tf` follows no reference, so it reports no path and says that the role of each agent is not known; the plan is the Terraform input these fixtures are about.
 
@@ -62,7 +63,7 @@ One hop cites no grant: a gateway without inbound auth forwards the calls of any
 Certainty is given per dialect, as `definite`, `conditional` or `absent`, each with its reason.
 `absent` means the path must not be reported in that dialect.
 In CloudFormation the policies are written with the pseudo parameters for partition, Region and account, so a wildcard ARN provably covers the nodes of the stack.
-In Terraform every AgentCore ARN and every role binding is unknown at plan time, so every Terraform path is conditional at best.
+In a plan that creates the stack every AgentCore ARN and every role binding is unknown at plan time, so every Terraform path of such a plan is conditional at best.
 A Deny and a permissions boundary cannot be proven from a plan for the same reason, so a path they would close in CloudFormation stays conditional in Terraform.
 Where a plan gives one expression for a list of several values that are known only after apply, which element names which resource cannot be told: the reach is listed as unknown and the path is `absent` in Terraform.
 In CloudFormation a path is conditional when a statement has a Condition, when a boundary limits it, when the policy writes out an account or a Region, or when it rests on a point the catalog says no source settles.
@@ -82,7 +83,7 @@ The names under `conditions` follow the list of single-resource rules in section
 - `role.agentcore_wildcard`, `role.user_id_token_allowed`, `role.trust_without_source_conditions`, `role.full_access_managed_policy`, `role.shared_by_agents`
 
 For every fixture the list of conditions is complete: a condition of this vocabulary that is not listed does not hold there.
-No fixture here makes these conditions hold: `gateway.authenticate_only`, `gateway.policy_engine_log_only`, `gateway.debug_exception_level`, `gateway.jwt_without_audience_or_client`, `target.static_api_key`, `runtime.secret_in_environment`, `runtime.resource_policy_open`, `code_interpreter.public_network`, `policy.log_only_enforcement`, `policy.validation_findings_ignored`, `policy.permit_all`, `role.agentcore_wildcard`, `role.full_access_managed_policy`.
+No fixture here makes these conditions hold: `gateway.authenticate_only`, `gateway.policy_engine_log_only`, `gateway.debug_exception_level`, `gateway.jwt_without_audience_or_client`, `target.static_api_key`, `runtime.secret_in_environment`, `code_interpreter.public_network`, `policy.log_only_enforcement`, `policy.validation_findings_ignored`, `policy.permit_all`, `role.agentcore_wildcard`, `role.full_access_managed_policy`.
 The rules for them fire on the stack of `tests/fixtures/agentcore_normalize/remaining_conditions` and on templates written in `tests/test_agentcore/test_normalize.py`.
 
 ## Paths per fixture
@@ -96,6 +97,7 @@ The number of path findings in CloudFormation, both templates alike, and from th
 | `browser_role` | 1 | 0 |
 | `computed_policy` | 0 | 0 |
 | `conditional_allow` | 10 | 10 |
+| `deployed_stack` | 1 | 1 |
 | `explicit_deny` | 9 | 10 |
 | `hardened_gateway` | 0 | 0 |
 | `harness` | 1 | 1 |
@@ -242,3 +244,16 @@ It must produce one path: the agent runs a command in the harness, takes its rol
 The path is conditional in both dialects: that the command action works against a harness ARN rests on one write-up, which the catalog keeps as an open point.
 It must not produce a path from the harness to its own secret, nor a finding for calling models, nor the path as definite.
 Mirrors fact `research.beyondtrust.existing-resource-permissions` and fact `cfn.harness.shape`.
+
+## `deployed_stack`
+
+The stack of `runtime_exec`, already deployed, in the change that adds the operations agent and opens the ledger agent's resource policy to every principal.
+It is the one fixture whose plan is a plan over deployed infrastructure, the usual plan in CI, where a deployed resource's attributes are known when the plan is made.
+A property there names another resource by its text, the ARN the plan states for that resource, and by the read the configuration records.
+The guarded script plans without a state, so it made `plan.create.json`, which creates everything.
+`plan.json` is derived from that plan and from `deployed.json`, the values AWS would hold for the deployed resources, written by hand: the deployed resources are no-op or updated in place, the data sources whose inputs are known are read while planning, and the operations agent and its role policy are created.
+`tests/test_agentcore/test_normalize_deployed.py` holds `plan.json` to that derivation, and `plan.provenance.json` says so.
+It must produce the path of `runtime_exec`, definite in all three forms: in the plan every value the path rests on is known.
+It must produce the condition that the resource policy allows every principal on a runtime that takes calls signed with IAM credentials.
+It must not produce an unscoped-grant finding for the command grant, nor a path that ends at the ledger runtime for that grant: the grant names one runtime and its endpoints.
+Mirrors fact `research.beyondtrust.existing-resource-permissions`, fact `research.beyondtrust.runtime-command-root`, fact `aws.runtime.command-exec` and fact `aws.resource-policy.supported-resources`.

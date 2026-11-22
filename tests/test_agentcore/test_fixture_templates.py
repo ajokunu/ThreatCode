@@ -53,6 +53,7 @@ EXPECTED = (
     "browser_role",
     "computed_policy",
     "conditional_allow",
+    "deployed_stack",
     "explicit_deny",
     "hardened_gateway",
     "harness",

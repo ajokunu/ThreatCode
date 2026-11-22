@@ -454,7 +454,7 @@ class TestEveryReadingOfTheTable:
                         wanted.pop(fact.name, None)
                 assert rebuilt == wanted, address
                 compared += 1
-        assert compared == 50
+        assert compared == 53
 
 
 # -- Tri-state: what the input shows and what it does not ----------------------------------
@@ -1027,6 +1027,20 @@ class TestCedarStatement:
             "permit(principal, action, resource);",
             'permit(principal, action in [A::"x;y", A::"z"], resource); permit(principal,action,'
             "resource);",
+            # A forbid that names some calls, or names all of them under a clause, leaves
+            # every other call to the permit (the rule: "that no forbid names")
+            'permit(principal, action, resource); forbid(principal == User::"x", action, '
+            "resource);",
+            "permit(principal, action, resource); forbid(principal, action, resource) when "
+            "{ context.night };",
+            # A forbid on other resources than the permit's takes nothing of it back
+            'permit(principal, action, resource); forbid(principal, action, resource == G::"a");',
+            'permit(principal, action, resource == G::"a"); forbid(principal, action, '
+            'resource == G::"b");',
+            # A clause on one permit does not undo another that has none
+            "permit(principal, action, resource) when { false }; permit(principal, action, "
+            "resource);",
+            'permit(principal ==User::"a", action, resource); permit(principal,action,resource);',
         ],
     )
     def test_a_permit_for_every_principal_and_action_without_a_clause(self, text: str) -> None:
@@ -1040,19 +1054,38 @@ class TestCedarStatement:
             'permit(principal == User::"alice", action, resource);',
             'permit(principal, action == Action::"read", resource);',
             'permit(principal, action in [Action::"read", Action::"list"], resource);',
-            "permit(principal, action, resource) when { true };",
-            "permit(principal, action, resource) unless { false };",
-            'permit(principal, action, resource) when { principal.hasTag("scope") } unless '
-            "{ context.x };",
             "permit(principal == ?principal, action, resource);",
             'permit(principal in ?principal, action, resource) when { context.note == ");" };',
             "// permit(principal, action, resource);\nforbid(principal, action, resource);",
             'forbid(principal, action, resource) when { context.s == "permit(principal, action, '
             'resource);" };',
+            # Review A, F5: a forbid of every call without a clause takes the permit back
+            "permit(principal, action, resource); forbid(principal, action, resource);",
+            "forbid(principal, action, resource);\npermit(principal, action, resource);",
+            'permit(principal, action, resource == G::"a"); forbid(principal, action, '
+            'resource == G::"a");',
+            'permit(principal, action, resource == G::"a"); forbid(principal,action,resource);',
+            "permit(principal, action, resource) when { true }; forbid(principal, action, "
+            "resource);",
         ],
     )
     def test_policies_that_are_recognized_and_permit_less(self, text: str) -> None:
         assert cedar_permits_everything(text) == tc_facts.FALSE
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            # Review A, F5: the clause decides, and it is not evaluated
+            "permit(principal, action, resource) when { true };",
+            "permit(principal, action, resource) unless { false };",
+            'permit(principal, action, resource) when { principal.hasTag("scope") } unless '
+            "{ context.x };",
+            'permit(principal, action, resource == G::"a") when { context.y };\n'
+            'forbid(principal, action, resource == G::"b");',
+        ],
+    )
+    def test_a_permit_for_everything_under_a_clause_is_unknown(self, text: str) -> None:
+        assert cedar_permits_everything(text) == UNKNOWN
 
     @pytest.mark.parametrize(
         "text",
@@ -1074,6 +1107,11 @@ class TestCedarStatement:
             'permit(principal, action, resource) when { "unterminated };',
             "permit(principal, action, resource) when { ( };",
             "permit(principal, action, resource));",
+            # Cedar has no block comments, and a scope part holds an operator after its word
+            "permit(principal /*c*/, action, resource);",
+            "permit(principal anything, action, resource);",
+            'permit(principal, action is Action::"x", resource);',
+            "permit(principal, action, resource) ; permit(principal ~ x, action, resource);",
             "@ permit(principal, action, resource);",
             # Not recognized, beside a policy that is: the text may be more than Cedar
             "rule x { }; permit(principal, action, resource);",
@@ -1261,6 +1299,21 @@ class TestAllowsAnyPrincipal:
         """JSON text that embeds a reference is not parsed: a known limit."""
         assert cfn(Kind.RESOURCE_POLICY, {"Policy": policy})["allows_any_principal"] == UNKNOWN
 
+    def test_a_document_put_together_from_references_stays_unknown(self) -> None:
+        """Review A, F5, kept as it is: what a reference fills in may end the string it
+        stands in and add statements, so text around a reference is no document."""
+        breaking = '{"Statement":[{"Effect":"Allow","Principal":"*","Resource":"${Key.Arn}"}]}'
+        assert cfn(Kind.RESOURCE_POLICY, {"Policy": {"Fn::Sub": breaking}})[
+            "allows_any_principal"
+        ] == (UNKNOWN)
+        planned = tf(
+            Kind.RESOURCE_POLICY,
+            {},
+            {"policy": True},
+            {"policy": reads("aws_bedrockagentcore_agent_runtime.agent.agent_runtime_arn")},
+        )
+        assert planned["allows_any_principal"] == UNKNOWN
+
     def test_the_document_of_a_plan(self) -> None:
         document = {"Version": "2012-10-17", "Statement": [self.statement(Principal="*")]}
 
@@ -1355,7 +1408,9 @@ class TestReferences:
         assert role("aws_iam_role.agent.arn") == "aws_iam_role.agent"
         assert role("aws_iam_role.agent.arn", "aws_iam_role.other.arn") == UNKNOWN
         assert role() == UNKNOWN
-        # A value the plan knows is text: it names no resource of the plan
+        # A value the plan knows is text: it names the resource it reads only where the
+        # plan states the same text for that attribute, and this role's ARN is known only
+        # after apply (tests/test_agentcore/test_normalize_deployed.py)
         assert role("aws_iam_role.agent.arn", unknown=False) == UNKNOWN
 
     def test_a_reference_fact_never_holds_anything_but_an_address_or_unknown(self) -> None:
@@ -1725,6 +1780,94 @@ class TestFactsTheInputWrites:
             (found,) = (item for item in resources if item.resource_type == "aws_s3_bucket")
             assert TC_KEY not in found.properties
             assert found.properties in ({"BucketName": "b"}, {"bucket": "b"})
+
+    def test_nothing_resolved_or_read_from_a_planted_key_is_kept_in_any_parser(self) -> None:
+        """Review A, F4: a planted ``_tc`` left its values in ``resolved`` and its reads in
+        ``references``, where every consumer but the rule matcher looks."""
+        planted = {"x": {"Fn::GetAtt": ["Role", "Arn"]}, "kind": {"Ref": "Role"}}
+        role = {"Type": "AWS::IAM::Role", "Properties": {"AssumeRolePolicyDocument": TRUST}}
+        template_resources = {
+            "Role": role,
+            "Bucket": {"Type": "AWS::S3::Bucket", "Properties": {TC_KEY: planted}},
+            "Gateway": {
+                "Type": model.resource_type(Kind.GATEWAY).cloudformation,
+                "Properties": {"AuthorizerType": "NONE", TC_KEY: planted},
+            },
+        }
+        document = "data.aws_iam_policy_document.doc"
+        statement = [{"actions": ["s3:GetObject"], "resources": [None]}]
+        plan = plan_of(
+            "aws_s3_bucket",
+            {"bucket": "b"},
+            {TC_KEY: True},
+            {TC_KEY: reads(f"{document}.json")},
+            others={"aws_iam_role.r": {"values": {"name": "r"}}},
+        )
+        plan["planned_values"]["root_module"]["resources"].append(
+            {
+                "address": document,
+                "mode": "data",
+                "type": "aws_iam_policy_document",
+                "name": "doc",
+                "provider_name": "registry.terraform.io/hashicorp/aws",
+                "values": {"statement": statement},
+            }
+        )
+        plan["configuration"]["root_module"]["resources"].append(
+            {
+                "address": document,
+                "mode": "data",
+                "type": "aws_iam_policy_document",
+                "name": "doc",
+                "provider_config_key": "aws",
+                "expressions": {"statement": [{"resources": reads("aws_iam_role.r.arn")}]},
+            }
+        )
+        plan["resource_changes"].append(
+            {
+                "address": document,
+                "mode": "data",
+                "type": "aws_iam_policy_document",
+                "name": "doc",
+                "change": {
+                    "actions": ["read"],
+                    "before": None,
+                    "after": {"statement": statement},
+                    "after_unknown": {"json": True, "statement": [{"resources": [True]}]},
+                },
+            }
+        )
+        raw = {"resource": [{"aws_s3_bucket": {"subject": {"bucket": "b", TC_KEY: planted}}}]}
+
+        from_template = cfn_parse(template_resources).resources
+        from_plan = TerraformPlanParser().parse(plan).resources
+        from_file = TerraformHCLParser().parse(raw).resources
+
+        for resources in (from_template, from_plan, from_file):
+            for found in resources:
+                assert TC_KEY not in (found.resolved.keys() if found.resolved else ()), found
+                assert all(path[:1] != (TC_KEY,) for path in found.references), found
+                assert all(path[:1] != (TC_KEY,) for path in found.recovered_policies), found
+        # The bucket of the plan is open nowhere, so the key it no longer lists is not set
+        (bucket,) = (item for item in from_plan if item.address == "aws_s3_bucket.subject")
+        assert bucket.attribute(TC_KEY) is None
+        assert bucket.attribute("bucket") is not None
+
+    def test_the_strip_drops_the_key_and_keeps_everything_else(self) -> None:
+        resolved = MapValue((("bucket", text_scalar("b")), (TC_KEY, text_scalar("x"))), rest=None)
+        hole = unknown_map(UnknownReason.BUDGET).rest
+        open_one = MapValue(((TC_KEY, text_scalar("x")),), rest=hole)
+        kept = normalize.paths_without_facts({(TC_KEY,): 1, ("bucket",): 2, (): 3})
+
+        assert normalize.resolved_without_facts(resolved) == MapValue(
+            (("bucket", text_scalar("b")),)
+        )
+        stripped = normalize.resolved_without_facts(open_one)
+        assert stripped is not None and stripped.keys() == () and stripped.rest is not None
+        assert normalize.resolved_without_facts(None) is None
+        unchanged = MapValue((("bucket", text_scalar("b")),))
+        assert normalize.resolved_without_facts(unchanged) is unchanged
+        assert kept == {("bucket",): 2, (): 3}
 
     # What an input would plant to raise a finding it does not deserve, and to pass for
     # an execution role with every AgentCore action
