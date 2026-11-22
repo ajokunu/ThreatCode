@@ -202,6 +202,47 @@ resource_type: dockerfile_image           # Dockerfile (synthetic summary)
 
 ---
 
+## Rules on Derived Facts
+
+For some resources the parser works out facts before any rule runs, and a rule matches on the facts and not on the raw properties.
+The facts of an Amazon Bedrock AgentCore resource are the same for CloudFormation and Terraform, so one rule covers both.
+The IAM role pass adds facts to roles and policy resources when the graph is built, for example `grants_all_actions` and `trust_allows_anyone`.
+
+The facts live under one reserved key, `_tc`, in the properties of the node.
+A condition reaches them with an ordinary dotted path:
+
+```yaml
+- id: AGENTCORE_GATEWAY_NO_AUTH
+  resource_type: aws_bedrockagentcore_
+  condition:
+    _tc.kind:
+      equals: "gateway"
+    _tc.inbound_auth:
+      equals: "none"
+```
+
+A fact is `true`, `false`, a lower-case string from a fixed list, or the string `"unknown"`.
+`"unknown"` means that the input does not settle the value: the property is set by a parameter, it is computed at apply, or it holds a value the vendored AWS schema does not list.
+The names, types and meanings of all facts are in `src/threatcode/agentcore/tc_facts.py`.
+
+Follow four rules when you write against a fact:
+
+- Match a definite value with `equals` or `matches_any`.
+  Do not use `is_true`, `not_equals`, `not_exists` or `is_empty` on a fact.
+  `"unknown"` is a non-empty string, so `is_true` reads it as true, and `not_equals: "vpc"` would match it.
+  With `equals` an unknown fact fires nothing, which is what a rule on a fact that cannot be determined should do.
+- Always test `_tc.kind`.
+  Rule matching is by type prefix, and the type of a gateway is a prefix of the type of a gateway target, so a rule on `aws_bedrockagentcore_gateway` would fire on targets as well.
+  The kinds are `runtime`, `runtime_endpoint`, `harness`, `gateway`, `gateway_target`, `code_interpreter`, `browser`, `memory`, `policy_engine`, `policy`, `resource_policy`, `workload_identity`, `oauth2_credential_provider`, `api_key_credential_provider` and `other`.
+- A rule about the execution role of an agent tests `_tc.is_agentcore_execution_role`, so that a role unrelated to AgentCore never gains a finding from it.
+- `_tc` is computed and is never read from the input.
+  A `_tc` key in a template or a plan is dropped before the facts are written.
+
+Custom rule files use the same facts through `--rules`, and the rules in `src/threatcode/engine/rules/builtin/aws/bedrock_agentcore.yml` are the examples to start from.
+The path analysis is not a rule: it runs after the rules and the boundary analysis, and is described in [Amazon Bedrock AgentCore](agentcore.md).
+
+---
+
 ## Complete Example Rules
 
 ### S3 public access

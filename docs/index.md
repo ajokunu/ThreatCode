@@ -26,7 +26,8 @@ for threat in report["threats"]:
 
 ## Feature Highlights
 
-- **228 built-in rules** across AWS, Azure, GCP, Dockerfiles, Kubernetes and MCP server configs
+- **254 built-in rules** across AWS, Azure, GCP, Dockerfiles, Kubernetes and MCP server configs
+- **Amazon Bedrock AgentCore attack paths** -- every agent is taken as prompt-injected, and the report lists hop by hop what its IAM role and configuration let it reach; see [Amazon Bedrock AgentCore](agentcore.md)
 - **MITRE ATT&CK mapping** -- every rule and boundary finding carries ATT&CK technique and tactic IDs
 - **Multiple output formats** -- SARIF 2.1.0 (GitHub Code Scanning), JSON, Markdown, Bitbucket Code Insights, and ATT&CK Navigator layers
 - **LLM augmentation** -- optional hybrid analysis with Claude, OpenAI-compatible APIs or a local Ollama server, to catch architectural threats rules cannot

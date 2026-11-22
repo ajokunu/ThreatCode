@@ -4,6 +4,7 @@
 
 ThreatCode reads Terraform plans and `.tf` files, CloudFormation templates, Dockerfiles, Kubernetes manifests and Helm charts.
 It also reads the MCP server configs that AI coding agents load, so agent tooling shows up in the same threat model as the infrastructure.
+For Amazon Bedrock AgentCore it also follows the IAM roles of every agent and reports what an injected agent could reach.
 It turns them into a graph of resources, puts each resource in a trust zone (internet, DMZ, private, data or management), and reports the threats that architecture allows.
 Each rule and boundary finding names its STRIDE category and the ATT&CK techniques and tactics it enables, with a mitigation attached.
 
@@ -46,7 +47,8 @@ Here is trimmed output from the insecure test fixture in this repository (`tests
 
 ## Where the threats come from
 
-- **Rules.** 228 declarative YAML rules cover AWS, Azure, GCP, Dockerfiles, Kubernetes and MCP server configs, and each rule carries its own STRIDE category and ATT&CK mapping.
+- **Rules.** 254 declarative YAML rules cover AWS, Azure, GCP, Dockerfiles, Kubernetes and MCP server configs, and each rule carries its own STRIDE category and ATT&CK mapping.
+- **Agent attack paths.** For Amazon Bedrock AgentCore, ThreatCode takes every agent as already prompt-injected and reports what its IAM role and configuration let it reach, hop by hop (see [Amazon Bedrock AgentCore](#amazon-bedrock-agentcore)).
 - **Trust boundaries.** Each graph edge that crosses from one trust zone into another, such as DMZ to private, becomes a Tampering threat.
   These findings are still generic, with the same description pattern and mitigation for every crossing.
 - **LLM review, if you turn it on.** With a provider configured, ThreatCode sends a redacted copy of the graph to the model and asks for cross-resource threats the rules miss, such as implicit trust between services.
@@ -191,13 +193,42 @@ threatcode sbom package-lock.json -o sbom.json     # CycloneDX 1.5
 threatcode license requirements.txt
 ```
 
+## Amazon Bedrock AgentCore
+
+ThreatCode reads `AWS::BedrockAgentCore::*` resources in CloudFormation (JSON or YAML, including `cdk synth` output) and `aws_bedrockagentcore_*` resources in a Terraform plan.
+It takes every agent, meaning every runtime, every harness and every gateway without inbound authentication, as already prompt-injected.
+Then it reports what the agent's IAM role and configuration let it reach, one hop at a time, with the policy statement that allows each hop.
+It reads policy documents and never calls AWS.
+
+```bash
+threatcode scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md
+```
+
+```text
+Scanned 4 resources, found 8 threats.
+1 agent, 1 attack path (1 definite), 0 roles not evaluable
+```
+
+The report names the path from the agent to a secret it was never given directly:
+
+```text
+IntakeAgentRuntime1DE91EDD -> LedgerPipelineRole356E1380 -> LedgerCredentials25B26841
+```
+
+The agent's role may pass any role to a code interpreter it creates, and the second role reads the secret.
+Each path is `definite` or `conditional`, and a Terraform plan gives at most conditional paths, because the plan does not know values that are computed at apply.
+Alongside the paths there are 26 single-resource rules and an "Agent blast radius" block that lists everything each agent can touch.
+What could not be evaluated is listed, and ends a scan with exit code 3 when the cause is in the input.
+
+The page [Amazon Bedrock AgentCore](docs/agentcore.md) says how to read a finding, what each certainty means, and what the analysis does not cover.
+
 ---
 
 ## Supported Input Formats
 
 | Format | File Detection | What's Parsed |
 |--------|---------------|---------------|
-| Terraform plan JSON | `planned_values` or `format_version` key | All resources, modules, variables fully resolved |
+| Terraform plan JSON | `planned_values` or `format_version` key | All resources and modules; references between resources are followed, and a value that is known only after apply is read as unknown |
 | Terraform HCL | `.tf` extension | Resource blocks, variable references |
 | CloudFormation | `AWSTemplateFormatVersion`, `Resources` + descriptor key, or a `Resources` map whose entries all have a resource type (`Org::Service::Resource`, `Custom::Name`), as `cdk synth` prints | All resources and properties; short-form intrinsics such as `!Ref` and `!GetAtt` are read as their long form |
 | Dockerfile | `Dockerfile`, `Dockerfile.*`, `*.dockerfile` | All instructions (FROM, USER, RUN, COPY, ADD, EXPOSE, ENV, HEALTHCHECK, WORKDIR) |
@@ -242,7 +273,8 @@ Options:
   -c, --config      Path to .threatcode.yml config file
   --ignorefile      Path to .threatcodeignore file (auto-detected in target dir)
   --allow-unanalyzed  Do not exit with code 3 when an IaC file or a lockfile
-                      could not be analyzed
+                      could not be analyzed, or a resource or a role in an IaC
+                      file could not be evaluated
 ```
 
 Discovers lockfiles, Terraform files, CloudFormation templates, Dockerfiles, Kubernetes manifests, Helm charts and MCP client configs, then runs the selected scanners against them.
@@ -257,7 +289,7 @@ Exit codes of `threatcode fs` and `threatcode repo`:
 | 0 | Nothing was found |
 | 1 | Findings, or an error before the scan could run |
 | 2 | Usage error, such as an unknown option; a usage message is printed and no result |
-| 3 | The scan is incomplete: an IaC file or a lockfile could not be analyzed, with or without findings |
+| 3 | The scan is incomplete: an IaC file or a lockfile could not be analyzed, or a resource or a role in an IaC file could not be evaluated, with or without findings |
 
 Code 3 takes precedence over code 1: a scan that left files out exits with 3 whether or not it has findings.
 An IaC file counts as not analyzed when ThreatCode recognized it and then failed on it, when it could not be read, or when it could not be loaded as YAML or JSON and its text looks like a format ThreatCode reads (for example a CloudFormation template with a syntax error).
@@ -265,6 +297,7 @@ A lockfile counts as not analyzed when it could not be read or loaded (for examp
 Without a vulnerability database the vuln scanner reads no lockfile, so it lists none; it says so under `vuln.warning` in the output.
 Such files are named on stderr, in one line per scanner, and listed with their error under `failed_files` in that scanner's section of the output.
 The misconfig scanner lists IaC files under `misconfig.failed_files` and counts them in `misconfig.iac_files_failed`.
+A resource or a role that could not be evaluated in a file that was analyzed is listed under `misconfig.not_evaluable`, and the ones whose cause is in the input are counted in `misconfig.resources_not_evaluable`.
 The vuln and license scanners list lockfiles under `vuln.failed_files` and `license.failed_files` and count them in `vuln.lockfiles_failed` and `license.lockfiles_failed`.
 A result that left files out is neither clean nor complete, which is why it has its own exit code, and why that code is not the 2 of a usage error.
 `--allow-unanalyzed` keeps the report of those files and restores exit codes 0 and 1.
@@ -288,12 +321,13 @@ Options:
   --no-llm          Disable LLM analysis for misconfig scanner
   -c, --config      Path to .threatcode.yml config file
   --allow-unanalyzed  Do not exit with code 3 when an IaC file or a lockfile
-                      could not be analyzed
+                      could not be analyzed, or a resource or a role in an IaC
+                      file could not be evaluated
 ```
 
 Performs a shallow clone (depth=1) into a temporary directory, runs the filesystem scanner, then cleans up.
 Supports HTTPS (`https://`), SSH (`git@`), and `ssh://` URLs.
-The exit codes are those of `threatcode fs`, including 3 when an IaC file or a lockfile could not be analyzed.
+The exit codes are those of `threatcode fs`, including 3 when an IaC file or a lockfile could not be analyzed or a resource or a role could not be evaluated.
 
 ### `threatcode scan`
 
@@ -314,7 +348,12 @@ Options:
   -s, --scanners  Comma-separated: misconfig,secret,vuln,license
                   Default: misconfig
   --ignore-unfixed  Skip vulnerabilities without a fix (for vuln scanner)
+  --allow-unanalyzed  Do not exit with code 3 when a resource or a role in the
+                  input could not be evaluated
 ```
+
+Exit codes: 0 nothing found, 1 findings or an error before the scan could run, 2 usage error, 3 the scan is incomplete (a resource or a role of the input could not be evaluated).
+Code 3 takes precedence over code 1.
 
 **Output formats:**
 
@@ -482,7 +521,7 @@ result = scan_filesystem(
 #   "iac_files_found": 12,
 #   "vuln": { "total_vulnerabilities": 5, "lockfiles_failed": 0, "failed_files": [], "findings": [...] },
 #   "secret": { "total_secrets": 1, "findings": [...] },
-#   "misconfig": { "total_threats": 18, "iac_files_failed": 1, "failed_files": [...], "findings": [...] },
+#   "misconfig": { "total_threats": 18, "iac_files_failed": 1, "failed_files": [...], "resources_not_evaluable": 0, "not_evaluable": [], "findings": [...] },
 #   "license": { "total_issues": 2, "lockfiles_failed": 0, "failed_files": [], "findings": [...] },
 #   "has_issues": true,
 # }
@@ -490,7 +529,7 @@ result = scan_filesystem(
 # failed_files lists the files a scanner could not analyze, each as
 # {"source_file": "/path/to/my-project/stack.yml", "error": "ParseError: ..."}.
 # has_issues is about findings alone; a scan that left files out has a count above zero
-# in iac_files_failed or lockfiles_failed.
+# in iac_files_failed, lockfiles_failed or resources_not_evaluable.
 ```
 
 ### `scan_repository()`: Git repo scanning
@@ -536,7 +575,7 @@ report = scan(
 #       "description": "...",
 #       "stride_category": "information_disclosure",
 #       "severity": "high",
-#       "source": "rule",          # "rule", "boundary", or "llm"
+#       "source": "rule",          # "rule", "boundary", "path", or "llm"
 #       "resource_type": "aws_s3_bucket",
 #       "resource_address": "aws_s3_bucket.data",
 #       "mitigation": "Enable SSE-S3 or SSE-KMS...",
@@ -675,11 +714,11 @@ result = scan_image(
 
 ## Built-in Security Rules
 
-### Misconfiguration Rules (228 total)
+### Misconfiguration Rules (254 total)
 
 | Provider | Rules | Services Covered |
 |----------|-------|-----------------|
-| **AWS** | 90 | S3, IAM, EC2, VPC, RDS, Lambda, KMS, CloudTrail, ECS, EKS, CloudFront, ElastiCache, Elasticsearch, ELB, SNS, SQS, DynamoDB, WAF, WAFv2, Secrets Manager, GuardDuty, Config, SSM Parameter Store |
+| **AWS** | 116 | S3, IAM, EC2, VPC, RDS, Lambda, KMS, CloudTrail, ECS, EKS, CloudFront, ElastiCache, Elasticsearch, ELB, SNS, SQS, DynamoDB, WAF, WAFv2, Secrets Manager, GuardDuty, Config, SSM Parameter Store, Bedrock AgentCore (26, [details](#amazon-bedrock-agentcore)) |
 | **Azure** | 45 | Compute, Storage, Network, Database, AKS, Key Vault, App Service, Functions, SQL Database, Cosmos DB, Monitor |
 | **GCP** | 35 | Compute, Storage, Network, GKE, IAM, Cloud SQL, Cloud Functions, BigQuery, Pub/Sub, Cloud Run |
 | **Dockerfile** | 20 | Image security, instruction best practices |
@@ -752,7 +791,7 @@ All secrets are redacted in output (first/last 4 characters shown: `AKIA****WXYZ
 ## MITRE ATT&CK Integration
 
 Every rule-based and boundary finding carries [MITRE ATT&CK](https://attack.mitre.org/) technique and tactic IDs.
-Across the builtin rules and the boundary analysis, ThreatCode maps to **26 techniques** in **12 tactics**.
+Across the builtin rules, the AgentCore capability catalog and the boundary analysis, ThreatCode maps to **34 techniques** in **12 tactics**.
 Each rule names its own techniques and tactics, so the mapping follows what the misconfiguration enables rather than a fixed STRIDE-to-tactic table.
 
 Export an ATT&CK Navigator layer for visualization:
@@ -903,8 +942,8 @@ pip install threatcode
 # Scan the whole project with every scanner
 threatcode fs . --severity high --ignore-unfixed
 # Exit code 0 means no findings, 1 means findings, 2 means a usage error, and 3 means
-# the scan is incomplete because an IaC file or a lockfile could not be analyzed
-# (add --allow-unanalyzed to exit on findings alone)
+# the scan is incomplete because an IaC file or a lockfile could not be analyzed, or a
+# resource or a role could not be evaluated (add --allow-unanalyzed to exit on findings alone)
 
 # Or scan a remote repo directly
 threatcode repo https://github.com/org/repo.git --scanners vuln,secret
@@ -975,7 +1014,7 @@ IaC / Lockfile / Dockerfile / Image
                       ▼
    ┌─────────────────────────────────────────────────┐
    │                Hybrid Engine                    │
-   │  ① YAML rule matching (228 built-in rules)      │
+   │  ① YAML rule matching (254 built-in rules)      │
    │  ② Trust boundary crossing detection            │
    │  ③ LLM architectural analysis (optional)        │
    │  ④ Secret scanner (24 regex patterns)           │

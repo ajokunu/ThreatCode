@@ -1,7 +1,7 @@
 # CI/CD Integration
 
 ThreatCode exits with code `1` when findings exist (above the severity threshold) and `0` when the scan is clean, making it a natural quality gate in any CI pipeline.
-The directory scans, `threatcode fs` and `threatcode repo`, have one more code, `3`, for a scan that is incomplete; see [Directory scans](#directory-scans).
+All three scan commands, `threatcode scan`, `threatcode fs` and `threatcode repo`, have one more code, `3`, for a scan that is incomplete; see [Directory scans](#directory-scans).
 
 ---
 
@@ -199,6 +199,11 @@ threatcode scan tfplan.json --no-llm --min-severity medium
 # Non-blocking scan (informational only)
 threatcode scan tfplan.json --no-llm || true
 
+# Gate that tells a failed gate from an incomplete scan
+code=0
+threatcode scan template.json --no-llm || code=$?
+# 0 clean, 1 findings, 2 usage error, 3 a resource or role could not be evaluated
+
 # Secret scan (fail on any secrets found)
 threatcode secret ./src/
 
@@ -223,7 +228,11 @@ Their exit codes tell the cases apart:
 | 0 | Nothing was found |
 | 1 | Findings, or an error before the scan could run |
 | 2 | Usage error, such as an unknown option; a usage message is printed and no result |
-| 3 | The scan is incomplete: an IaC file or a lockfile could not be analyzed, with or without findings |
+| 3 | The scan is incomplete: an IaC file or a lockfile could not be analyzed, or a resource or role in a file could not be evaluated, with or without findings |
+
+`threatcode scan` has the same four codes for a single file: it ends with 3 when a resource or a role of the input could not be evaluated for a reason that lies in the input, such as a resource whose `Properties` cannot be read.
+What the input only names, such as a role or a managed policy that lives in another stack, is reported and does not end a scan with 3.
+See [Amazon Bedrock AgentCore](agentcore.md#what-was-not-evaluated).
 
 Code 3 takes precedence over code 1.
 The files that were left out are named on stderr and listed with their error under `failed_files` in the `misconfig`, `vuln` and `license` sections of the output.
@@ -267,7 +276,7 @@ threatcode diff baseline.json current.json --format markdown > diff.md
 When running with LLM analysis enabled:
 
 - **Use `--no-llm` in CI** unless you specifically need architectural threat detection
-- Rule-based scanning is free and covers 228 built-in rules
+- Rule-based scanning is free and covers 254 built-in rules
 - LLM analysis adds architectural threat discovery (cross-resource attack paths, implicit trust assumptions)
 - Use `--dry-run` to preview what would be sent to the LLM before paying for API calls
 - Token budget is configurable: `llm.max_tokens: 4096` (default)

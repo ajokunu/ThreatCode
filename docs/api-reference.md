@@ -78,6 +78,31 @@ report = scan(
 }
 ```
 
+Two keys appear only when they hold something, so a report without AgentCore agents and without gaps has the keys above and no others:
+
+- `agent_blast_radius`: a list with one block per agent, with its `roles`, its `reach` rows (`capability`, `target`, `certainty`, `role`, `hops`, `own`, `threat_id`), `aggregated` rows for reach past a limit, `truncated`, and `not_evaluable`.
+- `not_evaluable`: what could not be evaluated, as `{"address", "kind", "reason", "reason_class", "detail"}` entries.
+  `reason_class` is `input_not_analyzed` or `outside_the_input`.
+
+A threat with `"source": "path"` carries a `path` object: `entry`, `target`, `capability`, `certainty` and a list of `hops`, each with `source`, `destination`, `kind` (`assume`, `influence` or `access`), `capability`, `certainty`, the `evidence` statements that allow it and the `assumptions` it rests on.
+Its `confidence` is 1.0 for a definite path and 0.6 for a conditional one.
+
+```python
+from threatcode import scan
+
+report = scan("template.json")
+for threat in report["threats"]:
+    path = threat.get("path")
+    if path is None:
+        continue
+    print(threat["rule_id"], path["certainty"], f"{path['entry']} -> {path['target']}")
+    for hop in path["hops"]:
+        print(" ", hop["kind"], hop["capability"], hop["source"], "->", hop["destination"])
+```
+
+The fields are described in [Amazon Bedrock AgentCore](agentcore.md).
+`scan()` returns the report and does not exit, so a script that wants the behaviour of exit code 3 checks `not_evaluable` for entries whose `reason_class` is `input_not_analyzed`.
+
 **Raises:** `ThreatCodeError` | `FileNotFoundError`
 
 A recognized input that holds no resources (a `variables.tf`, a plan that only destroys, an MCP config with no servers) raises `NoResourcesError`, a subclass of `ParseError` and so of `ThreatCodeError`.
@@ -421,6 +446,18 @@ def detect_my_format(content, path):
 
 register_parser("my_format", my_parser, detect_my_format, priority=50)
 ```
+
+### AgentCore and IAM packages
+
+```python
+from threatcode.iam import parse_policy, decide        # static IAM policy evaluation
+from threatcode.agentcore import capabilities          # the capability catalog
+from threatcode.agentcore.access import analyze        # the access analysis over an InfraGraph
+```
+
+`threatcode.iam` evaluates policy documents without calling AWS: `decide` answers `definite`, `conditional` or `unknown` for one action on one ARN.
+`threatcode.agentcore` holds the typed model of the AgentCore resources, the derived facts, the vendored AWS data and the access analysis.
+Both are internal APIs: their signatures can change between releases, and the report fields above are the stable surface.
 
 ### Infrastructure graph
 

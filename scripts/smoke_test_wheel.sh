@@ -87,7 +87,7 @@ from threatcode.engine.rules.loader import load_builtin_rules
 
 count = len(load_builtin_rules())
 print(f"Builtin rules loaded: {count}")
-assert count >= 220, f"expected at least 220 builtin rules, got {count}"
+assert count >= 254, f"expected at least 254 builtin rules, got {count}"
 PY
 
 # The installed package reads every vendored file through importlib.resources.
@@ -136,6 +136,42 @@ with open(sys.argv[1], encoding="utf-8") as fh:
     total = json.load(fh)["misconfig"]["total_threats"]
 print(f"Findings on tests/fixtures/kubernetes: {total}")
 assert total > 0, "the installed wheel found no threats in the insecure Kubernetes fixtures"
+PY
+
+# One AgentCore fixture, scanned by the installed wheel. The attack paths rest on the vendored
+# data (the capability catalog, the AWS service reference, the managed policies), so a wheel
+# without it finds no path. Both a crash and a finding exit with 1, so the exit code says
+# nothing here: the report and the summary line on stderr are what is asserted.
+"$WORK/venv/bin/threatcode" scan "$REPO/tests/fixtures/agentcore/passrole_privesc/template.json" \
+  --no-llm --format json -o "$WORK/agentcore.json" 2>"$WORK/agentcore.err" || true
+"$WORK/venv/bin/python" - "$WORK/agentcore.json" "$WORK/agentcore.err" <<'PY'
+import json
+import re
+import sys
+
+with open(sys.argv[2], encoding="utf-8") as fh:
+    stderr = fh.read()
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        report = json.load(fh)
+except (OSError, ValueError) as exc:
+    raise SystemExit(f"FAIL: no AgentCore report from the installed wheel ({exc}); stderr:\n{stderr}")
+
+paths = [t for t in report["threats"] if t.get("source") == "path" and t.get("path")]
+assert paths, "the installed wheel reported no AgentCore path finding"
+assert all(t["rule_id"].startswith("AGENTCORE_") for t in paths), "a path finding has no AgentCore rule id"
+assert any(len(t["path"]["hops"]) >= 2 for t in paths), "no path finding has a hop beyond the first"
+rules = [t for t in report["threats"] if t.get("source") == "rule" and t["rule_id"].startswith("AGENTCORE_")]
+assert rules, "the installed wheel fired no AgentCore rule"
+assert report.get("agent_blast_radius"), "the report has no agent blast radius"
+summary = re.search(
+    r"^\d+ agents?, \d+ attack paths? \(\d+ definite\), \d+ roles? not evaluable$", stderr, re.MULTILINE
+)
+assert summary, f"no AgentCore summary line on stderr:\n{stderr}"
+print(
+    f"AgentCore fixture: {len(paths)} path finding(s), {len(rules)} rule finding(s); "
+    f"summary line: {summary.group(0)}"
+)
 PY
 
 echo "Wheel smoke test passed"

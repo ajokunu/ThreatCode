@@ -11,67 +11,74 @@ Input Files / Container Images
          │
          ▼
 ┌─────────────────────────────────────────────────────────┐
-│                  Auto-Detection Layer                    │
+│                  Auto-Detection Layer                   │
 │  Priority-ordered parser registry detects format        │
 │  from filename, extension, and content heuristics       │
 └──────────────────────┬──────────────────────────────────┘
                        │
                        ▼
 ┌─────────────────────────────────────────────────────────┐
-│                    Parser Layer                          │
-│  Terraform Plan JSON  ▸  HCL  ▸  CloudFormation        │
-│  Dockerfile  ▸  Kubernetes  ▸  Lockfiles (10 formats)  │
+│                    Parser Layer                         │
+│  Terraform Plan JSON  ▸  HCL  ▸  CloudFormation         │
+│  Dockerfile  ▸  Kubernetes  ▸  Lockfiles (10 formats)   │
 │  OCI Registry Client  ▸  Layer Extractor                │
-│                                                          │
+│                                                         │
+│  CloudFormation and plan values are resolved: each      │
+│  reference is followed to the resource it reads         │
+│  AgentCore facts are derived under _tc                  │
+│                                                         │
 │  Output: ParsedOutput { resources: ParsedResource[] }   │
 └──────────────────────┬──────────────────────────────────┘
                        │
                        ▼
 ┌─────────────────────────────────────────────────────────┐
-│           Infrastructure Graph (NetworkX)                │
-│                                                          │
-│  InfraNode:                                              │
+│           Infrastructure Graph (NetworkX)               │
+│                                                         │
+│  InfraNode:                                             │
 │    resource_type, category (NodeCategory enum)          │
 │    trust_zone (TrustZone enum), properties, provider    │
-│                                                          │
+│                                                         │
 │  Edges: DEPENDENCY, CONTAINMENT, NETWORK_FLOW,          │
 │         IAM_BINDING, DATA_FLOW                          │
-│                                                          │
+│                                                         │
 │  Trust zones: internet → dmz → private → data → mgmt    │
+│                                                         │
+│  Role pass: one RoleModel per IAM role (threatcode.iam) │
 └──────────────────────┬──────────────────────────────────┘
                        │
                        ▼
 ┌─────────────────────────────────────────────────────────┐
-│                  Scanning Engines                        │
-│                                                          │
+│                  Scanning Engines                       │
+│                                                         │
 │  ① HybridEngine (threat modeling)                       │
-│     - YAML rule matching (228 built-in rules)           │
-│     - Trust boundary crossing detection                  │
+│     - YAML rule matching (254 built-in rules)           │
+│     - Trust boundary crossing detection                 │
+│     - Agent access analysis (AgentCore attack paths)    │
 │     - Optional LLM architectural analysis               │
-│                                                          │
+│                                                         │
 │  ② SecretScanner                                        │
 │     - 24 regex patterns + keyword pre-filter            │
 │     - Binary detection, allow-list, redaction           │
-│                                                          │
+│                                                         │
 │  ③ VulnerabilityScanner                                 │
 │     - SQLite offline DB (OSV bulk data)                 │
-│     - semver / PEP 440 / RPM version comparison        │
-│                                                          │
+│     - semver / PEP 440 / RPM version comparison         │
+│                                                         │
 │  ④ ImageScanner                                         │
-│     - OS detection + APK/DPKG/RPM package parsing      │
+│     - OS detection + APK/DPKG/RPM package parsing       │
 │     - OS advisory matching                              │
-│     - Application lockfile detection in images         │
-│                                                          │
-│  ⑤ LicenseScanner                                      │
+│     - Application lockfile detection in images          │
+│                                                         │
+│  ⑤ LicenseScanner                                       │
 │     - SPDX classification                               │
 └──────────────────────┬──────────────────────────────────┘
                        │
                        ▼
 ┌─────────────────────────────────────────────────────────┐
-│                  Output Formatters                       │
-│                                                          │
-│  JSON  ▸  SARIF 2.1.0  ▸  Markdown  ▸  Bitbucket       │
-│  ATT&CK Navigator  ▸  SVG Diagram  ▸  CycloneDX 1.5    │
+│                  Output Formatters                      │
+│                                                         │
+│  JSON  ▸  SARIF 2.1.0  ▸  Markdown  ▸  Bitbucket        │
+│  ATT&CK Navigator  ▸  SVG Diagram  ▸  CycloneDX 1.5     │
 │  Table (image)  ▸  Diff                                 │
 └─────────────────────────────────────────────────────────┘
 ```
@@ -133,14 +140,42 @@ class ParsedResource:
     trust_zone: str | None   # zone declared by the input; None infers it
     boundary: str            # declared boundary id, finer than the zone
     evidence: str            # "config" (IaC) or "design" (diagram, threat model)
+    references: dict         # attribute path -> what the attribute reads
+    resolved: MapValue | None  # properties with every reference followed
+    dependency_certainty: dict  # address -> certainty, for dependencies that are not definite
+    existence: Certainty     # conditional for a CloudFormation resource with a Condition
 ```
 
 A parser can also state edges directly in `ParsedOutput.edges`, as `ParsedEdge(source, target, edge_type="data_flow", metadata={})`.
 Design inputs use this for data flows, which configuration only implies.
 
 `evidence` records where a resource's properties came from.
-In configuration a missing property is a fact, because a Terraform plan lists every attribute.
 In a design a missing property is unknown, and the engine treats it that way.
+In configuration a property is absent only when the input shows that it is not set.
+A Terraform plan leaves out an attribute whose value is computed at apply, so a plan parser reads `after_unknown` as well, and such an attribute is unknown, not absent.
+
+### Reference Resolution
+
+The CloudFormation and Terraform plan parsers record what each attribute reads in `references`, and the properties with every reference followed in `resolved`.
+`attribute(path)` returns the resolved value at a path, and `attribute_state(path)` says whether it is known, unknown or absent.
+Known means that the value is exactly what will be deployed, absent means that the input shows the attribute is not set, and everything else is unknown, with a reason.
+The types are in `threatcode.ir.values`: a value is a tree of scalars, lists and maps, and a scalar is a run of segments (literal text, an attribute of another node, a pseudo parameter, or an unknown part).
+For CloudFormation the resolver handles `Ref`, `Fn::GetAtt`, `Fn::Sub`, `Fn::Join` and `Fn::If`; parameters and `Fn::ImportValue` are unknown.
+For a plan it follows the `configuration` section, per `count` and `for_each` instance and through module calls, and it recovers `aws_iam_policy_document` statements from the configuration where they stay readable.
+
+### IAM Role Model
+
+`threatcode.iam` reads policy documents without calling AWS.
+`parse_policy` turns a policy into typed values, `decide` says whether an action on an ARN is allowed and by which statements, and every answer is `definite`, `conditional` or `unknown`.
+A policy that cannot be read is opaque: it counts as "may allow and may deny anything", never as "allows nothing".
+At the end of graph construction a role pass (`threatcode.iam.assembly`) builds one `RoleModel` per IAM role from its inline policies, policy resources, attachments, managed policy ARNs, trust policy and permissions boundary, and writes the role facts that the IAM rules read.
+A role that cannot be assembled completely is listed as not evaluated.
+
+### AgentCore Facts
+
+`threatcode.agentcore` maps the CloudFormation and Terraform spellings of the AgentCore types to one model, and a normalizer inside each parser writes facts about every such resource under the reserved key `_tc` in a copy of its properties.
+Every fact is true, false, a lower-case string or `"unknown"`, and rules fire only on definite values; see [Writing Rules](writing-rules.md#rules-on-derived-facts).
+The package also holds the vendored AWS data (`agentcore/data`), the capability catalog and the access analysis described in [Amazon Bedrock AgentCore](agentcore.md).
 
 ---
 
@@ -175,6 +210,10 @@ The graph is a NetworkX `DiGraph`. Each node is an `InfraNode`:
 | `data` | Sensitive — databases, file storage, data warehouses |
 | `management` | Administrative — IAM, monitoring, bastion hosts |
 
+AgentCore resources are placed by their kind and not by type prefix.
+Runtimes, harnesses, code interpreters and browsers are `serverless` in the `private` zone; runtime endpoints are `network` in the `private` zone; gateways and gateway targets are `network`, in the `dmz` and the `private` zone; memories are `database` in the `data` zone; policies, policy engines, workload identities and credential providers are `iam` in the `management` zone.
+A gateway whose inbound authentication is none for certain, and a gateway target that is a remote MCP server, are in the `internet` zone.
+
 ### Edge Inference
 
 The graph engine automatically infers edges from resource properties:
@@ -182,7 +221,8 @@ The graph engine automatically infers edges from resource properties:
 - **Containment**: VPC → Subnet → EC2 (from `vpc_id`, `subnet_id` properties)
 - **IAM Binding**: Lambda → IAM Role (from `role`, `execution_role_arn` properties)
 - **Network Flow**: EC2 → RDS when both are in the same security group
-- **Dependency**: Explicit `depends_on` references in Terraform
+- **Dependency**: In a Terraform plan, the resources an expression reads, per `count` or `for_each` instance and inside the module that makes the reference, and `depends_on`; each dependency carries its certainty.
+  A CloudFormation reference adds no dependency edge
 - **Declared**: Edges a parser states in `ParsedOutput.edges`, such as data flows in a design; a declared edge that repeats an inferred one adds its metadata to it
 
 ### Trust Boundary Crossing Detection
@@ -195,7 +235,7 @@ Crossings between internet and private, internet and data, internet and manageme
 
 ## Hybrid Engine
 
-The `HybridEngine` runs three analysis phases in sequence:
+The `HybridEngine` runs four analysis phases in sequence:
 
 **Phase 1 — Rule-based analysis**
 
@@ -205,7 +245,16 @@ Each node's `properties` dict is evaluated against every loaded rule. Rules use 
 
 Every edge that crosses a trust boundary (see above) generates a Tampering threat, rated high or medium by the pair of zones it connects.
 
-**Phase 3 — LLM analysis (optional)**
+**Phase 3 - Agent access analysis**
+
+Starts from the agents of the graph: every runtime, every harness, and every gateway without inbound authentication.
+It treats each agent as prompt-injected, evaluates the role of the agent against the capability catalog, follows `assume` hops into the roles they gain, and adds one threat per path (`source: "path"`) and one per unscoped role grant.
+It also fills `ThreatReport.agent_blast_radius` and `ThreatReport.not_evaluable`.
+A graph without an agent has no entry point, so the analysis adds no threat to it; the phase still lists the resources whose properties could not be read, as not evaluated.
+The access graph is kept apart from `InfraGraph`: its edges are role grants, and adding them to the graph would produce a boundary crossing for each.
+See [Amazon Bedrock AgentCore](agentcore.md).
+
+**Phase 4 - LLM analysis (optional)**
 
 A redacted representation of the graph is sent to the configured LLM for architectural threat identification. The LLM is prompted to return structured JSON (STRIDE category, severity, MITRE technique, affected resource, mitigation). All output is validated against the known schema before being included.
 

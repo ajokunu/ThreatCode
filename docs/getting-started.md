@@ -28,6 +28,16 @@ threatcode scan tfplan.json --no-llm --format sarif -o results.sarif
 threatcode scan tfplan.json --no-llm --format diagram -o threat-model.svg
 ```
 
+### Amazon Bedrock AgentCore
+
+The same command reads `AWS::BedrockAgentCore::*` resources in a CloudFormation template (JSON or YAML, including `cdk synth` output) or a Terraform plan, and adds the attack paths of each agent.
+
+```bash
+threatcode scan template.json --no-llm
+```
+
+See [Amazon Bedrock AgentCore](agentcore.md) for how to read the paths.
+
 ### Kubernetes
 
 ```bash
@@ -109,7 +119,7 @@ threatcode license requirements.txt
 }
 ```
 
-**`source` values:** `rule` (matched YAML rule) | `boundary` (trust boundary crossing) | `llm` (LLM analysis)
+**`source` values:** `rule` (matched YAML rule) | `boundary` (trust boundary crossing) | `path` (an AgentCore attack path or an unscoped role grant, see [Amazon Bedrock AgentCore](agentcore.md)) | `llm` (LLM analysis)
 
 **`stride_category` values:** `spoofing` | `tampering` | `repudiation` | `information_disclosure` | `denial_of_service` | `elevation_of_privilege`
 
@@ -120,7 +130,10 @@ threatcode license requirements.txt
 - `0` - No findings at or above the threshold
 - `1` - Findings found, or error
 - `2` - Usage error, such as an unknown option
-- `3` - `threatcode fs` and `threatcode repo` only: the scan is incomplete, because an IaC file or a lockfile could not be analyzed (see [Directory scans](cicd.md#directory-scans))
+- `3` - The scan is incomplete.
+  For `threatcode scan`, a resource or a role in the input could not be evaluated (see [What was not evaluated](agentcore.md#what-was-not-evaluated)).
+  For `threatcode fs` and `threatcode repo`, an IaC file or a lockfile could not be analyzed, or a resource in one could not be evaluated (see [Directory scans](cicd.md#directory-scans)).
+  `--allow-unanalyzed` restores 0 and 1.
 
 Use `--min-severity` as a quality gate:
 
@@ -156,6 +169,7 @@ threatcode scan tfplan.json --no-llm --format matrix -o layer.json
 
 ## Next Steps
 
+- [Amazon Bedrock AgentCore](agentcore.md) - What an injected agent can reach, hop by hop
 - [API Reference](api-reference.md) — Full Python library API
 - [Writing Rules](writing-rules.md) — Custom detection rules
 - [CI/CD Integration](cicd.md) — GitHub Actions, GitLab CI
