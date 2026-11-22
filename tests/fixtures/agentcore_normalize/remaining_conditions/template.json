@@ -1,0 +1,171 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Fixture remaining_conditions of the normalizer tests, CloudFormation twin: one stack that makes the single-resource conditions hold that no fixture under tests/fixtures/agentcore makes hold.",
+  "Resources": {
+    "GatewayRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "orders-gateway",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "AssumeRolePolicy",
+              "Effect": "Allow",
+              "Principal": {"Service": "bedrock-agentcore.amazonaws.com"},
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "StringEquals": {"aws:SourceAccount": {"Ref": "AWS::AccountId"}},
+                "ArnLike": {
+                  "aws:SourceArn": {
+                    "Fn::Sub": "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "AgentRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "orders-agent-runtime",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "AssumeRolePolicy",
+              "Effect": "Allow",
+              "Principal": {"Service": "bedrock-agentcore.amazonaws.com"},
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "StringEquals": {"aws:SourceAccount": {"Ref": "AWS::AccountId"}},
+                "ArnLike": {
+                  "aws:SourceArn": {
+                    "Fn::Sub": "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "OrdersPolicyEngine": {
+      "Type": "AWS::BedrockAgentCore::PolicyEngine",
+      "Properties": {
+        "Name": "orders_policy_engine",
+        "Description": "Evaluates every tool call of the orders gateway and enforces none"
+      }
+    },
+    "OrdersGateway": {
+      "Type": "AWS::BedrockAgentCore::Gateway",
+      "Properties": {
+        "Name": "orders-gateway",
+        "Description": "Order tools, still as they were set up for the first demo",
+        "RoleArn": {"Fn::GetAtt": ["GatewayRole", "Arn"]},
+        "AuthorizerType": "CUSTOM_JWT",
+        "ProtocolType": "MCP",
+        "ExceptionLevel": "DEBUG",
+        "AuthorizerConfiguration": {
+          "CustomJWTAuthorizer": {
+            "DiscoveryUrl": "https://login.example.com/.well-known/openid-configuration"
+          }
+        },
+        "PolicyEngineConfiguration": {
+          "Arn": {"Fn::GetAtt": ["OrdersPolicyEngine", "PolicyEngineArn"]},
+          "Mode": "LOG_ONLY"
+        }
+      }
+    },
+    "PartnerApiTarget": {
+      "Type": "AWS::BedrockAgentCore::GatewayTarget",
+      "Properties": {
+        "Name": "partner-api",
+        "Description": "The partner's order API, described by an OpenAPI document",
+        "GatewayIdentifier": {"Fn::GetAtt": ["OrdersGateway", "GatewayIdentifier"]},
+        "CredentialProviderConfigurations": [
+          {
+            "CredentialProviderType": "API_KEY",
+            "CredentialProvider": {
+              "ApiKeyCredentialProvider": {
+                "ProviderArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:token-vault/default/apikeycredentialprovider/partner-api",
+                "CredentialLocation": "HEADER",
+                "CredentialParameterName": "X-API-Key"
+              }
+            }
+          }
+        ],
+        "TargetConfiguration": {
+          "Mcp": {
+            "OpenApiSchema": {
+              "S3": {"Uri": "s3://example-shop-artifacts/openapi/partner-orders.json"}
+            }
+          }
+        }
+      }
+    },
+    "PermitAllPolicy": {
+      "Type": "AWS::BedrockAgentCore::Policy",
+      "Properties": {
+        "Name": "permit_all",
+        "Description": "Left over from the first demo: lets every caller call every tool",
+        "PolicyEngineId": {"Fn::GetAtt": ["OrdersPolicyEngine", "PolicyEngineId"]},
+        "EnforcementMode": "LOG_ONLY",
+        "ValidationMode": "IGNORE_ALL_FINDINGS",
+        "Definition": {
+          "Cedar": {
+            "Statement": "permit(principal, action, resource);"
+          }
+        }
+      }
+    },
+    "OrdersRuntime": {
+      "Type": "AWS::BedrockAgentCore::Runtime",
+      "Properties": {
+        "AgentRuntimeName": "orders_agent",
+        "RoleArn": {"Fn::GetAtt": ["AgentRole", "Arn"]},
+        "AgentRuntimeArtifact": {
+          "ContainerConfiguration": {
+            "ContainerUri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/orders:latest"
+          }
+        },
+        "NetworkConfiguration": {"NetworkMode": "PUBLIC"},
+        "EnvironmentVariables": {
+          "PAYMENTS_API_KEY": "0c4e7a9d2b5f8e1a3c6d9f2b4e7a0c5d",
+          "LOG_LEVEL": "info"
+        }
+      }
+    },
+    "OrdersLiveEndpoint": {
+      "Type": "AWS::BedrockAgentCore::RuntimeEndpoint",
+      "Properties": {
+        "Name": "orders_live",
+        "Description": "The endpoint the shop's backend calls",
+        "AgentRuntimeId": {"Fn::GetAtt": ["OrdersRuntime", "AgentRuntimeId"]}
+      }
+    },
+    "OrdersOpenPolicy": {
+      "Type": "AWS::BedrockAgentCore::ResourcePolicy",
+      "Properties": {
+        "ResourceArn": {"Fn::GetAtt": ["OrdersRuntime", "AgentRuntimeArn"]},
+        "Policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"AnyoneInvokes\",\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":\"bedrock-agentcore:InvokeAgentRuntime\",\"Resource\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/*\"}]}"
+      }
+    },
+    "ScratchInterpreter": {
+      "Type": "AWS::BedrockAgentCore::CodeInterpreterCustom",
+      "Properties": {
+        "Name": "scratch_interpreter",
+        "Description": "Runs what the orders agent writes, with outbound internet access",
+        "NetworkConfiguration": {"NetworkMode": "PUBLIC"}
+      }
+    },
+    "OrdersIdentity": {
+      "Type": "AWS::BedrockAgentCore::WorkloadIdentity",
+      "Properties": {
+        "Name": "orders-agent"
+      }
+    }
+  }
+}

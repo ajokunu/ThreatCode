@@ -6,6 +6,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
+from threatcode.agentcore.normalize import Dialect, link_facts, normalize  # stream NORMALIZE
 from threatcode.exceptions import ParseError
 from threatcode.ir.values import (
     MapValue,
@@ -106,13 +107,21 @@ class CloudFormationParser(BaseParser):
             unresolved = whole_unknown(resolved)
             if unresolved is not None and unresolved.reason is UnknownReason.MALFORMED_INPUT:
                 malformed.append(str(logical_id))
+            # stream NORMALIZE: the derived facts of an AgentCore resource and its type
+            # from the explicit table; every other resource passes through unchanged
+            normalized = normalize(
+                Dialect.CLOUDFORMATION,
+                cfn_type if isinstance(cfn_type, str) else "",
+                properties,
+                resolved,
+            )
             resources.append(
                 ParsedResource(
-                    resource_type=_cfn_to_terraform_type(cfn_type),
+                    resource_type=normalized.resource_type or _cfn_to_terraform_type(cfn_type),
                     address=logical_id,
                     name=logical_id,
                     provider="aws",
-                    properties=properties,
+                    properties=normalized.properties,
                     dependencies=depends_on,
                     source_location=source_path,
                     references=collect_references(resolved),
@@ -125,6 +134,8 @@ class CloudFormationParser(BaseParser):
             "template_version": data.get("AWSTemplateFormatVersion", ""),
             "description": data.get("Description", ""),
         }
+        # stream NORMALIZE: the facts that need other resources of the template
+        gaps.extend(link_facts(resources))
         if unreadable:
             gaps.append(
                 f"Resources holds {len(unreadable)} entries that are not a mapping (the first "

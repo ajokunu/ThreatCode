@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from threatcode import cli
-from threatcode.agentcore import access, normalize
+from threatcode.agentcore import access
 from threatcode.iam import roles
 from threatcode.models.threat import HopKind, ReachCertainty
 
@@ -28,11 +28,6 @@ STUBS: list[tuple[str, str, Callable[[], object]]] = [
     ("ROLES", "role_policy", lambda: roles.role_policy(NOTHING, ("policy",), NOTHING)),
     ("ROLES", "assemble_roles", lambda: roles.assemble_roles(NOTHING)),
     ("ROLES", "role_facts", lambda: roles.role_facts(NOTHING, NOTHING, NOTHING)),
-    (
-        "NORMALIZE",
-        "normalize",
-        lambda: normalize.normalize(normalize.Dialect.TERRAFORM, "aws_s3_bucket", {}, None),
-    ),
     ("ACCESS", "grant_scope", lambda: access.grant_scope(NOTHING, NOTHING)),
     ("ACCESS", "own_targets", lambda: access.own_targets(NOTHING, NOTHING)),
     ("ACCESS", "role_is_shared", lambda: access.role_is_shared(NOTHING, ())),

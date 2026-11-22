@@ -64,6 +64,25 @@ FIXTURES=(
   "assumed_policies|tests/fixtures/terraform_refs/assumed_policies|tests/fixtures/terraform_refs/assumed_policies/plan.json"
   "filtered_for|tests/fixtures/terraform_refs/filtered_for|tests/fixtures/terraform_refs/filtered_for/plan.json"
   "write_only|tests/fixtures/terraform_refs/write_only|tests/fixtures/terraform_refs/write_only/plan.json"
+  # The AgentCore fixtures with an intent.json (stream NORMALIZE); see tests/fixtures/agentcore/README.md
+  "anonymous_gateway|tests/fixtures/agentcore/anonymous_gateway|tests/fixtures/agentcore/anonymous_gateway/plan.json"
+  "aws_documented_role|tests/fixtures/agentcore/aws_documented_role|tests/fixtures/agentcore/aws_documented_role/plan.json"
+  "browser_role|tests/fixtures/agentcore/browser_role|tests/fixtures/agentcore/browser_role/plan.json"
+  "computed_policy|tests/fixtures/agentcore/computed_policy|tests/fixtures/agentcore/computed_policy/plan.json"
+  "conditional_allow|tests/fixtures/agentcore/conditional_allow|tests/fixtures/agentcore/conditional_allow/plan.json"
+  "explicit_deny|tests/fixtures/agentcore/explicit_deny|tests/fixtures/agentcore/explicit_deny/plan.json"
+  "hardened_gateway|tests/fixtures/agentcore/hardened_gateway|tests/fixtures/agentcore/hardened_gateway/plan.json"
+  "harness|tests/fixtures/agentcore/harness|tests/fixtures/agentcore/harness/plan.json"
+  "interpreter_role|tests/fixtures/agentcore/interpreter_role|tests/fixtures/agentcore/interpreter_role/plan.json"
+  "jwt_runtime|tests/fixtures/agentcore/jwt_runtime|tests/fixtures/agentcore/jwt_runtime/plan.json"
+  "lambda_target_modify|tests/fixtures/agentcore/lambda_target_modify|tests/fixtures/agentcore/lambda_target_modify/plan.json"
+  "passrole_privesc|tests/fixtures/agentcore/passrole_privesc|tests/fixtures/agentcore/passrole_privesc/plan.json"
+  "permissions_boundary|tests/fixtures/agentcore/permissions_boundary|tests/fixtures/agentcore/permissions_boundary/plan.json"
+  "runtime_exec|tests/fixtures/agentcore/runtime_exec|tests/fixtures/agentcore/runtime_exec/plan.json"
+  "scoped_roles|tests/fixtures/agentcore/scoped_roles|tests/fixtures/agentcore/scoped_roles/plan.json"
+  "shared_wildcard_role|tests/fixtures/agentcore/shared_wildcard_role|tests/fixtures/agentcore/shared_wildcard_role/plan.json"
+  # The conditions none of them makes hold, for the normalizer tests (stream NORMALIZE)
+  "remaining_conditions|tests/fixtures/agentcore_normalize/remaining_conditions|tests/fixtures/agentcore_normalize/remaining_conditions/plan.json"
 )
 
 # Account ids that may appear in a fixture: the ones AWS documentation uses.

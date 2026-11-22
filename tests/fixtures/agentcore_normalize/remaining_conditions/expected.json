@@ -1,0 +1,35 @@
+{
+  "fixture": "remaining_conditions",
+  "purpose": "One stack that makes the single-resource conditions hold that no fixture under tests/fixtures/agentcore makes hold, as a CloudFormation template and as a Terraform plan, so that every rule on an AgentCore resource fires on real input of both dialects. It also holds the kinds no other fixture holds: a runtime endpoint, a resource policy and a workload identity.",
+  "addresses": {
+    "gateway_role": {"type": "AWS::IAM::Role", "json": "GatewayRole", "terraform": "aws_iam_role.gateway"},
+    "agent_role": {"type": "AWS::IAM::Role", "json": "AgentRole", "terraform": "aws_iam_role.agent"},
+    "policy_engine": {"type": "AWS::BedrockAgentCore::PolicyEngine", "json": "OrdersPolicyEngine", "terraform": "aws_bedrockagentcore_policy_engine.orders"},
+    "orders_gateway": {"type": "AWS::BedrockAgentCore::Gateway", "json": "OrdersGateway", "terraform": "aws_bedrockagentcore_gateway.orders"},
+    "partner_api_target": {"type": "AWS::BedrockAgentCore::GatewayTarget", "json": "PartnerApiTarget", "terraform": "aws_bedrockagentcore_gateway_target.partner_api"},
+    "permit_all_policy": {"type": "AWS::BedrockAgentCore::Policy", "json": "PermitAllPolicy", "terraform": "aws_bedrockagentcore_policy.permit_all"},
+    "orders_runtime": {"type": "AWS::BedrockAgentCore::Runtime", "json": "OrdersRuntime", "terraform": "aws_bedrockagentcore_agent_runtime.orders"},
+    "orders_endpoint": {"type": "AWS::BedrockAgentCore::RuntimeEndpoint", "json": "OrdersLiveEndpoint", "terraform": "aws_bedrockagentcore_agent_runtime_endpoint.orders_live"},
+    "open_policy": {"type": "AWS::BedrockAgentCore::ResourcePolicy", "json": "OrdersOpenPolicy", "terraform": "aws_bedrockagentcore_resource_policy.orders_open"},
+    "scratch_interpreter": {"type": "AWS::BedrockAgentCore::CodeInterpreterCustom", "json": "ScratchInterpreter", "terraform": "aws_bedrockagentcore_code_interpreter.scratch"},
+    "orders_identity": {"type": "AWS::BedrockAgentCore::WorkloadIdentity", "json": "OrdersIdentity", "terraform": "aws_bedrockagentcore_workload_identity.orders"}
+  },
+  "conditions": [
+    {"resource": "orders_gateway", "condition": "gateway.jwt_without_audience_or_client"},
+    {"resource": "orders_gateway", "condition": "gateway.debug_exception_level"},
+    {"resource": "orders_gateway", "condition": "gateway.policy_engine_log_only"},
+    {"resource": "orders_gateway", "condition": "gateway.no_customer_managed_key"},
+    {"resource": "partner_api_target", "condition": "target.static_api_key"},
+    {"resource": "permit_all_policy", "condition": "policy.permit_all"},
+    {"resource": "permit_all_policy", "condition": "policy.validation_findings_ignored"},
+    {"resource": "permit_all_policy", "condition": "policy.log_only_enforcement", "only": "json", "why": "aws_bedrockagentcore_policy has no enforcement_mode argument, so the mode of a Terraform policy is unknown"},
+    {"resource": "orders_runtime", "condition": "runtime.public_network"},
+    {"resource": "orders_runtime", "condition": "runtime.secret_in_environment"},
+    {"resource": "open_policy", "condition": "runtime.resource_policy_open"},
+    {"resource": "scratch_interpreter", "condition": "code_interpreter.public_network"}
+  ],
+  "notes": [
+    "The resource policy names the runtimes of the account by pattern and not by reference, so that its document is literal text in both dialects: a document that embeds a reference is not read.",
+    "The environment variable holds a made-up value; nothing here is ever deployed."
+  ]
+}

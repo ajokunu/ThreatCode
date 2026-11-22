@@ -28,6 +28,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
 
+from threatcode.agentcore.normalize import Dialect, link_facts, normalize  # stream NORMALIZE
 from threatcode.exceptions import ParseError
 from threatcode.ir.values import (
     MAX_VALUE_DEPTH,
@@ -114,13 +115,16 @@ class TerraformHCLParser(BaseParser):
                         props = {}
                         resolved = _UNREADABLE_BODY
                         malformed.append(f"{rtype}.{name}")
+                    # stream NORMALIZE: the derived facts of an AgentCore resource; every
+                    # other resource passes through unchanged
+                    normalized = normalize(Dialect.TERRAFORM, rtype, props, resolved)
                     resources.append(
                         ParsedResource(
-                            resource_type=rtype,
+                            resource_type=normalized.resource_type or rtype,
                             address=f"{rtype}.{name}",
                             name=name,
                             provider=_infer_provider(rtype),
-                            properties=props,
+                            properties=normalized.properties,
                             source_location=source_path,
                             resolved=resolved,
                             truncated=budget.exhausted,
@@ -128,6 +132,8 @@ class TerraformHCLParser(BaseParser):
                     )
 
         metadata: dict[str, Any] = {}
+        # stream NORMALIZE: the facts that need other resources of the file
+        gaps: list[str] = link_facts(resources)
         if malformed:
             logger.warning(
                 "%s: the bodies of %d resource(s) are not a mapping (the first is %s); they "
@@ -136,11 +142,13 @@ class TerraformHCLParser(BaseParser):
                 len(malformed),
                 malformed[0],
             )
-            metadata["resolution_gaps"] = [
+            gaps.append(
                 f"the bodies of {len(malformed)} of {len(resources)} resources are not a "
                 f"mapping (the first is {malformed[0]}): they cannot be read, so these "
                 "resources are reported as unknown, not as resources that set nothing"
-            ]
+            )
+        if gaps:
+            metadata["resolution_gaps"] = gaps
         if budget.exhausted:
             metadata["resolution_truncated"] = True
         return ParsedOutput(

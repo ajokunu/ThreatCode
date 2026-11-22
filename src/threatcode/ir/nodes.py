@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
+from threatcode.agentcore import model as agentcore
 from threatcode.ir.attributes import ResolvedAttributes
 from threatcode.ir.policy_documents import RecoveredDocument
 from threatcode.ir.values import AttributePath, MapValue, Read
@@ -204,6 +205,51 @@ TRUST_ZONE_MAP: dict[str, TrustZone] = {
     "mcp_server": TrustZone.PRIVATE,
 }
 
+# Amazon Bedrock AgentCore resources, by the kind of the typed model
+# (threatcode.agentcore.model) and not by type prefix: one AgentCore type is a prefix of
+# another (a gateway of a gateway target, a runtime of a runtime endpoint), and a type
+# the model does not describe gets no category and no zone of its own.
+AGENTCORE_CATEGORIES: dict[agentcore.Kind, NodeCategory] = {
+    # A microVM that runs an agent, or code or a browser on an agent's behalf
+    agentcore.Kind.RUNTIME: NodeCategory.SERVERLESS,
+    agentcore.Kind.HARNESS: NodeCategory.SERVERLESS,
+    agentcore.Kind.CODE_INTERPRETER: NodeCategory.SERVERLESS,
+    agentcore.Kind.BROWSER: NodeCategory.SERVERLESS,
+    # What requests pass through on their way to a runtime or a tool
+    agentcore.Kind.RUNTIME_ENDPOINT: NodeCategory.NETWORK,
+    agentcore.Kind.GATEWAY: NodeCategory.NETWORK,
+    agentcore.Kind.GATEWAY_TARGET: NodeCategory.NETWORK,
+    # Conversation events and the records extracted from them
+    agentcore.Kind.MEMORY: NodeCategory.DATABASE,
+    # Who may do what, and the identities and credentials agents act with
+    agentcore.Kind.POLICY_ENGINE: NodeCategory.IAM,
+    agentcore.Kind.POLICY: NodeCategory.IAM,
+    agentcore.Kind.RESOURCE_POLICY: NodeCategory.IAM,
+    agentcore.Kind.WORKLOAD_IDENTITY: NodeCategory.IAM,
+    agentcore.Kind.OAUTH2_CREDENTIAL_PROVIDER: NodeCategory.IAM,
+    agentcore.Kind.API_KEY_CREDENTIAL_PROVIDER: NodeCategory.IAM,
+}
+
+# The zone of an AgentCore resource by its kind alone. infer_trust_zone moves a gateway
+# that authenticates nobody and a target that is a remote MCP server to the internet zone.
+AGENTCORE_TRUST_ZONES: dict[agentcore.Kind, TrustZone] = {
+    agentcore.Kind.RUNTIME: TrustZone.PRIVATE,
+    agentcore.Kind.HARNESS: TrustZone.PRIVATE,
+    agentcore.Kind.CODE_INTERPRETER: TrustZone.PRIVATE,
+    agentcore.Kind.BROWSER: TrustZone.PRIVATE,
+    agentcore.Kind.RUNTIME_ENDPOINT: TrustZone.PRIVATE,
+    # The one endpoint through which callers reach the tools behind it
+    agentcore.Kind.GATEWAY: TrustZone.DMZ,
+    agentcore.Kind.GATEWAY_TARGET: TrustZone.PRIVATE,
+    agentcore.Kind.MEMORY: TrustZone.DATA,
+    agentcore.Kind.POLICY_ENGINE: TrustZone.MANAGEMENT,
+    agentcore.Kind.POLICY: TrustZone.MANAGEMENT,
+    agentcore.Kind.RESOURCE_POLICY: TrustZone.MANAGEMENT,
+    agentcore.Kind.WORKLOAD_IDENTITY: TrustZone.MANAGEMENT,
+    agentcore.Kind.OAUTH2_CREDENTIAL_PROVIDER: TrustZone.MANAGEMENT,
+    agentcore.Kind.API_KEY_CREDENTIAL_PROVIDER: TrustZone.MANAGEMENT,
+}
+
 # Pre-sorted prefix lists (longest prefix first) — rebuilt on registration
 _CATEGORY_PREFIXES: list[tuple[str, NodeCategory]] = sorted(
     CATEGORY_MAP.items(), key=lambda x: -len(x[0])
@@ -248,6 +294,10 @@ def categorize_resource(resource_type: str) -> NodeCategory:
     # Exact match first
     if resource_type in CATEGORY_MAP:
         return CATEGORY_MAP[resource_type]
+    # An AgentCore resource: by its kind, never by a prefix it shares with another kind
+    kind = agentcore.kind_of_terraform_type(resource_type)
+    if kind in AGENTCORE_CATEGORIES:
+        return AGENTCORE_CATEGORIES[kind]
     # Prefix match (e.g., aws_s3_bucket matches aws_s3)
     for prefix, category in _CATEGORY_PREFIXES:
         if resource_type.startswith(prefix):
@@ -273,11 +323,37 @@ def infer_trust_zone(resource_type: str, properties: dict[str, Any]) -> TrustZon
     ):
         return TrustZone.INTERNET
 
+    # An AgentCore resource: by its kind and its derived facts, unless a zone was
+    # registered for exactly this type
+    kind = agentcore.kind_of_terraform_type(resource_type)
+    if kind in AGENTCORE_TRUST_ZONES and resource_type not in TRUST_ZONE_MAP:
+        if _is_open_to_the_internet(kind, properties):
+            return TrustZone.INTERNET
+        return AGENTCORE_TRUST_ZONES[kind]
+
     for prefix, zone in _TRUST_ZONE_PREFIXES:
         if resource_type.startswith(prefix):
             return zone
 
     return TrustZone.PRIVATE
+
+
+def _is_open_to_the_internet(kind: agentcore.Kind, properties: dict[str, Any]) -> bool:
+    """Whether the derived facts put an AgentCore resource outside every trust boundary.
+
+    A gateway that authenticates nobody for certain takes requests from anyone, and a
+    gateway target that is a remote MCP server is an endpoint a third party runs, as a
+    remote MCP server of a client configuration is. The facts are those the normalizer
+    wrote under ``_tc``; one that is unknown or missing moves nothing.
+    """
+    resource = agentcore.resource_from_facts(agentcore.facts_of(properties))
+    if resource is None or resource.KIND is not kind:
+        return False
+    if isinstance(resource, agentcore.Gateway):
+        return resource.inbound_auth is agentcore.InboundAuth.NONE
+    if isinstance(resource, agentcore.GatewayTarget):
+        return resource.target_kind is agentcore.TargetKind.MCP_SERVER
+    return False
 
 
 @dataclass
