@@ -38,6 +38,8 @@ TEARDOWN_SCRIPTS = (
 PROOF_SCRIPTS = tuple(sorted(PROOFS.glob("prove-*.sh")))
 CHANGING_SCRIPTS = (*DEPLOY_SCRIPTS, *TEARDOWN_SCRIPTS, *PROOF_SCRIPTS)
 ALL_SCRIPTS = (*CHANGING_SCRIPTS, *READ_ONLY_SCRIPTS)
+# Reads the run records on this machine and starts no other program: no profile to refuse
+LOCAL_SCRIPTS = (BIN / "overdue.sh",)
 
 
 def _extra(script: Path) -> tuple[str, ...]:
@@ -53,9 +55,9 @@ def _ids(scripts: tuple[Path, ...]) -> list[str]:
 
 def test_every_script_of_the_kit_is_covered() -> None:
     on_disk = {path for path in (*BIN.glob("*.sh"), *PROOFS.glob("*.sh")) if path.name != "_run.sh"}
-    assert on_disk == set(ALL_SCRIPTS)
+    assert on_disk == {*ALL_SCRIPTS, *LOCAL_SCRIPTS}
     assert len(PROOF_SCRIPTS) == 7
-    for script in (*ALL_SCRIPTS, BIN / "_run.sh"):
+    for script in (*ALL_SCRIPTS, *LOCAL_SCRIPTS, BIN / "_run.sh"):
         text = script.read_text(encoding="utf-8")
         assert text.startswith("#!/usr/bin/env bash\n"), script
         assert "\nset -euo pipefail\n" in text, script
@@ -209,7 +211,8 @@ def test_the_root_user_is_refused(script: Path, tools: Tools) -> None:
         arguments.append(ACK_FLAG)
     done = run_script(script, *arguments)
     if script.name == "inventory.sh":
-        # The inventory only lists; it does not ask who the caller is
+        # The inventory only lists. It asks who the caller is to hold itself to the run
+        # record, and does not refuse the root user
         assert done.returncode == 3
     else:
         assert done.returncode == 2, done.stdout + done.stderr

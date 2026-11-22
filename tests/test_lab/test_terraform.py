@@ -42,7 +42,14 @@ DOCUMENTED: dict[str, set[str]] = {
     "aws_ecr_lifecycle_policy": {"repository", "policy"},
     "aws_bedrockagentcore_memory": {"name", "description", "event_expiry_duration", "tags"},
     "aws_secretsmanager_secret": {"name", "description", "recovery_window_in_days", "tags"},
-    "aws_iam_role": {"name", "description", "max_session_duration", "assume_role_policy", "tags"},
+    "aws_iam_role": {
+        "name",
+        "description",
+        "max_session_duration",
+        "permissions_boundary",
+        "assume_role_policy",
+        "tags",
+    },
     "aws_iam_role_policy": {"name", "role", "policy"},
     "aws_bedrockagentcore_code_interpreter": {
         "name",
@@ -151,15 +158,36 @@ def test_the_provider_is_pinned_and_takes_its_profile_from_a_variable_without_de
     (providers,) = terraform["required_providers"]
     assert providers == {"aws": {"source": "hashicorp/aws", "version": PROVIDER_VERSION}}
     (provider,) = versions["provider"]
-    # Credentials come from the named profile only: no keys, no role, no endpoint here
-    assert provider == {"aws": {"region": "${var.aws_region}", "profile": "${var.aws_profile}"}}
+    # Credentials come from the named profile only: no keys, no role, no endpoint here.
+    # The one thing the provider adds to every resource is when the run is to be torn down by
+    assert provider == {
+        "aws": {
+            "region": "${var.aws_region}",
+            "profile": "${var.aws_profile}",
+            "default_tags": [{"tags": {naming.EXPIRY_TAG_KEY: "${var.expires_utc}"}}],
+        }
+    }
     variables: dict[str, Any] = {}
     for block in _parse(variant, "variables.tf")["variable"]:
         variables.update(block)
-    assert set(variables) == {"aws_profile", "aws_region", "run_id", "image_tag"}
-    for name in ("aws_profile", "aws_region", "run_id"):
+    assert set(variables) == {"aws_profile", "aws_region", "run_id", "image_tag", "expires_utc"}
+    for name in ("aws_profile", "aws_region", "run_id", "expires_utc"):
         assert "default" not in variables[name], f"{name} must have no default"
         assert variables[name]["validation"], name
+    # The deploy and the teardown pass every variable that has no default
+    from labkit import teardown
+
+    from tests.test_lab.conftest import settings_for
+
+    passed = teardown.terraform_variables(settings_for(), "v1", "2026-11-22T20:00:00Z")
+    assert passed[0::2] == ["-var"] * 5
+    assert {word.split("=", 1)[0] for word in passed[1::2]} == set(variables)
+    assert re.fullmatch(
+        variables["expires_utc"]["validation"][0]["condition"]
+        .split('regex("', 1)[1]
+        .split('"', 1)[0],
+        "2026-11-22T20:00:00Z",
+    )
     assert variables["image_tag"]["default"] == "v1"
     assert '!= "default"' in variables["aws_profile"]["validation"][0]["condition"]
     assert naming.RUN_ID_PATTERN in variables["run_id"]["validation"][0]["condition"]
@@ -394,6 +422,25 @@ def test_each_role_grants_exactly_what_its_cloudformation_twin_grants(variant: s
         assert twin["assume_role_policy"] == "${data.aws_iam_policy_document.agentcore_trust.json}"
     # 15 statements on the shared role, or 8 on each agent role, and one on each other role
     assert compared == {"vulnerable": 17, "fixed": 18}[variant]
+
+
+@pytest.mark.parametrize("variant", naming.VARIANTS)
+def test_every_role_carries_the_permissions_boundary_of_the_templates(variant: str) -> None:
+    resources = _blocks(_parse(variant, "main.tf"), "resource")
+    roles = [body for address, body in resources.items() if address.startswith("aws_iam_role.")]
+    assert len(roles) == {"vulnerable": 3, "fixed": 4}[variant]
+    for body in roles:
+        assert body["permissions_boundary"] == "${local.boundary_arn}"
+    boundary = _locals(variant)["boundary_arn"]
+    assert boundary == (
+        "arn:${local.partition}:iam::${local.account_id}:policy/" + naming.BOUNDARY_POLICY_NAME
+    )
+    # The CloudFormation templates name the same policy
+    from tests.test_lab.test_templates import BOUNDARY_ARN
+
+    assert BOUNDARY_ARN["Fn::Sub"].rsplit(":", 1)[-1] == boundary.rsplit(":", 1)[-1]
+    # The boundary is the administrator's: the configuration creates no managed policy
+    assert not [address for address in resources if address.startswith("aws_iam_policy")]
 
 
 @pytest.mark.parametrize("variant", naming.VARIANTS)

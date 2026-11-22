@@ -27,6 +27,7 @@ from tests.test_lab.conftest import (
     needs_a_launcher,
     out_dir,
     run_script,
+    write_record,
 )
 
 pytestmark = needs_a_launcher
@@ -48,8 +49,8 @@ class Session:
     def say(self, text: str = "") -> None:
         self.lines.append(text)
 
-    def confirm(self, expected: str) -> None:
-        self.asked.append(expected)
+    def confirm(self, run_id: str, what: str) -> None:
+        self.asked.append(f"{run_id}: {what}")
         if not self.agree:
             raise guard.Refusal("not confirmed. Nothing was changed.")
 
@@ -66,6 +67,14 @@ def _settings() -> guard.Settings:
         out_dir=out_dir(),
         acknowledged=True,
     )
+
+
+def _record() -> Any:
+    from labkit import record
+
+    found = record.load(_settings())
+    assert found is not None
+    return found
 
 
 def _argv(tools: Tools, tool: str, *words: str) -> list[list[str]]:
@@ -96,7 +105,7 @@ def test_a_cloudformation_deploy_runs_its_steps_in_order(tools: Tools) -> None:
         _settings(), "vulnerable", "v1", say=session.say, confirm=session.confirm
     )
     assert code == 0, session.text
-    assert session.asked == [f"deploy {RUN_ID} vulnerable"]
+    assert session.asked == [f"{RUN_ID}: deploy the vulnerable stack"]
     operations = tools.operations()
     first_change = min(
         operations.index(operation) for operation in CHANGING if operation in operations
@@ -125,6 +134,9 @@ def test_a_cloudformation_deploy_runs_its_steps_in_order(tools: Tools) -> None:
         assert _value(argv, "--capabilities") == "CAPABILITY_NAMED_IAM"
         assert f"RunId={RUN_ID}" in argv and "ImageTag=v1" in argv
         assert "Project=threatcode-agentcore-lab" in argv
+        assert f"RunId={RUN_ID}" in argv[argv.index("--tags") :]
+        # When the run is to be torn down by, as the run record holds it
+        assert f"ExpiresUtc={_record().expires_utc}" in argv[argv.index("--tags") :]
         assert _value(argv, "--profile") == PROFILE
     assert "DeployRuntimes=false" in first and "DeployRuntimes=true" in second
 
@@ -180,7 +192,12 @@ def test_what_a_deploy_prints_names_the_plan_the_cost_and_no_account(tools: Tool
     assert "PLAN: deploy the vulnerable stack with CloudFormation." in text
     assert f"tc_aclab_{RUN_ID}_shared_role" in text
     assert "ONE role for both agents" in text
-    assert "WARNING" in text and "sandbox account" in text
+    assert "WARNING" in text and "dedicated account that holds nothing else" in text
+    # The warning names what the shared role may destroy, not only what it may read
+    for destructive in ("DeleteEvent", "DeleteMemoryRecord", "DeleteCodeInterpreter", "WRITE"):
+        assert destructive in text, destructive
+    assert "is to be torn down by 20" in text and "calendar" in text
+    assert "permissions boundary tc_aclab_permissions_boundary" in text
     assert "per hour" in text and "per day" in text and "$0.0011" in text
     assert "checked 2026-11-21" in text
     assert "account ending in 9999" in text
@@ -272,6 +289,7 @@ def test_a_terraform_deploy_plans_before_it_asks_and_applies_in_two_steps(tools:
             f"aws_region={fake_tools.REGION}",
             f"run_id={RUN_ID}",
             "image_tag=v1",
+            f"expires_utc={_record().expires_utc}",
         ):
             assert variable in argv
     targets = [word for word in first_apply if word.startswith("-target=")]
@@ -304,7 +322,7 @@ def test_the_terraform_plan_kept_for_the_scanner_is_scrubbed(tools: Tools) -> No
         deploy.deploy_terraform(
             _settings(), "fixed", "v1", say=session.say, confirm=session.confirm
         )
-    assert session.asked == [f"deploy {RUN_ID} fixed"]
+    assert session.asked == [f"{RUN_ID}: deploy the fixed stack"]
     assert "terraform apply" not in tools.operations()
     plan_path = out_dir() / RUN_ID / "scan-inputs" / "terraform-plan.fixed.json"
     text = plan_path.read_text(encoding="utf-8")
@@ -358,7 +376,8 @@ def _all_proofs(variant: str) -> None:
 def test_the_whole_verification_in_runbook_order(dialect: str, tools: Tools) -> None:
     """Deploy vulnerable, prove, record, apply fixed, prove again, tear down, nothing remains."""
     run = deploy.deploy_cloudformation if dialect == "cloudformation" else deploy.deploy_terraform
-    assert run_script(BIN / "inventory.sh", *BASE_ARGUMENTS).returncode == 0
+    # Before the first deploy there is no run record: nothing is found, and nothing is confirmed
+    assert run_script(BIN / "inventory.sh", *BASE_ARGUMENTS).returncode == 5
     session = Session()
     assert run(_settings(), "vulnerable", "v1", say=session.say, confirm=session.confirm) == 0
     _all_proofs("vulnerable")
@@ -479,6 +498,7 @@ def test_the_recording_is_read_only_scrubbed_and_about_this_run_only(tools: Tool
 
 
 def test_a_recording_of_nothing_is_not_a_recording(tools: Tools) -> None:
+    write_record()
     done = run_script(BIN / "record-collector.sh", *BASE_ARGUMENTS)
     assert done.returncode == 1
     assert "nothing was recorded" in done.stdout

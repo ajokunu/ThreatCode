@@ -29,6 +29,7 @@ from collections.abc import Callable
 from typing import Any, Final
 
 from labkit import guard, naming, scrub
+from labkit import record as run_record
 from labkit.runner import Aws, CommandFailedError
 
 Say = Callable[[str], None]
@@ -67,8 +68,8 @@ class Recorder:
         try:
             answer = self.aws.run(service, operation, *arguments)
         except CommandFailedError as exc:
-            self.problems.append(f"{service} {operation}: {exc.code or 'error'}")
-            self.say(f"  {service} {operation}: FAILED, {exc.code or 'error'}")
+            self.problems.append(f"{service} {operation}: {exc.shown_code}")
+            self.say(f"  {service} {operation}: FAILED, {exc.shown_code}")
             return None
         self.files[file_name] = {
             "service": service,
@@ -231,7 +232,7 @@ class Recorder:
                 "cloudformation", "describe-stacks", "--stack-name", self.names.stack
             )
         except CommandFailedError as exc:
-            self.problems.append(f"cloudformation describe-stacks: {exc.code or 'error'}")
+            self.problems.append(f"cloudformation describe-stacks: {exc.shown_code}")
             stack = None
         if stack is not None:
             # The outputs show what Ref returns for a runtime and a code interpreter
@@ -246,10 +247,15 @@ class Recorder:
 def record(settings: guard.Settings, *, say: Say = guard.say) -> int:
     """Record the lab of this run. Read-only; writes scrubbed files into the run directory."""
     aws = Aws(settings.profile, settings.region, allow_changes=False)
-    caller = guard.caller_from_answer(aws.run("sts", "get-caller-identity"))
+    caller = guard.identify(aws.run("sts", "get-caller-identity"))
     guard.refuse_root(caller)
+    # What is recorded is the account and Region the run was deployed to, and nothing else
+    run_record.require(settings, caller)
     scrubber = scrub.Scrubber(
-        account=caller.account, caller_texts=caller.identifying_texts(), mode=scrub.FIXTURE
+        account=caller.account,
+        caller_texts=caller.identifying_texts(),
+        mode=scrub.FIXTURE,
+        known=settings.known_texts(),
     )
     say(f"Recording read-only answers about run {settings.run_id}.")
     recorder = Recorder(aws, settings.names, say)
@@ -263,7 +269,7 @@ def record(settings: guard.Settings, *, say: Say = guard.say) -> int:
         return guard.EXIT_FAILED
 
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    target = guard.prepare_run_dir(settings) / "collector"
+    target = guard.private_dir(settings, "collector")
     written: list[str] = []
     try:
         for file_name, content in sorted(recorder.files.items()):
@@ -296,9 +302,11 @@ def record(settings: guard.Settings, *, say: Say = guard.say) -> int:
         )
     except (scrub.ScrubError, ValueError) as exc:
         say(f"STOPPED: {exc}")
-        say(f"Files already written are in {target}; delete them and report this.")
+        say(
+            f"Files already written are in {guard.shown_path(target)}; delete them and report this."
+        )
         return guard.EXIT_FAILED
-    say(f"Wrote {len(written)} scrubbed files to {target}")
+    say(f"Wrote {len(written)} scrubbed files to {guard.shown_path(target)}")
     for problem in recorder.problems:
         say(f"  PROBLEM: {problem}")
     return guard.EXIT_FAILED if recorder.problems else guard.EXIT_OK

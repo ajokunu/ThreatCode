@@ -18,11 +18,20 @@ For the kinds this module lists by name, the listing by name therefore decides
 whether a resource exists, and a tag-only entry of such a kind is shown as a
 note. A tagged resource of any other kind counts as existing.
 
+Finding is wider than deleting. Whatever starts with the run's prefix is shown,
+so that a name nobody expected is seen; ``is_lab_resource`` says which of the
+names are ones the lab itself creates, and the teardown deletes nothing else.
+
+One listing looks at one Region, the one the ``Aws`` was built with, and at IAM,
+which is global. Which Region a run lives in is what the run record is for; see
+``record``.
+
 Only names are shown. ARNs hold the account id and stay inside the process.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Final
@@ -54,6 +63,10 @@ _LISTED_BY_NAME: Final = (
     ":role/",
     ":log-group:",
 )
+# What the shared role of the vulnerable stack reaches in the whole account and Region
+REACHED_BY_THE_SHARED_ROLE: Final = (RUNTIME, MEMORY, INTERPRETER, REPOSITORY)
+# What a service appends to a name to make an id
+_SERVICE_SUFFIX: Final = r"-[A-Za-z0-9_-]{1,64}"
 
 
 @dataclass(frozen=True)
@@ -64,8 +77,10 @@ class Found:
     name: str
     identifier: str
     """What the service's delete call takes: an id, a name or an ARN."""
-    arn: str = ""
+    arn: str = field(default="", repr=False)
     detail: str = ""
+    tags: dict[str, str] | None = field(default=None, compare=False)
+    """The tags, where the listing itself returns them; None where it does not."""
 
 
 @dataclass
@@ -73,6 +88,8 @@ class Inventory:
     found: list[Found] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    expires: list[str] = field(default_factory=list)
+    """The values of the ExpiresUtc tag that tagged resources carry."""
 
     @property
     def clean(self) -> bool:
@@ -97,12 +114,68 @@ def _bare(arn: str) -> str:
     return arn[:-2] if arn.endswith(":*") else arn
 
 
+def tag_map(tags: object) -> dict[str, str]:
+    """Tags as one mapping, whichever of the two forms a service answers in."""
+    if isinstance(tags, dict):
+        return {str(key): str(value) for key, value in tags.items()}
+    found: dict[str, str] = {}
+    for tag in tags if isinstance(tags, list) else []:
+        if isinstance(tag, dict):
+            key = tag.get("Key", tag.get("key"))
+            value = tag.get("Value", tag.get("value"))
+            if isinstance(key, str) and isinstance(value, str):
+                found[key] = value
+    return found
+
+
+def is_lab_resource(names: naming.Names, item: Found) -> bool:
+    """Whether ``item`` has a name the lab itself creates, not merely the run's prefix.
+
+    The prefix is enough to be listed. It is not enough to be deleted: somebody
+    else may have named a role or a secret with it.
+    """
+
+    def one_of(candidates: tuple[str, ...], text: str, *, suffix: bool) -> bool:
+        tail = _SERVICE_SUFFIX if suffix else ""
+        return any(re.fullmatch(re.escape(name) + tail, text) for name in candidates)
+
+    agents = naming.AGENTS
+    runtimes = tuple(names.runtime(agent) for agent in agents)
+    if item.kind == STACK:
+        return item.name == names.stack
+    if item.kind == REPOSITORY:
+        return item.name in {names.repository(agent) for agent in agents}
+    if item.kind == SECRET:
+        return item.name in (names.interpreter_secret, names.passrole_secret)
+    if item.kind == ROLE:
+        return item.name in names.roles
+    if item.kind == RUNTIME:
+        return one_of(runtimes, item.identifier, suffix=True)
+    if item.kind == MEMORY:
+        memories = tuple(names.memory(agent) for agent in agents)
+        return one_of(memories, item.identifier, suffix=True)
+    if item.kind == INTERPRETER:
+        interpreters = (names.interpreter, names.passrole_interpreter)
+        return one_of(interpreters, item.identifier, suffix=True)
+    if item.kind == LOG_GROUP:
+        # AgentCore names the log group after the runtime; the group cannot be tagged
+        if not item.name.startswith(naming.LOG_GROUP_PREFIX):
+            return False
+        return one_of(runtimes, item.name[len(naming.LOG_GROUP_PREFIX) :], suffix=True)
+    if item.kind == WORKLOAD_IDENTITY:
+        return one_of(runtimes, item.name, suffix=True)
+    return False
+
+
 @dataclass
 class Collector:
     """Lists the lab's resources of one run, or of every run when ``names`` is None."""
 
     aws: Aws
     names: naming.Names | None
+    expires: set[str] = field(default_factory=set)
+    service_linked_role: bool = False
+    _answers: dict[str, Any] = field(default_factory=dict, repr=False)
 
     def _mine(self, name: str) -> bool:
         if not name:
@@ -121,6 +194,13 @@ class Collector:
             return False
         return self._mine(name[len(naming.LOG_GROUP_PREFIX) :])
 
+    def _listed(self, service: str, operation: str, *arguments: str) -> Any:
+        """One list call, asked once however often its answer is needed."""
+        key = " ".join((service, operation, *arguments))
+        if key not in self._answers:
+            self._answers[key] = self.aws.run(service, operation, *arguments)
+        return self._answers[key]
+
     # Each lister returns what it found; an error it cannot explain is raised
 
     def stacks(self) -> list[Found]:
@@ -137,14 +217,34 @@ class Collector:
                 _text(stack, "StackName"),
                 _text(stack, "StackId"),
                 _text(stack, "StackStatus"),
+                tag_map(stack.get("Tags")),
             )
             for stack in _items(answer or {}, "Stacks")
             if self._my_stack(_text(stack, "StackName"))
             and _text(stack, "StackStatus") not in GONE_STACK_STATUSES
         ]
 
+    def _all_runtimes(self) -> list[dict[str, Any]]:
+        answer = self._listed("bedrock-agentcore-control", "list-agent-runtimes")
+        return _items(answer, "agentRuntimes")
+
+    def _all_memories(self) -> list[dict[str, Any]]:
+        return _items(self._listed("bedrock-agentcore-control", "list-memories"), "memories")
+
+    def _all_interpreters(self) -> list[dict[str, Any]]:
+        answer = self._listed(
+            "bedrock-agentcore-control", "list-code-interpreters", "--type", "CUSTOM"
+        )
+        return [
+            item
+            for item in _items(answer, "codeInterpreterSummaries")
+            if _text(item, "status") != "DELETED"
+        ]
+
+    def _all_repositories(self) -> list[dict[str, Any]]:
+        return _items(self._listed("ecr", "describe-repositories"), "repositories")
+
     def runtimes(self) -> list[Found]:
-        answer = self.aws.run("bedrock-agentcore-control", "list-agent-runtimes")
         return [
             Found(
                 RUNTIME,
@@ -153,13 +253,12 @@ class Collector:
                 _text(item, "agentRuntimeArn"),
                 _text(item, "status"),
             )
-            for item in _items(answer, "agentRuntimes")
+            for item in self._all_runtimes()
             if self._mine(_text(item, "agentRuntimeName"))
             or self._mine(_text(item, "agentRuntimeId"))
         ]
 
     def memories(self) -> list[Found]:
-        answer = self.aws.run("bedrock-agentcore-control", "list-memories")
         return [
             Found(
                 MEMORY,
@@ -168,14 +267,11 @@ class Collector:
                 _text(item, "arn"),
                 _text(item, "status"),
             )
-            for item in _items(answer, "memories")
+            for item in self._all_memories()
             if self._mine(_text(item, "id"))
         ]
 
     def interpreters(self) -> list[Found]:
-        answer = self.aws.run(
-            "bedrock-agentcore-control", "list-code-interpreters", "--type", "CUSTOM"
-        )
         return [
             Found(
                 INTERPRETER,
@@ -184,9 +280,8 @@ class Collector:
                 _text(item, "codeInterpreterArn"),
                 _text(item, "status"),
             )
-            for item in _items(answer, "codeInterpreterSummaries")
-            if (self._mine(_text(item, "name")) or self._mine(_text(item, "codeInterpreterId")))
-            and _text(item, "status") != "DELETED"
+            for item in self._all_interpreters()
+            if self._mine(_text(item, "name")) or self._mine(_text(item, "codeInterpreterId"))
         ]
 
     def workload_identities(self) -> list[Found]:
@@ -203,7 +298,6 @@ class Collector:
         ]
 
     def repositories(self) -> list[Found]:
-        answer = self.aws.run("ecr", "describe-repositories")
         return [
             Found(
                 REPOSITORY,
@@ -211,7 +305,7 @@ class Collector:
                 _text(item, "repositoryName"),
                 _text(item, "repositoryArn"),
             )
-            for item in _items(answer, "repositories")
+            for item in self._all_repositories()
             if self._mine(_text(item, "repositoryName"))
         ]
 
@@ -224,6 +318,7 @@ class Collector:
                 _text(item, "ARN"),
                 _text(item, "ARN"),
                 "scheduled for deletion" if item.get("DeletedDate") else "",
+                tag_map(item.get("Tags")),
             )
             for item in _items(answer, "SecretList")
             if self._mine(_text(item, "Name"))
@@ -231,9 +326,13 @@ class Collector:
 
     def roles(self) -> list[Found]:
         answer = self.aws.run("iam", "list-roles")
+        listed = _items(answer, "Roles")
+        self.service_linked_role = any(
+            _text(item, "RoleName") == naming.SERVICE_LINKED_ROLE for item in listed
+        )
         return [
             Found(ROLE, _text(item, "RoleName"), _text(item, "RoleName"), _text(item, "Arn"))
-            for item in _items(answer, "Roles")
+            for item in listed
             if self._mine(_text(item, "RoleName"))
         ]
 
@@ -256,6 +355,7 @@ class Collector:
         ]
 
     def tagged(self) -> list[Found]:
+        """Everything that carries the project tag and, for one run, the tag of that run."""
         filters = [f"Key={naming.PROJECT_TAG_KEY},Values={naming.PROJECT_TAG_VALUE}"]
         if self.names is not None:
             filters.append(f"Key={naming.RUN_TAG_KEY},Values={self.names.run_id}")
@@ -265,9 +365,17 @@ class Collector:
         found = []
         for item in _items(answer, "ResourceTagMappingList"):
             arn = _text(item, "ResourceARN")
+            tags = tag_map(item.get("Tags"))
+            # The filter was sent; an answer that ignores it is not taken on trust
+            if self.names is not None and not self.names.carried_by(tags):
+                continue
+            if tags.get(naming.EXPIRY_TAG_KEY):
+                self.expires.add(tags[naming.EXPIRY_TAG_KEY])
             if arn:
-                # The last part of an ARN is a name; the account id in front of it is not shown
-                found.append(Found(TAGGED, arn.rsplit(":", 1)[-1], arn, arn))
+                # The service and what follows the account id; the account id is not shown
+                fields = arn.split(":", 5)
+                shown = f"{fields[2]} {fields[5]}" if len(fields) == 6 else arn.rsplit(":", 1)[-1]
+                found.append(Found(TAGGED, shown, arn, arn, tags=tags))
         return found
 
     def listers(self) -> list[tuple[str, Callable[[], list[Found]]]]:
@@ -290,8 +398,7 @@ class Collector:
             try:
                 items = lister()
             except CommandFailedError as exc:
-                code = exc.code or "error"
-                inventory.problems.append(f"could not list {kind}: {code}")
+                inventory.problems.append(f"could not list {kind}: {exc.shown_code}")
                 continue
             known = {_bare(item.arn) for item in inventory.found if item.arn}
             for item in items:
@@ -306,23 +413,73 @@ class Collector:
                     )
                 else:
                     inventory.found.append(item)
+        if self.service_linked_role:
+            inventory.notes.append(
+                f"the service-linked role {naming.SERVICE_LINKED_ROLE} exists. AWS creates it "
+                "with the first runtime of an account; it is account-wide, costs nothing, "
+                "belongs to no run, and the lab leaves it in place"
+            )
+        inventory.expires = sorted(self.expires)
         return inventory
+
+    def others(self) -> dict[str, int]:
+        """How many resources that are not the lab's the vulnerable shared role would reach.
+
+        Runtimes, memories, custom code interpreters and repositories of this
+        account and Region whose names are not names of the lab, of any run.
+        Only counted: their names are nobody's business here.
+        """
+
+        def foreign(names: list[str]) -> int:
+            return sum(1 for name in names if name and not naming.is_lab_name(name))
+
+        return {
+            RUNTIME: foreign([_text(item, "agentRuntimeName") for item in self._all_runtimes()]),
+            MEMORY: foreign([_text(item, "id") for item in self._all_memories()]),
+            INTERPRETER: foreign(
+                [
+                    _text(item, "name") or _text(item, "codeInterpreterId")
+                    for item in self._all_interpreters()
+                ]
+            ),
+            REPOSITORY: foreign(
+                [_text(item, "repositoryName") for item in self._all_repositories()]
+            ),
+        }
 
 
 def collect(aws: Aws, names: naming.Names | None) -> Inventory:
     return Collector(aws, names).collect()
 
 
-def render(inventory: Inventory, scope: str) -> str:
+def render(inventory: Inventory, scope: str, names: naming.Names | None = None) -> str:
     lines = []
     if inventory.found:
         lines.append(f"Lab resources that exist ({scope}):")
         width = max(len(item.kind) for item in inventory.found)
+        unexpected = False
         for item in sorted(inventory.found, key=lambda found: (found.kind, found.name)):
-            detail = f"  [{item.detail}]" if item.detail else ""
+            details = [item.detail] if item.detail else []
+            if names is not None and item.kind != TAGGED and not is_lab_resource(names, item):
+                details.append("not a name the lab creates")
+                unexpected = True
+            detail = f"  [{'; '.join(details)}]" if details else ""
             lines.append(f"  {item.kind.ljust(width)}  {item.name}{detail}")
+        if unexpected:
+            lines.append(
+                "  note: what is marked as not a name the lab creates has the prefix of this "
+                "run, and no teardown script deletes it; look at it yourself"
+            )
+        if inventory.of_kind(TAGGED):
+            lines.append(
+                "  note: a tagged-resource is shown as its service and its name, and a name of "
+                "a shape that is not known is withheld; list it yourself with "
+                "aws resourcegroupstaggingapi get-resources and the two tags of the run"
+            )
     else:
         lines.append(f"No lab resource found ({scope}).")
+    for moment in inventory.expires:
+        lines.append(f"  note: tagged to be torn down by {moment} ({naming.EXPIRY_TAG_KEY})")
     for note in inventory.notes:
         lines.append(f"  note: {note}")
     for problem in inventory.problems:

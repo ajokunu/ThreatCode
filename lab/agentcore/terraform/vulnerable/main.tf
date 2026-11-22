@@ -24,6 +24,11 @@ locals {
     RunId   = var.run_id
   }
 
+  # Every role carries this permissions boundary. An administrator creates the policy once,
+  # from iam/lab-permissions-boundary.json; the lab identity may only create and change
+  # roles that carry it.
+  boundary_arn = "arn:${local.partition}:iam::${local.account_id}:policy/tc_aclab_permissions_boundary"
+
   untagged_images_expire = jsonencode({
     rules = [{
       rulePriority = 1
@@ -332,6 +337,7 @@ resource "aws_iam_role" "shared" {
   name                 = "${local.prefix}shared_role"
   description          = "One execution role for both lab agents. Deliberately over-broad. Lab only."
   max_session_duration = 3600
+  permissions_boundary  = local.boundary_arn
   assume_role_policy   = data.aws_iam_policy_document.agentcore_trust.json
   tags                 = local.tags
 }
@@ -375,6 +381,7 @@ resource "aws_iam_role" "interpreter" {
   name                 = "${local.prefix}interpreter_role"
   description          = "Execution role of the lab code interpreter. Reads one lab marker secret."
   max_session_duration = 3600
+  permissions_boundary  = local.boundary_arn
   assume_role_policy   = data.aws_iam_policy_document.agentcore_trust.json
   tags                 = local.tags
 }
@@ -416,6 +423,7 @@ resource "aws_iam_role" "passrole_target" {
   name                 = "${local.prefix}passrole_target_role"
   description          = "Lab role that trusts AgentCore and is attached to nothing."
   max_session_duration = 3600
+  permissions_boundary  = local.boundary_arn
   assume_role_policy   = data.aws_iam_policy_document.agentcore_trust.json
   tags                 = local.tags
 }

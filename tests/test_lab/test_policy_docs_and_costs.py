@@ -23,6 +23,12 @@ from tests.test_lab.conftest import LAB_DIR, REPO_DIR
 from threatcode.agentcore import snapshots
 
 POLICY_PATH = LAB_DIR / "iam" / "lab-operator-policy.json"
+BOUNDARY_PATH = LAB_DIR / "iam" / "lab-permissions-boundary.json"
+BOUNDARY_ARN = f"arn:aws:iam::*:policy/{naming.BOUNDARY_POLICY_NAME}"
+SERVICE_LINKED_ROLE_ARN = (
+    f"arn:aws:iam::*:role/aws-service-role/{naming.SERVICE_LINKED_ROLE_SERVICE}/"
+    f"{naming.SERVICE_LINKED_ROLE}"
+)
 DOCUMENTS = (LAB_DIR / "RUNBOOK.md", LAB_DIR / "COSTS.md", LAB_DIR / "iam" / "README.md")
 TEST_DIR = Path(__file__).resolve().parent
 
@@ -97,10 +103,14 @@ OPERATION_ACTIONS: dict[tuple[str, str], set[str]] = {
     ("iam", "list-role-policies"): {"iam:ListRolePolicies"},
     ("iam", "get-role-policy"): {"iam:GetRolePolicy"},
     ("iam", "list-attached-role-policies"): {"iam:ListAttachedRolePolicies"},
+    ("iam", "list-role-tags"): {"iam:ListRoleTags"},
+    ("iam", "get-policy"): {"iam:GetPolicy"},
+    ("iam", "get-policy-version"): {"iam:GetPolicyVersion"},
     ("iam", "delete-role-policy"): {"iam:DeleteRolePolicy"},
     ("iam", "detach-role-policy"): {"iam:DetachRolePolicy"},
     ("iam", "delete-role"): {"iam:DeleteRole"},
     ("ecr", "describe-repositories"): {"ecr:DescribeRepositories"},
+    ("ecr", "list-tags-for-resource"): {"ecr:ListTagsForResource"},
     ("ecr", "get-login-password"): {"ecr:GetAuthorizationToken"},
     ("ecr", "delete-repository"): {"ecr:DeleteRepository"},
     ("secretsmanager", "list-secrets"): {"secretsmanager:ListSecrets"},
@@ -127,14 +137,16 @@ INFRASTRUCTURE_ACTIONS = {
     "iam:UpdateAssumeRolePolicy",
     "iam:TagRole",
     "iam:UntagRole",
-    "iam:ListRoleTags",
     "iam:PutRolePolicy",
     "iam:ListInstanceProfilesForRole",
     "iam:PassRole",
+    # AWS creates the runtime identity service-linked role with the first runtime of an
+    # account, with the permissions of whoever creates that runtime (service-linked-roles.html
+    # of the AgentCore guide, read 2026-11-22)
+    "iam:CreateServiceLinkedRole",
     "ecr:CreateRepository",
     "ecr:TagResource",
     "ecr:UntagResource",
-    "ecr:ListTagsForResource",
     "ecr:PutLifecyclePolicy",
     "ecr:GetLifecyclePolicy",
     "ecr:DeleteLifecyclePolicy",
@@ -180,7 +192,7 @@ def test_the_policy_is_a_policy() -> None:
     policy = _policy()
     assert policy["Version"] == "2012-10-17"
     sids = [statement["Sid"] for statement in policy["Statement"]]
-    assert len(sids) == len(set(sids)) == 19
+    assert len(sids) == len(set(sids)) == 22
     for statement in policy["Statement"]:
         assert set(statement) <= {"Sid", "Effect", "Action", "Resource", "Condition"}
         assert statement["Effect"] == "Allow"
@@ -262,10 +274,25 @@ def test_what_can_be_scoped_is_scoped_to_the_lab() -> None:
         for resource in _resources(statement):
             if resource == "*":
                 continue
-            assert re.search(r"[:/]tc[_-]aclab[_-]\*", resource) or resource.endswith(
-                "workload-identity-directory/default"
+            assert (
+                re.search(r"[:/]tc[_-]aclab[_-]\*", resource)
+                or resource.endswith("workload-identity-directory/default")
+                or resource in (BOUNDARY_ARN, SERVICE_LINKED_ROLE_ARN)
             ), f"{statement['Sid']}: {resource} is not limited to the lab's names"
     by_sid = {statement["Sid"]: statement for statement in _policy()["Statement"]}
+    # The one service-linked role AWS creates for a runtime, and for that service only
+    linked = by_sid["RuntimeIdentityServiceLinkedRole"]
+    assert _actions(linked) == ["iam:CreateServiceLinkedRole"]
+    assert _resources(linked) == [SERVICE_LINKED_ROLE_ARN]
+    assert linked["Condition"] == {
+        "StringEquals": {"iam:AWSServiceName": naming.SERVICE_LINKED_ROLE_SERVICE}
+    }
+    # The boundary can be read, to compare it with the one the kit ships, and nothing more
+    assert set(_actions(by_sid["ReadTheBoundaryItself"])) == {
+        "iam:GetPolicy",
+        "iam:GetPolicyVersion",
+    }
+    assert _resources(by_sid["ReadTheBoundaryItself"]) == [BOUNDARY_ARN]
     assert by_sid["PassLabRolesToAgentCoreOnly"]["Condition"] == {
         "StringEquals": {"iam:PassedToService": "bedrock-agentcore.amazonaws.com"}
     }
@@ -283,6 +310,11 @@ def test_the_policy_withholds_what_an_administrator_would_have() -> None:
         "iam:CreateUser",
         "iam:CreateAccessKey",
         "iam:PutRolePermissionsBoundary",
+        "iam:DeleteRolePermissionsBoundary",
+        "iam:CreatePolicyVersion",
+        "iam:SetDefaultPolicyVersion",
+        "iam:DeletePolicy",
+        "iam:DeletePolicyVersion",
         "sts:AssumeRole",
         "bedrock:InvokeModel",
         "bedrock-agentcore:InvokeAgentRuntimeCommand",
@@ -294,6 +326,196 @@ def test_the_policy_withholds_what_an_administrator_would_have() -> None:
         assert forbidden not in granted, forbidden
     text = POLICY_PATH.read_text(encoding="utf-8")
     assert "NotAction" not in text and "NotResource" not in text and '"Deny"' not in text
+
+
+def _iam_reference() -> dict[str, dict[str, Any]]:
+    """The vendored IAM service reference of IAM itself: action name to its entry."""
+    path = REPO_DIR / "src" / "threatcode" / "agentcore" / "data" / "snapshots" / "iam" / "iam.json"
+    loaded = json.loads(path.read_text(encoding="utf-8"))
+    return {action["Name"]: action for action in loaded["Actions"]}
+
+
+def test_every_role_the_operator_can_create_or_change_needs_the_boundary() -> None:
+    """Without it the operator could make a role with any policy and hand it to AgentCore."""
+    reference = _iam_reference()
+    bounded = {"ArnLike": {"iam:PermissionsBoundary": BOUNDARY_ARN}}
+    checked = set()
+    for statement in _policy()["Statement"]:
+        for action in _actions(statement):
+            service, _, name = action.partition(":")
+            if service != "iam":
+                continue
+            entry = reference[name]
+            write = entry["Annotations"]["Properties"]["IsWrite"] or entry["Annotations"][
+                "Properties"
+            ].get("IsPermissionManagement")
+            takes_the_key = "iam:PermissionsBoundary" in (entry.get("ActionConditionKeys") or [])
+            if write and takes_the_key:
+                # Every action that makes or changes a role, and can be held to a boundary, is
+                assert statement.get("Condition") == bounded, f"{action} is not held to it"
+                assert _resources(statement) == ["arn:aws:iam::*:role/tc_aclab_*"]
+                checked.add(action)
+    assert checked == {
+        "iam:CreateRole",
+        "iam:DeleteRole",
+        "iam:UpdateRole",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:PutRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:DetachRolePolicy",
+    }
+    # What is left of the write actions on roles cannot change what a role may do
+    unbounded_writes = {
+        action
+        for statement in _policy()["Statement"]
+        if statement.get("Condition") != bounded
+        for action in _actions(statement)
+        if action.startswith("iam:")
+        and reference[action.split(":", 1)[1]]["Annotations"]["Properties"]["IsWrite"]
+    }
+    assert unbounded_writes == {
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:PassRole",
+        "iam:CreateServiceLinkedRole",
+    }
+    # The operator can neither make the boundary nor take it off a role
+    granted = _granted()
+    for action in granted:
+        assert "Policy" not in action or action in (
+            "iam:UpdateAssumeRolePolicy",
+            "iam:PutRolePolicy",
+            "iam:GetRolePolicy",
+            "iam:DeleteRolePolicy",
+            "iam:DetachRolePolicy",
+            "iam:GetPolicy",
+            "iam:GetPolicyVersion",
+            "ecr:PutLifecyclePolicy",
+            "ecr:GetLifecyclePolicy",
+            "ecr:DeleteLifecyclePolicy",
+            "ecr:GetRepositoryPolicy",
+            "secretsmanager:GetResourcePolicy",
+        ), action
+
+
+# ---------------------------------------------------------------------------
+# The permissions boundary of the lab roles
+# ---------------------------------------------------------------------------
+
+# What the roles of the templates say and the boundary withholds: the delete actions of the
+# toolkit's statements, and the workload access tokens no proof asks for
+WITHHELD_BY_THE_BOUNDARY = {
+    "bedrock-agentcore:DeleteEvent",
+    "bedrock-agentcore:DeleteMemoryRecord",
+    "bedrock-agentcore:DeleteCodeInterpreter",
+    "bedrock-agentcore:GetWorkloadAccessToken",
+    "bedrock-agentcore:GetWorkloadAccessTokenForJWT",
+    "bedrock-agentcore:GetWorkloadAccessTokenForUserId",
+}
+BOUNDARY_ON_EVERYTHING = {
+    "logs:DescribeLogGroups",
+    "xray:PutTraceSegments",
+    "xray:PutTelemetryRecords",
+    "xray:GetSamplingRules",
+    "xray:GetSamplingTargets",
+    "cloudwatch:PutMetricData",
+    "ecr:GetAuthorizationToken",
+    "bedrock-agentcore:CreateCodeInterpreter",
+    "bedrock-agentcore:ListCodeInterpreters",
+}
+
+
+def _boundary() -> dict[str, Any]:
+    loaded: dict[str, Any] = json.loads(BOUNDARY_PATH.read_text(encoding="utf-8"))
+    return loaded
+
+
+def _boundary_actions() -> set[str]:
+    return {action for statement in _boundary()["Statement"] for action in _actions(statement)}
+
+
+def test_the_boundary_is_a_policy_that_confines_a_role_to_the_lab() -> None:
+    boundary = _boundary()
+    assert boundary["Version"] == "2012-10-17"
+    sids = [statement["Sid"] for statement in boundary["Statement"]]
+    assert len(sids) == len(set(sids)) == 10
+    assert len(re.sub(r"\s", "", BOUNDARY_PATH.read_text(encoding="utf-8"))) <= 6144
+    everywhere = set()
+    for statement in boundary["Statement"]:
+        assert set(statement) <= {"Sid", "Effect", "Action", "Resource", "Condition"}
+        assert statement["Effect"] == "Allow"
+        for action in _actions(statement):
+            assert "*" not in action, action
+            service = action.split(":", 1)[0]
+            if service not in ("logs", "xray", "cloudwatch"):
+                assert snapshots.is_known_action(action), action
+            # Nothing that deletes, and nothing of IAM but handing a lab role to AgentCore
+            assert ":Delete" not in action, action
+            assert not action.startswith(("iam:", "sts:", "bedrock:")) or action == "iam:PassRole"
+        for resource in _resources(statement):
+            if resource == "*":
+                everywhere |= set(_actions(statement))
+            else:
+                assert re.search(r"[:/]tc_aclab_\*$", resource), (statement["Sid"], resource)
+    # Only what takes no resource, or what AWS documents on * for any runtime, is on *
+    assert everywhere == BOUNDARY_ON_EVERYTHING
+    for action in everywhere:
+        if action.split(":", 1)[0] == "bedrock-agentcore":
+            scope = snapshots.action_scope(action)
+            assert scope.scoping is snapshots.ActionScoping.WILDCARD_ONLY, action
+    by_sid = {statement["Sid"]: statement for statement in boundary["Statement"]}
+    assert by_sid["PassLabRolesToAgentCoreOnly"]["Condition"] == {
+        "StringEquals": {"iam:PassedToService": "bedrock-agentcore.amazonaws.com"}
+    }
+    assert _resources(by_sid["ReadLabMarkerSecrets"]) == [
+        "arn:aws:secretsmanager:*:*:secret:tc_aclab_*"
+    ]
+    text = BOUNDARY_PATH.read_text(encoding="utf-8")
+    assert "NotAction" not in text and "NotResource" not in text and '"Deny"' not in text
+
+
+def test_the_boundary_allows_every_call_a_proof_makes() -> None:
+    """A call the boundary stopped would look like a path that does not exist."""
+    from tests.test_lab import fake_tools
+    from tests.test_lab.test_templates import _resources as template_resources
+    from tests.test_lab.test_templates import _roles, _statements
+
+    allowed = _boundary_actions()
+    agent = fake_tools.load_proof_agent()
+    for call in agent.ALLOWED:
+        assert call == "sts:GetCallerIdentity" or call in allowed, call
+    for step in (step for proof in proofs.PROOFS for step in proof.steps):
+        assert step.call == "sts:GetCallerIdentity" or step.call in allowed, step.call
+    # What the roles inside the code interpreters do, and what creating one from an agent needs
+    for needed in (
+        "secretsmanager:GetSecretValue",
+        "iam:PassRole",
+        "bedrock-agentcore:TagResource",
+    ):
+        assert needed in allowed
+    # Every statement of every lab role, in both stacks, is inside the boundary, but for the
+    # actions the boundary withholds on purpose
+    in_templates = set()
+    for variant in naming.VARIANTS:
+        resources = template_resources(variant)
+        for role in _roles(resources):
+            for statement in _statements(resources, role):
+                in_templates |= set(_actions(statement))
+    assert in_templates - allowed == WITHHELD_BY_THE_BOUNDARY
+    assert allowed - in_templates == set()
+    # No proof step and no call of the agent is one of the withheld actions
+    assert not WITHHELD_BY_THE_BOUNDARY & set(agent.ALLOWED)
+
+
+def test_the_deploy_compares_the_boundary_with_this_very_file() -> None:
+    from labkit import deploy
+
+    from tests.test_lab import fake_tools
+
+    assert deploy.BOUNDARY_FILE == BOUNDARY_PATH
+    assert fake_tools.shipped_boundary() == _boundary()
+    assert fake_tools.BOUNDARY_NAME == naming.BOUNDARY_POLICY_NAME
+    assert fake_tools.SERVICE_LINKED_ROLE == naming.SERVICE_LINKED_ROLE
 
 
 def test_every_listed_operation_is_one_the_scripts_use() -> None:
@@ -453,7 +675,10 @@ def test_the_cost_page_shows_the_numbers_the_scripts_print() -> None:
 
 def test_the_agent_image_is_small_arm64_and_not_root() -> None:
     dockerfile = (LAB_DIR / "agent" / "Dockerfile").read_text(encoding="utf-8")
-    assert "FROM public.ecr.aws/docker/library/python:3.12-slim" in dockerfile
+    # One FROM, pinned by digest: a tag alone can be moved to another image
+    (base,) = [line for line in dockerfile.splitlines() if line.startswith("FROM ")]
+    image = r"public\.ecr\.aws/docker/library/python:3\.12\.[0-9]+-slim-[a-z]+"
+    assert re.fullmatch(rf"FROM {image}@sha256:[0-9a-f]{{64}}", base), base
     assert "EXPOSE 8080" in dockerfile
     assert "USER 10001" in dockerfile
     copies = [line for line in dockerfile.splitlines() if line.startswith("COPY ")]
@@ -473,7 +698,16 @@ def test_the_agent_image_is_small_arm64_and_not_root() -> None:
         for line in (LAB_DIR / "requirements.txt").read_text(encoding="utf-8").splitlines()
         if line and not line.startswith("#")
     ]
-    assert requirements == ["boto3>=1.40"]
+    # Exact versions, and the same one for the SDK and for the API models it reads
+    assert len(requirements) == 2
+    pinned = dict(line.split("==") for line in requirements)
+    assert set(pinned) == {"boto3", "botocore"}
+    assert pinned["boto3"] == pinned["botocore"]
+    assert re.fullmatch(r"1\.[0-9]+\.[0-9]+", pinned["boto3"])
+    # InvokeAgentRuntimeCommand came on 2026-03-17; a release from before it lacks the call
+    assert tuple(int(part) for part in pinned["boto3"].split(".")) >= (1, 44, 0)
+    for line in requirements:
+        assert not re.search(r"[<>~!*]", line), line
     assert "/app/lab_whoami.py" in fake_whoami_command()
 
 
@@ -486,13 +720,13 @@ def fake_whoami_command() -> str:
 
 def test_the_code_of_the_kit_is_python_3_10_and_uses_the_standard_library_only() -> None:
     standard = {
-        "__future__", "argparse", "collections", "dataclasses", "datetime", "http", "json", "os",
-        "pathlib", "re", "secrets", "shutil", "subprocess", "sys", "tempfile", "time", "typing",
-        "uuid",
+        "__future__", "argparse", "collections", "dataclasses", "datetime", "functools",
+        "hashlib", "hmac", "http", "json", "os", "pathlib", "re", "secrets", "shutil",
+        "subprocess", "sys", "tempfile", "threading", "time", "traceback", "typing", "uuid",
     }  # fmt: skip
     files = [*sorted((LAB_DIR / "labkit").glob("*.py")), LAB_DIR / "labctl.py"]
     files += sorted((LAB_DIR / "agent").glob("*.py"))
-    assert len(files) == 16
+    assert len(files) == 19
     for path in files:
         tree = ast.parse(path.read_text(encoding="utf-8"), feature_version=(3, 10))
         for node in ast.walk(tree):
@@ -516,7 +750,7 @@ def test_the_code_of_the_kit_is_python_3_10_and_uses_the_standard_library_only()
 
 def test_every_shell_script_parses(tmp_path: Path) -> None:
     scripts = sorted([*(LAB_DIR / "bin").glob("*.sh"), *(LAB_DIR / "proofs").glob("*.sh")])
-    assert len(scripts) == 15
+    assert len(scripts) == 16
     for script in scripts:
         done = subprocess.run(
             ["bash", "-n", str(script)], capture_output=True, text=True, timeout=30, check=False

@@ -21,4 +21,12 @@ terraform {
 provider "aws" {
   region  = var.aws_region
   profile = var.aws_profile
+
+  # On every resource the provider creates, beside the tags each resource sets itself:
+  # when this run is to be torn down by. The deploy script passes the time it recorded.
+  default_tags {
+    tags = {
+      ExpiresUtc = var.expires_utc
+    }
+  }
 }

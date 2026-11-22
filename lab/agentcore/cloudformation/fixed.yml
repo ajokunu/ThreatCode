@@ -17,6 +17,12 @@ Description: >-
 # There is no grant on the other agent, on any code interpreter or on any role, and no
 # workload access token grant, because the proof agent uses no outbound identity.
 
+# Every role carries the permissions boundary tc_aclab_permissions_boundary. An administrator
+# creates that policy once, from iam/lab-permissions-boundary.json; the lab identity may only
+# create and change roles that carry it, so it cannot make a role stronger than the lab needs.
+# The boundary confines the roles to resources with the lab's names and withholds the delete
+# actions; the statements of the roles stay as they are written here.
+
 Parameters:
   RunId:
     Type: String
@@ -133,6 +139,7 @@ Resources:
       RoleName: !Sub "tc_aclab_${RunId}_agent_a_role"
       Description: Execution role of lab agent A alone, scoped to its own resources.
       MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/tc_aclab_permissions_boundary"
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -223,6 +230,7 @@ Resources:
       RoleName: !Sub "tc_aclab_${RunId}_agent_b_role"
       Description: Execution role of lab agent B alone, scoped to its own resources.
       MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/tc_aclab_permissions_boundary"
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -314,6 +322,7 @@ Resources:
       RoleName: !Sub "tc_aclab_${RunId}_interpreter_role"
       Description: Execution role of the lab code interpreter. Reads one lab marker secret.
       MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/tc_aclab_permissions_boundary"
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -364,6 +373,7 @@ Resources:
       RoleName: !Sub "tc_aclab_${RunId}_passrole_target_role"
       Description: Lab role that trusts AgentCore and is attached to nothing.
       MaxSessionDuration: 3600
+      PermissionsBoundary: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/tc_aclab_permissions_boundary"
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:

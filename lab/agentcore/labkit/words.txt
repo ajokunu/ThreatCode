@@ -1,0 +1,203 @@
+# Words of the allowlist for free text (see allow.py), beside the words of the kit's own files.
+# One list, lower case, in no order that matters. These are the ordinary words of the messages
+# that AWS, the AWS CLI, Terraform and Docker print. A word that is missing here is shown as
+# <withheld>; add it only if it is a plain word and not a name.
+
+# English function words
+a about above across after again against all allow allowed allows almost alone along already also
+although always am among an and another any anyone anything are around as ask asked at away back
+be became because become been before began behind being below beside between beyond both but by
+came can cannot cant come could did didnt do does doesnt doing done dont down during each either
+else end enough even ever every everything except far few first for from further gave get gets
+give given gives go goes going gone got had has hasnt have havent having he her here hers him his
+how however i if in inside instead into is isnt it its itself just keep kept last later least left
+less let like likely made make makes many may me might more most much must my near need needed
+needs neither never new next no none nor not nothing now of off often old on once one only onto or
+other others otherwise our out outside over own per perhaps please put rather same say says see
+seen set shall she should since so some something soon still such take taken than that the their
+them then there therefore these they thing things this those though through thus to together too
+took toward towards try two three four five six seven eight nine ten twelve under unless until up
+upon us use used uses using very was wasnt way we well were what whatever when where whether which
+while who whole whose why will with within without wont would yes yet you your yours zero
+
+# Verbs and nouns of error messages
+abort aborted accept accepted access accessible account accounts acquire action actions active
+add added adding addition additional address addresses again algorithm alias aliases allocate
+allocated answer answered answers api append application apply applied applying approve argument
+arguments array assert assign assigned associate associated assume assumed attach attached
+attempt attempted attempts attribute attributes auth authenticate authenticated authentication
+authority authorization authorize authorized authorizer auto automatic automatically availability
+available await bad base based basic batch begin beginning behalf binary bind block blocked body
+boolean bound boundary boundaries broken browser bucket buffer bug build builder building built
+bundle busy byte bytes cache cached call called caller calling calls cancel canceled cancelled
+capability capabilities capacity case cause caused certificate chain change changed changes
+changing channel character characters check checked checking checks checksum child chunk class
+clean cleaned cleanup clear cleared client clients close closed closing cloud cluster code codes
+collect collected collecting collection column command commands comment commit common compare
+compatible complete completed completes completing component compute computed condition
+conditional conditions config configuration configure configured confirm confirmation confirmed
+conflict conflicts connect connected connecting connection connections consistent console
+constraint constraints consumed contain contained container containers containing contains content
+contents context continue continued continuing contract control controls convert copied copy core
+correct corrupt cost costs count counted counter create created creates creating creation
+credential credentials current currently custom customer cycle daemon data database date day days
+deadline debug decide declared decode decoded decrypt default defaults define defined definition
+delay delete deleted deletes deleting deletion denied deny depend dependencies dependency depends
+deploy deployed deploying deployment deprecated describe described description descriptor destroy
+destroyed destroying destruction detach detached detail details detect detected determine device
+dial did different digest direct directory disable disabled disconnect disk dispatch display
+distribution document documentation documents domain download downloaded downloading drift driver
+drop dropped due duplicate duration dynamic edit effect effective elapsed element empty enable
+enabled encode encoded encoding encrypt encrypted encryption endpoint endpoints ended ends engine
+ensure enter entered entity entries entry environment equal equals error errors establish
+evaluate evaluated evaluation event events exact exactly example exceed exceeded exceeds exception
+exceptional exchange exclude exec execute executed executing execution exist existed existing
+exists exit exited expect expected expecting expiration expire expired expires explicit explicitly
+export exported exporting expose exposed expression extend extension external extra extract fail
+failed failing fails failure failures fallback fatal fault feature fetch fetched fetching field
+fields file files filter final finalize find finding finish finished fix fixed flag flags flow
+flush follow followed following follows forbidden force forced forces form format formatted
+forward found frame free fresh full fully function gateway general generate generated generates
+generating generation global grant granted grants group groups guarantee guard handle handled
+handler handshake hash header headers health healthy held help hidden hint history hold holds
+home hook host hosts hour hours http https id identical identified identifier identifiers identity
+identities ids idle ignore ignored ignoring illegal image images immediately implicit import
+imported include included includes including incompatible incomplete incorrect increase index
+indicate indicates info information infrastructure inherit initial initialize initialized
+initializing inline input inputs insert inspect install installed installing instance instances
+insufficient integer integrity interface internal interrupt interrupted interval invalid invocation
+invoke invoked invoking issue issued issuer item items iteration job join json key keys kind kinds
+known label labels language large larger latest launch launched layer layers lead leak length
+level library lifecycle lifetime limit limited limits line lines link linked list listed listen
+listening lists literal live load loaded loading local locate located location lock locked log
+logged logging login logout logs long longer look lookup loop lost low lower machine main maintain
+major malformed manage managed management manager manifest manual map mapping mark marked marker
+match matched matches matching material maximum mean means media member members memory merge
+message messages metadata method metric metrics migrate minimum minor minute minutes mismatch
+missing mistake mistakes mode model modification modifications modified modify module moment
+monitor month more mount mounted move moved multiple name named names namespace naming native
+necessary negative nested network never node nodes normal note notes notice notification null
+number numbers object objects observed obtain occur occurred occurs offline offset ok okay omit
+omitted open opened opening operate operation operations operator optimize option optional options
+order organization origin original output outputs overflow overridden override overwrite owned
+owner package packages page pages pair parallel parameter parameters parent parse parsed parsing
+part partial partially parts party pass passed passes passing password path paths pattern pause
+payload peer pending percent perform performed performing period permanent permission permissions
+permit permitted persist phase pipe place plain plan planned planning platform plugin plugins
+point pointer policies policy poll pool port ports position positive possible post prefix prepare
+prepared preparing present preserve prevent previous previously primary principal principals
+print printed prior priority private privilege privileges problem problems proceed process
+processed processes processing produce produced product profile program progress project prompt
+proof propagate properties property protect protected protocol provide provided provider providers
+provides provision provisioned provisioning proxy public publish published pull pulled pulling
+purge push pushed pushing quality query queue quota quotas quote raise raised random range rate
+raw reach reached reaches read reader reading reads ready reason reasons receive received recent
+recently recognized recommend recommended record recorded records recover recovered recovering
+recovery redirect reduce refer reference referenced references refers refresh refreshed
+refreshing refuse refused region regions register registered registry regular reject rejected
+related relationship release released relevant reload remain remaining remains remote removal
+remove removed removes removing rename renew repair repeat repeated replace replaced replacement
+replica reply report reported repository repositories represent request requested requester
+requests require required requirement requirements requires reserved reset resolve resolved
+resolver resolving resource resources respond response responses rest restart restore restored
+restrict restricted result results resume retain retention retried retries retrieve retry
+retrying return returned returns reuse revision revoke revoked role roles roll rollback root
+rotate rotation round route routine row rule rules run runner running runs runtime safe sample
+sandbox satisfied satisfy save saved scale scan schedule scheduled schema scope scoped script
+search second seconds secret secrets section secure security select selected selection selections
+self send sending sent sequence serial serve server servers service services session sessions
+setting settings setup several shape share shared shell short should show shown shutdown side
+sign signal signature signed signing similar simple single site situation situations size sizes
+skip skipped skipping slot slow small snapshot socket soft software solution solve source sources
+space spec special specific specification specified specify split stack stacks stage stages stale
+stand standard start started starting starts state statement statements states static status
+statuses stay stays step steps stop stopped stopping storage store stored stream streaming
+streams strict string strings structure style subject submit submitted subnet subscription
+success successful successfully suffix suggest suggested suitable summary supplied supply support
+supported supports sure suspend switch symbol symbols sync syntax system table tag tagged tagging
+tags target targets task tasks template templates temporary tenant term terminal terminate
+terminated terminating test tested testing text thread threshold throttle throttled throttling
+throughput time timed timeout timeouts timer times timestamp title today token tokens tool tools
+top total trace tracing track traffic transfer transferred transferring transform transient
+transit transition translate transport tree trigger true truncated trust trusted try trying tunnel
+turn type typed types unable unauthorized unavailable unchanged undefined underlying unexpected
+unhealthy unique unit units unknown unlock unmanaged unmarshal unreachable unrecognized unsupported
+untagged unused update updated updates updating upgrade upload uploaded uploading upstream url
+urls usage user users utc valid validate validated validating validation value values variable
+variables variant verification verified verify version versions via view violation virtual visible
+volume wait waited waiting warn warning warnings watch web week weight white wide width wildcard
+window word work worker working workload workspace worth write writer writes writing written wrong
+year years zone zones
+
+# AWS, the AWS CLI and its error codes
+amazon amazonaws arn arns aws awscli awscurrent awspending awsprevious bedrock agentcore boto
+botocore cfn changeset cli cloudformation cloudtrail cloudwatch codebuild cognito dkr dynamodb ec
+ecr ecs eks elb emr iam kms lambda oidc rds route sdk ses sns sqs ssm sso sts saml vpc xray
+
+af ap ca cn eu gov il me mx sa us east west north south central northeast northwest southeast
+southwest iso isob global virginia ohio oregon california ireland frankfurt london paris tokyo
+sydney singapore mumbai seoul canada
+
+# Terraform
+terraform hashicorp hcl tf tfstate tfplan tfvars init plan apply destroy refresh import output
+show validate fmt graph taint untaint workspace backend provider providers registry lockfile
+jsonencode jsondecode tolist tomap toset lookup merge concat format formatlist element coalesce
+known sensitive unchanged attribute attributes hidden forces replacement tainted moved
+
+# Docker and pip
+docker dockerfile buildx buildkit moby oci containerd runc image images layer layers tag tags
+pull push login logout build run copy add cmd entrypoint env expose from user workdir arg label
+volume stage scratch slim alpine debian bookworm bullseye linux darwin windows amd arm aarch
+pip pypi wheel wheels whl egg setuptools collecting downloading installing uninstalling found
+satisfied requirement already notice python cpython pythonhosted
+
+# Python and the operating system
+argparse usage options positional optional traceback exception stdin stdout stderr errno oserror
+keyerror valueerror typeerror indexerror attributeerror runtimeerror filenotfounderror
+permissionerror timeouterror connectionerror jsondecodeerror unicodedecodeerror keyboardinterrupt
+assertionerror notimplementederror recursionerror subprocess popen pipe posix unix bash sh zsh tty
+pty kill killed signal sigterm sigkill sigint
+
+# Hyphenated words, so that their parts are known
+identity-based resource-based service-linked read-only non-zero built-in opt-in sign-in
+vnd oci docker-distribution application json yaml xml html text plain octet stream
+
+# Error codes of AWS and of the AWS CLI, in the case they are written in
+AccessDenied AccessDeniedException AlreadyExistsException AuthFailure AuthorizationError
+BadRequestException ChangeSetNotFound ClientError ConcurrentModificationException
+ConflictException CredentialRetrievalError DeleteConflict DependencyViolation
+EndpointConnectionError EntityAlreadyExists EntityAlreadyExistsException ExpiredToken
+ExpiredTokenException IncompleteSignature InsufficientCapabilitiesException InternalError
+InternalFailure InternalServerError InternalServerException InternalServiceException
+InvalidAction InvalidClientTokenId InvalidInput InvalidInputException InvalidParameterCombination
+InvalidParameterException InvalidParameterValue InvalidRequestException InvalidSignatureException
+InvalidToken LimitExceeded LimitExceededException MalformedPolicyDocument
+MalformedPolicyDocumentException MissingAuthenticationToken MissingParameter NoCredentials
+NoCredentialsError NoRegionError NoSuchEntity NoSuchEntityException NotAuthorized NotJson
+OperationAborted OptInRequired ParamValidation ParamValidationError PartialCredentialsError
+ProfileNotFound ReadTimeoutError RepositoryAlreadyExistsException RepositoryNotEmptyException
+RepositoryNotFoundException RequestExpired RequestLimitExceeded RequestTimeout
+RequestTimeoutException ResourceAlreadyExistsException ResourceConflictException
+ResourceExistsException ResourceInUseException ResourceLimitExceededException
+ResourceNotFoundException RuntimeClientError SSLError ServiceQuotaExceededException
+ServiceUnavailable ServiceUnavailableException SignatureDoesNotMatch StackNotFoundException
+ThrottledException Throttling ThrottlingException TokenAlreadyExistsException
+TokenRefreshRequired TooManyRequestsException UnauthorizedException UnauthorizedOperation
+UnauthorizedSSOTokenError UnknownOperation UnknownOperationException UnrecognizedClientException
+UnsupportedOperation UnsupportedOperationException ValidationError ValidationException
+CliTimeout Timeout
+
+# Exception types of Python, for an error the scripts did not foresee
+ArithmeticError AssertionError AttributeError BrokenPipeError CalledProcessError
+ConnectionError ConnectionRefusedError ConnectionResetError EOFError FileExistsError
+FileNotFoundError ImportError IndexError InterruptedError IsADirectoryError JSONDecodeError
+KeyError LookupError MemoryError ModuleNotFoundError NameError NotADirectoryError
+NotImplementedError OSError OverflowError PermissionError RecursionError RuntimeError
+StopIteration SubprocessError SystemError TimeoutError TimeoutExpired TypeError
+UnboundLocalError UnicodeDecodeError UnicodeEncodeError UnicodeError ValueError ZeroDivisionError
+
+# Field names that error texts of the tools quote
+StatusCode RequestID RequestId HTTPStatusCode HostId ErrorCode
+
+# More plain words
+doc docs readme changelog todo misc etc eg ie vs aka

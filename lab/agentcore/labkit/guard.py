@@ -18,6 +18,10 @@ The rules, in the order they are checked:
 
 A refusal ends the script with exit code 2 before any other program has been
 started.
+
+Everything a script shows goes through ``say`` or ``complain``, and from there
+through the scrubber of ``terminal``: no line reaches the terminal unscrubbed,
+whoever wrote it.
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ from pathlib import Path
 from typing import Final, NoReturn, TextIO
 
 from labkit import naming
+from labkit.terminal import TERMINAL
 
 ACK_FLAG: Final = "--i-understand-this-creates-billable-resources"
 ACK_DEST: Final = "acknowledged"
@@ -43,6 +48,9 @@ EXIT_REMAINS: Final = 3
 """The inventory found lab resources."""
 EXIT_UNEXPECTED: Final = 4
 """A proof ended differently from what the stack is expected to show."""
+EXIT_UNPINNED: Final = 5
+"""Nothing was found where the script looked, but no run record says where the run was
+deployed, so this is not a confirmation that nothing remains."""
 
 DEFAULT_OUT_DIR: Final = "~/threatcode-lab-runs/agentcore"
 
@@ -77,12 +85,26 @@ class Settings:
         """Where this run keeps its transcripts, recordings and Terraform working copy."""
         return self.out_dir / self.run_id
 
+    def known_texts(self) -> tuple[str, ...]:
+        """What the command line itself holds and the scripts show as it is.
+
+        The profile name is not among them: the scripts never show it, because a
+        profile is often named after a person or an account.
+        """
+        return (self.region, self.run_id, shown_path(self.out_dir), shown_path(self.run_dir))
+
 
 class _Parser(argparse.ArgumentParser):
     """An argument parser whose every complaint is a refusal with exit code 2."""
 
     def error(self, message: str) -> NoReturn:
         raise Refusal(f"{self.prog}: {message}")
+
+    def _print_message(self, message: str, file: object = None) -> None:
+        # The help text takes the same way to the terminal as every other line
+        to_standard_error = file is sys.stderr
+        if message:
+            TERMINAL.write(message, sys.stderr if to_standard_error else sys.stdout, end="")
 
 
 def parser(prog: str, description: str, *, mutating: bool) -> argparse.ArgumentParser:
@@ -125,6 +147,23 @@ def parser(prog: str, description: str, *, mutating: bool) -> argparse.ArgumentP
     return built
 
 
+def local_parser(prog: str, description: str) -> argparse.ArgumentParser:
+    """The options of a command that reads this machine's run records and asks AWS nothing."""
+    built = _Parser(
+        prog=prog,
+        description=description,
+        allow_abbrev=False,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    built.add_argument(
+        "--out-dir",
+        metavar="DIR",
+        default=DEFAULT_OUT_DIR,
+        help=f"where the lab keeps its runs (default: {DEFAULT_OUT_DIR})",
+    )
+    return built
+
+
 def check_profile(profile: object) -> str:
     if not isinstance(profile, str) or not profile:
         raise Refusal(
@@ -150,19 +189,25 @@ def check_region(region: object) -> str:
     return region
 
 
+def refuse_inside_git(path: Path, what: str) -> None:
+    """Refuse ``path`` if, with every symbolic link followed, it lies in a git work tree."""
+    resolved = path.resolve()
+    for candidate in (resolved, *resolved.parents):
+        if (candidate / ".git").exists():
+            raise Refusal(
+                f"{what} {shown_path(path)} lies inside the git work tree "
+                f"{shown_path(candidate)}, directly or through a symbolic link; transcripts, "
+                "recordings and Terraform state must stay outside git."
+            )
+
+
 def check_out_dir(raw: str) -> Path:
     """An absolute directory outside every git work tree. It is not created here."""
     path = Path(raw).expanduser()
     if not path.is_absolute():
         raise Refusal(f"--out-dir must be an absolute path or start with ~: {raw!r}")
     path = Path(os.path.normpath(path))
-    resolved = path.resolve()
-    for candidate in (resolved, *resolved.parents):
-        if (candidate / ".git").exists():
-            raise Refusal(
-                f"--out-dir {path} lies inside the git work tree {candidate}; transcripts, "
-                "recordings and Terraform state must stay outside git."
-            )
+    refuse_inside_git(path, "--out-dir")
     return path
 
 
@@ -181,20 +226,25 @@ def settle(arguments: argparse.Namespace) -> Settings:
         run_id = naming.check_run_id(arguments.run_id)
     except naming.NamingError as exc:
         raise Refusal(f"no usable --run-id: {exc}") from exc
-    return Settings(
+    settings = Settings(
         profile=profile,
         region=region,
         run_id=run_id,
         out_dir=check_out_dir(arguments.out_dir),
         acknowledged=acknowledged,
     )
+    # The directory of the run may itself be a link to somewhere else
+    refuse_inside_git(settings.run_dir, "the directory of this run,")
+    return settings
 
 
 def parse(
     built: argparse.ArgumentParser, argv: Sequence[str]
 ) -> tuple[argparse.Namespace, Settings]:
     arguments = built.parse_args(list(argv))
-    return arguments, settle(arguments)
+    settings = settle(arguments)
+    TERMINAL.configure(settings.known_texts())
+    return arguments, settings
 
 
 # ---------------------------------------------------------------------------
@@ -262,8 +312,15 @@ def child_environment(tool: str, extra: dict[str, str] | None = None) -> dict[st
 # ---------------------------------------------------------------------------
 
 
-def confirm(expected: str, *, stdin: TextIO | None = None, out: TextIO | None = None) -> None:
-    """Wait for ``expected`` to be typed at a terminal; anything else is a refusal."""
+def confirm(
+    run_id: str, what: str, *, stdin: TextIO | None = None, out: TextIO | None = None
+) -> None:
+    """Wait for the run id to be typed at a terminal; anything else is a refusal.
+
+    The prompt does not show what has to be typed. The operator types the run
+    id, which says that this run, and no other, is meant; a line that could be
+    copied from the prompt would say nothing.
+    """
     source = sys.stdin if stdin is None else stdin
     sink = sys.stderr if out is None else out
     if source is None or not source.isatty():
@@ -271,11 +328,14 @@ def confirm(expected: str, *, stdin: TextIO | None = None, out: TextIO | None = 
             "this step needs a line typed at a terminal, and standard input is not one. "
             "Nothing was changed. Run the script yourself in an interactive shell."
         )
-    sink.write(f'\nType "{expected}" and press Enter to continue. Anything else stops here.\n> ')
-    sink.flush()
+    TERMINAL.write(
+        f"\nTo {what}, type the run id of this run and press Enter. Anything else stops here.\n> ",
+        sink,
+        end="",
+    )
     answer = source.readline()
-    if answer.strip() != expected:
-        raise Refusal("not confirmed. Nothing was changed.")
+    if answer.strip() != run_id:
+        raise Refusal("not confirmed: that is not the run id of this run. Nothing was changed.")
 
 
 _CALLER_ARN = re.compile(
@@ -307,6 +367,11 @@ class Caller:
         rest = found.group("rest") if found else ""
         return rest.split("/", 1)[0] if rest else "unknown"
 
+    @property
+    def partition(self) -> str:
+        found = _CALLER_ARN.fullmatch(self.arn)
+        return found.group("partition") if found else "aws"
+
     def identifying_texts(self) -> tuple[str, ...]:
         """Every text of the caller that must not reach a transcript, longest first."""
         texts = {self.arn, self.user_id, self.account}
@@ -335,6 +400,17 @@ def caller_from_answer(answer: object) -> Caller:
     return Caller(account=account, arn=arn, user_id=user_id)
 
 
+def identify(answer: object) -> Caller:
+    """The caller, as ``sts get-caller-identity`` answered.
+
+    From here on the account id and every name of the caller are removed from
+    whatever the script shows.
+    """
+    caller = caller_from_answer(answer)
+    TERMINAL.know(caller.account, caller.identifying_texts())
+    return caller
+
+
 def refuse_root(caller: Caller) -> None:
     if caller.is_root:
         raise Refusal(
@@ -344,14 +420,52 @@ def refuse_root(caller: Caller) -> None:
 
 
 def prepare_run_dir(settings: Settings) -> Path:
-    """Create the directory of this run, readable by its owner only."""
+    """Create the directory of this run, readable by its owner only.
+
+    A directory that is a symbolic link is refused: what a run writes must land
+    where ``--out-dir`` says, not where a link points.
+    """
     run_dir = settings.run_dir
+    if run_dir.is_symlink():
+        raise Refusal(
+            f"the directory of this run, {shown_path(run_dir)}, is a symbolic link. Nothing "
+            "was written. Remove the link, or name the directory it points to with --out-dir."
+        )
     run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    refuse_inside_git(run_dir, "the directory of this run,")
     run_dir.chmod(0o700)
     return run_dir
 
 
+def private_dir(settings: Settings, name: str) -> Path:
+    """A directory inside the run directory, created for its owner only, and not a link."""
+    folder = prepare_run_dir(settings) / name
+    if folder.is_symlink():
+        raise Refusal(
+            f"{shown_path(folder)} is a symbolic link. Nothing was written. Remove the link."
+        )
+    folder.mkdir(mode=0o700, exist_ok=True)
+    return folder
+
+
+def shown_path(path: Path) -> str:
+    """A path as the scripts show it: with ``~`` for the home directory, which names a person."""
+    try:
+        return "~/" + path.relative_to(Path.home()).as_posix()
+    except (ValueError, RuntimeError):
+        return str(path)
+
+
+def show_as_is(texts: Sequence[str]) -> None:
+    """Texts the command line of this command holds: the terminal shows them as they are."""
+    TERMINAL.configure(tuple(texts))
+
+
 def say(text: str = "", *, out: TextIO | None = None) -> None:
-    sink = sys.stdout if out is None else out
-    sink.write(text + "\n")
-    sink.flush()
+    """Show one line, or several, on standard output, scrubbed."""
+    TERMINAL.write(text, sys.stdout if out is None else out)
+
+
+def complain(text: str = "") -> None:
+    """Show a line on standard error, scrubbed."""
+    TERMINAL.write(text, sys.stderr)

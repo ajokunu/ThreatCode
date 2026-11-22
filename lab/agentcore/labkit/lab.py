@@ -1,9 +1,13 @@
 """Find the deployed lab of one run: which stack it is and what its resources are called.
 
-Nothing is read from a local file. The deploy scripts keep no record of ids;
+No id is read from a local file. The deploy scripts keep no record of ids;
 every script asks AWS, by name, each time. That is why the proofs, the
 inventory and the panic teardown work the same for CloudFormation and for
-Terraform, and after a machine was replaced.
+Terraform.
+
+Where to ask is another matter: the Region and the account of a run are in its
+run record (``record``), and the scripts hold themselves to it before they come
+here.
 """
 
 from __future__ import annotations

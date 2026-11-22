@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from labkit import guard, inventory, lab, naming, runner, scrub, teardown
+from labkit import guard, inventory, lab, naming, record, runner, scrub, teardown
 from labkit.runner import Aws, CommandFailedError
 
 Say = Callable[[str], None]
@@ -322,6 +322,19 @@ def outcome_of(reply: dict[str, Any]) -> str:
     return ERROR
 
 
+def denied_by_the_boundary(reply: dict[str, Any]) -> bool:
+    """Whether a denial names the permissions boundary as its reason.
+
+    Every lab role carries a permissions boundary. A call that the boundary
+    stops says nothing about the role's own policy, which is what a proof is
+    about: on the vulnerable stack it would look like a path that does not
+    exist, on the fixed stack like a fix that works. Such a denial is an error
+    of the lab, not a result.
+    """
+    message = reply.get("error_message")
+    return isinstance(message, str) and "permissions boundary" in message.lower()
+
+
 def build_prompt(call: str, parameters: dict[str, str]) -> str:
     return " ".join([call, *(f"{name}={value}" for name, value in parameters.items())])
 
@@ -423,16 +436,15 @@ class Driver:
             try:
                 reply = self.ask(agent, prompt)
             except (CommandFailedError, ValueError, OSError) as exc:
-                code = (
-                    exc.code or "no error code"
-                    if isinstance(exc, CommandFailedError)
-                    else type(exc).__name__
-                )
+                code = exc.shown_code if isinstance(exc, CommandFailedError) else type(exc).__name__
                 record.update(observed=ERROR, driver_error=str(code), as_expected=False)
                 self.errors.append(f"{step.key}: the agent could not be asked ({code})")
                 self.say(f"    {step.key}: ERROR, could not ask {agent} ({code})")
                 raise Stop from exc
             observed = outcome_of(reply)
+            if observed == DENIED and denied_by_the_boundary(reply):
+                observed = ERROR
+                record["denied_by"] = "the permissions boundary of the lab roles"
             finding = None
             if observed == ALLOWED and expected == ALLOWED and check is not None:
                 result = reply.get("result")
@@ -449,6 +461,13 @@ class Driver:
         mark = "ok" if good else "ERROR" if observed == ERROR else "UNEXPECTED"
         detail = f", {finding}" if finding else ""
         self.say(f"    {step.key}: {step.call} -> {observed} (expected {expected}) {mark}{detail}")
+        if observed == ERROR and "denied_by" in record:
+            self.errors.append(
+                f"{step.key}: the call was denied by the permissions boundary of the lab "
+                "roles, not by the role's own policy; that shows nothing about the path. "
+                "Compare iam/lab-permissions-boundary.json with what the proof needs"
+            )
+            raise Stop
         if observed == ERROR:
             code = reply.get("error_code") or reply.get("refused") or "no error code"
             self.errors.append(f"{step.key}: the call ended in an error ({code})")
@@ -643,7 +662,7 @@ def remove_passrole_interpreter(aws: Aws, names: naming.Names, say: Say) -> None
         if not remaining:
             return True
         for item in remaining:
-            teardown.delete_interpreter(aws, names, item.identifier, say)
+            teardown.delete_interpreter(aws, names, item, say)
         return not _passrole_interpreters(aws, names)
 
     runner.wait_until(gone, what="deletion of the pass-role code interpreter", timeout_seconds=600)
@@ -686,7 +705,9 @@ def _pass_role_create(driver: Driver) -> None:
         try:
             remove_passrole_interpreter(aws, names, driver.say)
         except CommandFailedError as exc:
-            driver.say(f"    cleanup: could not delete the pass-role code interpreter ({exc.code})")
+            driver.say(
+                f"    cleanup: could not delete the pass-role code interpreter ({exc.shown_code})"
+            )
             driver.say("    run bin/inventory.sh, then bin/panic-teardown.sh if it is still there")
 
 
@@ -728,8 +749,10 @@ def prove(
     proof = proof_named(proof_name)
     runner.require_tool("aws")
     aws = Aws(settings.profile, settings.region, allow_changes=True)
-    caller = guard.caller_from_answer(aws.run("sts", "get-caller-identity"))
+    caller = guard.identify(aws.run("sts", "get-caller-identity"))
     guard.refuse_root(caller)
+    # A proof runs against the account and Region the run was deployed to, and nowhere else
+    record.require(settings, caller)
     try:
         deployed = lab.discover(aws, settings, caller)
         deployed.require_complete()
@@ -792,7 +815,12 @@ def prove(
         "unexpected": unexpected,
         "errors": errors,
     }
-    scrubber = scrub.Scrubber(account=caller.account, caller_texts=caller.identifying_texts())
+    scrubber = scrub.Scrubber(
+        account=caller.account,
+        caller_texts=caller.identifying_texts(),
+        known=settings.known_texts(),
+    )
+    guard.private_dir(settings, "transcripts")
     path = transcript_path(settings, variant, deployed.dialect, proof.name, started)
     try:
         scrub.write_scrubbed(path, transcript, scrubber)
@@ -802,7 +830,7 @@ def prove(
     say(f"  verdict: {verdict}")
     for text in (*unexpected, *errors):
         say(f"    {text}")
-    say(f"  transcript: {path}")
+    say(f"  transcript: {guard.shown_path(path)}")
     if verdict == UNEXPECTED:
         return guard.EXIT_UNEXPECTED
     return guard.EXIT_OK if verdict == AS_EXPECTED else guard.EXIT_FAILED

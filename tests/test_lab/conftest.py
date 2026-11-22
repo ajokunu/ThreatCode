@@ -50,18 +50,20 @@ class Tools:
 
     @world.setter
     def world(self, value: dict[str, Any]) -> None:
-        (self.state / "world.json").write_text(json.dumps(value), encoding="utf-8")
+        fake_tools.write_whole(self.state / "world.json", json.dumps(value))
 
     def change(self, **updates: Any) -> None:
         world = self.world
         world.update(updates)
         self.world = world
 
-    def deploy(self, variant: str, run_id: str = RUN_ID) -> None:
-        """Put a complete lab stack into the world, as a deploy would."""
+    def deploy(self, variant: str, run_id: str = RUN_ID, *, recorded: bool = True) -> None:
+        """Put a complete lab stack into the world, as a deploy would, with its run record."""
         world = self.world
         fake_tools.add_lab(world, run_id, variant, runtimes=True)
         self.world = world
+        if recorded:
+            write_record(run_id=run_id, variant=variant)
 
     def calls(self) -> list[dict[str, Any]]:
         log = self.state / "calls.jsonl"
@@ -123,6 +125,45 @@ def tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_real_tools: None) 
     return Tools(state)
 
 
+def settings_for(run_id: str = RUN_ID, region: str = fake_tools.REGION) -> Any:
+    from labkit import guard
+
+    return guard.Settings(
+        profile=PROFILE, region=region, run_id=run_id, out_dir=out_dir(), acknowledged=True
+    )
+
+
+def write_record(
+    *,
+    run_id: str = RUN_ID,
+    region: str = fake_tools.REGION,
+    account: str = fake_tools.ACCOUNT,
+    variant: str = "vulnerable",
+    dialect: str = "terraform",
+    state: str = "deployed",
+    hours_until_expiry: int = 12,
+) -> Any:
+    """Write the run record a deploy would have written, and return it.
+
+    A negative ``hours_until_expiry`` makes a run that is past its time.
+    """
+    import datetime
+    from dataclasses import replace
+
+    from labkit import guard, record
+
+    settings = settings_for(run_id, region)
+    caller = guard.Caller(account=account, arn=f"arn:aws:iam::{account}:user/x", user_id="x")
+    start = record.now_utc() - datetime.timedelta(hours=max(0, -hours_until_expiry) + 1)
+    planned = record.planned(settings, caller, None, dialect, variant, 1, clock=lambda: start)
+    expires = record.stamp(record.now_utc() + datetime.timedelta(hours=hours_until_expiry))
+    written = replace(planned, state=state, expires_utc=expires)
+    if state == record.TORN_DOWN:
+        written = replace(written, torn_down_utc=record.stamp(record.now_utc()))
+    record.save(settings, written)
+    return written
+
+
 def run_script(
     script: Path | str,
     *arguments: str,
@@ -142,6 +183,64 @@ def run_script(
         # No controlling terminal either: a script that opened one would hang the suite
         start_new_session=True,
     )
+
+
+def run_script_at_a_terminal(
+    script: Path | str,
+    *arguments: str,
+    typed: str,
+    environment: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run a lab script whose standard input is a terminal, and type one line into it.
+
+    Standard output and standard error are pipes, so the test sees every byte the
+    script and its child processes write, whoever wrote it.
+    """
+    import pty
+    import termios
+    import threading
+
+    env = dict(os.environ)
+    env.update(environment or {})
+    controller, terminal = pty.openpty()
+    # No echo: nothing is written back that somebody would have to read
+    attributes = termios.tcgetattr(terminal)
+    attributes[3] &= ~termios.ECHO
+    termios.tcsetattr(terminal, termios.TCSANOW, attributes)
+
+    def drain() -> None:
+        # On macOS a process cannot close a terminal whose output nobody reads
+        try:
+            while os.read(controller, 4096):
+                pass
+        except OSError:
+            pass
+
+    reader = threading.Thread(target=drain, daemon=True)
+    try:
+        process = subprocess.Popen(
+            [str(script), *arguments],
+            env=env,
+            stdin=terminal,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        os.close(terminal)
+        terminal = -1
+        reader.start()
+        os.write(controller, (typed + "\n").encode("utf-8"))
+        try:
+            stdout, stderr = process.communicate(timeout=300)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            raise
+    finally:
+        if terminal >= 0:
+            os.close(terminal)
+        os.close(controller)
+    return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
 
 
 def out_dir(home: str | None = None) -> Path:

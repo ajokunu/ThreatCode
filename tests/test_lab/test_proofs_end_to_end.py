@@ -26,6 +26,7 @@ from tests.test_lab.conftest import (
     needs_a_launcher,
     out_dir,
     run_script,
+    write_record,
 )
 
 pytestmark = needs_a_launcher
@@ -244,6 +245,7 @@ def test_a_lab_that_is_not_completely_deployed_proves_nothing(tools: Tools) -> N
     world = tools.world
     fake_tools.add_lab(world, RUN_ID, "vulnerable", runtimes=False)
     tools.world = world
+    write_record(state="deploying")
     done = _prove("runtime-invoke", "vulnerable")
     assert done.returncode == 1, done.stdout + done.stderr
     assert "not completely deployed" in done.stdout
@@ -335,3 +337,39 @@ def test_the_driver_prompts_through_the_runtime_with_a_long_enough_session_id(to
         assert set(payload) == {"prompt"}
         proof_agent.plan(payload["prompt"], proof_agent.Environment(RUN_ID, "agent_a", "us-west-2"))
     assert len(sessions) == 1, "one runtime session per proof and agent"
+
+
+@pytest.mark.parametrize("variant", ["vulnerable", "fixed"])
+def test_a_denial_by_the_permissions_boundary_is_not_a_result(variant: str, tools: Tools) -> None:
+    """Every lab role carries a boundary. What the boundary stops says nothing about the role.
+
+    On the vulnerable stack such a denial would read as a path that does not exist, on the
+    fixed stack as a fix that works. Neither is shown: the proof ends inconclusive.
+    """
+    tools.deploy(variant)
+    tools.change(stopped_by_the_boundary=["memory.read"])
+    done = _prove("memory-read", variant, "--entry", "agent_a")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "denied by the permissions boundary of the lab roles" in done.stdout
+    assert "UNEXPECTED" not in done.stdout
+    transcript = _transcript(variant)
+    assert transcript["verdict"] == "inconclusive"
+    assert transcript["unexpected"] == []
+    steps = {step["step"]: step for step in transcript["runs"][0]["steps"]}
+    # The control step is stopped too: the boundary does not ask whose memory it is
+    stopped = steps["own"]
+    assert stopped["observed"] == "error" and stopped["as_expected"] is False
+    assert stopped["denied_by"] == "the permissions boundary of the lab roles"
+    assert stopped["answer"]["error_code"] == "AccessDeniedException"
+    assert "because no permissions boundary allows the" in stopped["answer"]["error_message"]
+    assert any("iam/lab-permissions-boundary.json" in text for text in transcript["errors"])
+
+
+def test_a_denial_by_the_role_itself_is_still_a_result(tools: Tools) -> None:
+    assert not proofs.denied_by_the_boundary(
+        {"denied": True, "error_message": "because no identity-based policy allows it"}
+    )
+    assert proofs.denied_by_the_boundary(
+        {"denied": True, "error_message": "with an explicit deny in a Permissions Boundary"}
+    )
+    assert not proofs.denied_by_the_boundary({"denied": True})

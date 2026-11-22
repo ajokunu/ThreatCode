@@ -19,10 +19,19 @@ from typing import Final
 PROJECT_TAG_KEY: Final = "Project"
 PROJECT_TAG_VALUE: Final = "threatcode-agentcore-lab"
 RUN_TAG_KEY: Final = "RunId"
+EXPIRY_TAG_KEY: Final = "ExpiresUtc"
+"""When the run is to be torn down by. Set by the deploy scripts, on every resource they create."""
 
 NAME_PREFIX: Final = "tc_aclab"
 STACK_PREFIX: Final = "tc-aclab"
 LOG_GROUP_PREFIX: Final = "/aws/bedrock-agentcore/runtimes/"
+
+BOUNDARY_POLICY_NAME: Final = "tc_aclab_permissions_boundary"
+"""The permissions boundary every lab role carries. An administrator creates it once, from
+``iam/lab-permissions-boundary.json``; the lab identity cannot create or change it."""
+SERVICE_LINKED_ROLE: Final = "AWSServiceRoleForBedrockAgentCoreRuntimeIdentity"
+"""AWS creates this role with the first runtime of an account. It belongs to no run."""
+SERVICE_LINKED_ROLE_SERVICE: Final = "runtime-identity.bedrock-agentcore.amazonaws.com"
 
 # Three to ten characters, a letter first: short enough that every name stays
 # under the 48 characters AgentCore allows, and no character that a shell, a
@@ -127,6 +136,22 @@ class Names:
     @property
     def tags(self) -> dict[str, str]:
         return {PROJECT_TAG_KEY: PROJECT_TAG_VALUE, RUN_TAG_KEY: self.run_id}
+
+    def carried_by(self, tags: object) -> bool:
+        """Whether ``tags`` (a mapping of tag keys to values) hold both tags of this run."""
+        return isinstance(tags, dict) and all(
+            tags.get(key) == value for key, value in self.tags.items()
+        )
+
+    @property
+    def roles(self) -> tuple[str, ...]:
+        """Every role either stack creates."""
+        return (
+            self.shared_role,
+            *(self.agent_role(agent) for agent in AGENTS),
+            self.interpreter_role,
+            self.passrole_target_role,
+        )
 
     def secret_marker(self, which: str) -> str:
         """The value the deploy script stores in a lab secret. It is not a secret.

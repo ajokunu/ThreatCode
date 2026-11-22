@@ -38,3 +38,13 @@ variable "image_tag" {
     error_message = "The image tag must be lower-case letters, digits, dots, underscores and hyphens."
   }
 }
+
+variable "expires_utc" {
+  description = "When this run is to be torn down by, as the deploy script recorded it. No default."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", var.expires_utc))
+    error_message = "Give a time in UTC such as 2026-11-22T20:00:00Z."
+  }
+}

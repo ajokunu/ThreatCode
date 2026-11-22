@@ -4,11 +4,13 @@
 # only, on Python 3.10 or newer, and start the aws, terraform and docker
 # programs. They install nothing.
 #
-# The one dependency below is installed into the image of the proof agent
-# (agent/Dockerfile) and nowhere else. The build installs the newest release.
-# InvokeAgentRuntimeCommand was launched on 2026-03-17, so a release from after
-# that date is needed for the runtime command proof; the lower bound below is
-# only a floor. The image records the versions it resolved in
-# /app/requirements.lock; pin them here after the first build if the lab is to
-# be rebuilt byte for byte.
-boto3>=1.40
+# The two lines below are installed into the image of the proof agent
+# (agent/Dockerfile) and nowhere else, at exactly these versions. 1.44.9 is the
+# release the boto3 documentation named on 2026-11-22; it is newer than
+# 2026-03-17, the day InvokeAgentRuntimeCommand was launched, which the runtime
+# command proof needs. botocore is pinned beside boto3 because it holds the API
+# models. What the two pull in beside themselves (jmespath, python-dateutil,
+# s3transfer, six, urllib3) is resolved at build time; the image records every
+# version it resolved in /app/requirements.lock.
+boto3==1.44.9
+botocore==1.44.9

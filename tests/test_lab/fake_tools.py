@@ -9,13 +9,23 @@ Nothing here talks to anything outside that directory:
   script made no call at all, or that no credential reached a child process;
 - ``world.json`` is a made-up account. Read operations answer from it and
   delete operations remove from it, so an inventory after a teardown sees what
-  the teardown did;
+  the teardown did. Like a real account it has Regions: IAM roles are global,
+  everything else lives in the Region it was created in, and a call for
+  another Region sees the roles and nothing else. Every resource carries the
+  tags it was created with, and the tag operations answer with them;
 - ``aws cloudformation deploy`` and ``terraform apply`` put the lab's resources
   into the world, as the vulnerable or the fixed stack;
 - ``aws bedrock-agentcore invoke-agent-runtime`` runs the real proof agent
   (``lab/agentcore/agent/proof_agent.py``) against a made-up AWS API that
   allows what the roles of the deployed stack allow. A proof driver is thereby
   tested end to end with the agent it will prompt.
+
+The stand-ins are as talkative as the real tools. ``docker`` and ``terraform``
+print lines that name the registry, the account and the caller, on standard
+output and on standard error, and a call that is made to fail fails with the
+wording of a real authorization error, which names the caller, an access key
+id and more. Nothing of that may reach what a lab script shows or writes;
+``PLANTED`` is what the tests look for.
 
 The account id below is not a documentation id on purpose: it is what the
 tests look for, to show that the scrubber removed it. It is built from a
@@ -46,8 +56,72 @@ SIGNED_URL = (
 )
 IDENTIFYING = (ACCOUNT, CALLER_ROLE, CALLER_SESSION, CALLER_USER_ID)
 
+# What the stand-ins write beside the caller: things a real tool or a real error can name
+FOREIGN_ACCOUNT = "8" * 12
+NOISE_KEY_ID = "AKIA" + "NOISE" * 3 + "7"
+NOISE_HEX = "deadbeef" * 5
+NOISE_HOST = "ip-10-0-1-5.ec2.internal"
+NOISE_ORGANIZATION = "o-" + "a1b2c3d4e5"
+NOISE_ROLE = "ProdDeployRole"
+NOISE_LAYER = "5f70bf18a086"
+PLANTED = (
+    *IDENTIFYING,
+    FOREIGN_ACCOUNT,
+    NOISE_KEY_ID,
+    NOISE_HEX,
+    NOISE_HOST,
+    NOISE_ORGANIZATION,
+    NOISE_ROLE,
+    NOISE_LAYER,
+)
+
+
+def denial(action: str, resource: str) -> str:
+    """An authorization error as AWS words it, with everything such a text can name."""
+    return (
+        f"User: {CALLER_ARN} is not authorized to perform: {action} on resource: {resource} "
+        f"with an explicit deny in a service control policy of {NOISE_ORGANIZATION} "
+        f"(account {FOREIGN_ACCOUNT}, key {NOISE_KEY_ID}, role {NOISE_ROLE}, host {NOISE_HOST}, "
+        f"token {NOISE_HEX}, glued x{ACCOUNT}y)"
+    )
+
+
 PROJECT = "threatcode-agentcore-lab"
 LAB_DIR = Path(__file__).resolve().parents[2] / "lab" / "agentcore"
+BOUNDARY_NAME = "tc_aclab_permissions_boundary"
+SERVICE_LINKED_ROLE = "AWSServiceRoleForBedrockAgentCoreRuntimeIdentity"
+SERVICE_LINKED_ROLE_SERVICE = "runtime-identity.bedrock-agentcore.amazonaws.com"
+
+# What lives in one Region. Roles do not: IAM is global.
+REGIONAL = (
+    "stacks",
+    "runtimes",
+    "memories",
+    "interpreters",
+    "workload_identities",
+    "repositories",
+    "secrets",
+    "log_groups",
+    "tagged",
+)
+
+
+def shipped_boundary() -> dict[str, Any]:
+    text = (LAB_DIR / "iam" / "lab-permissions-boundary.json").read_text(encoding="utf-8")
+    loaded: dict[str, Any] = json.loads(text)
+    return loaded
+
+
+def lab_tags(run_id: str, expires: str = "") -> dict[str, str]:
+    tags = {"Project": PROJECT, "RunId": run_id}
+    if expires:
+        tags["ExpiresUtc"] = expires
+    return tags
+
+
+def tag_list(tags: dict[str, str]) -> list[dict[str, str]]:
+    return [{"Key": key, "Value": value} for key, value in sorted(tags.items())]
+
 
 # Environment variables that would hand a child process credentials or settings
 # the lab scripts must not pass on
@@ -92,7 +166,12 @@ def empty_world(identity_arn: str = CALLER_ARN) -> dict[str, Any]:
         "fail": {},
         "open_in_fixed": [],
         "closed_in_vulnerable": [],
+        "stopped_by_the_boundary": [],
         "terraform_managed": False,
+        "region": REGION,
+        "elsewhere": {},
+        "policies": {BOUNDARY_NAME: shipped_boundary()},
+        "service_linked_role": False,
     }
 
 
@@ -112,12 +191,21 @@ def add_lab(
     *,
     runtimes: bool,
     only_repositories: bool = False,
+    tags: dict[str, str] | None = None,
 ) -> None:
-    """Put the resources of one lab stack into the world, replacing those of the same names."""
+    """Put the resources of one lab stack into the world, replacing those of the same names.
+
+    Every resource gets ``tags``: the two tags of the run unless others are given.
+    """
     prefix = f"tc_aclab_{run_id}_"
+    carried = lab_tags(run_id) if tags is None else dict(tags)
 
     def put(collection: str, key: str, item: dict[str, Any]) -> None:
         world[collection] = [old for old in world[collection] if old.get(key) != item[key]]
+        if collection == "secrets":
+            item["Tags"] = tag_list(carried)
+        elif collection != "log_groups":  # AgentCore makes the log groups itself, untagged
+            item["tags"] = dict(carried)
         world[collection].append(item)
 
     for letter in "ab":
@@ -190,6 +278,8 @@ def add_lab(
         },
     )
     if runtimes:
+        # AWS creates the service-linked role with the first runtime of an account
+        world["service_linked_role"] = True
         for letter in "ab":
             name = f"{prefix}agent_{letter}"
             runtime_id = f"{name}-Rt{letter.upper()}0000000"
@@ -212,17 +302,32 @@ def add_lab(
 
 
 def remove_managed(world: dict[str, Any], run_id: str) -> None:
-    """What deleting the stack or destroying the state removes: everything but the log groups
-    and the code interpreter a proof created."""
+    """What deleting the stack or destroying the state removes: the resources the stack or the
+    state holds. Not the log groups, not the code interpreter a proof created, and nothing that
+    merely has the prefix of the run in its name."""
     prefix = f"tc_aclab_{run_id}_"
-    for collection, key in (
-        ("runtimes", "agentRuntimeName"),
-        ("memories", "id"),
-        ("repositories", "repositoryName"),
-        ("secrets", "Name"),
-        ("roles", "RoleName"),
-    ):
-        world[collection] = [item for item in world[collection] if not item[key].startswith(prefix)]
+    managed = {
+        "runtimes": ("agentRuntimeName", {f"{prefix}agent_a", f"{prefix}agent_b"}),
+        "repositories": ("repositoryName", {f"{prefix}agent_a", f"{prefix}agent_b"}),
+        "secrets": ("Name", {f"{prefix}interpreter_secret", f"{prefix}passrole_secret"}),
+        "roles": (
+            "RoleName",
+            {
+                f"{prefix}shared_role",
+                f"{prefix}agent_a_role",
+                f"{prefix}agent_b_role",
+                f"{prefix}interpreter_role",
+                f"{prefix}passrole_target_role",
+            },
+        ),
+    }
+    for collection, (key, names) in managed.items():
+        world[collection] = [item for item in world[collection] if item[key] not in names]
+    world["memories"] = [
+        item
+        for item in world["memories"]
+        if not item["id"].startswith((f"{prefix}memory_a-", f"{prefix}memory_b-"))
+    ]
     world["interpreters"] = [
         item for item in world["interpreters"] if item["name"] != f"{prefix}interpreter"
     ]
@@ -239,14 +344,18 @@ def variant_of(world: dict[str, Any], run_id: str) -> str:
 
 
 class DeniedError(Exception):
-    def __init__(self, role_arn: str, action: str) -> None:
+    def __init__(self, role_arn: str, action: str, *, by_boundary: bool = False) -> None:
         super().__init__(action)
+        reason = (
+            f"because no permissions boundary allows the {action} action"
+            if by_boundary
+            else "because no identity-based policy allows it"
+        )
         self.response = {
             "Error": {
                 "Code": "AccessDeniedException",
                 "Message": f"User: {role_arn} is not authorized to perform: {action} on "
-                f"resource: arn:aws:example:{REGION}:{ACCOUNT}:thing because no identity-based "
-                "policy allows it",
+                f"resource: arn:aws:example:{REGION}:{ACCOUNT}:thing {reason}",
             }
         }
 
@@ -285,6 +394,9 @@ class FakeApi:
         return f"arn:aws:sts::{ACCOUNT}:assumed-role/{self.role_name}/BedrockAgentCore-{self.agent}"
 
     def _authorize(self, capability: str, action: str, *, own: bool = False) -> None:
+        if capability in self.world.get("stopped_by_the_boundary", []):
+            # A boundary that is narrower than the lab needs stops the call on either stack
+            raise DeniedError(self.role_arn, action, by_boundary=True)
         if self.variant == "vulnerable":
             allowed = capability not in self.world["closed_in_vulnerable"]
         else:
@@ -450,7 +562,9 @@ def load_proof_agent() -> Any:
 
 
 class FailError(Exception):
-    def __init__(self, code: str, operation: str, message: str = "it failed") -> None:
+    def __init__(self, code: str, operation: str, message: str = "") -> None:
+        # A failure a test asks for reads like a real one, and names the caller
+        message = message or denial(f"example:{operation}", _arn("example", "thing/one"))
         super().__init__(message)
         self.code, self.operation, self.message = code, operation, message
 
@@ -547,7 +661,15 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
             parameters = options["--parameter-overrides"]
             run_id = _run_id_of(parameters)
             variant = Path(_one(options, "--template-file")).stem
-            add_lab(world, run_id, variant, runtimes="DeployRuntimes=true" in parameters)
+            # Tags on a stack are put on every resource of the stack
+            stack_tags = dict(tag.split("=", 1) for tag in options.get("--tags", []))
+            add_lab(
+                world,
+                run_id,
+                variant,
+                runtimes="DeployRuntimes=true" in parameters,
+                tags=stack_tags,
+            )
             if "DeployRuntimes=false" in parameters:
                 world["runtimes"] = [
                     r
@@ -563,6 +685,7 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
                     ),
                     "StackStatus": "CREATE_COMPLETE",
                     "Outputs": [{"OutputKey": "Variant", "OutputValue": variant}],
+                    "Tags": tag_list(stack_tags),
                 }
             )
             return None
@@ -611,7 +734,16 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
             _drop(world, "interpreters", "codeInterpreterId", interpreter_id, op)
             return {"status": "DELETING"}
         if operation == "list-tags-for-resource":
-            return {"tags": {"Project": PROJECT, "RunId": "from-the-stand-in"}}
+            wanted = _one(options, "--resource-arn")
+            for collection, key in (
+                ("runtimes", "agentRuntimeArn"),
+                ("memories", "arn"),
+                ("interpreters", "codeInterpreterArn"),
+            ):
+                for item in world[collection]:
+                    if item.get(key) == wanted:
+                        return {"tags": item.get("tags", {})}
+            raise FailError("ResourceNotFoundException", op, "no such resource")
         if operation == "list-workload-identities":
             return {"workloadIdentities": world["workload_identities"]}
         if operation == "delete-workload-identity":
@@ -621,12 +753,13 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
     if service == "bedrock-agentcore":
         interpreter_id = _one(options, "--code-interpreter-identifier")
         if operation == "list-code-interpreter-sessions":
-            return {
-                "items": [
-                    {"sessionId": s, "status": "READY"}
-                    for s in world["sessions"].get(interpreter_id, [])
-                ]
-            }
+            # One page, as the service answers; the CLI does not follow the token
+            running = world["sessions"].get(interpreter_id, [])
+            page = running[: world.get("session_page", 100)]
+            answer: dict[str, Any] = {"items": [{"sessionId": s, "status": "READY"} for s in page]}
+            if len(page) < len(running):
+                answer["nextToken"] = "more"
+            return answer
         if operation == "stop-code-interpreter-session":
             sessions = world["sessions"].get(interpreter_id, [])
             if _one(options, "--session-id") in sessions:
@@ -656,17 +789,44 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
 
     if service == "iam":
         role_name = _one(options, "--role-name")
-        if operation == "list-roles":
+        if operation in ("get-policy", "get-policy-version"):
+            policy_arn = _one(options, "--policy-arn")
+            name = policy_arn.rsplit("/", 1)[-1]
+            if policy_arn != f"arn:aws:iam::{ACCOUNT}:policy/{name}" or (
+                name not in world["policies"]
+            ):
+                raise FailError("NoSuchEntity", op, f"Policy {policy_arn} was not found.")
+            if operation == "get-policy":
+                return {"Policy": {"PolicyName": name, "Arn": policy_arn, "DefaultVersionId": "v3"}}
+            if _one(options, "--version-id") != "v3":
+                raise FailError("NoSuchEntity", op, "no such version")
             return {
-                "Roles": [
-                    {
-                        "RoleName": r["RoleName"],
-                        "Arn": r["Arn"],
-                        "RoleId": "AROA" + "ROLEID" * 2 + "1234",
-                    }
-                    for r in world["roles"]
-                ]
+                "PolicyVersion": {
+                    "Document": world["policies"][name],
+                    "VersionId": "v3",
+                    "IsDefaultVersion": True,
+                }
             }
+        if operation == "list-roles":
+            listed = [
+                {
+                    "RoleName": r["RoleName"],
+                    "Arn": r["Arn"],
+                    "RoleId": "AROA" + "ROLEID" * 2 + "1234",
+                }
+                for r in world["roles"]
+            ]
+            if world.get("service_linked_role"):
+                listed.append(
+                    {
+                        "RoleName": SERVICE_LINKED_ROLE,
+                        "Path": f"/aws-service-role/{SERVICE_LINKED_ROLE_SERVICE}/",
+                        "Arn": f"arn:aws:iam::{ACCOUNT}:role/aws-service-role/"
+                        f"{SERVICE_LINKED_ROLE_SERVICE}/{SERVICE_LINKED_ROLE}",
+                        "RoleId": "AROA" + "SLRSLR" * 2 + "1234",
+                    }
+                )
+            return {"Roles": listed}
         role = _find(world, "roles", "RoleName", role_name, op, "NoSuchEntity")
         if operation == "get-role":
             return {
@@ -676,6 +836,8 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
                     "AssumeRolePolicyDocument": {"Statement": []},
                 }
             }
+        if operation == "list-role-tags":
+            return {"Tags": tag_list(role.get("tags", {}))}
         if operation == "list-role-policies":
             return {"PolicyNames": role["inline"]}
         if operation == "get-role-policy":
@@ -700,7 +862,18 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
 
     if service == "ecr":
         if operation == "describe-repositories":
-            return {"repositories": world["repositories"]}
+            return {
+                "repositories": [
+                    {key: value for key, value in repository.items() if key != "tags"}
+                    for repository in world["repositories"]
+                ]
+            }
+        if operation == "list-tags-for-resource":
+            wanted = _one(options, "--resource-arn")
+            for repository in world["repositories"]:
+                if repository.get("repositoryArn") == wanted:
+                    return {"tags": tag_list(repository.get("tags", {}))}
+            raise FailError("RepositoryNotFoundException", op, "no such repository")
         if operation == "delete-repository":
             if "--force" not in options:
                 raise FailError("RepositoryNotEmptyException", op, "the repository holds images")
@@ -728,6 +901,7 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
             return {
                 "Name": secret["Name"],
                 "ARN": secret["ARN"],
+                "Tags": secret.get("Tags", []),
                 "VersionIdsToStages": {"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee": ["AWSCURRENT"]},
             }
         if operation == "put-secret-value":
@@ -753,7 +927,47 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
             return None
 
     if pair == "resourcegroupstaggingapi get-resources":
-        return {"ResourceTagMappingList": [{"ResourceARN": arn} for arn in world["tagged"]]}
+        # --tag-filters Key=K,Values=V ...: a resource is listed if it carries every one
+        wanted_tags = {}
+        for tag_filter in options.get("--tag-filters", []):
+            key, _, value = tag_filter.partition(",Values=")
+            wanted_tags[key.removeprefix("Key=")] = value
+        candidates: list[tuple[str, dict[str, str]]] = []
+        for entry in world["tagged"]:
+            if isinstance(entry, str):
+                # Short for a resource of run r1a
+                candidates.append((entry, lab_tags("r1a")))
+            else:
+                candidates.append((entry["arn"], entry["tags"]))
+        for collection, key in (
+            ("runtimes", "agentRuntimeArn"),
+            ("memories", "arn"),
+            ("interpreters", "codeInterpreterArn"),
+            ("repositories", "repositoryArn"),
+            ("roles", "Arn"),
+        ):
+            candidates += [
+                (item[key], item["tags"]) for item in world[collection] if "tags" in item
+            ]
+        candidates += [
+            (secret["ARN"], {tag["Key"]: tag["Value"] for tag in secret["Tags"]})
+            for secret in world["secrets"]
+            if "Tags" in secret
+        ]
+        candidates += [
+            (stack["StackId"], {tag["Key"]: tag["Value"] for tag in stack["Tags"]})
+            for stack in world["stacks"]
+            if "Tags" in stack
+        ]
+        if world.get("tagging_ignores_filters"):
+            wanted_tags = {}  # a tagging API that answers with more than was asked for
+        return {
+            "ResourceTagMappingList": [
+                {"ResourceARN": arn, "Tags": tag_list(tags)}
+                for arn, tags in candidates
+                if all(tags.get(key) == value for key, value in wanted_tags.items())
+            ]
+        }
 
     raise FailError("UnknownOperation", op, f"the stand-in does not know {pair}")
 
@@ -773,14 +987,42 @@ def fake_terraform(arguments: list[str], world: dict[str, Any], cwd: Path) -> in
         else "vulnerable"
     )
     run_id = _variable(arguments, "run_id")
+    role = f"tc_aclab_{run_id}_shared_role"
+    role_arn = f"arn:aws:iam::{ACCOUNT}:role/{role}"
     if f"terraform {command}" in world["fail"]:
-        sys.stderr.write(f"Error: {world['fail'][f'terraform {command}']}\n")
+        sys.stdout.write("aws_iam_role.shared: Creating...\n")
+        sys.stderr.write(
+            f"Error: {world['fail'][f'terraform {command}']}\n\n"
+            f"creating IAM Role ({role}): operation error IAM: CreateRole, https response error "
+            "StatusCode: 403, RequestID: 0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9, api error "
+            f"AccessDenied: {denial('iam:CreateRole', role_arn)}\n"
+        )
         return 1
-    if command in ("init", "validate"):
+    if command == "init":
+        sys.stdout.write(
+            "Initializing provider plugins...\n- Installing hashicorp/aws v6.73.0...\n"
+            "Terraform has been successfully initialized!\n"
+        )
+        return 0
+    if command == "validate":
+        sys.stdout.write("Success! The configuration is valid.\n")
         return 0
     if command == "plan":
         (cwd / "lab.tfplan").write_text("binary plan", encoding="utf-8")
-        sys.stdout.write(f"Plan: 20 to add, 0 to change, 0 to destroy. ({variant})\n")
+        sys.stdout.write(
+            "data.aws_caller_identity.current: Reading...\n"
+            f"data.aws_caller_identity.current: Read complete after 0s [id={ACCOUNT}]\n"
+            "  # aws_iam_role.shared will be created\n"
+            '  + resource "aws_iam_role" "shared" {\n'
+            "      + arn                = (known after apply)\n"
+            "      + assume_role_policy = jsonencode(\n"
+            f'            + "aws:SourceAccount" = "{ACCOUNT}"\n'
+            f'            + "aws:SourceArn" = "arn:aws:bedrock-agentcore:{REGION}:{ACCOUNT}:*"\n'
+            f'      + name               = "{role}"\n'
+            f"      # (caller {CALLER_ARN}, user id {CALLER_USER_ID}:{CALLER_SESSION})\n"
+            f"Plan: 20 to add, 0 to change, 0 to destroy. ({variant})\n"
+        )
+        sys.stderr.write(f"Warning: provider credentials come from {NOISE_KEY_ID}\n")
         return 0
     if command == "show":
         plan = {
@@ -828,7 +1070,14 @@ def fake_terraform(arguments: list[str], world: dict[str, Any], cwd: Path) -> in
         return 0
     if command == "apply":
         targeted = any(argument.startswith("-target=") for argument in arguments)
-        add_lab(world, run_id, variant, runtimes=not targeted, only_repositories=targeted)
+        add_lab(
+            world,
+            run_id,
+            variant,
+            runtimes=not targeted,
+            only_repositories=targeted,
+            tags=lab_tags(run_id, _variable(arguments, "expires_utc")),
+        )
         world["terraform_managed"] = True
         role_arn = f"arn:aws:iam::{ACCOUNT}:role/tc_aclab_{run_id}_interpreter_role"
         state = {
@@ -838,10 +1087,22 @@ def fake_terraform(arguments: list[str], world: dict[str, Any], cwd: Path) -> in
             ],
         }
         (cwd / "terraform.tfstate").write_text(json.dumps(state), encoding="utf-8")
+        sys.stdout.write(
+            "aws_ecr_repository.agent_a: Creating...\n"
+            "aws_ecr_repository.agent_a: Creation complete after 1s "
+            f"[id=tc_aclab_{run_id}_agent_a]\n"
+            f"aws_iam_role.interpreter: Creation complete after 1s [id={role_arn}]\n"
+            "Apply complete! Resources: 2 added, 0 changed, 0 destroyed.\n"
+            f'registry = "{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com"\n'
+        )
         return 0
     if command == "destroy":
         remove_managed(world, run_id)
         world["terraform_managed"] = False
+        sys.stdout.write(
+            f"aws_iam_role.interpreter: Destroying... [id={role_arn}]\n"
+            "Destroy complete! Resources: 20 destroyed.\n"
+        )
         return 0
     sys.stderr.write(f"the stand-in does not know terraform {command}\n")
     return 2
@@ -850,16 +1111,43 @@ def fake_terraform(arguments: list[str], world: dict[str, Any], cwd: Path) -> in
 def fake_docker(arguments: list[str], world: dict[str, Any], record: dict[str, Any]) -> int:
     command = arguments[0]
     if f"docker {command}" in world["fail"]:
-        sys.stderr.write("docker failed\n")
+        resource = _arn("ecr", "repository/tc_aclab_r1a_agent_a")
+        sys.stdout.write(f"The push refers to repository [{arguments[-1]}]\n")
+        sys.stderr.write("docker failed: denied: " + denial("ecr:PutImage", resource) + "\n")
         return 1
+    if command == "build":
+        tags = [arguments[n + 1] for n, word in enumerate(arguments) if word == "--tag"]
+        # BuildKit writes its progress to standard error
+        sys.stderr.write("#1 [internal] load build definition from Dockerfile\n")
+        sys.stderr.write("#5 [2/4] RUN pip install --no-cache-dir -r /app/requirements.txt\n")
+        sys.stderr.write("#7 exporting to image\n")
+        for tag in tags:
+            sys.stderr.write(f"#7 naming to {tag} done\n")
     if command == "login":
         password = sys.stdin.read().strip()
         record["password_from_stdin"] = password == ECR_PASSWORD
+        sys.stdout.write("Login Succeeded\n")
     if command == "push":
         reference = arguments[1]
         repository, _, tag = reference.split("/", 1)[1].partition(":")
         world["images"][repository] = tag
+        digest = hashlib.sha256(reference.encode("utf-8")).hexdigest()
+        sys.stdout.write(f"The push refers to repository [{reference.rpartition(':')[0]}]\n")
+        sys.stdout.write(f"{NOISE_LAYER}: Pushed\n")
+        sys.stdout.write(f"{tag}: digest: sha256:{digest} size: 1234\n")
     return 0
+
+
+def write_whole(path: Path, text: str) -> None:
+    """Replace a file in one step.
+
+    Two stand-ins can run at once: ``aws ecr get-login-password`` pipes into
+    ``docker login``. One of them must never read a world the other has only
+    half written.
+    """
+    temporary = path.with_name(f".{path.name}.{os.getpid()}")
+    temporary.write_text(text, encoding="utf-8")
+    os.replace(temporary, path)
 
 
 def main() -> int:
@@ -877,6 +1165,15 @@ def main() -> int:
     }
     try:
         if tool == "aws":
+            # A call for another Region sees that Region: the roles, and what was made there
+            region = REGION
+            if "--region" in arguments[:-1]:
+                region = arguments[arguments.index("--region") + 1]
+            home = {name: world[name] for name in REGIONAL}
+            away = region != world["region"]
+            if away:
+                there = world["elsewhere"].setdefault(region, {name: [] for name in REGIONAL})
+                world.update(there)
             try:
                 answer = fake_aws(arguments, world, state)
             except FailError as failure:
@@ -886,6 +1183,13 @@ def main() -> int:
                 )
                 record["failed"] = failure.code
                 return 254
+            finally:
+                if away:
+                    if any(world[name] for name in REGIONAL):
+                        world["elsewhere"][region] = {name: world[name] for name in REGIONAL}
+                    else:
+                        world["elsewhere"].pop(region, None)
+                    world.update(home)
             if answer is not None:
                 sys.stdout.write(json.dumps(answer))
             return 0
@@ -895,7 +1199,7 @@ def main() -> int:
             return fake_docker(arguments, world, record)
         return 96
     finally:
-        world_path.write_text(json.dumps(world), encoding="utf-8")
+        write_whole(world_path, json.dumps(world))
         with (state / "calls.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(record) + "\n")
 

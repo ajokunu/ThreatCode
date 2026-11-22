@@ -34,26 +34,58 @@
       "Resource": "*"
     },
     {
-      "Sid": "LabRoles",
+      "Sid": "LabRolesOnlyWithTheBoundary",
       "Effect": "Allow",
       "Action": [
         "iam:CreateRole",
         "iam:DeleteRole",
-        "iam:GetRole",
         "iam:UpdateRole",
         "iam:UpdateAssumeRolePolicy",
+        "iam:PutRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:DetachRolePolicy"
+      ],
+      "Resource": "arn:aws:iam::*:role/tc_aclab_*",
+      "Condition": {
+        "ArnLike": {
+          "iam:PermissionsBoundary": "arn:aws:iam::*:policy/tc_aclab_permissions_boundary"
+        }
+      }
+    },
+    {
+      "Sid": "LabRoleReadsAndTags",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetRole",
         "iam:TagRole",
         "iam:UntagRole",
         "iam:ListRoleTags",
-        "iam:PutRolePolicy",
         "iam:GetRolePolicy",
-        "iam:DeleteRolePolicy",
         "iam:ListRolePolicies",
         "iam:ListAttachedRolePolicies",
-        "iam:DetachRolePolicy",
         "iam:ListInstanceProfilesForRole"
       ],
       "Resource": "arn:aws:iam::*:role/tc_aclab_*"
+    },
+    {
+      "Sid": "ReadTheBoundaryItself",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetPolicy",
+        "iam:GetPolicyVersion"
+      ],
+      "Resource": "arn:aws:iam::*:policy/tc_aclab_permissions_boundary"
+    },
+    {
+      "Sid": "RuntimeIdentityServiceLinkedRole",
+      "Effect": "Allow",
+      "Action": "iam:CreateServiceLinkedRole",
+      "Resource": "arn:aws:iam::*:role/aws-service-role/runtime-identity.bedrock-agentcore.amazonaws.com/AWSServiceRoleForBedrockAgentCoreRuntimeIdentity",
+      "Condition": {
+        "StringEquals": {
+          "iam:AWSServiceName": "runtime-identity.bedrock-agentcore.amazonaws.com"
+        }
+      }
     },
     {
       "Sid": "PassLabRolesToAgentCoreOnly",

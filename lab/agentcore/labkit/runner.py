@@ -9,6 +9,13 @@ also what ``iam/lab-operator-policy.json`` is checked against.
 No command is ever given to a shell: arguments are lists, the profile and the
 Region are on every command line, and the environment comes from
 ``guard.child_environment``.
+
+Nothing a child process writes reaches the terminal as it is. Standard output
+and standard error of every child are read through pipes. What ``terraform``
+and ``docker`` print is shown line by line after the scrubber's allowlist for
+free text; an error message of AWS is kept for telling what kind of error it
+was and is shown through the same allowlist, never as it arrived, because an
+authorization error names the caller.
 """
 
 from __future__ import annotations
@@ -17,13 +24,14 @@ import json
 import re
 import shutil
 import subprocess
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from labkit import guard
+from labkit import guard, scrub
 
 Operation = tuple[str, str]
 
@@ -48,7 +56,11 @@ READ_ONLY: Final[frozenset[Operation]] = frozenset(
         ("iam", "list-role-policies"),
         ("iam", "get-role-policy"),
         ("iam", "list-attached-role-policies"),
+        ("iam", "list-role-tags"),
+        ("iam", "get-policy"),
+        ("iam", "get-policy-version"),
         ("ecr", "describe-repositories"),
+        ("ecr", "list-tags-for-resource"),
         ("ecr", "get-login-password"),
         ("secretsmanager", "list-secrets"),
         ("secretsmanager", "describe-secret"),
@@ -108,19 +120,50 @@ class ToolMissingError(Exception):
     """A program the script needs is not on PATH."""
 
 
+_SAFE_CODE = re.compile(r"[A-Za-z][A-Za-z0-9._]{1,63}")
+_MAX_SHOWN_MESSAGE_CHARS: Final = 600
+
+
 @dataclass
 class CommandFailedError(Exception):
-    """A child process ended with an error."""
+    """A child process ended with an error.
+
+    ``message`` is what the child wrote, as it arrived. It is read to tell what
+    kind of error this is and is never shown: ``str()`` of the error, which is
+    what the scripts print, holds the scrubbed message only.
+    """
 
     tool: str
     what: str
     returncode: int
     code: str | None = None
-    message: str = ""
+    message: str = field(default="", repr=False)
 
     def __str__(self) -> str:
-        detail = f"{self.code}: {self.message}" if self.code else self.message
-        return f"{self.tool} {self.what} failed (exit {self.returncode}): {detail.strip()}"
+        detail = self.shown_message
+        if self.code:
+            detail = f"{self.shown_code}: {detail}" if detail else self.shown_code
+        return f"{self.tool} {self.what} failed (exit {self.returncode}): {detail}"
+
+    @property
+    def shown_code(self) -> str:
+        """The error code, if it has the shape of one; safe to show."""
+        code = self.code or ""
+        if _SAFE_CODE.fullmatch(code) is None or scrub.free_text(code) != code:
+            return "an error code that was withheld" if code else "no error code"
+        return code
+
+    @property
+    def shown_message(self) -> str:
+        """The message through the allowlist for free text; safe to show.
+
+        The whole message is scrubbed before it is cut: cutting first could
+        shorten an identifier into something that passes.
+        """
+        text = scrub.free_text(" ".join(self.message.split()))
+        if len(text) > _MAX_SHOWN_MESSAGE_CHARS:
+            text = text[:_MAX_SHOWN_MESSAGE_CHARS].rsplit(" ", 1)[0] + " [cut]"
+        return text
 
     @property
     def not_found(self) -> bool:
@@ -141,10 +184,11 @@ def require_tool(name: str) -> str:
 
 
 def _error_parts(stderr: str) -> tuple[str | None, str]:
+    """The error code and the message a failed AWS CLI call wrote, uncut and unscrubbed."""
     found = _ERROR_LINE.search(stderr)
     if found is None:
-        return None, stderr.strip()[-2000:]
-    return found.group("code"), found.group("message").strip()[:2000]
+        return None, stderr.strip()
+    return found.group("code"), found.group("message").strip()
 
 
 @dataclass
@@ -215,6 +259,7 @@ class Aws:
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
+                errors="replace",
                 timeout=timeout,
                 check=False,
             )
@@ -248,6 +293,17 @@ class Aws:
             raise
 
 
+Show = Callable[[str], None]
+_CHILD_LINE_PREFIX: Final = "    | "
+
+
+def _show_child_lines(text: str, show: Show) -> None:
+    """Show what a child wrote, line by line, through the allowlist for free text."""
+    for line in text.replace("\r", "\n").split("\n"):
+        if line.strip():
+            show(_CHILD_LINE_PREFIX + scrub.free_text(line.rstrip()))
+
+
 def run_tool(
     tool: str,
     arguments: Sequence[str],
@@ -256,32 +312,82 @@ def run_tool(
     extra_environment: Mapping[str, str] | None = None,
     capture: bool = False,
     timeout: int | None = None,
+    show: Show | None = None,
 ) -> str:
-    """Run ``terraform`` or ``docker``. Output goes to the terminal unless ``capture``."""
+    """Run ``terraform`` or ``docker``.
+
+    The child never writes to the terminal itself. With ``capture`` its standard
+    output is returned for the caller to scrub and nothing is shown. Without it,
+    every line of its standard output and standard error is shown through
+    ``show`` (the scrubbing ``guard.say`` unless one is given) after the
+    allowlist for free text.
+    """
     if tool not in ("terraform", "docker"):
         raise OperationNotAllowedError(f"run_tool starts terraform and docker only, not {tool!r}")
     require_tool(tool)
     environment = guard.child_environment(tool, dict(extra_environment or {}))
+    if capture:
+        try:
+            finished = subprocess.run(
+                [tool, *arguments],
+                cwd=cwd,
+                env=environment,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise CommandFailedError(
+                tool, arguments[0], -1, "Timeout", f"no end in {timeout} s"
+            ) from exc
+        if finished.returncode != 0:
+            raise CommandFailedError(
+                tool, arguments[0], finished.returncode, None, finished.stderr or ""
+            )
+        return finished.stdout or ""
+
+    shown = guard.say if show is None else show
+    process = subprocess.Popen(
+        [tool, *arguments],
+        cwd=cwd,
+        env=environment,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,  # one pipe, so the lines keep their order
+        text=True,
+        errors="replace",
+        bufsize=1,
+    )
+    timed_out = threading.Event()
+
+    def stop() -> None:
+        timed_out.set()
+        process.kill()
+
+    timer = threading.Timer(timeout, stop) if timeout else None
     try:
-        finished = subprocess.run(
-            [tool, *arguments],
-            cwd=cwd,
-            env=environment,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE if capture else None,
-            stderr=subprocess.PIPE if capture else None,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise CommandFailedError(
-            tool, arguments[0], -1, "Timeout", f"no end in {timeout} s"
-        ) from exc
-    if finished.returncode != 0:
-        message = (finished.stderr or "").strip()[-2000:] if capture else "see the output above"
-        raise CommandFailedError(tool, arguments[0], finished.returncode, None, message)
-    return finished.stdout or ""
+        if timer is not None:
+            timer.start()
+        if process.stdout is not None:
+            for line in process.stdout:
+                _show_child_lines(line, shown)
+        returncode = process.wait()
+    finally:
+        if timer is not None:
+            timer.cancel()
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        if process.stdout is not None:
+            process.stdout.close()
+    if timed_out.is_set():
+        raise CommandFailedError(tool, arguments[0], -1, "Timeout", f"no end in {timeout} s")
+    if returncode != 0:
+        raise CommandFailedError(tool, arguments[0], returncode, None, "see the lines above")
+    return ""
 
 
 def docker_login_to_ecr(aws: Aws, registry: str) -> None:
@@ -309,6 +415,7 @@ def docker_login_to_ecr(aws: Aws, registry: str) -> None:
             stdin=producer.stdout,
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=120,
             check=False,
         )
@@ -322,9 +429,7 @@ def docker_login_to_ecr(aws: Aws, registry: str) -> None:
             "aws", "ecr get-login-password", producer.returncode, code, message
         )
     if consumer.returncode != 0:
-        raise CommandFailedError(
-            "docker", "login", consumer.returncode, None, consumer.stderr.strip()[-500:]
-        )
+        raise CommandFailedError("docker", "login", consumer.returncode, None, consumer.stderr)
 
 
 def wait_until(

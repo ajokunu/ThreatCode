@@ -4,13 +4,20 @@ The order is the same for both:
 
 1. the checks of ``guard``: acknowledgment flag, named profile, Region, run id;
 2. read-only preflight: the tools exist, the caller is not the account root,
-   and what of this run already exists;
-3. the plan and the estimated cost are printed;
-4. a line typed at a terminal confirms; nothing has been changed before it;
-5. the repositories are created, the image of the proof agent is built and
+   the Region and the account are those of the run record if the run has one,
+   what of this run already exists, and what else the account holds that the
+   vulnerable shared role would reach. A deploy into an account that is not
+   empty in that sense is refused unless a second flag says so;
+3. the plan, the estimated cost and the time the run is to be torn down by
+   are printed;
+4. the run id, typed at a terminal, confirms; nothing has been changed before
+   it;
+5. the run record is written: account (as a digest), Region, run id, expiry;
+6. the repositories are created, the image of the proof agent is built and
    pushed, and then everything else is created. A runtime cannot be created
-   before its image exists, which is why there are two steps;
-6. the two lab secrets get their marker text, which is not a secret.
+   before its image exists, which is why there are two steps. Every resource
+   gets the tag ``ExpiresUtc``;
+7. the two lab secrets get their marker text, which is not a secret.
 
 With Terraform the plan in step 3 is the output of ``terraform plan``, which
 reads from AWS and changes nothing. Terraform runs in a copy of the
@@ -29,16 +36,21 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Final
 
-from labkit import costs, guard, inventory, naming, runner, scrub, teardown
+from labkit import costs, guard, inventory, naming, record, runner, scrub, teardown
 from labkit.lab import KIT_DIR
 from labkit.runner import Aws, CommandFailedError
 
 Say = Callable[[str], None]
-Confirm = Callable[[str], None]
+Confirm = Callable[[str, str], None]
+"""Takes the run id and what is about to be done; raises ``guard.Refusal`` if not confirmed."""
+
+NOT_EMPTY_FLAG: Final = "--i-accept-that-this-account-holds-other-resources"
 
 _STACK_TIMEOUT_SECONDS: Final = 3600
 _IMAGE_TAG = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 PLAN_FILE: Final = "lab.tfplan"
+NO_COLOR: Final = "-no-color"
+"""Terraform must not write terminal control sequences: its lines are shown as text."""
 
 
 def check_image_tag(tag: str) -> str:
@@ -62,9 +74,10 @@ def preflight(
     for tool in tools:
         runner.require_tool(tool)
     aws = Aws(settings.profile, settings.region, allow_changes=True)
-    caller = guard.caller_from_answer(aws.run("sts", "get-caller-identity"))
+    caller = guard.identify(aws.run("sts", "get-caller-identity"))
     guard.refuse_root(caller)
-    say(f"Profile {settings.profile}: an IAM {caller.kind}, {caller.account_hint}.")
+    # The one line that says which account this is: its last four digits, and no name
+    say(f"The profile is an IAM {caller.kind}, {caller.account_hint}.")
     say(f"Region {settings.region}, run id {settings.run_id}.")
     return aws, caller
 
@@ -83,28 +96,137 @@ def _describe_existing(existing: inventory.Inventory, say: Say) -> None:
             say(f"  {item.kind}  {item.name}")
 
 
-def print_plan(settings: guard.Settings, variant: str, dialect: str, say: Say) -> None:
+_KIND_WORDS: Final = {
+    inventory.RUNTIME: "AgentCore runtimes",
+    inventory.MEMORY: "AgentCore memories",
+    inventory.INTERPRETER: "custom AgentCore code interpreters",
+    inventory.REPOSITORY: "ECR repositories",
+}
+
+
+def require_dedicated_account(
+    collector: inventory.Collector, settings: guard.Settings, not_empty: bool, say: Say
+) -> None:
+    """Refuse an account and Region that hold what the vulnerable shared role would reach.
+
+    The shared role of the vulnerable stack is written the way the starter
+    toolkit wrote it: its statements name every memory, every runtime, every
+    code interpreter and every repository of the account in the Region. The
+    permissions boundary of the lab roles confines them to the lab's own names,
+    but a lab that proves over-permission belongs in an account where a mistake
+    in that boundary costs nothing. So the account is looked at, not taken on
+    trust: only counts are shown, never names.
+    """
+    try:
+        others = collector.others()
+    except runner.CommandFailedError as exc:
+        raise guard.Refusal(
+            f"could not look at what else this account holds ({exc.shown_code}); the lab "
+            "identity needs the permissions in iam/lab-operator-policy.json"
+        ) from exc
+    present = {kind: count for kind, count in others.items() if count}
+    if not present:
+        say(
+            f"This account holds no AgentCore runtime, memory or custom code interpreter and "
+            f"no ECR repository in {settings.region} that is not the lab's."
+        )
+        return
+    say("")
+    say(f"This account is NOT empty in {settings.region}. It holds, beside the lab:")
+    for kind, count in sorted(present.items()):
+        say(f"  {count} {_KIND_WORDS[kind]}")
+    say("The lab is meant for a dedicated account that holds nothing else.")
+    if not not_empty:
+        raise guard.Refusal(
+            f"this account holds resources in {settings.region} that are not the lab's and "
+            "that the vulnerable shared role names in its statements. Use a dedicated, empty "
+            f"account. To deploy here all the same, read the warning and pass {NOT_EMPTY_FLAG}."
+        )
+    say(f"{NOT_EMPTY_FLAG} was given: going on.")
+
+
+BOUNDARY_FILE: Final = KIT_DIR / "iam" / "lab-permissions-boundary.json"
+
+
+def require_boundary(aws: Aws, caller: guard.Caller, say: Say) -> None:
+    """Refuse to deploy unless the permissions boundary exists and is the one this kit ships.
+
+    Every lab role names the boundary, and the lab identity may only create
+    roles that carry it. What it is worth depends on what the policy in the
+    account says, so that is read and compared, not assumed.
+    """
+    arn = f"arn:{caller.partition}:iam::{caller.account}:policy/{naming.BOUNDARY_POLICY_NAME}"
+    try:
+        policy = aws.run("iam", "get-policy", "--policy-arn", arn)
+        version = (policy.get("Policy") or {}).get("DefaultVersionId")
+        if not isinstance(version, str) or not version:
+            raise guard.Refusal("iam get-policy answered in a form this script does not know")
+        answer = aws.run("iam", "get-policy-version", "--policy-arn", arn, "--version-id", version)
+    except CommandFailedError as exc:
+        if exc.not_found:
+            raise guard.Refusal(
+                f"the permissions boundary {naming.BOUNDARY_POLICY_NAME} does not exist in this "
+                "account. An administrator creates it once, from "
+                "iam/lab-permissions-boundary.json; see iam/README.md. Nothing was changed."
+            ) from exc
+        raise guard.Refusal(
+            f"could not read the permissions boundary {naming.BOUNDARY_POLICY_NAME} "
+            f"({exc.shown_code}); the lab identity needs the permissions in "
+            "iam/lab-operator-policy.json. Nothing was changed."
+        ) from exc
+    document = (answer.get("PolicyVersion") or {}).get("Document")
+    shipped = json.loads(BOUNDARY_FILE.read_text(encoding="utf-8"))
+    if document != shipped:
+        raise guard.Refusal(
+            f"the permissions boundary {naming.BOUNDARY_POLICY_NAME} in this account is not the "
+            "one this kit ships in iam/lab-permissions-boundary.json. Ask an administrator to "
+            "set it to that file. Nothing was changed."
+        )
+    say(
+        f"The permissions boundary {naming.BOUNDARY_POLICY_NAME} exists and is the one this "
+        "kit ships."
+    )
+
+
+def print_plan(
+    settings: guard.Settings, variant: str, dialect: str, planned: record.RunRecord, say: Say
+) -> None:
     say("")
     say(f"PLAN: deploy the {variant} stack with {dialect}.")
     say(costs.render_plan(variant, settings.names.prefix))
     say(
-        f"Every resource is tagged {naming.PROJECT_TAG_KEY}={naming.PROJECT_TAG_VALUE} and "
-        f"{naming.RUN_TAG_KEY}={settings.run_id}."
+        f"Every resource is tagged {naming.PROJECT_TAG_KEY}={naming.PROJECT_TAG_VALUE}, "
+        f"{naming.RUN_TAG_KEY}={settings.run_id} and "
+        f"{naming.EXPIRY_TAG_KEY}={planned.expires_utc}."
+    )
+    say(
+        f"Every role carries the permissions boundary {naming.BOUNDARY_POLICY_NAME}, which "
+        "confines it to resources with the lab's names."
     )
     if variant == "vulnerable":
         say("")
-        say("WARNING: the vulnerable stack is deliberately over-permissioned. Its shared role")
-        say("can read every AgentCore memory, invoke every AgentCore runtime and pull every")
-        say("ECR image of this account in this Region. Use a sandbox account that holds")
-        say("nothing else there, and tear the stack down the same day.")
+        say("WARNING: the vulnerable stack is deliberately over-permissioned. The statements of")
+        say("its shared role, which are those the starter toolkit shipped, name every resource")
+        say("of this account in this Region: read and WRITE every AgentCore memory, DELETE its")
+        say("events and memory records (DeleteEvent, DeleteMemoryRecord), invoke every AgentCore")
+        say("runtime, start sessions on, create and DELETE any code interpreter")
+        say("(DeleteCodeInterpreter), and pull every ECR image. Any principal of the account")
+        say("that may run a command in a lab runtime acts with that role. The permissions")
+        say("boundary withholds the three delete actions and everything outside the lab's names;")
+        say("that is a second fence, not a reason to deploy next to anything that matters.")
+        say("Use a dedicated account that holds nothing else, and tear the stack down the same")
+        say("day.")
     say("")
     say(costs.render_cost())
     say("")
-    say(f"Files of this run are kept in {settings.run_dir}")
+    say(f"This run is to be torn down by {planned.expires_utc} (UTC).")
+    say("After that, every lab script says that it is overdue, until a teardown finds nothing.")
+    say("Put a reminder for that time into your calendar now.")
+    say(f"Files of this run are kept in {guard.shown_path(settings.run_dir)}")
 
 
 def _confirm_deploy(settings: guard.Settings, variant: str, confirm: Confirm) -> None:
-    confirm(f"deploy {settings.run_id} {variant}")
+    confirm(settings.run_id, f"deploy the {variant} stack")
 
 
 def build_and_push(
@@ -130,11 +252,12 @@ def build_and_push(
             *tags,
             str(KIT_DIR),
         ],
+        show=say,
     )
     runner.docker_login_to_ecr(aws, registry)
     try:
         for reference in references:
-            runner.run_tool("docker", ["push", reference])
+            runner.run_tool("docker", ["push", reference], show=say)
     finally:
         try:
             runner.run_tool("docker", ["logout", registry], capture=True)
@@ -159,10 +282,13 @@ def put_secret_markers(aws: Aws, settings: guard.Settings, say: Say) -> None:
     say("Stored the marker text in the two lab secrets.")
 
 
-def _after(settings: guard.Settings, variant: str, dialect: str, say: Say) -> None:
+def _after(
+    settings: guard.Settings, variant: str, dialect: str, planned: record.RunRecord, say: Say
+) -> None:
     say("")
     say(f"The {variant} stack of run {settings.run_id} is deployed with {dialect}.")
     say(f"It costs about ${costs.idle_usd_per_hour():.4f} per hour while it exists.")
+    say(f"It is to be torn down by {planned.expires_utc}; bin/overdue.sh lists it until then.")
     say("Next: the proofs in proofs/, then bin/record-collector.sh, then the teardown.")
     say("To stop at any time: bin/panic-teardown.sh with the same profile, Region and run id.")
 
@@ -175,13 +301,45 @@ def _failed(exc: Exception, say: Say) -> int:
     return guard.EXIT_FAILED
 
 
+def _prepare(
+    settings: guard.Settings,
+    variant: str,
+    dialect: str,
+    tools: tuple[str, ...],
+    hours: int,
+    not_empty: bool,
+    say: Say,
+) -> tuple[Aws, guard.Caller, inventory.Inventory, record.RunRecord]:
+    """Everything a deploy does before it shows its plan. Reads only."""
+    aws, caller = preflight(settings, tools, say)
+    existing_record = record.pin(settings, caller)
+    require_boundary(aws, caller, say)
+    collector = inventory.Collector(aws, settings.names)
+    existing = collector.collect()
+    _describe_existing(existing, say)
+    require_dedicated_account(collector, settings, not_empty, say)
+    planned = record.planned(settings, caller, existing_record, dialect, variant, hours)
+    if existing_record is not None and existing_record.active:
+        say(
+            f"This run has a record: first deployed {existing_record.created_utc}; its time "
+            "to be torn down by stays as it was set then."
+        )
+    return aws, caller, existing, planned
+
+
 # ---------------------------------------------------------------------------
 # CloudFormation
 # ---------------------------------------------------------------------------
 
 
 def _cloudformation_deploy(
-    aws: Aws, settings: guard.Settings, variant: str, image_tag: str, *, runtimes: bool
+    aws: Aws,
+    settings: guard.Settings,
+    variant: str,
+    image_tag: str,
+    expires_utc: str,
+    *,
+    runtimes: bool,
 ) -> None:
     aws.run(
         "cloudformation",
@@ -199,6 +357,8 @@ def _cloudformation_deploy(
         "--tags",
         f"{naming.PROJECT_TAG_KEY}={naming.PROJECT_TAG_VALUE}",
         f"{naming.RUN_TAG_KEY}={settings.run_id}",
+        # On the stack, and through it on every resource of the stack
+        f"{naming.EXPIRY_TAG_KEY}={expires_utc}",
         "--no-fail-on-empty-changeset",
         timeout=_STACK_TIMEOUT_SECONDS,
         text_output=True,
@@ -210,16 +370,19 @@ def deploy_cloudformation(
     variant: str,
     image_tag: str,
     *,
+    hours: int = record.DEFAULT_EXPIRY_HOURS,
+    not_empty: bool = False,
     say: Say = guard.say,
     confirm: Confirm = guard.confirm,
 ) -> int:
-    aws, caller = preflight(settings, ("aws", "docker"), say)
-    existing = inventory.collect(aws, settings.names)
-    _describe_existing(existing, say)
-    print_plan(settings, variant, "CloudFormation", say)
+    aws, caller, existing, planned = _prepare(
+        settings, variant, "cloudformation", ("aws", "docker"), hours, not_empty, say
+    )
+    print_plan(settings, variant, "CloudFormation", planned, say)
     say("Steps: create the stack without runtimes, push the image, add the runtimes.")
     _confirm_deploy(settings, variant, confirm)
-    guard.prepare_run_dir(settings)
+    # From here on something may exist: the record says where, before anything is created
+    record.save(settings, planned)
     try:
         if existing.of_kind(inventory.RUNTIME):
             # Creating "without runtimes" would delete the ones that exist
@@ -228,15 +391,20 @@ def deploy_cloudformation(
         else:
             say("")
             say("Step 1 of 3: the stack without runtimes. This takes a few minutes.")
-            _cloudformation_deploy(aws, settings, variant, image_tag, runtimes=False)
+            _cloudformation_deploy(
+                aws, settings, variant, image_tag, planned.expires_utc, runtimes=False
+            )
         build_and_push(aws, caller, settings, image_tag, say)
         say("")
         say("Last step: the complete stack. This takes several minutes.")
-        _cloudformation_deploy(aws, settings, variant, image_tag, runtimes=True)
+        _cloudformation_deploy(
+            aws, settings, variant, image_tag, planned.expires_utc, runtimes=True
+        )
         put_secret_markers(aws, settings, say)
     except (CommandFailedError, runner.ToolMissingError) as exc:
         return _failed(exc, say)
-    _after(settings, variant, "CloudFormation", say)
+    record.mark(settings, record.DEPLOYED)
+    _after(settings, variant, "CloudFormation", planned, say)
     return guard.EXIT_OK
 
 
@@ -247,8 +415,7 @@ def deploy_cloudformation(
 
 def prepare_terraform_directory(settings: guard.Settings, variant: str) -> Path:
     """Copy the configuration of ``variant`` into the run directory, keeping the state there."""
-    work = guard.prepare_run_dir(settings) / "terraform"
-    work.mkdir(mode=0o700, exist_ok=True)
+    work = guard.private_dir(settings, "terraform")
     for stale in work.glob("*.tf"):
         stale.unlink()
     for source in sorted((KIT_DIR / "terraform" / variant).glob("*.tf")):
@@ -256,14 +423,17 @@ def prepare_terraform_directory(settings: guard.Settings, variant: str) -> Path:
     return work
 
 
-def scrubbed_plan(plan_json: str, caller: guard.Caller) -> str:
+def scrubbed_plan(plan_json: str, caller: guard.Caller, settings: guard.Settings) -> str:
     """The plan as JSON for the scanner, without the account, the caller or the profile name."""
     plan = json.loads(plan_json)
     variables = plan.get("variables") if isinstance(plan, dict) else None
     if isinstance(variables, dict) and isinstance(variables.get("aws_profile"), dict):
         variables["aws_profile"]["value"] = "lab-profile"
     scrubber = scrub.Scrubber(
-        account=caller.account, caller_texts=caller.identifying_texts(), mode=scrub.FIXTURE
+        account=caller.account,
+        caller_texts=caller.identifying_texts(),
+        mode=scrub.FIXTURE,
+        known=settings.known_texts(),
     )
     return scrubber.render(plan)
 
@@ -273,28 +443,33 @@ def deploy_terraform(
     variant: str,
     image_tag: str,
     *,
+    hours: int = record.DEFAULT_EXPIRY_HOURS,
+    not_empty: bool = False,
     say: Say = guard.say,
     confirm: Confirm = guard.confirm,
 ) -> int:
-    aws, caller = preflight(settings, ("aws", "docker", "terraform"), say)
-    existing = inventory.collect(aws, settings.names)
-    _describe_existing(existing, say)
+    aws, caller, _, planned = _prepare(
+        settings, variant, "terraform", ("aws", "docker", "terraform"), hours, not_empty, say
+    )
     work = prepare_terraform_directory(settings, variant)
-    variables = teardown.terraform_variables(settings, image_tag)
+    variables = teardown.terraform_variables(settings, image_tag, planned.expires_utc)
     say("")
-    say(f"Terraform runs in {work}; its state stays there.")
+    say(f"Terraform runs in {guard.shown_path(work)}; its state stays there.")
     try:
-        runner.run_tool("terraform", ["init", "-input=false"], cwd=work)
-        runner.run_tool("terraform", ["validate"], cwd=work)
+        runner.run_tool("terraform", ["init", "-input=false", NO_COLOR], cwd=work, show=say)
+        runner.run_tool("terraform", ["validate", NO_COLOR], cwd=work, show=say)
         runner.run_tool(
-            "terraform", ["plan", "-input=false", *variables, f"-out={PLAN_FILE}"], cwd=work
+            "terraform",
+            ["plan", "-input=false", NO_COLOR, *variables, f"-out={PLAN_FILE}"],
+            cwd=work,
+            show=say,
         )
         plan_json = runner.run_tool(
             "terraform", ["show", "-json", PLAN_FILE], cwd=work, capture=True
         )
         scrub.write_private(
-            settings.run_dir / "scan-inputs" / f"terraform-plan.{variant}.json",
-            scrubbed_plan(plan_json, caller),
+            guard.private_dir(settings, "scan-inputs") / f"terraform-plan.{variant}.json",
+            scrubbed_plan(plan_json, caller, settings),
         )
     except (CommandFailedError, runner.ToolMissingError, scrub.ScrubError, ValueError) as exc:
         say("")
@@ -302,10 +477,13 @@ def deploy_terraform(
         return guard.EXIT_FAILED
     finally:
         (work / PLAN_FILE).unlink(missing_ok=True)  # it holds the account id; the plan is re-made
-    print_plan(settings, variant, "Terraform", say)
-    say("The Terraform plan above is what will be applied, in two steps: the repositories,")
-    say("then, after the image is pushed, everything else.")
+    print_plan(settings, variant, "Terraform", planned, say)
+    say("The Terraform plan above shows everything that will be created. It is applied in two")
+    say("steps, and Terraform plans again for each: the repositories, then, after the image is")
+    say("pushed, everything else.")
     _confirm_deploy(settings, variant, confirm)
+    # From here on something may exist: the record says where, before anything is created
+    record.save(settings, planned)
     try:
         say("")
         say("Step 1 of 3: the two repositories.")
@@ -315,20 +493,26 @@ def deploy_terraform(
                 "apply",
                 "-input=false",
                 "-auto-approve",
+                NO_COLOR,
                 "-target=aws_ecr_repository.agent_a",
                 "-target=aws_ecr_repository.agent_b",
                 *variables,
             ],
             cwd=work,
+            show=say,
         )
         build_and_push(aws, caller, settings, image_tag, say)
         say("")
         say("Last step: everything else. This takes several minutes.")
         runner.run_tool(
-            "terraform", ["apply", "-input=false", "-auto-approve", *variables], cwd=work
+            "terraform",
+            ["apply", "-input=false", "-auto-approve", NO_COLOR, *variables],
+            cwd=work,
+            show=say,
         )
         put_secret_markers(aws, settings, say)
     except (CommandFailedError, runner.ToolMissingError) as exc:
         return _failed(exc, say)
-    _after(settings, variant, "Terraform", say)
+    record.mark(settings, record.DEPLOYED)
+    _after(settings, variant, "Terraform", planned, say)
     return guard.EXIT_OK

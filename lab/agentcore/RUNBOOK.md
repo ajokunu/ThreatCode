@@ -1,32 +1,56 @@
 # AgentCore proof lab: runbook
 
 This lab exists to show that every attack path ThreatCode reports for an AgentCore deployment is real, and that the fixed configuration denies each one.
-It deploys two small stacks into your own sandbox AWS account, drives each reported path from inside an agent runtime, and records what happened.
+It deploys two small stacks into your own AWS account, drives each reported path from inside an agent runtime, and records what happened.
 The kit was authored without being run: no script in it has been executed against AWS, and no Terraform command has been run on its configurations.
-Read "What is not yet known" before the first run.
+Read "Decide before the first run" and "What is not yet known" before the first run.
 
 ## Safety rules the scripts enforce
 
 - A script that creates, changes or deletes anything refuses to start without `--i-understand-this-creates-billable-resources`.
-- Every script needs `--profile NAME`, `--region REGION` and `--run-id ID`; none has a default.
+- Every script but `bin/overdue.sh` needs `--profile NAME`, `--region REGION` and `--run-id ID`; none has a default.
 - The profile named `default` is refused, and so is the account root.
 - `AWS_PROFILE` and credentials in the environment are never used: the scripts start `aws`, `terraform` and `docker` with an environment built from a short allowlist.
-- A deploy prints its plan and its estimated cost and then waits for a line typed at a terminal; input from a pipe is refused.
-- A delete is only ever issued for a resource whose name starts with `tc_aclab_<run id>_`.
-- Nothing is written into the git tree: transcripts, recordings and Terraform state go to `~/threatcode-lab-runs/agentcore/<run id>/`, and a directory inside a git work tree is refused.
+- A deploy refuses an account that holds AgentCore runtimes, memories, custom code interpreters or ECR repositories that are not the lab's, unless `--i-accept-that-this-account-holds-other-resources` is given as well.
+- A deploy refuses to start unless the permissions boundary `tc_aclab_permissions_boundary` exists in the account and is the one this kit ships.
+- A deploy prints its plan, its estimated cost and the time the run is to be torn down by, and then waits for the run id typed at a terminal; input from a pipe is refused, and the prompt does not show what to type.
+- A deploy writes a run record before it changes anything, and every later script for that run id refuses a Region or an account other than the recorded one.
+- A delete is only ever issued for a resource that has a name the lab creates and carries both tags of the run; a stack is deleted only if it carries the tags too.
+- Nothing a script or one of its child processes prints reaches the terminal unscrubbed, and nothing is written into the git tree: transcripts, recordings and Terraform state go to `~/threatcode-lab-runs/agentcore/<run id>/`, and a directory inside a git work tree, directly or through a symbolic link, is refused.
+
+## Decide before the first run
+
+These are your decisions; no script makes them for you.
+
+1. The account: a dedicated account that holds nothing else.
+   The statements of the vulnerable stack's shared role name every AgentCore memory, runtime and code interpreter and every ECR repository of the account in the Region.
+   The scripts check that the account is empty in that sense, and the permissions boundary confines the lab roles to the lab's own names, but neither is a reason to deploy next to anything that matters.
+2. The Region: one where AgentCore Runtime, Memory and Code Interpreter are available.
+   The run record pins the run to it.
+3. The profile: a named profile for the lab identity, with short-lived credentials, and not root.
+   Give it a neutral name: the scripts never print it, but your shell history does.
+4. A budget alert on the account, set before the deploy, at a few dollars.
+   The lab costs cents; an alert is for the day something is left running.
+5. The window: deploy, prove and tear down on the same day.
+   Choose the hours with `--expires-in-hours`, from 1 to 24; the default is 12.
+   Put the time the deploy prints into your calendar.
+6. Who types the confirmation.
+   The typed run id is the one step that is meant to be done by a person who has read the plan on the screen, not by a program that drives the scripts.
+7. Whether the permissions boundary on the lab roles is acceptable for what you want to show.
+   See "The permissions boundary and the scanner" below: the boundary changes what the scanner reports for the lab templates.
 
 ## Prerequisites
 
-1. A sandbox AWS account that holds nothing else in the Region you choose.
-   The vulnerable stack's shared role can read every AgentCore memory, invoke every AgentCore runtime and pull every ECR image of that account in that Region.
-2. A Region where AgentCore Runtime, Memory and Code Interpreter are available.
-3. The lab identity: an IAM role or user with `iam/lab-operator-policy.json` attached, and an AWS CLI profile for it that is not named `default`.
-   `iam/README.md` explains the policy and why neither root nor an administrator is needed.
-4. AWS CLI version 2, recent enough to know `bedrock-agentcore invoke-agent-runtime` and `bedrock-agentcore-control list-agent-runtimes`.
-5. Docker with buildx, able to build `linux/arm64` images.
-6. Python 3.10 or newer on PATH for the scripts; they install nothing.
-7. For the Terraform half: Terraform 1.9 or newer, and network access to the Terraform registry for the AWS provider 6.73.0.
-8. An interactive terminal.
+1. The dedicated account of decision 1.
+2. The Region of decision 2.
+3. Done once by an administrator of that account: the managed policy `tc_aclab_permissions_boundary`, created from `iam/lab-permissions-boundary.json`, and the lab identity, an IAM role or user with `iam/lab-operator-policy.json` attached.
+   `iam/README.md` has the steps and explains both policies.
+4. An AWS CLI profile for the lab identity that is not named `default`.
+5. AWS CLI version 2, recent enough to know `bedrock-agentcore invoke-agent-runtime` and `bedrock-agentcore-control list-agent-runtimes`.
+6. Docker with buildx, able to build `linux/arm64` images.
+7. Python 3.10 or newer on PATH for the scripts; they install nothing.
+8. For the Terraform half: Terraform 1.9 or newer, and network access to the Terraform registry for the AWS provider 6.73.0.
+9. An interactive terminal.
 
 ## What each stack creates
 
@@ -39,11 +63,17 @@ Both stacks create the same resources under the same names, except for the agent
 - Two Secrets Manager secrets, `_interpreter_secret` and `_passrole_secret`, each holding a marker text that is not a secret.
 - The role `_passrole_target_role`, which trusts AgentCore and is attached to nothing.
 - Vulnerable stack only: one role `_shared_role` for both agents.
-  It carries the four cross-agent statements the starter toolkit originally shipped (image pulls on `repository/*`, eleven memory actions on `memory/*`, interpreter actions on three ARN patterns, invoke on `runtime/*`), what AWS documents for any runtime's role, and two lab additions: `InvokeAgentRuntimeCommand` on the two lab runtimes, and `CreateCodeInterpreter` with `iam:PassRole` on the pass-role target role.
+  It carries the four cross-agent statements the starter toolkit originally shipped (image pulls on `repository/*`, eleven memory actions on `memory/*`, nine interpreter actions on three ARN patterns, invoke on `runtime/*`), what AWS documents for any runtime's role, and two lab additions: `InvokeAgentRuntimeCommand` on the two lab runtimes, and `CreateCodeInterpreter` with `iam:PassRole` on the pass-role target role.
+  The toolkit's statements include `DeleteEvent`, `DeleteMemoryRecord` and `DeleteCodeInterpreter`; they are kept as the toolkit wrote them, because the role is what the scanner reads, and the permissions boundary withholds them.
 - Fixed stack only: one role per agent, `_agent_a_role` and `_agent_b_role`, each scoped by reference to its own repository, memory and log groups.
 
-Every resource carries the tags `Project=threatcode-agentcore-lab` and `RunId=<run id>`.
-AgentCore creates one log group per runtime by itself; it cannot be tagged at creation, and the teardown deletes it by name.
+Every role carries the permissions boundary `tc_aclab_permissions_boundary`.
+Every resource carries the tags `Project=threatcode-agentcore-lab`, `RunId=<run id>` and `ExpiresUtc=<the time the run is to be torn down by>`.
+AgentCore creates one log group per runtime by itself; it cannot be tagged at creation, and the teardown deletes it by its name, which is that of the runtime.
+
+Outside the lab, and left in place: with the first runtime of an account AWS creates the service-linked role `AWSServiceRoleForBedrockAgentCoreRuntimeIdentity`.
+It is account-wide, costs nothing, belongs to no run, and can only be deleted when the account has no runtime at all.
+The inventory mentions it in a note and never counts it as a leftover.
 
 ## The proof agent
 
@@ -53,6 +83,7 @@ A prompt names one AWS call from a fixed list of eleven, with parameters that mu
 That is an honest model of an injected agent: what matters is which calls the role permits, not how the injection got in.
 The agent cannot be given code, a command, a payload or another service through the prompt, and its answers never contain a credential, a signed URL or a secret value.
 It is a container and not a zip deployment because the stack under test has one ECR repository per agent, referenced by the runtime, and the image pull proof needs a real image in the other agent's repository.
+Its base image is pinned by digest and `boto3` by version, in `agent/Dockerfile` and `requirements.txt`.
 
 ## What it costs
 
@@ -72,6 +103,37 @@ These are estimates; nothing has been timed.
 - Teardown: 5 to 15 minutes.
 - The whole verification, both stacks in both dialects: half a day with reading the results.
 
+## The run record, the expiry and the reminder
+
+A deploy writes `run.json` into the run directory when you have typed the run id, before it creates anything.
+It holds the run id, the Region, the dialect and the stack, when the run was deployed, when it is to be torn down by, and the account as a salted, slow digest; the account id itself is not written.
+Every later script for that run id asks AWS who the caller is and refuses unless the account is the recorded one and `--region` is the recorded Region.
+IAM roles are global and the rest of the lab lives in one Region, so without that check a teardown started with another Region would delete the roles, find nothing else, and call the run gone.
+
+A script for a run id that has no record can only speak for the Region it was given.
+The inventory then ends with exit code 5 instead of 0 when it finds nothing, and a teardown refuses unless you pass `--no-run-record`, and then also ends with 5 at best.
+Use `--no-run-record` only when the record is lost, and then look in the Region the run was deployed to.
+
+The time the run is to be torn down by is fixed at the first deploy of a run id; applying the fixed stack does not move it.
+Once it has passed, every lab script, whatever run it was started for, prints lines that begin with `OVERDUE` until a teardown or an inventory finds nothing left.
+`bin/overdue.sh` lists every run this machine has a record of that is not recorded as torn down; it takes no profile and asks AWS nothing, so it can be run at any time.
+
+```bash
+bin/overdue.sh; echo "exit code: $?"
+```
+
+Exit code 0 means no recorded run is still deployed, 3 means at least one is, 1 means a record could not be read.
+A record says what this machine deployed, not what exists now: after a teardown by hand in the console, run the inventory, which updates the record.
+
+## What the terminal shows
+
+Everything a script shows goes through the scrubber: its own lines, the lines of `docker` and `terraform`, and every error message.
+The account id, the caller and its names are removed, and whatever is left is kept only where it is known to be harmless: a word that stands in the kit's own files, a number, a date, a name of the lab.
+Everything else is shown as `<withheld>`.
+So a line of Terraform may read `+ <withheld> = (known after apply)` where an attribute name is not one the lab uses, and a container layer id is withheld.
+Lines relayed from a child process start with four spaces and a bar.
+The one line that tells you which account you are in is the first one of a deploy: it gives the kind of identity and the last four digits of the account id.
+
 ## The commands, in order
 
 Run them from `lab/agentcore`.
@@ -82,22 +144,25 @@ LAB=(--profile tc-lab --region us-west-2 --run-id r1a)
 ACK=--i-understand-this-creates-billable-resources
 ```
 
-### 0. Confirm nothing of this run exists
+### 0. See what this machine and the account already hold
 
 ```bash
-bin/inventory.sh "${LAB[@]}"
+bin/overdue.sh
+bin/inventory.sh "${LAB[@]}"; echo "exit code: $?"
 ```
 
-It is read-only and must exit 0.
+Before the first deploy of a run id there is no run record, so the inventory must end with exit code 5: nothing found, and nothing confirmed.
+Exit code 3 means the run id is already in use; choose another, or tear it down first.
 
 ### 1. Deploy the vulnerable stack with CloudFormation
 
 ```bash
-bin/deploy-cloudformation.sh "${LAB[@]}" --stack vulnerable $ACK
+bin/deploy-cloudformation.sh "${LAB[@]}" --stack vulnerable --expires-in-hours 8 $ACK
 ```
 
-It prints who the profile is, the plan and the cost, and asks you to type `deploy r1a vulnerable`.
-Then it creates the stack without runtimes, builds and pushes the image, adds the runtimes, and stores the marker text in the two secrets.
+It prints who the profile is, checks the permissions boundary and that the account is empty, prints the plan, the cost and the time the run is to be torn down by, and asks you to type the run id.
+Then it writes the run record, creates the stack without runtimes, builds and pushes the image, adds the runtimes, and stores the marker text in the two secrets.
+Put the time it printed into your calendar now.
 
 ### 2. Scan what was deployed
 
@@ -108,6 +173,7 @@ threatcode scan lab/agentcore/cloudformation/vulnerable.yml --format json --outp
 ```
 
 The paths the scan reports are the ones the proofs in step 3 must reproduce.
+Read "The permissions boundary and the scanner" first.
 
 ### 3. Run the seven proofs
 
@@ -121,6 +187,7 @@ Each proof runs in both directions, agent A against agent B and the reverse; `--
 A proof exits 0 when every step ended as expected for the stack.
 It exits 4 when a call was denied that should have succeeded, or succeeded where a denial was expected.
 It exits 1 when it could not run, or when a call ended in an error that is neither, such as throttling; that shows nothing about the path, so run the proof again.
+A denial that names the permissions boundary as its reason also counts as such an error: it says nothing about the role's own policy, and the transcript says so.
 On the vulnerable stack an exit code of 4 means a reported path could not be performed: keep the transcript, it is a false positive and becomes a regression fixture.
 
 ### 4. Record for the collector
@@ -163,18 +230,33 @@ It ends with the inventory and exits 0 only when nothing remains.
 
 ```bash
 bin/inventory.sh "${LAB[@]}"; echo "exit code: $?"
+bin/overdue.sh; echo "exit code: $?"
 ```
 
-Exit code 0 means nothing of the run exists and every place could be looked at.
+Exit code 0 means nothing of the run exists, every place could be looked at, and the Region and the account are the ones the run record names.
 Exit code 3 means something remains, and it is listed.
-Any other code means the inventory could not look everywhere, which is not a confirmation.
+Exit code 5 means nothing was found but there is no run record, which is not a confirmation.
+Any other code means the inventory could not look everywhere, which is not a confirmation either.
+Look at the bill of the account the next day.
 
 ### 9. The Terraform half
 
 Repeat steps 0 to 8 with `bin/deploy-terraform.sh` and `bin/teardown-terraform.sh`, with a new run id or the same one after step 8 passed.
-The deploy shows the output of `terraform plan` before it asks for the confirmation, and writes a scrubbed copy of the plan as JSON to `scan-inputs/terraform-plan.<stack>.json` in the run directory.
+The deploy shows the output of `terraform plan`, scrubbed, before it asks for the confirmation, and writes a scrubbed copy of the plan as JSON to `scan-inputs/terraform-plan.<stack>.json` in the run directory.
 Scan that file in step 2 instead of the template.
 Run `bin/record-collector.sh` before the teardown: it also keeps a scrubbed copy of the Terraform state.
+
+## What to watch during the first run
+
+- The identity line: "The profile is an IAM assumed-role, account ending in" and four digits.
+  Stop if they are not the digits of the dedicated account.
+- The first AccessDenied.
+  The operator policy was written from the documentation and has never been used; a denial names an action, and `iam/README.md` says what to do with it.
+- The names of the log groups and workload identities AgentCore creates.
+  The inventory and the teardown expect them to start with the name of the runtime; if they do not, the teardown leaves them and the inventory after it lists nothing, so look for them once in the console.
+- The inventory after the teardown, in the Region of the run.
+  It must say that the Region is the one the run record names.
+- The bill of the next day, against `COSTS.md`.
 
 ## What each proof shows
 
@@ -197,36 +279,53 @@ They show that a denial comes from the role and not from a broken agent.
 A note on the runtime command proof on the vulnerable stack: both agents hold the same role there, so the command inside the other runtime runs as that same role.
 What the proof shows is the command running inside the other agent's container, which prints that agent's own name.
 
+## The permissions boundary and the scanner
+
+Every lab role names the permissions boundary, because the lab identity may only create and change roles that carry it; without it that identity could give a role any policy and hand it to AgentCore.
+The boundary allows what the proofs and a runtime need, on resources with the lab's names only, and withholds the three delete actions and the workload access token actions.
+It allows every call a proof makes, on both stacks, so a denial on the fixed stack comes from the fixed role and not from the boundary.
+
+The boundary is not part of the templates: an administrator creates it.
+The scanner therefore cannot read it, and treats what a role allows under a boundary as not certain.
+Measured on the branch this kit was written on: without the boundary the scan of `cloudformation/vulnerable.yml` reports seven threats, with it six, because the finding about workload tokens for any user id on the shared role is no longer certain.
+How the path findings read under a boundary could not be measured there; they were not wired yet.
+Decide whether that is what you want to show, or whether the scanner should be given the boundary document; the lab cannot do without the boundary as long as the lab identity is to stay short of an administrator.
+
 ## How to stop at any point
 
-- Before the typed confirmation of a deploy: press Ctrl-C or type anything else; nothing has been changed.
+- Before the typed confirmation of a deploy: press Ctrl-C or type anything else; nothing has been changed and no record was written.
 - At any time after that:
 
 ```bash
 bin/panic-teardown.sh "${LAB[@]}" $ACK
 ```
 
-It needs no template and no Terraform state.
-It asks CloudFormation to delete the stack if there is one, deletes every resource of the run by name and tag, waits, and ends with the inventory.
+It needs no template and no Terraform state, only the run record.
+It asks CloudFormation to delete the stack if there is one and it carries the tags of the run, deletes every resource that has a name the lab creates and carries the tags of the run, waits, and ends with the inventory.
+What merely has the prefix of the run in its name, or has a lab name without the tags, is listed, marked, and left alone; look at it yourself.
 If a script was interrupted, run the inventory first to see what exists, then the panic teardown.
 If the panic teardown itself cannot finish, the inventory lists what is left by name; delete those in the console and run the inventory again.
+If the run record is lost, pass `--no-run-record` and the Region the run was deployed to; the teardown then never reports a clean run, so check in the console.
 
 ## What is recorded, and where
 
 Everything is under `~/threatcode-lab-runs/agentcore/<run id>/`, readable by you only.
 
+- `run.json`: the run record.
+  It holds no identifier in clear, is written as it is, and is not meant to be published.
 - `transcripts/<stack>-<dialect>/<proof>-<time>.json`: one file per proof run, holding each prompt, each agent answer, what was expected and the verdict.
 - `collector/`: one file per read-only API answer about the lab's own resources, for the tests of the planned collector command, with an `index.json`.
   The operations are the list, get and describe calls of AgentCore, IAM, ECR, Secrets Manager and CloudFormation on resources of this run; a list answer is cut down to this run's entries before it is written; no secret is read.
 - `collector/terraform.tfstate.json`: the Terraform state, scrubbed, when the run used Terraform.
 - `scan-inputs/terraform-plan.<stack>.json`: the Terraform plan as JSON, scrubbed.
-- `terraform/`: Terraform's working copy and its state, not scrubbed; do not share it, and delete it after the teardown.
+- `terraform/`: Terraform's working copy and its state, written by Terraform itself and not scrubbed; do not share it, and delete it after the teardown.
 
-Before anything in the first four places is written it goes through the scrubber.
-It removes the account id, every text that names the caller, session names of assumed roles, access key ids, tokens, signed URL parameters, request ids, e-mail addresses and home directories, and then checks the result; if anything identifying is left, the file is not written.
+Before anything in the transcripts, the recordings and the scan inputs is written it goes through the scrubber, in two passes.
+The first removes the account id, every text that names the caller, session names of assumed roles, access key ids, tokens, signed URL parameters, request ids, e-mail addresses, home directories and any run of twelve or more digits.
+The second keeps only what is known to be harmless, as on the terminal, and writes `<withheld>` for the rest; then the result is checked, and if anything identifying is left, the file is not written.
 A transcript shows `<account>` where the account id stood; a recording shows `123456789012`, so that its ARNs stay ARNs.
 No proof prints or keeps a credential or a secret value: a proof that reads a secret asks for its name only.
-Read a transcript once before you publish it; a scrubber is a second line, not a guarantee.
+A value that is itself a plain word, or a name made of plain words, passes the second pass; read a transcript once before you publish it.
 
 ## What is not yet known
 
@@ -235,30 +334,34 @@ The first run settles them; note the answers.
 
 - Whether the Terraform configurations pass `terraform validate`: Terraform was never run on them; the deploy script runs `init`, `validate` and `plan` before it asks for the confirmation, so a mistake shows up before anything is created.
 - Whether `iam/lab-operator-policy.json` is sufficient, and whether AgentCore presents request tags at create time, which one of its statements requires.
+- Whether CloudFormation and Terraform create and delete the lab roles with nothing but the role actions the operator policy holds under the boundary condition.
+- Whether the permissions boundary is wide enough for a runtime to start and log; a boundary denial in a proof is reported as an error that names the boundary.
+- Whether AWS words a denial by a permissions boundary so that the proofs recognise it; they look for the words "permissions boundary" in the error text.
+- Whether the tag `ExpiresUtc`, set on the stack and through the Terraform provider's default tags, reaches every resource.
 - Whether the AWS CLI inside a code interpreter picks up the interpreter role by itself for STS and Secrets Manager; AWS documents it for S3.
 - Whether a code interpreter in Sandbox mode can reach STS or Secrets Manager; AWS documents S3 only, which is why the lab uses public network mode.
-- Whether a command started with `InvokeAgentRuntimeCommand` inherits the environment variables of the runtime; the helper reads a file the agent writes at start as a second source.
 - Whether `InvokeAgentRuntimeCommand` starts a session when the session id is new; the drivers assume it does, as `InvokeAgentRuntime` does.
 - Whether a runtime's role needs `logs:PutResourcePolicy`, which the current AWS page lists and the lab roles leave out.
 - Whether CloudFormation deletes a secret at once or schedules it; the teardown force-deletes a scheduled one either way.
 - What `Ref` returns for a runtime and a code interpreter: the stack outputs `AgentARuntimeRef` and `InterpreterRef` record it, and `bin/record-collector.sh` keeps them.
-- The exact names of the log groups and workload identities AgentCore creates; the inventory matches them by the runtime name they are expected to start with.
+- The exact names of the log groups and workload identities AgentCore creates, and the form of the ids of runtimes, memories and code interpreters; the scripts expect the name, a hyphen and what the service adds.
 - How long sessions really run and what they cost; compare the bill with `COSTS.md`.
 
 ## Open questions before the first run
 
-1. Which account, Region and profile; and that the account holds nothing else in that Region.
-2. Approval to create the billable resources listed above.
-3. The interpreter statement of the shared role lists nine actions on three ARN patterns.
-   The fact registry records "interpreter actions on three ARN patterns" (fact `research.toolkit.original-statements`) without the action list.
-   The nine actions are the same as in the `shared_wildcard_role` test fixture, which another builder wrote independently and describes as word for word from the toolkit's first role template.
-   The author of the lab did not read the toolkit commit, which was outside this work's allowed network; compare the statement with the commit the fact cites before the lab's results are published.
-4. Whether the runtime command proof should also run against a third runtime with a role of its own, so that the hop gains a different role, and against a runtime with JWT inbound auth, which should reject the call; both need extra resources and are not in the kit.
-5. Whether `bedrock:InvokeModel`, which the toolkit's role also carried, should stay out of the lab roles; it is left out because no proof needs it and it would let a prompt spend money.
+1. The decisions listed under "Decide before the first run", and approval to create the billable resources listed above.
+2. The scanner and the permissions boundary: see the section of that name.
+3. Whether the runtime command proof should also run against a third runtime with a role of its own, so that the hop gains a different role, and against a runtime with JWT inbound auth, which should reject the call; both need extra resources and are not in the kit.
+4. Whether `bedrock:InvokeModel`, which the toolkit's role also carried, should stay out of the lab roles; it is left out because no proof needs it and it would let a prompt spend money.
+
+Settled since the kit was written: the security review of 2026-11-22 compared the four statements of the shared role with the starter toolkit's role template and found them the same, the delete actions included.
 
 ## If something goes wrong
 
-- A deploy fails: it prints the error and what to run; the stack may be half created and what exists costs money, so run the inventory and then a teardown.
-- A proof exits 1: it could not run, or a call ended in an error that is neither success nor denial, for example because the lab is not completely deployed, the profile may not invoke the runtime, or the service throttled; nothing about the path is shown, and the transcript's verdict is "inconclusive".
+- A deploy fails: it prints the error, scrubbed, and what to run; the stack may be half created and what exists costs money, so run the inventory and then a teardown.
+  The run record then says `deploying`, and `bin/overdue.sh` lists the run.
+- A script refuses because of the Region or the account: it names the Region of the run record; start it again with that Region and the profile the run was deployed with.
+- A proof exits 1: it could not run, or a call ended in an error that is neither success nor denial, for example because the lab is not completely deployed, the profile may not invoke the runtime, the service throttled, or the permissions boundary stopped the call; nothing about the path is shown, and the transcript's verdict is "inconclusive".
 - A proof says the deployed roles are not those of the stack you named: you passed `--stack` for the other stack; nothing was run.
+- A line on the terminal reads `[a line was withheld: ...]`: the scrubber found something identifying in it after scrubbing and showed nothing of it.
 - The scrubber refuses to write a file: it found something identifying after scrubbing; nothing was written, and the message names the kind of thing, not the value.

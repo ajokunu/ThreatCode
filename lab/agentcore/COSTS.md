@@ -34,6 +34,8 @@ What bills by the hour is two secrets and the proof agent image in two repositor
 
 The vulnerable and the fixed stack hold the same billable resources, so the numbers are the same for both.
 The log groups AgentCore creates hold a few kilobytes and stay inside the free tier of CloudWatch Logs.
+The permissions boundary, the roles, the tags and the service-linked role AgentCore creates with the first runtime cost nothing.
+Short-term memory also has a price for storage and for retrieval; the lab stores a few kilobytes of marker events, which rounds to nothing.
 
 ## One run of all seven proofs
 
@@ -57,4 +59,7 @@ That is about $0.05 in the typical case and under $1.30 at the ceiling.
 - Taxes.
 - Anything else in the account.
 - A stack that is left standing: at $0.027 per day it is cheap to forget, and the vulnerable stack is not something to leave deployed.
+  Every run has a time it is to be torn down by, at most 24 hours after its first deploy; after it, every lab script says that the run is overdue, and `bin/overdue.sh` lists it.
+  Set a budget alert on the account before the first deploy: it is what tells you when you are not looking.
+- The service-linked role that stays in the account after the teardown: it costs nothing.
 - A proof agent that is asked for something else: it can make only the calls on its list, and none of them invokes a model.

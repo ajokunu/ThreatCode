@@ -1,13 +1,16 @@
-"""Remove what identifies an account, a caller or a credential before anything is written.
+"""Remove what identifies an account, a caller or a credential before anything is shown or written.
 
-Two kinds of files leave the lab: transcripts of proofs, which people read,
-and recordings of read-only API answers, which tests replay. Both go through
-``Scrubber`` and neither is written unless ``leaks`` finds nothing afterwards.
+Everything the lab shows on a terminal and everything it writes for others to
+read goes through ``Scrubber``: lines of the scripts themselves, lines that
+``terraform`` and ``docker`` print, error messages of AWS, transcripts of
+proofs and recordings of API answers. It works in two passes, and nothing is
+written unless ``leaks`` finds nothing afterwards.
 
-What is removed:
+The first pass removes what is known to identify:
 
-- account ids: the account of the run always, and any other twelve-digit
-  number that stands alone, except the three documentation ids;
+- account ids: the account of the run wherever its digits appear, any other
+  twelve-digit number that stands alone, except the three documentation ids,
+  and any longer run of digits;
 - everything of the caller: its ARN, its user id, and its role, session and
   user names wherever they appear;
 - the session name of every assumed role, and every IAM principal that is not
@@ -18,6 +21,12 @@ What is removed:
   JSON web tokens, private keys, and long opaque values;
 - request ids and trace ids, as keys and as UUIDs;
 - e-mail addresses and home directories.
+
+The second pass is an allowlist (``allow``): what is left is cut into tokens,
+and a token stays only when it is known to be harmless, which is a word of
+the kit's own published files, a number, a date, a name of the lab or one of
+a few fixed shapes. Everything else becomes ``<withheld>``. The first pass
+alone would let through whatever its author did not think of.
 
 A transcript shows ``<account>`` where the account id stood. A recording gets
 the documentation id ``123456789012`` instead, so that its ARNs stay ARNs.
@@ -34,10 +43,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
+from labkit import allow
+
 TRANSCRIPT: Final = "transcript"
 FIXTURE: Final = "fixture"
 
-DOCUMENTATION_ACCOUNTS: Final = ("123456789012", "111122223333", "444455556666")
+DOCUMENTATION_ACCOUNTS: Final = allow.DOCUMENTATION_ACCOUNTS
+WITHHELD: Final = allow.WITHHELD
 ACCOUNT_PLACEHOLDER: Final = "<account>"
 CALLER_PLACEHOLDER: Final = "<caller>"
 SESSION_PLACEHOLDER: Final = "<session>"
@@ -49,6 +61,7 @@ TOKEN_PLACEHOLDER: Final = "<token>"
 LONG_VALUE_PLACEHOLDER: Final = "<redacted-long-value>"
 EMAIL_PLACEHOLDER: Final = "<email>"
 PRINCIPAL_PLACEHOLDER: Final = "<non-lab-principal>"
+DIGITS_PLACEHOLDER: Final = "<digits>"
 LAB_NAME_PREFIX: Final = "tc_aclab_"
 
 
@@ -135,6 +148,8 @@ _PRINCIPAL = re.compile(
 _STANDALONE_ACCOUNT = re.compile(r"(?<![0-9A-Za-z])[0-9]{12}(?![0-9A-Za-z])")
 # An account id as the console writes it. Not part of a longer hyphenated id, such as a UUID.
 _GROUPED_ACCOUNT = re.compile(r"(?<![0-9A-Za-z-])[0-9]{4}([- ])[0-9]{4}\1[0-9]{4}(?![0-9A-Za-z-])")
+# Twelve or more digits in a row, wherever they stand: an account id glued to other text
+_LONG_DIGITS = re.compile(r"[0-9]{12,}")
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 _HOME = re.compile(r"(/Users/|/home/)[^/\s\"']+")
 _UUID = re.compile(
@@ -164,7 +179,10 @@ class Scrubber:
     caller_texts: Sequence[str] = ()
     """Texts that name the caller: its ARN, user id, and role, session or user name."""
     mode: str = TRANSCRIPT
+    known: Sequence[str] = ()
+    """Texts the command line of this command holds, such as the run id: kept as they are."""
     _uuids: dict[str, str] = field(default_factory=dict)
+    _allowlist: allow.Allowlist = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.mode not in (TRANSCRIPT, FIXTURE):
@@ -174,6 +192,10 @@ class Scrubber:
         self.caller_texts = tuple(
             sorted({text for text in self.caller_texts if text}, key=lambda t: (-len(t), t))
         )
+        # What names the caller is never "known", whatever the command line says
+        identifying = {*self.caller_texts, self.account}
+        self.known = tuple(sorted({text for text in self.known if text} - identifying))
+        self._allowlist = allow.Allowlist(self.known)
 
     # -- placeholders ------------------------------------------------------
 
@@ -197,7 +219,15 @@ class Scrubber:
     # -- text --------------------------------------------------------------
 
     def text(self, value: str) -> str:
-        """Scrub one piece of text."""
+        """Scrub one piece of text: what is known to identify goes, then what is not known."""
+        return self._allowlist.text(self.identifiers(value))
+
+    def field_name(self, value: str) -> str:
+        """Scrub the key of a JSON object: the name of a field, judged a little more mildly."""
+        return self._allowlist.field_name(self.identifiers(value))
+
+    def identifiers(self, value: str) -> str:
+        """The first pass alone: remove what is known to identify an account or a caller."""
         scrubbed = value
         for caller_text in self.caller_texts:
             if caller_text == self.account:
@@ -217,15 +247,26 @@ class Scrubber:
         scrubbed = _UUID.sub(self._uuid, scrubbed)
         scrubbed = _STANDALONE_ACCOUNT.sub(self._account, scrubbed)
         scrubbed = _GROUPED_ACCOUNT.sub(ACCOUNT_PLACEHOLDER, scrubbed)
+        scrubbed = _LONG_DIGITS.sub(self._digits, scrubbed)
         scrubbed = _EMAIL.sub(EMAIL_PLACEHOLDER, scrubbed)
         scrubbed = _HOME.sub(lambda m: f"{m.group(1)}<user>", scrubbed)
-        return _LONG_VALUE.sub(self._long_value, scrubbed)
+        # A directory the operator named may be long and look opaque; it is not a credential
+        return "".join(
+            part if known else _LONG_VALUE.sub(self._long_value, part)
+            for part, known in self._allowlist.segments(scrubbed)
+        )
 
     def _account(self, found: re.Match[str]) -> str:
         digits = found.group(0)
         if digits in DOCUMENTATION_ACCOUNTS:
             return digits
         return self._other_account
+
+    @staticmethod
+    def _digits(found: re.Match[str]) -> str:
+        """A run of digits that is glued to other text, or longer than an account id."""
+        digits = found.group(0)
+        return digits if digits in DOCUMENTATION_ACCOUNTS else DIGITS_PLACEHOLDER
 
     @staticmethod
     def _principal(found: re.Match[str]) -> str:
@@ -246,7 +287,7 @@ class Scrubber:
         if isinstance(value, dict):
             cleaned: dict[str, Any] = {}
             for key, item in value.items():
-                name = self.text(str(key))
+                name = self._free_name(self.field_name(str(key)), cleaned)
                 if is_secret_key(str(key)):
                     cleaned[name] = REDACTED
                 elif is_request_id_key(str(key)):
@@ -260,7 +301,22 @@ class Scrubber:
             return self._embedded(value)
         if isinstance(value, bytes):
             return REDACTED
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            # A number can be an account id too. One that the first pass leaves alone stays
+            # a number
+            written = json.dumps(value)
+            return value if self.identifiers(written) == written else self.text(written)
         return value
+
+    @staticmethod
+    def _free_name(name: str, taken: dict[str, Any]) -> str:
+        """``name``, or ``name`` with a number when two keys scrub to the same text."""
+        if name not in taken:
+            return name
+        number = 2
+        while f"{name} ({number})" in taken:
+            number += 1
+        return f"{name} ({number})"
 
     def _embedded(self, value: str) -> str:
         """A string that holds JSON, such as a policy document, is scrubbed as data."""
@@ -285,6 +341,10 @@ class Scrubber:
             if digits not in DOCUMENTATION_ACCOUNTS:
                 found.append("a twelve-digit number that is not a documentation account id")
                 break
+        for digits in _LONG_DIGITS.findall(text):
+            if digits not in DOCUMENTATION_ACCOUNTS:
+                found.append("twelve or more digits in a row")
+                break
         if any(caller_text in text for caller_text in self.caller_texts):
             found.append("a text that names the caller")
         if _KEY_ID.search(text):
@@ -303,29 +363,61 @@ class Scrubber:
                 break
         if _EMAIL.search(text):
             found.append("an e-mail address")
-        if any(_looks_opaque(match.group(0)) for match in _LONG_VALUE.finditer(text)):
+        if any(
+            _looks_opaque(match.group(0))
+            for part, known in self._allowlist.segments(text)
+            if not known
+            for match in _LONG_VALUE.finditer(part)
+        ):
             found.append("a long opaque value")
         return found
 
-    def render(self, value: Any) -> str:
-        """Scrubbed, checked JSON text of ``value``. Raises ``ScrubError`` on a leak."""
-        text = json.dumps(self.data(value), indent=2, sort_keys=True) + "\n"
+    def strangers(self, value: Any) -> bool:
+        """Whether scrubbed data still holds a text the allowlist would not have let through."""
+        if isinstance(value, dict):
+            return any(
+                self._allowlist.field_name(str(key)) != str(key) or self.strangers(item)
+                for key, item in value.items()
+            )
+        if isinstance(value, (list, tuple)):
+            return any(self.strangers(item) for item in value)
+        if isinstance(value, str):
+            return not self._allowlist.passes(value)
+        return isinstance(value, bytes)
+
+    def _checked(self, text: str, strangers: bool) -> str:
         problems = self.leaks(text)
+        if strangers:
+            problems.append("a text of a shape that is not known to be harmless")
         if problems:
             raise ScrubError(
                 "refusing to write: the scrubbed text still holds " + "; ".join(problems)
             )
         return text
+
+    def render(self, value: Any) -> str:
+        """Scrubbed, checked JSON text of ``value``. Raises ``ScrubError`` on a leak."""
+        cleaned = self.data(value)
+        text = json.dumps(cleaned, indent=2, sort_keys=True) + "\n"
+        return self._checked(text, self.strangers(cleaned))
 
     def render_text(self, value: str) -> str:
         """Scrubbed, checked plain text."""
         text = self.text(value)
-        problems = self.leaks(text)
-        if problems:
-            raise ScrubError(
-                "refusing to write: the scrubbed text still holds " + "; ".join(problems)
-            )
-        return text
+        return self._checked(text, self.strangers(text))
+
+
+_PLAIN: Final = Scrubber()
+
+
+def free_text(value: str) -> str:
+    """Text from outside the kit, scrubbed without knowing the account or the caller.
+
+    For error messages and lines of other programs, at the point where they
+    enter the kit. What the terminal shows goes through the scrubber of the
+    command as well, which knows the account and the caller.
+    """
+    return _PLAIN.text(value)
 
 
 def write_private(path: Path, text: str) -> None:

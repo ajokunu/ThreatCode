@@ -320,8 +320,26 @@ def test_every_role_trusts_agentcore_only_and_with_source_conditions(variant: st
         condition = statement["Condition"]
         assert condition["StringEquals"] == {"aws:SourceAccount": {"Ref": "AWS::AccountId"}}
         assert "aws:SourceArn" in condition["ArnLike"]
-        assert "PermissionsBoundary" not in resources[role]["Properties"]
         assert "ManagedPolicyArns" not in resources[role]["Properties"]
+
+
+BOUNDARY_ARN = {
+    "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/tc_aclab_permissions_boundary"
+}
+
+
+@pytest.mark.parametrize("variant", naming.VARIANTS)
+def test_every_role_carries_the_permissions_boundary(variant: str) -> None:
+    """The lab identity may only create roles with the boundary, so every role names it."""
+    resources = _resources(variant)
+    roles = _roles(resources)
+    assert len(roles) == {"vulnerable": 3, "fixed": 4}[variant]
+    for role in roles:
+        assert resources[role]["Properties"]["PermissionsBoundary"] == BOUNDARY_ARN, role
+    assert BOUNDARY_ARN["Fn::Sub"].endswith(f":policy/{naming.BOUNDARY_POLICY_NAME}")
+    # The boundary is the administrator's: no template creates or changes a managed policy
+    for resource in resources.values():
+        assert resource["Type"] not in ("AWS::IAM::ManagedPolicy", "AWS::IAM::Policy")
 
 
 def test_the_shared_role_carries_the_statements_the_fact_registry_records() -> None:

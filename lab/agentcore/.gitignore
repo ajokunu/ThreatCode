@@ -9,3 +9,4 @@
 *.tfvars
 transcripts/
 recordings/
+run.json

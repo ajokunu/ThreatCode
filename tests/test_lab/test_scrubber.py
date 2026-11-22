@@ -114,7 +114,10 @@ SAMPLE_TRANSCRIPT: dict[str, Any] = {
 
 
 def _scrubber(mode: str = scrub.TRANSCRIPT) -> scrub.Scrubber:
-    return scrub.Scrubber(account=ACCOUNT, caller_texts=CALLER.identifying_texts(), mode=mode)
+    """The scrubber as a script builds it: the account, the caller, and the run id it was given."""
+    return scrub.Scrubber(
+        account=ACCOUNT, caller_texts=CALLER.identifying_texts(), mode=mode, known=("r1a",)
+    )
 
 
 def test_nothing_planted_survives_in_a_transcript() -> None:
@@ -275,3 +278,207 @@ def test_secret_keys_are_recognised_by_name() -> None:
         scrub.Scrubber(account="12345")
     with pytest.raises(scrub.ScrubError):
         scrub.Scrubber(mode="other")
+
+
+# ---------------------------------------------------------------------------
+# The allowlist for free text: what is not known to be harmless is withheld
+# ---------------------------------------------------------------------------
+
+WITHHELD = scrub.WITHHELD
+
+# Texts no list of patterns for identifiers foresees. None of them may survive.
+UNFORESEEN = [
+    ("an account id glued to letters", f"x{OTHER_ACCOUNT}y"),
+    ("an account id glued to a name", f"backup{OTHER_ACCOUNT}"),
+    ("a longer run of digits", "20261122" + OTHER_ACCOUNT),
+    ("a hexadecimal token", "deadbeef" * 5),
+    ("a lower-case token", "qwertzuiopasdfghjklyxcvbnm"),
+    ("a short secret", "hunter2"),
+    ("a short secret with a capital", "Tr0ub4dor"),
+    ("a value after password=", "pw9x7"),
+    ("a host name", "db01.internal.acme-corp.example"),
+    ("a host name with an address in it", "ip-10-0-1-5.ec2.internal"),
+    ("an IPv4 address", "10.12.0.7"),
+    ("an IPv6 address", "fe80::1ff:fe23:4567:890a"),
+    ("an organization id", "o-a1b2c3d4e5"),
+    ("an organizational unit id", "ou-ab12-cdef3456"),
+    ("a role named in camel case", "ProdDeployRole"),
+    ("a user name", "jdoe42"),
+    ("a base32 token", "JBSWY3DPEHPK3PXP"),
+    ("a telephone number", "555-0142-7788"),
+    ("a name in another script", "Jörg"),
+]
+
+
+@pytest.mark.parametrize(("what", "token"), UNFORESEEN, ids=[what for what, _ in UNFORESEEN])
+def test_a_token_of_a_shape_that_is_not_known_is_withheld(what: str, token: str) -> None:
+    for sentence in (
+        f"the value is {token} here",
+        f"password={token}",
+        f"token: {token}",
+        f'{{"note": "{token}"}}',
+        f"({token})",
+    ):
+        scrubbed = _scrubber().text(sentence)
+        assert token not in scrubbed, (what, scrubbed)
+    in_data = _scrubber().render({"free_text": f"see {token}", "list": [token]})
+    assert token not in in_data, what
+    # What stands around it stays readable
+    assert _scrubber().text(f"the value is {token} here").startswith("the value is ")
+
+
+def test_the_first_pass_alone_lets_the_unforeseen_through() -> None:
+    """Why there is a second pass: most of these have no pattern, and could not have one."""
+    missed = [
+        what for what, token in UNFORESEEN if token in _scrubber().identifiers(f"see {token} here")
+    ]
+    assert len(missed) >= 14, missed
+
+
+def test_free_text_keeps_what_a_reader_needs() -> None:
+    kept = (
+        f"User: arn:aws:sts::<account>:assumed-role/{LAB_ROLE}/<session> is not authorized to "
+        "perform: bedrock-agentcore:ListEvents on resource: "
+        "arn:aws:bedrock-agentcore:us-west-2:<account>:memory/tc_aclab_r1a_memory_b-MemB000000 "
+        "because no identity-based policy allows the bedrock-agentcore:ListEvents action"
+    )
+    assert _scrubber().text(kept) == kept
+    for line in (
+        "Plan: 20 to add, 0 to change, 0 to destroy.",
+        "  # aws_iam_role.shared will be created",
+        '      + "aws:SourceArn" = "arn:aws:bedrock-agentcore:us-west-2:123456789012:*"',
+        "#5 [2/4] RUN pip install --no-cache-dir -r /app/requirements.txt",
+        f"v1: digest: {DIGEST} size: 1234",
+        "An error occurred (AccessDeniedException) when calling the CreateChangeSet operation",
+        "Step 1 of 3: the stack without runtimes. This takes a few minutes.",
+        "It costs about $0.0011 per hour while it exists, at 2026-11-22T08:15:00Z, in 12.5s.",
+        "tc-lab-marker written-by=agent_b run=r1a",
+        "~/threatcode-lab-runs/agentcore/r1a/transcripts/vulnerable-terraform/"
+        "memory-read-20261122T081500Z.json",
+    ):
+        assert _scrubber().text(line) == line, line
+
+
+def test_a_path_and_an_arn_keep_their_shape() -> None:
+    scrubber = _scrubber()
+    assert scrubber.text("arn:aws:s3:::zx81-backups/2026/dump.sql") == (
+        f"arn:aws:s3:::{WITHHELD}/2026/{WITHHELD}"
+    )
+    assert scrubber.text("arn:aws:secretsmanager:us-west-2:123456789012:secret:crm7-Ab12Cd") == (
+        f"arn:aws:secretsmanager:us-west-2:123456789012:secret:{WITHHELD}"
+    )
+    assert scrubber.text("/var/zx81/config/settings.json") == (
+        f"/var/{WITHHELD}/config/settings.json"
+    )
+    assert scrubber.text("name: zx81.") == f"name: {WITHHELD}."
+
+
+def test_a_word_in_mixed_case_must_be_one_the_kit_itself_writes() -> None:
+    scrubber = _scrubber()
+    # Names of AWS actions and error codes stand in the kit's own files
+    for own in ("BatchGetImage", "AccessDeniedException", "AssumeRolePolicyDocument", "PutImage"):
+        assert scrubber.text(own) == own
+    # Words in one case are looked up without regard to case
+    assert scrubber.text("Policy POLICY policy") == "Policy POLICY policy"
+    # A name built from the same plain words, written the way roles are named, is not
+    for foreign in ("PolicyAdminRole", "BillingReadOnly", "DataPipelineRuntime"):
+        assert scrubber.text(foreign) == WITHHELD, foreign
+    # The key of an object is the name of a field: camel case is kept if its parts are words
+    assert scrubber.data({"agentRuntimeVersion": "1", "lastUpdatedAt": "2026-11-22"}) == {
+        "agentRuntimeVersion": "1",
+        "lastUpdatedAt": "2026-11-22",
+    }
+    assert scrubber.data({"zx81Field": 1, "qj7Field": 2}) == {WITHHELD: 1, f"{WITHHELD} (2)": 2}
+
+
+def test_only_the_documentation_account_ids_stay_as_numbers() -> None:
+    scrubber = _scrubber(scrub.FIXTURE)
+    assert scrubber.text("123456789012 111122223333 444455556666") == (
+        "123456789012 111122223333 444455556666"
+    )
+    assert scrubber.text(f"{OTHER_ACCOUNT}") == "111122223333"
+    # A number in JSON can be an account id too
+    cleaned = scrubber.data({"owner": int(OTHER_ACCOUNT), "size": 1234, "bytes": 1732180000000})
+    assert cleaned == {"owner": "111122223333", "size": 1234, "bytes": "<digits>"}
+    assert OTHER_ACCOUNT not in scrubber.render({"owner": int(OTHER_ACCOUNT)})
+
+
+def test_the_vocabulary_is_the_kits_own_files_and_nothing_a_run_left_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from labkit import allow
+
+    files = allow.corpus_files()
+    assert len(files) >= 25
+    names = {path.relative_to(allow.KIT_DIR).as_posix() for path in files}
+    assert {"labkit/words.txt", "cloudformation/vulnerable.yml", "RUNBOOK.md"} <= names
+    for name in names:
+        assert not name.endswith((".tfstate", ".tfplan", ".log")), name
+    # A file that is not one of the kit's is never read, wherever it lies
+    kit = tmp_path / "kit"
+    for folder in ("labkit", "terraform/vulnerable", "cloudformation"):
+        (kit / folder).mkdir(parents=True)
+    (kit / "labkit" / "words.txt").write_text("alpha beta", encoding="utf-8")
+    (kit / "terraform" / "vulnerable" / "terraform.tfstate").write_text("zx81", encoding="utf-8")
+    (kit / "cloudformation" / "leftover.yml").write_text("qj7secret", encoding="utf-8")
+    (kit / "transcript.json").write_text("zx81", encoding="utf-8")
+    monkeypatch.setattr(allow, "KIT_DIR", kit)
+    assert [path.name for path in allow.corpus_files()] == ["words.txt"]
+    # Letters with digits are never taken from the files: a document may quote a secret
+    found = allow.vocabulary_of(["the secret hunter2 and the id zx81 stand in a document"])
+    assert "hunter" not in found.words and "zx" not in found.words
+    assert found.words >= {"the", "secret", "document"}
+    assert "hunter2" not in allow.LETTERS_AND_DIGITS
+
+
+def test_what_the_command_line_holds_is_kept_and_nothing_longer() -> None:
+    scrubber = scrub.Scrubber(known=("blog7", "/Volumes/Lab7/runs"))
+    line = "run blog7, files in /Volumes/Lab7/runs/blog7/transcripts/zx81.json"
+    assert scrubber.text(line) == line.replace("zx81.json", WITHHELD)
+    unknown = _scrubber().text(line)
+    assert "blog7" not in unknown and "Lab7" not in unknown and "zx81" not in unknown
+    assert scrubber.text("blog7x xblog7 /Volumes/Lab7/runsX") == (
+        f"{WITHHELD} {WITHHELD} /{WITHHELD}/{WITHHELD}/{WITHHELD}"
+    )
+    # What names the caller is never "known", whatever the command line says
+    named = scrub.Scrubber(
+        account=ACCOUNT, caller_texts=(fake_tools.CALLER_ROLE,), known=(fake_tools.CALLER_ROLE,)
+    )
+    assert fake_tools.CALLER_ROLE not in named.text(f"run by {fake_tools.CALLER_ROLE}")
+
+
+def test_scrubbing_twice_changes_nothing() -> None:
+    scrubber = _scrubber()
+    once = scrubber.render(SAMPLE_TRANSCRIPT)
+    assert scrubber.render(json.loads(once)) == once
+    for _, token in UNFORESEEN:
+        text = scrubber.text(f"a {token} b")
+        assert scrubber.text(text) == text
+
+
+def test_nothing_is_written_when_the_second_pass_did_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check afterwards holds the text to the allowlist too, not only to the patterns."""
+    from labkit import allow
+
+    scrubber = _scrubber()
+    monkeypatch.setattr(allow.Allowlist, "text", lambda self, value: value)
+    monkeypatch.setattr(allow.Allowlist, "field_name", lambda self, value: value)
+    monkeypatch.setattr(allow.Allowlist, "passes", lambda self, value: "zx81" not in value)
+    target = tmp_path / "out.json"
+    with pytest.raises(scrub.ScrubError, match="not known to be harmless"):
+        scrub.write_scrubbed(target, {"note": "the host zx81.internal"}, scrubber)
+    assert not target.exists()
+    with pytest.raises(scrub.ScrubError):
+        scrubber.render_text("the host zx81.internal")
+
+
+def test_free_text_from_outside_is_scrubbed_without_knowing_the_account() -> None:
+    text = scrub.free_text(
+        f"User: {fake_tools.CALLER_ARN} (key {KEY_ID}) may not read account {ACCOUNT} "
+        f"or x{ACCOUNT}y at host zx81.internal"
+    )
+    for planted in (ACCOUNT, fake_tools.CALLER_ROLE, fake_tools.CALLER_SESSION, KEY_ID, "zx81"):
+        assert planted not in text, planted
+    assert text.startswith("User: arn:aws:sts::<account>:assumed-role/<non-lab-principal> (key")
