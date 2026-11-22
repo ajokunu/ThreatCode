@@ -191,6 +191,68 @@ TECHNIQUE_DB: dict[str, dict[str, str | list[str]]] = {
         "tactic_ids": ["TA0042"],
         "url": "https://attack.mitre.org/techniques/T1587/",
     },
+    # Added for the AgentCore rules and capability catalog; names and tactics as
+    # attack.mitre.org gave them on 2026-11-21
+    "T1098.003": {
+        "name": "Account Manipulation: Additional Cloud Roles",
+        "tactic_ids": ["TA0003", "TA0004"],
+        "url": "https://attack.mitre.org/techniques/T1098/003/",
+    },
+    "T1199": {
+        "name": "Trusted Relationship",
+        "tactic_ids": ["TA0001"],
+        "url": "https://attack.mitre.org/techniques/T1199/",
+    },
+    "T1213": {
+        "name": "Data from Information Repositories",
+        "tactic_ids": ["TA0009"],
+        "url": "https://attack.mitre.org/techniques/T1213/",
+    },
+    "T1548.005": {
+        "name": "Abuse Elevation Control Mechanism: Temporary Elevated Cloud Access",
+        "tactic_ids": ["TA0004"],
+        "url": "https://attack.mitre.org/techniques/T1548/005/",
+    },
+    "T1550.001": {
+        "name": "Use Alternate Authentication Material: Application Access Token",
+        "tactic_ids": ["TA0008"],
+        "url": "https://attack.mitre.org/techniques/T1550/001/",
+    },
+    "T1552.005": {
+        "name": "Unsecured Credentials: Cloud Instance Metadata API",
+        "tactic_ids": ["TA0006"],
+        "url": "https://attack.mitre.org/techniques/T1552/005/",
+    },
+    "T1555.006": {
+        "name": "Credentials from Password Stores: Cloud Secrets Management Stores",
+        "tactic_ids": ["TA0006"],
+        "url": "https://attack.mitre.org/techniques/T1555/006/",
+    },
+    "T1567": {
+        "name": "Exfiltration Over Web Service",
+        "tactic_ids": ["TA0010"],
+        "url": "https://attack.mitre.org/techniques/T1567/",
+    },
+    "T1606": {
+        "name": "Forge Web Credentials",
+        "tactic_ids": ["TA0006"],
+        "url": "https://attack.mitre.org/techniques/T1606/",
+    },
+    "T1648": {
+        "name": "Serverless Execution",
+        "tactic_ids": ["TA0002"],
+        "url": "https://attack.mitre.org/techniques/T1648/",
+    },
+    "T1651": {
+        "name": "Cloud Administration Command",
+        "tactic_ids": ["TA0002"],
+        "url": "https://attack.mitre.org/techniques/T1651/",
+    },
+    "T1657": {
+        "name": "Financial Theft",
+        "tactic_ids": ["TA0040"],
+        "url": "https://attack.mitre.org/techniques/T1657/",
+    },
 }
 
 # Default MITRE techniques for trust boundary crossings

@@ -503,16 +503,20 @@ class TestAgentCoreRuleRecognition:
 class TestBuiltinRules:
     """The citation guard covers every built-in rule file, not one file name."""
 
-    def test_no_builtin_rule_is_an_agentcore_rule_yet(self) -> None:
-        """A tripwire for step 7, which adds the rules.
+    def test_every_builtin_agentcore_rule_cites_verified_facts(self) -> None:
+        """The guard on the real rules: all of them cited, none on a dropped or stale fact."""
+        rules = validators.builtin_agentcore_rules()
+        assert len(rules) == 25
+        assert {path.name for path, _ in rules} == {"bedrock_agentcore.yml"}
+        assert validators.check_builtin_rules() == []
 
-        While the built-in rules hold no AgentCore rule the guard has nothing to vouch
-        for and says so. The day the first one lands this test fails; replace it then
-        with ``assert validators.check_builtin_rules() == []`` and a count of the rules.
-        """
-        assert validators.builtin_agentcore_rules() == []
+    def test_rules_without_an_agentcore_rule_are_nothing_to_check(self, tmp_path: Path) -> None:
+        root = _builtin_tree(
+            tmp_path, {"aws/s3.yml": _rule_text("S3_PLAIN", UNCITED, resource_type="aws_s3_bucket")}
+        )
+        assert validators.builtin_agentcore_rules(root) == []
         with pytest.raises(NothingToCheckError, match="no built-in rule is an AgentCore rule"):
-            validators.check_builtin_rules()
+            validators.check_builtin_rules(directory=root)
 
     def test_the_guard_reads_the_files_the_engine_loads(self) -> None:
         files = builtin_rule_files()
@@ -581,8 +585,7 @@ class TestBuiltinRules:
     def test_one_uncited_rule_added_to_the_real_rules_is_caught(self, tmp_path: Path) -> None:
         root = tmp_path / "builtin"
         shutil.copytree(BUILTIN_RULES_DIR, root)
-        with pytest.raises(NothingToCheckError):
-            validators.check_builtin_rules(directory=root)
+        assert validators.check_builtin_rules(directory=root) == []
         with (root / "aws" / "iam.yml").open("a", encoding="utf-8") as handle:
             handle.write(
                 _rule_text("ROLE_FOR_AGENTS", UNCITED, resource_type="aws_bedrockagentcore_memory")
