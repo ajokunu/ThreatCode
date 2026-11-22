@@ -222,9 +222,18 @@ def _parameters(path: Path) -> frozenset[str]:
     return frozenset(parameters)
 
 
+# The directories here without an intent.json. The two reference fixtures belong to the
+# reference-resolution tests (tests/test_parsers/test_terraform_refs.py and
+# test_cloudformation_refs.py read them), hold no intent and are not described in the
+# README. deployed_gateway is one more form of anonymous_gateway, a plan over the deployed
+# gateway: it has no intent of its own but is described in the README and swept like the rest.
+REFERENCE_FIXTURES = ("for_each_roles", "nested_module")
+FORMS_WITHOUT_INTENT = ("deployed_gateway",)
+
+
 def _fixture_files() -> Iterator[Path]:
     yield README
-    for name in EXPECTED:
+    for name in (*EXPECTED, *FORMS_WITHOUT_INTENT):
         yield from sorted(p for p in (FIXTURES / name).rglob("*") if p.is_file())
 
 
@@ -1126,6 +1135,22 @@ def _readme_sections() -> dict[str, str]:
         elif current is not None:
             sections[current] += line + "\n"
     return sections
+
+
+def test_the_directories_here_are_the_known_ones() -> None:
+    found = sorted(p.name for p in FIXTURES.iterdir() if p.is_dir())
+    assert found == sorted((*EXPECTED, *FORMS_WITHOUT_INTENT, *REFERENCE_FIXTURES))
+    for name in REFERENCE_FIXTURES:
+        assert not (FIXTURES / name / "intent.json").exists(), name
+    for name in FORMS_WITHOUT_INTENT:
+        assert not (FIXTURES / name / "intent.json").exists(), name
+
+
+def test_the_readme_has_a_section_for_every_fixture_directory() -> None:
+    described = set(_readme_sections())
+    directories = {p.name for p in FIXTURES.iterdir() if p.is_dir()}
+    assert sorted(directories - set(REFERENCE_FIXTURES) - described) == []
+    assert not described & set(REFERENCE_FIXTURES)
 
 
 def test_the_readme_describes_every_fixture_and_cites_its_facts() -> None:

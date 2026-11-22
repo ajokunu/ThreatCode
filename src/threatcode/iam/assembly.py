@@ -485,12 +485,18 @@ class _Assembler:
 
     @staticmethod
     def _index(nodes: Iterable[InfraNode], attribute: str) -> dict[str, list[str]]:
-        """Nodes by the text of one of their attributes, where the input states it."""
+        """Nodes by the text of one of their attributes, where the input states it.
+
+        Blank text, empty or white space alone, is no name or ARN: equal blank text says
+        nothing about which node is meant, so it keys nothing (as in
+        ``threatcode.agentcore.normalize``). Other text keys as it is written, padding
+        and all: a name with white space around it is not the name without.
+        """
         found: dict[str, list[str]] = {}
         for node in nodes:
             value = node.attribute((attribute,))
             text = value.text if isinstance(value, ir.Scalar) else None
-            if text:
+            if text is not None and text.strip():
                 found.setdefault(text, []).append(node.id)
         return found
 

@@ -122,10 +122,159 @@ def test_forbids_under_a_clause_beside_more_policies(text: str, expected: str) -
     assert cedar_permits_everything(text) == expected
 
 
+# -- A forbid of every call on a resource that may hold the permit's -----------------------
+
+# NORMALIZE-FIX2 left two false trues: a forbid on resource in G::"a" or resource is G was
+# held to take nothing back of a permit on resource == G::"a", which both hold; and
+# G::"\u{61}" was not G::"a". The rule: a forbid of every principal and every action takes
+# the permit back when its resource is resource alone or the same as the permit's, string
+# escapes decoded; takes nothing back when the two share no entity for certain (another
+# entity type, or == of another id), or when the permit's resource is resource alone;
+# and may take it back otherwise, which the entities decide: the fact is unknown.
+FORBID_RESOURCES = (
+    "resource",
+    'resource == G::"a"',
+    'resource == G::"\\u{61}"',
+    'resource == G::"\\x61"',
+    'resource == G::"b"',
+    'resource == H::"a"',
+    'resource == A::G::"a"',
+    "resource is G",
+    "resource is H",
+    "resource is A::G",
+    'resource is G in H::"p"',
+    'resource is H in G::"a"',
+    'resource in G::"a"',
+    'resource in H::"x"',
+    'resource is G in G::"a"',
+)
+_EQUAL_A = {'resource == G::"a"', 'resource == G::"\\u{61}"', 'resource == G::"\\x61"'}
+_MAY_HOLD_A = {
+    "resource is G",
+    'resource is G in H::"p"',
+    'resource in G::"a"',
+    'resource in H::"x"',
+    'resource is G in G::"a"',
+}
+_OF_TYPE_G = {*_EQUAL_A, 'resource == G::"b"'}
+_UNTYPED = {'resource in G::"a"', 'resource in H::"x"'}
+# Per permitted resource: the forbidden resources that take it back, and those that may
+COVERS_AND_MAY: dict[str, tuple[set[str], set[str]]] = {
+    "resource": ({"resource"}, set()),
+    'resource == G::"a"': ({"resource", *_EQUAL_A}, _MAY_HOLD_A),
+    'resource == G::"\\u{61}"': ({"resource", *_EQUAL_A}, _MAY_HOLD_A),
+    "resource is G": (
+        {"resource", "resource is G"},
+        {*_OF_TYPE_G, *_UNTYPED, 'resource is G in H::"p"', 'resource is G in G::"a"'},
+    ),
+    'resource is G in H::"p"': (
+        {"resource", 'resource is G in H::"p"'},
+        {*_OF_TYPE_G, *_UNTYPED, "resource is G", 'resource is G in G::"a"'},
+    ),
+    'resource in G::"a"': (
+        {"resource", 'resource in G::"a"'},
+        set(FORBID_RESOURCES) - {"resource", 'resource in G::"a"'},
+    ),
+}
+RESOURCE_GRID = [
+    (permitted, permit_clause, forbidden, forbid_clause)
+    for permitted in COVERS_AND_MAY
+    for permit_clause in CLAUSES[:2]
+    for forbidden in FORBID_RESOURCES
+    for forbid_clause in CLAUSES[:2]
+]
+
+
+def test_the_resource_grid_holds_every_relation() -> None:
+    relations = {
+        "covers" if forbidden in covers else "may" if forbidden in may else "apart"
+        for covers, may in COVERS_AND_MAY.values()
+        for forbidden in FORBID_RESOURCES
+    }
+    assert relations == {"covers", "may", "apart"}
+    for covers, may in COVERS_AND_MAY.values():
+        assert covers <= set(FORBID_RESOURCES)
+        assert may <= set(FORBID_RESOURCES)
+        assert not covers & may
+
+
+@pytest.mark.parametrize(
+    ("permitted", "permit_clause", "forbidden", "forbid_clause"), RESOURCE_GRID
+)
+@pytest.mark.parametrize("forbid_first", [False, True], ids=["permit-first", "forbid-first"])
+def test_a_forbid_of_a_resource_that_may_hold_the_permits(
+    permitted: str, permit_clause: str, forbidden: str, forbid_clause: str, forbid_first: bool
+) -> None:
+    permit = f"permit(principal, action, {permitted}){permit_clause};"
+    forbid = f"forbid(principal, action, {forbidden}){forbid_clause};"
+    text = f"{forbid}\n{permit}" if forbid_first else f"{permit}\n{forbid}"
+    covers, may = COVERS_AND_MAY[permitted]
+
+    if forbidden in covers and not forbid_clause:
+        expected = tc_facts.FALSE
+    elif forbidden in covers or forbidden in may or permit_clause:
+        expected = UNKNOWN
+    else:
+        expected = tc_facts.TRUE
+    assert cedar_permits_everything(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A forbid that takes the permit back wins over one that may
+        (
+            'permit(principal, action, resource == G::"a"); forbid(principal, action, '
+            'resource in G::"a"); forbid(principal, action, resource == G::"\\u{61}");',
+            tc_facts.FALSE,
+        ),
+        # One permit that a forbid may take back, and one that no forbid touches
+        (
+            'permit(principal, action, resource == G::"a"); permit(principal, action, '
+            'resource == H::"a"); forbid(principal, action, resource is G);',
+            tc_facts.TRUE,
+        ),
+        # A forbid of a narrower principal on a resource that holds the permit's takes
+        # nothing back: it names some callers only
+        (
+            'permit(principal, action, resource == G::"a"); forbid(principal == U::"x", '
+            'action, resource in G::"a");',
+            tc_facts.TRUE,
+        ),
+        # Escapes are decoded in the permit's resource too, and an id is compared exactly
+        (
+            'permit(principal, action, resource == G::"\\u{41}"); forbid(principal, action, '
+            'resource == G::"a");',
+            tc_facts.TRUE,
+        ),
+        (
+            'permit(principal, action, resource == G::"\\"\\n"); forbid(principal, action, '
+            'resource == G::"\\u{22}\\x0a");',
+            tc_facts.FALSE,
+        ),
+        # A string that does not decode leaves the statement unknown
+        (
+            'permit(principal, action, resource == G::"\\u{D800}"); forbid(principal, action, '
+            'resource == G::"b");',
+            UNKNOWN,
+        ),
+    ],
+)
+def test_resources_beside_more_policies(text: str, expected: str) -> None:
+    assert cedar_permits_everything(text) == expected
+
+
 # -- The scope grammar ----------------------------------------------------------------------
 
 # The forms of each part of a scope that the grammar allows, besides the word alone
-ENTITY_FORMS = ('U::"a"', 'A::B::"a b"', 'U :: "a"', 'U::""', 'U::"\\n\\t\\\\\\"\\0\\u{1F600}"')
+ENTITY_FORMS = (
+    'U::"a"',
+    'A::B::"a b"',
+    'U :: "a"',
+    'U::""',
+    'U::"\\n\\t\\\\\\"\\0\\u{1F600}"',
+    'U::"\\x41\\x7f\\\'"',
+)
 PRINCIPAL_FORMS = (
     *(f"principal == {entity}" for entity in ENTITY_FORMS),
     *(f"principal in {entity}" for entity in ENTITY_FORMS),
@@ -206,9 +355,13 @@ MALFORMED_PARTS = (
     'principal == A::in::"a"',
     'principal == __cedar::"a"',
     "principal is __cedar::U",
-    # Strings: only the escapes Cedar knows, and only Unicode scalar values
+    # Strings: only the escapes Cedar knows, and only Unicode scalar values; \x takes
+    # two hex digits of an ASCII character
     'principal == U::"\\q"',
-    'principal == U::"\\x41"',
+    'principal == U::"\\x80"',
+    'principal == U::"\\xff"',
+    'principal == U::"\\x4"',
+    'principal == U::"\\x"',
     'principal == U::"\\u{110000}"',
     'principal == U::"\\u{D800}"',
     'principal == U::"\\u{}"',
@@ -307,7 +460,7 @@ def test_ascii_white_space_is_read_everywhere() -> None:
 _RESERVED = r"(?:true|false|if|then|else|in|like|has|is|__cedar)"
 _IDENT = rf"(?!{_RESERVED}(?![A-Za-z0-9_]))[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_])"
 _PATH = rf"{_IDENT}(?:\s*::\s*{_IDENT})*"
-_STR = r'"(?:[^"\\]|\\(?:[nrt0\\\'"]|u\{[0-9A-Fa-f]{1,6}\}))*"'
+_STR = r'"(?:[^"\\]|\\(?:[nrt0\\\'"]|x[0-7][0-9A-Fa-f]|u\{[0-9A-Fa-f]{1,6}\}))*"'
 _ENTITY = rf"{_PATH}\s*::\s*{_STR}"
 _KEY = r"(?![A-Za-z0-9_])"
 
@@ -360,6 +513,8 @@ FRAGMENTS = (
     '"a b"',
     '"\\q"',
     '"\\u{61}"',
+    '"\\x61"',
+    '"\\x8"',
     '"\\""',
     "?principal",
     "?resource",

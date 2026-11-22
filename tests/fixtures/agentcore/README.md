@@ -7,6 +7,7 @@ The rule, normalizer and path-analysis tests all read these files.
 `tests/test_agentcore/test_fixture_paths.py` scans every form end to end and holds the paths, the role findings and what was not evaluated to the intent and to the recorded `expected.json`.
 `tests/test_agentcore/test_fixture_engine.py` changes the fixtures in ways that mean nothing (other names, another order, one more resource) and holds the report to what it was.
 Directories without an `intent.json` (`for_each_roles`, `nested_module`) belong to the reference-resolution tests and are not described here; the engine tests scan them too, and each of their agents reaches its own memory only.
+`deployed_gateway` has no `intent.json` either: it holds one more form of `anonymous_gateway`, and its section is at the end.
 
 ## Files
 
@@ -16,6 +17,7 @@ Directories without an `intent.json` (`for_each_roles`, `nested_module`) belong 
 - `plan.json` is what `terraform show -json` prints for the plan of `main.tf`, made by `scripts/regen_terraform_fixtures.sh` and reformatted only by indentation.
 - `plan.provenance.json` says which Terraform and provider versions made the plan, with which commands, and which two fields differ between runs.
 - `deployed_stack` alone also holds `plan.create.json`, the plan the script made, and `deployed.json`, the values of the deployed stack; its `plan.json` is derived from the two (see its section).
+- `deployed_gateway` holds no templates, no `main.tf` and no intent, only `deployed.json`, `plan.deployed.json` derived from a plan of `anonymous_gateway`, its provenance and `expected.json` (see its section).
 - `intent.json` says what a correct analysis must report, and is written by hand.
 - `expected.json` is recorded from a scan and holds the path findings of each form: rule id, entry, target, hops and certainty.
 
@@ -25,7 +27,7 @@ For those types the value of `Ref` is a verified fact, so both forms are the sam
 No template uses `Ref` on a runtime, a code interpreter or a browser, because what it returns there is not settled.
 Every account id is one of the three documentation ids, every name is made up, and every file is plain ASCII.
 Nothing here is ever deployed, and no file was produced with the AWS CLI or with AWS credentials.
-A plan is made offline with mock credentials and is never applied, so every attribute the provider computes is unknown in it; the one exception is the derived plan of `deployed_stack`.
+A plan is made offline with mock credentials and is never applied, so every attribute the provider computes is unknown in it; the exceptions are the derived plans of `deployed_stack` and `deployed_gateway`.
 The script checks with `--check` that a committed plan is what Terraform makes of its source now.
 The scan of a raw `main.tf` follows no reference, so it reports no path and says that the role of each agent is not known; the plan is the Terraform input these fixtures are about.
 
@@ -248,7 +250,7 @@ Mirrors fact `research.beyondtrust.existing-resource-permissions` and fact `cfn.
 ## `deployed_stack`
 
 The stack of `runtime_exec`, already deployed, in the change that adds the operations agent and opens the ledger agent's resource policy to every principal.
-It is the one fixture whose plan is a plan over deployed infrastructure, the usual plan in CI, where a deployed resource's attributes are known when the plan is made.
+It is the one fixture with an intent whose plan is a plan over deployed infrastructure, the usual plan in CI, where a deployed resource's attributes are known when the plan is made.
 A property there names another resource by its text, the ARN the plan states for that resource, and by the read the configuration records.
 The guarded script plans without a state, so it made `plan.create.json`, which creates everything.
 `plan.json` is derived from that plan and from `deployed.json`, the values AWS would hold for the deployed resources, written by hand: the deployed resources are no-op or updated in place, the data sources whose inputs are known are read while planning, and the operations agent and its role policy are created.
@@ -257,3 +259,15 @@ It must produce the path of `runtime_exec`, definite in all three forms: in the 
 It must produce the condition that the resource policy allows every principal on a runtime that takes calls signed with IAM credentials.
 It must not produce an unscoped-grant finding for the command grant, nor a path that ends at the ledger runtime for that grant: the grant names one runtime and its endpoints.
 Mirrors fact `research.beyondtrust.existing-resource-permissions`, fact `research.beyondtrust.runtime-command-root`, fact `aws.runtime.command-exec` and fact `aws.resource-policy.supported-resources`.
+
+## `deployed_gateway`
+
+The stack of `anonymous_gateway` as a plan over deployed infrastructure: the gateway without inbound auth and its role exist already, and the change adds the target.
+It is no fixture of its own: its stack, templates, Terraform source and intent are those of `anonymous_gateway`, and its own `README.md` says how it was made.
+`plan.deployed.json` is derived from `../anonymous_gateway/plan.json`, which Terraform made, and from `deployed.json`, the values AWS would hold for the deployed resources, written by hand: the deployed resources are no-op with those values in the state, and the target the change creates knows the id of the deployed gateway.
+In that plan the target's `gateway_identifier` is the text of the gateway's id and no reference, which a scan must read as the gateway itself.
+It must produce the path of `anonymous_gateway`, definite: anyone who can reach the gateway can call the partner's tools as the gateway.
+`expected.json` holds that one path, and `tests/test_agentcore/test_access_deployed.py` holds the plan to its derivation and the scan to the intent of `anonymous_gateway`.
+The plan is named `plan.deployed.json` and not `plan.json`, so the sweeps that take the `plan.json` of every directory here, such as the golden recordings, do not read it: it is one more form of a fixture they already cover, not a fixture of its own.
+`tests/test_agentcore/test_fixture_engine.py`, which scans the whole directory, reads it and counts its one path.
+Mirrors the facts of `anonymous_gateway`.
