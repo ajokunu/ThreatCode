@@ -17,9 +17,12 @@ labelled), and in each stratum takes the first ``--size`` findings in the order 
 SHA-256 of ``<seed>:<finding key>``. The same scan results, seed and size give the
 same sample on every machine, and a larger size keeps what a smaller one drew.
 
-``estimate`` gives, per stratum, the precision ``true / (true + false)`` with its
-95% Wilson score interval, and the range the precision could take if every
-``cannot_tell`` were ``false`` or ``true``.
+``check`` and ``estimate`` draw the sample again from the scan results and refuse a
+labels file that does not hold exactly that draw. ``estimate`` gives, per stratum, the
+precision ``true / (true + false)`` and the conservative figure ``true / sampled``,
+which counts every ``cannot_tell`` as false, each with a 95% interval that spans the
+Wilson score interval and a cluster bootstrap over repositories. A figure for all
+strata together is given only when every stratum with findings has a decided one.
 
 Standard library only. The script starts no process and opens no connection.
 """
@@ -30,6 +33,7 @@ import argparse
 import hashlib
 import json
 import math
+import random
 import re
 import sys
 from collections.abc import Iterable, Mapping, Sequence
@@ -45,6 +49,10 @@ DEFAULT_SEED: Final = "20261122"
 DEFAULT_SIZE: Final = 50
 # z for a two-sided 95% interval
 Z_95: Final = 1.959963984540054
+# The cluster bootstrap: how many replicates, and below how many repositories in a
+# stratum its interval gets a warning.
+BOOTSTRAP_REPLICATES: Final = 4000
+FEW_REPOSITORIES: Final = 8
 
 LABEL_TRUE: Final = "true"
 LABEL_FALSE: Final = "false"
@@ -209,6 +217,9 @@ def read_labels(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     return records[0], sample
 
 
+LABELLER_FIELDS: Final = ("label", "reason", "labeller", "labelled")
+
+
 def label_errors(meta: Mapping[str, Any], sample: Sequence[Mapping[str, Any]]) -> list[str]:
     """What keeps a labels file from being complete: one line per problem."""
     errors = []
@@ -232,6 +243,43 @@ def label_errors(meta: Mapping[str, Any], sample: Sequence[Mapping[str, Any]]) -
     return errors
 
 
+def draw_errors(
+    meta: Mapping[str, Any],
+    sample: Sequence[Mapping[str, Any]],
+    population: Sequence[Mapping[str, Any]],
+) -> list[str]:
+    """Whether the labelled findings are exactly the draw from ``population``.
+
+    The draw is made again from the scan results with the seed and size of the labels
+    file. The file must hold the same findings in the same order, with the same
+    fields as the script wrote them; only the labeller's four fields may differ.
+    """
+    try:
+        seed, size = str(meta["seed"]), int(meta["size_per_stratum"])
+        again_meta, again = draw(population, seed=seed, size=size)
+    except (KeyError, TypeError, ValueError, CorpusError) as error:
+        return [f"the draw cannot be made again: {error}"]
+    errors = []
+    if meta.get("strata") != again_meta["strata"]:
+        errors.append(
+            f"the strata of the file {meta.get('strata')} are not those of the draw "
+            f"{again_meta['strata']}: the scan results have changed, or the file was edited"
+        )
+    if len(sample) != len(again):
+        errors.append(f"the file holds {len(sample)} findings, the draw has {len(again)}")
+    for number, (held, drawn) in enumerate(zip(sample, again), 1):
+        written = {name: value for name, value in held.items() if name not in LABELLER_FIELDS}
+        expected = {name: value for name, value in drawn.items() if name not in LABELLER_FIELDS}
+        if written != expected:
+            changed = sorted(
+                name
+                for name in set(written) | set(expected)
+                if written.get(name) != expected.get(name)
+            )
+            errors.append(f"finding {number} ({drawn['key']}) differs from the draw in {changed}")
+    return errors
+
+
 def wilson_interval(successes: int, trials: int, z: float = Z_95) -> tuple[float, float]:
     """The Wilson score interval for a proportion.
 
@@ -252,25 +300,79 @@ def wilson_interval(successes: int, trials: int, z: float = Z_95) -> tuple[float
     return max(0.0, centre - half), min(1.0, centre + half)
 
 
-def estimate(meta: Mapping[str, Any], sample: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """The precision estimate per stratum and for all strata together.
+def cluster_bootstrap(
+    clusters: Sequence[tuple[int, int]], *, seed: str, replicates: int = BOOTSTRAP_REPLICATES
+) -> tuple[float, float] | None:
+    """The 95% percentile interval of ``successes / trials`` when whole clusters are
+    drawn again with replacement.
+
+    ``clusters`` holds ``(successes, trials)`` per repository. Findings of one
+    repository are often copies of each other; drawing repositories, not findings,
+    keeps them together. A replicate with no trial is drawn again. ``None`` when there
+    is no trial at all. The seed fixes the replicates, so the interval is the same on
+    every machine.
+    """
+    if sum(trials for _, trials in clusters) == 0:
+        return None
+    generator = random.Random(seed)
+    values: list[float] = []
+    while len(values) < replicates:
+        chosen = [clusters[generator.randrange(len(clusters))] for _ in clusters]
+        trials = sum(count for _, count in chosen)
+        if trials:
+            values.append(sum(hits for hits, _ in chosen) / trials)
+    values.sort()
+    low = values[int(0.025 * replicates)]
+    high = values[min(replicates - 1, int(math.ceil(0.975 * replicates)) - 1)]
+    return low, high
+
+
+def _interval(successes: int, trials: int, clusters: Sequence[tuple[int, int]], seed: str) -> Any:
+    """Wilson, cluster bootstrap and the interval reported, which spans both."""
+    wilson = wilson_interval(successes, trials)
+    bootstrap = cluster_bootstrap(clusters, seed=seed) or wilson
+    return {
+        "wilson_95": list(wilson),
+        "cluster_bootstrap_95": list(bootstrap),
+        "interval_95": [min(wilson[0], bootstrap[0]), max(wilson[1], bootstrap[1])],
+    }
+
+
+def estimate(
+    meta: Mapping[str, Any],
+    sample: Sequence[Mapping[str, Any]],
+    population: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """The precision estimate per stratum and, when every stratum has one, for all
+    strata together.
+
+    For every stratum two figures are given: ``precision`` leaves ``cannot_tell`` out,
+    and ``conservative`` counts every ``cannot_tell`` as false, which bounds the
+    precision from below. Each has the Wilson interval, the cluster bootstrap interval
+    over repositories, and the interval reported, which spans both.
 
     Raises:
-        CorpusError: when a finding is not labelled, or labelled incompletely.
+        CorpusError: when a finding is not labelled, labelled incompletely, or when the
+            labelled findings are not exactly the draw from ``population``.
     """
-    errors = label_errors(meta, sample)
+    errors = label_errors(meta, sample) + draw_errors(meta, sample, population)
     if errors:
-        raise CorpusError("the labels are not complete:\n  " + "\n  ".join(errors[:20]))
+        raise CorpusError("the labels cannot be used:\n  " + "\n  ".join(errors[:20]))
+    seed = str(meta["seed"])
     strata: dict[str, Any] = {}
-    weighted = {"population": 0, "precision": 0.0, "low": 0.0, "high": 0.0}
     for stratum in STRATA:
         counts = meta["strata"].get(stratum, {"population": 0, "sampled": 0})
-        labels = [record["label"] for record in sample if record["stratum"] == stratum]
+        records = [record for record in sample if record["stratum"] == stratum]
+        labels = [record["label"] for record in records]
         true, false = labels.count(LABEL_TRUE), labels.count(LABEL_FALSE)
         cannot_tell = labels.count(LABEL_CANNOT_TELL)
+        by_repository: dict[str, list[str]] = {}
+        for record in records:
+            by_repository.setdefault(str(record["repository"]), []).append(record["label"])
         entry: dict[str, Any] = {
             "population": counts["population"],
             "sampled": len(labels),
+            "repositories": len(by_repository),
             "true": true,
             "false": false,
             "cannot_tell": cannot_tell,
@@ -278,48 +380,93 @@ def estimate(meta: Mapping[str, Any], sample: Sequence[Mapping[str, Any]]) -> di
         }
         decided = true + false
         if decided:
-            low, high = wilson_interval(true, decided)
-            entry.update(precision=true / decided, interval_95=[low, high])
-            for name, value in (("precision", true / decided), ("low", low), ("high", high)):
-                weighted[name] += counts["population"] * value
-            weighted["population"] += counts["population"]
+            clusters = [
+                (found.count(LABEL_TRUE), found.count(LABEL_TRUE) + found.count(LABEL_FALSE))
+                for found in by_repository.values()
+            ]
+            entry["precision"] = {
+                "value": true / decided,
+                **_interval(true, decided, clusters, f"{seed}:{stratum}:precision"),
+            }
         if labels:
-            entry["if_cannot_tell_were_false"] = true / len(labels)
+            clusters = [(found.count(LABEL_TRUE), len(found)) for found in by_repository.values()]
+            entry["conservative"] = {
+                "value": true / len(labels),
+                **_interval(true, len(labels), clusters, f"{seed}:{stratum}:conservative"),
+            }
             entry["if_cannot_tell_were_true"] = (true + cannot_tell) / len(labels)
+        if labels and len(by_repository) < FEW_REPOSITORIES:
+            count = len(by_repository)
+            entry["warning"] = (
+                f"the findings come from {count} {'repository' if count == 1 else 'repositories'}"
+                ": the interval says little about samples beyond them"
+            )
         strata[stratum] = entry
     result: dict[str, Any] = {"seed": meta["seed"], "strata": strata}
-    if weighted["population"]:
-        total = weighted["population"]
-        result["all_strata"] = {
-            "weighted_by": "stratum population",
-            "precision": weighted["precision"] / total,
-            "interval_95": [weighted["low"] / total, weighted["high"] / total],
-        }
+    populated = {name: entry for name, entry in strata.items() if entry["population"]}
+    undecided = sorted(name for name, entry in populated.items() if "precision" not in entry)
+    if not populated:
+        result["all_strata_refused"] = "no stratum has a finding"
+    elif undecided:
+        result["all_strata_refused"] = (
+            f"no finding of stratum {', '.join(undecided)} was decided, so no figure for "
+            "all strata together is given"
+        )
+    else:
+        total = sum(entry["population"] for entry in populated.values())
+        combined: dict[str, Any] = {"weighted_by": "stratum population"}
+        for figure in ("precision", "conservative"):
+            value = low = high = 0.0
+            for entry in populated.values():
+                weight = entry["population"] / total
+                value += weight * entry[figure]["value"]
+                low += weight * entry[figure]["interval_95"][0]
+                high += weight * entry[figure]["interval_95"][1]
+            combined[figure] = {"value": value, "interval_95": [low, high]}
+        result["all_strata"] = combined
     return result
+
+
+def _figure(found: Mapping[str, Any] | None) -> str:
+    if not found:
+        return f"{'-':>7}  {'':16}"
+    low, high = found["interval_95"]
+    return f"{found['value']:>7.3f}  [{low:.3f}, {high:.3f}]"
 
 
 def render_estimate(result: Mapping[str, Any]) -> str:
     lines = [
-        f"{'stratum':10}{'population':>11}{'sampled':>9}{'true':>6}{'false':>7}"
-        f"{'cannot tell':>13}{'precision':>11}  95% interval"
+        f"{'stratum':10}{'population':>11}{'sampled':>8}{'repos':>6}{'true':>6}{'false':>6}"
+        f"{'cannot tell':>12}  {'precision, 95% interval':>25}  "
+        f"{'conservative, 95% interval':>26}"
     ]
+    notes = []
     for stratum, entry in result["strata"].items():
-        if "precision" in entry:
-            low, high = entry["interval_95"]
-            tail = f"{entry['precision']:>11.3f}  [{low:.3f}, {high:.3f}]"
-        else:
-            tail = f"{'-':>11}  no finding was decided"
+        precision = _figure(entry.get("precision"))
+        if "precision" not in entry and entry["sampled"]:
+            notes.append(f"{stratum}: no finding was decided, so it has no precision")
         lines.append(
-            f"{stratum:10}{entry['population']:>11}{entry['sampled']:>9}{entry['true']:>6}"
-            f"{entry['false']:>7}{entry['cannot_tell']:>13}{tail}"
+            f"{stratum:10}{entry['population']:>11}{entry['sampled']:>8}{entry['repositories']:>6}"
+            f"{entry['true']:>6}{entry['false']:>6}{entry['cannot_tell']:>12}  "
+            f"{precision:>25}  {_figure(entry.get('conservative')):>26}"
         )
+        if "warning" in entry:
+            notes.append(f"{stratum}: {entry['warning']}")
     overall = result.get("all_strata")
     if overall:
-        low, high = overall["interval_95"]
         lines.append(
-            f"all strata, weighted by population: {overall['precision']:.3f}  "
-            f"[{low:.3f}, {high:.3f}]"
+            "all strata, weighted by population: precision "
+            + _figure(overall["precision"]).strip()
+            + ", conservative "
+            + _figure(overall["conservative"]).strip()
         )
+    else:
+        lines.append("all strata: " + str(result.get("all_strata_refused", "no figure")))
+    lines += [
+        "precision leaves cannot_tell out; conservative counts every cannot_tell as false.",
+        "Each interval spans the Wilson interval and a cluster bootstrap over repositories.",
+        *notes,
+    ]
     return "\n".join(lines)
 
 
@@ -339,6 +486,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     ):
         command = commands.add_parser(name, help=text)
         command.add_argument("labels", type=Path)
+        command.add_argument("--manifest", type=Path, default=common.MANIFEST_PATH)
+        command.add_argument("--cache", help=f"cache directory (default: {common.DEFAULT_CACHE})")
     arguments = parser.parse_args(argv)
 
     try:
@@ -355,13 +504,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"{len(drawn)} findings to label in {arguments.output}")
             return 0
         meta, drawn = read_labels(arguments.labels)
+        manifest = common.load_manifest(arguments.manifest)
+        population = findings(load_results(manifest, common.cache_from(arguments.cache)))
         if arguments.command == "check":
-            errors = label_errors(meta, drawn)
+            errors = label_errors(meta, drawn) + draw_errors(meta, drawn, population)
             for error in errors:
                 print(error)
             print(f"{len(drawn)} findings, {len(errors)} problems")
             return 1 if errors else 0
-        print(render_estimate(estimate(meta, drawn)))
+        print(render_estimate(estimate(meta, drawn, population)))
     except CorpusError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2

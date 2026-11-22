@@ -391,6 +391,11 @@ def _outcome_errors(unit: Mapping[str, Any], method: str) -> list[str]:
     outcome = unit.get("outcome")
     if outcome is None:
         return []
+    return outcome_errors(outcome, method)
+
+
+def outcome_errors(outcome: Mapping[str, Any], method: str) -> list[str]:
+    """What is wrong with an outcome that the schema allows, for a unit of ``method``."""
     state = outcome["state"]
     errors = []
     if (state == STATE_AS_IS) != (method == METHOD_AS_IS) and state in SCANNABLE_STATES:

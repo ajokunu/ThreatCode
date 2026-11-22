@@ -15,30 +15,35 @@ CloudFormation templates through ``cdk synth``, a Terraform root module becomes 
 JSON through ``terraform plan`` and ``terraform show -json``. Both run code that this
 project did not write, so both run only in a container, never on the host:
 
-- two ``docker run`` per unit, one after the other, sharing one named volume;
+- two ``docker run`` per unit, one after the other, sharing one work volume. The work
+  volume is a tmpfs with a fixed size, kept mounted between the two runs by an idle
+  holder container that runs nothing of the sample;
 - the ``deps`` run installs dependencies. Its network reaches DNS and TCP 443 on
-  public addresses and nothing else: the entry script closes it down as root and then
-  drops root and every capability before any tool starts (``container/entry.sh``);
+  public IPv4 addresses and nothing else: the entry script closes it down as root and
+  then drops root and every capability before any tool starts (``container/entry.sh``);
 - the ``synth`` run executes the sample with ``--network none``;
-- the only host directories mounted are the clone of the one repository, read-only,
-  and the output directory of the one unit. No credential, no AWS configuration, no
-  environment variable of the host and no Docker socket is passed in;
-- every run has a memory, CPU, process and time limit, a read-only root file system
-  and no capability.
+- the only host directory mounted is the clone of the one repository, read-only. What
+  a container leaves for the host is copied out of the work volume as a stream that
+  this script reads with a size limit. No credential, no AWS configuration, no
+  environment variable of the host and no Docker socket is passed in, and the docker
+  client runs with an empty configuration, so that it injects no proxy setting;
+- every run has a memory, CPU, process, time and console output limit, a read-only
+  root file system and no capability.
 
 Every unit ends in exactly one state, written to ``outcome.json`` in its output
 directory: ``as_is``, ``synthesized``, ``skipped`` with a reason, or ``failed`` with the
 error text. ``record`` copies the outcomes into the manifest.
 
 This script starts ``docker`` and nothing else. What a container wrote is read back
-as untrusted data: no link is followed and only regular files inside the output
-directory are accepted.
+as untrusted data: it is checked against a strict shape, no link is followed and only
+regular files are accepted.
 """
 
 from __future__ import annotations
 
 import argparse
 import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -48,11 +53,13 @@ import signal
 import stat
 import subprocess
 import sys
+import tarfile
+import threading
 import time
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, Final
+from typing import IO, Any, Final
 
 import corpus_common as common
 from corpus_common import Cache, CorpusError, Manifest, Repository, Unit
@@ -64,33 +71,60 @@ DRIVER: Final = "/opt/threatcode-corpus/unit_driver.py"
 ENTRY: Final = "/opt/threatcode-corpus/entry.sh"
 
 # The account sample code runs as inside the container (see the Dockerfile).
-SAMPLE_USER: Final = "10001:10001"
+SAMPLE_UID: Final = 10001
+SAMPLE_USER: Final = f"{SAMPLE_UID}:{SAMPLE_UID}"
 # What the entry script of the dependency phase needs to close the network down and
 # then drop to the sample account. It gives all of them up before any tool starts.
 DEPS_CAPABILITIES: Final = ("NET_ADMIN", "SETUID", "SETGID", "SETPCAP")
+# IPv6 is off in the dependency phase, beneath the ip6tables rules of the entry script.
+DEPS_SYSCTLS: Final = (
+    "net.ipv6.conf.all.disable_ipv6=1",
+    "net.ipv6.conf.default.disable_ipv6=1",
+)
 
-# The directory of a unit's output that a container can write to.
+# Where the work volume is mounted, in the two runs and in the holder, and the
+# directory in it where the driver leaves what the host reads back.
+WORK_MOUNT: Final = "/work"
+HOLD_MOUNT: Final = "/hold"
+VOLUME_OUTPUT: Final = "out"
+
+# The directory of a unit's output that holds what was copied out of the container.
 CONTAINER_OUTPUT: Final = "synth"
 OUTCOME_FILE: Final = "outcome.json"
 MAX_OUTCOME_BYTES: Final = 200_000
 MAX_INPUT_BYTES: Final = 100_000_000
+# Which image tags and image ids passed the self-test, in the cache.
+SELFTEST_RECORD: Final = "selftest-passed.json"
+# The empty client configuration the docker CLI runs with, in the cache.
+CLIENT_CONFIG: Final = "docker-client-config"
 
 DRIVER_KIND: Final[Mapping[str, str]] = {
     common.METHOD_CDK: "cdk",
     common.METHOD_TERRAFORM: "terraform",
 }
 
+PHASE_DEPS: Final = "dependency"
+PHASE_SYNTH: Final = "synthesis"
+
 
 @dataclass(frozen=True)
 class Limits:
-    """What one container run may use."""
+    """What one container run may use, and what the host reads back from it."""
 
     memory: str = "4g"
     cpus: str = "4"
     processes: int = 2048
     temporary: str = "2g"
+    # The work volume: a tmpfs of this size, holding the copy of the sample, its
+    # dependencies and the output. The largest unit measured needed 1.7 GB.
+    work: str = "3g"
+    work_inodes: int = 1_000_000
     deps_seconds: int = 900
     synth_seconds: int = 600
+    # What the host reads: console output of one run, and the output directory.
+    console_bytes: int = 4_000_000
+    output_bytes: int = 300_000_000
+    output_entries: int = 20_000
 
 
 # -- Command lines -------------------------------------------------------------------------
@@ -112,6 +146,10 @@ def volume_name(unit: Unit) -> str:
     return "tc-corpus-" + hashlib.sha256(unit.key.encode()).hexdigest()[:16]
 
 
+def holder_name(volume: str) -> str:
+    return "tc-corpus-hold-" + volume.removeprefix("tc-corpus-")
+
+
 def _mountable(path: Path) -> str:
     text = str(path)
     if "," in text or "\n" in text or not path.is_absolute():
@@ -119,13 +157,46 @@ def _mountable(path: Path) -> str:
     return text
 
 
-def run_arguments(
-    *, name: str, sample: Path, output: Path, volume: str, limits: Limits
-) -> list[str]:
-    """What both runs of a unit share: the limits, and the three things mounted.
+def volume_create_command(volume: str, limits: Limits) -> list[str]:
+    """A work volume that is a tmpfs of a fixed size, owned by the sample account."""
+    options = (
+        f"size={limits.work},nr_inodes={limits.work_inodes},"
+        f"uid={SAMPLE_UID},gid={SAMPLE_UID},mode=0755,nosuid,nodev"
+    )
+    return [
+        "docker", "volume", "create", "--driver", "local",
+        "--opt", "type=tmpfs", "--opt", "device=tmpfs", "--opt", f"o={options}",
+        volume,
+    ]  # fmt: skip
+
+
+def holder_command(*, image: str, name: str, volume: str) -> list[str]:
+    """The idle container that keeps the work volume mounted between the two runs.
+
+    A tmpfs volume loses its content when no container has it mounted. The holder
+    mounts it read-only and sleeps; it runs nothing of the sample, has no network and
+    no capability, and is what the host copies the output out of.
+    """
+    return [
+        "docker", "run", "--detach", "--rm", "--init", "--name", name, "--pull", "never",
+        "--log-driver", "none", "--network", "none", "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges", "--read-only", "--user", SAMPLE_USER,
+        "--memory", "32m", "--memory-swap", "32m", "--cpus", "0.1", "--pids-limit", "8",
+        "--mount", f"type=volume,source={volume},target={HOLD_MOUNT},readonly",
+        image, "sleep", "infinity",
+    ]  # fmt: skip
+
+
+def copy_out_command(holder: str) -> list[str]:
+    """The output directory of the work volume, as a tar stream on standard output."""
+    return ["docker", "cp", f"{holder}:{HOLD_MOUNT}/{VOLUME_OUTPUT}", "-"]
+
+
+def run_arguments(*, name: str, sample: Path, volume: str, limits: Limits) -> list[str]:
+    """What both runs of a unit share: the limits, and the two things mounted.
 
     Nothing here names a credential, an environment variable of the host or the
-    host network.
+    host network, and the only host directory is the sample, read-only.
     """
     return [
         "docker",
@@ -136,6 +207,8 @@ def run_arguments(
         name,
         "--pull",
         "never",
+        "--log-driver",
+        "none",
         "--cap-drop",
         "ALL",
         "--security-opt",
@@ -154,11 +227,9 @@ def run_arguments(
         "--mount",
         f"type=bind,source={_mountable(sample)},target=/sample,readonly",
         "--mount",
-        f"type=bind,source={_mountable(output)},target=/out",
-        "--mount",
-        f"type=volume,source={volume},target=/work",
+        f"type=volume,source={volume},target={WORK_MOUNT}",
         "--workdir",
-        "/work",
+        WORK_MOUNT,
     ]
 
 
@@ -167,17 +238,18 @@ def deps_command(
     image: str,
     name: str,
     sample: Path,
-    output: Path,
     volume: str,
     limits: Limits,
     driver: Sequence[str],
 ) -> list[str]:
     """The dependency run: a network, closed down by the entry script before the
     driver starts as the sample account."""
-    command = run_arguments(name=name, sample=sample, output=output, volume=volume, limits=limits)
+    command = run_arguments(name=name, sample=sample, volume=volume, limits=limits)
     command += ["--network", "bridge", "--user", "0:0"]
     for capability in DEPS_CAPABILITIES:
         command += ["--cap-add", capability]
+    for setting in DEPS_SYSCTLS:
+        command += ["--sysctl", setting]
     command += ["--tmpfs", "/run:rw,nosuid,nodev,noexec,size=1m"]
     return [*command, image, ENTRY, "python3", DRIVER, *driver]
 
@@ -187,13 +259,12 @@ def synth_command(
     image: str,
     name: str,
     sample: Path,
-    output: Path,
     volume: str,
     limits: Limits,
     driver: Sequence[str],
 ) -> list[str]:
     """The run that executes the sample: no network, no capability, not root."""
-    command = run_arguments(name=name, sample=sample, output=output, volume=volume, limits=limits)
+    command = run_arguments(name=name, sample=sample, volume=volume, limits=limits)
     command += ["--network", "none", "--user", SAMPLE_USER]
     return [*command, image, "python3", DRIVER, *driver]
 
@@ -203,23 +274,23 @@ def unit_commands(
 ) -> tuple[list[str], list[str]]:
     """The two command lines for a unit that needs a container."""
     kind = DRIVER_KIND[unit.method]
-    shared = {
+    volume = volume_name(unit)
+    token = volume.removeprefix("tc-corpus-")
+    shared: dict[str, Any] = {
         "image": image,
         "sample": cache.worktree(repo),
-        "output": cache.output(unit) / CONTAINER_OUTPUT,
-        "volume": volume_name(unit),
+        "volume": volume,
         "limits": limits,
     }
-    token = volume_name(unit).removeprefix("tc-corpus-")
     deps = deps_command(
         name=f"tc-corpus-deps-{token}",
         driver=["deps", "--kind", kind, "--unit", unit.path],
-        **shared,  # type: ignore[arg-type]
+        **shared,
     )
     synth = synth_command(
         name=f"tc-corpus-synth-{token}",
         driver=["synth", "--kind", kind, "--unit", unit.path],
-        **shared,  # type: ignore[arg-type]
+        **shared,
     )
     return deps, synth
 
@@ -227,12 +298,97 @@ def unit_commands(
 # -- Reading what a container wrote -------------------------------------------------------
 
 
+class _OverLimit(Exception):  # noqa: N818 - control flow: a stream passed its limit
+    pass
+
+
+class _Capped:
+    """A binary stream that fails once more than ``limit`` bytes have been read."""
+
+    def __init__(self, stream: IO[bytes], limit: int) -> None:
+        self.stream = stream
+        self.limit = limit
+        self.count = 0
+
+    def read(self, size: int = -1) -> bytes:
+        if size is None or size < 0:
+            size = self.limit + 1 - self.count
+        chunk = self.stream.read(max(0, min(size, self.limit + 1 - self.count)))
+        self.count += len(chunk)
+        if self.count > self.limit:
+            raise _OverLimit
+        return chunk
+
+
+def _make_directories(base: Path, parts: Sequence[str]) -> Path:
+    """``base/parts...`` as real directories, refusing anything that is not one."""
+    current = base
+    for part in parts:
+        current = current / part
+        try:
+            status = os.lstat(current)
+        except FileNotFoundError:
+            os.mkdir(current, 0o755)
+            continue
+        if not stat.S_ISDIR(status.st_mode):
+            raise OSError(f"{part!r} is not a directory")
+    return current
+
+
+def extract_output(stream: IO[bytes], destination: Path, limits: Limits) -> str | None:
+    """Write the regular files of a tar stream of the output directory to ``destination``.
+
+    The stream is what ``docker cp`` makes of the output directory in the work
+    volume, and its names and contents are the container's. Only directories and
+    regular files at safe relative paths are written, each new, through no link;
+    links, devices and anything else are left out. Returns why the output was refused
+    as a whole, or ``None``.
+    """
+    destination.mkdir(parents=True, exist_ok=True)
+    capped = _Capped(stream, limits.output_bytes)
+    entries = 0
+    try:
+        with tarfile.open(fileobj=capped, mode="r|") as archive:  # type: ignore[call-overload]
+            for member in archive:
+                entries += 1
+                if entries > limits.output_entries:
+                    return f"the container's output holds more than {limits.output_entries} entries"
+                parts = PurePosixPath(member.name).parts
+                if not parts or parts[0] != VOLUME_OUTPUT or len(parts) == 1:
+                    continue
+                relative = "/".join(parts[1:])
+                if not common.is_safe_relative_path(relative) or relative == ".":
+                    continue
+                if member.isdir():
+                    _make_directories(destination, parts[1:])
+                elif member.isreg() and member.size <= MAX_INPUT_BYTES:
+                    parent = _make_directories(destination, parts[1:-1])
+                    source = archive.extractfile(member)
+                    if source is None:
+                        continue
+                    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+                    try:
+                        descriptor = os.open(parent / parts[-1], flags, 0o644)
+                    except FileExistsError:
+                        continue
+                    with os.fdopen(descriptor, "wb") as target:
+                        shutil.copyfileobj(source, target)
+    except _OverLimit:
+        return f"the container's output is larger than {limits.output_bytes} bytes"
+    except tarfile.ReadError:
+        if entries == 0 and capped.count == 0:
+            return None  # nothing came: the container left no output directory
+        return "the container's output could not be read (ReadError)"
+    except (tarfile.TarError, OSError, EOFError, ValueError) as error:
+        return f"the container's output could not be read ({type(error).__name__})"
+    return None
+
+
 def regular_file_inside(base: Path, relative: str, max_bytes: int) -> Path | None:
     """``base/relative`` when it is a regular file reached through no link, else ``None``.
 
-    A container can write anything into its output directory, a link to a file of the
-    host included. Nothing is read or handed to the scanner unless every part of its
-    path, below ``base``, is a real directory or a real file.
+    Nothing is read or handed to the scanner unless every part of its path, below
+    ``base``, is a real directory or a real file.
     """
     if not common.is_safe_relative_path(relative) or relative == ".":
         return None
@@ -252,58 +408,148 @@ def regular_file_inside(base: Path, relative: str, max_bytes: int) -> Path | Non
     return None
 
 
-def read_container_outcome(output: Path) -> dict[str, Any] | None:
-    """The outcome a container left, or ``None`` when it left none that can be read."""
+def read_container_outcome(output: Path) -> tuple[Any, str | None]:
+    """The outcome a container left, as parsed JSON, and why it cannot be used.
+
+    ``(None, None)`` means the container left no outcome file at all.
+    """
+    try:
+        status = os.lstat(output / OUTCOME_FILE)
+    except FileNotFoundError:
+        return None, None
+    except OSError as error:
+        return None, f"the outcome file cannot be read ({type(error).__name__})"
+    if not stat.S_ISREG(status.st_mode):
+        return None, "the outcome is not a regular file"
+    if status.st_size > MAX_OUTCOME_BYTES:
+        return None, f"the outcome file is larger than {MAX_OUTCOME_BYTES} bytes"
     path = regular_file_inside(output, OUTCOME_FILE, MAX_OUTCOME_BYTES)
     if path is None:
-        return None
+        return None, "the outcome is not a regular file"
     try:
         descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         with os.fdopen(descriptor, "rb") as handle:
-            loaded = json.loads(handle.read(MAX_OUTCOME_BYTES + 1).decode("utf-8"))
-    except (OSError, ValueError):
-        return None
-    return loaded if isinstance(loaded, dict) else None
+            return json.loads(handle.read(MAX_OUTCOME_BYTES + 1).decode("utf-8")), None
+    except (OSError, ValueError, RecursionError) as error:
+        return None, f"the outcome file is not JSON ({type(error).__name__})"
 
 
-def final_outcome(written: Mapping[str, Any] | None, output: Path, fallback: str) -> dict[str, Any]:
+# What the driver may write, and how much of it.
+_WRITTEN_STATES: Final[Mapping[str, tuple[str, ...]]] = {
+    PHASE_DEPS: (common.STATE_SKIPPED, common.STATE_FAILED),
+    PHASE_SYNTH: (common.STATE_SYNTHESIZED, common.STATE_SKIPPED, common.STATE_FAILED),
+}
+_WRITTEN_KEYS: Final = frozenset({"state", "inputs", "notes", "reason", "error", "tools"})
+MAX_WRITTEN_TEXT: Final = 5000
+MAX_WRITTEN_NOTES: Final = 30
+MAX_WRITTEN_INPUTS: Final = 1000
+MAX_WRITTEN_TOOLS: Final = 10
+
+
+def _strings(value: Any, *, most: int, longest: int) -> bool:
+    return (
+        isinstance(value, list)
+        and len(value) <= most
+        and all(isinstance(item, str) and len(item) <= longest for item in value)
+    )
+
+
+def written_outcome_problem(written: Any, phase: str) -> str | None:
+    """What is wrong with an outcome a container wrote in ``phase``, or ``None``.
+
+    The shape is strict: an object with known keys only, a state that the phase can
+    end in, lists of bounded strings, and the reason or error text that the state
+    needs. The text returned names what is wrong and quotes nothing of the outcome.
+    """
+    if not isinstance(written, dict):
+        return "it is not a JSON object"
+    unknown = set(written) - _WRITTEN_KEYS
+    if unknown:
+        return f"it has {len(unknown)} key(s) the driver does not write"
+    state = written.get("state")
+    if state not in _WRITTEN_STATES[phase]:
+        return f"its state is not one the {phase} phase ends in"
+    if not _strings(written.get("inputs", []), most=MAX_WRITTEN_INPUTS, longest=1000):
+        return "its inputs are not a list of paths"
+    if not _strings(written.get("notes", []), most=MAX_WRITTEN_NOTES, longest=MAX_WRITTEN_TEXT):
+        return "its notes are not a list of texts"
+    tools = written.get("tools", {})
+    if not (
+        isinstance(tools, dict)
+        and len(tools) <= MAX_WRITTEN_TOOLS
+        and all(isinstance(key, str) and len(key) <= 40 for key in tools)
+        and all(isinstance(value, str) and len(value) <= 200 for value in tools.values())
+    ):
+        return "its tools are not a map of names to versions"
+    for name, needed in (("reason", common.STATE_SKIPPED), ("error", common.STATE_FAILED)):
+        text = written.get(name)
+        if state == needed:
+            if not isinstance(text, str) or not text.strip() or len(text) > MAX_WRITTEN_TEXT:
+                return f"a {state} outcome needs its {name} as a text"
+        elif name in written:
+            return f"a {state} outcome has no {name}"
+    if state != common.STATE_SYNTHESIZED and written.get("inputs"):
+        return f"a {state} outcome has no scanner input"
+    return None
+
+
+def final_outcome(
+    written: Any,
+    output: Path,
+    fallback: str,
+    *,
+    phase: str = PHASE_SYNTH,
+    problem: str | None = None,
+) -> dict[str, Any]:
     """Check what a container wrote and return the outcome that is recorded.
 
-    Whatever the container wrote, the result is one of the three states, and a
-    ``synthesized`` unit has at least one scanner input that is a real file.
+    Whatever the container wrote, the result is one of the three states and has the
+    shape the manifest needs, and a ``synthesized`` unit has at least one scanner
+    input that is a real file. ``written`` is ``None`` when there is no outcome, and
+    ``problem`` says why when one could not be read.
     """
     outcome: dict[str, Any] = {
         "state": common.STATE_FAILED,
         "date": common.utc_date(),
         "inputs": [],
     }
-    if written is None:
-        outcome["error"] = one_line(fallback)
+    if problem is None and written is not None:
+        problem = written_outcome_problem(written, phase)
+    if problem is not None:
+        outcome["error"] = f"the container wrote an outcome that is not valid: {problem}"
         return outcome
-    state = written.get("state")
-    notes = [one_line(note, 300) for note in written.get("notes", []) if isinstance(note, str)]
+    if written is None:
+        outcome["error"] = one_line(fallback) or "the container left no outcome"
+        return outcome
+    notes = [one_line(note, 300) for note in written.get("notes", [])]
     notes = [note for note in notes if note][:10]
     if notes:
         outcome["notes"] = notes
     tools = written.get("tools")
-    if isinstance(tools, dict):
-        outcome["tools"] = {str(key)[:40]: str(value)[:80] for key, value in tools.items()}
+    if tools:
+        outcome["tools"] = {one_line(key, 40): one_line(value, 80) for key, value in tools.items()}
+    state = written["state"]
     if state == common.STATE_SKIPPED:
         outcome["state"] = common.STATE_SKIPPED
-        outcome["reason"] = one_line(written.get("reason") or "no reason was given")
+        outcome["reason"] = one_line(written["reason"]) or "no reason was given"
     elif state == common.STATE_SYNTHESIZED:
-        inputs = []
-        for relative in written.get("inputs", []):
-            if isinstance(relative, str) and regular_file_inside(output, relative, MAX_INPUT_BYTES):
-                inputs.append(f"{CONTAINER_OUTPUT}/{relative}")
+        inputs = [
+            f"{CONTAINER_OUTPUT}/{relative}"
+            for relative in written.get("inputs", [])
+            if regular_file_inside(output, relative, MAX_INPUT_BYTES)
+        ]
         if inputs:
             outcome["state"] = common.STATE_SYNTHESIZED
             outcome["inputs"] = sorted(set(inputs))
         else:
             outcome["error"] = "the container reported success and left no scanner input"
     else:
-        outcome["error"] = one_line(written.get("error") or fallback)
+        outcome["error"] = one_line(written["error"]) or one_line(fallback)
     return outcome
+
+
+def failed_outcome(error: str) -> dict[str, Any]:
+    return {"state": common.STATE_FAILED, "date": common.utc_date(), "inputs": [], "error": error}
 
 
 # A line of a sample's source that a runtime printed in front of its error message,
@@ -341,32 +587,135 @@ def _is_pictograph(char: str) -> bool:
 # -- Docker ----------------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Finished:
+    """How one container run ended. ``code`` is ``None`` when it was stopped."""
+
+    code: int | None
+    text: str
+    timed_out: bool = False
+    too_much_output: bool = False
+
+
+class _Console:
+    """Reads the console output of a process in a thread: the first and the last part
+    are kept, and reading stops when more than ``limit`` bytes have come."""
+
+    HEAD: Final = 64_000
+    TAIL: Final = 192_000
+
+    def __init__(self, stream: IO[bytes], limit: int) -> None:
+        self.stream = stream
+        self.limit = limit
+        self.head = bytearray()
+        self.tail = bytearray()
+        self.count = 0
+        self.over = False
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self._read, daemon=True)
+        self.thread.start()
+
+    def _read(self) -> None:
+        try:
+            while True:
+                chunk = self.stream.read(65536)
+                if not chunk:
+                    break
+                self.count += len(chunk)
+                room = self.HEAD - len(self.head)
+                if room > 0:
+                    self.head += chunk[:room]
+                    chunk = chunk[room:]
+                self.tail = (self.tail + chunk)[-self.TAIL :]
+                if self.count > self.limit:
+                    self.over = True
+                    break
+        except (OSError, ValueError):
+            pass
+        finally:
+            self.done.set()
+
+    def text(self) -> str:
+        left_out = self.count - len(self.head) - len(self.tail)
+        middle = f"\n[... {left_out} bytes left out ...]\n" if left_out > 0 else ""
+        return self.head.decode("utf-8", "replace") + middle + self.tail.decode("utf-8", "replace")
+
+
 class Docker:
-    """The few things this script asks of the container runtime."""
+    """The few things this script asks of the container runtime.
 
-    def __init__(self, *, verbose: bool = False) -> None:
+    Every command except ``build`` runs with ``--config`` set to an empty directory, so
+    that nothing of the client configuration reaches a container (the client injects
+    the proxy settings of its configuration into every container it starts), and with
+    ``--host`` set to the endpoint of the current context, which an empty configuration
+    would not know.
+    """
+
+    def __init__(self, config: Path, *, verbose: bool = False) -> None:
+        self.config = config
         self.verbose = verbose
+        self._host: str | None = None
 
-    def _run(self, command: Sequence[str], timeout: int) -> subprocess.CompletedProcess[bytes]:
+    def _plain(self, command: Sequence[str], timeout: int) -> subprocess.CompletedProcess[bytes]:
+        """Run a docker command whose output comes from the daemon, not a container.
+
+        Raises:
+            CorpusError: when docker cannot be started or does not answer in time.
+        """
         if self.verbose:
             print("  $ " + " ".join(command), file=sys.stderr)
-        return subprocess.run(
-            list(command),
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=timeout,
-            check=False,
-        )
+        try:
+            return subprocess.run(
+                list(command),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=timeout,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise CorpusError(
+                f"the container runtime is not usable ({error}); "
+                "sample code is never run on the host"
+            ) from error
+
+    def host(self) -> str:
+        """The endpoint of the current docker context, read with the user's configuration."""
+        if self._host is None:
+            format_ = "{{.Endpoints.docker.Host}}"
+            done = self._plain(["docker", "context", "inspect", "--format", format_], 60)
+            host = done.stdout.decode("utf-8", "replace").strip()
+            if done.returncode != 0 or not re.fullmatch(r"(unix|tcp|npipe|ssh)://\S+", host):
+                text = done.stderr.decode("utf-8", "replace").strip()
+                raise CorpusError(
+                    f"the docker endpoint cannot be found ({common.tail(text, 300)}); "
+                    "nothing was run, and sample code is never run on the host"
+                )
+            self._host = host
+        return self._host
+
+    def client(self) -> list[str]:
+        """``docker`` with an empty configuration and the endpoint named."""
+        self.config.mkdir(parents=True, exist_ok=True)
+        for leftover in self.config.iterdir():
+            # the configuration directory holds nothing, ever
+            if leftover.is_dir() and not leftover.is_symlink():
+                shutil.rmtree(leftover)
+            else:
+                leftover.unlink()
+        self.config.chmod(0o700)
+        return ["docker", "--config", str(self.config), "--host", self.host()]
+
+    def command(self, words: Sequence[str]) -> list[str]:
+        if not words or words[0] != "docker":
+            raise CorpusError(f"not a docker command: {list(words)[:2]}")
+        return [*self.client(), *words[1:]]
+
+    def _run(self, words: Sequence[str], timeout: int) -> subprocess.CompletedProcess[bytes]:
+        return self._plain(self.command(words), timeout)
 
     def require(self) -> str:
         """The server version, or an error that says no sample code was run."""
-        try:
-            done = self._run(["docker", "version", "--format", "{{.Server.Version}}"], 60)
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise CorpusError(
-                f"the container runtime is not usable ({error}); nothing was run, "
-                "and sample code is never run on the host"
-            ) from error
+        done = self._run(["docker", "version", "--format", "{{.Server.Version}}"], 60)
         if done.returncode != 0:
             text = done.stderr.decode("utf-8", "replace").strip()
             raise CorpusError(
@@ -375,41 +724,123 @@ class Docker:
             )
         return done.stdout.decode().strip()
 
-    def has_image(self, tag: str) -> bool:
-        return self._run(["docker", "image", "inspect", tag], 60).returncode == 0
+    def image_id(self, tag: str) -> str | None:
+        """The id of the image ``tag`` names, or ``None`` when it is not built."""
+        done = self._run(["docker", "image", "inspect", "--format", "{{.Id}}", tag], 60)
+        text = done.stdout.decode("utf-8", "replace").strip()
+        return text if done.returncode == 0 and text.startswith("sha256:") else None
 
     def build(self, tag: str) -> None:
+        # The build runs the Dockerfile of this project only. It keeps the client
+        # configuration, where the build plugin is found.
         done = subprocess.run(build_command(tag), stdin=subprocess.DEVNULL, check=False)
         if done.returncode != 0:
             raise CorpusError("docker build failed")
 
-    def volume(self, name: str, *, create: bool) -> None:
+    def remove_volume(self, name: str) -> None:
         self._run(["docker", "volume", "rm", "--force", name], 120)
-        if create:
-            done = self._run(["docker", "volume", "create", name], 120)
+
+    def remove_container(self, name: str) -> None:
+        with contextlib.suppress(CorpusError):
+            self._run(["docker", "rm", "--force", name], 60)
+
+    def remove_stale(self) -> None:
+        """Remove the holders and volumes a killed run left behind."""
+        for listing, remove in (
+            (["docker", "ps", "--all", "--format", "{{.Names}}"], self.remove_container),
+            (["docker", "volume", "ls", "--format", "{{.Name}}"], self.remove_volume),
+        ):
+            done = self._run(listing, 60)
+            for name in done.stdout.decode("utf-8", "replace").split():
+                if name.startswith("tc-corpus-"):
+                    remove(name)
+
+    @contextlib.contextmanager
+    def work_volume(self, volume: str, image: str, limits: Limits) -> Iterator[str]:
+        """A fresh tmpfs work volume and its holder, removed afterwards whatever happens.
+
+        Yields the name of the holder, which output is copied out of.
+        """
+        holder = holder_name(volume)
+        self.remove_container(holder)
+        self.remove_volume(volume)
+        try:
+            done = self._run(volume_create_command(volume, limits), 120)
             if done.returncode != 0:
                 raise CorpusError("docker volume create failed: " + done.stderr.decode()[-300:])
+            done = self._run(holder_command(image=image, name=holder, volume=volume), 120)
+            if done.returncode != 0:
+                raise CorpusError(
+                    "the holder of the work volume did not start: " + done.stderr.decode()[-300:]
+                )
+            yield holder
+        finally:
+            self.remove_container(holder)
+            self.remove_volume(volume)
 
-    def run(self, command: Sequence[str], timeout: int) -> tuple[int | None, str]:
-        """Run one container to its end. ``None`` as exit code means it ran out of time
-        and was killed."""
-        name = command[command.index("--name") + 1]
+    @staticmethod
+    def _start(words: Sequence[str], stderr: int) -> subprocess.Popen[bytes]:
         try:
-            done = self._run(command, timeout)
-        except subprocess.TimeoutExpired as error:
-            self.stop(name)
-            text = (error.stdout or b"") + (error.stderr or b"")
-            return None, text.decode("utf-8", "replace")
+            return subprocess.Popen(
+                list(words), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=stderr
+            )
+        except OSError as error:
+            raise CorpusError(
+                f"the container runtime is not usable ({error}); "
+                "sample code is never run on the host"
+            ) from error
+
+    def run(self, command: Sequence[str], timeout: int, console_bytes: int) -> Finished:
+        """Run one container to its end, reading at most ``console_bytes`` of its output.
+
+        A container that runs out of time or writes more than that is stopped.
+        """
+        name = command[command.index("--name") + 1]
+        words = self.command(command)
+        if self.verbose:
+            print("  $ " + " ".join(words), file=sys.stderr)
+        process = self._start(words, subprocess.STDOUT)
+        try:
+            assert process.stdout is not None
+            console = _Console(process.stdout, console_bytes)
+            ended = console.done.wait(timeout)
+            if not ended or console.over:
+                self.remove_container(name)
+                process.kill()
+                process.wait(60)
+                console.thread.join(10)
+                return Finished(None, console.text(), not ended, console.over)
+            code = process.wait(max(1, timeout))
+            console.thread.join(10)
+            return Finished(code, console.text())
+        except subprocess.TimeoutExpired:
+            self.remove_container(name)
+            process.kill()
+            return Finished(None, "", timed_out=True)
         except BaseException:
             # interrupted: the container must not outlive this script
-            self.stop(name)
+            self.remove_container(name)
+            process.kill()
             raise
-        return done.returncode, (done.stdout + done.stderr).decode("utf-8", "replace")
 
-    def stop(self, name: str) -> None:
-        for command in (["docker", "kill", name], ["docker", "rm", "--force", name]):
-            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
-                self._run(command, 60)
+    def copy_out(self, holder: str, destination: Path, limits: Limits) -> str | None:
+        """Copy the output directory of the work volume to ``destination``, within the
+        limits. Returns why it was refused, or ``None``; a missing directory leaves
+        ``destination`` empty."""
+        if destination.exists():
+            shutil.rmtree(destination)
+        destination.mkdir(parents=True)
+        process = self._start(self.command(copy_out_command(holder)), subprocess.DEVNULL)
+        timer = threading.Timer(300, process.kill)
+        timer.start()
+        try:
+            assert process.stdout is not None
+            problem = extract_output(process.stdout, destination, limits)
+        finally:
+            timer.cancel()
+            process.kill()
+            process.wait(60)
+        return problem
 
 
 # -- Synthesis ---------------------------------------------------------------------------------
@@ -424,18 +855,32 @@ def write_outcome(cache: Cache, unit: Unit, outcome: Mapping[str, Any]) -> None:
     path.write_text(json.dumps(outcome, indent=2) + "\n", encoding="utf-8")
 
 
+@functools.lru_cache(maxsize=1)
+def _schema() -> dict[str, Any]:
+    return common.load_schema()
+
+
+def recorded_outcome_errors(outcome: Any, unit: Unit) -> list[str]:
+    """What keeps an outcome in the cache from going into the manifest as it is."""
+    schema = _schema()
+    errors = common.schema_errors(outcome, schema["$defs"]["outcome"], root=schema)
+    if errors:
+        return errors
+    return common.outcome_errors(outcome, unit.method)
+
+
 def cached_outcome(cache: Cache, unit: Unit) -> dict[str, Any] | None:
-    """The outcome this script recorded for a unit in the cache, if any."""
+    """The outcome this script recorded for a unit in the cache, if it is a valid one."""
     path = cache.output(unit) / OUTCOME_FILE
-    if path.is_symlink() or not path.is_file():
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_OUTCOME_BYTES:
         return None
     try:
         loaded = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
-    if not isinstance(loaded, dict) or loaded.get("state") not in common.STATES:
+    if recorded_outcome_errors(loaded, unit):
         return None
-    return loaded
+    return loaded  # type: ignore[no-any-return]
 
 
 def as_is_outcome(unit: Unit, repo: Repository, cache: Cache) -> dict[str, Any]:
@@ -452,10 +897,54 @@ def as_is_outcome(unit: Unit, repo: Repository, cache: Cache) -> dict[str, Any]:
     return outcome
 
 
+_FULL: Final = re.compile(r"No space left on device|ENOSPC|Disk quota exceeded")
+
+
+def phase_outcome(
+    phase: str, finished: Finished, copied: str | None, output: Path, limits: Limits
+) -> dict[str, Any] | None:
+    """The outcome of a unit after one phase, or ``None`` when the next phase is due.
+
+    ``copied`` is why the output could not be copied out, if it could not.
+    """
+    if finished.too_much_output:
+        return failed_outcome(
+            f"the container wrote more than {limits.console_bytes} bytes to its console "
+            f"in the {phase} phase and was stopped"
+        )
+    if finished.timed_out or finished.code is None:
+        seconds = limits.deps_seconds if phase == PHASE_DEPS else limits.synth_seconds
+        return failed_outcome(f"timed out after {seconds} s in the {phase} phase")
+    if copied is not None:
+        return failed_outcome(f"{copied} after the {phase} phase")
+    if finished.code != 0:
+        why = "out of memory or killed" if finished.code == 137 else finished.text.strip()
+        return failed_outcome(
+            f"the container ended with exit code {finished.code} in the {phase} phase: "
+            + one_line(common.tail(why, 300))
+        )
+    written, problem = read_container_outcome(output)
+    if written is None and problem is None:
+        if phase == PHASE_DEPS:
+            return None
+        return failed_outcome("the container left no outcome")
+    outcome = final_outcome(
+        written, output, "the container left no outcome", phase=phase, problem=problem
+    )
+    if outcome["state"] == common.STATE_FAILED and _FULL.search(outcome["error"]):
+        outcome["error"] = one_line(f"the work volume of {limits.work} is full: {outcome['error']}")
+    return outcome
+
+
 def synthesize_unit(
     unit: Unit, repo: Repository, cache: Cache, docker: Docker, image: str, limits: Limits
 ) -> dict[str, Any]:
-    """Bring one unit to its one state and record it in the cache."""
+    """Bring one unit to its one state and record it in the cache.
+
+    Raises:
+        CorpusError: when the container runtime fails, which says nothing about the
+            unit; then no outcome is recorded.
+    """
     if unit.method == common.METHOD_AS_IS:
         outcome = as_is_outcome(unit, repo, cache)
         write_outcome(cache, unit, outcome)
@@ -464,48 +953,40 @@ def synthesize_unit(
     directory = cache.output(unit)
     if directory.exists():
         shutil.rmtree(directory)
+    directory.mkdir(parents=True)
     output = directory / CONTAINER_OUTPUT
-    output.mkdir(parents=True)
-    if sys.platform.startswith("linux"):
-        # on Linux the sample account of the container must be able to write here
-        output.chmod(0o777)
     if not cache.worktree(repo).is_dir():
-        outcome = final_outcome(
-            None, output, "the repository is not in the cache: run corpus_fetch.py"
-        )
+        outcome = failed_outcome("the repository is not in the cache: run corpus_fetch.py")
         write_outcome(cache, unit, outcome)
         return outcome
 
     deps, synth = unit_commands(unit, repo, cache, image, limits)
-    volume = volume_name(unit)
     log = []
-    try:
-        docker.volume(volume, create=True)
-        written = None
-        fallback = ""
+    result: dict[str, Any] | None = None
+    with docker.work_volume(volume_name(unit), image, limits) as holder:
         for phase, command, seconds in (
-            ("dependency", deps, limits.deps_seconds),
-            ("synthesis", synth, limits.synth_seconds),
+            (PHASE_DEPS, deps, limits.deps_seconds),
+            (PHASE_SYNTH, synth, limits.synth_seconds),
         ):
-            code, text = docker.run(command, seconds)
-            log.append(f"== {phase} phase, exit {code}\n{text}")
-            written = read_container_outcome(output)
-            if code is None:
-                written, fallback = None, f"timed out after {seconds} s in the {phase} phase"
-                break
-            if code != 0:
-                written = None
-                fallback = f"the container ended with exit code {code} in the {phase} phase: " + (
-                    "out of memory or killed" if code == 137 else common.tail(text.strip(), 300)
+            finished = docker.run(command, seconds, limits.console_bytes)
+            log.append(f"== {phase} phase, exit {finished.code}\n{finished.text}")
+            if finished.code == 125:
+                raise CorpusError(
+                    f"docker could not start the {phase} container: "
+                    + common.tail(finished.text.strip(), 300)
                 )
+            try:
+                copied = docker.copy_out(holder, output, limits)
+                result = phase_outcome(phase, finished, copied, output, limits)
+            except CorpusError:
+                raise
+            except Exception as error:  # noqa: BLE001 - one unit never stops the run
+                result = failed_outcome(
+                    f"what the container wrote could not be read ({type(error).__name__})"
+                )
+            if result is not None:
                 break
-            if written is not None:
-                break
-        else:
-            fallback = "the container left no outcome"
-        outcome = final_outcome(written, output, fallback or "the container left no outcome")
-    finally:
-        docker.volume(volume, create=False)
+    outcome = result or failed_outcome("the container left no outcome")
     outcome.setdefault("tools", {})["image"] = image
     (directory / "docker.log").write_text("\n".join(log), encoding="utf-8")
     write_outcome(cache, unit, outcome)
@@ -544,6 +1025,46 @@ def select_units(manifest: Manifest, only: Sequence[str], kinds: Sequence[str]) 
     return chosen
 
 
+# -- The self-test record ----------------------------------------------------------------------
+
+
+def selftest_record(cache: Cache) -> dict[str, Any]:
+    path = cache.root / SELFTEST_RECORD
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def record_selftest(cache: Cache, tag: str, image_id: str, passed: bool) -> None:
+    """Write down whether the self-test passed for this tag and image id."""
+    record = selftest_record(cache)
+    if passed:
+        record[tag] = {"image_id": image_id, "date": common.utc_date()}
+    else:
+        record.pop(tag, None)
+    cache.root.mkdir(parents=True, exist_ok=True)
+    (cache.root / SELFTEST_RECORD).write_text(json.dumps(record, indent=2) + "\n", "utf-8")
+
+
+def require_selftest(cache: Cache, docker: Docker, tag: str) -> None:
+    """Refuse an image that is not built, or for which the self-test has not passed.
+
+    Raises:
+        CorpusError: naming what to run first.
+    """
+    image_id = docker.image_id(tag)
+    if image_id is None:
+        raise CorpusError(f"the image {tag} is not built: run `corpus_synthesize.py build`")
+    passed = selftest_record(cache).get(tag)
+    if not isinstance(passed, dict) or passed.get("image_id") != image_id:
+        raise CorpusError(
+            f"the self-test has not passed for {tag} ({image_id[:19]}): "
+            "run `corpus_synthesize.py selftest` first"
+        )
+
+
 def run_units(
     manifest: Manifest,
     cache: Cache,
@@ -553,16 +1074,18 @@ def run_units(
     force: bool,
     retry_failed: bool,
     verbose: bool,
+    docker: Docker | None = None,
 ) -> dict[str, int]:
-    docker = Docker(verbose=verbose)
+    docker = docker or Docker(cache.root / CLIENT_CONFIG, verbose=verbose)
     image = image_tag()
     needs_container = any(unit.method != common.METHOD_AS_IS for unit in units)
     if needs_container:
         docker.require()
-        if not docker.has_image(image):
-            raise CorpusError(f"the image {image} is not built: run `corpus_synthesize.py build`")
+        require_selftest(cache, docker, image)
     counts: dict[str, int] = {}
     with single_run(cache):
+        if needs_container:
+            docker.remove_stale()
         for index, unit in enumerate(units, 1):
             before = cached_outcome(cache, unit)
             redo = force or (
@@ -572,9 +1095,17 @@ def run_units(
             if before is not None and not redo:
                 outcome, how = before, "kept"
             else:
-                outcome = synthesize_unit(
-                    unit, manifest.repository(unit.repository), cache, docker, image, limits
-                )
+                repo = manifest.repository(unit.repository)
+                try:
+                    outcome = synthesize_unit(unit, repo, cache, docker, image, limits)
+                except CorpusError:
+                    raise
+                except Exception as error:  # noqa: BLE001 - one unit never stops the run
+                    outcome = failed_outcome(
+                        f"the runner failed on this unit ({type(error).__name__})"
+                    )
+                    outcome["tools"] = {"image": image}
+                    write_outcome(cache, unit, outcome)
                 how = f"{time.monotonic() - started:.0f}s"
             counts[outcome["state"]] = counts.get(outcome["state"], 0) + 1
             why = outcome.get("reason") or outcome.get("error") or ""
@@ -610,16 +1141,23 @@ def record(manifest: Manifest, cache: Cache) -> tuple[int, int]:
 
 
 def status(manifest: Manifest, cache: Cache) -> str:
+    image = image_tag()
     table: dict[str, dict[str, int]] = {}
+    other_image = 0
     for unit in manifest.units():
         outcome = cached_outcome(cache, unit)
         state = outcome["state"] if outcome else "no outcome"
         table.setdefault(unit.kind, {}).setdefault(state, 0)
         table[unit.kind][state] += 1
+        made_by = (outcome or {}).get("tools", {}).get("image")
+        if made_by is not None and made_by != image:
+            other_image += 1
     states = [*common.STATES, "no outcome"]
     lines = [f"{'kind':26}" + "".join(f"{state:>13}" for state in states)]
     for kind in sorted(table):
         lines.append(f"{kind:26}" + "".join(f"{table[kind].get(state, 0):>13}" for state in states))
+    if other_image:
+        lines.append(f"{other_image} outcomes were made by an image other than {image}")
     return "\n".join(lines)
 
 
@@ -627,51 +1165,67 @@ def selftest(cache: Cache, docker: Docker, image: str, limits: Limits) -> bool:
     """Run the driver's self-test in both configurations and print what it found."""
     base = cache.root / "selftest"
     shutil.rmtree(base, ignore_errors=True)
-    sample, output = base / "sample", base / "out"
+    sample = base / "sample"
     sample.mkdir(parents=True)
-    output.mkdir()
-    if sys.platform.startswith("linux"):
-        output.chmod(0o777)
-    shared = {"image": image, "sample": sample, "output": output, "limits": limits}
+    shared: dict[str, Any] = {"image": image, "sample": sample, "limits": limits}
     volume = "tc-corpus-selftest"
     passed = True
+    work_bytes = str(_bytes(limits.work))
     try:
-        docker.volume(volume, create=True)
-        for phase, command in (
-            (
-                "dependency phase (network closed down to DNS and public TCP 443)",
-                deps_command(
-                    name="tc-corpus-selftest-deps",
-                    volume=volume,
-                    driver=["selftest", "--expect-network"],
-                    **shared,  # type: ignore[arg-type]
+        with docker.work_volume(volume, image, limits) as holder:
+            for phase, command in (
+                (
+                    "dependency phase (network closed down to DNS and public TCP 443)",
+                    deps_command(
+                        name="tc-corpus-selftest-deps",
+                        volume=volume,
+                        driver=["selftest", "--expect-network", "--work-bytes", work_bytes],
+                        **shared,
+                    ),
                 ),
-            ),
-            (
-                "synthesis phase (no network)",
-                synth_command(
-                    name="tc-corpus-selftest-synth",
-                    volume=volume,
-                    driver=["selftest"],
-                    **shared,  # type: ignore[arg-type]
+                (
+                    "synthesis phase (no network)",
+                    synth_command(
+                        name="tc-corpus-selftest-synth",
+                        volume=volume,
+                        driver=["selftest", "--work-bytes", work_bytes],
+                        **shared,
+                    ),
                 ),
-            ),
-        ):
-            code, text = docker.run(command, 180)
-            print(f"== {phase}: exit {code}")
-            try:
-                result = json.loads(text[text.index("{") :])
-            except ValueError:
-                print(common.tail(text, 1000))
-                passed = False
-                continue
-            for name, good in result["checks"].items():
-                print(f"   {'ok  ' if good else 'FAIL'}  {name}")
-            passed = passed and bool(result["passed"]) and code == 0
+            ):
+                finished = docker.run(command, 180, limits.console_bytes)
+                print(f"== {phase}: exit {finished.code}")
+                text = finished.text
+                try:
+                    result = json.loads(text[text.index("{") :])
+                    checks = dict(result["checks"])
+                except (ValueError, KeyError, TypeError):
+                    print(common.tail(text, 1000))
+                    passed = False
+                    continue
+                for name, good in checks.items():
+                    print(f"   {'ok  ' if good is True else 'FAIL'}  {name}")
+                passed = passed and result.get("passed") is True and finished.code == 0
+            # what the host reads back: a regular file is copied, a link is not
+            output = base / "out"
+            copied = docker.copy_out(holder, output, limits)
+            reads = copied is None and (
+                regular_file_inside(output, "selftest/regular.txt", 100) is not None
+                and not os.path.lexists(output / "selftest" / "link")
+            )
+            print(f"   {'ok  ' if reads else 'FAIL'}  the host copies regular files only")
+            passed = passed and reads
     finally:
-        docker.volume(volume, create=False)
         shutil.rmtree(base, ignore_errors=True)
     return passed
+
+
+def _bytes(size: str) -> int:
+    """``4g``, ``512m`` or a number of bytes, as bytes."""
+    match = re.fullmatch(r"(\d+)([kmg]?)", size.strip().lower())
+    if match is None:
+        raise CorpusError(f"{size!r} is not a size")
+    return int(match.group(1)) * int(1024 ** " kmg".index(match.group(2) or " "))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -703,7 +1257,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         manifest = common.load_manifest(arguments.manifest)
         cache = common.cache_from(arguments.cache)
-        docker = Docker(verbose=arguments.verbose)
+        docker = Docker(cache.root / CLIENT_CONFIG, verbose=arguments.verbose)
         image = image_tag()
         if arguments.command == "build":
             docker.require()
@@ -711,9 +1265,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"built {image}")
         elif arguments.command == "selftest":
             docker.require()
-            if not docker.has_image(image):
+            image_id = docker.image_id(image)
+            if image_id is None:
                 raise CorpusError(f"the image {image} is not built: run `build` first")
-            return 0 if selftest(cache, docker, image, Limits()) else 1
+            with single_run(cache):
+                passed = selftest(cache, docker, image, Limits())
+            record_selftest(cache, image, image_id, passed)
+            print(f"self-test {'passed' if passed else 'FAILED'} for {image} ({image_id[:19]})")
+            return 0 if passed else 1
         elif arguments.command == "run":
             limits = Limits(
                 deps_seconds=arguments.deps_seconds, synth_seconds=arguments.synth_seconds
@@ -726,6 +1285,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 force=arguments.force,
                 retry_failed=arguments.retry_failed,
                 verbose=arguments.verbose,
+                docker=docker,
             )
             print(", ".join(f"{count} {state}" for state, count in sorted(counts.items())))
         elif arguments.command == "record":
@@ -740,8 +1300,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print("a template is scanned as it is: no container is started")
             else:
                 repo = manifest.repository(unit.repository)
-                for command in unit_commands(unit, repo, cache, image, Limits()):
-                    print(" ".join(command))
+                limits = Limits()
+                volume = volume_name(unit)
+                for command in (
+                    volume_create_command(volume, limits),
+                    holder_command(image=image, name=holder_name(volume), volume=volume),
+                    *unit_commands(unit, repo, cache, image, limits),
+                    copy_out_command(holder_name(volume)),
+                ):
+                    print(" ".join(docker.command(command)))
     except CorpusError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2

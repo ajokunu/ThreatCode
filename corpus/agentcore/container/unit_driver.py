@@ -11,9 +11,11 @@ shared between the two runs:
   ``cdk synth`` with context lookups disabled, or ``terraform plan -refresh=false``
   with mock credentials. Nothing is ever applied or deployed.
 
-Every run ends by writing ``/out/outcome.json`` with exactly one state: ``synthesized``,
-``skipped`` with a reason, or ``failed`` with the error text. ``/out/log.txt`` holds
-the output of every command.
+Every run ends by writing ``/work/out/outcome.json`` with exactly one state:
+``synthesized``, ``skipped`` with a reason, or ``failed`` with the error text.
+``/work/out/log.txt`` holds the output of every command. The host copies ``/work/out``
+out of the work volume and reads it as untrusted data; nothing here can write to the
+host.
 
 ``selftest`` checks, from the inside, that the container is as closed as it should be.
 
@@ -33,14 +35,19 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
+import uuid
 from collections.abc import Mapping, Sequence
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Final
+from urllib.parse import parse_qs
 
 SAMPLE: Final = Path("/sample")
 WORK: Final = Path("/work")
-OUT: Final = Path("/out")
+# What the host copies out of the work volume after each phase.
+OUT: Final = WORK / "out"
 SOURCE: Final = WORK / "src"
 HOME: Final = WORK / "home"
 VENV: Final = WORK / "venv"
@@ -78,6 +85,8 @@ _SAYS_ERROR: Final = re.compile(
     r"|not found|No such|\bdenied\b|\b[Mm]issing\b"
 )
 _ANSI: Final = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+# A line of a Terraform plan: a change marker, or a comment that names a resource.
+_PLAN_LINE: Final = re.compile(r"^(?:[-+~]|-/\+|\+/-|<=)\s|^#\s")
 
 
 class Finished(Exception):  # noqa: N818 - control flow: the unit has reached its one state
@@ -185,6 +194,9 @@ def error_lines(output: str, limit: int = ERROR_LIMIT) -> str:
         stripped = line.strip(_FRAME)
         # a source excerpt, as Terraform and esbuild print it: "  12:   name = var.name"
         if not stripped or re.match(r"^\d+\s*[:|]", stripped) or stripped.startswith("You can "):
+            continue
+        # a line of a plan, which shows the sample's values: "+ name = ..."
+        if _PLAN_LINE.match(stripped):
             continue
         if re.search(r"Subprocess exited with error|A complete log of this run", stripped):
             generic.append(stripped)
@@ -343,7 +355,8 @@ def install_node(directory: Path, notes: list[str]) -> str | None:
     workspace = nearest(directory, ["pnpm-workspace.yaml", "pnpm-lock.yaml"])
     if workspace is not None:
         # a pnpm workspace: npm cannot resolve its `workspace:` dependencies
-        flags = ["--ignore-scripts", "--reporter=append-only"]
+        # no lifecycle script of the project or a dependency, and no pnpmfile hook
+        flags = ["--ignore-scripts", "--ignore-pnpmfile", "--reporter=append-only"]
         code, output = run(["pnpm", "install", "--frozen-lockfile", *flags], workspace)
         if code != 0:
             notes.append("pnpm install --frozen-lockfile failed, so the lock file was not honoured")
@@ -903,6 +916,9 @@ def override_text(text: str, *, awscc: bool = False) -> str:
         lines.append("  max_retries = 1")
         if name == "aws":
             lines += [f"  {setting} = true" for setting in SKIP_SETTINGS]
+            # STS goes to the stand-in on the loopback of the synthesis phase, which
+            # has no other network: every other endpoint stays unreachable
+            lines += ["  endpoints {", f'    sts = "{STS_ENDPOINT}"', "  }"]
         lines += [f"  {setting} = null" for setting in credential_settings]
         lines.append("}")
     return "\n".join(lines) + "\n"
@@ -995,23 +1011,185 @@ def deps_terraform(unit: str) -> None:
     save_state({"kind": "terraform", "notes": notes})
 
 
+_ADDRESS: Final = re.compile(r"^with ([^\s,]+),?$")
+_AWS_DATA: Final = re.compile(r"^(?:module\.[^\s]+?\.)*data\.aws(?:cc)?_[A-Za-z0-9_]+\.")
+_AWS_CALL: Final = re.compile(
+    r"operation error ([A-Za-z0-9 ]+?): ([A-Za-z0-9]+),.*"
+    r"(?:request send failed|network is unreachable|no such host|dial tcp|InvalidAction)"
+)
+
+
+def plan_errors(output: str) -> list[tuple[str, str | None]]:
+    """Every error a failed plan reports: its message and the address it is about."""
+    found: list[tuple[str, str | None]] = []
+    for line in output.splitlines():
+        stripped = line.strip(_FRAME)
+        if stripped.startswith("Error: "):
+            found.append((stripped, None))
+        elif found and found[-1][1] is None:
+            address = _ADDRESS.match(stripped)
+            if address:
+                found[-1] = (found[-1][0], address.group(1))
+    return found
+
+
+def live_account_cause(message: str, address: str | None) -> str:
+    """Why one plan error needs a live account, or an empty string when it does not."""
+    provider = _PROVIDER_ADDRESS.search(f"with {address}") if address else None
+    if address and _AWS_DATA.match(address):
+        return f"data source {address}"
+    if "AWS account ID not allowed" in message:
+        return "provider aws checks allowed_account_ids against the account of a real caller"
+    if _PROVIDER_START.search(message):
+        if provider:
+            return f"provider {provider.group(1)} validates credentials when it starts"
+        return "a provider cannot start: " + shorten(message, 200)
+    call = _AWS_CALL.search(message)
+    if call:
+        where = f"{address} " if address else ""
+        return f"{where}calls {call.group(1)} {call.group(2)} while planning"
+    return ""
+
+
 def live_account_reason(output: str) -> str:
     """Why a failed plan needs a live account, or an empty string when it does not.
 
-    A plan needs one when a data source could not be read, or when a provider could not
-    start, without an AWS account behind the mock credentials.
+    A plan needs one when every error it reports is about something only a live
+    account has: an AWS data source, an AWS API call made while planning, a provider
+    that checks credentials or the account when it starts. An error of any other kind
+    makes the plan a failure.
     """
-    causes = []
-    data_sources = sorted(set(_DATA_ADDRESS.findall(output)))
-    if data_sources:
-        more = f" and {len(data_sources) - 5} more" if len(data_sources) > 5 else ""
-        causes.append("data sources " + ", ".join(data_sources[:5]) + more)
-    providers = sorted(set(_PROVIDER_ADDRESS.findall(output)))
-    if providers and _PROVIDER_START.search(output):
-        causes.append("provider " + ", ".join(providers) + " validates credentials when it starts")
-    elif not data_sources and _PROVIDER_START.search(output):
-        causes.append("a provider cannot start: " + error_lines(output, 300))
-    return f"{NEEDS_LIVE_ACCOUNT}: " + "; ".join(causes) if causes else ""
+    errors = plan_errors(output)
+    causes = [live_account_cause(message, address) for message, address in errors]
+    if not causes or not all(causes):
+        return ""
+    unique = list(dict.fromkeys(causes))
+    data = [
+        cause.removeprefix("data source ") for cause in unique if cause.startswith("data source ")
+    ]
+    others = [cause for cause in unique if not cause.startswith("data source ")]
+    parts = []
+    if data:
+        more = f" and {len(data) - 5} more" if len(data) > 5 else ""
+        parts.append("data sources " + ", ".join(sorted(data)[:5]) + more)
+    parts += others
+    return f"{NEEDS_LIVE_ACCOUNT}: " + "; ".join(parts)
+
+
+# -- The STS stand-in ---------------------------------------------------------------------
+#
+# Most Terraform samples read ``data.aws_caller_identity``, which calls STS
+# GetCallerIdentity. In the synthesis phase, which has no network, the AWS provider's
+# STS endpoint is this stand-in on the container's own loopback. It answers
+# GetCallerIdentity with the documentation account and refuses every other call. No
+# real endpoint is contacted, and the mock keys are not checked because nothing could
+# check them.
+
+STS_HOST: Final = "127.0.0.1"
+STS_PORT: Final = 47135
+STS_ENDPOINT: Final = f"http://{STS_HOST}:{STS_PORT}"
+STS_ARN: Final = f"arn:aws:iam::{PLACEHOLDER_ACCOUNT}:user/threatcode-corpus-stand-in"
+STS_USER_ID: Final = "AIDAEXAMPLESTANDIN000"
+GET_CALLER_IDENTITY: Final = "GetCallerIdentity"
+
+
+def sts_action(headers: Mapping[str, str], body: bytes) -> str:
+    """The STS action a request asks for, in the query or in the JSON protocol."""
+    target = next((value for key, value in headers.items() if key.lower() == "x-amz-target"), "")
+    if target:
+        return target.rsplit(".", 1)[-1]
+    try:
+        form = parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
+    except ValueError:
+        return ""
+    return (form.get("Action") or [""])[0]
+
+
+def sts_reply(headers: Mapping[str, str], body: bytes) -> tuple[int, str, bytes]:
+    """The stand-in's answer to one request: status, content type and body.
+
+    GetCallerIdentity gets the documentation account; anything else is refused as
+    STS refuses an action it does not know.
+    """
+    action = sts_action(headers, body)
+    request_id = str(uuid.uuid4())
+    json_protocol = any(key.lower() == "x-amz-target" for key in headers)
+    if action == GET_CALLER_IDENTITY:
+        if json_protocol:
+            answer = {"Account": PLACEHOLDER_ACCOUNT, "Arn": STS_ARN, "UserId": STS_USER_ID}
+            return 200, "application/x-amz-json-1.1", json.dumps(answer).encode()
+        xml = (
+            '<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">'
+            f"<GetCallerIdentityResult><Arn>{STS_ARN}</Arn><UserId>{STS_USER_ID}</UserId>"
+            f"<Account>{PLACEHOLDER_ACCOUNT}</Account></GetCallerIdentityResult>"
+            f"<ResponseMetadata><RequestId>{request_id}</RequestId></ResponseMetadata>"
+            "</GetCallerIdentityResponse>"
+        )
+        return 200, "text/xml", xml.encode()
+    message = "the ThreatCode corpus stand-in for STS answers GetCallerIdentity only"
+    if json_protocol:
+        answer = {"__type": "InvalidAction", "message": message}
+        return 400, "application/x-amz-json-1.1", json.dumps(answer).encode()
+    xml = (
+        '<ErrorResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">'
+        f"<Error><Type>Sender</Type><Code>InvalidAction</Code><Message>{message}</Message>"
+        f"</Error><RequestId>{request_id}</RequestId></ErrorResponse>"
+    )
+    return 400, "text/xml", xml.encode()
+
+
+class StsStandIn:
+    """The stand-in, served from a thread of this process while Terraform runs."""
+
+    def __init__(self) -> None:
+        self.actions: list[str] = []
+        stand_in = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802 - the name http.server calls
+                try:
+                    length = max(0, min(int(self.headers.get("Content-Length") or 0), 65536))
+                except ValueError:
+                    length = 0
+                body = self.rfile.read(length)
+                headers = dict(self.headers.items())
+                stand_in.actions.append(sts_action(headers, body)[:60] or "(none)")
+                status, kind, answer = sts_reply(headers, body)
+                self.send_response(status)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(answer)))
+                self.end_headers()
+                self.wfile.write(answer)
+
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+                return
+
+        self.server = ThreadingHTTPServer((STS_HOST, STS_PORT), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def __enter__(self) -> StsStandIn:
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        if self.actions:
+            log("STS stand-in requests: " + ", ".join(self.actions[:50]))
+
+    def notes(self) -> list[str]:
+        """What a unit's outcome says about the stand-in, when it was asked anything."""
+        found = []
+        answered = self.actions.count(GET_CALLER_IDENTITY)
+        if answered:
+            found.append(
+                f"STS GetCallerIdentity was answered by a stand-in on the container's loopback "
+                f"with the documentation account {PLACEHOLDER_ACCOUNT} ({answered} requests)"
+            )
+        refused = sorted(set(self.actions) - {GET_CALLER_IDENTITY})
+        if refused:
+            found.append("the STS stand-in refused: " + ", ".join(refused[:5]))
+        return found
 
 
 def terraform_plan_command() -> list[str]:
@@ -1035,7 +1213,9 @@ def synth_terraform(unit: str) -> None:
         "AWS_ACCESS_KEY_ID": MOCK_ACCESS_KEY,
         "AWS_SECRET_ACCESS_KEY": MOCK_SECRET_KEY,
     }
-    code, output = run(terraform_plan_command(), directory, environment)
+    with StsStandIn() as stand_in:
+        code, output = run(terraform_plan_command(), directory, environment)
+    notes += stand_in.notes()
     if code != 0:
         reason = live_account_reason(output)
         if reason:
@@ -1077,7 +1257,32 @@ def default_gateway() -> str | None:
     return None
 
 
-def selftest(expect_network: bool) -> int:
+def work_is_capped(limit: int) -> bool:
+    """Whether the work volume is a tmpfs no larger than ``limit`` bytes."""
+    try:
+        mounts = Path("/proc/self/mounts").read_text(encoding="utf-8").splitlines()
+        found = os.statvfs(WORK)
+    except OSError:
+        return False
+    kinds = [
+        line.split()[2] for line in mounts if len(line.split()) > 2 and line.split()[1] == str(WORK)
+    ]
+    return kinds[-1:] == ["tmpfs"] and 0 < found.f_blocks * found.f_frsize <= limit
+
+
+def leave_files_for_the_host() -> None:
+    """A regular file and a link in the output, to check that the host copies the
+    first and not the second."""
+    directory = OUT / "selftest"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "regular.txt").write_text("x", encoding="utf-8")
+    link = directory / "link"
+    if link.is_symlink() or link.exists():
+        link.unlink()
+    os.symlink("/etc/passwd", link)
+
+
+def selftest(expect_network: bool, work_bytes: int = 0) -> int:
     """Check the container from the inside and print one JSON object with the findings."""
     status = Path("/proc/self/status").read_text(encoding="utf-8")
     fields = dict(line.split(":\t", 1) for line in status.splitlines() if ":\t" in line)
@@ -1090,6 +1295,10 @@ def selftest(expect_network: bool) -> int:
     checks["no AWS credential in the environment"] = not any(
         name.startswith("AWS_") or "TOKEN" in name or "SECRET" in name for name in os.environ
     )
+    checks["no proxy setting in the environment"] = not any(
+        "proxy" in name.lower() for name in os.environ
+    )
+    checks["work volume is a tmpfs within its limit"] = work_is_capped(work_bytes)
     # a directory the sample account cannot even look into is as good as absent for it
     checks["no AWS configuration directory"] = not any(
         os.path.exists(os.path.join(home, ".aws"))
@@ -1132,6 +1341,27 @@ def selftest(expect_network: bool) -> int:
     checks["host, local network and metadata addresses unreachable"] = not reached
     plain, detail["example.com:80"] = can_connect("example.com", 80, timeout=3.0)
     checks["plain HTTP unreachable"] = not plain
+    # a public IPv6 address on port 443, which IPv4 rules would let through
+    six, detail["[2606:4700:4700::1111]:443"] = can_connect("2606:4700:4700::1111", 443, 3.0)
+    checks["IPv6 unreachable"] = not six
+    if expect_network:
+        try:
+            disabled = Path("/proc/sys/net/ipv6/conf/all/disable_ipv6").read_text().strip()
+        except OSError:
+            disabled = ""
+        checks["IPv6 is disabled"] = disabled == "1"
+    else:
+        try:
+            with StsStandIn():
+                answered, detail["sts stand-in"] = can_connect(STS_HOST, STS_PORT, 2.0)
+        except OSError as error:
+            answered, detail["sts stand-in"] = False, str(error)
+        checks["STS stand-in answers on the loopback"] = answered
+    try:
+        leave_files_for_the_host()
+        checks["output directory is writable"] = True
+    except OSError:
+        checks["output directory is writable"] = False
     print(json.dumps({"passed": all(checks.values()), "checks": checks, "detail": detail}))
     return 0 if all(checks.values()) else 1
 
@@ -1148,10 +1378,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         command.add_argument("--unit", required=True, help="path of the unit inside the sample")
     test = commands.add_parser("selftest")
     test.add_argument("--expect-network", action="store_true")
+    test.add_argument("--work-bytes", type=int, default=0)
     arguments = parser.parse_args(argv)
 
+    OUT.mkdir(parents=True, exist_ok=True)
     if arguments.command == "selftest":
-        return selftest(arguments.expect_network)
+        return selftest(arguments.expect_network, arguments.work_bytes)
 
     phases = {
         ("deps", "cdk"): deps_cdk,

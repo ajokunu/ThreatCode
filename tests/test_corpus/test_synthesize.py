@@ -30,7 +30,9 @@ def no_process(monkeypatch: pytest.MonkeyPatch) -> None:
         raise AssertionError(f"a test started a program: {command}")
 
     monkeypatch.setattr(synthesize.subprocess, "run", refuse)
+    monkeypatch.setattr(synthesize.subprocess, "Popen", refuse)
     monkeypatch.setattr(driver.subprocess, "run", refuse)
+    monkeypatch.setattr(driver.subprocess, "Popen", refuse)
 
 
 def commands_for(kind: str, path: str, cache: Any) -> tuple[list[str], list[str]]:
@@ -52,22 +54,43 @@ def both(request: pytest.FixtureRequest, cache: Any) -> tuple[list[str], list[st
 
 
 class TestCommandLines:
-    def test_the_only_host_directories_are_the_sample_and_the_output(
+    def test_the_only_host_directory_is_the_sample_read_only(
         self, both: tuple[list[str], list[str]], cache: Any
     ) -> None:
         for command in both:
             mounts = options(command, "--mount")
             binds = [mount for mount in mounts if mount.startswith("type=bind")]
-            assert len(binds) == 2 and len(mounts) == 3
-            sample, output = binds
+            assert len(binds) == 1 and len(mounts) == 2
+            (sample,) = binds
             assert sample.endswith(",target=/sample,readonly")
             assert f"source={cache.root}/repos/awslabs/example-samples," in sample
-            assert output.endswith("/synth,target=/out")
-            assert f"source={cache.root}/out/awslabs/example-samples/" in output
-            assert mounts[2].startswith("type=volume,source=tc-corpus-")
-            assert mounts[2].endswith(",target=/work")
+            assert mounts[1].startswith("type=volume,source=tc-corpus-")
+            assert mounts[1].endswith(",target=/work")
             assert "--volume" not in command and "-v" not in command
             assert "--volumes-from" not in command
+            # the daemon keeps no log of what a container prints
+            assert options(command, "--log-driver") == ["none"]
+
+    def test_the_work_volume_is_a_tmpfs_of_a_fixed_size(self) -> None:
+        command = synthesize.volume_create_command("tc-corpus-x", synthesize.Limits())
+        assert command[:3] == ["docker", "volume", "create"] and command[-1] == "tc-corpus-x"
+        opts = [command[i + 1] for i, word in enumerate(command) if word == "--opt"]
+        assert opts[:2] == ["type=tmpfs", "device=tmpfs"]
+        settings = opts[2].removeprefix("o=").split(",")
+        assert "size=3g" in settings and "nr_inodes=1000000" in settings
+        assert {"uid=10001", "gid=10001", "nosuid", "nodev"} <= set(settings)
+
+    def test_the_holder_runs_nothing_of_the_sample(self) -> None:
+        command = synthesize.holder_command(image=IMAGE, name="h", volume="tc-corpus-x")
+        assert command[command.index(IMAGE) + 1 :] == ["sleep", "infinity"]
+        assert options(command, "--network") == ["none"]
+        assert options(command, "--cap-drop") == ["ALL"] and "--cap-add" not in command
+        assert options(command, "--mount") == [
+            "type=volume,source=tc-corpus-x,target=/hold,readonly"
+        ]
+        assert options(command, "--user") == ["10001:10001"] and "--read-only" in command
+        assert "/sample" not in " ".join(command)
+        assert synthesize.copy_out_command("h") == ["docker", "cp", "h:/hold/out", "-"]
 
     def test_no_credential_is_mounted_or_passed(self, both: tuple[list[str], list[str]]) -> None:
         home = str(Path.home())
@@ -102,6 +125,11 @@ class TestCommandLines:
         assert options(synth, "--user") == ["10001:10001"]
         assert options(deps, "--network") == ["bridge"]
         assert options(deps, "--cap-add") == ["NET_ADMIN", "SETUID", "SETGID", "SETPCAP"]
+        assert options(deps, "--sysctl") == [
+            "net.ipv6.conf.all.disable_ipv6=1",
+            "net.ipv6.conf.default.disable_ipv6=1",
+        ]
+        assert options(synth, "--sysctl") == []
 
     def test_both_runs_have_limits(self, both: tuple[list[str], list[str]]) -> None:
         for command in both:
@@ -160,6 +188,9 @@ class TestImageFiles:
 
     def test_the_entry_script_closes_the_network_before_it_drops_root(self) -> None:
         text = (CONTAINER_DIR / "entry.sh").read_text(encoding="utf-8")
+        assert text.startswith("#!/bin/bash\n") and "\nset -euo pipefail\n" in text
+        # no firewall command is allowed to fail quietly
+        assert "2>/dev/null" not in text and "|| true" not in text and "\nif ip" not in text
         for needed in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"):
             assert needed in text
         assert "--dport 443 -j ACCEPT" in text
@@ -290,7 +321,9 @@ class TestDriverReading:
 
     def test_a_provider_that_validates_credentials_needs_a_live_account(self) -> None:
         output = (
-            "Error: validating provider credentials: retrieving caller identity from STS\n\n"
+            "Error: validating provider credentials: retrieving caller identity from STS: "
+            "operation error STS: GetCallerIdentity, exceeded maximum number of attempts, 1, "
+            "https response error StatusCode: 0, RequestID: , request send failed\n\n"
             '  with provider["registry.terraform.io/hashicorp/awscc"],\n'
         )
         assert driver.live_account_reason(output) == (
@@ -307,17 +340,54 @@ class TestDriverReading:
         )
         assert driver.live_account_reason(rejected) == ""
 
-    @pytest.mark.parametrize(
-        "output",
-        [
-            "Error: configuring Terraform AWS Provider: no valid credential sources found\n",
-            "Error: AWS account ID not allowed: \n",
-        ],
-    )
-    def test_a_provider_that_cannot_be_configured_needs_a_live_account(self, output: str) -> None:
+    def test_a_provider_that_cannot_be_configured_needs_a_live_account(self) -> None:
+        output = "Error: configuring Terraform AWS Provider: no valid credential sources found\n"
         assert driver.live_account_reason(output).startswith(
             "needs live account: a provider cannot start: "
         )
+        guard = (
+            "Error: AWS account ID not allowed: \n\n"
+            '  with provider["registry.terraform.io/hashicorp/aws"],\n'
+        )
+        assert driver.live_account_reason(guard) == (
+            "needs live account: provider aws checks allowed_account_ids "
+            "against the account of a real caller"
+        )
+
+    def test_an_aws_call_while_planning_needs_a_live_account(self) -> None:
+        output = (
+            "Error: operation error DynamoDB: DescribeTable, exceeded maximum number of "
+            "attempts, 1, https response error StatusCode: 0, RequestID: , request send failed, "
+            'Post "https://dynamodb.us-east-1.amazonaws.com/": dial tcp: lookup x: network is '
+            "unreachable\n\n  with module.backend.aws_dynamodb_table.feedback,\n"
+            '  on modules/backend/feedback.tf line 13, in resource "aws_dynamodb_table" "f":\n'
+        )
+        assert driver.live_account_reason(output) == (
+            "needs live account: module.backend.aws_dynamodb_table.feedback "
+            "calls DynamoDB DescribeTable while planning"
+        )
+
+    def test_a_data_source_of_another_provider_is_a_failure(self) -> None:
+        output = (
+            "Error: Invalid function argument\n\n  with data.archive_file.webhook,\n"
+            'Invalid value for "path" parameter: no file exists at "handlers/webhook.py"\n'
+        )
+        assert driver.live_account_reason(output) == ""
+
+    def test_a_plan_with_one_error_that_is_not_about_an_account_is_a_failure(self) -> None:
+        output = (
+            "Error: reading STS Caller Identity\n\n  with data.aws_caller_identity.current,\n"
+            'Error: Unsupported argument\n\n  on main.tf line 3, in resource "x" "y":\n'
+        )
+        assert driver.live_account_reason(output) == ""
+
+    def test_the_lines_of_a_plan_are_not_quoted_in_an_error(self) -> None:
+        output = (
+            '  + alarm_description = "More than 10 invocations failed"\n'
+            "  # aws_cloudwatch_metric_alarm.errors will be created\n"
+            "Error: Invalid function argument\n"
+        )
+        assert driver.error_lines(output) == "Error: Invalid function argument"
 
     def test_error_text_states_the_error_and_quotes_no_source(self) -> None:
         output = (
@@ -468,7 +538,10 @@ class TestReadingBack:
         output = tmp_path / "out"
         output.mkdir()
         os.symlink(secret, output / "outcome.json")
-        assert synthesize.read_container_outcome(output) is None
+        assert synthesize.read_container_outcome(output) == (
+            None,
+            "the outcome is not a regular file",
+        )
         os.symlink(tmp_path, output / "linked")
         assert synthesize.regular_file_inside(output, "linked/host-secret.json", 10**6) is None
         assert synthesize.regular_file_inside(output, "../host-secret.json", 10**6) is None
@@ -496,7 +569,16 @@ class TestReadingBack:
             ({"state": "failed", "error": "boom"}, "failed", "error"),
             ({"state": "as_is", "inputs": ["x"]}, "failed", "error"),
             ({"state": "anything else"}, "failed", "error"),
-            ({"state": "skipped"}, "skipped", "reason"),
+            ({"state": "skipped"}, "failed", "error"),
+            ({"state": "failed", "notes": 5}, "failed", "error"),
+            ({"state": "synthesized", "inputs": "plan.json"}, "failed", "error"),
+            ({"state": "skipped", "reason": "x", "error": "y"}, "failed", "error"),
+            ({"state": "skipped", "reason": "x", "extra": 1}, "failed", "error"),
+            ({"state": "failed", "error": "x", "tools": {"a": 5}}, "failed", "error"),
+            ({"state": "failed", "error": "x", "tools": []}, "failed", "error"),
+            ({"state": "skipped", "reason": ["x"]}, "failed", "error"),
+            ([1, 2], "failed", "error"),
+            ("synthesized", "failed", "error"),
         ],
     )
     def test_whatever_a_container_wrote_the_unit_ends_in_one_state(
@@ -571,11 +653,16 @@ class TestReadingBack:
         assert stored[0]["outcome"]["state"] == "as_is" and "outcome" not in stored[1]
 
     def test_without_a_container_runtime_nothing_runs(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         def missing(command: Any, *args: Any, **kwargs: Any) -> None:
             raise FileNotFoundError("docker")
 
         monkeypatch.setattr(synthesize.subprocess, "run", missing)
+        monkeypatch.setattr(synthesize.subprocess, "Popen", missing)
+        docker = synthesize.Docker(tmp_path / "config")
         with pytest.raises(common.CorpusError, match="never run on the host"):
-            synthesize.Docker().require()
+            docker.require()
+        docker._host = "unix:///x.sock"
+        with pytest.raises(common.CorpusError, match="never run on the host"):
+            docker.run(["docker", "run", "--name", "n", "i"], 10, 100)

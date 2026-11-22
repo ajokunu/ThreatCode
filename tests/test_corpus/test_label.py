@@ -177,21 +177,27 @@ class TestEstimate:
         with pytest.raises(ValueError, match="at least one trial"):
             label.wilson_interval(0, 0)
 
-    def test_precision_leaves_cannot_tell_out_and_shows_what_it_could_change(self) -> None:
+    def test_precision_leaves_cannot_tell_out_and_a_conservative_figure_counts_it_false(
+        self,
+    ) -> None:
         meta, sample = label.draw(TestDraw.population, seed="s", size=10)
         done = labelled(sample, ["true"] * 6 + ["false"] * 2 + ["cannot_tell"] * 2)
-        result = label.estimate(meta, done)
+        result = label.estimate(meta, done, TestDraw.population)
         iam = result["strata"]["iam"]
         assert (iam["true"], iam["false"], iam["cannot_tell"]) == (6, 2, 2)
-        assert iam["precision"] == pytest.approx(0.75)
-        assert iam["interval_95"] == pytest.approx(label.wilson_interval(6, 8))
-        assert iam["if_cannot_tell_were_false"] == pytest.approx(0.6)
+        assert iam["precision"]["value"] == pytest.approx(0.75)
+        assert iam["precision"]["wilson_95"] == pytest.approx(label.wilson_interval(6, 8))
+        assert iam["conservative"]["value"] == pytest.approx(0.6)
+        assert iam["conservative"]["wilson_95"] == pytest.approx(label.wilson_interval(6, 10))
         assert iam["if_cannot_tell_were_true"] == pytest.approx(0.8)
-        assert iam["census"] is False
+        assert iam["census"] is False and iam["repositories"] == 1
+        assert "from 1 repository:" in iam["warning"]
         assert "precision" not in result["strata"]["path"]
-        assert result["all_strata"]["precision"] == pytest.approx(0.75)
         text = label.render_estimate(result)
-        assert "0.750" in text and "no finding was decided" in text
+        assert "0.750" in text and "0.600" in text
+        # the empty strata have no finding, so the overall figure is the iam one
+        assert result["all_strata"]["precision"]["value"] == pytest.approx(0.75)
+        assert result["all_strata"]["conservative"]["value"] == pytest.approx(0.6)
 
     def test_strata_are_weighted_by_their_population(self) -> None:
         population = label.findings(
@@ -203,14 +209,112 @@ class TestEstimate:
         meta, sample = label.draw(population, seed="s", size=10)
         values = {"agentcore": "true", "iam": "false"}
         done = labelled(sample, [values[record["stratum"]] for record in sample])
-        result = label.estimate(meta, done)
+        result = label.estimate(meta, done, population)
         assert result["strata"]["agentcore"]["census"] is True
-        assert result["all_strata"]["precision"] == pytest.approx(0.1)
+        assert result["all_strata"]["precision"]["value"] == pytest.approx(0.1)
+
+    def test_no_overall_figure_when_a_stratum_has_no_decided_finding(self) -> None:
+        # the reviewer's case: 5000 path findings all cannot_tell, 60 iam findings all true
+        threats = [threat(n, source="path") for n in range(5000)] + [
+            threat(10_000 + n) for n in range(60)
+        ]
+        population = label.findings(results(threats))
+        meta, sample = label.draw(population, seed="s", size=50)
+        values = {"path": "cannot_tell", "iam": "true"}
+        done = labelled(sample, [values[record["stratum"]] for record in sample])
+        result = label.estimate(meta, done, population)
+        assert "all_strata" not in result
+        assert "path" in result["all_strata_refused"]
+        text = label.render_estimate(result)
+        assert "weighted by population" not in text and "1.000 [0.929" not in text
+        assert "no figure for all strata" in text
+        # the path stratum still shows its conservative figure: nothing was shown true
+        assert result["strata"]["path"]["conservative"]["value"] == 0.0
+        assert result["strata"]["iam"]["precision"]["value"] == 1.0
 
     def test_an_incomplete_file_gives_no_estimate(self) -> None:
         meta, sample = label.draw(TestDraw.population, seed="s", size=3)
-        with pytest.raises(common.CorpusError, match="not complete"):
-            label.estimate(meta, sample)
+        with pytest.raises(common.CorpusError, match="cannot be used"):
+            label.estimate(meta, sample, TestDraw.population)
+
+
+class TestClusters:
+    @staticmethod
+    def spread(repositories: int, per: int, true_in: int) -> list[dict[str, Any]]:
+        """``repositories`` repositories of ``per`` iam findings each; the first
+        ``true_in`` repositories hold only true findings, the others only false."""
+        found = []
+        for index in range(repositories):
+            entry = results([threat(index * 1000 + n) for n in range(per)])[0]
+            entry["repository"] = f"awslabs/repo-{index}"
+            found.append(entry)
+        return label.findings(found)
+
+    def test_the_bootstrap_is_fixed_by_its_seed(self) -> None:
+        clusters = [(3, 4), (0, 2), (5, 5), (1, 3)]
+        assert label.cluster_bootstrap(clusters, seed="a") == label.cluster_bootstrap(
+            clusters, seed="a"
+        )
+        assert label.cluster_bootstrap([(0, 0)], seed="a") is None
+
+    def test_clustered_findings_get_a_wider_interval_than_independent_ones(self) -> None:
+        population = self.spread(repositories=10, per=5, true_in=7)
+        meta, sample = label.draw(population, seed="s", size=50)
+        done = labelled(
+            sample,
+            [
+                "true" if int(record["repository"].rsplit("-", 1)[1]) < 7 else "false"
+                for record in sample
+            ],
+        )
+        iam = label.estimate(meta, done, population)["strata"]["iam"]["precision"]
+        assert iam["value"] == pytest.approx(0.7)
+        wilson, bootstrap = iam["wilson_95"], iam["cluster_bootstrap_95"]
+        assert bootstrap[1] - bootstrap[0] > wilson[1] - wilson[0]
+        assert iam["interval_95"] == [min(wilson[0], bootstrap[0]), max(wilson[1], bootstrap[1])]
+
+    def test_when_every_finding_agrees_the_wilson_interval_still_bounds_it(self) -> None:
+        population = self.spread(repositories=3, per=20, true_in=3)
+        meta, sample = label.draw(population, seed="s", size=50)
+        done = labelled(sample, ["true"] * len(sample))
+        iam = label.estimate(meta, done, population)["strata"]["iam"]
+        assert iam["precision"]["cluster_bootstrap_95"] == [1.0, 1.0]
+        assert iam["precision"]["interval_95"] == pytest.approx(label.wilson_interval(50, 50))
+        assert iam["repositories"] == 3 and "3 repositories" in iam["warning"]
+
+
+class TestDrawCheck:
+    def setup_method(self) -> None:
+        self.meta, sample = label.draw(TestDraw.population, seed="s", size=5)
+        self.done = labelled(sample, ["true"] * 5)
+
+    def test_the_draw_itself_passes(self) -> None:
+        assert label.draw_errors(self.meta, self.done, TestDraw.population) == []
+
+    def test_a_finding_swapped_for_another_is_refused(self) -> None:
+        drawn = {record["key"] for record in self.done}
+        other = next(
+            r
+            for r in label.findings(results([threat(n) for n in range(200)]))
+            if r["key"] not in drawn
+        )
+        edited = [*self.done[:4], {**self.done[4], "key": other["key"]}]
+        assert any(
+            "differs from the draw" in e
+            for e in label.draw_errors(self.meta, edited, TestDraw.population)
+        )
+        with pytest.raises(common.CorpusError, match="differs from the draw"):
+            label.estimate(self.meta, edited, TestDraw.population)
+
+    def test_a_dropped_reordered_or_edited_finding_is_refused(self) -> None:
+        population = TestDraw.population
+        assert label.draw_errors(self.meta, self.done[:4], population)
+        assert label.draw_errors(self.meta, list(reversed(self.done)), population)
+        edited = [{**self.done[0], "repository": "awslabs/other"}, *self.done[1:]]
+        assert any("repository" in e for e in label.draw_errors(self.meta, edited, population))
+
+    def test_changed_scan_results_are_refused(self) -> None:
+        assert label.draw_errors(self.meta, self.done, TestDraw.population[:100])
 
 
 class TestRubric:
@@ -222,3 +326,15 @@ class TestRubric:
         for name in (*label.LABELS, *label.STRATA):
             assert f"`{name}`" in self.text
         assert "Wilson score interval" in self.text
+        assert "cluster bootstrap" in self.text
+        assert f"{label.BOOTSTRAP_REPLICATES} replicates" in self.text
+
+    def test_the_rubric_counts_drawn_findings_and_its_cap_follows_the_size(self) -> None:
+        assert "50 decided" not in self.text
+        assert "At most 150 findings are labelled in all." not in self.text
+        size = label.DEFAULT_SIZE
+        assert f"three times the size per stratum: {3 * size} at the default size" in self.text
+
+    def test_the_rubric_says_what_the_numbers_support(self) -> None:
+        assert "## What the numbers support" in self.text
+        assert "documentation account" in self.text

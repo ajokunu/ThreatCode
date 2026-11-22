@@ -1,28 +1,34 @@
-#!/bin/sh
+#!/bin/bash
 # Entry point of the dependency phase, the only phase with a network.
 #
 # It starts as root with CAP_NET_ADMIN, closes the network down to what installing
 # dependencies needs, then gives up root and every capability for good and runs the
 # command it was given as the unprivileged account. Nothing a sample controls runs
-# before the drop.
+# before the drop, and when any firewall command fails the script stops there, before
+# anything else runs.
 #
-# Allowed afterwards: DNS to the resolvers in /etc/resolv.conf, and TCP 443 to public
-# addresses. Refused: every private, loopback, link-local, carrier-grade NAT and
-# multicast range (which covers the host, the local network, other containers and
-# cloud metadata addresses), every other port, and all IPv6. A refused packet is
-# answered with "administratively prohibited", so that a refusal by this firewall
-# can be told from a refusal by a host that was reached.
-set -eu
+# Allowed afterwards: DNS to the IPv4 resolvers in /etc/resolv.conf, and TCP 443 to
+# public IPv4 addresses. Refused: every private, loopback, link-local, carrier-grade
+# NAT and multicast range (which covers the host, the local network, other containers
+# and cloud metadata addresses), every other port, and all IPv6, which the runner also
+# turns off with a sysctl. A refused packet is answered with "administratively
+# prohibited", so that a refusal by this firewall can be told from a refusal by a host
+# that was reached.
+set -euo pipefail
+
+resolv_conf=/etc/resolv.conf
 
 if [ "$(id -u)" != "0" ]; then
     echo "entry.sh: must start as root to close the network down" >&2
     exit 96
 fi
 
+resolvers="$(awk '$1 == "nameserver" && $2 ~ /^[0-9.]+$/ { print $2 }' "${resolv_conf}")"
+
 iptables -F OUTPUT
 iptables -A OUTPUT -o lo -j ACCEPT
 iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-for resolver in $(awk '$1 == "nameserver" && $2 ~ /^[0-9.]+$/ { print $2 }' /etc/resolv.conf); do
+for resolver in ${resolvers}; do
     iptables -A OUTPUT -d "${resolver}" -p udp --dport 53 -j ACCEPT
     iptables -A OUTPUT -d "${resolver}" -p tcp --dport 53 -j ACCEPT
 done
@@ -34,11 +40,10 @@ iptables -A OUTPUT -p tcp --dport 443 -j ACCEPT
 iptables -A OUTPUT -j REJECT --reject-with icmp-admin-prohibited
 iptables -P OUTPUT DROP
 
-if ip6tables -F OUTPUT 2>/dev/null; then
-    ip6tables -A OUTPUT -o lo -j ACCEPT
-    ip6tables -A OUTPUT -j REJECT
-    ip6tables -P OUTPUT DROP
-fi
+ip6tables -F OUTPUT
+ip6tables -A OUTPUT -o lo -j ACCEPT
+ip6tables -A OUTPUT -j REJECT
+ip6tables -P OUTPUT DROP
 
 exec setpriv --reuid 10001 --regid 10001 --clear-groups \
     --inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs -- "$@"

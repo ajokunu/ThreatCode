@@ -85,13 +85,16 @@
             "state": "skipped",
             "date": "2026-11-22",
             "inputs": [],
-            "reason": "needs live account: data sources module.terraform-aws-agentcore.data.aws_caller_identity.current; provider awscc validates credentials when it starts",
+            "reason": "needs live account: provider awscc validates credentials when it starts",
+            "notes": [
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
             "tools": {
               "terraform": "Terraform v1.17.2",
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -119,13 +122,16 @@
             "state": "skipped",
             "date": "2026-11-22",
             "inputs": [],
-            "reason": "needs live account: data sources module.terraform-aws-agentcore.data.aws_caller_identity.current; provider awscc validates credentials when it starts",
+            "reason": "needs live account: provider awscc validates credentials when it starts",
+            "notes": [
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
             "tools": {
               "terraform": "Terraform v1.17.2",
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -153,13 +159,16 @@
             "state": "skipped",
             "date": "2026-11-22",
             "inputs": [],
-            "reason": "needs live account: data sources module.terraform-aws-agentcore.data.aws_caller_identity.current; provider awscc validates credentials when it starts",
+            "reason": "needs live account: provider awscc validates credentials when it starts",
+            "notes": [
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
             "tools": {
               "terraform": "Terraform v1.17.2",
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -209,7 +218,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -242,7 +251,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -284,14 +293,14 @@
               "synth/cdk.out/ac-oauth-demo.template.json"
             ],
             "notes": [
-              "Python dependencies were installed from requirements-cdk.txt"
+              "Python dependencies were installed from requirements-cdk.txt and pyproject.toml"
             ],
             "tools": {
               "terraform": "Terraform v1.17.2",
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -334,7 +343,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -386,7 +395,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -426,6 +435,7 @@
               "synth/cdk.out/AgentCore-AcShellDemo-default.template.json"
             ],
             "notes": [
+              "the wheels of the Python agent code the app packages were downloaded ahead: AcShellDemo/app/AcShellDemo (3.14)",
               "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
             ],
             "tools": {
@@ -433,7 +443,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -481,7 +491,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -528,7 +538,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -572,7 +582,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -616,7 +626,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -683,7 +693,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -719,13 +729,16 @@
             "state": "skipped",
             "date": "2026-11-22",
             "inputs": [],
-            "reason": "needs live account: data sources data.aws_caller_identity.current, data.aws_ecr_image.agent[0]",
+            "reason": "needs live account: data sources data.aws_ecr_image.agent[0]",
+            "notes": [
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
             "tools": {
               "terraform": "Terraform v1.17.2",
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -743,16 +756,20 @@
             "aws_bedrockagentcore_agent_runtime"
           ],
           "outcome": {
-            "state": "skipped",
+            "state": "synthesized",
             "date": "2026-11-22",
-            "inputs": [],
-            "reason": "needs live account: data sources data.aws_caller_identity.current",
+            "inputs": [
+              "synth/plan.json"
+            ],
+            "notes": [
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
             "tools": {
               "terraform": "Terraform v1.17.2",
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -773,13 +790,16 @@
             "state": "skipped",
             "date": "2026-11-22",
             "inputs": [],
-            "reason": "needs live account: data sources data.aws_caller_identity.current, data.aws_ecr_image.agent[0]",
+            "reason": "needs live account: data sources data.aws_ecr_image.agent[0]",
+            "notes": [
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
             "tools": {
               "terraform": "Terraform v1.17.2",
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -797,16 +817,20 @@
             "aws_bedrockagentcore_agent_runtime"
           ],
           "outcome": {
-            "state": "skipped",
+            "state": "synthesized",
             "date": "2026-11-22",
-            "inputs": [],
-            "reason": "needs live account: data sources data.aws_caller_identity.current",
+            "inputs": [
+              "synth/plan.json"
+            ],
+            "notes": [
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
             "tools": {
               "terraform": "Terraform v1.17.2",
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -903,13 +927,16 @@
             "state": "skipped",
             "date": "2026-11-22",
             "inputs": [],
-            "reason": "needs live account: data sources data.aws_caller_identity.current; provider awscc validates credentials when it starts",
+            "reason": "needs live account: provider awscc validates credentials when it starts",
+            "notes": [
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
             "tools": {
               "terraform": "Terraform v1.17.2",
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -931,16 +958,17 @@
             "state": "skipped",
             "date": "2026-11-22",
             "inputs": [],
-            "reason": "needs live account: data sources data.aws_caller_identity.current, data.aws_ecr_repository.finance_lambda",
+            "reason": "needs live account: data sources data.aws_ecr_repository.finance_lambda",
             "notes": [
-              "placeholder values were supplied for required variables: agentcore_memory_id, dynamodb_status_table, s3_outputs_bucket, tavily_api_key"
+              "placeholder values were supplied for required variables: agentcore_memory_id, dynamodb_status_table, s3_outputs_bucket, tavily_api_key",
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
             ],
             "tools": {
               "terraform": "Terraform v1.17.2",
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -989,7 +1017,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -1042,7 +1070,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -1092,7 +1120,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -1164,7 +1192,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -1206,6 +1234,7 @@
             ],
             "notes": [
               "a placeholder agentcore/aws-targets.json was supplied (account 123456789012, us-east-1): the project does not hold one",
+              "the wheels of the Python agent code the app packages were downloaded ahead: app/VideoAgent (3.12)",
               "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
             ],
             "tools": {
@@ -1213,7 +1242,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -1262,7 +1291,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -1305,7 +1334,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -1333,7 +1362,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -1420,7 +1449,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -1473,7 +1502,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -1520,7 +1549,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -1603,7 +1632,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -1635,7 +1664,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -1672,16 +1701,17 @@
             "state": "skipped",
             "date": "2026-11-22",
             "inputs": [],
-            "reason": "needs live account: data sources module.bedrock_role.data.aws_caller_identity.current, module.container_image.data.aws_caller_identity.current, module.kb_stack.module.opensearch.data.aws_caller_identity.current; provider awscc validates credentials when it starts",
+            "reason": "needs live account: provider awscc validates credentials when it starts",
             "notes": [
-              "variable values were taken from the sample's own terraform.tfvars.example"
+              "variable values were taken from the sample's own terraform.tfvars.example",
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (3 requests)"
             ],
             "tools": {
               "terraform": "Terraform v1.17.2",
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -1725,7 +1755,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -1771,7 +1801,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -1821,7 +1851,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -1871,7 +1901,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -1914,7 +1944,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -1957,7 +1987,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -2002,7 +2032,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -2047,7 +2077,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -2157,7 +2187,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -2207,7 +2237,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -2250,7 +2280,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -2301,7 +2331,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -2352,7 +2382,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -2434,7 +2464,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -2482,7 +2512,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -2530,7 +2560,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -2573,7 +2603,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -2619,7 +2649,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -2664,7 +2694,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -2710,7 +2740,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -2754,7 +2784,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -2786,7 +2816,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -2821,7 +2851,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -2853,7 +2883,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -2881,7 +2911,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -2912,7 +2942,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -2939,6 +2969,7 @@
             ],
             "notes": [
               "a placeholder agentcore/aws-targets.json was supplied (account 123456789012, us-east-1): the project does not hold one",
+              "the wheels of the Python agent code the app packages were downloaded ahead: 01-features/07-centralize-and-govern-your-ai-infrastructure/02-policy/03-temporal-policies/bankingassistant/app/banking_assistant_tools (3.12)",
               "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
             ],
             "tools": {
@@ -2946,7 +2977,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -2976,7 +3007,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -3006,7 +3037,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -3040,7 +3071,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -3072,7 +3103,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -3104,7 +3135,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -3131,6 +3162,7 @@
             ],
             "notes": [
               "a placeholder agentcore/aws-targets.json was supplied (account 123456789012, us-east-1): the project does not hold one",
+              "the wheels of the Python agent code the app packages were downloaded ahead: 02-use-cases/02-workflow-automation-agents/event-driven-claims-agent/app/claimsagent (3.12)",
               "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
             ],
             "tools": {
@@ -3138,7 +3170,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -3165,6 +3197,7 @@
             ],
             "notes": [
               "a placeholder agentcore/aws-targets.json was supplied (account 123456789012, us-east-1): the project does not hold one",
+              "the wheels of the Python agent code the app packages were downloaded ahead: 02-use-cases/02-workflow-automation-agents/it-incident-response-agent/app/ITIncidentAgent (3.12)",
               "ran the sample's `npm run build` first: the app is started from dist/bin/cdk.js"
             ],
             "tools": {
@@ -3172,7 +3205,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -3204,7 +3237,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -3233,7 +3266,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -3262,7 +3295,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -3291,7 +3324,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -3320,7 +3353,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -3353,7 +3386,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -3384,7 +3417,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -3415,7 +3448,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -3446,7 +3479,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -3477,7 +3510,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -3509,7 +3542,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -3923,7 +3956,7 @@
             "state": "skipped",
             "date": "2026-11-22",
             "inputs": [],
-            "reason": "needs live account: provider aws validates credentials when it starts",
+            "reason": "needs live account: provider aws checks allowed_account_ids against the account of a real caller",
             "notes": [
               "placeholder values were supplied for required variables: account_id, environment, project, region"
             ],
@@ -3932,7 +3965,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -3955,7 +3988,7 @@
             "state": "skipped",
             "date": "2026-11-22",
             "inputs": [],
-            "reason": "needs live account: provider aws validates credentials when it starts",
+            "reason": "needs live account: provider aws checks allowed_account_ids against the account of a real caller",
             "notes": [
               "placeholder values were supplied for required variables: account_id, environment, project, region"
             ],
@@ -3964,7 +3997,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -3982,19 +4015,21 @@
             "aws_bedrockagentcore_agent_runtime"
           ],
           "outcome": {
-            "state": "skipped",
+            "state": "synthesized",
             "date": "2026-11-22",
-            "inputs": [],
-            "reason": "needs live account: data sources data.aws_caller_identity.current",
+            "inputs": [
+              "synth/plan.json"
+            ],
             "notes": [
-              "variable values were taken from the sample's own terraform.tfvars.example"
+              "variable values were taken from the sample's own terraform.tfvars.example",
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
             ],
             "tools": {
               "terraform": "Terraform v1.17.2",
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -4015,19 +4050,21 @@
             "aws_bedrockagentcore_memory"
           ],
           "outcome": {
-            "state": "skipped",
+            "state": "synthesized",
             "date": "2026-11-22",
-            "inputs": [],
-            "reason": "needs live account: data sources data.aws_caller_identity.current",
+            "inputs": [
+              "synth/plan.json"
+            ],
             "notes": [
-              "variable values were taken from the sample's own terraform.tfvars.example"
+              "variable values were taken from the sample's own terraform.tfvars.example",
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
             ],
             "tools": {
               "terraform": "Terraform v1.17.2",
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -4045,19 +4082,21 @@
             "aws_bedrockagentcore_agent_runtime"
           ],
           "outcome": {
-            "state": "skipped",
+            "state": "synthesized",
             "date": "2026-11-22",
-            "inputs": [],
-            "reason": "needs live account: data sources data.aws_caller_identity.current",
+            "inputs": [
+              "synth/plan.json"
+            ],
             "notes": [
-              "variable values were taken from the sample's own terraform.tfvars.example"
+              "variable values were taken from the sample's own terraform.tfvars.example",
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
             ],
             "tools": {
               "terraform": "Terraform v1.17.2",
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -4075,19 +4114,21 @@
             "aws_bedrockagentcore_agent_runtime"
           ],
           "outcome": {
-            "state": "skipped",
+            "state": "synthesized",
             "date": "2026-11-22",
-            "inputs": [],
-            "reason": "needs live account: data sources data.aws_caller_identity.current",
+            "inputs": [
+              "synth/plan.json"
+            ],
             "notes": [
-              "variable values were taken from the sample's own terraform.tfvars.example"
+              "variable values were taken from the sample's own terraform.tfvars.example",
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
             ],
             "tools": {
               "terraform": "Terraform v1.17.2",
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -4106,16 +4147,20 @@
             "aws_bedrockagentcore_gateway_target"
           ],
           "outcome": {
-            "state": "skipped",
+            "state": "synthesized",
             "date": "2026-11-22",
-            "inputs": [],
-            "reason": "needs live account: data sources data.aws_caller_identity.current",
+            "inputs": [
+              "synth/plan.json"
+            ],
+            "notes": [
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
+            ],
             "tools": {
               "terraform": "Terraform v1.17.2",
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -4147,16 +4192,17 @@
             "state": "skipped",
             "date": "2026-11-22",
             "inputs": [],
-            "reason": "needs live account: data sources data.aws_caller_identity.current, module.container_image.data.aws_caller_identity.current, module.kb_stack.module.opensearch.data.aws_caller_identity.current; provider awscc validates credentials when it starts",
+            "reason": "needs live account: provider awscc validates credentials when it starts",
             "notes": [
-              "variable values were taken from the sample's own terraform.tfvars.example"
+              "variable values were taken from the sample's own terraform.tfvars.example",
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (3 requests)"
             ],
             "tools": {
               "terraform": "Terraform v1.17.2",
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -4199,7 +4245,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -4246,7 +4292,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -4295,7 +4341,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -4329,7 +4375,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -4362,7 +4408,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -4395,7 +4441,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -4428,7 +4474,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -4461,7 +4507,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -4494,7 +4540,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -4527,7 +4573,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -4560,7 +4606,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -4593,7 +4639,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -4626,7 +4672,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -4660,7 +4706,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -4707,7 +4753,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -4731,16 +4777,17 @@
             "state": "skipped",
             "date": "2026-11-22",
             "inputs": [],
-            "reason": "needs live account: data sources data.aws_caller_identity.current, module.amplify_hosting.data.aws_caller_identity.current",
+            "reason": "needs live account: module.backend.aws_dynamodb_table.feedback calls DynamoDB DescribeTable while planning",
             "notes": [
-              "variable values were taken from the sample's own terraform.tfvars.example"
+              "variable values were taken from the sample's own terraform.tfvars.example",
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (2 requests)"
             ],
             "tools": {
               "terraform": "Terraform v1.17.2",
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -4774,19 +4821,20 @@
             "aws_bedrockagentcore_memory"
           ],
           "outcome": {
-            "state": "skipped",
+            "state": "failed",
             "date": "2026-11-22",
             "inputs": [],
-            "reason": "needs live account: data sources data.aws_caller_identity.current, module.event_api.data.aws_caller_identity.current, module.guardrails[0].data.aws_caller_identity.current, module.observability.data.aws_caller_identity.current, module.security_logging[0].data.aws_caller_identity.current and 1 more",
+            "error": "terraform plan failed: Error: Invalid function argument",
             "notes": [
-              "variable values were taken from the sample's own terraform.tfvars.example"
+              "variable values were taken from the sample's own terraform.tfvars.example",
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (6 requests)"
             ],
             "tools": {
               "terraform": "Terraform v1.17.2",
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -4830,7 +4878,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         },
@@ -4886,19 +4934,21 @@
             "aws_bedrockagentcore_gateway_target"
           ],
           "outcome": {
-            "state": "skipped",
+            "state": "synthesized",
             "date": "2026-11-22",
-            "inputs": [],
-            "reason": "needs live account: data sources data.aws_caller_identity.caller_identity",
+            "inputs": [
+              "synth/plan.json"
+            ],
             "notes": [
-              "placeholder values were supplied for required variables: email, family_name, given_name, username"
+              "placeholder values were supplied for required variables: email, family_name, given_name, username",
+              "STS GetCallerIdentity was answered by a stand-in on the container's loopback with the documentation account 123456789012 (1 requests)"
             ],
             "tools": {
               "terraform": "Terraform v1.17.2",
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:b37c1669f73c"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }
@@ -4944,7 +4994,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:67fb1177354e"
+              "image": "threatcode-corpus-synth:224e7a706579"
             }
           }
         }

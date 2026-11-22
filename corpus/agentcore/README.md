@@ -44,7 +44,7 @@ Checked on 2026-11-22.
 | CloudFormation template | 26 | 26 | - | - | 0 |
 | SAM template | 1 | 1 | - | - | 0 |
 | CDK app | 84 | - | 56 | 4 | 24 |
-| Terraform root module | 23 | - | 0 | 21 | 2 |
+| Terraform root module | 23 | - | 8 | 12 | 3 |
 
 `python corpus/agentcore/corpus_synthesize.py status` prints the same table from the cache.
 
@@ -156,7 +156,9 @@ No script reads, mounts, sends or asks for a credential, and none runs the `aws`
 
 - `corpus_discover.py search` sends unauthenticated HTTPS requests to `api.github.com`.
 - `corpus_discover.py test` and `corpus_fetch.py` run `git fetch` against `https://github.com` and nothing else.
-- Inside the container, during the dependency phase only, package managers download from public registries over TCP 443: the npm registry, PyPI, the Terraform registry and releases, and GitHub for module sources.
+- Inside the container, during the dependency phase only, package managers download over TCP 443 from whatever public IPv4 address a sample names.
+  That is usually the npm registry, PyPI, the Terraform registry and releases, and GitHub for module sources, but a sample decides: a requirements file can name `-e .`, a local path, a `git+https` URL or another index, an `.npmrc` can name another registry, and a Terraform module source can be any HTTPS URL.
+  Nothing of the host travels with those requests, and the dependency phase reaches no private address, no other port and no IPv6 address.
 - `corpus_run.py` and `corpus_label.py` use no network.
 
 How `git` is kept from doing more:
@@ -171,30 +173,53 @@ How `git` is kept from doing more:
 `cdk synth` and `terraform plan` execute code and providers that this project did not write.
 They run in a container and nowhere else; when Docker is not usable the script stops and says so.
 
-Each unit gets two container runs, one after the other, that share one named volume.
+Each unit gets two container runs, one after the other, that share one work volume.
 
+- The work volume is a tmpfs of 3 GB with at most a million files, owned by the unprivileged account.
+  The largest unit measured needed 1.7 GB.
+  A tmpfs volume loses its content when no container has it mounted, so an idle holder container keeps it mounted from before the first run to after the last: it runs `sleep` from the image, nothing of the sample, with no network, no capability, 32 MB of memory and the volume read-only.
+  The holder and the volume are removed when the unit ends, whatever happens, and a run removes any that a killed run left.
 - The dependency run installs what the unit needs.
-  Its entry script starts as root with `NET_ADMIN`, allows DNS to the configured resolver and TCP 443 to public addresses, refuses every private, loopback, link-local and multicast range and all IPv6, and then drops to an unprivileged account with an empty capability set before any tool starts.
-  npm and pnpm run with `--ignore-scripts`.
-  pip can still build a source distribution, which runs that package's build code, inside this closed-down container.
+  Its entry script starts as root with `NET_ADMIN`, allows DNS to the configured IPv4 resolvers and TCP 443 to public IPv4 addresses, refuses every private, loopback, link-local and multicast range and all IPv6, and then drops to an unprivileged account with an empty capability set before any tool starts.
+  When any of its firewall commands fails, it stops before anything else runs.
+  IPv6 is also turned off in that container with `net.ipv6.conf.all.disable_ipv6=1`.
+- npm and pnpm run with `--ignore-scripts`, and pnpm also with `--ignore-pnpmfile`, so that no lifecycle script and no `.pnpmfile.cjs` hook runs.
+  Other code of a sample can still run in this phase, inside the closed-down container: pip builds a source distribution, a local path or `-e .` by running that package's build code, and `uv export` reads the project it is pointed at.
 - The synthesis run executes the sample with `--network none`, as the unprivileged account, with no capability.
 
-Both runs have `--cap-drop ALL`, `no-new-privileges`, a read-only root file system, 4 GB of memory, 4 CPUs, 2048 processes and a time limit (15 minutes for dependencies, 10 for synthesis).
-The only host directories mounted are the clone of the one repository, read-only, and the output directory of the one unit.
+Both runs have `--cap-drop ALL`, `no-new-privileges`, a read-only root file system, 4 GB of memory, 4 CPUs, 2048 processes, a 2 GB `/tmp` and a time limit (15 minutes for dependencies, 10 for synthesis).
+Pages of the work volume and of `/tmp` count against the 4 GB of the run that writes them.
+The only host directory mounted is the clone of the one repository, read-only.
 No environment variable of the host, no AWS configuration and no Docker socket is passed in.
-`corpus_synthesize.py selftest` checks all of this from inside both runs; without the entry script the same check fails, because the host answers.
+The docker client runs with `--config` set to an empty directory, so that it injects no proxy setting of its own configuration into a container, and with `--host` set to the endpoint of the current Docker context, read once with the user's own configuration; only `docker build` keeps the user's configuration, where the build plugin is found.
 
-What a container wrote is read back as untrusted data: no link is followed, and only regular files inside the unit's output directory are accepted as scanner input.
+What a container leaves for the host is bounded and read as untrusted data.
 
-The command lines for one CDK app, with the cache path shortened to `$CACHE`:
+- Its console output is read as a stream, at most 4 MB of it; a run that writes more is stopped and its unit fails with that reason.
+  The daemon keeps no log of it (`--log-driver none`).
+- The driver writes everything the host reads to `/work/out`, inside the work volume.
+  After each run the host copies that directory out of the holder with `docker cp` as a tar stream, reads at most 300 MB and 20,000 entries of it, and writes only directories and regular files at safe relative paths, each new and through no link; links, devices and anything else are left out.
+  A unit whose output passes a limit fails with the reason.
+- The outcome a container wrote is checked against a strict shape before it is used: known keys only, a state the phase can end in (the dependency phase can only skip or fail), lists of bounded texts, and the reason or error its state needs.
+  A malformed outcome makes its unit `failed` with the reason, and no unit can stop a run; only an error of the container runtime itself stops a run, and then no outcome is recorded for that unit.
+
+`corpus_synthesize.py selftest` checks the isolation from inside both runs: no root, no capability, no credential or proxy variable, the read-only sample and root, the size of the work volume, public HTTPS reachable or not, no private, host or metadata address, no plain HTTP, no IPv6, and that the host copies a regular file and not a link.
+Without the entry script the same check fails, because the host answers.
+A pass is recorded in the cache for the image tag and its image id, and `run` refuses an image for which no pass is recorded: a rebuilt image needs the self-test again.
+
+The command lines for one CDK app, with the cache path shortened to `$CACHE` and the endpoint of the Docker context to `ENDPOINT`: the work volume, its holder, the two runs and the copy.
 
 ```sh
-docker run --rm --init --name tc-corpus-deps-a346223769ca60ee --pull never --cap-drop ALL --security-opt no-new-privileges --memory 4g --memory-swap 4g --cpus 4 --pids-limit 2048 --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=2g --mount type=bind,source=$CACHE/repos/aws-samples/sample-agentic-delegation,target=/sample,readonly --mount type=bind,source=$CACHE/out/aws-samples/sample-agentic-delegation/cdk-app--infra--91e19070/synth,target=/out --mount type=volume,source=tc-corpus-a346223769ca60ee,target=/work --workdir /work --network bridge --user 0:0 --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID --cap-add SETPCAP --tmpfs /run:rw,nosuid,nodev,noexec,size=1m IMAGE /opt/threatcode-corpus/entry.sh python3 /opt/threatcode-corpus/unit_driver.py deps --kind cdk --unit infra
-docker run --rm --init --name tc-corpus-synth-a346223769ca60ee --pull never --cap-drop ALL --security-opt no-new-privileges --memory 4g --memory-swap 4g --cpus 4 --pids-limit 2048 --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=2g --mount type=bind,source=$CACHE/repos/aws-samples/sample-agentic-delegation,target=/sample,readonly --mount type=bind,source=$CACHE/out/aws-samples/sample-agentic-delegation/cdk-app--infra--91e19070/synth,target=/out --mount type=volume,source=tc-corpus-a346223769ca60ee,target=/work --workdir /work --network none --user 10001:10001 IMAGE python3 /opt/threatcode-corpus/unit_driver.py synth --kind cdk --unit infra
+docker --config $CACHE/docker-client-config --host ENDPOINT volume create --driver local --opt type=tmpfs --opt device=tmpfs --opt o=size=3g,nr_inodes=1000000,uid=10001,gid=10001,mode=0755,nosuid,nodev tc-corpus-a346223769ca60ee
+docker --config $CACHE/docker-client-config --host ENDPOINT run --detach --rm --init --name tc-corpus-hold-a346223769ca60ee --pull never --log-driver none --network none --cap-drop ALL --security-opt no-new-privileges --read-only --user 10001:10001 --memory 32m --memory-swap 32m --cpus 0.1 --pids-limit 8 --mount type=volume,source=tc-corpus-a346223769ca60ee,target=/hold,readonly IMAGE sleep infinity
+docker --config $CACHE/docker-client-config --host ENDPOINT run --rm --init --name tc-corpus-deps-a346223769ca60ee --pull never --log-driver none --cap-drop ALL --security-opt no-new-privileges --memory 4g --memory-swap 4g --cpus 4 --pids-limit 2048 --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=2g --mount type=bind,source=$CACHE/repos/aws-samples/sample-agentic-delegation,target=/sample,readonly --mount type=volume,source=tc-corpus-a346223769ca60ee,target=/work --workdir /work --network bridge --user 0:0 --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID --cap-add SETPCAP --sysctl net.ipv6.conf.all.disable_ipv6=1 --sysctl net.ipv6.conf.default.disable_ipv6=1 --tmpfs /run:rw,nosuid,nodev,noexec,size=1m IMAGE /opt/threatcode-corpus/entry.sh python3 /opt/threatcode-corpus/unit_driver.py deps --kind cdk --unit infra
+docker --config $CACHE/docker-client-config --host ENDPOINT run --rm --init --name tc-corpus-synth-a346223769ca60ee --pull never --log-driver none --cap-drop ALL --security-opt no-new-privileges --memory 4g --memory-swap 4g --cpus 4 --pids-limit 2048 --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=2g --mount type=bind,source=$CACHE/repos/aws-samples/sample-agentic-delegation,target=/sample,readonly --mount type=volume,source=tc-corpus-a346223769ca60ee,target=/work --workdir /work --network none --user 10001:10001 IMAGE python3 /opt/threatcode-corpus/unit_driver.py synth --kind cdk --unit infra
+docker --config $CACHE/docker-client-config --host ENDPOINT cp tc-corpus-hold-a346223769ca60ee:/hold/out -
 ```
 
-A Terraform root module gets the same two lines with `--kind terraform`.
+A Terraform root module gets the same lines with `--kind terraform`.
 `IMAGE` is `threatcode-corpus-synth:<hash of the files in container/>`.
+The holder means that two containers exist at once for a unit, one of which only sleeps; units still run one at a time.
 
 ### What the driver does to make synthesis possible
 
@@ -215,9 +240,14 @@ For every CDK app:
 For every Terraform root module:
 
 - An override file sets, on every `aws` provider configuration, `skip_credentials_validation`, `skip_requesting_account_id`, `skip_metadata_api_check` and `skip_region_validation`, mock keys and `max_retries = 1`, and replaces any backend with a local one in the work volume.
+- The same override points the STS endpoint of every `aws` provider configuration at `http://127.0.0.1:47135`, a stand-in that the driver serves on the container's own loopback during the plan.
+  It answers `GetCallerIdentity`, which `data.aws_caller_identity` calls, with the documentation account `123456789012`, and refuses every other call.
+  The synthesis phase has no other network, so no real endpoint is contacted, and no credential exists to send; the `awscc` provider is not pointed at it.
+  A unit's `notes` say when the stand-in answered.
 - The only Terraform commands are `init`, `plan -refresh=false` and `show -json`; nothing is applied.
 - Values for required variables come from the sample's own example file when it has one, and typed placeholders otherwise.
-- A plan that fails on a data source, or on a provider that validates credentials when it starts, is recorded as skipped with the reason `needs live account`.
+- A plan whose every error needs something only a live account has is recorded as skipped with the reason `needs live account`, followed by what that is: an AWS data source other than the caller's identity, an AWS API call while planning, the `awscc` provider, which validates credentials when it starts, or `allowed_account_ids`.
+  A plan with any other error is recorded as failed.
 
 ### The states
 
@@ -228,10 +258,12 @@ Every unit ends in exactly one state, recorded in `manifest.json`.
 - `skipped`: with the reason, which is one of: needs context lookups, needs live account, or a CDK language the image does not have.
 - `failed`: with the error text, shortened, and without the lines of source code that tools print around an error.
 
-`tools.image` in an outcome names the image that produced it.
+`tools.image` in an outcome names the image that produced it, and `status` says how many outcomes an image other than the current one made.
 
-Most Terraform samples read `data.aws_caller_identity`, and the `awscc` provider validates credentials when it starts, so most Terraform units need a live account and are skipped.
-That is a property of the samples, recorded as such.
+Which Terraform units can be evaluated is partly a choice of this runner, not only a property of the samples.
+Most Terraform samples read `data.aws_caller_identity`; without the stand-in for STS every one of them needed a live account, and no Terraform unit produced a plan.
+With it, 8 of the 23 Terraform units produce a plan, and 91 of the 134 units are scanner input.
+The others still need something only a live account has, and each says what: the `awscc` provider, which validates credentials when it starts, an AWS data source other than the caller's identity, an AWS API call while planning, or `allowed_account_ids`; or they fail for a reason of their own.
 
 ## The cache
 
@@ -239,7 +271,9 @@ That is a property of the samples, recorded as such.
 .corpus-cache/
   repos/<owner>/<name>/        the files of a repository at its pin
   git/<owner>/<name>.git/      the git data of that clone
-  out/<owner>/<name>/<unit>/   outcome.json, docker.log, and synth/ with the log and the scanner input
+  out/<owner>/<name>/<unit>/   outcome.json, docker.log, and synth/: what was copied out of the container
+  selftest-passed.json         the image tags and ids the self-test passed for
+  docker-client-config/        the empty configuration the docker client runs with
   scan/<owner>/<name>/         one result file per unit
   scan/summary.json, .md       the summary
   discovery/                   what corpus_discover.py wrote
@@ -254,10 +288,11 @@ To delete everything the corpus put on the machine:
 ```sh
 rm -rf ../.corpus-cache
 docker image ls --format '{{.Repository}}:{{.Tag}}' | grep '^threatcode-corpus-synth:' | xargs docker image rm
+docker ps --all --format '{{.Names}}' | grep '^tc-corpus-' | xargs docker rm --force
 docker volume ls --format '{{.Name}}' | grep '^tc-corpus-' | xargs docker volume rm
 ```
 
-The last line finds something only when a run was killed; a run removes its volume itself.
+The last two lines find something only when a run was killed; a run removes its holder and its volume itself, and the next run removes what a killed one left.
 
 ## The licence position
 
@@ -277,3 +312,4 @@ The last line finds something only when a run was killed; a run removes its volu
 - A SAM template is scanned as written; the SAM transform is not expanded.
 - A synthesized CDK template is environment-agnostic unless the app pins a region or needed an account; the unit's `notes` say when the documentation account was supplied.
 - A Terraform plan made with placeholder variables is marked as such in the unit's outcome, and a finding that rests on a placeholder is labelled `cannot_tell`.
+- A Terraform plan in which the stand-in for STS answered names the documentation account `123456789012` wherever the sample uses the caller's account, and a finding that rests on that account is labelled `cannot_tell`.
