@@ -2584,3 +2584,117 @@ class TestAssemblyNeverFails:
                 pass
         for entry in graph.roles.unresolved:
             assert graph.get_node(entry.resource) is not None
+
+
+_PARTITION_ARN = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AdministratorAccess"
+
+
+def terraform_attachment(tmp_path: Path, role: str, policy_arn: str) -> InfraGraph:
+    """Two roles in a raw .tf file, and one attachment with the given expressions."""
+    roles = "".join(
+        f'resource "aws_iam_role" "{name}" {{\n  name = "{name}"\n'
+        '  assume_role_policy = "{}"\n}\n\n'
+        for name in ("agent", "other")
+    )
+    source = tmp_path / "main.tf"
+    source.write_text(
+        'data "aws_partition" "current" {}\n\n'
+        + roles
+        + 'resource "aws_iam_role_policy_attachment" "admin" {\n'
+        + f"  role       = {role}\n  policy_arn = {policy_arn}\n}}\n",
+        encoding="utf-8",
+    )
+    return InfraGraph.from_parsed(detect_and_parse(source))
+
+
+class TestAnAttachmentWhosePolicyIsNotKnown:
+    """What cannot be resolved is the policy, the role, or both; each role hears what is so."""
+
+    def test_raw_terraform_with_a_known_role_affects_that_role_only(self, tmp_path: Path) -> None:
+        graph = terraform_attachment(tmp_path, '"agent"', f'"{_PARTITION_ARN}"')
+        agent = model(graph, "aws_iam_role.agent")
+        other = model(graph, "aws_iam_role.other")
+
+        assert NotEvaluableReason.MANAGED_POLICY_UNKNOWN in reasons(agent)
+        assert NotEvaluableReason.ATTACHMENT_UNRESOLVED not in reasons(agent)
+        assert not reasons(other) & {
+            NotEvaluableReason.MANAGED_POLICY_UNKNOWN,
+            NotEvaluableReason.ATTACHMENT_UNRESOLVED,
+        }
+        (detail,) = [
+            entry.detail
+            for entry in agent.not_evaluable
+            if entry.reason is NotEvaluableReason.MANAGED_POLICY_UNKNOWN
+        ]
+        assert detail.startswith(
+            "aws_iam_role_policy_attachment.admin#policy_arn: the ARN of the managed policy "
+            "is not known: "
+        )
+        assert "raw .tf" in detail
+        assert "<unknown:" not in detail
+
+    @pytest.mark.parametrize("policy_arn", [f'"{_PARTITION_ARN}"', f'"{ADMIN}"'])
+    def test_raw_terraform_that_refers_to_the_role_names_the_role_as_what_is_not_resolved(
+        self, tmp_path: Path, policy_arn: str
+    ) -> None:
+        """Raw .tf is not evaluated, so the reference may be to any role, whatever the ARN."""
+        graph = terraform_attachment(tmp_path, "aws_iam_role.agent.name", policy_arn)
+
+        for address in ("aws_iam_role.agent", "aws_iam_role.other"):
+            (detail,) = [
+                entry.detail
+                for entry in model(graph, address).not_evaluable
+                if entry.reason is NotEvaluableReason.ATTACHMENT_UNRESOLVED
+            ]
+            assert "the role they name cannot be resolved" in detail
+            assert detail.endswith("aws_iam_role_policy_attachment.admin#role")
+
+    def test_a_plan_whose_policy_arn_is_computed_affects_the_role_it_names(self) -> None:
+        attachment = block(
+            "aws_iam_role_policy_attachment",
+            "admin",
+            expressions={
+                "role": refs("aws_iam_role.agent.name", "aws_iam_role.agent"),
+                "policy_arn": refs(
+                    "data.aws_partition.current.partition", "data.aws_partition.current"
+                ),
+            },
+        )
+        graph = plan_graph(
+            plan(
+                [
+                    planned_role("agent"),
+                    planned_role("other"),
+                    planned("aws_iam_role_policy_attachment", "admin", role="agent"),
+                ],
+                [role_block("agent"), role_block("other"), attachment],
+                changes=[
+                    role_change("agent"),
+                    role_change("other"),
+                    change("aws_iam_role_policy_attachment.admin", {"policy_arn": True}),
+                ],
+            )
+        )
+        agent = model(graph, "aws_iam_role.agent")
+        other = model(graph, "aws_iam_role.other")
+
+        assert "aws_iam_role_policy_attachment.admin#policy_arn" in labels(agent)
+        assert "aws_iam_role_policy_attachment.admin#policy_arn" not in labels(other)
+        assert NotEvaluableReason.ATTACHMENT_UNRESOLVED not in reasons(agent) | reasons(other)
+
+    def test_a_template_whose_managed_policy_arn_is_not_known_affects_that_role_only(
+        self,
+    ) -> None:
+        unknown = {"Fn::GetAtt": ["Missing", "Arn"]}
+        graph = template_graph(
+            {
+                "Role": cfn_role(ManagedPolicyArns=[unknown]),
+                "Other": cfn_role(),
+            }
+        )
+
+        assert NotEvaluableReason.MANAGED_POLICY_UNKNOWN in reasons(model(graph, "Role"))
+        assert not reasons(model(graph, "Other")) & {
+            NotEvaluableReason.MANAGED_POLICY_UNKNOWN,
+            NotEvaluableReason.ATTACHMENT_UNRESOLVED,
+        }

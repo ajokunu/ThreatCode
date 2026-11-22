@@ -26,7 +26,12 @@ from threatcode.agentcore import model, normalize, tc_facts
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.engine.rules.loader import load_builtin_rules
 from threatcode.iam import assembly
-from threatcode.iam.roles import ALL_ACTIONS_FACT, OPEN_TRUST_FACT, role_facts
+from threatcode.iam.roles import (
+    ALL_ACTIONS_FACT,
+    OPEN_TRUST_FACT,
+    deployment_partition,
+    role_facts,
+)
 from threatcode.ir.graph import InfraGraph
 from threatcode.parsers import detect_and_parse
 
@@ -634,9 +639,13 @@ OPEN_TRUST = [
     (role_with_trust({"Federated": "*"}, Action=SAML), True),
     (role_with_trust({"Federated": ["accounts.google.com", "*"]}, Action=WEB), True),
     (role_with_trust({"Federated": "*"}, Action="sts:AssumeRoleWith*"), True),
-    (role_with_trust({"Service": "*"}), True),
-    (role_with_trust({"Service": "*"}, Action="sts:*"), True),
-    # ... and of a kind that does not call it: nobody is let in
+    # "The service principal in an IAM policy can't be "Service": "*"" (IAM User Guide,
+    # "AWS JSON policy elements: Principal"): it names no service, and lets nobody in
+    (role_with_trust({"Service": "*"}), False),
+    (role_with_trust({"Service": "*"}, Action="sts:*"), False),
+    (role_with_trust({"Service": "*"}, Condition=ORG), False),
+    (role_with_trust({"Service": {"Ref": "Principal"}}), False),
+    # ... and the wildcard of a kind that does not call the action: nobody is let in
     (role_with_trust({"Federated": "*"}), False),
     (role_with_trust({"Service": "*"}, Action=WEB), False),
     (role_with_trust({"CanonicalUser": "*"}), False),
@@ -644,7 +653,6 @@ OPEN_TRUST = [
     (role_with_trust("*", Action=WEB, Condition=AUDIENCE), UNKNOWN),
     (role_with_trust({"Federated": "*"}, Action=WEB, Condition=AUDIENCE), UNKNOWN),
     (role_with_trust({"Federated": "*"}, Action=SAML, Condition=ORG), UNKNOWN),
-    (role_with_trust({"Service": "*"}, Condition=ORG), UNKNOWN),
     # one provider, no action that assumes a role, an action that is not known
     (role_with_trust(GOOGLE, Action=WEB), False),
     (role_with_trust("*", Action="sts:TagSession"), False),
@@ -653,7 +661,6 @@ OPEN_TRUST = [
     (role_with_trust({"Federated": "*"}, Action={"Ref": "Principal"}), UNKNOWN),
     # a principal that is not known may be the wildcard of its kind
     (role_with_trust({"Federated": {"Ref": "Principal"}}, Action=WEB), UNKNOWN),
-    (role_with_trust({"Service": {"Ref": "Principal"}}), UNKNOWN),
     (role_with_trust({"Service": {"Ref": "Principal"}}, Action=WEB), False),
     (role_with_trust({"Federated": {"Fn::Sub": "${Principal}.example.com"}}, Action=WEB), False),
     (role_with_trust({"Service": {"Fn::Sub": "lambda.${AWS::URLSuffix}"}}), False),
@@ -858,7 +865,7 @@ class TestExecutionRoleFacts:
             {
                 "Fn::If": [
                     "Prod",
-                    {"Bool": {"aws:SecureTransport": "true"}},
+                    {"StringEquals": {"aws:SourceAccount": {"Ref": "AWS::AccountId"}}},
                     {"Ref": "AWS::NoValue"},
                 ]
             },
@@ -1094,6 +1101,27 @@ class TestExecutionRoleFacts:
         )
 
         assert found["attaches_full_access_policy"] == expected
+
+    @pytest.mark.parametrize(
+        "arn",
+        [
+            {"Fn::Join": ["", ["arn:", {"Ref": "AWS::Partition"}, ADMIN[len("arn:aws") :]]]},
+            {"Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/AdministratorAccess"},
+        ],
+        ids=["cdk", "sam"],
+    )
+    def test_a_full_access_policy_in_the_partition_of_an_input_that_spans_two(
+        self, arn: dict[str, Any]
+    ) -> None:
+        """The input does not settle the partition; the policy is the same in each."""
+        elsewhere = cfn_role(
+            AssumeRolePolicyDocument=trust(),
+            Policies=inline(allow("s3:GetObject", ["arn:aws:s3:::b/*", "arn:aws-cn:s3:::b/*"])),
+        )
+        graph = template_graph({"Role": agent_role(ManagedPolicyArns=[arn]), "Other": elsewhere})
+
+        assert deployment_partition(graph) is None
+        assert facts(graph, "Role")["attaches_full_access_policy"] is True
 
     @pytest.mark.parametrize(
         ("runtimes", "expected"), [(0, False), (1, False), (2, True), (3, True)]
