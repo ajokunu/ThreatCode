@@ -1,11 +1,22 @@
-"""Threat model data structures."""
+"""Threat model data structures.
+
+Beside the threat itself this module holds the typed evidence of an attack-path finding
+(``AttackPath`` and its hops), how sure a reach is (``ReachCertainty``) with the fixed
+mapping from certainty to confidence and severity, and the recipes for the rule id and
+the threat id of the findings the access analysis produces. The analysis itself is
+``threatcode.agentcore.access``; nothing here computes a path.
+"""
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
+from typing import Any, Final
 
 from threatcode.constants import VALID_STRIDE_CATEGORIES
 
@@ -65,6 +76,421 @@ class ThreatSource(str, Enum):
     RULE = "rule"
     LLM = "llm"
     BOUNDARY = "boundary"
+    # Found by the access analysis: an attack path, an unscoped grant of a role, or a
+    # role that could not be evaluated; see PathClass
+    PATH = "path"
+
+
+_SEVERITIES_BY_RANK: Final = (
+    Severity.INFO,
+    Severity.LOW,
+    Severity.MEDIUM,
+    Severity.HIGH,
+    Severity.CRITICAL,
+)
+
+
+def lower_severity(severity: Severity) -> Severity:
+    """The severity one level below ``severity``; info stays info."""
+    return _SEVERITIES_BY_RANK[max(0, severity.rank - 1)]
+
+
+# -- Certainty of a reach ------------------------------------------------------------------
+
+
+class ReachCertainty(str, Enum):
+    """How sure it is that a principal can do something to a target.
+
+    The values are those of ``threatcode.iam.Certainty``, so an answer of the IAM
+    evaluator converts with ``ReachCertainty(certainty.value)``.
+
+    - ``DEFINITE``: the input shows it, whatever the request context: AWS allows it.
+    - ``CONDITIONAL``: it holds when the assumptions listed with it are true (a
+      ``Condition`` block is met, no Deny applies, a reference has the value a pattern
+      names, a recovered policy is the one deployed).
+    - ``UNKNOWN``: it cannot be ruled out and nothing more is known. Unknown reach is
+      inventory: it is listed in the blast radius of an agent and is never a path threat.
+    """
+
+    DEFINITE = "definite"
+    CONDITIONAL = "conditional"
+    UNKNOWN = "unknown"
+
+    @property
+    def rank(self) -> int:
+        """2 for definite, 1 for conditional, 0 for unknown."""
+        return _CERTAINTY_RANKS[self.value]
+
+
+_CERTAINTY_RANKS: Final = {"definite": 2, "conditional": 1, "unknown": 0}
+
+# The confidence of a path threat, by the certainty of its path
+DEFINITE_CONFIDENCE: Final = 1.0
+CONDITIONAL_CONFIDENCE: Final = 0.6
+
+
+def weakest_certainty(certainties: Iterable[ReachCertainty]) -> ReachCertainty:
+    """The least sure of ``certainties``: what a chain of them amounts to.
+
+    Raises:
+        ValueError: if there are none, because nothing is not "definite".
+    """
+    found = list(certainties)
+    if not found:
+        raise ValueError("the weakest of no certainties is not defined")
+    return min(found, key=lambda certainty: certainty.rank)
+
+
+def path_confidence(certainty: ReachCertainty) -> float:
+    """The confidence of a path threat: 1.0 when definite, 0.6 when conditional.
+
+    Raises:
+        ValueError: for ``UNKNOWN``, because unknown reach is never a path threat.
+    """
+    if certainty is ReachCertainty.DEFINITE:
+        return DEFINITE_CONFIDENCE
+    if certainty is ReachCertainty.CONDITIONAL:
+        return CONDITIONAL_CONFIDENCE
+    raise ValueError("unknown reach is never a path threat, so it has no confidence")
+
+
+def path_severity(base: Severity, certainty: ReachCertainty) -> Severity:
+    """The severity of a path threat whose capability has the severity ``base``.
+
+    A definite path keeps ``base``; a conditional one is one level lower.
+
+    Raises:
+        ValueError: for ``UNKNOWN``, because unknown reach is never a path threat.
+    """
+    if certainty is ReachCertainty.DEFINITE:
+        return base
+    if certainty is ReachCertainty.CONDITIONAL:
+        return lower_severity(base)
+    raise ValueError("unknown reach is never a path threat, so it has no severity")
+
+
+# -- Evidence of a hop -----------------------------------------------------------------------
+
+
+class HopKind(str, Enum):
+    """What a hop gives the principal that takes it."""
+
+    # The principal ends up acting with the role of the destination: it runs code where
+    # that role's credentials are served (a code interpreter, a shell command in another
+    # runtime), assumes the role, passes it to a resource it creates, or changes the
+    # code of a function that runs as it. Only these hops are followed further.
+    ASSUME = "assume"
+    # The principal acts on the destination and gains no role: it invokes it, reads or
+    # writes its data, pulls its image. Always the last hop of a path.
+    INFLUENCE = "influence"
+
+
+class PolicyProvenance(str, Enum):
+    """Where the policy that holds a statement comes from."""
+
+    # The input holds the document: a mapping in a CloudFormation template, JSON text
+    # in a Terraform plan. Its statements are what will be deployed.
+    RENDERED = "rendered"
+    # Rebuilt from an aws_iam_policy_document data source because the plan holds no
+    # text. An assumption: every grant from it is at best conditional.
+    RECOVERED_ASSUMED = "recovered_assumed"
+    # An AWS managed policy whose document ships with ThreatCode, as of the snapshot date
+    VENDORED = "vendored"
+    # A policy that exists and cannot be read. It has no statements to cite; what it
+    # may allow is unknown reach.
+    OPAQUE = "opaque"
+
+    @property
+    def certainty_cap(self) -> ReachCertainty:
+        """The most a grant from a policy of this provenance can be.
+
+        Definite for a rendered or vendored policy, conditional for a recovered one,
+        unknown for an opaque one.
+        """
+        return _PROVENANCE_CAPS[self.value]
+
+
+_PROVENANCE_CAPS: Final = {
+    "rendered": ReachCertainty.DEFINITE,
+    "vendored": ReachCertainty.DEFINITE,
+    "recovered_assumed": ReachCertainty.CONDITIONAL,
+    "opaque": ReachCertainty.UNKNOWN,
+}
+
+
+class AssumptionKind(str, Enum):
+    """Why a grant, a binding or a hop is conditional and not definite."""
+
+    # The statement has a Condition block; conditions are not evaluated
+    CONDITION = "condition"
+    # Something else may take the grant away or has to agree with it: a Deny that may
+    # apply, a permissions boundary, a policy that could not be read or was not given
+    LIMITED_BY = "limited_by"
+    # A reference is taken to have the value a pattern names, for example the region
+    # and account of the stack for a literal region and account in an ARN
+    REFERENCE_VALUE = "reference_value"
+    # The policy was rebuilt from an aws_iam_policy_document data source and is taken
+    # to be assigned unchanged
+    RECOVERED_DOCUMENT = "recovered_document"
+    # A Terraform value that is unknown at plan time and reads one attribute of one
+    # node is taken to be exactly that attribute
+    COMPUTED_READ = "computed_read"
+    # A reference that holds under a condition or is inferred: a branch of Fn::If, the
+    # instance of the same key of a for_each resource
+    CONDITIONAL_REFERENCE = "conditional_reference"
+    # A configuration gate whose state the input does not show: the inbound auth of a
+    # runtime, whether a code interpreter has an execution role
+    GATE = "gate"
+
+
+@dataclass(frozen=True)
+class PathAssumption:
+    """One thing that has to be true for a conditional answer to hold.
+
+    ``subject`` names what the assumption is about, in the form its kind uses: the
+    label of a statement or policy, the name of a reference, the address of a data
+    source or of a node. ``text`` is one sentence a report can show.
+    """
+
+    kind: AssumptionKind
+    subject: str
+    text: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"kind": self.kind.value, "subject": self.subject, "text": self.text}
+
+
+@dataclass(frozen=True)
+class GrantEvidence:
+    """One Allow statement a hop rests on: which role, which policy, which statement.
+
+    A hop that needs several actions (starting a session and invoking in it; PassRole,
+    a create action and the trust of the passed role) has one entry per action.
+
+    ``role`` is the address of the role whose policy holds the statement; for a trust
+    statement that is the role being assumed or passed. ``policy`` is the label of the
+    policy as ``threatcode.iam.roles.RolePolicy.label`` gives it, and ``provenance``
+    says where that policy comes from. ``statement_index`` is the position of the
+    statement in its policy, from 0, and ``sid`` its ``Sid`` when it has one.
+    ``action`` is the concrete action that was asked about, not the pattern that
+    granted it. ``resource`` is the resource pattern of the statement that matched, as
+    text, with every part that is not known written as ``<name of the reference>``; it
+    is empty for a statement without a ``Resource`` element, such as a trust
+    statement. ``assumptions`` are what this grant needs to hold; a grant that is
+    definite has none.
+    """
+
+    role: str
+    policy: str
+    provenance: PolicyProvenance
+    statement_index: int
+    action: str
+    resource: str
+    sid: str | None = None
+    assumptions: tuple[PathAssumption, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.provenance is PolicyProvenance.OPAQUE:
+            raise ValueError("an opaque policy has no statement to cite as evidence")
+        if self.statement_index < 0:
+            raise ValueError("a statement index counts from 0")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "role": self.role,
+            "policy": self.policy,
+            "provenance": self.provenance.value,
+            "statement_index": self.statement_index,
+            "sid": self.sid,
+            "action": self.action,
+            "resource": self.resource,
+            "assumptions": [assumption.to_dict() for assumption in self.assumptions],
+        }
+
+
+@dataclass(frozen=True)
+class PathHop:
+    """One step of an attack path.
+
+    ``source`` and ``destination`` are node addresses; a destination that is not a node
+    of the input is an external target id (``threatcode.agentcore.access.Target``).
+    ``capability`` is the id of the capability the hop uses, from the capability
+    catalog. ``certainty`` is that of the weakest thing the hop needs: its grants, the
+    binding of the source to its role, its gates. ``evidence`` lists the grants, at
+    least one. ``assumptions`` are those of the hop that are not about one grant: a
+    gate, the binding of a resource to its role. A hop that is definite has no
+    assumption, here or on its evidence.
+    """
+
+    source: str
+    destination: str
+    kind: HopKind
+    capability: str
+    certainty: ReachCertainty
+    evidence: tuple[GrantEvidence, ...]
+    assumptions: tuple[PathAssumption, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.certainty is ReachCertainty.UNKNOWN:
+            raise ValueError("unknown reach is never a hop of a path")
+        if not self.evidence:
+            raise ValueError("a hop needs the grant it rests on as evidence")
+        if self.certainty is ReachCertainty.DEFINITE and (
+            self.assumptions or any(entry.assumptions for entry in self.evidence)
+        ):
+            raise ValueError("a hop that rests on an assumption is conditional, not definite")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "source": self.source,
+            "destination": self.destination,
+            "kind": self.kind.value,
+            "capability": self.capability,
+            "certainty": self.certainty.value,
+            "evidence": [entry.to_dict() for entry in self.evidence],
+            "assumptions": [assumption.to_dict() for assumption in self.assumptions],
+        }
+
+
+@dataclass(frozen=True)
+class AttackPath:
+    """What an entry point can do to a target, hop by hop.
+
+    ``entry`` is the address of the entry point: a runtime or a harness, taken to be
+    prompt-injected, or a gateway that anyone can call. ``target`` is the address of
+    what is reached, or an external target id. ``capability`` is what the entry can do
+    to the target: the capability of the last hop. Every hop before the last is an
+    ``ASSUME`` hop, each starts where the one before ended, the first starts at the
+    entry and the last ends at the target.
+    """
+
+    entry: str
+    target: str
+    capability: str
+    hops: tuple[PathHop, ...]
+
+    def __post_init__(self) -> None:
+        if not self.hops:
+            raise ValueError("a path has at least one hop")
+        if self.hops[0].source != self.entry:
+            raise ValueError("the first hop of a path starts at its entry")
+        if self.hops[-1].destination != self.target:
+            raise ValueError("the last hop of a path ends at its target")
+        if self.hops[-1].capability != self.capability:
+            raise ValueError("the capability of a path is that of its last hop")
+        for before, after in zip(self.hops, self.hops[1:]):
+            if before.kind is not HopKind.ASSUME:
+                raise ValueError("only an assume hop can be followed by another hop")
+            if before.destination != after.source:
+                raise ValueError("a hop starts where the hop before it ended")
+
+    @property
+    def certainty(self) -> ReachCertainty:
+        """The certainty of the path: that of its weakest hop."""
+        return weakest_certainty(hop.certainty for hop in self.hops)
+
+    def order_key(self) -> tuple[int, int, str, str, str, tuple[str, ...]]:
+        """The key that orders candidate paths: surest first, then fewest hops.
+
+        The rest of the key (entry, target, capability, the destinations of the hops)
+        makes the order total, so that which paths are kept under a cap does not depend
+        on the order in which they were found.
+        """
+        return (
+            -self.certainty.rank,
+            len(self.hops),
+            self.entry,
+            self.target,
+            self.capability,
+            tuple(hop.destination for hop in self.hops),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "entry": self.entry,
+            "target": self.target,
+            "capability": self.capability,
+            "certainty": self.certainty.value,
+            "hops": [hop.to_dict() for hop in self.hops],
+        }
+
+
+# -- Rule ids and threat ids of the access analysis -------------------------------------------
+
+
+class PathClass(str, Enum):
+    """The classes of finding the access analysis produces; each has its rule ids."""
+
+    # An entry point reaches a target that is not its own: one finding per entry,
+    # target and capability, with the path as evidence (Threat.path)
+    PATH = "path"
+    # A role holds a grant that is not scoped to named resources: one finding per role
+    # and capability, however many targets it covers
+    UNSCOPED_GRANT = "unscoped_grant"
+    # A role could not be evaluated, in whole or in part: one finding per role, of
+    # severity info, so that the gap is in every output format
+    ROLE_NOT_EVALUABLE = "role_not_evaluable"
+
+
+PATH_RULE_PREFIX: Final = "AGENTCORE_PATH_"
+UNSCOPED_GRANT_RULE_PREFIX: Final = "AGENTCORE_UNSCOPED_"
+ROLE_NOT_EVALUABLE_RULE_ID: Final = "AGENTCORE_ROLE_NOT_EVALUABLE"
+
+# What stands in for the target in the threat id of a finding about a role as a whole
+NO_TARGET: Final = ""
+
+_CAPABILITY_ID: Final = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*")
+_THREAT_ID_LENGTH: Final = 12
+
+
+def path_rule_id(path_class: PathClass, capability: str = "") -> str:
+    """The rule id of a finding of the access analysis. It never changes for a class.
+
+    - ``PATH``: ``AGENTCORE_PATH_`` and the capability id in upper case with each dot
+      as an underscore: ``memory.read`` gives ``AGENTCORE_PATH_MEMORY_READ``. The class
+      of a path is the capability of its last hop, whatever hops lead to it.
+    - ``UNSCOPED_GRANT``: ``AGENTCORE_UNSCOPED_`` and the capability the same way.
+    - ``ROLE_NOT_EVALUABLE``: ``AGENTCORE_ROLE_NOT_EVALUABLE``; it takes no capability.
+
+    A capability id is lower-case words of letters, digits and underscores joined by
+    dots, as the capability catalog writes them. Two ids that differ only in a dot
+    against an underscore (``a.b_c`` and ``a_b.c``) would share a rule id; the catalog
+    must not hold such a pair.
+
+    Raises:
+        ValueError: if the capability is not such an id, is missing where the class
+            needs one, or is given where the class takes none.
+    """
+    if path_class is PathClass.ROLE_NOT_EVALUABLE:
+        if capability:
+            raise ValueError("the rule id of a role that is not evaluable takes no capability")
+        return ROLE_NOT_EVALUABLE_RULE_ID
+    if _CAPABILITY_ID.fullmatch(capability) is None:
+        raise ValueError(f"{capability!r} is not a capability id such as 'memory.read'")
+    prefix = PATH_RULE_PREFIX if path_class is PathClass.PATH else UNSCOPED_GRANT_RULE_PREFIX
+    return prefix + capability.upper().replace(".", "_")
+
+
+def path_threat_id(rule_id: str, entry: str, target: str, capability: str) -> str:
+    """The id of a threat of the access analysis: stable across runs and machines.
+
+    It is the first 12 hexadecimal digits of the SHA-256 of the four parts, written as
+    a JSON array after the word "path", so that no choice of addresses makes two
+    different findings share their parts. What each class passes:
+
+    - ``PATH``: the entry address, the target address or external target id, and the
+      capability id. The hops are not part of the id: of several paths from one entry
+      to one target with one capability only the first by ``AttackPath.order_key`` is
+      reported, so a path that becomes shorter or surer keeps its id.
+    - ``UNSCOPED_GRANT``: the role address as ``entry``, ``NO_TARGET``, the capability.
+    - ``ROLE_NOT_EVALUABLE``: the role address as ``entry``, or, for a role that is not
+      a node of the input, the address of the resource that names it (one finding per
+      such resource); ``NO_TARGET``; and an empty capability.
+    """
+    seed = json.dumps(
+        ["path", rule_id, entry, target, capability], ensure_ascii=True, separators=(",", ":")
+    )
+    return hashlib.sha256(seed.encode("ascii")).hexdigest()[:_THREAT_ID_LENGTH]
 
 
 @dataclass
@@ -83,6 +509,9 @@ class Threat:
     metadata: dict[str, Any] = field(default_factory=dict)
     mitre_techniques: list[str] = field(default_factory=list)
     mitre_tactics: list[str] = field(default_factory=list)
+    # The path behind a finding of class PathClass.PATH; None for every other threat.
+    # It is serialized only when it is set, so other threats serialize as they always did.
+    path: AttackPath | None = None
 
     def __post_init__(self) -> None:
         if self.stride_category not in VALID_STRIDE_CATEGORIES:
@@ -103,7 +532,7 @@ class Threat:
         self.confidence = max(0.0, min(1.0, float(self.confidence)))
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "id": self.id,
             "title": self.title,
             "description": self.description,
@@ -119,3 +548,6 @@ class Threat:
             "mitre_techniques": self.mitre_techniques,
             "mitre_tactics": self.mitre_tactics,
         }
+        if self.path is not None:
+            data["path"] = self.path.to_dict()
+        return data

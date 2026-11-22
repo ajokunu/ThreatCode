@@ -6,8 +6,8 @@ should do. Until its defect is fixed a test fails, and carries a strict xfail na
 defect and the plan step that fixes it. When that step lands the test passes, strict xfail
 reports the unexpected pass as a failure, and the step removes the marker.
 
-Plan step 1 fixed defects 1, 3, 4 and 5; their tests carry no marker any more and stay
-as regression tests. Defects 2 and 6 are open.
+Plan step 1 fixed defects 1, 3, 4 and 5 and plan step 4 fixed defect 6; their tests carry
+no marker any more and stay as regression tests. Defect 2 is open until plan step 5.
 
 The fixtures under ``fixtures/defects`` are not edited once recorded. Where a test needs
 a variant of one, it writes the variant to a temporary directory.

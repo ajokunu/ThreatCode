@@ -876,6 +876,38 @@ def _directory_scan_exit_code(result: dict[str, Any], *, allow_unanalyzed: bool)
     return 1 if result.get("has_issues") else 0
 
 
+def _scan_exit_code(report: ThreatReport, *, has_findings: bool, allow_unanalyzed: bool) -> int:
+    """The exit code of ``threatcode scan`` for a finished scan. Stream OUTPUT.
+
+    0 when nothing was found and 1 when there are findings, as today. When the report
+    is incomplete the code is ``EXIT_INCOMPLETE_SCAN`` whether or not there are
+    findings, as it is for ``fs`` and ``repo`` when a file could not be analyzed: a
+    resource or a role that was not evaluated makes the result neither clean nor a full
+    list of what is wrong. ``allow_unanalyzed`` turns that off and leaves 0 and 1.
+
+    The field that carries it is ``ThreatReport.not_evaluable``, read through
+    ``ThreatReport.incomplete``: the engine lists there every resource it could not
+    evaluate (``RESOURCE_NOT_EVALUABLE``, a resource the normalizer failed on) and the
+    access analysis every role it could not evaluate in full. The list is not filtered
+    by ``--min-severity``, which only drops the info-severity findings about the same
+    resources and roles, so a filtered scan does not exit 0 on a gap. ``has_findings``
+    is what the scan counts as findings after its filters, for every scanner it ran.
+
+    Where ``scan`` uses it: at both of its ends, in place of the bare ``sys.exit(1)``:
+    the end of the misconfig-only branch, after the summary line, and the end of the
+    multi-scanner output. ``scan`` gets the option ``--allow-unanalyzed`` with the help
+    text of ``fs`` (``_ALLOW_UNANALYZED_HELP``, reworded to name resources and roles),
+    prints ``_INCOMPLETE_SCAN_LINE`` and one line that names what was not evaluated on
+    stderr, and documents the codes in its help (``_EXIT_CODES_HELP``).
+
+    ``fs`` and ``repo`` follow the same rule per file: the misconfig section of their
+    result counts the entries of every file's report under ``resources_not_evaluable``
+    and lists them under ``not_evaluable`` (each ``NotEvaluable.to_dict()`` with the
+    ``source_file``), and ``_scan_is_incomplete`` is true when the count is not zero.
+    """
+    raise NotImplementedError("stream OUTPUT: the exit code of scan for an incomplete report")
+
+
 def _scan_is_incomplete(result: dict[str, Any]) -> bool:
     """True when a scanner of a directory scan counted a file it could not analyze."""
     for scanner, (count_field, _noun) in _FAILED_FILE_FIELDS.items():

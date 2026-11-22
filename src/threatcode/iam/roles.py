@@ -1,0 +1,834 @@
+"""Roles as the IAM evaluator takes them, assembled from the resource graph.
+
+This module is the one place where the resource graph and its resolved values
+(``threatcode.ir``) meet the IAM evaluator (``threatcode.iam.policy``, ``match``
+and ``evaluate``). The evaluator knows nothing about templates and plans; it is
+handed policies whose strings are ``PolicyValue``. What is written here decides
+how much the evaluator can prove, so it is a contract and not a convenience:
+
+1. the naming of references: one stable string per attribute of a node, per
+   pseudo parameter and per template parameter (``node_reference`` and the
+   functions beside it);
+2. the conversion of a resolved value into a ``PolicyValue``: exactly how
+   ``literal``, ``colons`` and ``node`` are set (``policy_value``);
+3. the role model: every policy that applies to a role, where each comes from,
+   what the role is bound to, and what about it could not be evaluated
+   (``RoleModel``, ``assemble_roles``).
+
+The reference names, the pseudo parameter table and the consistency checks of
+the model are implemented here. ``assemble_roles``, ``policy_value``,
+``attribute_shape``, ``role_policy`` and ``role_facts`` are the work of stream
+ROLES and raise ``NotImplementedError`` until it lands.
+
+Reference names
+===============
+
+The evaluator compares references by their ``ref`` string: two segments with the
+same non-empty ``ref`` hold the same text. So the same thing must always get the
+same name, and two different things never the same one.
+
+- An attribute of a node: ``node_reference(address, attribute)``, for example
+  ``node:RuntimeA#arn``. ``address`` is the node address (``InfraNode.id``).
+  ``attribute`` is canonical: what the attribute is, not how the input spelled
+  it. ``ARN``, ``ID`` and ``NAME`` are the three every resource can have; a
+  CloudFormation ``Ref``, ``Fn::GetAtt X.Arn`` and a Terraform ``.arn`` that all
+  return the ARN of one node all get ``node:X#arn``. ``attribute_shape`` maps
+  the written form to the canonical one. ``REF`` is a CloudFormation ``Ref``
+  whose return value is not settled (the id or the ARN of a runtime, a code
+  interpreter or a browser; fact ``cfn.ref.runtime-value``). ``OBJECT`` is a
+  Terraform read that does not name the attribute. Anything else is
+  ``written_attribute(name)``: the attribute as the input wrote it, which is
+  never one of the canonical names.
+- A CloudFormation pseudo parameter: ``pseudo_reference(name)``, for example
+  ``pseudo:AWS::AccountId``. The same three names (``ACCOUNT_REFERENCE``,
+  ``REGION_REFERENCE``, ``PARTITION_REFERENCE``) stand for the account, region
+  and partition a Terraform plan is applied to, so the ARN of a node is written
+  the same way in both dialects.
+- A template parameter: ``parameter_reference(name)``. A value imported from
+  another stack: ``import_reference(export)``, when the export name is text.
+- Everything else that is not known gets no name (an empty ``ref``): nothing
+  says that two such values hold the same text.
+
+Flags
+=====
+
+``policy_value`` turns each segment of a resolved scalar into one segment of a
+``PolicyValue``. Read ``threatcode.iam.policy.Unresolved`` for what each flag
+promises to the matcher; a wrong ``literal`` turns into a wrong ``definite``.
+
+CloudFormation segments:
+
+- ``Literal(text)``: ``Known(text)``.
+- ``PseudoParameter(name)``: ``pseudo_parameter_segment(name)``. For the six
+  parameters of ``PSEUDO_PARAMETERS`` the text is generated or constrained by
+  AWS, so ``literal`` is True and ``colons`` is exact (0, or 5 for
+  ``AWS::StackId``); any other name gets ``literal`` False and ``colons`` None.
+  ``node`` is False.
+- ``NodeAttribute``: ``node_attribute_segment(address, shape)`` with the shape
+  ``attribute_shape`` gives: ``node`` is True; ``literal`` is True exactly when
+  the attribute is an ARN, an id or a name that AWS generates or constrains
+  (never for an attribute the table does not know, which may be text a person
+  typed, such as the value of an SSM parameter or an attribute of a custom
+  resource); ``colons`` is the exact count for the resource type (5 for most
+  ARNs, 6 for the ARN of a Lambda function or a secret, 0 for an id or a name)
+  and None where the table does not state it. The certainty of the reference
+  is not a flag: a reference inside an option of an ``Fn::If`` reaches the
+  policy as a statement that is conditional (see ``role_policy``).
+- ``Unknown`` with the reason "parameter": ``parameter_segment(name)``:
+  ``literal`` False (a person types the value), ``colons`` None, ``node`` False.
+- ``Unknown`` with the reason "import_value" and an export name: the same with
+  ``import_reference``.
+- Any other ``Unknown``: ``Unresolved()``, which promises nothing.
+
+Terraform values:
+
+- A value the plan knows is text: ``Known(text)``. A plan holds no expression
+  text, so a known value has no reference in it; it is compared as text.
+- A computed read: a scalar that is unknown at plan time and reads exactly one
+  attribute of one node (``threatcode.ir.values.node_scope`` gives a scope).
+  It becomes the same segment as a CloudFormation ``NodeAttribute`` of that
+  node, so that a grant written as ``aws_bedrockagentcore_memory.m.arn``
+  compares equal to the ARN of that memory. That is an assumption, not a fact:
+  the plan records that the expression reads the attribute, not that it is the
+  attribute. ``ConvertedValue.assumptions`` then holds a ``COMPUTED_READ``
+  assumption, and everything that rests on the value is at best conditional.
+  A read that does not name the attribute (``Access.OBJECT``) is taken to be
+  the ARN of the node where an ARN is expected (``ValuePosition.RESOURCE``,
+  ``PRINCIPAL`` and ``ARN``) and is ``OBJECT`` with ``literal`` False anywhere
+  else. What the same expression may read besides (``AnyInstance``) is listed
+  in ``ConvertedValue.unknown_reach`` and is never a finding.
+- Any other unknown value (several reads, a read that was not followed, no
+  read at all): ``Unresolved()``.
+
+Recovered documents (``aws_iam_policy_document`` rebuilt from configuration):
+their leaves are converted like any other Terraform value. The document as a
+whole is an assumption: its ``RolePolicy`` has the provenance
+``RECOVERED_ASSUMED``, carries a ``RECOVERED_DOCUMENT`` assumption with the
+sentence of the resolver, and caps every grant from it at conditional
+(``RolePolicy.certainty_cap``).
+
+Raw ``.tf`` input: every expression is unknown and reads nothing, so a policy
+that is not one plain JSON string is opaque and its role is not evaluable.
+
+What a consumer must not do: build a ``PolicyValue`` for a node any other way.
+``RoleModel.arn`` and ``node_arn`` give the ARN of a role and of any other node
+in the form the policies use.
+"""
+
+from __future__ import annotations
+
+import functools
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from enum import Enum
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final
+
+from threatcode.iam.evaluate import PolicySet, RoleCaller
+from threatcode.iam.policy import OpaquePolicy, PolicyDocument, PolicyValue, Unresolved
+from threatcode.models.report import NotEvaluable, NotEvaluableKind, NotEvaluableReason
+from threatcode.models.threat import (
+    AssumptionKind,
+    PathAssumption,
+    PolicyProvenance,
+    ReachCertainty,
+    weakest_certainty,
+)
+
+if TYPE_CHECKING:
+    from threatcode.ir.graph import InfraGraph
+    from threatcode.ir.nodes import InfraNode
+    from threatcode.ir.values import Access, Scalar
+
+__all__ = [
+    "ACCOUNT_REFERENCE",
+    "ALL_ACTIONS_FACT",
+    "ARN",
+    "ID",
+    "NAME",
+    "OBJECT",
+    "OPEN_TRUST_FACT",
+    "PARTITION_REFERENCE",
+    "PSEUDO_PARAMETERS",
+    "REF",
+    "REGION_REFERENCE",
+    "AttributePath",
+    "AttributeShape",
+    "BoundResource",
+    "ConvertedValue",
+    "ReferenceShape",
+    "RoleAssembly",
+    "RoleModel",
+    "RolePolicy",
+    "UnresolvedRole",
+    "ValuePosition",
+    "assemble_roles",
+    "attribute_shape",
+    "import_reference",
+    "node_arn",
+    "node_attribute_segment",
+    "node_reference",
+    "parameter_reference",
+    "parameter_segment",
+    "policy_label",
+    "policy_value",
+    "pseudo_parameter_segment",
+    "pseudo_reference",
+    "role_facts",
+    "role_policy",
+    "split_node_reference",
+    "written_attribute",
+]
+
+# The path of an attribute inside the properties of a resource: mapping keys and list
+# indexes. The same type as threatcode.ir.values.AttributePath.
+AttributePath = tuple[str | int, ...]
+
+# -- Reference names -------------------------------------------------------------------------
+
+_NODE_PREFIX: Final = "node:"
+_PSEUDO_PREFIX: Final = "pseudo:"
+_PARAMETER_PREFIX: Final = "param:"
+_IMPORT_PREFIX: Final = "import:"
+_WRITTEN_PREFIX: Final = "attr:"
+_SEPARATOR: Final = "#"
+
+# The canonical attributes of a node; see the module docstring
+ARN: Final = "arn"
+ID: Final = "id"
+NAME: Final = "name"
+REF: Final = "ref"
+OBJECT: Final = "object"
+_CANONICAL: Final = frozenset({ARN, ID, NAME, REF, OBJECT})
+
+
+def _escape(text: str) -> str:
+    """Write ``text`` so that it holds no separator; ``_unescape`` reverses it."""
+    return text.replace("%", "%25").replace(_SEPARATOR, "%23")
+
+
+def _unescape(text: str) -> str:
+    return text.replace("%23", _SEPARATOR).replace("%25", "%")
+
+
+def written_attribute(attribute: str) -> str:
+    """The name of an attribute the identity table does not know, as the input wrote it.
+
+    The result starts with ``attr:``, so it is never one of the canonical names: a
+    Terraform attribute called ``arn`` on a resource type the table does not know is
+    ``attr:arn`` and promises nothing, while ``ARN`` promises an ARN.
+    """
+    return _WRITTEN_PREFIX + attribute
+
+
+def node_reference(address: str, attribute: str) -> str:
+    """The name of one attribute of one node: ``node:<address>#<attribute>``.
+
+    ``attribute`` is ``ARN``, ``ID``, ``NAME``, ``REF``, ``OBJECT`` or the result of
+    ``written_attribute``. The name is the same for every way the input can spell the
+    attribute, and different for every other attribute and node: a ``#`` or ``%`` in
+    either part is escaped, so no address can be mistaken for an address and an
+    attribute.
+
+    Raises:
+        ValueError: if ``attribute`` is neither canonical nor from ``written_attribute``.
+    """
+    if attribute not in _CANONICAL and not attribute.startswith(_WRITTEN_PREFIX):
+        raise ValueError(
+            f"{attribute!r} is not a canonical attribute; pass it through written_attribute"
+        )
+    return f"{_NODE_PREFIX}{_escape(address)}{_SEPARATOR}{_escape(attribute)}"
+
+
+def split_node_reference(reference: str) -> tuple[str, str] | None:
+    """The node address and the attribute a reference names; None when it names no node.
+
+    The inverse of ``node_reference``. Use it to compare
+    ``threatcode.iam.ResourceScope.reference`` with a node.
+    """
+    if not reference.startswith(_NODE_PREFIX):
+        return None
+    address, separator, attribute = reference[len(_NODE_PREFIX) :].partition(_SEPARATOR)
+    if not separator or _SEPARATOR in attribute:
+        return None
+    return _unescape(address), _unescape(attribute)
+
+
+def pseudo_reference(name: str) -> str:
+    """The name of a CloudFormation pseudo parameter, for example ``pseudo:AWS::Region``."""
+    return _PSEUDO_PREFIX + name
+
+
+def parameter_reference(name: str) -> str:
+    """The name of a template parameter: ``param:<name>``."""
+    return _PARAMETER_PREFIX + name
+
+
+def import_reference(export: str) -> str:
+    """The name of a value imported from another stack: ``import:<export name>``."""
+    return _IMPORT_PREFIX + export
+
+
+# The account, region and partition the input is deployed to. CloudFormation writes them
+# as pseudo parameters; for a Terraform plan the same names stand for the account, region
+# and partition of the provider.
+ACCOUNT_REFERENCE: Final = pseudo_reference("AWS::AccountId")
+REGION_REFERENCE: Final = pseudo_reference("AWS::Region")
+PARTITION_REFERENCE: Final = pseudo_reference("AWS::Partition")
+
+
+@dataclass(frozen=True)
+class ReferenceShape:
+    """What is known about the text a reference stands for.
+
+    ``literal`` and ``colons`` are the flags of ``threatcode.iam.policy.Unresolved``:
+    ``literal`` promises that the text holds no ``*``, no ``?`` and no ``${``, and
+    ``colons`` is the number of colons in it, None when that is not known.
+    """
+
+    literal: bool
+    colons: int | None
+
+
+# What the text of each pseudo parameter promises. AWS generates the account id, the
+# region, the partition, the URL suffix and the stack id, and limits a stack name to
+# letters, digits and hyphens, so none of them holds a wildcard or a colon; a stack id
+# is an ARN of the form arn:partition:cloudformation:region:account:stack/name/guid.
+# AWS::NotificationARNs is a list and AWS::NoValue is no value: neither is in the table.
+PSEUDO_PARAMETERS: Final[Mapping[str, ReferenceShape]] = MappingProxyType(
+    {
+        "AWS::AccountId": ReferenceShape(literal=True, colons=0),
+        "AWS::Region": ReferenceShape(literal=True, colons=0),
+        "AWS::Partition": ReferenceShape(literal=True, colons=0),
+        "AWS::URLSuffix": ReferenceShape(literal=True, colons=0),
+        "AWS::StackName": ReferenceShape(literal=True, colons=0),
+        "AWS::StackId": ReferenceShape(literal=True, colons=5),
+    }
+)
+_NOTHING_KNOWN: Final = ReferenceShape(literal=False, colons=None)
+
+
+def pseudo_parameter_segment(name: str) -> Unresolved:
+    """The policy segment of a pseudo parameter; see ``PSEUDO_PARAMETERS``."""
+    shape = PSEUDO_PARAMETERS.get(name, _NOTHING_KNOWN)
+    return Unresolved(pseudo_reference(name), shape.colons, shape.literal, node=False)
+
+
+def parameter_segment(name: str) -> Unresolved:
+    """The policy segment of a template parameter: a named text that promises nothing."""
+    return Unresolved(parameter_reference(name), None, literal=False, node=False)
+
+
+@dataclass(frozen=True)
+class AttributeShape:
+    """What an attribute of a node is, for IAM.
+
+    ``canonical`` is the attribute part of the reference name: ``ARN``, ``ID``, ``NAME``,
+    ``REF``, ``OBJECT`` or the result of ``written_attribute``. ``literal`` and ``colons``
+    are as in ``ReferenceShape``.
+    """
+
+    canonical: str
+    literal: bool
+    colons: int | None
+
+
+def node_attribute_segment(address: str, shape: AttributeShape) -> Unresolved:
+    """The policy segment of an attribute of a node, with ``node`` set."""
+    return Unresolved(
+        node_reference(address, shape.canonical), shape.colons, shape.literal, node=True
+    )
+
+
+def attribute_shape(resource_type: str, access: Access, attribute: str) -> AttributeShape:
+    """Say what an attribute of a resource is: the identity table. Stream ROLES.
+
+    ``resource_type`` is the ThreatCode resource type of the node
+    (``InfraNode.resource_type``), ``access`` how the input referred to it and
+    ``attribute`` the name as written (empty for a CloudFormation ``Ref`` and for a
+    Terraform read of the whole resource).
+
+    The rules, in this order:
+
+    1. The table knows the attribute of the type: its canonical name with ``literal``
+       True and the exact colon count. The table states, per resource type and dialect,
+       which written attributes are the ARN, the id and the name, what ``Ref`` returns,
+       and how many colons the ARN has. It covers at least ``aws_iam_role``, the policy
+       resources, every resource kind the capability catalog names as a target, and
+       every AgentCore kind; for the AgentCore types every row is checked against the
+       vendored CloudFormation schemas (``threatcode.agentcore.validators``).
+    2. A CloudFormation ``Ref`` whose return value the fact registry holds as unresolved
+       (runtime, code interpreter, browser): ``REF``, ``literal`` True (an id and an ARN
+       are both generated by AWS), ``colons`` None.
+    3. Any other resource of an ``aws_`` type, attribute written ``Arn`` (``Fn::GetAtt``)
+       or ``arn`` (Terraform): ``ARN``, ``literal`` True, ``colons`` None.
+    4. ``Access.OBJECT``: ``OBJECT``, ``literal`` False, ``colons`` None.
+    5. Everything else: ``written_attribute(attribute)`` (for a ``Ref`` the table does
+       not know: ``REF``), ``literal`` False, ``colons`` None.
+
+    A pure function of its arguments and the table; it never raises for an unknown type.
+    """
+    raise NotImplementedError("stream ROLES: the identity table and attribute_shape")
+
+
+# -- Conversion of resolved values -------------------------------------------------------------
+
+
+class ValuePosition(str, Enum):
+    """Where in a policy, or beside it, a value stands. It decides how a read is taken."""
+
+    # An entry of Resource or NotResource: a pattern over ARNs
+    RESOURCE = "resource"
+    # The value of an AWS principal: the ARN of a role, user or account
+    PRINCIPAL = "principal"
+    # An attribute that names one resource by its ARN: the role of a runtime, the policy
+    # of an attachment, a permissions boundary
+    ARN = "arn"
+    # Anything else: an action, a condition value, a name
+    OTHER = "other"
+
+
+@dataclass(frozen=True)
+class ConvertedValue:
+    """A resolved scalar as a ``PolicyValue``, with what the conversion took for granted.
+
+    ``assumptions`` is empty when the value is exactly what the input states. Otherwise
+    whatever rests on the value is at best conditional and names these. ``unknown_reach``
+    are the addresses of nodes the value may stand for besides the one it was converted
+    to (an ``AnyInstance`` read): inventory at unknown certainty, never a finding.
+    """
+
+    value: PolicyValue
+    assumptions: tuple[PathAssumption, ...] = ()
+    unknown_reach: tuple[str, ...] = ()
+
+
+def policy_value(value: Scalar, graph: InfraGraph, position: ValuePosition) -> ConvertedValue:
+    """Turn a resolved scalar into a ``PolicyValue``. Stream ROLES.
+
+    The module docstring states, segment by segment, which ``ref`` each part gets and
+    how ``literal``, ``colons`` and ``node`` are set; this function is that table and
+    nothing else. ``graph`` gives the resource type of each node a segment names (for
+    ``attribute_shape``); a reference to an address that is not a node of the graph is
+    converted like any other unknown value, to ``Unresolved()``.
+
+    The result is canonical in the sense of ``PolicyValue`` (neighbouring known text is
+    merged), and equal scalars give equal results. The function does not read the
+    policy language: ``${aws:username}`` in known text stays known text, and
+    ``parse_policy`` decides what it means from the version of the document.
+
+    It never raises for a value the resolvers can produce, and it takes time linear in
+    the number of segments.
+    """
+    raise NotImplementedError("stream ROLES: policy_value")
+
+
+def node_arn(node: InfraNode) -> PolicyValue:
+    """The ARN of a node as the policies of the same input refer to it. Stream ROLES.
+
+    For a node whose type the identity table knows this is one segment,
+    ``node_attribute_segment(node.id, <the ARN shape of the type>)``, so that a policy
+    which names the node by reference matches it for certain. When the input states
+    the ARN as text (a Terraform plan that updates a resource that exists), it is that
+    text. For a node whose type has no ARN in the table the result is ``Unresolved()``:
+    nothing can be proven to match it.
+
+    The access analysis asks the evaluator about this value and about nothing it built
+    itself. To let a policy that spells the ARN out (a literal prefix followed by the id
+    of the node) match as well, it passes a binding from the ARN reference to the
+    composed form, with ``ACCOUNT_REFERENCE``, ``REGION_REFERENCE`` and
+    ``PARTITION_REFERENCE`` where the ARN format has the account, region and partition.
+    """
+    raise NotImplementedError("stream ROLES: node_arn")
+
+
+# -- The role model ----------------------------------------------------------------------------
+
+
+def policy_label(holder: str, attribute: Sequence[str | int]) -> str:
+    """The label of a policy the input states: ``<holder address>#<dotted path>``.
+
+    ``holder`` is the address of the node whose property holds the document: the role
+    for an inline policy and for the trust policy, the policy resource otherwise.
+    ``attribute`` is the path of the document inside the properties of the holder, for
+    example ``("Policies", 0, "PolicyDocument")``. The label is what
+    ``threatcode.iam.StatementRef.policy`` and ``GrantEvidence.policy`` carry. An AWS
+    managed policy that is attached by ARN has no holder; its label is the ARN as text.
+    """
+    path = ".".join(_escape(str(part)) for part in attribute)
+    return f"{_escape(holder)}{_SEPARATOR}{path}"
+
+
+@dataclass(frozen=True)
+class RolePolicy:
+    """One policy that applies to a role, in the form the evaluator takes.
+
+    ``label`` names the policy (``policy_label``, or the ARN of a managed policy) and
+    equals ``document.source``, so that a statement the evaluator cites leads back
+    here. ``provenance`` says where the document comes from; it is ``OPAQUE`` exactly
+    when ``document`` is an ``OpaquePolicy``. ``holder`` and ``attribute`` say where
+    the input states it; both are empty for a managed policy attached by ARN.
+
+    ``assumptions`` are what the policy as a whole rests on: that a recovered document
+    is the one deployed, that an attachment made through a conditional reference is in
+    place. A policy with any assumption is conditional as a whole: its ``document`` has
+    every statement marked ``condition_unresolved``, so the evaluator reports its Allow
+    statements as conditional and treats its Deny statements as ones that may apply.
+    """
+
+    label: str
+    provenance: PolicyProvenance
+    document: PolicyDocument
+    holder: str = ""
+    attribute: AttributePath = ()
+    assumptions: tuple[PathAssumption, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.label:
+            raise ValueError("a policy of a role needs a label")
+        if self.document.source != self.label:
+            raise ValueError(
+                f"the document of policy {self.label!r} is labelled {self.document.source!r}; "
+                "the two must be equal for a cited statement to lead back to its policy"
+            )
+        opaque = isinstance(self.document, OpaquePolicy)
+        if opaque is not (self.provenance is PolicyProvenance.OPAQUE):
+            raise ValueError(
+                f"policy {self.label!r}: the provenance is opaque exactly when the "
+                "document could not be read"
+            )
+        if self.provenance is PolicyProvenance.RECOVERED_ASSUMED and not any(
+            entry.kind is AssumptionKind.RECOVERED_DOCUMENT for entry in self.assumptions
+        ):
+            raise ValueError(
+                f"policy {self.label!r} is recovered, so it has to carry the assumption "
+                "that says so"
+            )
+
+    @property
+    def certainty_cap(self) -> ReachCertainty:
+        """The most a grant from this policy can be.
+
+        The cap of the provenance, and conditional at most when the policy rests on an
+        assumption. The access analysis applies it to every grant it takes from the
+        policy, whatever the evaluator answered.
+        """
+        cap = self.provenance.certainty_cap
+        if self.assumptions:
+            return weakest_certainty((cap, ReachCertainty.CONDITIONAL))
+        return cap
+
+
+@dataclass(frozen=True)
+class BoundResource:
+    """A resource that runs as a role: it is handed the role's credentials.
+
+    ``address`` is the resource and ``attribute`` the path of the property that names
+    the role (the execution role of a runtime, a code interpreter or a gateway, the
+    role of a Lambda function). ``certainty`` is definite when the input states the
+    binding (a CloudFormation reference outside ``Fn::If``, a Terraform value known at
+    plan time that is the ARN or the name of exactly one role of the plan) and
+    conditional when it rests on ``assumptions`` (a Terraform computed read, the
+    instance of the same key of a ``for_each`` role, a branch of ``Fn::If``). It is
+    never unknown: a resource whose role cannot be resolved to one role is listed in
+    ``RoleAssembly.unresolved`` and bound to nothing.
+    """
+
+    address: str
+    attribute: AttributePath
+    certainty: ReachCertainty = ReachCertainty.DEFINITE
+    assumptions: tuple[PathAssumption, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.certainty is ReachCertainty.UNKNOWN:
+            raise ValueError("a binding of unknown certainty is not a binding")
+        if (self.certainty is ReachCertainty.DEFINITE) is bool(self.assumptions):
+            raise ValueError("a binding is conditional exactly when it rests on an assumption")
+
+
+@dataclass(frozen=True)
+class RoleModel:
+    """Everything the input says about one IAM role.
+
+    ``address`` and ``name`` are those of the role node. ``arn`` is the ARN of the role
+    as policies refer to it (``node_arn``).
+
+    ``identity`` holds every identity policy of the role, in the order of their labels:
+    inline policies of the role, policy resources that name the role, policies attached
+    to it, and one entry for each managed policy ARN. Whatever cannot be shown not to
+    be attached is in the list, as a policy that is conditional as a whole or as an
+    opaque one.
+
+    ``trust`` is the trust policy; it is never missing, because every role has one, and
+    is opaque when it cannot be read. ``boundary`` is the permissions boundary, None
+    when the input shows that the role has none.
+
+    The three ``managed_`` tuples split the managed policy ARNs of the role, each as
+    text and sorted. A policy of the first has its document in ``identity`` with the
+    provenance ``VENDORED``; one of the other two is there as an ``OpaquePolicy``:
+
+    - ``managed_vendored``: an AWS managed policy whose document ships with ThreatCode;
+    - ``managed_allow_only``: an AWS managed policy the index lists without a Deny:
+      ``OpaquePolicy(allow_only=True)``, which adds unknown reach and leaves the answers
+      of the other policies as they are;
+    - ``managed_capping``: every other one (the index lists it with a Deny or not at
+      all, it is customer managed and not in the input, its ARN is not known text):
+      ``OpaquePolicy()``, which adds unknown reach and caps everything else at
+      conditional.
+
+    ``bound`` lists the resources that run as the role, sorted by address.
+    ``not_evaluable`` lists why the role is not evaluated in full, each with the kind
+    ``ROLE`` and the address of the role; it is empty for a role whose every policy was
+    read. A role with an entry is still evaluated as far as it can be.
+    """
+
+    address: str
+    name: str
+    arn: PolicyValue
+    trust: RolePolicy
+    identity: tuple[RolePolicy, ...] = ()
+    boundary: RolePolicy | None = None
+    managed_vendored: tuple[str, ...] = ()
+    managed_allow_only: tuple[str, ...] = ()
+    managed_capping: tuple[str, ...] = ()
+    bound: tuple[BoundResource, ...] = ()
+    not_evaluable: tuple[NotEvaluable, ...] = ()
+
+    def __post_init__(self) -> None:
+        seen: set[str] = set()
+        for policy in self.policies:
+            if policy.label in seen:
+                raise ValueError(
+                    f"role {self.address!r} holds two policies with the label {policy.label!r}"
+                )
+            seen.add(policy.label)
+        for entry in self.not_evaluable:
+            if entry.kind is not NotEvaluableKind.ROLE or entry.address != self.address:
+                raise ValueError(
+                    f"role {self.address!r} lists a gap that is about {entry.address!r}"
+                )
+
+    @property
+    def policies(self) -> tuple[RolePolicy, ...]:
+        """Every policy of the role: the identity policies, the boundary and the trust."""
+        boundary = (self.boundary,) if self.boundary is not None else ()
+        return (*self.identity, *boundary, self.trust)
+
+    @functools.cached_property
+    def _by_label(self) -> dict[str, RolePolicy]:
+        return {policy.label: policy for policy in self.policies}
+
+    def policy(self, label: str) -> RolePolicy | None:
+        """The policy with this label, as ``StatementRef.policy`` names it; None if none."""
+        return self._by_label.get(label)
+
+    @property
+    def evaluable(self) -> bool:
+        """True when every policy of the role was read: what is reported is all of it."""
+        return not self.not_evaluable
+
+    def reasons(self) -> tuple[NotEvaluableReason, ...]:
+        """The reasons the role is not evaluated in full, each once, in order."""
+        return tuple(dict.fromkeys(entry.reason for entry in self.not_evaluable))
+
+    def policy_set(self) -> PolicySet:
+        """The policies of the role as the evaluator takes them.
+
+        The caller is the role itself. When its ARN is a reference, the account of the
+        caller is the account the input is deployed to (``ACCOUNT_REFERENCE``).
+        """
+        account = None
+        if not self.arn.is_known:
+            account = PolicyValue((pseudo_parameter_segment("AWS::AccountId"),))
+        return PolicySet(
+            identity=tuple(policy.document for policy in self.identity),
+            boundary=self.boundary.document if self.boundary is not None else None,
+            caller=RoleCaller(self.arn, account),
+        )
+
+
+@dataclass(frozen=True)
+class UnresolvedRole:
+    """A resource that runs as a role the graph cannot name.
+
+    ``resource`` and ``attribute`` say where the role is named and ``text`` what the
+    input holds there, for a report (``str`` of the converted value). ``reason`` is
+    ``ROLE_NOT_IN_INPUT`` when the value names a role the input does not create (a
+    literal ARN, a parameter, an import) and ``ROLE_REFERENCE_UNKNOWN`` when it cannot
+    be resolved to one role. ``candidates`` are the addresses of the roles it may be,
+    as far as the input says (an ``AnyInstance`` read); the resource is bound to none
+    of them.
+    """
+
+    resource: str
+    attribute: AttributePath
+    reason: NotEvaluableReason
+    text: str = ""
+    candidates: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        allowed = (NotEvaluableReason.ROLE_NOT_IN_INPUT, NotEvaluableReason.ROLE_REFERENCE_UNKNOWN)
+        if self.reason not in allowed:
+            raise ValueError("a role that cannot be named is not in the input or not resolved")
+
+
+@dataclass(frozen=True)
+class RoleAssembly:
+    """The roles of one graph. What ``assemble_roles`` returns and ``InfraGraph.roles`` holds.
+
+    ``roles`` are sorted by address, one per role node. ``unresolved`` lists the
+    resources whose role is not one of them, sorted by resource address.
+    """
+
+    roles: tuple[RoleModel, ...] = ()
+    unresolved: tuple[UnresolvedRole, ...] = ()
+
+    def __post_init__(self) -> None:
+        addresses = [role.address for role in self.roles]
+        if addresses != sorted(set(addresses)):
+            raise ValueError("the roles of an assembly are sorted by address, each once")
+
+    @functools.cached_property
+    def _by_address(self) -> dict[str, RoleModel]:
+        return {role.address: role for role in self.roles}
+
+    @functools.cached_property
+    def _by_resource(self) -> dict[str, tuple[tuple[RoleModel, BoundResource], ...]]:
+        found: dict[str, list[tuple[RoleModel, BoundResource]]] = {}
+        for role in self.roles:
+            for binding in role.bound:
+                found.setdefault(binding.address, []).append((role, binding))
+        return {resource: tuple(bindings) for resource, bindings in found.items()}
+
+    def get(self, address: str) -> RoleModel | None:
+        """The model of the role node at ``address``; None when there is none."""
+        return self._by_address.get(address)
+
+    def roles_of(self, resource: str) -> tuple[tuple[RoleModel, BoundResource], ...]:
+        """The roles a resource runs as, each with its binding, in the order of ``roles``.
+
+        A resource has one role per role-bearing property. More than one role for one
+        property means that the input leaves open which it is; each binding is then
+        conditional.
+        """
+        return self._by_resource.get(resource, ())
+
+
+def role_policy(node: InfraNode, attribute: AttributePath, graph: InfraGraph) -> RolePolicy:
+    """Read the policy document a property holds, as a ``RolePolicy``. Stream ROLES.
+
+    ``node`` is the holder and ``attribute`` the path of the document in its
+    properties; the document is read through ``InfraNode.policy_document``, which says
+    where it comes from. The label is ``policy_label(node.id, attribute)``.
+
+    - A rendered document: every leaf is converted with ``policy_value`` and the tree
+      is parsed with ``threatcode.iam.load_policy`` as a whole document, with its
+      ``Version``. Provenance ``RENDERED``.
+    - A recovered document: the same, with the provenance ``RECOVERED_ASSUMED`` and a
+      ``RECOVERED_DOCUMENT`` assumption that carries the sentence of the resolver.
+    - A choice (``Fn::If`` around an element, a statement or the whole document): the
+      union of what the options state, with every statement that is not in all of them
+      marked ``condition_unresolved``, so that an Allow under a condition is conditional
+      and a Deny under a condition may apply. A ``CONDITIONAL_REFERENCE`` assumption
+      names the choice.
+    - A leaf whose conversion made assumptions (a computed read): the statement is
+      marked ``condition_unresolved`` and the policy carries the assumptions.
+    - An opaque document, and one that ``load_policy`` cannot read (AWS would refuse
+      it): ``OpaquePolicy`` with the reason as text, provenance ``OPAQUE``.
+
+    The function never raises for input the resolvers can produce; a document over a
+    size limit of the evaluator is opaque with that reason.
+    """
+    raise NotImplementedError("stream ROLES: role_policy")
+
+
+def assemble_roles(graph: InfraGraph) -> RoleAssembly:
+    """Assemble a ``RoleModel`` for every role node of ``graph``. Stream ROLES.
+
+    One pass over the graph, run by ``InfraGraph.from_parsed`` after every node and
+    edge is in place; the result is kept as ``InfraGraph.roles``. A graph built by hand
+    without that call has an empty assembly. The dialect is ``InfraGraph.format_type``
+    ("cloudformation", "terraform_plan", "terraform_hcl"), which the same stream adds.
+
+    What it reads, in both dialects:
+
+    - the role: its trust policy, inline policies, managed policy ARNs and permissions
+      boundary (``aws_iam_role``; ``AWS::IAM::Role``);
+    - policy resources that name roles (``aws_iam_role_policy``; ``AWS::IAM::Policy``,
+      ``AWS::IAM::ManagedPolicy`` and ``AWS::IAM::RolePolicy`` with their role lists);
+    - attachments (``aws_iam_role_policy_attachment``, ``aws_iam_policy_attachment``
+      and the exclusive forms; ``ManagedPolicyArns``), with the policy they attach when
+      the input creates it (``aws_iam_policy``);
+    - the resources that run as the role: every node with a role-bearing property that
+      resolves to the role (``BoundResource``). The role-bearing property of each
+      AgentCore kind is the one the derived-fact table (``threatcode.agentcore.tc_facts``)
+      derives the ``execution_role`` fact from; a Lambda function is the one other type.
+      The fact holds the address the normalizer read; how sure the binding is comes from
+      the resolved references of that property, here.
+
+    Rules it follows:
+
+    - A managed policy ARN is looked up with
+      ``threatcode.agentcore.snapshots.managed_policy`` and filed as the ``RoleModel``
+      docstring says; every one that is not vendored adds a ``not_evaluable`` entry
+      (``MANAGED_POLICY_NOT_VENDORED`` or ``MANAGED_POLICY_UNKNOWN``).
+    - A policy that cannot be read adds ``POLICY_OPAQUE`` (``TRUST_POLICY_OPAQUE``,
+      ``BOUNDARY_OPAQUE``) with the reason of the resolver as detail.
+    - A reference from a policy resource or an attachment to a role is definite,
+      conditional or unknown as ``BoundResource`` describes for bindings. A conditional
+      one makes the policy conditional as a whole for that role. One that cannot be
+      resolved may be about any role: every role gets ``ATTACHMENT_UNRESOLVED`` and the
+      policy as an ``OpaquePolicy``.
+    - A node whose resolution was cut short (``InfraNode.truncated``) or that is
+      unknown as a whole is not read as if it stated nothing: a role in that state has
+      an opaque trust policy and one opaque identity policy, and a policy resource in
+      that state is attached to every role as an ``OpaquePolicy``. While
+      ``graph.metadata["resolution_truncated"]`` is set no role is evaluable in full,
+      because a reference to it may be among those that were not followed.
+    - The result is deterministic: it does not depend on the order of the nodes of the
+      graph or on the hash seed.
+
+    It never raises for a graph the parsers can produce. A role whose policies exceed a
+    limit of the evaluator gets ``EVALUATION_LIMIT`` when it is evaluated, not here.
+    The time is linear in the number of nodes plus the size of the policies.
+    """
+    raise NotImplementedError("stream ROLES: assemble_roles")
+
+
+# The facts of the two rules that move from text matching to derived facts. Both are
+# yes-or-no facts, stored as threatcode.agentcore.normalize says: true, false or "unknown".
+#
+# ALL_ACTIONS_FACT is written on every resource that holds an identity policy document
+# (a policy resource, and a role for its inline policies): true when an Allow statement
+# of a document the resource itself holds has the action "*" alone, in string or list
+# form; false when every such document was read in full and none has; unknown when a
+# document is opaque or its actions are not all known. IAM_WILDCARD_ACTION fires on true,
+# on the resource where the statement lives, once.
+ALL_ACTIONS_FACT: Final = "grants_all_actions"
+# OPEN_TRUST_FACT is written on every role: true when its trust policy lets anyone assume
+# it whatever the request (threatcode.iam.trust for AnonymousCaller is definite: an Allow
+# without a condition for "*", {"AWS": "*"} or {"AWS": ["*"]}); false when the trust
+# policy was read and no statement trusts anyone; unknown otherwise, which includes a
+# wildcard principal under a condition. IAM_OVERPERMISSIVE_ROLE fires on true.
+OPEN_TRUST_FACT: Final = "trust_allows_anyone"
+
+
+def role_facts(role: RoleModel, assembly: RoleAssembly, graph: InfraGraph) -> dict[str, bool | str]:
+    """The derived facts of a role, for the ``_tc`` key of its node. Stream ROLES.
+
+    The facts are those the derived-fact table (``threatcode.agentcore.tc_facts``) lists
+    for IAM roles (``threatcode.agentcore.model.IamRoleFacts``:
+    ``is_agentcore_execution_role`` on every role, the others where it is true), plus
+    ``OPEN_TRUST_FACT`` and, for a role with inline policies, ``ALL_ACTIONS_FACT``.
+    Every fact is tri-state: a statement that could not be read makes a fact unknown,
+    never false. A role is an AgentCore execution role when a resource of an AgentCore
+    kind that names an execution role is bound to it (``RoleModel.bound``); a binding
+    that is conditional makes the fact true all the same, and a resource whose role
+    could not be resolved (``RoleAssembly.unresolved``) makes it unknown on every role
+    that is not bound for certain.
+
+    The graph pass writes the result with ``threatcode.agentcore.normalize.with_facts``.
+    Policy resources get ``ALL_ACTIONS_FACT`` the same way, on the resource that holds
+    the statement.
+    """
+    raise NotImplementedError("stream ROLES: role_facts")
