@@ -1,0 +1,426 @@
+#!/usr/bin/env python3
+"""Scan every scanner input of the corpus and write a summary.
+
+Usage::
+
+    python corpus/agentcore/corpus_run.py
+    python corpus/agentcore/corpus_run.py --scanner "python -m threatcode"
+    python corpus/agentcore/corpus_run.py --only awslabs/agentcore-samples
+
+For every unit of the manifest the script takes the scanner inputs that its recorded
+outcome names (a template as it is, the templates of ``cdk synth``, the plan JSON of
+``terraform plan``), runs ``threatcode scan <input> --format json --no-llm`` on each,
+and writes one result file per unit under ``scan/`` in the cache. Then it writes
+``scan/summary.json`` and ``scan/summary.md``:
+
+- units scanned, and units that could not be evaluated, with the cause;
+- findings by rule and severity;
+- path findings by class and certainty.
+
+The script reads a report as data and knows nothing about particular rules, so it
+needs no change when the scanner gains AgentCore rules and path findings: a path
+finding is any finding whose ``source`` is ``path``, its class is its rule id and its
+certainty is what the finding states.
+
+``threatcode scan`` exits 1 both when it finds something and when it fails, so a scan
+counts as done when it left a JSON report, whatever its exit code.
+
+The scanner reads files that came out of a container or a clone. They are passed as
+paths only, and only when they are regular files reached through no link.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any, Final
+
+import corpus_common as common
+from corpus_common import Cache, CorpusError, Manifest, Unit
+
+SCAN_TIMEOUT_SECONDS: Final = 600
+MAX_INPUT_BYTES: Final = 100_000_000
+NOT_STATED: Final = "not stated"
+SEVERITIES: Final = ("critical", "high", "medium", "low", "info")
+
+# Unit statuses.
+SCANNED: Final = "scanned"
+PARTLY_SCANNED: Final = "partly_scanned"
+NOT_EVALUATED: Final = "not_evaluated"
+
+# Why a unit could not be evaluated.
+CAUSE_NO_OUTCOME: Final = "no recorded outcome"
+CAUSE_SKIPPED: Final = "synthesis skipped"
+CAUSE_FAILED: Final = "synthesis failed"
+CAUSE_MISSING: Final = "scanner input missing from the cache"
+CAUSE_SCANNER: Final = "scanner error"
+
+
+def default_scanner() -> list[str]:
+    """The ``threatcode`` of this checkout's virtual environment, else the one on PATH."""
+    local = common.REPO_ROOT / ".venv" / "bin" / "threatcode"
+    if local.is_file():
+        return [str(local)]
+    found = shutil.which("threatcode")
+    if found is None:
+        raise CorpusError("no threatcode program found: give one with --scanner")
+    return [found]
+
+
+def scanner_environment() -> dict[str, str]:
+    """The environment of a scan: the caller's, without anything that looks like a secret.
+
+    A scan needs none: it runs with ``--no-llm`` and reads one local file.
+    """
+    hidden = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL", "AWS_")
+    return {
+        name: value
+        for name, value in os.environ.items()
+        if not any(word in name.upper() for word in hidden)
+    }
+
+
+def scanner_version(scanner: Sequence[str]) -> str:
+    try:
+        done = subprocess.run(
+            [*scanner, "--version"],
+            capture_output=True,
+            timeout=120,
+            check=False,
+            env=scanner_environment(),
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise CorpusError(f"the scanner {list(scanner)} cannot be started: {error}") from error
+    if done.returncode != 0:
+        text = done.stderr.decode("utf-8", "replace").strip()
+        raise CorpusError(f"the scanner {list(scanner)} does not run: {common.tail(text, 300)}")
+    return done.stdout.decode("utf-8", "replace").strip()
+
+
+def is_plain_file(path: Path, base: Path) -> bool:
+    """Whether ``path`` is a regular file below ``base`` that no link leads to."""
+    try:
+        relative = path.relative_to(base)
+    except ValueError:
+        return False
+    current = base
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            return False
+    return current.is_file() and current.stat().st_size <= MAX_INPUT_BYTES
+
+
+def scan_input(scanner: Sequence[str], path: Path, workdir: Path) -> dict[str, Any]:
+    """Scan one file. The result holds the report, or the error text when none was left."""
+    report_path = workdir / "report.json"
+    report_path.unlink(missing_ok=True)
+    command = [
+        *scanner,
+        "scan",
+        str(path),
+        "--format",
+        "json",
+        "--output",
+        str(report_path),
+        "--no-llm",
+    ]
+    try:
+        done = subprocess.run(
+            command,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=SCAN_TIMEOUT_SECONDS,
+            check=False,
+            env=scanner_environment(),
+            cwd=workdir,
+        )
+    except subprocess.TimeoutExpired:
+        return {"status": "error", "error": f"timed out after {SCAN_TIMEOUT_SECONDS} s"}
+    except OSError as error:
+        return {"status": "error", "error": f"the scanner could not be started: {error}"}
+    result: dict[str, Any] = {"exit_code": done.returncode}
+    try:
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        report = None
+    if isinstance(report, dict) and isinstance(report.get("threats"), list):
+        result.update(status=SCANNED, report=report)
+    else:
+        text = done.stderr.decode("utf-8", "replace").strip()
+        result.update(status="error", error=common.tail(text, 1000) or "no report was written")
+    return result
+
+
+def scan_unit(
+    unit: Unit, manifest: Manifest, cache: Cache, scanner: Sequence[str], workdir: Path
+) -> dict[str, Any]:
+    """Scan every input of a unit and return its result, which is also what is stored."""
+    repo = manifest.repository(unit.repository)
+    result: dict[str, Any] = {
+        "repository": unit.repository,
+        "commit": repo.commit,
+        "unit": unit.id,
+        "path": unit.path,
+        "kind": unit.kind,
+        "state": unit.outcome["state"] if unit.outcome else None,
+        "inputs": [],
+    }
+    outcome = unit.outcome
+    if outcome is None:
+        return {**result, "status": NOT_EVALUATED, "cause": CAUSE_NO_OUTCOME, "detail": ""}
+    if outcome["state"] == common.STATE_SKIPPED:
+        detail = outcome.get("reason", "")
+        return {**result, "status": NOT_EVALUATED, "cause": CAUSE_SKIPPED, "detail": detail}
+    if outcome["state"] == common.STATE_FAILED:
+        detail = outcome.get("error", "")
+        return {**result, "status": NOT_EVALUATED, "cause": CAUSE_FAILED, "detail": detail}
+
+    base = cache.worktree(repo) if outcome["state"] == common.STATE_AS_IS else cache.output(unit)
+    paths = common.scanner_inputs(cache, manifest, unit)
+    for label, path in zip(outcome["inputs"], paths):
+        if not is_plain_file(path, base):
+            entry: dict[str, Any] = {
+                "status": "missing",
+                "error": "not a regular file in the cache",
+            }
+        else:
+            entry = scan_input(scanner, path, workdir)
+        result["inputs"].append({"input": label, **entry})
+
+    scanned = [entry for entry in result["inputs"] if entry["status"] == SCANNED]
+    if len(scanned) == len(result["inputs"]):
+        return {**result, "status": SCANNED}
+    if scanned:
+        return {**result, "status": PARTLY_SCANNED}
+    missing = all(entry["status"] == "missing" for entry in result["inputs"])
+    errors = sorted({entry.get("error", "") for entry in result["inputs"]})
+    return {
+        **result,
+        "status": NOT_EVALUATED,
+        "cause": CAUSE_MISSING if missing else CAUSE_SCANNER,
+        "detail": common.tail(" | ".join(errors), 600),
+    }
+
+
+# -- The summary ---------------------------------------------------------------------------
+
+
+def path_certainty(threat: Mapping[str, Any]) -> str:
+    """The certainty a path finding states, wherever the report puts it."""
+    for holder in (threat.get("path"), threat.get("metadata")):
+        if isinstance(holder, dict):
+            certainty = holder.get("certainty")
+            if isinstance(certainty, str) and certainty:
+                return certainty
+    return NOT_STATED
+
+
+def rule_of(threat: Mapping[str, Any]) -> str:
+    """The rule a finding comes from; a finding without a rule id is named by its source."""
+    rule = threat.get("rule_id")
+    if isinstance(rule, str) and rule:
+        return rule
+    return f"({threat.get('source') or 'no source'})"
+
+
+def _count(table: dict[str, dict[str, int]], row: str, column: str) -> None:
+    table.setdefault(row, {})
+    table[row][column] = table[row].get(column, 0) + 1
+
+
+def summarize(results: Sequence[Mapping[str, Any]], scanner: str = "") -> dict[str, Any]:
+    """Count what the result files hold. Nothing here names a rule or a rule family."""
+    units: dict[str, dict[str, int]] = {}
+    causes: dict[str, int] = {}
+    findings: dict[str, dict[str, int]] = {}
+    paths: dict[str, dict[str, int]] = {}
+    not_evaluable: dict[str, dict[str, int]] = {}
+    totals = {
+        "units": 0,
+        "inputs_scanned": 0,
+        "inputs_not_scanned": 0,
+        "resources": 0,
+        "findings": 0,
+        "path_findings": 0,
+        "findings_on_agentcore_resources": 0,
+        "agents_with_blast_radius": 0,
+    }
+    not_evaluated_units = []
+    for result in results:
+        totals["units"] += 1
+        _count(units, str(result["kind"]), str(result["status"]))
+        if result["status"] == NOT_EVALUATED:
+            causes[str(result["cause"])] = causes.get(str(result["cause"]), 0) + 1
+            not_evaluated_units.append(
+                {
+                    "repository": result["repository"],
+                    "unit": result["unit"],
+                    "cause": result["cause"],
+                    "detail": result.get("detail", ""),
+                }
+            )
+        for entry in result["inputs"]:
+            report = entry.get("report")
+            if entry["status"] != SCANNED or not isinstance(report, dict):
+                totals["inputs_not_scanned"] += 1
+                continue
+            totals["inputs_scanned"] += 1
+            resources = report.get("scanned_resources")
+            totals["resources"] += resources if isinstance(resources, int) else 0
+            for threat in report.get("threats", []):
+                if not isinstance(threat, dict):
+                    continue
+                totals["findings"] += 1
+                severity = str(threat.get("severity") or NOT_STATED)
+                _count(findings, rule_of(threat), severity)
+                if "bedrockagentcore" in str(threat.get("resource_type", "")).lower():
+                    totals["findings_on_agentcore_resources"] += 1
+                if threat.get("source") == "path":
+                    totals["path_findings"] += 1
+                    _count(paths, rule_of(threat), path_certainty(threat))
+            for gap in report.get("not_evaluable", []) or []:
+                if isinstance(gap, dict):
+                    _count(
+                        not_evaluable,
+                        str(gap.get("kind") or NOT_STATED),
+                        str(gap.get("reason") or NOT_STATED),
+                    )
+            radius = report.get("agent_blast_radius")
+            if isinstance(radius, (list, dict)):
+                totals["agents_with_blast_radius"] += len(radius)
+    return {
+        "scanner": scanner,
+        "totals": totals,
+        "units_by_kind_and_status": units,
+        "not_evaluated_by_cause": causes,
+        "not_evaluated_units": not_evaluated_units,
+        "findings_by_rule_and_severity": findings,
+        "paths_by_class_and_certainty": paths,
+        "not_evaluable_by_kind_and_reason": not_evaluable,
+    }
+
+
+def _table(header: Sequence[str], rows: Sequence[Sequence[object]]) -> list[str]:
+    lines = ["| " + " | ".join(header) + " |", "|" + "|".join(" --- " for _ in header) + "|"]
+    lines += ["| " + " | ".join(str(cell) for cell in row) + " |" for row in rows]
+    return lines
+
+
+def render_summary(summary: Mapping[str, Any]) -> str:
+    """The summary as Markdown tables."""
+    totals = summary["totals"]
+    units = summary["units_by_kind_and_status"]
+    statuses = (SCANNED, PARTLY_SCANNED, NOT_EVALUATED)
+    lines = ["# Corpus scan summary", "", f"Scanner: {summary['scanner'] or 'not recorded'}", ""]
+    lines += ["## Units", ""]
+    rows: list[list[object]] = [
+        [kind, *(units[kind].get(status, 0) for status in statuses), sum(units[kind].values())]
+        for kind in sorted(units)
+    ]
+    rows.append(
+        [
+            "all",
+            *(sum(units[kind].get(status, 0) for kind in units) for status in statuses),
+            totals["units"],
+        ]
+    )
+    lines += _table(["kind", "scanned", "partly scanned", "could not be evaluated", "all"], rows)
+    lines += ["", "## Units that could not be evaluated, by cause", ""]
+    causes = summary["not_evaluated_by_cause"]
+    lines += _table(["cause", "units"], [[cause, causes[cause]] for cause in sorted(causes)])
+    lines += ["", "## Findings by rule and severity", ""]
+    findings = summary["findings_by_rule_and_severity"]
+    extra = sorted({name for row in findings.values() for name in row} - set(SEVERITIES))
+    columns = [*SEVERITIES, *extra]
+    ordered = sorted(findings, key=lambda rule: (-sum(findings[rule].values()), rule))
+    lines += _table(
+        ["rule", *columns, "all"],
+        [
+            [rule, *(findings[rule].get(name, 0) for name in columns), sum(findings[rule].values())]
+            for rule in ordered
+        ],
+    )
+    lines += ["", "## Path findings by class and certainty", ""]
+    paths = summary["paths_by_class_and_certainty"]
+    if paths:
+        certainties = sorted({name for row in paths.values() for name in row})
+        lines += _table(
+            ["class", *certainties, "all"],
+            [
+                [name, *(paths[name].get(c, 0) for c in certainties), sum(paths[name].values())]
+                for name in sorted(paths)
+            ],
+        )
+    else:
+        lines.append("None: this scanner reports no path finding.")
+    lines += ["", "## Totals", ""]
+    lines += _table(["what", "count"], [[name.replace("_", " "), totals[name]] for name in totals])
+    return "\n".join(lines) + "\n"
+
+
+def run(
+    manifest: Manifest, cache: Cache, scanner: Sequence[str], units: Sequence[Unit]
+) -> dict[str, Any]:
+    """Scan ``units``, write one result file each and the summary; return the summary."""
+    version = scanner_version(scanner)
+    results = []
+    with tempfile.TemporaryDirectory(prefix="tc-corpus-scan-") as scratch:
+        for index, unit in enumerate(units, 1):
+            result = scan_unit(unit, manifest, cache, scanner, Path(scratch))
+            results.append(result)
+            target = cache.scan(unit)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+            found = sum(
+                len(entry["report"]["threats"])
+                for entry in result["inputs"]
+                if entry["status"] == SCANNED
+            )
+            note = f"{found} findings" if result["status"] != NOT_EVALUATED else result["cause"]
+            print(f"[{index}/{len(units)}] {result['status']:15} {unit.key}  {note}", flush=True)
+    summary = summarize(results, scanner=version)
+    cache.summary.parent.mkdir(parents=True, exist_ok=True)
+    cache.summary.write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")
+    cache.summary.with_suffix(".md").write_text(render_summary(summary), encoding="utf-8")
+    return summary
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--manifest", type=Path, default=common.MANIFEST_PATH)
+    parser.add_argument("--cache", help=f"cache directory (default: {common.DEFAULT_CACHE})")
+    parser.add_argument("--scanner", help='the scanner command, for example "python -m threatcode"')
+    parser.add_argument("--only", action="append", default=[], metavar="OWNER/NAME[:UNIT_ID]")
+    arguments = parser.parse_args(argv)
+    try:
+        manifest = common.load_manifest(arguments.manifest)
+        cache = common.cache_from(arguments.cache)
+        scanner = shlex.split(arguments.scanner) if arguments.scanner else default_scanner()
+        units = [
+            unit
+            for unit in manifest.units()
+            if not arguments.only or unit.repository in arguments.only or unit.key in arguments.only
+        ]
+        if not units:
+            raise CorpusError(f"no unit of the manifest matches {arguments.only}")
+        summary = run(manifest, cache, scanner, units)
+    except CorpusError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    print()
+    print(render_summary(summary))
+    print(f"result files and the summary are under {cache.summary.parent}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
