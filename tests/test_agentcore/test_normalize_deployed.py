@@ -199,6 +199,22 @@ def test_a_known_value_that_reads_nothing_names_no_resource(reference: Reference
     assert found[reference.fact.name] == UNKNOWN
 
 
+@pytest.mark.parametrize("blank", ["", " ", "\t\n"], ids=["empty", "space", "tab-newline"])
+@pytest.mark.parametrize("reference", REFERENCES, ids=[r.id for r in REFERENCES])
+def test_blank_text_equal_to_the_blank_attribute_it_reads_is_unknown(
+    reference: Reference, blank: str
+) -> None:
+    """Review G: blank text names nothing, so equal blank text proves no resource."""
+    found = planned(
+        reference,
+        blank,
+        reads(f"{reference.target}.{reference.attribute}"),
+        target_values={reference.attribute: blank},
+    )
+
+    assert found[reference.fact.name] == UNKNOWN
+
+
 NESTED = tuple(r for r in REFERENCES if "." in r.reading.path)
 
 
@@ -275,6 +291,22 @@ def test_a_read_recorded_only_above_the_property_is_unknown() -> None:
 def test_without_the_text_of_the_attribute_a_read_proves_nothing() -> None:
     assert role_of({("role_arn",): (NodeAttribute(ROLE, "arn"),)}, known=None) == UNKNOWN
     assert role_of({("role_arn",): (NodeAttribute(ROLE, "arn"),)}, known="other") == UNKNOWN
+
+
+def test_a_blank_role_arn_read_from_a_blank_attribute_names_no_role() -> None:
+    def known_text(address: str, attribute: str) -> str | None:
+        return "" if (address, attribute) == (ROLE, "arn") else None
+
+    found = normalize(
+        Dialect.TERRAFORM,
+        RUNTIME,
+        {"role_arn": ""},
+        MapValue((("role_arn", text_scalar("")),)),
+        references={("role_arn",): (NodeAttribute(ROLE, "arn"),)},
+        known_text=known_text,
+    )
+
+    assert found.properties[TC_KEY]["execution_role"] == UNKNOWN
 
 
 def test_a_template_and_a_raw_file_pass_no_text_and_keep_their_answer() -> None:
@@ -498,30 +530,56 @@ def _derived() -> dict[str, Any]:
 
 
 def _provenance(plan: dict[str, Any]) -> dict[str, Any]:
+    """What made plan.json, every sentence of it true (review G)."""
     made = _json(DEPLOYED / "plan.create.provenance.json")
+    create = "tests/fixtures/agentcore/deployed_stack/plan.create.json"
     return {
         "generated_by": DERIVED_BY,
-        "date": made["date"],
-        "terraform_version": plan["terraform_version"],
-        "provider": made["provider"],
         "source": made["source"],
-        "derived_from": [
-            "tests/fixtures/agentcore/deployed_stack/plan.create.json",
-            "tests/fixtures/agentcore/deployed_stack/deployed.json",
+        "made_by_terraform": {
+            "file": create,
+            "provenance": "tests/fixtures/agentcore/deployed_stack/plan.create.provenance.json",
+            "by": made["generated_by"],
+            "date": made["date"],
+            "terraform_version": made["terraform_version"],
+            "provider": made["provider"],
+            "commands": made["commands"],
+        },
+        "derived_from": [create, "tests/fixtures/agentcore/deployed_stack/deployed.json"],
+        "derived_by": f"derive_deployed_plan in {DERIVED_BY}",
+        "rewritten": [
+            "resource_changes",
+            "planned_values.root_module.resources",
+            "prior_state.values.root_module.resources",
         ],
-        "commands": made["commands"],
-        "varies_between_runs": made["varies_between_runs"],
+        "copied_unchanged_from_plan_create": {
+            "timestamp": (
+                f"{plan['timestamp']}: the time Terraform made plan.create.json; no plan "
+                "over the deployed stack was made at that time or at any other"
+            ),
+            "terraform_version": "the version that made plan.create.json",
+            "relevant_attributes": "the entries and the order of plan.create.json",
+            "everything_else": (
+                "every other key at every level, unchanged; at the top level format_version, "
+                "configuration, applyable, complete and errored"
+            ),
+        },
+        "varies_between_runs": {},
         "note": (
-            "Not printed by Terraform. scripts/regen_terraform_fixtures.sh plans offline "
-            "from the .tf sources alone, without a state, so every plan it makes creates "
-            "every resource; it made plan.create.json, with the commands above. This plan "
-            "over the deployed stack is derived from that plan and from deployed.json, the "
+            "Not printed by Terraform: no Terraform command made this plan. "
+            "scripts/regen_terraform_fixtures.sh plans offline from the .tf sources alone, "
+            "without a state, so every plan it makes creates every resource; it made "
+            "plan.create.json with the commands under made_by_terraform. This plan over "
+            "the deployed stack is derived from that plan and from deployed.json, the "
             "values the deployed resources hold, written by hand and made up: deployed "
             "resources are no-op or updated in place with those values in prior_state, the "
             "data sources whose inputs are all known are read while planning, and a "
-            "resource the change creates knows what reads deployed resources only. "
-            f"{DERIVED_BY} holds this file to that derivation and writes it with "
-            "THREATCODE_UPDATE_GOLDEN=1. Nothing was deployed and no AWS API was called."
+            "resource the change creates knows what reads deployed resources only. The "
+            "derivation is deterministic: plan.json changes only when plan.create.json, "
+            "deployed.json or derive_deployed_plan does. "
+            f"{DERIVED_BY} holds this file and plan.json to that "
+            "derivation and writes both with THREATCODE_UPDATE_GOLDEN=1. Nothing was "
+            "deployed and no AWS API was called."
         ),
     }
 

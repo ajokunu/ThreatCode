@@ -161,8 +161,16 @@ def test_a_derived_plan_says_so_and_is_not_one_the_script_compares(name: str) ->
     assert f"tests/fixtures/agentcore/{name}/plan.json" not in script
     assert provenance["generated_by"] == DERIVED_PLANS[name]
     assert f"tests/fixtures/agentcore/{name}/plan.create.json" in provenance["derived_from"]
-    assert provenance["terraform_version"] == plan["terraform_version"]
-    assert provenance["provider"]["version"] == model.TERRAFORM_PROVIDER_VERSION
+    # Review G: what Terraform made is the create plan, and the timestamp is its time
+    create = json.loads((FIXTURES / name / "plan.create.json").read_text(encoding="utf-8"))
+    made = provenance["made_by_terraform"]
+    assert made["file"] == f"tests/fixtures/agentcore/{name}/plan.create.json"
+    assert made["terraform_version"] == plan["terraform_version"] == create["terraform_version"]
+    assert made["provider"]["version"] == model.TERRAFORM_PROVIDER_VERSION
+    assert "commands" not in provenance
+    assert plan["timestamp"] == create["timestamp"]
+    copied = provenance["copied_unchanged_from_plan_create"]
+    assert copied["timestamp"].startswith(f"{plan['timestamp']}: the time Terraform made ")
     assert support.parsed(name, FORMS["terraform"]).format_type == "terraform_plan"
 
 

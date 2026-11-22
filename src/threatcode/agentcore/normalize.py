@@ -758,9 +758,10 @@ class _View:
         aws_iam_role.agent.arn)`` reads the role and may hold another ARN. So the value
         is the resource exactly when it reads one attribute of one resource and nothing
         that could not be followed, and the plan holds the same text for that
-        attribute. A value that reads nothing names no resource (empty); every other
-        case is not told (None), and so is a value whose reads the parser records only
-        for a property above it, which one expression assigns as a whole.
+        attribute, and that text is not blank. A value that reads nothing names no
+        resource (empty); every other case is not told (None), and so is a value whose
+        reads the parser records only for a property above it, which one expression
+        assigns as a whole.
 
         A parser that passes no ``known_text`` (CloudFormation, where a reference is a
         segment of the value, and a raw ``.tf`` file) has no such reads: text names no
@@ -790,7 +791,8 @@ class _View:
             # The resource as a whole, or an attribute the plan does not name
             # (aws_iam_role.agent[each.key].arn): there is no text to compare
             return None
-        if self._known_text(node.address, node.attribute) != text:
+        if not text.strip() or self._known_text(node.address, node.attribute) != text:
+            # Blank text is no name: equal blank text proves nothing about which it is
             return None
         return {node.address}
 
@@ -979,11 +981,18 @@ def _statement_answer(leaf: _Leaf) -> str:
     return UNKNOWN if text is None else cedar_permits_everything(text)
 
 
+# White space as Cedar reads it between tokens, ASCII only: other text that Python reads
+# as white space (U+001C) is none in Cedar, and what else Cedar may read as white space is
+# not read here, which leaves the statement unknown
+_SPACE: Final = " \t\n\r\f\v"
 _OPENING: Final = "([{"
 _CLOSING: Final = ")]}"
-_ANNOTATION: Final = re.compile(r'@[A-Za-z_][A-Za-z0-9_]*\s*(?:\(\s*"(?:[^"\\]|\\.)*"\s*\))?\s*')
-_EFFECT: Final = re.compile(r"(permit|forbid)\b\s*")
-_CLAUSE: Final = re.compile(r"(?:when|unless)\b\s*")
+_ANNOTATION: Final = re.compile(
+    r'@[A-Za-z_][A-Za-z0-9_]*[ \t\n\r\f\v]*(?:\([ \t\n\r\f\v]*"(?:[^"\\]|\\.)*"[ \t\n\r\f\v]*\))?'
+    r"[ \t\n\r\f\v]*"
+)
+_EFFECT: Final = re.compile(r"(permit|forbid)(?![A-Za-z0-9_])[ \t\n\r\f\v]*")
+_CLAUSE: Final = re.compile(r"(?:when|unless)(?![A-Za-z0-9_])[ \t\n\r\f\v]*")
 _SCOPE: Final = ("principal", "action", "resource")
 _PERMIT: Final = "permit"
 
@@ -994,54 +1003,56 @@ def cedar_permits_everything(text: str) -> str:
     The recognizer of ``permits_everything`` in the fact table: ``//`` comments outside
     strings are dropped, the text is split into policies at each ``;`` outside strings
     and brackets, and annotations in front of a policy are dropped. A policy is
-    recognized when it is ``permit`` or ``forbid``, a parenthesized scope of three
-    parts that start with ``principal``, ``action`` and ``resource``, and any number of
-    ``when { }`` and ``unless { }`` clauses.
+    recognized when it is ``permit`` or ``forbid``, a parenthesized scope that the
+    Cedar grammar of a scope allows (``_scope``), and any number of ``when { }`` and
+    ``unless { }`` clauses that hold something. A scope that holds a template slot
+    (``?principal``) is not recognized: a template is no policy.
 
-    A part of the scope is recognized when it is the word alone or the word followed by
-    ``==``, ``in`` or ``is`` (``action`` takes ``==`` and ``in``). A permit whose first
-    two parts are the words alone opens everything to everyone: with no clause it is a
-    permit for everything, and with a clause it is one exactly when the clause holds,
-    which is not evaluated (``when { true }``). A forbid whose first two parts are the
-    words alone and that has no clause takes back everything a permit allows on the
-    resources the forbid's third part covers; this is decided only where that part is
-    ``resource`` alone or the same text as the permit's.
+    A policy whose principal and action are the words alone opens everything to
+    everyone. A permit that does so is a permit for everything with no clause; with a
+    clause it is one exactly when the clause holds, which is not evaluated. A forbid
+    that does so takes back everything such a permit allows when its resource is
+    ``resource`` alone or the same tokens as the permit's: with no clause it takes it
+    back, and with a clause it may, which is not told either. A forbid that names a
+    narrower principal, action or other resources takes nothing of the permit back.
 
-    True when every policy is recognized and a permit for everything is left that no
-    such forbid takes back: the policy lets every caller make every call that no other
-    forbid names. False when every policy is recognized and no permit opens everything
-    to everyone, or each one that does is taken back. Unknown otherwise: a permit with
-    a clause is left, or the text holds anything that is not recognized, since a
+    True when every policy is recognized and a permit for everything with no clause
+    is left that no forbid may take back: the policy lets every caller make every call
+    that no other forbid names. False when every policy is recognized and no permit
+    opens everything to everyone, or each one that does is taken back. Unknown
+    otherwise: such a permit is left only under a clause or beside a forbid of it
+    under a clause, or the text holds anything that is not recognized, since a
     statement may be Dogwood, a superset of Cedar, in which such text can change what
-    the recognized policies beside it mean. Every valid Cedar policy is recognized, so
-    for Cedar this is the rule of the table.
+    the recognized policies beside it mean.
     """
     policies = _cedar_policies(text)
     if not policies:
         return UNKNOWN
     recognized: list[_CedarPolicy] = []
-    for policy in policies:
-        found = _recognize(policy)
+    for written in policies:
+        found = _recognize(written)
         if found is None:
             return UNKNOWN
         recognized.append(found)
-    # The resources on which an unconditional forbid takes back everything
-    taken_back = {
-        policy.resource
-        for policy in recognized
-        if not policy.permit and policy.opens_everything and not policy.clauses
-    }
-    left = [
-        policy
-        for policy in recognized
-        if policy.permit
-        and policy.opens_everything
-        and _RESOURCE not in taken_back
-        and policy.resource not in taken_back
-    ]
-    if any(not policy.clauses for policy in left):
+    # The resources on which a forbid of every principal and every action takes back
+    # everything: with no clause, or under one, which is not evaluated
+    taken_back: set[tuple[str, ...]] = set()
+    maybe_taken_back: set[tuple[str, ...]] = set()
+    for policy in recognized:
+        if not policy.permit and policy.opens_everything:
+            (maybe_taken_back if policy.clauses else taken_back).add(policy.resource)
+    untold = False
+    for policy in recognized:
+        if not (policy.permit and policy.opens_everything):
+            continue
+        covering = {_EVERY_RESOURCE, policy.resource}
+        if covering & taken_back:
+            continue
+        if policy.clauses or covering & maybe_taken_back:
+            untold = True
+            continue
         return tc_facts.TRUE
-    return UNKNOWN if left else tc_facts.FALSE
+    return UNKNOWN if untold else tc_facts.FALSE
 
 
 def _cedar_policies(text: str) -> list[str] | None:
@@ -1080,7 +1091,7 @@ def _cedar_policies(text: str) -> list[str] | None:
             continue
         current.append(char)
         position += 1
-    if closers or "".join(current).strip():
+    if closers or "".join(current).strip(_SPACE):
         return None
     return policies
 
@@ -1121,27 +1132,129 @@ def _closing(text: str, start: int) -> int:
     return -1
 
 
-def _scope_parts(scope: str) -> list[str]:
-    """The parts of a policy scope: split at each comma outside strings and brackets."""
-    parts: list[str] = []
-    start = 0
+# The grammar of a policy scope, from https://docs.cedarpolicy.com/policies/syntax-grammar.html:
+#   Scope     ::= Principal ',' Action ',' Resource
+#   Principal ::= 'principal' [(['is' PATH] ['in' (Entity | '?principal')])
+#                                | ('==' (Entity | '?principal'))]
+#   Action    ::= 'action' [( '==' Entity | 'in' ('[' EntList ']' | Entity) )]
+#   Resource  ::= 'resource' [(['is' PATH] ['in' (Entity | '?resource')])
+#                              | ('==' (Entity | '?resource'))]
+#   Entity    ::= Path '::' STR        EntList ::= Entity {',' Entity}
+#   Path      ::= IDENT {'::' IDENT}   IDENT   ::= ANYIDENT - RESERVED
+# A slot (?principal, ?resource) is "used in a policy template": a template is no policy,
+# so a scope that holds one is not recognized.
+_SCOPE_TOKEN: Final = re.compile(
+    r"[ \t\n\r\f\v]*(?:(?P<word>[A-Za-z_][A-Za-z0-9_]*)|(?P<mark>::|==|,|\[|\])"
+    r'|(?P<text>"(?:[^"\\]|\\(?:[nrt0\\\'"]|u\{[0-9A-Fa-f]{1,6}\}))*"))'
+)
+_UNICODE_ESCAPE: Final = re.compile(r"\\(?:u\{([0-9A-Fa-f]+)\}|.)", re.DOTALL)
+_IDENTIFIER: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_RESERVED: Final = frozenset(
+    {"true", "false", "if", "then", "else", "in", "like", "has", "is", "__cedar"}
+)
+_EVERY_RESOURCE: Final = ("resource",)
+
+
+def _scope_tokens(scope: str) -> tuple[str, ...] | None:
+    """The tokens of a scope, white space dropped; None when it holds any other text."""
+    tokens: list[str] = []
     position = 0
-    while position < len(scope):
-        char = scope[position]
-        if char == '"':
-            end = _string_end(scope, position)
-            position = len(scope) if end < 0 else end
-            continue
-        if char in _OPENING:
-            end = _closing(scope, position)
-            position = len(scope) if end < 0 else end + 1
-            continue
-        if char == ",":
-            parts.append(scope[start:position])
-            start = position + 1
-        position += 1
-    parts.append(scope[start:])
-    return parts
+    while (token := _SCOPE_TOKEN.match(scope, position)) is not None:
+        text = token.group(token.lastgroup or 0)
+        if token.lastgroup == "text" and not _scalar_values_only(text):
+            return None
+        tokens.append(text)
+        position = token.end()
+    if scope[position:].strip(_SPACE):
+        return None
+    return tuple(tokens)
+
+
+def _scalar_values_only(literal: str) -> bool:
+    """Whether every ``\\u{...}`` escape of a string literal is a Unicode scalar value."""
+    for escape in _UNICODE_ESCAPE.finditer(literal):
+        digits = escape.group(1)
+        if digits is not None:
+            code = int(digits, 16)
+            if code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
+                return False
+    return True
+
+
+def _at(tokens: tuple[str, ...], position: int) -> str:
+    return tokens[position] if position < len(tokens) else ""
+
+
+def _is_identifier(token: str) -> bool:
+    return _IDENTIFIER.fullmatch(token) is not None and token not in _RESERVED
+
+
+def _path_end(tokens: tuple[str, ...], start: int) -> int | None:
+    """The end of the Path at ``start``; None when there is none."""
+    if not _is_identifier(_at(tokens, start)):
+        return None
+    position = start + 1
+    while _at(tokens, position) == "::" and _is_identifier(_at(tokens, position + 1)):
+        position += 2
+    return position
+
+
+def _entity_end(tokens: tuple[str, ...], start: int) -> int | None:
+    """The end of the Entity at ``start``; None when there is none."""
+    position = _path_end(tokens, start)
+    if position is None or _at(tokens, position) != "::":
+        return None
+    return position + 2 if _at(tokens, position + 1).startswith('"') else None
+
+
+def _entity_list_end(tokens: tuple[str, ...], start: int) -> int | None:
+    """The end of ``EntList ']'`` at ``start``; None when there is none."""
+    position = _entity_end(tokens, start)
+    while position is not None and _at(tokens, position) == ",":
+        position = _entity_end(tokens, position + 1)
+    if position is None or _at(tokens, position) != "]":
+        return None
+    return position + 1
+
+
+def _scope_part_end(tokens: tuple[str, ...], start: int, word: str) -> int | None:
+    """The end of the part of the scope that ``word`` begins at ``start``; None if none."""
+    if _at(tokens, start) != word:
+        return None
+    position = start + 1
+    operator = _at(tokens, position)
+    if operator == "==":
+        return _entity_end(tokens, position + 1)
+    if operator == "in":
+        if word == "action" and _at(tokens, position + 1) == "[":
+            return _entity_list_end(tokens, position + 2)
+        return _entity_end(tokens, position + 1)
+    if operator == "is" and word != "action":
+        end = _path_end(tokens, position + 1)
+        if end is not None and _at(tokens, end) == "in":
+            return _entity_end(tokens, end + 1)
+        return end
+    return position
+
+
+def _scope(scope: str) -> list[tuple[str, ...]] | None:
+    """The tokens of each of the three parts of a scope; None when it is not one."""
+    tokens = _scope_tokens(scope)
+    if tokens is None:
+        return None
+    parts: list[tuple[str, ...]] = []
+    position = 0
+    for word in _SCOPE:
+        if parts:
+            if _at(tokens, position) != ",":
+                return None
+            position += 1
+        end = _scope_part_end(tokens, position, word)
+        if end is None:
+            return None
+        parts.append(tokens[position:end])
+        position = end
+    return parts if position == len(tokens) else None
 
 
 @dataclass(frozen=True)
@@ -1151,41 +1264,15 @@ class _CedarPolicy:
     permit: bool
     # The principal and the action are the words alone: the scope names every one
     opens_everything: bool
-    # The third part of the scope, without the space outside strings
-    resource: str
+    # The tokens of the third part of the scope: the same resources whatever the white
+    # space and the comments between them
+    resource: tuple[str, ...]
     clauses: int
-
-
-# The operators a part of a scope may hold after its word, for each word
-_OPERATORS: Final = {
-    "principal": re.compile(r"(?:==|(?:in|is)\b)"),
-    "action": re.compile(r"(?:==|in\b)"),
-    "resource": re.compile(r"(?:==|(?:in|is)\b)"),
-}
-_RESOURCE: Final = "resource"
-
-
-def _compact(text: str) -> str:
-    """``text`` without the white space outside string literals."""
-    kept: list[str] = []
-    position = 0
-    while position < len(text):
-        char = text[position]
-        if char == '"':
-            end = _string_end(text, position)
-            end = len(text) if end < 0 else end
-            kept.append(text[position:end])
-            position = end
-            continue
-        if not char.isspace():
-            kept.append(char)
-        position += 1
-    return "".join(kept)
 
 
 def _recognize(policy: str) -> _CedarPolicy | None:
     """What a policy says; None when it is not recognized."""
-    rest = policy.strip()
+    rest = policy.strip(_SPACE)
     while rest.startswith("@"):
         annotation = _ANNOTATION.match(rest)
         if annotation is None:
@@ -1197,29 +1284,25 @@ def _recognize(policy: str) -> _CedarPolicy | None:
     close = _closing(rest, effect.end())
     if close < 0:
         return None
-    parts = [part.strip() for part in _scope_parts(rest[effect.end() + 1 : close])]
-    if len(parts) != len(_SCOPE):
+    parts = _scope(rest[effect.end() + 1 : close])
+    if parts is None:
         return None
-    for part, word in zip(parts, _SCOPE):
-        following = part[len(word) :].lstrip()
-        if not part.startswith(word) or (following and not _OPERATORS[word].match(following)):
-            # Not the word, or the word followed by something no scope holds
-            return None
-    rest = rest[close + 1 :].lstrip()
+    rest = rest[close + 1 :].lstrip(_SPACE)
     clauses = 0
     while rest:
         clause = _CLAUSE.match(rest)
         if clause is None or not rest.startswith("{", clause.end()):
             return None
         close = _closing(rest, clause.end())
-        if close < 0:
+        if close < 0 or not rest[clause.end() + 1 : close].strip(_SPACE):
+            # Not closed, or no expression in it
             return None
         clauses += 1
-        rest = rest[close + 1 :].lstrip()
+        rest = rest[close + 1 :].lstrip(_SPACE)
     return _CedarPolicy(
         permit=effect.group(1) == _PERMIT,
-        opens_everything=parts[0] == _SCOPE[0] and parts[1] == _SCOPE[1],
-        resource=_compact(parts[2]),
+        opens_everything=parts[0] == _SCOPE[:1] and parts[1] == _SCOPE[1:2],
+        resource=parts[2],
         clauses=clauses,
     )
 
