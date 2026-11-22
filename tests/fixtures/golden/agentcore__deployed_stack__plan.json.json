@@ -154,15 +154,6 @@
             "threat_id": ""
           },
           {
-            "capability": "runtime.exec",
-            "certainty": "unknown",
-            "hops": 1,
-            "own": true,
-            "role": "aws_iam_role.ops",
-            "target": "aws_bedrockagentcore_agent_runtime.ops",
-            "threat_id": ""
-          },
-          {
             "capability": "secrets.read",
             "certainty": "definite",
             "hops": 2,
