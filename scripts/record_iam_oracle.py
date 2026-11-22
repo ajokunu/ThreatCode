@@ -32,7 +32,10 @@ deliberately narrow:
 - The profile comes from ``--profile`` only. ``child_environment`` builds the
   environment of the child process from a short list of names, so no other
   source of credentials, no proxy, no certificate bundle and no endpoint
-  override reaches it, and the answers come from AWS itself.
+  override reaches it, and the answers come from AWS itself. A call that then
+  fails may work when the same command is typed in a shell, so the messages for
+  a refused call, a lost connection and an expired session name the variables
+  the child was given (``environment_note``).
 - The child process has no standard input and no terminal, so the CLI cannot
   ask for anything, such as an MFA code.
 - ``sts get-caller-identity`` is a preflight. Its output goes to the null
@@ -1097,6 +1100,27 @@ def child_environment() -> dict[str, str]:
     return environment
 
 
+def environment_note() -> str:
+    """Why a call that fails here can work in the user's own shell, for a failure message.
+
+    The child process sees the allowlisted variables only and has no terminal.
+    A profile that needs anything else (a proxy, a certificate bundle, a login
+    cache in another place, a prompt) fails in this script and works when the
+    same ``aws`` command is typed by hand, so a message that sends the user to
+    try the command has to say what differs. It names variables, never values.
+    """
+    passed = ", ".join(_PASSED_ENVIRONMENT)
+    forced = ", ".join(_FORCED_ENVIRONMENT)
+    return (
+        "This script runs the aws CLI with a minimal environment and without a terminal. Of "
+        f"the variables of your shell the CLI gets only these: {passed}. The script sets "
+        f"these itself: {forced}. Nothing else reaches the CLI: no proxy setting, no "
+        "certificate bundle, no other place for the login cache, no other AWS_ variable. "
+        "The same aws command can therefore work in your shell and fail here; to see the "
+        "error this script got, run the command with only those variables set"
+    )
+
+
 THROTTLED: Final = "throttled"
 SERVER: Final = "server"
 # The request did not reach AWS, or its answer did not come back
@@ -1407,9 +1431,13 @@ class AwsCli:
 
     @staticmethod
     def _give_up(failure: Failure, doing: str) -> OracleError:
+        # A session the CLI cannot find, an endpoint it cannot reach and a call it
+        # refuses are also what the stripped environment of the child looks like
+        # from here, so each of these messages says what the child was given
         if failure.kind == EXPIRED:
             return SessionExpiredError(
-                f"the AWS session of this profile has expired ({failure.shown()}) while {doing}"
+                f"the AWS session of this profile has expired ({failure.shown()}) while {doing}. "
+                f"If signing in again does not help: {environment_note()}"
             )
         if failure.kind in (THROTTLED, SERVER):
             return RetriesExhaustedError(
@@ -1418,11 +1446,12 @@ class AwsCli:
         if failure.kind == CONNECTION:
             return RetriesExhaustedError(
                 f"AWS could not be reached in {MAX_RETRIES} retries ({failure.shown()}) while "
-                f"{doing}; every answer received so far is on file, rerun to continue"
+                f"{doing}; every answer received so far is on file, rerun to continue. "
+                f"If the network is up: {environment_note()}"
             )
         return AwsRefusedError(
             f"AWS or the CLI refused the call ({failure.shown()}) while {doing}. The full error "
-            "is not shown because it can name the caller; run the aws command yourself to see it"
+            f"is not shown because it can name the caller. {environment_note()}"
         )
 
     def preflight(self) -> None:

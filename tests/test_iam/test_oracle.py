@@ -49,6 +49,7 @@ from threatcode.iam import (
     PolicySet,
     PolicyValue,
     RoleCaller,
+    Tri,
     decide,
     load_policy,
     parse_policy,
@@ -246,8 +247,13 @@ def documents(case: Any) -> Documents:
     )
 
 
-def decisions(case: Any, given: Documents) -> dict[Probe, Decision]:
-    """The evaluator's decision for every probe of a case."""
+def decisions(
+    case: Any, given: Documents, *, resource_account: str | None = None
+) -> dict[Probe, Decision]:
+    """The evaluator's decision for every probe of a case.
+
+    ``resource_account`` is passed on as the account that owns the resources.
+    """
     policies = PolicySet(
         identity=tuple(
             load_policy(document, source=f"identity-{index}")
@@ -262,7 +268,13 @@ def decisions(case: Any, given: Documents) -> dict[Probe, Decision]:
         else load_policy(given.resource_policy, source="resource-policy")
     )
     return {
-        (action, resource): decide(policies, action, resource, resource_policy=attached)
+        (action, resource): decide(
+            policies,
+            action,
+            resource,
+            resource_policy=attached,
+            resource_account=resource_account,
+        )
         for action, resource in case.probes()
     }
 
@@ -544,6 +556,84 @@ def test_the_evaluator_agrees_with_aws(case_id: str) -> None:
     lines = problems(case, OUTCOMES[case_id])
     if lines:
         pytest.fail(_report(case, lines), pytrace=False)
+
+
+def account_of(arn: str) -> str:
+    """The account field of an ARN of the corpus."""
+    return arn.split(":")[4]
+
+
+def across_accounts() -> list[Any]:
+    """The cases whose resources belong to another account than the caller."""
+    return [
+        case
+        for case in CASES.values()
+        if case.caller_arn is not None
+        and case.resource_owner is not None
+        and account_of(case.caller_arn) != account_of(case.resource_owner)
+    ]
+
+
+class TestRequestsAcrossAccounts:
+    """The recorded requests on a resource of another account than the caller's.
+
+    Their cases carry a caveat for the whole case, because the evaluator takes
+    the caller and the resource to be in one account, so the comparison above
+    leaves them out. One thing has to hold for them all the same: told the
+    account of the resource (``resource_account``), the evaluator calls none
+    of these requests ``definite`` and keeps what AWS allows inside MAY.
+    """
+
+    def test_aws_wants_an_allow_on_both_sides(self) -> None:
+        assert OUTCOMES is not None, NOT_RECORDED
+        answers = {
+            case.id: {
+                verdict.decision
+                for probe in case.probes()
+                if (verdict := oracle.verdict_for(OUTCOMES[case.id], *probe)) is not None
+            }
+            for case in across_accounts()
+        }
+        assert answers == {
+            "beyond-cross-account-both-sides-allow": {oracle.ALLOWED},
+            "beyond-cross-account-resource-side-names-account": {oracle.ALLOWED},
+            "beyond-cross-account-identity-side-only": {"implicitDeny"},
+            "beyond-cross-account-resource-side-only": {"implicitDeny"},
+        }
+
+    def test_told_the_account_nothing_is_definite_and_nothing_aws_allows_is_lost(self) -> None:
+        assert OUTCOMES is not None, NOT_RECORDED
+        probes = 0
+        for case in across_accounts():
+            owner = account_of(case.resource_owner)
+            found = decisions(case, documents(case), resource_account=owner)
+            for probe, decision in found.items():
+                verdict = oracle.verdict_for(OUTCOMES[case.id], *probe)
+                assert verdict is not None, (case.id, probe)
+                assert decision.same_account is Tri.NO, (case.id, probe)
+                assert not decision.must, (case.id, probe)
+                if verdict.decision == oracle.ALLOWED:
+                    assert decision.may, (case.id, probe)
+                probes += 1
+        assert probes == 8
+
+    def test_not_told_the_account_a_rule_for_one_account_answers_for_two(self) -> None:
+        # Why the account has to be passed in: taken to be in one account, the
+        # identity grant alone and the grant by the bucket policy alone are each
+        # enough, and AWS denies both requests
+        assert OUTCOMES is not None, NOT_RECORDED
+        wrongly_definite = {
+            case.id
+            for case in across_accounts()
+            for probe, decision in decisions(case, documents(case)).items()
+            if decision.must
+            and (verdict := oracle.verdict_for(OUTCOMES[case.id], *probe)) is not None
+            and verdict.decision != oracle.ALLOWED
+        }
+        assert wrongly_definite == {
+            "beyond-cross-account-identity-side-only",
+            "beyond-cross-account-resource-side-only",
+        }
 
 
 def test_the_recording_covers_the_corpus() -> None:

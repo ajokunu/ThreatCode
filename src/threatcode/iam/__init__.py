@@ -9,7 +9,12 @@ The questions a caller asks are ``decide``, ``grants``, ``trust`` and
 ``pass_role``. Each takes ``Premises`` (what is known and what may be assumed
 about references) and a ``StepBudget`` (how much work the question may cost),
 and each answer says which statement and which resource pattern it rests on.
-``classify_resource`` tells a pattern scoped to one resource from a wildcard.
+``propose_assumptions`` says what would have to be assumed for a pattern to
+match an ARN, and ``decide`` takes the account of the resource, so that a rule
+for one account does not answer for two.
+``classify_resource`` says what a resource pattern is as it is written, and tells
+a pattern that is one reference to a node from one that merely holds such a
+reference.
 """
 
 from __future__ import annotations
@@ -34,6 +39,7 @@ from threatcode.iam.evaluate import (
     decide,
     grants,
     pass_role,
+    propose_assumptions,
     trust,
 )
 from threatcode.iam.match import (
@@ -58,6 +64,7 @@ from threatcode.iam.match import (
 from threatcode.iam.policy import (
     MAX_DOCUMENT_CHARS,
     MAX_PATTERN_LENGTH,
+    MAX_POLICIES,
     MAX_STATEMENTS,
     MAX_VALUES,
     ConditionClause,
@@ -83,6 +90,7 @@ __all__ = [
     "MATCH_STEP_BUDGET",
     "MAX_DOCUMENT_CHARS",
     "MAX_PATTERN_LENGTH",
+    "MAX_POLICIES",
     "MAX_STATEMENTS",
     "MAX_VALUES",
     "QUERY_STEP_BUDGET",
@@ -134,6 +142,7 @@ __all__ = [
     "match_arn",
     "parse_policy",
     "pass_role",
+    "propose_assumptions",
     "texts_equal",
     "trust",
 ]

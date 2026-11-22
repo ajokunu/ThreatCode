@@ -4,9 +4,11 @@ The table tests state the rules. The property tests compare the matcher with
 ``reference_match``, a second, deliberately naive implementation of the same
 rule, and with brute-force enumeration of short strings.
 
-An ARN pattern is read by the element it stands in. Unless a test says
-otherwise it is one of a ``Resource`` element; ``excluded`` and the
-``not_resource`` arguments ask about one of a ``NotResource`` element.
+An ARN pattern is read by the place it stands in. Unless a test says otherwise
+it is the ``Resource`` pattern of an Allow statement; ``excluded`` and the
+``not_resource`` arguments ask about one of a ``NotResource`` element, and
+``denied`` and the ``deny`` arguments about the ``Resource`` pattern of a Deny
+statement.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from hypothesis import strategies as st
 from tests.test_iam.builders import (
     PROPERTY,
     reference_action_match,
+    reference_deny_match,
     reference_exclusion_match,
     reference_match,
 )
@@ -52,6 +55,10 @@ from threatcode.iam import (
 from threatcode.iam.match import ArnSet, any_of, arn_set_covers, arn_sets_overlap, negate
 
 YES, MAYBE, NO = Tri.YES, Tri.MAYBE, Tri.NO
+
+# Where an ARN pattern stands, as (not_resource, deny): the Resource element of an
+# Allow statement, a NotResource element, the Resource element of a Deny statement
+ALLOWED, EXCLUDED, DENIED = (False, False), (True, False), (False, True)
 
 
 class TestTri:
@@ -191,43 +198,71 @@ OBJECT = "arn:aws:s3:::oracle-data/reports/q1.csv"
 class TestArnColonRule:
     """The ARN rule: one row per clause of ``arn_wildcard_crosses_colon``.
 
-    ``expected`` is the answer for a ``Resource`` pattern and ``excluded`` the
-    one for the same pattern in a ``NotResource`` element. The rows that name a
-    case are requests the IAM policy simulator answered, see
-    ``tests/fixtures/iam_oracle``.
+    ``expected`` is the answer for the ``Resource`` pattern of an Allow
+    statement, ``excluded`` the one for the same pattern in a ``NotResource``
+    element and ``denied`` the one for it as the ``Resource`` pattern of a Deny
+    statement. The rows that name a case are requests the IAM policy simulator
+    answered, see ``tests/fixtures/iam_oracle``.
     """
 
     @pytest.mark.parametrize(
-        ("pattern", "arn", "expected", "excluded"),
+        ("pattern", "arn", "expected", "excluded", "denied"),
         [
-            pytest.param(BUCKET + "/*", BUCKET + "/a/b/c", YES, YES, id="star matches the slash"),
             pytest.param(
-                BUCKET + "/*/test/*", BUCKET + "/1///test///object.jpg", YES, YES, id="AWS example"
-            ),
-            pytest.param(BUCKET + "/?", BUCKET + "/a", YES, YES, id="question mark is one"),
-            pytest.param(BUCKET + "/?", BUCKET + "/ab", NO, NO, id="question mark is only one"),
-            pytest.param(BUCKET + "/?", BUCKET + "//", YES, YES, id="question mark takes a slash"),
-            pytest.param(
-                "arn:aws:iam::*:role/agent", ROLE, YES, YES, id="star as a whole segment matches it"
+                BUCKET + "/*", BUCKET + "/a/b/c", YES, YES, YES, id="star matches the slash"
             ),
             pytest.param(
-                "arn:aws:iam::1234*:role/agent", ROLE, YES, YES, id="star at the end of a segment"
+                BUCKET + "/*/test/*",
+                BUCKET + "/1///test///object.jpg",
+                YES,
+                YES,
+                YES,
+                id="AWS example",
+            ),
+            pytest.param(BUCKET + "/?", BUCKET + "/a", YES, YES, YES, id="question mark is one"),
+            pytest.param(BUCKET + "/?", BUCKET + "/ab", NO, NO, NO, id="question mark is only one"),
+            pytest.param(
+                BUCKET + "/?", BUCKET + "//", YES, YES, YES, id="question mark takes a slash"
             ),
             pytest.param(
-                "arn:aws:iam::*9012:role/agent", ROLE, YES, YES, id="star at the start of a segment"
+                "arn:aws:iam::*:role/agent",
+                ROLE,
+                YES,
+                YES,
+                YES,
+                id="star as a whole segment matches it",
+            ),
+            pytest.param(
+                "arn:aws:iam::1234*:role/agent",
+                ROLE,
+                YES,
+                YES,
+                YES,
+                id="star at the end of a segment",
+            ),
+            pytest.param(
+                "arn:aws:iam::*9012:role/agent",
+                ROLE,
+                YES,
+                YES,
+                YES,
+                id="star at the start of a segment",
             ),
             pytest.param(
                 "arn:aws:s3:*",
                 BUCKET + "/key",
                 YES,
                 YES,
-                id="a star that no colon follows matches past the colons, not-resource-s3-allow-07",
+                YES,
+                id="a star that ends the pattern matches past the colons, "
+                "not-resource-s3-allow-07 and basic-s3-object-deny-wider",
             ),
-            pytest.param("arn:*", ROLE, YES, YES, id="a trailing star swallows every segment"),
+            pytest.param("arn:*", ROLE, YES, YES, YES, id="a trailing star swallows every segment"),
             pytest.param(
                 "arn:aws:*:role/agent",
                 ROLE,
                 YES,
+                MAYBE,
                 MAYBE,
                 id="a star that ends a segment crosses the colons, arn-iam-role-13",
             ),
@@ -236,12 +271,14 @@ class TestArnColonRule:
                 DYNAMO,
                 YES,
                 MAYBE,
+                MAYBE,
                 id="which NotResource leaves open, arn-dynamodb-31 and not-resource-dynamodb-03",
             ),
             pytest.param(
                 "arn:aws:dynamodb:us-east-1*123456789012:table/orders",
                 DYNAMO,
                 YES,
+                MAYBE,
                 MAYBE,
                 id="a star inside a segment matches a colon, arn-dynamodb-37",
             ),
@@ -250,12 +287,14 @@ class TestArnColonRule:
                 "arn:aws:ia:m::123456789012:role/agent",
                 YES,
                 MAYBE,
+                MAYBE,
                 id="a star inside a segment matches a colon of the ARN",
             ),
             pytest.param(
                 "arn:aws:dynamodb:us-east-1?123456789012:table/orders",
                 DYNAMO,
                 YES,
+                MAYBE,
                 MAYBE,
                 id="a question mark stands for the colon between segments, arn-dynamodb-36",
             ),
@@ -264,12 +303,14 @@ class TestArnColonRule:
                 OBJECT,
                 YES,
                 MAYBE,
+                MAYBE,
                 id="also after the service, arn-s3-object-39",
             ),
             pytest.param(
                 "arn:aws:i?m::123456789012:role/agent",
                 "arn:aws:i:m::123456789012:role/agent",
                 YES,
+                MAYBE,
                 MAYBE,
                 id="a question mark matches a colon of the ARN",
             ),
@@ -278,6 +319,7 @@ class TestArnColonRule:
                 ROLE,
                 YES,
                 MAYBE,
+                MAYBE,
                 id="a question mark matches a segment colon",
             ),
             pytest.param(
@@ -285,84 +327,200 @@ class TestArnColonRule:
                 DYNAMO,
                 YES,
                 YES,
-                id="a pattern need not have the segments of an ARN, arn-dynamodb-43",
+                MAYBE,
+                id="a pattern need not have the segments of an ARN, arn-dynamodb-43; "
+                "under Deny only a star that ends the pattern is known to cross",
             ),
-            pytest.param("*q1.csv", OBJECT, YES, YES, id="or any of them, arn-s3-object-48"),
-            pytest.param("*:oracle-data/reports/q1.csv", OBJECT, YES, MAYBE, id="arn-s3-object-45"),
+            pytest.param("*q1.csv", OBJECT, YES, YES, MAYBE, id="or any of them, arn-s3-object-48"),
+            pytest.param(
+                "*:oracle-data/reports/q1.csv", OBJECT, YES, MAYBE, MAYBE, id="arn-s3-object-45"
+            ),
             pytest.param(
                 "arn:aws:logs:us-east-1:123456789012:log-group:*fn:log-stream:abc",
                 LOG_STREAM,
                 YES,
                 YES,
-                id="in the resource part a colon is an ordinary character",
+                YES,
+                id="a wildcard that meets no colon matches under every reading",
             ),
             pytest.param(
                 "arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/fn?log-stream:abc",
                 LOG_STREAM,
                 YES,
+                MAYBE,
+                MAYBE,
+                id="in the resource part a question mark before a colon is open point 1",
+            ),
+            pytest.param(
+                "arn:aws:lambda:us-east-1:123456789012:function:*:prod",
+                "arn:aws:lambda:us-east-1:123456789012:function:a:b:prod",
                 YES,
-                id="in the resource part a question mark matches the colon",
+                MAYBE,
+                MAYBE,
+                id="and so is a star there: the two readings of NotResource differ",
+            ),
+            pytest.param(
+                "arn:aws:lambda:us-east-1:123456789012:function:*:prod",
+                "arn:aws:lambda:us-east-1:123456789012:function:a:prod",
+                YES,
+                YES,
+                YES,
+                id="which both match when the star meets no colon",
             ),
             pytest.param(
                 "arn:aws:logs:us-east-1:123456789012:*a*c",
                 LOG_STREAM,
                 YES,
                 YES,
-                id="resource stars",
+                MAYBE,
+                id="resource stars that no colon follows: open under Deny only (point 2)",
             ),
-            pytest.param("*", LOG_STREAM, YES, YES, id="lone star matches every ARN"),
-            pytest.param("*", "", YES, YES, id="lone star matches the empty string"),
-            pytest.param(ROLE, ROLE, YES, YES, id="no wildcard is plain equality"),
-            pytest.param(ROLE, ROLE.upper(), NO, NO, id="ARNs are case sensitive"),
-            pytest.param(BUCKET + "/*", BUCKET, NO, NO, id="the literal part must be there"),
-            pytest.param(BUCKET + "/*.txt", BUCKET + "/a.txt.bak", NO, NO, id="suffix must match"),
+            pytest.param("*", LOG_STREAM, YES, YES, YES, id="lone star matches every ARN"),
+            pytest.param("*", "", YES, YES, YES, id="lone star matches the empty string"),
+            pytest.param(
+                "arn:aws:logs:**", LOG_STREAM, YES, YES, YES, id="stars that end the pattern"
+            ),
+            pytest.param(
+                "arn:aws:logs:*?",
+                LOG_STREAM,
+                YES,
+                YES,
+                MAYBE,
+                id="under Deny a question mark at the end is not the star that was recorded",
+            ),
+            pytest.param(ROLE, ROLE, YES, YES, YES, id="no wildcard is plain equality"),
+            pytest.param(ROLE, ROLE.upper(), NO, NO, NO, id="ARNs are case sensitive"),
+            pytest.param(BUCKET + "/*", BUCKET, NO, NO, NO, id="the literal part must be there"),
+            pytest.param(
+                BUCKET + "/*.txt", BUCKET + "/a.txt.bak", NO, NO, NO, id="suffix must match"
+            ),
             pytest.param(
                 "arn:aws:dynamodb:us-*:table/orders",
                 "arn:aws:dynamodb:eu-west-1:123456789012:table/orders",
                 NO,
                 NO,
-                id="what no reading matches is no match in either element",
+                NO,
+                id="what no reading matches is no match in any place",
             ),
             pytest.param(
-                BUCKET + "/a*", BUCKET + "/a*", YES, YES, id="a star in the ARN is a character"
+                BUCKET + "/a*", BUCKET + "/a*", YES, YES, YES, id="a star in the ARN is a character"
             ),
             pytest.param(
-                BUCKET + "/a", BUCKET + "/*", NO, NO, id="a star in the ARN is no wildcard"
+                BUCKET + "/a", BUCKET + "/*", NO, NO, NO, id="a star in the ARN is no wildcard"
             ),
         ],
     )
-    def test_match(self, pattern: str, arn: str, expected: Tri, excluded: Tri) -> None:
+    def test_match(self, pattern: str, arn: str, expected: Tri, excluded: Tri, denied: Tri) -> None:
         assert match_arn(pattern, arn) is expected
         assert reference_match(pattern, arn) is (expected is YES)
         assert match_arn(pattern, arn, not_resource=True) is excluded
         assert reference_exclusion_match(pattern, arn) is excluded
+        assert match_arn(pattern, arn, deny=True) is denied
+        assert reference_deny_match(pattern, arn) is denied
+        # A NotResource element is read by its own rule under either effect
+        assert match_arn(pattern, arn, not_resource=True, deny=True) is excluded
 
     @pytest.mark.parametrize(
-        ("not_resource", "segment", "colon_follows", "expected"),
+        ("not_resource", "deny", "segment", "colon_follows", "final_star", "expected"),
         [
-            pytest.param(False, 0, True, True, id="Resource: before a later colon"),
-            pytest.param(False, 4, False, True, id="Resource: in the last segment before the name"),
-            pytest.param(False, 5, None, True, id="Resource: in the resource part"),
-            pytest.param(False, None, None, True, id="Resource: whatever is hidden"),
-            pytest.param(True, 5, True, True, id="NotResource: in the resource part"),
-            pytest.param(True, 9, None, True, id="NotResource: past it nothing changes"),
-            pytest.param(True, 0, False, True, id="NotResource: no colon follows"),
-            pytest.param(True, None, False, True, id="NotResource: none follows a hidden place"),
-            pytest.param(True, 0, True, None, id="NotResource: a colon follows, sources disagree"),
-            pytest.param(True, 4, True, None, id="NotResource: also in the account segment"),
-            pytest.param(True, 2, None, None, id="NotResource: unresolved text may hold a colon"),
-            pytest.param(True, None, True, None, id="NotResource: hidden place, colon follows"),
-            pytest.param(True, None, None, None, id="NotResource: nothing known"),
+            pytest.param(False, False, 0, True, False, True, id="Allow: before a later colon"),
+            pytest.param(False, False, 4, False, False, True, id="Allow: in the account segment"),
+            pytest.param(False, False, 5, None, False, True, id="Allow: in the resource part"),
+            pytest.param(False, False, None, None, False, True, id="Allow: whatever is hidden"),
+            pytest.param(True, False, 0, False, False, True, id="NotResource: no colon follows"),
+            pytest.param(
+                True, False, None, False, False, True, id="NotResource: none follows a hidden place"
+            ),
+            pytest.param(
+                True, False, 5, False, True, True, id="NotResource: the star that ends the pattern"
+            ),
+            pytest.param(
+                True,
+                False,
+                0,
+                True,
+                False,
+                None,
+                id="NotResource: a colon follows, sources disagree",
+            ),
+            pytest.param(
+                True, False, 4, True, False, None, id="NotResource: also in the account segment"
+            ),
+            pytest.param(
+                True,
+                False,
+                5,
+                True,
+                False,
+                None,
+                id="NotResource: in the resource part, open point 1",
+            ),
+            pytest.param(
+                True, False, 9, True, False, None, id="NotResource: past it nothing changes"
+            ),
+            pytest.param(
+                True, False, 9, None, False, None, id="NotResource: there too text may hide a colon"
+            ),
+            pytest.param(
+                True,
+                False,
+                2,
+                None,
+                False,
+                None,
+                id="NotResource: unresolved text may hold a colon",
+            ),
+            pytest.param(
+                True, False, None, True, False, None, id="NotResource: hidden place, colon follows"
+            ),
+            pytest.param(True, False, None, None, False, None, id="NotResource: nothing known"),
+            pytest.param(
+                True, True, 5, True, False, None, id="NotResource under Deny: the same rule"
+            ),
+            pytest.param(
+                True, True, 0, False, False, True, id="NotResource under Deny: no colon follows"
+            ),
+            pytest.param(
+                True,
+                True,
+                0,
+                True,
+                True,
+                None,
+                id="NotResource under Deny: the effect adds nothing",
+            ),
+            pytest.param(
+                False, True, 5, False, True, True, id="Deny: the star that ends the pattern"
+            ),
+            pytest.param(False, True, 0, False, True, True, id="Deny: wherever that is"),
+            pytest.param(False, True, None, False, True, True, id="Deny: also at a hidden place"),
+            pytest.param(
+                False, True, 5, False, False, None, id="Deny: no colon follows, open point 2"
+            ),
+            pytest.param(False, True, 5, True, False, None, id="Deny: in the resource part"),
+            pytest.param(False, True, 0, True, False, None, id="Deny: before a later colon"),
+            pytest.param(False, True, 2, None, False, None, id="Deny: before unresolved text"),
+            pytest.param(False, True, None, None, False, None, id="Deny: nothing known"),
         ],
     )
     def test_rule_function(
         self,
         not_resource: bool,
+        deny: bool,
         segment: int | None,
         colon_follows: bool | None,
+        final_star: bool,
         expected: bool | None,
     ) -> None:
-        assert arn_wildcard_crosses_colon(not_resource, segment, colon_follows) is expected
+        crosses = arn_wildcard_crosses_colon(
+            not_resource, segment, colon_follows, deny=deny, final_star=final_star
+        )
+        assert crosses is expected
+
+    def test_the_rule_reads_an_allow_resource_pattern_unless_told_otherwise(self) -> None:
+        # The two keyword arguments default to the place with one reading
+        assert arn_wildcard_crosses_colon(False, 0, True) is True
+        assert arn_wildcard_crosses_colon(True, 0, True) is None
 
     def test_a_not_resource_pattern_is_undecided_only_where_a_wildcard_has_to_cross(self) -> None:
         # The common shapes answer for certain: the wildcards meet no colon
@@ -374,6 +532,85 @@ class TestArnColonRule:
         odd = "arn:aws:iam::1:2:role/admin-1"
         assert match_arn(guard, odd, not_resource=True) is MAYBE
         assert match_arn(guard, odd) is YES
+
+    def test_a_deny_pattern_is_undecided_only_where_a_wildcard_has_to_cross(self) -> None:
+        # The same for the Resource pattern of a Deny statement
+        guard = "arn:aws:iam::*:role/admin-*"
+        assert match_arn(guard, "arn:aws:iam::123456789012:role/admin-1", deny=True) is YES
+        assert match_arn(guard, ROLE, deny=True) is NO
+        assert match_arn(guard, "arn:aws:iam::1:2:role/admin-1", deny=True) is MAYBE
+        # The star that ends the pattern is the one crossing the recording shows
+        assert match_arn(guard, "arn:aws:iam::123456789012:role/admin-1:x", deny=True) is YES
+        assert match_arn(
+            "arn:aws:iam::*:role/admin-?", "arn:aws:iam::1:role/admin-:", deny=True
+        ) is (MAYBE)
+
+    @pytest.mark.parametrize(
+        ("pattern", "arn"),
+        [
+            pytest.param(
+                "arn:aws:lambda:us-east-1:123456789012:function:*:prod",
+                "arn:aws:lambda:us-east-1:123456789012:function:a:b:prod",
+                id="open point 1: a star in the resource part that a colon follows",
+            ),
+            pytest.param(
+                "arn:aws:lambda:us-east-1:123456789012:function:a?b:prod",
+                "arn:aws:lambda:us-east-1:123456789012:function:a:b:prod",
+                id="open point 1: a question mark there",
+            ),
+        ],
+    )
+    def test_where_the_two_readings_of_not_resource_differ_the_answer_is_maybe(
+        self, pattern: str, arn: str
+    ) -> None:
+        # "Only when no colon follows" says no match, "or in the resource part" says
+        # match, and no recorded case tells which: neither is taken, in either
+        # direction and under either effect
+        assert not reference_match(pattern, arn, narrow=True)
+        assert reference_match(pattern, arn)
+        for deny in (False, True):
+            assert match_arn(pattern, arn, not_resource=True, deny=deny) is MAYBE
+        # No proof of a cover either way: not that the pattern takes the ARN in, and
+        # not that an exclusion of the ARN takes in all the pattern matches
+        assert not arn_covers(pattern, arn, outer_not_resource=True)
+        assert arns_overlap(pattern, arn, first_not_resource=True)
+
+    @pytest.mark.parametrize(
+        ("pattern", "arn"),
+        [
+            pytest.param(
+                "arn:aws:dynamodb:us-*:table/orders", DYNAMO, id="a star that ends a segment"
+            ),
+            pytest.param(
+                "arn:aws:dynamodb:us-east-1?123456789012:table/orders",
+                DYNAMO,
+                id="a question mark for a colon",
+            ),
+            pytest.param(
+                "arn:aws:dynamodb:us-east-1*123456789012:table/orders",
+                DYNAMO,
+                id="a star inside a segment",
+            ),
+            pytest.param(
+                "arn:aws:s3:::bucket/*.txt",
+                "arn:aws:s3:::bucket/a:b.txt",
+                id="in the resource part",
+            ),
+        ],
+    )
+    def test_where_a_deny_wildcard_has_to_cross_a_colon_the_answer_is_maybe(
+        self, pattern: str, arn: str
+    ) -> None:
+        # Open point 2: read like an Allow the Deny covers the ARN, read as narrowly
+        # as the recording allows it does not
+        assert reference_match(pattern, arn)
+        assert not reference_match(pattern, arn, narrow=True, deny=True)
+        assert match_arn(pattern, arn) is YES
+        assert match_arn(pattern, arn, deny=True) is MAYBE
+        # Neither proven to cover the ARN nor proven to miss it
+        assert not arn_covers(pattern, arn, outer_deny=True)
+        assert arn_covers(pattern, arn)
+        assert arns_overlap(pattern, arn)
 
 
 # A reference to text that AWS generates: it holds no wildcard and no policy variable
@@ -727,65 +964,163 @@ class TestArnPatternAgainstPattern:
             )
 
     @pytest.mark.parametrize(
-        ("outer", "inner", "outer_excludes", "inner_excludes", "covers"),
+        ("outer", "inner", "outer_place", "inner_place", "covers"),
         [
             pytest.param(
                 "arn:aws:iam::12?4:role/a",
                 "arn:aws:iam::12?4:role/a",
-                True,
-                True,
+                EXCLUDED,
+                EXCLUDED,
                 False,
                 id="a wildcard of undecided reach does not prove that a pattern covers itself",
             ),
             pytest.param(
                 "arn:aws:iam::12?4:role/a",
                 "arn:aws:iam::1234:role/a",
-                True,
-                True,
+                EXCLUDED,
+                EXCLUDED,
                 True,
                 id="but it covers text without a colon",
             ),
             pytest.param(
                 "arn:aws:iam::*:role/a",
                 "arn:aws:iam::12*:role/a",
-                True,
-                False,
+                EXCLUDED,
+                ALLOWED,
                 False,
                 id="a NotResource star before a colon does not cover a Resource star",
             ),
             pytest.param(
                 "arn:aws:iam::*:role/a",
                 "arn:aws:iam::12*:role/a",
-                False,
-                True,
+                ALLOWED,
+                EXCLUDED,
                 True,
                 id="a Resource star covers a NotResource star however that is read",
             ),
             pytest.param(
                 "arn:aws:s3:*",
                 "arn:aws:s3:::bucket/*",
-                True,
-                False,
+                EXCLUDED,
+                ALLOWED,
                 True,
                 id="a NotResource star that no colon follows covers like any other",
             ),
             pytest.param(
-                "arn:aws:logs:us-east-1:1:log-group:*:x",
+                "arn:aws:logs:us-east-1:1:log-group:*",
                 "arn:aws:logs:us-east-1:1:log-group:a:b:x",
-                True,
-                True,
+                EXCLUDED,
+                EXCLUDED,
                 True,
                 id="and so does one in the resource part",
             ),
+            pytest.param(
+                "arn:aws:logs:us-east-1:1:log-group:*:x",
+                "arn:aws:logs:us-east-1:1:log-group:a:b:x",
+                EXCLUDED,
+                EXCLUDED,
+                False,
+                id="but not one there that a colon follows: open point 1",
+            ),
+            pytest.param(
+                "arn:aws:logs:us-east-1:1:log-group:*:x",
+                "arn:aws:logs:us-east-1:1:log-group:ab:x",
+                EXCLUDED,
+                EXCLUDED,
+                True,
+                id="which still covers text that asks it for no colon",
+            ),
+            pytest.param(
+                "arn:aws:s3:*",
+                "arn:aws:s3:::bucket/*",
+                DENIED,
+                ALLOWED,
+                True,
+                id="a Deny star that ends the pattern covers like any other",
+            ),
+            pytest.param(
+                "arn:aws:s3:*",
+                "arn:aws:s3:::bucket/*",
+                DENIED,
+                EXCLUDED,
+                True,
+                id="also what a NotResource pattern matches at its widest",
+            ),
+            pytest.param(
+                "arn:aws:iam::*:role/a",
+                "arn:aws:iam::12*:role/a",
+                DENIED,
+                ALLOWED,
+                False,
+                id="a Deny star before a colon does not cover an Allow star: open point 2",
+            ),
+            pytest.param(
+                "arn:aws:iam::*:role/a",
+                "arn:aws:iam::12*:role/a",
+                ALLOWED,
+                DENIED,
+                True,
+                id="an Allow star covers a Deny star however that is read",
+            ),
+            pytest.param(
+                "arn:aws:iam::*:role/a",
+                "arn:aws:iam::1234:role/a",
+                DENIED,
+                ALLOWED,
+                True,
+                id="a Deny star covers text that asks it for no colon",
+            ),
+            pytest.param(
+                "arn:aws:iam::12?4:role/a",
+                "arn:aws:iam::12?4:role/a",
+                DENIED,
+                DENIED,
+                False,
+                id="between two Deny patterns the narrow one must hold the wide one",
+            ),
+            pytest.param(
+                "arn:aws:s3:::b/*x",
+                "arn:aws:s3:::b/a:x",
+                DENIED,
+                ALLOWED,
+                False,
+                id="a Deny star that no colon follows is not the one that ends the pattern",
+            ),
+            pytest.param(
+                "arn:aws:s3:::b/*x",
+                "arn:aws:s3:::b/a:x",
+                EXCLUDED,
+                ALLOWED,
+                True,
+                id="where a NotResource star is known to cross",
+            ),
         ],
     )
-    def test_covers_between_the_two_elements(
-        self, outer: str, inner: str, outer_excludes: bool, inner_excludes: bool, covers: bool
+    def test_covers_between_the_places_a_pattern_can_stand_in(
+        self,
+        outer: str,
+        inner: str,
+        outer_place: tuple[bool, bool],
+        inner_place: tuple[bool, bool],
+        covers: bool,
     ) -> None:
         proven = arn_covers(
-            outer, inner, outer_not_resource=outer_excludes, inner_not_resource=inner_excludes
+            outer,
+            inner,
+            outer_not_resource=outer_place[0],
+            inner_not_resource=inner_place[0],
+            outer_deny=outer_place[1],
+            inner_deny=inner_place[1],
         )
         assert proven is covers
+        # A proof never contradicts the reference: narrowest outside, widest inside
+        if proven and "*" not in inner and "?" not in inner:
+            assert reference_match(outer, inner, narrow=outer_place != ALLOWED, deny=outer_place[1])
+
+    def test_a_not_resource_element_is_read_alike_under_either_effect(self) -> None:
+        outer, inner = "arn:aws:s3:::b/*x", "arn:aws:s3:::b/a:x"
+        assert arn_covers(outer, inner, outer_not_resource=True, outer_deny=True)
+        assert not arn_covers(outer, inner, outer_deny=True)
 
 
 class TestTextsEqual:
@@ -1028,25 +1363,59 @@ PREFIX = st.sampled_from(["", ":::::"])
 FILLERS = ["", "a", "b", ":", "/", "ab", "a:b", "::", "*", "?", "a*", ":*:"]
 
 
-@cache
-def language(prefix: str, pattern: str, narrow: bool = False) -> frozenset[str]:
-    """The short texts a pattern matches when both follow ``prefix``.
+PLACES = st.sampled_from([ALLOWED, EXCLUDED, DENIED])
+Place = tuple[bool, bool]
 
-    ``narrow`` asks for the narrowest reading of a ``NotResource`` pattern;
-    without it the pattern is read as in a ``Resource`` element, which is also
-    the widest reading of a ``NotResource`` pattern.
+
+def stands(place: Place) -> dict[str, bool]:
+    """The keyword arguments that tell the matcher where a pattern stands."""
+    return {"not_resource": place[0], "deny": place[1]}
+
+
+def candidate_readings(place: Place) -> list[dict[str, bool]]:
+    """Every way the colon rule may turn out to read a pattern at ``place``.
+
+    Each is a set of arguments of ``reference_match``. The Resource pattern of
+    an Allow statement has one reading. A NotResource pattern has the narrowest
+    one, the one that also crosses in the resource part (open point 1) and the
+    widest. The Resource pattern of a Deny statement may be read in any of
+    those ways, or as narrowly as the recording proves (open point 2).
     """
+    wide: dict[str, bool] = {}
+    if place == ALLOWED:
+        return [wide]
+    excluded = [{"narrow": True}, {"narrow": True, "resource_part": True}, wide]
+    return excluded if place[0] else [{"narrow": True, "deny": True}, *excluded]
+
+
+@cache
+def _language(prefix: str, pattern: str, reading: tuple[tuple[str, bool], ...]) -> frozenset[str]:
     return frozenset(
-        text for text in SHORT if reference_match(prefix + pattern, prefix + text, narrow=narrow)
+        text for text in SHORT if reference_match(prefix + pattern, prefix + text, **dict(reading))
     )
 
 
-def readings(pattern: str, text: str, not_resource: bool) -> set[bool]:
-    """What every reading of a pattern says about a text: one for Resource, two for NotResource."""
-    answers = {reference_match(pattern, text)}
-    if not_resource:
-        answers.add(reference_match(pattern, text, narrow=True))
-    return answers
+def language(prefix: str, pattern: str, **reading: bool) -> frozenset[str]:
+    """The short texts a pattern matches when both follow ``prefix``.
+
+    Without arguments every wildcard matches any character: the one reading of
+    the Resource pattern of an Allow statement and the widest reading of every
+    other pattern. ``reading`` picks another one, see ``reference_match``.
+    """
+    return _language(prefix, pattern, tuple(sorted(reading.items())))
+
+
+def narrowest(prefix: str, pattern: str, place: Place) -> frozenset[str]:
+    """The short texts a pattern at ``place`` matches under its narrowest reading."""
+    return language(prefix, pattern, **candidate_readings(place)[0])
+
+
+def readings(pattern: str, text: str, place: Place) -> set[bool]:
+    """What the narrowest and the widest reading of a pattern at ``place`` say about a text."""
+    return {
+        reference_match(pattern, text),
+        reference_match(pattern, text, **candidate_readings(place)[0]),
+    }
 
 
 class TestAgainstReference:
@@ -1055,9 +1424,23 @@ class TestAgainstReference:
     def test_arn_match_equals_the_reference(self, pattern: str, text: str) -> None:
         expected = YES if reference_match(pattern, text) else NO
         assert match_arn(pattern, text) is expected
-        assert match_arn(pattern, text, not_resource=True) is reference_exclusion_match(
-            pattern, text
-        )
+        excluded = reference_exclusion_match(pattern, text)
+        assert match_arn(pattern, text, not_resource=True) is excluded
+        assert match_arn(pattern, text, not_resource=True, deny=True) is excluded
+        assert match_arn(pattern, text, deny=True) is reference_deny_match(pattern, text)
+
+    @PROPERTY
+    @given(PATTERN, TEXT, PLACES)
+    def test_the_answer_is_maybe_exactly_where_the_candidate_readings_differ(
+        self, pattern: str, text: str, place: Place
+    ) -> None:
+        # YES only when every reading matches, NO only when none does. The readings
+        # in between the narrowest and the widest never decide: they lie between
+        answers = {
+            reference_match(pattern, text, **reading) for reading in candidate_readings(place)
+        }
+        verdict = match_arn(pattern, text, **stands(place))
+        assert verdict is (MAYBE if len(answers) == 2 else YES if answers == {True} else NO)
 
     @PROPERTY
     @given(PATTERN, st.data())
@@ -1073,6 +1456,7 @@ class TestAgainstReference:
         # No wildcard was given a colon, so every reading matches
         assert match_arn(pattern, text) is YES
         assert match_arn(pattern, text, not_resource=True) is YES
+        assert match_arn(pattern, text, deny=True) is YES
 
     @PROPERTY
     @given(PATTERN, st.data())
@@ -1089,6 +1473,7 @@ class TestAgainstReference:
         )
         assert match_arn(pattern, text) is YES
         assert match_arn(pattern, text, not_resource=True) is not NO
+        assert match_arn(pattern, text, deny=True) is not NO
 
     @PROPERTY
     @given(st.text(alphabet="aB:*?", max_size=8), st.text(alphabet="Ab:", max_size=8))
@@ -1108,33 +1493,39 @@ class TestAgainstReference:
         if arn_covers(prefix + first, prefix + second):
             assert two <= one
 
-    @settings(parent=PROPERTY, max_examples=60)
-    @given(PREFIX, SHORT_PATTERN, SHORT_PATTERN, st.booleans(), st.booleans())
-    def test_overlap_and_cover_hold_under_every_reading_of_a_not_resource_pattern(
-        self, prefix: str, first: str, second: str, first_excludes: bool, second_excludes: bool
+    @settings(parent=PROPERTY, max_examples=120)
+    @given(PREFIX, SHORT_PATTERN, SHORT_PATTERN, PLACES, PLACES)
+    def test_overlap_and_cover_hold_under_every_reading_of_a_pattern(
+        self, prefix: str, first: str, second: str, first_place: Place, second_place: Place
     ) -> None:
         outer, inner = prefix + first, prefix + second
-        # Overlap is judged by the widest reading of each, which is the Resource one
+        # Overlap is judged by the widest reading of each, which is that of an Allow
+        # statement's Resource pattern, whatever the effect
         met = arns_overlap(
-            outer, inner, first_not_resource=first_excludes, second_not_resource=second_excludes
+            outer, inner, first_not_resource=first_place[0], second_not_resource=second_place[0]
         )
         assert met is bool(language(prefix, first) & language(prefix, second))
         # A cover is proven for the narrowest outside and the widest inside
         if arn_covers(
-            outer, inner, outer_not_resource=first_excludes, inner_not_resource=second_excludes
+            outer,
+            inner,
+            outer_not_resource=first_place[0],
+            inner_not_resource=second_place[0],
+            outer_deny=first_place[1],
+            inner_deny=second_place[1],
         ):
-            assert language(prefix, second) <= language(prefix, first, narrow=first_excludes)
+            assert language(prefix, second) <= narrowest(prefix, first, first_place)
 
     @PROPERTY
-    @given(PREFIX, SHORT_PATTERN, SHORT_PATTERN, st.text(alphabet="ab:", max_size=5), st.booleans())
+    @given(PREFIX, SHORT_PATTERN, SHORT_PATTERN, st.text(alphabet="ab:", max_size=5), PLACES)
     def test_unresolved_pattern_text_never_contradicts_a_verdict(
-        self, prefix: str, before: str, after: str, text: str, not_resource: bool
+        self, prefix: str, before: str, after: str, text: str, place: Place
     ) -> None:
         pattern = PolicyValue.of(prefix + before, Unresolved(), after)
         outcomes: set[bool] = set()
         for filler in FILLERS:
-            outcomes |= readings(prefix + before + filler + after, prefix + text, not_resource)
-        verdict = match_arn(pattern, prefix + text, not_resource=not_resource)
+            outcomes |= readings(prefix + before + filler + after, prefix + text, place)
+        verdict = match_arn(pattern, prefix + text, **stands(place))
         assert verdict is not YES
         if verdict is NO:
             assert outcomes == {False}
@@ -1145,17 +1536,17 @@ class TestAgainstReference:
         SHORT_PATTERN,
         st.text(alphabet="ab:", max_size=3),
         st.text("ab:", max_size=3),
-        st.booleans(),
+        PLACES,
     )
     def test_unresolved_arn_text_never_contradicts_a_verdict(
-        self, prefix: str, pattern: str, before: str, after: str, not_resource: bool
+        self, prefix: str, pattern: str, before: str, after: str, place: Place
     ) -> None:
         arn = PolicyValue.of(prefix + before, Unresolved(), after)
         literal = [filler for filler in FILLERS if "*" not in filler and "?" not in filler]
         outcomes: set[bool] = set()
         for filler in literal:
-            outcomes |= readings(prefix + pattern, prefix + before + filler + after, not_resource)
-        verdict = match_arn(prefix + pattern, arn, not_resource=not_resource)
+            outcomes |= readings(prefix + pattern, prefix + before + filler + after, place)
+        verdict = match_arn(prefix + pattern, arn, **stands(place))
         if verdict is YES:
             assert outcomes == {True}
         if verdict is NO:
@@ -1169,7 +1560,7 @@ class TestAgainstReference:
         st.text(alphabet="ab:", max_size=5),
         st.sampled_from([0, 1, 2]),
         st.booleans(),
-        st.booleans(),
+        PLACES,
     )
     def test_a_pattern_unknown_with_a_colon_count_never_contradicts_a_verdict(
         self,
@@ -1179,7 +1570,7 @@ class TestAgainstReference:
         text: str,
         colons: int,
         literal: bool,
-        not_resource: bool,
+        place: Place,
     ) -> None:
         # The count is of the characters of the unknown text. Text that is not
         # literal may be a wildcard: "*" holds no colon and matches "a:b". Its
@@ -1194,8 +1585,8 @@ class TestAgainstReference:
         ]
         outcomes: set[bool] = set()
         for filler in fillers:
-            outcomes |= readings(prefix + before + filler + after, prefix + text, not_resource)
-        verdict = match_arn(pattern, prefix + text, not_resource=not_resource)
+            outcomes |= readings(prefix + before + filler + after, prefix + text, place)
+        verdict = match_arn(pattern, prefix + text, **stands(place))
         assert verdict is not YES
         if verdict is NO:
             assert outcomes <= {False}
@@ -1207,17 +1598,17 @@ class TestAgainstReference:
         st.text(alphabet="ab:", max_size=3),
         st.text("ab:", max_size=3),
         st.sampled_from([0, 1, 2]),
-        st.booleans(),
+        PLACES,
     )
     def test_an_arn_unknown_with_a_colon_count_never_contradicts_a_verdict(
-        self, prefix: str, pattern: str, before: str, after: str, colons: int, not_resource: bool
+        self, prefix: str, pattern: str, before: str, after: str, colons: int, place: Place
     ) -> None:
         arn = PolicyValue.of(prefix + before, Unresolved("X", colons=colons), after)
         fillers = [f for f in FILLERS if f.count(":") == colons and not has_wildcard(f)]
         outcomes: set[bool] = set()
         for filler in fillers:
-            outcomes |= readings(prefix + pattern, prefix + before + filler + after, not_resource)
-        verdict = match_arn(prefix + pattern, arn, not_resource=not_resource)
+            outcomes |= readings(prefix + pattern, prefix + before + filler + after, place)
+        verdict = match_arn(prefix + pattern, arn, **stands(place))
         if verdict is YES:
             assert outcomes <= {True}
         if verdict is NO:
@@ -1233,7 +1624,7 @@ class TestAgainstReference:
         st.sampled_from([None, 0, 1]),
         st.booleans(),
         st.booleans(),
-        st.booleans(),
+        PLACES,
     )
     def test_a_reference_shared_by_a_pattern_and_an_arn_never_contradicts_a_verdict(
         self,
@@ -1245,7 +1636,7 @@ class TestAgainstReference:
         colons: int | None,
         pattern_literal: bool,
         arn_literal: bool,
-        not_resource: bool,
+        place: Place,
     ) -> None:
         # One reference is one text: a promise made on either side holds for both
         literal = pattern_literal or arn_literal
@@ -1266,16 +1657,16 @@ class TestAgainstReference:
             outcomes |= readings(
                 prefix + before + filler + after,
                 prefix + arn_before + filler + arn_after,
-                not_resource,
+                place,
             )
-        verdict = match_arn(pattern, arn, not_resource=not_resource)
+        verdict = match_arn(pattern, arn, **stands(place))
         if verdict is YES:
             # Text that may be a policy variable does not match its own characters
             assert literal and outcomes <= {True}
         if verdict is NO:
             assert outcomes <= {False}
 
-    @PROPERTY
+    @settings(parent=PROPERTY, max_examples=400)
     @given(
         PREFIX,
         st.one_of(SHORT_PATTERN, st.sampled_from(["*:", ":::::", "a:*:"])),
@@ -1284,14 +1675,22 @@ class TestAgainstReference:
         SHORT_PATTERN,
         st.sampled_from([None, 0, 1]),
         st.booleans(),
-        st.booleans(),
-        st.booleans(),
+        PLACES,
+        PLACES,
     )
     # In a NotResource element, with "?" for the unknown, ":::::?" matches six
     # colons and "*:?" read narrowly does not
-    @example("", "*:", "", ":::::", "", None, False, True, True)
-    @example("", "*:", "", ":::::", "", 0, False, True, True)
-    @example("", "*:", "", ":::::", "", None, False, True, False)
+    @example("", "*:", "", ":::::", "", None, False, EXCLUDED, EXCLUDED)
+    @example("", "*:", "", ":::::", "", 0, False, EXCLUDED, EXCLUDED)
+    @example("", "*:", "", ":::::", "", None, False, EXCLUDED, ALLOWED)
+    # With "*" for the unknown, "a:*" ends in the star that a Deny lets cross and
+    # "a:**" read narrowly lets only its last star cross: still the same texts.
+    # With "?" for it, "?" before the end of "a:?*" stops at a colon in one reading
+    @example("", "a:", "*", "a:", "", None, False, DENIED, DENIED)
+    @example("", "", "", "", "", None, False, DENIED, ALLOWED)
+    @example("", "", "", "", "", None, False, ALLOWED, DENIED)
+    @example("", "", "", "", "", None, False, DENIED, EXCLUDED)
+    @example(":::::", "", ":*", "", ":a", None, False, EXCLUDED, EXCLUDED)
     def test_a_shared_unknown_never_proves_a_cover_that_some_text_breaks(
         self,
         prefix: str,
@@ -1301,14 +1700,19 @@ class TestAgainstReference:
         other_after: str,
         colons: int | None,
         literal: bool,
-        outer_excludes: bool,
-        inner_excludes: bool,
+        outer_place: Place,
+        inner_place: Place,
     ) -> None:
         shared = Unresolved("X", colons=colons, literal=literal)
         outer = PolicyValue.of(prefix + before, shared, after)
         inner = PolicyValue.of(prefix + other_before, shared, other_after)
         if not arn_covers(
-            outer, inner, outer_not_resource=outer_excludes, inner_not_resource=inner_excludes
+            outer,
+            inner,
+            outer_not_resource=outer_place[0],
+            inner_not_resource=inner_place[0],
+            outer_deny=outer_place[1],
+            inner_deny=inner_place[1],
         ):
             return
         for filler in FILLERS:
@@ -1318,21 +1722,20 @@ class TestAgainstReference:
             ):
                 continue
             outside, inside = before + filler + after, other_before + filler + other_after
-            if outer_excludes and inner_excludes:
-                # Two NotResource patterns are read by one rule, whichever it is
-                for narrow in (True, False):
-                    assert language(prefix, inside, narrow) <= language(prefix, outside, narrow), (
-                        filler,
-                        narrow,
-                    )
+            if outer_place == inner_place:
+                # Two patterns at one place are read by one rule, whichever it is
+                for reading in candidate_readings(outer_place):
+                    held = language(prefix, outside, **reading)
+                    assert language(prefix, inside, **reading) <= held, (filler, reading)
             else:
                 # The narrowest reading outside has to hold what the widest inside matches
-                assert language(prefix, inside) <= language(prefix, outside, outer_excludes), filler
+                assert language(prefix, inside) <= narrowest(prefix, outside, outer_place), filler
 
 
 # Patterns for the set comparisons: plain text, wildcards at either end and in
 # the middle, references, and the patterns that match everything or nothing known
 REFERENCE = Unresolved("Bucket.Arn", colons=5, literal=True, node=True)
+TYPED_NAME = PolicyValue.of("arn:aws:s3:::", Unresolved("Name"))
 SET_PATTERNS: list[PolicyValue | str] = [
     "*",
     "**",
@@ -1353,7 +1756,7 @@ SET_PATTERNS: list[PolicyValue | str] = [
     PolicyValue.of(REFERENCE),
     PolicyValue.of(REFERENCE, "/*"),
     PolicyValue.of(REFERENCE, "/x"),
-    PolicyValue.of("arn:aws:s3:::", Unresolved("Name")),
+    TYPED_NAME,
     PolicyValue.unresolved(),
 ]
 PATTERN_LISTS = st.lists(st.sampled_from(SET_PATTERNS), max_size=4)
@@ -1361,25 +1764,36 @@ PATTERN_LISTS = st.lists(st.sampled_from(SET_PATTERNS), max_size=4)
 
 class TestArnSets:
     @PROPERTY
-    @given(PATTERN_LISTS, PATTERN_LISTS, st.booleans(), st.booleans())
+    @given(PATTERN_LISTS, PATTERN_LISTS, PLACES, PLACES)
+    # Typed text is not known to reach alike in an Allow and in a Deny pattern, so
+    # the place of each set has to reach the comparison of every pair
+    @example([TYPED_NAME], [TYPED_NAME], ALLOWED, DENIED)
+    @example([TYPED_NAME], [TYPED_NAME], DENIED, ALLOWED)
+    @example([TYPED_NAME], [TYPED_NAME], DENIED, DENIED)
+    @example([TYPED_NAME], [TYPED_NAME], EXCLUDED, DENIED)
     def test_two_sets_answer_what_their_pairs_answer(
         self,
         outer: list[PolicyValue | str],
         inner: list[PolicyValue | str],
-        outer_excludes: bool,
-        inner_excludes: bool,
+        outer_place: Place,
+        inner_place: Place,
     ) -> None:
-        wide = ArnSet(outer, not_resource=outer_excludes)
-        narrow = ArnSet(inner, not_resource=inner_excludes)
+        wide = ArnSet(outer, **stands(outer_place))
+        narrow = ArnSet(inner, **stands(inner_place))
 
         def covers(one: PolicyValue | str, other: PolicyValue | str) -> bool:
             return arn_covers(
-                one, other, outer_not_resource=outer_excludes, inner_not_resource=inner_excludes
+                one,
+                other,
+                outer_not_resource=outer_place[0],
+                inner_not_resource=inner_place[0],
+                outer_deny=outer_place[1],
+                inner_deny=inner_place[1],
             )
 
         def overlaps(one: PolicyValue | str, other: PolicyValue | str) -> bool:
             return arns_overlap(
-                one, other, first_not_resource=outer_excludes, second_not_resource=inner_excludes
+                one, other, first_not_resource=outer_place[0], second_not_resource=inner_place[0]
             )
 
         covered = all(any(covers(o, p) for o in outer) for p in inner)
@@ -1387,7 +1801,10 @@ class TestArnSets:
         assert arn_set_covers(wide, narrow) is covered
         assert arn_sets_overlap(wide, narrow) is overlap
         assert arn_sets_overlap(narrow, wide) is overlap
-        everything = any(arn_covers(o, "*", outer_not_resource=outer_excludes) for o in outer)
+        everything = any(
+            arn_covers(o, "*", outer_not_resource=outer_place[0], outer_deny=outer_place[1])
+            for o in outer
+        )
         assert wide.everything is everything
 
     def test_plain_text_is_found_by_lookup_and_counted_once(self) -> None:
@@ -1395,6 +1812,26 @@ class TestArnSets:
         assert prepared.literals == frozenset({BUCKET})
         assert len(prepared) == 3 and not prepared.everything
         assert len(ArnSet([])) == 0 and not ArnSet([])
+
+    @pytest.mark.parametrize(
+        ("pattern", "everything"),
+        [
+            pytest.param("*", True, id="a star"),
+            pytest.param("***", True, id="stars only"),
+            pytest.param("?", False, id="a question mark is one character, not any text"),
+            pytest.param("??", False, id="two are two characters"),
+            pytest.param("?*", False, id="a question mark and a star need one character"),
+            pytest.param("*?*", False, id="also between stars"),
+        ],
+    )
+    def test_only_stars_match_everything(self, pattern: str, everything: bool) -> None:
+        prepared = ArnSet([pattern])
+        assert prepared.everything is everything
+        # What the flag stands for: every text, the empty one and unresolved ones included
+        assert (match_arn(pattern, "") is YES) is everything
+        assert (
+            arn_set_covers(prepared, ArnSet([BUCKET, "", PolicyValue.unresolved()])) is everything
+        )
 
     def test_an_empty_set_is_covered_by_anything_and_overlaps_nothing(self) -> None:
         empty, star = ArnSet([]), ArnSet(["*"])
@@ -1455,39 +1892,57 @@ class TestWhatTheColonCountMeans:
         assert match_arn(guard, unknown) is YES
 
     def test_the_count_of_literal_text_places_what_follows_in_a_pattern(self) -> None:
-        # Five colons before the star put it in the resource part, where a
-        # NotResource star matches a colon although another colon follows it
+        # Two NotResource patterns read typed text alike when it stands at the same
+        # place, and the segment is part of the place: open point 1 turns on it.
+        # The colons of literal text before it are counted to find the segment
+        typed = Unresolved("Typed")
+
+        def reads_alike_after(before: Unresolved) -> bool:
+            outer = PolicyValue.of(before, "/", typed, ":*")
+            inner = PolicyValue.of(before, "/", typed, ":y")
+            return arn_covers(outer, inner, outer_not_resource=True, inner_not_resource=True)
+
         whole_arn = Unresolved("Bucket.Arn", colons=5, literal=True)
-        text = PolicyValue.of(whole_arn, "/a:b:z")
-        assert match_arn(PolicyValue.of(whole_arn, "/*:z"), text, not_resource=True) is YES
-        # With none before it the star is in the first segment, where that is not settled
-        text = PolicyValue.of(PLAIN_NAME, "/a:b:z")
-        assert match_arn(PolicyValue.of(PLAIN_NAME, "/*:z"), text, not_resource=True) is MAYBE
-        assert match_arn(PolicyValue.of(PLAIN_NAME, "/*:z"), text) is YES
-        # With the count unknown the star may be anywhere
-        hidden = Unresolved("Name", literal=True)
-        pattern, text = PolicyValue.of(hidden, "/*:z"), PolicyValue.of(hidden, "/a:b:z")
-        assert match_arn(pattern, text, not_resource=True) is MAYBE
+        assert reads_alike_after(whole_arn)
+        assert reads_alike_after(PLAIN_NAME)
+        # With the count unknown the typed text may stand in any segment
+        assert not reads_alike_after(Unresolved("Name", literal=True))
+        # A star that a colon follows is undecided in every segment the count puts it
+        # in, the resource part included, and a Resource star crosses in all of them
+        for before in (whole_arn, PLAIN_NAME, Unresolved("Name", literal=True)):
+            pattern, text = PolicyValue.of(before, "/*:z"), PolicyValue.of(before, "/a:b:z")
+            assert match_arn(pattern, text, not_resource=True) is MAYBE
+            assert match_arn(pattern, text) is YES
         # A star that no colon follows matches one wherever it stands
         text = PolicyValue.of(PLAIN_NAME, "/a:bz")
         assert match_arn(PolicyValue.of(PLAIN_NAME, "/*z"), text, not_resource=True) is YES
 
     def test_the_count_of_text_that_may_be_a_wildcard_or_a_variable_places_nothing(self) -> None:
         # "${aws:PrincipalTag/x}" holds one colon and its value may hold any number,
-        # so the characters of typed text do not say where a later star stands
-        typed = Unresolved("Typed", colons=5)
-        outer = PolicyValue.of(typed, "/*:x")
+        # so the characters of typed text do not say where what follows it stands
+        typed, later = Unresolved("Typed", colons=5), Unresolved("Later")
 
         def excluded_covers(one: PolicyValue, other: PolicyValue) -> bool:
             return arn_covers(one, other, outer_not_resource=True, inner_not_resource=True)
 
+        outer = PolicyValue.of(typed, "/*:x")
         assert excluded_covers(outer, PolicyValue.of(typed, "/ab:x")) is True
         assert excluded_covers(outer, PolicyValue.of(typed, "/a:b:x")) is False
-        # Text that stands for itself puts the star in the resource part
+        after_typed = (
+            PolicyValue.of(typed, "/", later, ":*"),
+            PolicyValue.of(typed, "/", later, ":y"),
+        )
+        assert not excluded_covers(*after_typed)
+        # Text that stands for itself, with the same count, does place what follows
         whole = Unresolved("Typed", colons=5, literal=True)
-        assert excluded_covers(PolicyValue.of(whole, "/*:x"), PolicyValue.of(whole, "/a:b:x"))
-        # In a Resource element the place of a star says nothing about its reach
+        after_whole = (
+            PolicyValue.of(whole, "/", later, ":*"),
+            PolicyValue.of(whole, "/", later, ":y"),
+        )
+        assert excluded_covers(*after_whole)
+        # In the Resource element of an Allow statement place says nothing about reach
         assert arn_covers(outer, PolicyValue.of(typed, "/a:b:x")) is True
+        assert arn_covers(*after_typed)
 
     def test_text_that_follows_a_not_resource_wildcard_may_hide_a_colon(self) -> None:
         # Whether a colon follows decides the reach of a NotResource wildcard
@@ -1602,15 +2057,55 @@ class TestWhatASharedReferenceProves:
         assert not covers(PolicyValue.of("a:", name, name), PolicyValue.of("a:", name, name))
         hidden = Unresolved("H")
         assert not covers(PolicyValue.of(hidden, ":", name), PolicyValue.of(hidden, ":", name))
-        # Five colons are enough for the resource part, and more are no other place
-        assert covers(PolicyValue.of("a:b:c:d:e:*", name), PolicyValue.of("a:b:c:d:e:f:", name))
-        # In a Resource pattern the text reaches as in the resource part of a NotResource one
-        late = PolicyValue.of("a:b:c:d:e:", name)
-        assert arn_covers(PolicyValue.of("*", name), late, inner_not_resource=True)
-        assert arn_covers(late, PolicyValue.of("a:b:c:d:e:", name), outer_not_resource=True)
-        # Before that its reach in a NotResource pattern is not known to be the same
-        early = PolicyValue.of("a:", name)
-        assert not arn_covers(early, early, outer_not_resource=True)
+        # Followed by a reference, also one that holds no colon and no wildcard: what
+        # comes right after the text is not known, so neither is the place
+        counted = Unresolved("L", colons=0, literal=True)
+        before_reference = PolicyValue.of("a:", name, counted)
+        assert not covers(before_reference, before_reference)
+        assert arn_covers(before_reference, before_reference)
+        # A star before the text is not known to have no colon after it, in the
+        # resource part either, so it does not take the colon of "f:"
+        assert not covers(PolicyValue.of("a:b:c:d:e:*", name), PolicyValue.of("a:b:c:d:e:f:", name))
+        assert covers(PolicyValue.of("a:b:c:d:e:*", name), PolicyValue.of("a:b:c:d:e:f", name))
+        # A Resource pattern of an Allow statement has one reading and a NotResource
+        # pattern two, in every segment (open point 1): the text is not known to
+        # reach alike in both, neither early nor late in the pattern
+        late, early = PolicyValue.of("a:b:c:d:e:", name), PolicyValue.of("a:", name)
+        for value in (late, early):
+            assert not arn_covers(value, value, outer_not_resource=True)
+            assert not arn_covers(value, value, inner_not_resource=True)
+        assert not arn_covers(PolicyValue.of("*", name), late, inner_not_resource=True)
+        # Text that stands for itself reaches alike wherever it is read
+        for value in (PolicyValue.of("a:b:c:d:e:", plain), PolicyValue.of("a:", plain)):
+            assert arn_covers(value, value, outer_not_resource=True)
+            assert arn_covers(value, value, inner_not_resource=True)
+
+    def test_between_deny_and_allow_patterns_it_covers_only_when_it_stands_for_itself(self) -> None:
+        # The Resource pattern of a Deny statement has two readings (open point 2), so
+        # typed text is not known to reach in it as it does in an Allow statement
+        name, plain = Unresolved("X"), Unresolved("X", literal=True)
+        for written in (PolicyValue.of(name), PolicyValue.of("a:b:c:d:e:", name, "/*")):
+            assert arn_covers(written, written)
+            assert not arn_covers(written, written, outer_deny=True)
+            assert not arn_covers(written, written, inner_deny=True)
+            # Two Deny patterns are read by one rule, whichever it is
+            assert arn_covers(written, written, outer_deny=True, inner_deny=True)
+        # ... but not when the text ends one pattern and not the other: a star that
+        # ends the text ends the pattern only in the first
+        ends, goes_on = PolicyValue.of("a:", name), PolicyValue.of("a:", name, "*")
+        assert arn_covers(goes_on, ends)
+        assert not arn_covers(goes_on, ends, outer_deny=True, inner_deny=True)
+        # A Deny pattern and a NotResource pattern are read by different rules
+        both = PolicyValue.of("a:", name, "/*")
+        assert not arn_covers(both, both, outer_deny=True, inner_not_resource=True)
+        assert not arn_covers(both, both, outer_not_resource=True, inner_deny=True)
+        # Text that stands for itself means the same under every reading
+        for written in (PolicyValue.of(plain), PolicyValue.of("a:b:c:d:e:", plain, "/*")):
+            assert arn_covers(written, written, outer_deny=True)
+            assert arn_covers(written, written, inner_deny=True)
+        assert arn_covers(
+            PolicyValue.of(plain, "/*"), PolicyValue.of(name, "/x:y"), outer_deny=True
+        )
 
     def test_in_an_action_a_shared_unknown_covers_wherever_it_stands(self) -> None:
         verb = Unresolved("Verb")
@@ -1663,12 +2158,13 @@ class TestDecisionsThatMutantsChanged:
 
 NODE_ARN = Unresolved("Memory.Arn", colons=5, literal=True, node=True)
 NODE_ID = Unresolved("Runtime.AgentRuntimeId", colons=0, literal=True, node=True)
+BUCKET_NAME = Unresolved("Bucket.Name", colons=0, literal=True, node=True)
 PARAMETER = Unresolved("BucketParam")
 # Pseudo parameters as a resolver marks them: literal text, and no node
 IN_PARTITION = Unresolved("AWS::Partition", colons=0, literal=True)
 IN_REGION = Unresolved("AWS::Region", colons=0, literal=True)
 IN_ACCOUNT = Unresolved("AWS::AccountId", colons=0, literal=True)
-COMPOSED = (
+RUNTIME_PREFIX = (
     "arn:",
     IN_PARTITION,
     ":bedrock-agentcore:",
@@ -1676,149 +2172,431 @@ COMPOSED = (
     ":",
     IN_ACCOUNT,
     ":runtime/",
-    NODE_ID,
 )
+COMPOSED = (*RUNTIME_PREFIX, NODE_ID)
+
+Parts = tuple[str | Unresolved, ...]
 
 
-def scope(kind: ScopeKind, reference: str = "", suffix: str = "") -> ResourceScope:
-    return ResourceScope(kind, reference, suffix)
+def value(*parts: str | Unresolved) -> PolicyValue:
+    return PolicyValue.of(*parts)
+
+
+def no_resource(kind: ScopeKind) -> ResourceScope:
+    """A scope of a kind that is about no single resource."""
+    return ResourceScope(kind)
+
+
+def literal(*parts: str | Unresolved) -> ResourceScope:
+    return ResourceScope(ScopeKind.LITERAL, resource=value(*parts))
+
+
+def exactly(node: Unresolved) -> ResourceScope:
+    """The scope of a pattern that is ``node`` and nothing else."""
+    return ResourceScope(ScopeKind.REFERENCE, node.ref, resource=value(node))
+
+
+def in_text(before: Parts, node: Unresolved, after: Parts) -> ResourceScope:
+    whole = value(*before, node, *after)
+    return ResourceScope(
+        ScopeKind.REFERENCE_IN_TEXT, node.ref, value(*before), value(*after), whole
+    )
+
+
+def below(before: Parts, node: Unresolved, after: Parts) -> ResourceScope:
+    named = value(*before, node)
+    return ResourceScope(
+        ScopeKind.REFERENCE_SUBRESOURCES, node.ref, value(*before), value(*after), named
+    )
+
+
+EVERYTHING, GLOB, UNKNOWN = (
+    no_resource(ScopeKind.EVERYTHING),
+    no_resource(ScopeKind.GLOB),
+    no_resource(ScopeKind.UNKNOWN),
+)
+SQS = "arn:aws:sqs:us-east-1:111122223333:"
 
 
 class TestClassifyResource:
     @pytest.mark.parametrize(
         ("pattern", "expected"),
         [
-            pytest.param("*", scope(ScopeKind.EVERYTHING), id="a lone star is everything"),
-            pytest.param("**", scope(ScopeKind.EVERYTHING), id="two stars are one"),
-            pytest.param(BUCKET + "/*", scope(ScopeKind.GLOB), id="a star is a glob"),
-            pytest.param(BUCKET + "/?", scope(ScopeKind.GLOB), id="a question mark is a glob"),
-            pytest.param("arn:*", scope(ScopeKind.GLOB), id="nearly everything is still a glob"),
-            pytest.param(ROLE, scope(ScopeKind.LITERAL), id="an ARN without a wildcard"),
-            pytest.param("", scope(ScopeKind.LITERAL), id="empty text names nothing else"),
+            pytest.param("*", EVERYTHING, id="a lone star is everything"),
+            pytest.param("**", EVERYTHING, id="two stars are one"),
+            pytest.param(BUCKET + "/*", GLOB, id="a star is a glob"),
+            pytest.param(BUCKET + "/?", GLOB, id="a question mark is a glob"),
+            pytest.param("?", GLOB, id="a question mark alone is one character, not everything"),
+            pytest.param("arn:*", GLOB, id="nearly everything is still a glob"),
+            pytest.param(ROLE, literal(ROLE), id="an ARN without a wildcard"),
+            pytest.param("", literal(), id="empty text names nothing else"),
+            pytest.param(PolicyValue(), literal(), id="a value without segments is empty text"),
+            pytest.param(value(NODE_ARN), exactly(NODE_ARN), id="one node attribute"),
             pytest.param(
-                PolicyValue.of(NODE_ARN),
-                scope(ScopeKind.REFERENCE, "Memory.Arn"),
-                id="one node attribute",
+                value(BUCKET_NAME),
+                exactly(BUCKET_NAME),
+                id="one node attribute, whatever it holds: a name is no ARN, which the kind "
+                "does not judge",
             ),
             pytest.param(
-                PolicyValue.of(NODE_ARN, "/*"),
-                scope(ScopeKind.REFERENCE_SUFFIX, "Memory.Arn", "/*"),
+                value("", NODE_ARN, ""),
+                exactly(NODE_ARN),
+                id="empty text around the reference is no text",
+            ),
+            pytest.param(
+                value(NODE_ARN, "/*"),
+                below((), NODE_ARN, ("/*",)),
                 id="a node attribute and a sub-resource glob",
             ),
             pytest.param(
-                PolicyValue.of(NODE_ARN, "/records/1"),
-                scope(ScopeKind.REFERENCE_SUFFIX, "Memory.Arn", "/records/1"),
-                id="a node attribute and a literal suffix",
-            ),
-            pytest.param(
-                PolicyValue.of(NODE_ARN, ":*"),
-                scope(ScopeKind.REFERENCE_SUFFIX, "Memory.Arn", ":*"),
+                value(NODE_ARN, ":*"),
+                below((), NODE_ARN, (":*",)),
                 id="a colon separates a sub-resource too",
             ),
             pytest.param(
-                PolicyValue.of(NODE_ARN, "*"),
-                scope(ScopeKind.GLOB),
-                id="a star right after the node also matches its namesakes",
+                value(NODE_ARN, "/records/?"),
+                below((), NODE_ARN, ("/records/?",)),
+                id="the wildcard may come late in the suffix and be a question mark",
             ),
             pytest.param(
-                PolicyValue.of(NODE_ARN, "-backup"),
-                scope(ScopeKind.UNKNOWN),
-                id="text right after the node names some other resource",
+                value("arn:aws:s3:::", BUCKET_NAME, "/*"),
+                below(("arn:aws:s3:::",), BUCKET_NAME, ("/*",)),
+                id="text before the reference, and a sub-resource glob after it",
             ),
             pytest.param(
-                PolicyValue.of(*COMPOSED),
-                scope(ScopeKind.REFERENCE, "Runtime.AgentRuntimeId"),
+                value(*COMPOSED, "/runtime-endpoint/*"),
+                below(RUNTIME_PREFIX, NODE_ID, ("/runtime-endpoint/*",)),
+                id="an ARN put together from pseudo parameters, and a sub-resource glob",
+            ),
+            pytest.param(
+                value(NODE_ARN, "/", IN_REGION, "/*"),
+                below((), NODE_ARN, ("/", IN_REGION, "/*")),
+                id="a literal reference in the sub-resource glob",
+            ),
+            pytest.param(
+                value(NODE_ARN, "/records/1"),
+                in_text((), NODE_ARN, ("/records/1",)),
+                id="a suffix: a node attribute and a literal sub-resource",
+            ),
+            pytest.param(
+                value(NODE_ARN, "-backup"),
+                in_text((), NODE_ARN, ("-backup",)),
+                id="a suffix: text right after the node names some other resource",
+            ),
+            pytest.param(
+                value(NODE_ARN, "/"),
+                in_text((), NODE_ARN, ("/",)),
+                id="a suffix: a separator and nothing after it is text, not a glob",
+            ),
+            pytest.param(
+                value(SQS, BUCKET_NAME),
+                in_text((SQS,), BUCKET_NAME, ()),
+                id="a prefix: a queue that is called like the bucket is not the bucket",
+            ),
+            pytest.param(
+                value("arn:aws:s3:::logs-", BUCKET_NAME),
+                in_text(("arn:aws:s3:::logs-",), BUCKET_NAME, ()),
+                id="a prefix: another bucket whose name ends like this one",
+            ),
+            pytest.param(
+                value("arn:aws:s3:::", BUCKET_NAME),
+                in_text(("arn:aws:s3:::",), BUCKET_NAME, ()),
+                id="a prefix: the ARN of the bucket itself is written the same way",
+            ),
+            pytest.param(
+                value("x", NODE_ARN, "y"),
+                in_text(("x",), NODE_ARN, ("y",)),
+                id="a prefix and a suffix",
+            ),
+            pytest.param(
+                value(*COMPOSED),
+                in_text(RUNTIME_PREFIX, NODE_ID, ()),
                 id="an ARN put together from pseudo parameters and a node id",
             ),
             pytest.param(
-                PolicyValue.of(*COMPOSED, "/runtime-endpoint/*"),
-                scope(ScopeKind.REFERENCE_SUFFIX, "Runtime.AgentRuntimeId", "/runtime-endpoint/*"),
-                id="such an ARN and a sub-resource glob",
+                value(NODE_ARN, "/", IN_REGION),
+                in_text((), NODE_ARN, ("/", IN_REGION)),
+                id="a literal reference after the node is text",
             ),
             pytest.param(
-                PolicyValue.of("arn:aws:logs:", IN_REGION, ":", IN_ACCOUNT, ":log-group:/aws/x"),
-                scope(ScopeKind.LITERAL),
+                value(IN_REGION, NODE_ARN),
+                in_text((IN_REGION,), NODE_ARN, ()),
+                id="and so is one before it, with no known text at all",
+            ),
+            pytest.param(
+                value("arn:aws:logs:", IN_REGION, ":", IN_ACCOUNT, ":log-group:/aws/x"),
+                literal("arn:aws:logs:", IN_REGION, ":", IN_ACCOUNT, ":log-group:/aws/x"),
                 id="pseudo parameters alone leave a literal ARN",
             ),
             pytest.param(
-                PolicyValue.of("arn:aws:logs:", IN_REGION, ":", IN_ACCOUNT, ":*"),
-                scope(ScopeKind.GLOB),
+                value("arn:aws:logs:", IN_REGION, ":", IN_ACCOUNT, ":*"),
+                GLOB,
                 id="pseudo parameters and a star are a glob",
             ),
             pytest.param(
-                PolicyValue.of("arn:aws:s3:::*", NODE_ID),
-                scope(ScopeKind.GLOB),
-                id="a wildcard before the node",
+                value(NODE_ARN, "*"), GLOB, id="a star right after the node matches its namesakes"
+            ),
+            pytest.param(value(NODE_ARN, "?"), GLOB, id="and so does a question mark"),
+            pytest.param(
+                value(NODE_ARN, "-x/*"),
+                GLOB,
+                id="text and then a sub-resource glob is below some other resource",
             ),
             pytest.param(
-                PolicyValue.of(NODE_ARN, "/", NODE_ID),
-                scope(ScopeKind.UNKNOWN),
-                id="two node attributes",
+                value(NODE_ARN, IN_REGION, "/*"),
+                GLOB,
+                id="a reference right after the node is not known to be a separator",
+            ),
+            pytest.param(value("arn:aws:s3:::*", NODE_ID), GLOB, id="a wildcard before the node"),
+            pytest.param(value("*", NODE_ARN, "*"), GLOB, id="a node inside a wildcard"),
+            pytest.param(value("*", NODE_ARN), GLOB, id="a node after a wildcard"),
+            pytest.param(value("?", NODE_ARN, "/*"), GLOB, id="a wildcard before and a glob after"),
+            pytest.param(value(NODE_ARN, "/", NODE_ID), UNKNOWN, id="two node attributes"),
+            pytest.param(value(NODE_ARN, NODE_ARN), UNKNOWN, id="the same node attribute twice"),
+            pytest.param(
+                value(NODE_ARN, "/", NODE_ID, "/*"),
+                UNKNOWN,
+                id="two node attributes and a glob: not about one node",
             ),
             pytest.param(
-                PolicyValue.of(NODE_ARN, "/", IN_REGION),
-                scope(ScopeKind.UNKNOWN),
-                id="a reference after the node",
+                value("*", NODE_ARN, "/", NODE_ID), UNKNOWN, id="two node attributes after a star"
             ),
+            pytest.param(PolicyValue.unresolved(), UNKNOWN, id="nothing known"),
+            pytest.param(value(PARAMETER), UNKNOWN, id="a parameter"),
             pytest.param(
-                PolicyValue.of(NODE_ARN, "/", IN_REGION, "/*"),
-                scope(ScopeKind.GLOB),
-                id="a reference and a star after the node",
-            ),
-            pytest.param(PolicyValue.unresolved(), scope(ScopeKind.UNKNOWN), id="nothing known"),
-            pytest.param(PolicyValue.of(PARAMETER), scope(ScopeKind.UNKNOWN), id="a parameter"),
-            pytest.param(
-                PolicyValue.of(PARAMETER, "/*"),
-                scope(ScopeKind.UNKNOWN),
+                value(PARAMETER, "/*"),
+                UNKNOWN,
                 id="a parameter may hold a wildcard, so no glob is claimed either",
             ),
+            pytest.param(value(NODE_ARN, "/", PARAMETER), UNKNOWN, id="a parameter after the node"),
+            pytest.param(value(PARAMETER, NODE_ARN), UNKNOWN, id="a parameter before the node"),
             pytest.param(
-                PolicyValue.of(NODE_ARN, "/", PARAMETER),
-                scope(ScopeKind.UNKNOWN),
-                id="a parameter after the node",
-            ),
-            pytest.param(
-                PolicyValue.of(Unresolved("Memory.Arn", node=True)),
-                scope(ScopeKind.UNKNOWN),
+                value(Unresolved("Memory.Arn", node=True)),
+                UNKNOWN,
                 id="a node attribute that is not known to be literal",
             ),
             pytest.param(
-                PolicyValue.of(Unresolved(literal=True, node=True)),
-                scope(ScopeKind.UNKNOWN),
+                value(Unresolved(literal=True, node=True)),
+                UNKNOWN,
                 id="a node attribute without a name",
+            ),
+            pytest.param(
+                value("arn:aws:s3:::", Unresolved(literal=True)),
+                UNKNOWN,
+                id="a literal reference without a name",
             ),
         ],
     )
     def test_kinds(self, pattern: PolicyValue | str, expected: ResourceScope) -> None:
         assert classify_resource(pattern) == expected
 
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            pytest.param(value(SQS, BUCKET_NAME), id="a prefix"),
+            pytest.param(value(BUCKET_NAME, "-archive"), id="a suffix"),
+            pytest.param(value("arn:aws:s3:::logs-", BUCKET_NAME, "-archive"), id="both"),
+            pytest.param(value(BUCKET_NAME, NODE_ID), id="two references"),
+            pytest.param(value(BUCKET_NAME, "/", BUCKET_NAME), id="the same reference twice"),
+            pytest.param(value("*", BUCKET_NAME, "*"), id="a reference inside a wildcard"),
+            pytest.param(value(BUCKET_NAME, "*"), id="a reference before a wildcard"),
+            pytest.param(value(BUCKET_NAME, "/*"), id="a reference and a sub-resource glob"),
+            pytest.param(value(IN_REGION, BUCKET_NAME), id="a reference after a literal one"),
+            pytest.param(value(BUCKET_NAME, PARAMETER), id="a reference before a parameter"),
+            pytest.param(value(" ", BUCKET_NAME), id="a reference after one space"),
+        ],
+    )
+    def test_a_pattern_that_holds_a_reference_is_not_taken_for_the_reference(
+        self, pattern: PolicyValue
+    ) -> None:
+        # What the reviewer found: REFERENCE for "contains a reference to the node"
+        found = classify_resource(pattern)
+        assert found.kind is not ScopeKind.REFERENCE
+        assert found != classify_resource(value(BUCKET_NAME))
+        # The text beside the reference is kept, or no reference is named at all
+        if found.reference:
+            assert found.prefix.segments or found.suffix.segments
+            assert value(*found.prefix.segments, BUCKET_NAME, *found.suffix.segments) == pattern
+
+    def test_only_a_pattern_that_is_one_reference_and_nothing_else_is_a_reference(self) -> None:
+        for node in (NODE_ARN, NODE_ID, BUCKET_NAME):
+            for pattern in (value(node), value("", node), value(node, ""), value("", node, "")):
+                found = classify_resource(pattern)
+                assert found == exactly(node)
+                assert not found.prefix.segments and not found.suffix.segments
+                assert found.resource == value(node)
+
+    def test_the_resource_of_a_scope_is_what_the_pattern_is_confined_to(self) -> None:
+        # One text: the pattern matches it and nothing longer
+        for pattern in (value(ROLE), value(NODE_ARN), value(SQS, BUCKET_NAME), value(*COMPOSED)):
+            named = classify_resource(pattern).resource
+            assert named == pattern
+            assert match_arn(pattern, named) is YES
+            assert match_arn(pattern, value(*named.segments, "/x")) is not YES
+        # What lies below one text: the pattern takes nothing that does not start with
+        # that text and the separator, and it does not take the text itself
+        for pattern in (value(NODE_ARN, "/*"), value("arn:aws:s3:::", BUCKET_NAME, ":a*")):
+            found = classify_resource(pattern)
+            assert found.kind is ScopeKind.REFERENCE_SUBRESOURCES and found.resource is not None
+            separator = str(found.suffix)[0]
+            assert arn_covers(value(*found.resource.segments, separator, "*"), pattern)
+            assert not arn_covers(pattern, found.resource)
+            assert value(*found.resource.segments, *found.suffix.segments) == pattern
+        for pattern in ("*", BUCKET + "/*", value(NODE_ARN, "*"), value(PARAMETER)):
+            assert classify_resource(pattern).resource is None
+
     def test_a_policy_variable_is_unknown(self) -> None:
         statement = {"Effect": "Allow", "Action": "s3:*", "Resource": BUCKET + "/${aws:username}/*"}
         parsed = parse_policy({"Version": "2012-10-17", "Statement": [statement]})
         (resource,) = parsed.statements[0].resources or ()
-        assert classify_resource(resource) == scope(ScopeKind.UNKNOWN)
+        assert classify_resource(resource) == UNKNOWN
 
     def test_a_scope_is_a_value(self) -> None:
         assert len({classify_resource("*"), classify_resource("**"), classify_resource(ROLE)}) == 2
+        assert classify_resource(value(*COMPOSED)) == classify_resource(value(*COMPOSED))
+        assert len({classify_resource(value(SQS, BUCKET_NAME)), exactly(BUCKET_NAME)}) == 2
         with pytest.raises(AttributeError):
             classify_resource("*").kind = ScopeKind.GLOB  # type: ignore[misc]
 
     def test_the_kind_is_a_plain_string(self) -> None:
-        assert ScopeKind.REFERENCE_SUFFIX.value == "reference_suffix"
+        assert ScopeKind.REFERENCE_SUBRESOURCES.value == "reference_subresources"
         assert {kind.value for kind in ScopeKind} == {
             "everything",
             "glob",
-            "reference",
-            "reference_suffix",
             "literal",
+            "reference",
+            "reference_in_text",
+            "reference_subresources",
             "unknown",
         }
+
+    @pytest.mark.parametrize(
+        ("build", "says"),
+        [
+            pytest.param(
+                lambda: ResourceScope(
+                    ScopeKind.REFERENCE, "N.Arn", prefix=value("arn:"), resource=value("x")
+                ),
+                "is the reference and nothing else",
+                id="a reference with a prefix",
+            ),
+            pytest.param(
+                lambda: ResourceScope(
+                    ScopeKind.REFERENCE, "N.Arn", suffix=value("/x"), resource=value("x")
+                ),
+                "is the reference and nothing else",
+                id="a reference with a suffix",
+            ),
+            pytest.param(
+                lambda: ResourceScope(ScopeKind.REFERENCE, resource=value(NODE_ARN)),
+                "has to name its reference",
+                id="a reference without a name",
+            ),
+            pytest.param(
+                lambda: ResourceScope(ScopeKind.REFERENCE, "N.Arn"),
+                "names a resource exactly when it is confined to one",
+                id="a reference without the resource it names",
+            ),
+            pytest.param(
+                lambda: ResourceScope(ScopeKind.GLOB, resource=value("arn:*")),
+                "names a resource exactly when it is confined to one",
+                id="a glob that names one resource",
+            ),
+            pytest.param(
+                lambda: ResourceScope(ScopeKind.GLOB, "N.Arn"),
+                "has no reference and no text around one",
+                id="a glob with a reference",
+            ),
+            pytest.param(
+                lambda: ResourceScope(ScopeKind.UNKNOWN, suffix=value("/*")),
+                "has no reference and no text around one",
+                id="an unknown with a suffix",
+            ),
+            pytest.param(
+                lambda: ResourceScope(ScopeKind.LITERAL, prefix=value("a"), resource=value("a")),
+                "has no reference and no text around one",
+                id="a literal with a prefix",
+            ),
+            pytest.param(
+                lambda: ResourceScope(ScopeKind.REFERENCE_IN_TEXT, "N.Arn", resource=value("a")),
+                "has text before or after its reference",
+                id="a reference in no text",
+            ),
+            pytest.param(
+                lambda: ResourceScope(
+                    ScopeKind.REFERENCE_IN_TEXT, "N.Arn", suffix=value("/*"), resource=value("a")
+                ),
+                "has no wildcard",
+                id="a reference in text with a wildcard after it",
+            ),
+            pytest.param(
+                lambda: ResourceScope(
+                    ScopeKind.REFERENCE_IN_TEXT, "N.Arn", prefix=value("*"), resource=value("a")
+                ),
+                "has no wildcard before its reference",
+                id="a reference in text with a wildcard before it",
+            ),
+            pytest.param(
+                lambda: ResourceScope(
+                    ScopeKind.REFERENCE_SUBRESOURCES,
+                    "N.Arn",
+                    prefix=value("?"),
+                    suffix=value("/*"),
+                    resource=value("a"),
+                ),
+                "has no wildcard before its reference",
+                id="sub-resources with a wildcard before the reference",
+            ),
+            pytest.param(
+                lambda: ResourceScope(
+                    ScopeKind.REFERENCE_SUBRESOURCES,
+                    "N.Arn",
+                    suffix=value("*"),
+                    resource=value("a"),
+                ),
+                "has a suffix that starts with / or : and holds a wildcard",
+                id="sub-resources without a separator",
+            ),
+            pytest.param(
+                lambda: ResourceScope(
+                    ScopeKind.REFERENCE_SUBRESOURCES,
+                    "N.Arn",
+                    suffix=value("/x"),
+                    resource=value("a"),
+                ),
+                "has a suffix that starts with / or : and holds a wildcard",
+                id="sub-resources without a wildcard",
+            ),
+            pytest.param(
+                lambda: ResourceScope(
+                    ScopeKind.REFERENCE_SUBRESOURCES, "N.Arn", resource=value("a")
+                ),
+                "has a suffix that starts with / or : and holds a wildcard",
+                id="sub-resources without a suffix",
+            ),
+            pytest.param(
+                lambda: ResourceScope(
+                    ScopeKind.REFERENCE_SUBRESOURCES,
+                    "N.Arn",
+                    suffix=value(IN_REGION, "/*"),
+                    resource=value("a"),
+                ),
+                "has a suffix that starts with / or : and holds a wildcard",
+                id="sub-resources whose suffix starts with a reference",
+            ),
+        ],
+    )
+    def test_a_scope_that_contradicts_its_kind_cannot_be_built(
+        self, build: Callable[[], ResourceScope], says: str
+    ) -> None:
+        with pytest.raises(ValueError, match=says):
+            build()
 
     @PROPERTY
     @given(
         st.lists(
             st.sampled_from(
-                ["arn:aws:s3:::", "a", "/", ":", "/*", "*", "?", NODE_ARN, NODE_ID, IN_REGION]
+                ["arn:aws:s3:::", "a", "/", ":", "/*", "*", "?", "", NODE_ARN, NODE_ID, IN_REGION]
                 + [PARAMETER]
             ),
             max_size=5,
@@ -1827,6 +2605,7 @@ class TestClassifyResource:
     def test_the_kind_agrees_with_the_matcher(self, parts: list[str | Unresolved]) -> None:
         pattern = PolicyValue.of(*parts)
         found = classify_resource(pattern)
+        nodes = [part for part in parts if isinstance(part, Unresolved) and part.node]
         if found.kind is ScopeKind.EVERYTHING:
             assert all(
                 match_arn(pattern, arn) is YES for arn in (ROLE, "", PolicyValue.of(PARAMETER))
@@ -1835,18 +2614,35 @@ class TestClassifyResource:
             assert has_wildcard(pattern)
         elif found.kind is ScopeKind.UNKNOWN:
             assert not pattern.is_known
+        elif found.kind is ScopeKind.LITERAL:
+            assert not nodes and not has_wildcard(pattern)
         else:
-            # One resource, or the sub-resources of one: the anchor is in the pattern
-            named = [part.ref for part in parts if isinstance(part, Unresolved) and part.node]
-            if found.kind is ScopeKind.LITERAL:
-                assert not named and not has_wildcard(pattern)
-            else:
-                assert named == [found.reference]
-                assert str(pattern).endswith(f"<{found.reference}>{found.suffix}")
-            if not has_wildcard(pattern):
-                # Without a wildcard a pattern matches the text it spells, and only that
-                assert match_arn(pattern, pattern) is YES
-                assert match_arn(pattern, PolicyValue.of(*pattern.segments, "x")) is not YES
+            # The three kinds with a reference: it is the one node of the pattern, and
+            # the text around it is all the rest of the pattern, in order
+            (node,) = nodes
+            assert found.reference == node.ref
+            around = (*found.prefix.segments, node, *found.suffix.segments)
+            assert PolicyValue(around) == pattern
+        # A pattern is taken for a reference only when it is that reference and no
+        # other text: never when anything, known or not, stands beside it
+        exact = len(pattern.segments) == 1 and len(nodes) == 1
+        assert (found.kind is ScopeKind.REFERENCE) is exact
+        if found.kind is ScopeKind.REFERENCE_IN_TEXT:
+            assert len(pattern.segments) > 1 and not has_wildcard(pattern)
+        if found.kind is ScopeKind.REFERENCE_SUBRESOURCES:
+            assert has_wildcard(found.suffix) and not has_wildcard(found.prefix)
+            assert str(found.suffix)[0] in "/:"
+        if found.resource is None:
+            assert found.kind in (ScopeKind.EVERYTHING, ScopeKind.GLOB, ScopeKind.UNKNOWN)
+        elif found.kind is ScopeKind.REFERENCE_SUBRESOURCES:
+            # Everything the pattern matches starts with the resource and the separator
+            separator = str(found.suffix)[0]
+            assert arn_covers(PolicyValue.of(*found.resource.segments, separator, "*"), pattern)
+        else:
+            # Without a wildcard a pattern matches the text it spells, and only that
+            assert found.resource == pattern and not has_wildcard(pattern)
+            assert match_arn(pattern, pattern) is YES
+            assert match_arn(pattern, PolicyValue.of(*pattern.segments, "x")) is not YES
 
 
 ADVERSARIAL = st.text(alphabet="*?a:", max_size=MAX_PATTERN_LENGTH)

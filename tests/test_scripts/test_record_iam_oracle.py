@@ -1302,6 +1302,73 @@ class TestRecord:
             record(fixture_dir)
         assert aws.operations() == ["sts get-caller-identity"]
 
+    @pytest.mark.parametrize(
+        ("preflight", "stops"),
+        [
+            pytest.param(
+                error("x", "The config profile (oracle-test) could not be found", format="bare"),
+                oracle.AwsRefusedError,
+                id="a refusal, as when the login cache is somewhere the child is not told about",
+            ),
+            pytest.param(error("AccessDenied"), oracle.AwsRefusedError, id="a refusal by AWS"),
+            pytest.param(
+                error("x", "Could not connect to the endpoint URL", format="bare"),
+                oracle.RetriesExhaustedError,
+                id="no connection, as behind a proxy the child is not told about",
+            ),
+            pytest.param(
+                error("ExpiredToken", "expired"),
+                oracle.SessionExpiredError,
+                id="no session, as with a login cache in another place",
+            ),
+        ],
+    )
+    def test_a_failure_the_stripped_environment_can_cause_says_what_the_child_was_given(
+        self,
+        aws: FakeAws,
+        fixture_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        preflight: dict[str, Any],
+        stops: type[Exception],
+    ) -> None:
+        # The same command typed by hand gets the whole environment of the shell and
+        # may well succeed, so the message must not send the user there unprepared
+        for name in ("AWS_REGION", "AWS_CONFIG_FILE", *NEVER_PASSED_ON):
+            monkeypatch.setenv(name, f"value-of-{name}")
+        put_cases(fixture_dir, few(SMALL[0]))
+        aws.plan(preflight=preflight)
+        with pytest.raises(stops) as stopped:
+            run_record(fixture_dir, sleep=lambda seconds: None, jitter=lambda: 0.5)
+        said = str(stopped.value)
+        assert "run the aws command yourself" not in said
+        assert "minimal environment and without a terminal" in said
+        assert oracle.environment_note() in said
+        # It names every variable the child gets, and the value of none
+        for name in (*PASSED_ON, *FORCED):
+            assert name in said
+        assert "value-of-" not in said
+        for secret in fake_aws.IDENTIFYING:
+            assert secret not in said
+
+    def test_the_note_names_the_variables_from_the_allowlist_itself(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A name added to the allowlist shows up in the message without another edit
+        monkeypatch.setattr(oracle, "_PASSED_ENVIRONMENT", ("PATH", "A_NEW_NAME"))
+        note = oracle.environment_note()
+        assert "gets only these: PATH, A_NEW_NAME." in note
+        assert "HOME" not in note
+        assert all(name in note for name in FORCED)
+
+    def test_a_failure_that_waiting_did_not_fix_is_not_blamed_on_the_environment(
+        self, aws: FakeAws, fixture_dir: Path
+    ) -> None:
+        put_cases(fixture_dir, few(SMALL[0]))
+        aws.plan(preflight=error("Throttling"))
+        with pytest.raises(oracle.RetriesExhaustedError) as stopped:
+            run_record(fixture_dir, sleep=lambda seconds: None, jitter=lambda: 0.5)
+        assert "minimal environment" not in str(stopped.value)
+
     def test_the_call_cap_counts_every_process(self, aws: FakeAws, fixture_dir: Path) -> None:
         put_cases(fixture_dir, few(*SMALL))
         aws.plan(error("Throttling"), "ok")

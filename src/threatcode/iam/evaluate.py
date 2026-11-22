@@ -11,6 +11,9 @@ permissions boundary and, per request, the policy attached to the resource:
   it pin the source of the request;
 - ``pass_role``: can the role hand another role to a service.
 
+``propose_assumptions`` is a helper beside them: for a pattern and an ARN that
+may match, which references would have to equal which text.
+
 Every answer carries a :class:`Certainty`, and two sets follow from it. MUST is
 what is ``definite``; MAY is everything that has any certainty at all. The
 contract, in both directions:
@@ -26,7 +29,11 @@ The rules that follow from that:
 - An Allow that depends on unresolved text is ``unknown``.
 - An explicit Deny removes a request from MAY only when it has no condition
   and provably covers the request. A Deny with a condition, or one that may
-  cover the request, caps the answer at ``conditional``.
+  cover the request, caps the answer at ``conditional``. A Deny covers a
+  request provably when its pattern matches under every reading the colon
+  rule leaves open; where the readings differ it may cover it, which is the
+  case when a wildcard of the Deny has to match a colon and is not a ``*`` at
+  the end of the pattern (``threatcode.iam.match``, the two open points).
 - A permissions boundary that cannot allow the request voids the identity
   grants. Where it can, the answer is capped at ``conditional``.
 - A policy that could not be read (``OpaquePolicy``), or that has a statement
@@ -50,26 +57,41 @@ The rules that follow from that:
 
 :class:`Premises` say what a query may take as given about unresolved
 references. A binding is a fact: its text is read in place of the reference,
-as if the policy had been written with it. An assumption is not: an answer
-that holds only when the assumptions are true is ``conditional``, never
-``definite`` and never ``unknown``, and names the assumptions it rests on.
+as if the policy had been written with it. The text may be a composed value,
+text and references together, which is how a caller says that two spellings
+of one resource are the same, for example an ARN by reference and that ARN
+written out around a name. An assumption is not a fact: an answer that holds
+only when the assumptions are true is ``conditional``, never ``definite`` and
+never ``unknown``, and names the assumptions it rests on.
+``propose_assumptions`` says which assumptions would make a pattern match an
+ARN; it proposes them and takes none.
 
 ``DECLINED`` lists what is not modeled. Each item can only take access away
 from a role (or, for KMS grants and ACLs, add access that no policy shows), so
-read ``definite`` as "allowed by the policies given".
+read ``definite`` as "allowed by the policies given". One of them is the
+account: the role and the resource are taken to be in one. ``decide`` can be
+told the account of the resource, and then answers ``definite`` only when
+that is the account of the role for certain.
 
 The work of one call is bounded by its :class:`StepBudget`, by default
-``QUERY_STEP_BUDGET`` steps: every comparison of two values costs at least one
-step, however early it is settled. A call that needs more, or that meets a
-value over the size cap, raises ``MatchLimitError`` from every function here.
-A role whose evaluation raises was not evaluated; it must not be reported as
-having no reach.
+``QUERY_STEP_BUDGET`` steps. Every question costs a step, every look at a
+policy costs a step and one more for each of its statements, and every
+comparison of two values costs at least one, however early it is settled. What
+a call has worked out once it does not work out again, but it pays for looking
+it up: a policy that is listed fifty thousand times is paid for fifty thousand
+times, although its statements are matched once. Premises are paid for by the
+entry in every reading of them, and a composed binding by the segments it
+puts together. A role may hold ``MAX_POLICIES`` policies, the permissions
+boundary included. A call that needs more steps than it has, or that meets a
+role with more policies or a value over the size cap, raises
+``MatchLimitError`` from every function here. A role whose evaluation raises
+was not evaluated; it must not be reported as having no reach.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import TypeAlias
 
@@ -89,6 +111,7 @@ from threatcode.iam.match import (
 )
 from threatcode.iam.policy import (
     MAX_PATTERN_LENGTH,
+    MAX_POLICIES,
     ConditionClause,
     Effect,
     Known,
@@ -108,7 +131,9 @@ DECLINED: tuple[str, ...] = (
     "Session policies: a policy passed when the role is assumed can narrow the session.",
     "Service-side session scoping: a service can hand a workload credentials that are "
     "narrower than the role.",
-    "Cross-account evaluation: the caller and the resource are taken to be in one account.",
+    "Cross-account evaluation: the caller and the resource are taken to be in one account. "
+    "Told the account of the resource, the evaluator answers definite only when that is the "
+    "account of the caller for certain.",
     "Condition evaluation: Condition blocks are classified, not evaluated against a request.",
     "Authorization outside IAM policies: KMS grants, Lake Formation permissions, S3 ACLs "
     "and Block Public Access, VPC endpoint policies.",
@@ -175,6 +200,10 @@ class PolicySet:
 
     ``caller`` identifies the role so that resource policies can be matched
     against it; without it only a wildcard principal is a definite match.
+
+    A role may hold ``MAX_POLICIES`` policies, ``identity`` and ``boundary``
+    counted together. A set with more can be built, but every question about
+    it raises ``MatchLimitError``: the role was not evaluated.
     """
 
     identity: tuple[PolicyDocument, ...] = ()
@@ -193,10 +222,20 @@ class Binding:
     segment then stays what it was, an unknown: text with ``${``, which is a
     policy variable or not depending on the version of the policy, and text
     with a wildcard character for a segment that is marked ``literal``.
+
+    ``text`` is plain text or a composed value: text and references in any
+    order. A composed binding says that two spellings name the same thing,
+    for example that the ARN of a bucket is ``arn:aws:s3:::`` followed by its
+    name, so that a policy written one way and a request written the other
+    compare as equal in one question. The references inside a composed value
+    are read under the same premises: one that is bound or assumed is replaced
+    in turn, and one that is not stays the unknown it is, with what its own
+    segment says of it. The rule about what is not written into a pattern
+    looks at the known text of the composed value once that is done.
     """
 
     ref: str
-    text: str
+    text: PolicyValue | str
 
 
 @dataclass(frozen=True)
@@ -205,6 +244,7 @@ class Assumption:
 
     For example "the stack is deployed to the region this policy names". An
     answer that needs it is ``conditional`` and lists it.
+    ``propose_assumptions`` finds the ones a pattern would need.
     """
 
     ref: str
@@ -221,11 +261,15 @@ class Premises:
     a request out of MAY.
 
     A reference has one text, so naming one twice, in either list, is an
-    error, as is an empty ``ref``: an anonymous reference equals nothing.
+    error, as is an empty ``ref``: an anonymous reference equals nothing. A
+    composed binding that holds its own reference, directly or through other
+    bindings, is an error too: no text is equal to itself with more around it.
     """
 
     bindings: tuple[Binding, ...] = ()
     assumptions: tuple[Assumption, ...] = ()
+    # The bindings in an order in which each comes after the ones its value holds
+    _ordered: tuple[Binding, ...] = field(default=(), init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         seen: set[str] = set()
@@ -237,6 +281,47 @@ class Premises:
             if ref in seen:
                 raise ValueError(f"reference {ref!r} is bound or assumed more than once")
             seen.add(ref)
+        object.__setattr__(self, "_ordered", _in_order(self.bindings))
+
+
+def _in_order(bindings: tuple[Binding, ...]) -> tuple[Binding, ...]:
+    """The bindings sorted so that each follows the bindings its composed value holds.
+
+    Raises:
+        ValueError: if no such order exists, because a binding holds itself.
+    """
+    by_ref = {binding.ref: binding for binding in bindings}
+    composed = {
+        binding.ref: binding.text for binding in bindings if isinstance(binding.text, PolicyValue)
+    }
+    # For each composed binding, the composed bindings it waits for, and who waits for it
+    waits: dict[str, set[str]] = {}
+    awaited: dict[str, list[str]] = {}
+    for ref, value in composed.items():
+        held = {
+            part.ref
+            for part in value.segments
+            if isinstance(part, Unresolved) and part.ref in composed
+        }
+        waits[ref] = held
+        for other in held:
+            awaited.setdefault(other, []).append(ref)
+    ready = [ref for ref, held in waits.items() if not held]
+    ordered = [binding for binding in bindings if binding.ref not in composed]
+    while ready:
+        ref = ready.pop()
+        ordered.append(by_ref[ref])
+        for waiting in awaited.get(ref, ()):
+            waits[waiting].discard(ref)
+            if not waits[waiting]:
+                ready.append(waiting)
+    if len(ordered) < len(bindings):
+        stuck = min(ref for ref, held in waits.items() if held)
+        raise ValueError(
+            f"reference {stuck!r} is bound to a value that holds itself, directly or through "
+            "other bindings"
+        )
+    return tuple(ordered)
 
 
 @dataclass(frozen=True)
@@ -255,13 +340,18 @@ class Grant:
     matched, each as strongly as the grant's certainty says: the patterns that
     produced the answer. It is empty for a grant from ``grants``, which has no
     request, for an exclusion, and for a statement without Resource. Pass a
-    pattern to ``classify_resource`` to learn whether it is scoped to one
-    resource.
+    pattern to ``classify_resource`` to learn what it is: every resource, a
+    wildcard, or one resource, and for that one the text that names it. A
+    pattern without a wildcard that matched the ARN of the request for
+    certain is that ARN and no other.
 
     ``delegated`` marks a grant made to the caller's account as a whole.
     ``limited_by`` names what capped the certainty: Deny statements, the
     permissions boundary, a policy that could not be read, or a policy that
-    was not given (an empty policy label in the resource or trust slot).
+    was not given (an empty policy label in the resource or trust slot). One
+    cap is not named here, because it is no statement and holds for every
+    grant of a decision alike: a resource that is not known to be in the
+    account of the role, which ``Decision.same_account`` reports.
     ``assumptions`` are the assumptions without which the grant would be
     ``unknown``; with them it is ``conditional``. They are the ones this grant
     needs, so two grants of one answer may name different ones.
@@ -306,6 +396,12 @@ class Decision:
     answer rests on; they are only ever given with ``conditional``. Where
     several grants hold under different assumptions these are the ones of the
     grant that needs the fewest, and each grant names its own.
+
+    ``same_account`` is None unless ``decide`` was given the account of the
+    resource. Then it says whether that is the account of the role: ``YES``
+    when both are the same text for certain, ``NO`` when they are known to
+    differ, ``MAYBE`` when that cannot be told. Unless it is ``YES`` no grant
+    of the decision is ``definite``, whatever else the grant says of itself.
     """
 
     action: str
@@ -314,6 +410,7 @@ class Decision:
     grants: tuple[Grant, ...] = ()
     denied_by: tuple[StatementRef, ...] = ()
     assumptions: tuple[Assumption, ...] = ()
+    same_account: Tri | None = None
 
     @property
     def must(self) -> bool:
@@ -348,29 +445,35 @@ class TrustDecision:
         """Whether every statement that trusts the caller pins ``key``.
 
         True when each one has a clause that limits the key to chosen values
-        and fails when the key is absent. False when at least one has no such
-        clause. None when there is no trust to judge, or when a statement
-        without such a clause has conditions that are unresolved.
+        and fails when the key is absent; ``ConditionClause.restricts`` says
+        what such a value is. A wildcard that leaves the account open is no
+        such value, and neither is text that is not known. False when at
+        least one statement has no clause on the key that could pin it. None
+        when there is no trust to judge, and when it cannot be told of some
+        statement: its clause on the key holds a value that is unresolved or
+        fixes the account under one reading of the operator only, or its
+        conditions are unresolved. Only True says that the source is pinned.
         """
         if not self.grants:
             return None
         undecided = False
         for grant in self.grants:
-            if any(clause.restricts(key) for clause in grant.conditions):
+            pins = [clause.restricts(key) for clause in grant.conditions]
+            if True in pins:
                 continue
-            if not grant.condition_unresolved:
+            if None not in pins and not grant.condition_unresolved:
                 return False
             undecided = True
         return None if undecided else True
 
     @property
     def source_account(self) -> bool | None:
-        """Whether the trust pins ``aws:SourceAccount``; see ``guarded_by``."""
+        """Whether the trust pins ``aws:SourceAccount`` to chosen accounts; see ``guarded_by``."""
         return self.guarded_by("aws:SourceAccount")
 
     @property
     def source_arn(self) -> bool | None:
-        """Whether the trust pins ``aws:SourceArn``; see ``guarded_by``."""
+        """Whether the trust pins ``aws:SourceArn`` to at least an account; see ``guarded_by``."""
         return self.guarded_by("aws:SourceArn")
 
 
@@ -411,6 +514,7 @@ def decide(
     resource: PolicyValue | str,
     *,
     resource_policy: PolicyDocument | None = None,
+    resource_account: PolicyValue | str | None = None,
     premises: Premises | None = None,
     budget: StepBudget | None = None,
 ) -> Decision:
@@ -424,23 +528,52 @@ def decide(
     role's trust policy, and for KMS the key policy. ``premises`` say what is
     known and what may be assumed about references; see :class:`Premises`.
 
+    ``resource_account`` is the account that owns the resource, as an account
+    id or a reference to one. Without it the role and the resource are taken
+    to be in one account, which is what every rule here is written for (see
+    ``DECLINED``). With it the two accounts are compared as text, under the
+    bindings of ``premises`` and not under its assumptions. Unless they are
+    the same for certain, the same id or the same reference, no grant is
+    ``definite``: a grant that would be is ``conditional``. That holds when
+    the accounts are known to differ and when it cannot be told, for instance
+    when the account of the role is not known. Across accounts AWS wants an
+    Allow on both sides, in the identity policies and in the policy of the
+    resource (recorded: ``beyond-cross-account-identity-side-only`` and
+    ``-resource-side-only`` are denied, ``-both-sides-allow`` is allowed).
+    That evaluation is not modeled: the grants are those of one account, kept
+    in MAY and out of MUST. ``Decision.same_account`` says what was found.
+
     Raises:
         ValueError: if ``action`` contains a wildcard.
         MatchLimitError: if matching exceeds a size or step limit.
     """
     _require_concrete(action)
-    target = PolicyValue.wrap(resource)
+    target = _sized(resource, "the resource")
+    owner = None
+    if resource_account is not None:
+        owner = _sized(resource_account, "the account of the resource")
     steps = budget if budget is not None else StepBudget()
     facts = premises if premises is not None else _NO_PREMISES
+    given = _documents(policies, steps, resource_policy, action)
 
     def evaluate(world: _World) -> tuple[_Found, list[StatementRef]]:
-        return _decide(world, policies, target, resource_policy)
+        return _decide(world, given, policies.caller, target)
 
-    found, denied = evaluate(_World(steps, action, facts))
+    plain = _World(steps, action, facts)
+    found, denied = evaluate(plain)
     granted, named = _supposing(found, facts, steps, action, lambda world: evaluate(world)[0])
+    same: Tri | None = None
+    if owner is not None:
+        same = _same_account(plain, policies.caller, owner)
+        if same is not Tri.YES:
+            # A rule for one account proves nothing about two
+            granted = [
+                replace(grant, certainty=_weakest(grant.certainty, Certainty.CONDITIONAL))
+                for grant in granted
+            ]
     certainty = _strongest(grant.certainty for grant in granted)
     blocked = () if granted else tuple(denied)
-    return Decision(action, target, certainty, tuple(granted), blocked, named)
+    return Decision(action, target, certainty, tuple(granted), blocked, named, same)
 
 
 def grants(
@@ -457,8 +590,9 @@ def grants(
     unconditional Deny covers its whole scope or the permissions boundary
     cannot allow any of it, and is capped at ``conditional`` when a Deny or
     the boundary may apply to part of it. Pass each pattern of
-    ``Grant.resources`` to ``classify_resource`` to tell a grant scoped to one
-    resource from a wildcard grant; ``Grant.wildcard`` is the short form.
+    ``Grant.resources`` to ``classify_resource`` to tell a grant on one
+    resource from a wildcard grant, and to get the text that names that
+    resource; ``Grant.wildcard`` is the short form.
 
     Raises:
         ValueError: if ``action`` contains a wildcard.
@@ -467,9 +601,10 @@ def grants(
     _require_concrete(action)
     steps = budget if budget is not None else StepBudget()
     facts = premises if premises is not None else _NO_PREMISES
+    given = _documents(policies, steps)
 
     def evaluate(world: _World) -> _Found:
-        return _grants(world, policies)
+        return _grants(world, given)
 
     found = evaluate(_World(steps, action, facts))
     granted, _ = _supposing(found, facts, steps, action, evaluate, each=True)
@@ -507,12 +642,15 @@ def trust(
         MatchLimitError: if matching exceeds a size or step limit.
     """
     _require_concrete(action)
+    steps = budget if budget is not None else StepBudget()
+    # Asking is work, also when the answer needs no policy
+    steps.charge()
+    _sized_caller(caller)
     if policy is None:
         not_given = Grant(_TRUST_POLICY_NOT_GIVEN, Certainty.CONDITIONAL, condition_unresolved=True)
         return TrustDecision(Certainty.CONDITIONAL, (not_given,))
-    steps = budget if budget is not None else StepBudget()
     facts = premises if premises is not None else _NO_PREMISES
-    document = _usable(policy, PolicySlot.TRUST)
+    document = _usable(policy, PolicySlot.TRUST, steps)
 
     def evaluate(world: _World) -> tuple[_Found, list[StatementRef]]:
         return _trust(world, document, caller)
@@ -569,6 +707,81 @@ def pass_role(
     return PassRoleDecision(certainty, passing, launch_action, launch_grants, trusted)
 
 
+def propose_assumptions(
+    pattern: PolicyValue | str,
+    resource: PolicyValue | str,
+    *,
+    premises: Premises | None = None,
+    budget: StepBudget | None = None,
+) -> tuple[Assumption, ...] | None:
+    """Propose the assumptions under which a ``Resource`` pattern matches an ARN for certain.
+
+    For a grant that is ``unknown`` because its pattern and the ARN of the
+    request spell something differently, one in text and the other by
+    reference: a policy names a region and an account, and the request names
+    the pseudo parameters of the stack. This says which references would have
+    to equal which text for the pattern to match: ``AWS::Region`` the region
+    the pattern names, and so on. A caller need not read that out of the
+    pattern itself.
+
+    The two values are read under ``premises``, bindings and assumptions
+    alike, and compared field by field between their colons. Where a field of
+    one is text without a wildcard and the same field of the other is one
+    reference, with or without text around it, the reference is proposed to
+    equal the part of the text that it stands for. A reference with a known
+    number of colons is held against as many fields as it spans, so a whole
+    ARN by reference is proposed to equal a whole ARN in text. A reference
+    that ``premises`` already name is not proposed again.
+
+    It only proposes. An assumption is no fact, the caller decides which of
+    them to pass on in ``Premises.assumptions``, and an answer that rests on
+    one is ``conditional`` and names it. The pattern is read as the
+    ``Resource`` pattern of an Allow statement.
+
+    Returns:
+        An empty tuple when the pattern matches as it is. Otherwise the
+        assumptions to add to ``premises``: with all of them the pattern
+        matches the ARN for certain, and without any one of them it does not.
+        None when the pattern cannot match, or when no assumptions of this
+        kind make it match: where a reference meets a wildcard, another
+        reference or nothing, there is no text to propose.
+
+    Raises:
+        MatchLimitError: if a value is over the size cap or the work exceeds
+            the step budget.
+    """
+    written = _sized(pattern, "the pattern")
+    target = _sized(resource, "the resource")
+    steps = budget if budget is not None else StepBudget()
+    facts = premises if premises is not None else _NO_PREMISES
+
+    def read(extra: tuple[Assumption, ...]) -> tuple[PolicyValue, PolicyValue]:
+        world = _World(steps, "", facts, (*facts.assumptions, *extra))
+        return world.value(written, pattern=True), world.value(target, pattern=False)
+
+    def matches(extra: tuple[Assumption, ...]) -> Tri:
+        shape, text = read(extra)
+        return match_arn(shape, text, budget=steps)
+
+    as_it_is = matches(())
+    if as_it_is is not Tri.MAYBE:
+        return () if as_it_is is Tri.YES else None
+    taken = {binding.ref for binding in facts.bindings}
+    taken.update(assumption.ref for assumption in facts.assumptions)
+    proposed = _aligned(*read(()), taken, steps)
+    if not proposed or matches(proposed) is not Tri.YES:
+        return None
+    # Leave out what the match does not need, until nothing more can go
+    shrinking = True
+    while shrinking:
+        shrinking = False
+        for candidate in proposed:
+            fewer = tuple(entry for entry in proposed if entry != candidate)
+            if matches(fewer) is Tri.YES:
+                proposed, shrinking = fewer, True
+    return proposed
+
+
 _RANK = {Certainty.UNKNOWN: 0, Certainty.CONDITIONAL: 1, Certainty.DEFINITE: 2}
 _NO_PREMISES = Premises()
 # What building one grant costs, in steps: about as much as that many comparisons
@@ -602,19 +815,36 @@ class _World:
     """One reading of the references, and what has been worked out under it.
 
     ``texts`` maps a reference to the text it is taken to have: the bindings,
-    and in a supposed world the assumptions too. Statements are read through
-    ``statement``, which puts those texts in place. What a statement's Action
-    element says about the action of the query, and its Resource patterns
-    prepared for comparison, are worked out once however often they are asked
-    for. ``used`` collects the references whose text was put in place.
+    and in a supposed world the assumptions too. A composed binding is worked
+    out when the world is made, with the texts of the references it holds
+    already in place, once as it reads in literal text and once as it reads in
+    a pattern (``patterns``), where some text is kept out. Statements are read
+    through ``statement``, which puts those texts in place. What a statement's
+    Action element says about the action of the query, and its Resource
+    patterns prepared for comparison, are worked out once however often they
+    are asked for. ``used`` collects the references whose text was put in
+    place, those inside a composed binding included.
 
     A world lives for one call. Its memory is keyed by the identity of the
     statement and keeps the statement, so an identity cannot be handed out
     again while the world is alive. What it works out it pays for from
-    ``steps``, the budget of the call.
+    ``steps``, the budget of the call, and so it does for every look at a
+    statement, remembered or not: ``statements`` charges for each statement of
+    a policy that is walked through, and ``acts`` for each time it is asked.
+    Setting a world up costs a step for each binding and assumption it reads,
+    and for a composed binding two more for each of its segments.
     """
 
-    __slots__ = ("_acts", "_scopes", "_statements", "action", "steps", "texts", "used")
+    __slots__ = (
+        "_acts",
+        "_scopes",
+        "_statements",
+        "action",
+        "patterns",
+        "steps",
+        "texts",
+        "used",
+    )
 
     def __init__(
         self,
@@ -625,8 +855,19 @@ class _World:
     ) -> None:
         self.steps = steps
         self.action = action
-        self.texts = {binding.ref: binding.text for binding in facts.bindings}
-        self.texts.update((assumption.ref, assumption.text) for assumption in assumed)
+        steps.charge(1 + len(facts.bindings) + len(assumed))
+        self.texts: dict[str, _Text] = {}
+        self.patterns: dict[str, _Text] = {}
+        for assumption in assumed:
+            self.texts[assumption.ref] = self.patterns[assumption.ref] = _plain(assumption.text)
+        # In the order of the premises a composed value finds what it holds in place
+        for binding in facts._ordered:
+            if isinstance(binding.text, str):
+                self.texts[binding.ref] = self.patterns[binding.ref] = _plain(binding.text)
+                continue
+            steps.charge(2 * len(binding.text.segments))
+            self.texts[binding.ref] = _composed(binding.text, self.texts, False, steps)
+            self.patterns[binding.ref] = _composed(binding.text, self.patterns, True, steps)
         self.used: set[str] = set()
         self._statements: dict[int, tuple[Statement, Statement]] = {}
         self._acts: dict[int, tuple[Statement, Tri]] = {}
@@ -644,6 +885,9 @@ class _World:
         character where the segment is marked ``literal``, because a pattern
         cannot spell one literally.
 
+        A composed binding is put in place as the segments it is made of,
+        with its own references read the same way before that.
+
         Raises:
             MatchLimitError: if the texts make the value larger than the cap.
                 It is raised before the value is built, so that a long text
@@ -652,25 +896,9 @@ class _World:
         if not self.texts or value.is_known:
             return value
         self.steps.charge(len(value.segments))
-        parts: list[Segment] = []
-        size = value.size
-        changed = False
-        for segment in value.segments:
-            if isinstance(segment, Unresolved):
-                text = self.texts.get(segment.ref)
-                if text is not None and not (pattern and _kept_out(text, segment)):
-                    size += len(text) - 1
-                    if size > MAX_PATTERN_LENGTH:
-                        raise MatchLimitError(
-                            f"with {segment.ref!r} in place a value is over the cap of "
-                            f"{MAX_PATTERN_LENGTH}"
-                        )
-                    parts.append(Known(text))
-                    self.used.add(segment.ref)
-                    changed = True
-                    continue
-            parts.append(segment)
-        return PolicyValue(tuple(parts)) if changed else value
+        read, used = _in_place(value, self.patterns if pattern else self.texts, pattern)
+        self.used |= used
+        return read
 
     def statement(self, statement: Statement) -> Statement:
         """The statement as this world reads it."""
@@ -714,8 +942,23 @@ class _World:
         self.steps.charge(len(arn.segments))
         return RoleCaller(arn, _account_of(arn))
 
+    def statements(self, document: PolicyDocument) -> tuple[Statement, ...]:
+        """The statements of a policy, paid for: a step for the policy and one for each.
+
+        Every walk through a policy goes through here, so a policy costs what
+        it holds each time it is looked at, however often the same one is
+        listed and whatever is remembered about its statements. The charge
+        comes first: a policy too large for what is left is not walked at all.
+        """
+        self.steps.charge(1 + _statement_count(document))
+        return () if isinstance(document, OpaquePolicy) else document.statements
+
     def acts(self, statement: Statement) -> Tri:
-        """Whether the statement's Action element applies to the action of this query."""
+        """Whether the statement's Action element applies to the action of this query.
+
+        Asking costs a step, also when the answer is remembered.
+        """
+        self.steps.charge()
         held = self._acts.get(id(statement))
         if held is not None:
             return held[1]
@@ -734,14 +977,95 @@ class _World:
         if held is not None:
             return held[1]
         read = self.statement(statement)
-        prepared = ArnSet(read.resources or (), not_resource=read.not_resource, budget=self.steps)
+        prepared = ArnSet(
+            read.resources or (),
+            not_resource=read.not_resource,
+            deny=read.effect is Effect.DENY,
+            budget=self.steps,
+        )
         self._scopes[id(statement)] = (statement, prepared)
         return prepared
 
 
-def _kept_out(text: str, segment: Unresolved) -> bool:
+@dataclass(frozen=True)
+class _Text:
+    """What a reference is taken to be in one world: text, or a composed value.
+
+    ``value`` is None when the composed value is larger than the size cap with
+    the texts of its own references in place; reading it anywhere is refused.
+    ``needs`` are the references whose text went into it. ``variable`` and
+    ``wild`` say what its known text holds that a pattern may not take: a
+    ``${``, and a wildcard character.
+    """
+
+    value: PolicyValue | None
+    needs: frozenset[str] = frozenset()
+    variable: bool = False
+    wild: bool = False
+
+
+def _plain(text: str) -> _Text:
+    """Plain text as what a reference is taken to be."""
+    return _Text(PolicyValue.known(text), variable="${" in text, wild="*" in text or "?" in text)
+
+
+def _composed(
+    value: PolicyValue, texts: dict[str, _Text], pattern: bool, steps: StepBudget
+) -> _Text:
+    """A composed value as what a reference is taken to be, read under ``texts``.
+
+    What is put together is paid for by the segment: a value of two references
+    can stand for as many segments as the size cap allows. One that turns out
+    larger than the cap costs as much as the cap.
+    """
+    try:
+        read, needs = _in_place(value, texts, pattern)
+    except MatchLimitError:
+        steps.charge(MAX_PATTERN_LENGTH)
+        return _Text(None)
+    steps.charge(len(read.segments))
+    known = [part.text for part in read.segments if isinstance(part, Known)]
+    return _Text(
+        read,
+        frozenset(needs),
+        variable=any("${" in text for text in known),
+        wild=any("*" in text or "?" in text for text in known),
+    )
+
+
+def _in_place(
+    value: PolicyValue, texts: dict[str, _Text], pattern: bool
+) -> tuple[PolicyValue, set[str]]:
+    """``value`` with ``texts`` in place of its references, and the references that were used.
+
+    Raises:
+        MatchLimitError: if that makes the value larger than the size cap.
+    """
+    parts: list[Segment] = []
+    size = value.size
+    used: set[str] = set()
+    for segment in value.segments:
+        if isinstance(segment, Unresolved):
+            text = texts.get(segment.ref)
+            if text is not None and not (pattern and _kept_out(text, segment)):
+                # A reference takes one place in the size of a value, its text its own
+                size += MAX_PATTERN_LENGTH if text.value is None else text.value.size - 1
+                if text.value is None or size > MAX_PATTERN_LENGTH:
+                    raise MatchLimitError(
+                        f"with {segment.ref!r} in place a value is over the cap of "
+                        f"{MAX_PATTERN_LENGTH}"
+                    )
+                parts.extend(text.value.segments)
+                used.add(segment.ref)
+                used |= text.needs
+                continue
+        parts.append(segment)
+    return (PolicyValue(tuple(parts)) if used else value), used
+
+
+def _kept_out(text: _Text, segment: Unresolved) -> bool:
     """Whether ``text`` cannot be written into a pattern in place of ``segment``."""
-    return "${" in text or (segment.literal and ("*" in text or "?" in text))
+    return text.variable or (segment.literal and text.wild)
 
 
 # What tells the grants of one answer apart, in every world: the slot of the
@@ -793,6 +1117,8 @@ def _supposing(
     granted = [grant for _, grant in plain]
     if not facts.assumptions:
         return granted, ()
+    # Sorting the grants and the assumptions is work as well
+    steps.charge(len(plain) + len(facts.assumptions))
     unsettled = {key for key, grant in plain if grant.certainty is Certainty.UNKNOWN}
     if not unsettled or (not each and len(unsettled) < len(plain)):
         return granted, ()
@@ -816,6 +1142,8 @@ def _supposing(
     def needed(key: _Key) -> tuple[Assumption, ...]:
         fewest = kept
         for candidate in kept:
+            # Each try reads the list once, whether or not its world is on file
+            steps.charge(1 + len(fewest))
             fewer = tuple(assumption for assumption in fewest if assumption != candidate)
             if not fewer:
                 # Without any assumption the grant is unknown: that is what plain says
@@ -838,26 +1166,16 @@ def _supposing(
 
 def _decide(
     world: _World,
-    policies: PolicySet,
+    given: _Documents,
+    role: RoleCaller | None,
     target: PolicyValue,
-    resource_policy: PolicyDocument | None,
 ) -> tuple[_Found, list[StatementRef]]:
     """The grants for one request in one world, and what removed them if there are none."""
     action = world.action
     aim = world.value(target, pattern=False)
-    caller = world.caller(policies.caller)
+    caller = world.caller(role)
     gated = _gated_by_resource_policy(action)
-    identity = [_usable(document, PolicySlot.IDENTITY) for document in policies.identity]
-    boundary = (
-        None if policies.boundary is None else _usable(policies.boundary, PolicySlot.BOUNDARY)
-    )
-    attached = (
-        None
-        if resource_policy is None
-        else _usable(
-            resource_policy, PolicySlot.RESOURCE, as_trust=action.lower() in _ASSUME_ACTIONS
-        )
-    )
+    identity, boundary, attached = given.identity, given.boundary, given.attached
 
     def base(statement: Statement, collect: bool = False) -> tuple[Tri, tuple[PolicyValue, ...]]:
         acted = world.acts(statement)
@@ -872,13 +1190,13 @@ def _decide(
             return matched
         return min(matched, max(_caller_match(world, statement, caller)))
 
-    blockers, limits = _denials(_slotted(identity, boundary, attached), applies)
+    blockers, limits = _denials(world, _slotted(identity, boundary, attached), applies)
     if blockers:
         return [], blockers
 
     found: _Found = []
     for position, document in enumerate(identity):
-        for ref, statement in _allow_statements(PolicySlot.IDENTITY, document):
+        for ref, statement in _allow_statements(world, PolicySlot.IDENTITY, document):
             matched, which = base(statement, True)
             certainty = _allow_certainty(matched, statement)
             if certainty is not None:
@@ -890,7 +1208,7 @@ def _decide(
         # The boundary caps every grant, a resource-policy grant included: one made
         # to the role ARN is limited by it, one made to the session is not
         limits.insert(0, _whole(PolicySlot.BOUNDARY, boundary))
-        if not _boundary_open(boundary, applies):
+        if not _boundary_open(world, boundary, applies):
             if found:
                 denied.append(_whole(PolicySlot.BOUNDARY, boundary))
             found = []
@@ -899,7 +1217,7 @@ def _decide(
     by_account: _Found = []
     delegations: list[Certainty] = []
     if attached is not None:
-        for ref, statement in _allow_statements(PolicySlot.RESOURCE, attached):
+        for ref, statement in _allow_statements(world, PolicySlot.RESOURCE, attached):
             matched, which = base(statement, True)
             if matched is Tri.NO:
                 continue
@@ -949,12 +1267,9 @@ def _decide(
     return found, denied
 
 
-def _grants(world: _World, policies: PolicySet) -> _Found:
+def _grants(world: _World, given: _Documents) -> _Found:
     """The identity grants for the action of ``world``, each over its whole scope."""
-    identity = [_usable(document, PolicySlot.IDENTITY) for document in policies.identity]
-    boundary = (
-        None if policies.boundary is None else _usable(policies.boundary, PolicySlot.BOUNDARY)
-    )
+    identity, boundary = given.identity, given.boundary
     gated = _gated_by_resource_policy(world.action)
 
     # What may deny, in the order the policies give it: each Deny statement whose
@@ -963,11 +1278,12 @@ def _grants(world: _World, policies: PolicySet) -> _Found:
     # statements that can touch it, whatever else the policies hold.
     deniers: list[tuple[StatementRef, Statement | None, Tri]] = []
     for slot, document in _slotted(identity, boundary, None):
+        held = world.statements(document)
         if isinstance(document, OpaquePolicy):
             if not document.allow_only:
                 deniers.append((_whole(slot, document), None, Tri.MAYBE))
             continue
-        for index, statement in enumerate(document.statements):
+        for index, statement in enumerate(held):
             if statement.effect is Effect.DENY:
                 acted = world.acts(statement)
                 if acted is not Tri.NO:
@@ -978,13 +1294,13 @@ def _grants(world: _World, policies: PolicySet) -> _Found:
     if boundary is not None and not isinstance(boundary, OpaquePolicy):
         openers = [
             statement
-            for statement in boundary.statements
+            for statement in world.statements(boundary)
             if statement.effect is Effect.ALLOW and world.acts(statement) is not Tri.NO
         ]
 
     found: _Found = []
     for position, document in enumerate(identity):
-        for ref, statement in _allow_statements(PolicySlot.IDENTITY, document):
+        for ref, statement in _allow_statements(world, PolicySlot.IDENTITY, document):
             certainty = _allow_certainty(world.acts(statement), statement)
             if certainty is None:
                 continue
@@ -1037,12 +1353,12 @@ def _trust(
             return Tri.NO
         return min(acted, max(_caller_match(world, statement, who)))
 
-    blockers, limits = _denials([(PolicySlot.TRUST, document)], applies)
+    blockers, limits = _denials(world, [(PolicySlot.TRUST, document)], applies)
     if blockers:
         return [], blockers
 
     found: _Found = []
-    for ref, statement in _allow_statements(PolicySlot.TRUST, document):
+    for ref, statement in _allow_statements(world, PolicySlot.TRUST, document):
         acted = world.acts(statement)
         if acted is Tri.NO:
             continue
@@ -1064,6 +1380,112 @@ def _trust(
     return found, []
 
 
+def _same_account(world: _World, role: RoleCaller | None, owner: PolicyValue) -> Tri:
+    """Whether the account that owns a resource is the account of the role.
+
+    ``YES`` only when both are the same text for certain. A role whose account
+    is not known is not known to be in any account.
+    """
+    caller = world.caller(role)
+    if not isinstance(caller, RoleCaller) or caller.account is None:
+        return Tri.MAYBE
+    return texts_equal(world.value(owner, pattern=False), caller.account, budget=world.steps)
+
+
+# The pieces of a value between two colons, and how many fields they span: one,
+# and one more for every colon inside a reference among them
+_Field: TypeAlias = tuple[list[Segment], int]
+
+
+def _fields(value: PolicyValue) -> list[_Field]:
+    """A value cut at the colons of its known text.
+
+    A reference is one piece of the field it stands in. One that holds colons
+    makes its field span that many more, and one whose count is not known is
+    taken to hold none. Either is a guess where the text may be a wildcard,
+    and ``propose_assumptions`` checks what comes of it before it answers.
+    """
+    fields: list[_Field] = []
+    pieces: list[Segment] = []
+    span = 1
+    for segment in value.segments:
+        if isinstance(segment, Unresolved):
+            pieces.append(segment)
+            span += segment.colons or 0
+            continue
+        first, *rest = segment.text.split(":")
+        pieces.append(Known(first))
+        for piece in rest:
+            fields.append((pieces, span))
+            pieces, span = [Known(piece)], 1
+    fields.append((pieces, span))
+    return fields
+
+
+def _aligned(
+    pattern: PolicyValue, resource: PolicyValue, taken: set[str], steps: StepBudget
+) -> tuple[Assumption, ...]:
+    """What the references of one value would have to be, going by the text of the other.
+
+    The fields of both are paired in order, a field that spans several with as
+    many of the other side. Where two pairs want different text for one
+    reference the first is kept; no assumption makes both true, which the
+    caller finds when it holds the proposal against the matcher.
+    """
+    steps.charge(pattern.size + resource.size)
+    shapes, texts = _fields(pattern), _fields(resource)
+    wanted: dict[str, str] = {}
+    i = j = 0
+    while i < len(shapes) and j < len(texts):
+        (left, left_span), (right, right_span) = shapes[i], texts[j]
+        i, j = i + 1, j + 1
+        # Take fields from the side that is behind until both cover the same ones
+        while left_span != right_span:
+            behind, at = (shapes, i) if left_span < right_span else (texts, j)
+            if at == len(behind):
+                return _assumptions(wanted)
+            pieces, span = behind[at]
+            if left_span < right_span:
+                left, left_span, i = [*left, Known(":"), *pieces], left_span + span, i + 1
+            else:
+                right, right_span, j = [*right, Known(":"), *pieces], right_span + span, j + 1
+        shape, text = PolicyValue(tuple(left)), PolicyValue(tuple(right))
+        if has_wildcard(shape):
+            continue
+        for one, other in ((shape, text), (text, shape)):
+            found = _standing_for(one, other)
+            if found is not None and found[0] and found[0] not in taken:
+                wanted.setdefault(*found)
+    return _assumptions(wanted)
+
+
+def _assumptions(wanted: dict[str, str]) -> tuple[Assumption, ...]:
+    return tuple(Assumption(ref, text) for ref, text in wanted.items())
+
+
+def _standing_for(template: PolicyValue, text: PolicyValue) -> tuple[str, str] | None:
+    """The reference of ``template`` and the part of ``text`` it stands for.
+
+    ``template`` is one reference with or without known text around it and
+    ``text`` is known text that starts and ends with that text. None for any
+    other pair. The part has as many colons as the reference is said to hold:
+    ``_aligned`` pairs a field with as many fields as it spans.
+    """
+    whole = text.text
+    unknown = [part for part in template.segments if isinstance(part, Unresolved)]
+    if whole is None or len(unknown) != 1:
+        return None
+    (reference,) = unknown
+    parts = template.segments
+    before = parts[0].text if isinstance(parts[0], Known) else ""
+    after = parts[-1].text if isinstance(parts[-1], Known) else ""
+    if len(whole) < len(before) + len(after):
+        return None
+    if not whole.startswith(before) or not whole.endswith(after):
+        return None
+    return reference.ref, whole[len(before) : len(whole) - len(after)]
+
+
 def _weakest(*certainties: Certainty) -> Certainty:
     return min(certainties, key=_RANK.__getitem__)
 
@@ -1077,8 +1499,92 @@ def _stronger(first: Certainty, second: Certainty) -> bool:
 
 
 def _require_concrete(action: str) -> None:
+    if len(action) > MAX_PATTERN_LENGTH:
+        raise MatchLimitError(
+            f"the action has {len(action)} characters, the cap is {MAX_PATTERN_LENGTH}"
+        )
     if "*" in action or "?" in action:
         raise ValueError(f"expected one action name, got the pattern {action!r}")
+
+
+def _sized(value: PolicyValue | str, what: str) -> PolicyValue:
+    """``value`` as a policy value, refused before it is looked at when it is over the cap."""
+    size = len(value) if isinstance(value, str) else value.size
+    if size > MAX_PATTERN_LENGTH:
+        raise MatchLimitError(f"{what} is of size {size}, the cap is {MAX_PATTERN_LENGTH}")
+    return PolicyValue.wrap(value)
+
+
+def _sized_caller(caller: Caller | None) -> None:
+    """Refuse a caller whose name is over the cap: it is read once in every world."""
+    if isinstance(caller, RoleCaller):
+        _sized(caller.arn, "the ARN of the caller")
+        if caller.account is not None:
+            _sized(caller.account, "the account of the caller")
+    elif isinstance(caller, ServiceCaller):
+        _sized(caller.service, "the service principal of the caller")
+
+
+@dataclass(frozen=True)
+class _Documents:
+    """The policies of one question, each one fit for its place; see ``_usable``."""
+
+    identity: tuple[PolicyDocument, ...]
+    boundary: PolicyDocument | None
+    attached: PolicyDocument | None
+
+
+def _documents(
+    policies: PolicySet,
+    steps: StepBudget,
+    resource_policy: PolicyDocument | None = None,
+    action: str = "",
+) -> _Documents:
+    """The policies a question about a role is answered from, counted and paid for.
+
+    This is where the number of policies is held to ``MAX_POLICIES``, before
+    any policy is looked at. It is worked out once for a call, whatever the
+    number of worlds the call needs; the question itself is paid for by the
+    world it is asked in.
+
+    Raises:
+        MatchLimitError: if the role holds more policies than the cap, if its
+            caller is named by a value over the size cap, or if the budget
+            does not cover looking at every statement once.
+    """
+    held = len(policies.identity) + (policies.boundary is not None)
+    if held > MAX_POLICIES:
+        raise MatchLimitError(f"the role holds {held} policies, the cap is {MAX_POLICIES}")
+    _sized_caller(policies.caller)
+    # A policy that is listed again is charged again and not looked over again.
+    # The list keeps every policy alive, so no identity is handed out twice.
+    seen: dict[int, PolicyDocument] = {}
+    identity: list[PolicyDocument] = []
+    for document in policies.identity:
+        fit = seen.get(id(document))
+        if fit is None:
+            fit = seen[id(document)] = _usable(document, PolicySlot.IDENTITY, steps)
+        else:
+            steps.charge(1 + _statement_count(document))
+        identity.append(fit)
+    return _Documents(
+        identity=tuple(identity),
+        boundary=(
+            None
+            if policies.boundary is None
+            else _usable(policies.boundary, PolicySlot.BOUNDARY, steps)
+        ),
+        attached=(
+            None
+            if resource_policy is None
+            else _usable(
+                resource_policy,
+                PolicySlot.RESOURCE,
+                steps,
+                as_trust=action.lower() in _ASSUME_ACTIONS,
+            )
+        ),
+    )
 
 
 def _gated_by_resource_policy(action: str) -> bool:
@@ -1091,13 +1597,18 @@ def _gated_by_resource_policy(action: str) -> bool:
     return name.startswith("kms:") or name in _ASSUME_ACTIONS
 
 
+def _statement_count(document: PolicyDocument) -> int:
+    return 0 if isinstance(document, OpaquePolicy) else len(document.statements)
+
+
 def _usable(
-    document: PolicyDocument, slot: PolicySlot, *, as_trust: bool = False
+    document: PolicyDocument, slot: PolicySlot, steps: StepBudget, *, as_trust: bool = False
 ) -> PolicyDocument:
     """The document, or an opaque one when a statement does not fit ``slot``.
 
     AWS rejects such a policy, so what it would do is not defined; treating it
-    as unreadable keeps both sets sound.
+    as unreadable keeps both sets sound. Looking a policy over costs a step
+    and one for each of its statements, paid before the first is looked at.
 
     That includes ``NotPrincipal`` in a trust policy, also when the trust
     policy is passed as the resource policy of a role assumption
@@ -1112,6 +1623,7 @@ def _usable(
     "every caller but these" would report a trust that AWS does not promise.
     ``_caller_match`` covers the Allow form in other resource policies.
     """
+    steps.charge(1 + _statement_count(document))
     if isinstance(document, OpaquePolicy):
         return document
     takes_principal = slot in (PolicySlot.RESOURCE, PolicySlot.TRUST)
@@ -1152,19 +1664,20 @@ def _whole(slot: PolicySlot, document: PolicyDocument) -> StatementRef:
 
 
 def _allow_statements(
-    slot: PolicySlot, document: PolicyDocument
+    world: _World, slot: PolicySlot, document: PolicyDocument
 ) -> list[tuple[StatementRef, Statement]]:
+    held = world.statements(document)
     if isinstance(document, OpaquePolicy):
         return [(_whole(slot, document), _OPAQUE_ALLOW)]
     return [
         (StatementRef(slot, document.source, index, statement.sid), statement)
-        for index, statement in enumerate(document.statements)
+        for index, statement in enumerate(held)
         if statement.effect is Effect.ALLOW
     ]
 
 
 def _denials(
-    documents: Iterable[tuple[PolicySlot, PolicyDocument]], applies: _Applies
+    world: _World, documents: Iterable[tuple[PolicySlot, PolicyDocument]], applies: _Applies
 ) -> tuple[list[StatementRef], list[StatementRef]]:
     """Sort what may deny into blockers (certain) and limits (possible).
 
@@ -1174,11 +1687,12 @@ def _denials(
     blockers: list[StatementRef] = []
     limits: list[StatementRef] = []
     for slot, document in documents:
+        held = world.statements(document)
         if isinstance(document, OpaquePolicy):
             if not document.allow_only:
                 limits.append(_whole(slot, document))
             continue
-        for index, statement in enumerate(document.statements):
+        for index, statement in enumerate(held):
             if statement.effect is not Effect.DENY:
                 continue
             matched = applies(slot, statement)
@@ -1192,13 +1706,14 @@ def _denials(
     return blockers, limits
 
 
-def _boundary_open(boundary: PolicyDocument, applies: _Applies) -> bool:
+def _boundary_open(world: _World, boundary: PolicyDocument, applies: _Applies) -> bool:
     """False only when no Allow statement of the boundary can apply."""
+    held = world.statements(boundary)
     if isinstance(boundary, OpaquePolicy):
         return True
     return any(
         statement.effect is Effect.ALLOW and applies(PolicySlot.BOUNDARY, statement) is not Tri.NO
-        for statement in boundary.statements
+        for statement in held
     )
 
 
@@ -1253,25 +1768,27 @@ def _resource_match(
     without the element name none. Without ``collect`` the first certain match
     ends the search.
 
-    The patterns of a ``NotResource`` element are matched by the colon rule of
-    that element, under which a match can be ``MAYBE`` although all the text
-    is known; see ``arn_wildcard_crosses_colon``.
+    The patterns of a ``NotResource`` element and those of a Deny statement
+    are matched by the colon rule of their place, under which a match can be
+    ``MAYBE`` although all the text is known; see
+    ``arn_wildcard_crosses_colon``. A Deny that may cover the request is then
+    a limit and not a blocker: the request stays in MAY and out of MUST.
     """
     read = world.statement(statement)
     if read.resources is None:
         return Tri.YES, ()
-    steps = world.steps
-    if read.not_resource or not collect:
-        excluding = read.not_resource
-        matched = any_of(
-            match_arn(pattern, target, not_resource=excluding, budget=steps)
-            for pattern in read.resources
-        )
+    excluding, denying = read.not_resource, read.effect is Effect.DENY
+
+    def matches(pattern: PolicyValue) -> Tri:
+        return match_arn(pattern, target, not_resource=excluding, deny=denying, budget=world.steps)
+
+    if excluding or not collect:
+        matched = any_of(matches(pattern) for pattern in read.resources)
         return (negate(matched) if excluding else matched), ()
     best = Tri.NO
     which: list[PolicyValue] = []
     for written, pattern in zip(statement.resources or (), read.resources):
-        matched = match_arn(pattern, target, budget=steps)
+        matched = matches(pattern)
         if matched > best:
             best, which = matched, [written]
         elif matched is best and best is not Tri.NO:
@@ -1284,6 +1801,11 @@ def _scope_relation(world: _World, outer: Statement, inner: Statement) -> Tri:
 
     ``YES``: it provably covers all of it. ``NO``: the two provably share
     nothing. ``MAYBE``: anything else.
+
+    One answer costs nothing here: a scope of everything covers an exclusion
+    at a glance. Both callers pay for it another way: the boundary check stops
+    at the first such answer for a statement it has paid for, and a Deny that
+    answers so either ends the search or is charged as a limit of the grant.
     """
     steps = world.steps
     wide, narrow = world.scope(outer), world.scope(inner)

@@ -9,7 +9,9 @@ any single character. This module answers four kinds of question about them:
   ``arn_covers``, and ``arn_set_covers`` and ``arn_sets_overlap`` for the
   pattern lists of two statements);
 - are two literal strings the same (``texts_equal``);
-- what kind of scope is a resource pattern (``classify_resource``).
+- what a resource pattern is, as it is written: every resource, a wildcard,
+  one resource named by text or by reference, or what lies below one
+  (``classify_resource``).
 
 Values may hold unresolved segments (see ``PolicyValue``), so the match
 functions answer with a :class:`Tri`. ``YES`` and ``NO`` are proofs that hold
@@ -23,11 +25,38 @@ segment with the same non-empty ``ref``; and against that only when one of
 the two is ``literal``, or when both are pattern segments at the same place.
 
 How the ARN wildcards treat the colon is decided in exactly one place,
-:func:`arn_wildcard_crosses_colon`, from the answers recorded from AWS. In a
-``Resource`` element both wildcards match any character. For a ``NotResource``
-element the recording and the documentation disagree on some wildcards, and
-there a pattern has two readings: the answer is ``YES`` when it matches under
-both, ``NO`` when it matches under neither, and ``MAYBE`` in between.
+:func:`arn_wildcard_crosses_colon`, from the answers recorded from AWS. In the
+``Resource`` element of an Allow statement both wildcards match any character.
+Everywhere else (a ``NotResource`` element, and the ``Resource`` element of a
+Deny statement) the recording settles some wildcards and leaves the others
+open, and there a pattern has two readings, a narrow one and a wide one: the
+answer is ``YES`` when it matches under both, ``NO`` when it matches under
+neither, and ``MAYBE`` in between, also when all the text is known.
+
+Two points are open, and each is ``MAYBE`` in both directions until a
+recording settles it (correct :func:`arn_wildcard_crosses_colon` then, and
+nothing else):
+
+1. ``NotResource``, a wildcard in the resource part (after the fifth colon)
+   that a colon follows. Two rules fit every recorded case: "a wildcard
+   matches a colon only when no colon follows it in the pattern", and the
+   same with "or when it stands in the resource part" added. No recorded
+   pattern has such a wildcard that must match a colon, so neither is taken:
+   ``arn:aws:lambda:us-east-1:123456789012:function:*:prod`` may or may not
+   match ``...:function:a:b:prod``. What settles it: that pattern in a
+   ``NotResource`` element, under Allow and under Deny, probed with
+   ``function:a:prod`` and ``function:a:b:prod``.
+2. Deny with a ``Resource`` element, a wildcard that must match a colon and
+   is not a ``*`` at the very end of the pattern. The recording shows a Deny
+   only where its last ``*`` runs past colons (517 probes of 63 cases, such
+   as ``basic-s3-object-deny-wider``). Whether a Deny reads the other
+   wildcards like an Allow (any character) or like a ``NotResource`` element
+   is not recorded, so a Deny that covers a request only through such a
+   wildcard neither removes the request for certain nor leaves it alone for
+   certain. What settles it: Deny twins of ``arn-dynamodb-29`` (``us-*`` at
+   the end of a segment), ``arn-dynamodb-36`` (``?`` for a colon) and
+   ``arn-dynamodb-37`` (``*`` inside a segment), each probed with the ARN the
+   Allow form matches.
 
 Work is counted in steps, and every question costs at least one:
 
@@ -123,7 +152,12 @@ class StepBudget:
 
 
 def arn_wildcard_crosses_colon(
-    not_resource: bool, segment: int | None, colon_follows: bool | None
+    not_resource: bool,
+    segment: int | None,
+    colon_follows: bool | None,
+    *,
+    deny: bool = False,
+    final_star: bool = False,
 ) -> bool | None:
     """THE ARN COLON RULE: may a wildcard of an ARN pattern match a colon?
 
@@ -133,11 +167,12 @@ def arn_wildcard_crosses_colon(
     clause, and ``tests/test_iam/test_oracle.py`` holds the evaluator to every
     recorded ARN case in both directions.
 
-    1. In a ``Resource`` element ``*`` and ``?`` match any character, the colon
-       included, wherever they stand: the pattern is a case-sensitive glob over
-       the whole ARN, and the six ARN segments play no part. Across the 163
-       plain ``arn-*`` cases (1860 probes) and every other plain case that is
-       an identity policy, that rule and AWS never disagree. What proves it:
+    1. In the ``Resource`` element of an Allow statement ``*`` and ``?`` match
+       any character, the colon included, wherever they stand: the pattern is
+       a case-sensitive glob over the whole ARN, and the six ARN segments play
+       no part. Across the 163 plain ``arn-*`` cases (1860 probes) and every
+       other plain case that is an identity policy, that rule and AWS never
+       disagree. What proves it:
 
        - ``?`` takes the place of a colon between two segments:
          ``arn-dynamodb-36``, ``arn-dynamodb-40``, ``arn-s3-object-39`` (the
@@ -154,18 +189,10 @@ def arn_wildcard_crosses_colon(
          ``arn-lambda-19``, ``-20``, ``-23``, ``arn-s3-object-45``,
          ``arn-sqs-10``.
 
-       Under Deny the recording shows a ``*`` that ends the pattern matching
-       past colons (``basic-s3-object-deny-wider`` and 62 more, ``arn:aws:s3:*``
-       and the like). No recorded Deny has a ``Resource`` wildcard that a colon
-       follows and that has to match a colon, which is the one crossing the two
-       rules of this function differ on. The element, not the effect, picks
-       the rule in every recorded case (see 2), so a Deny is read like an
-       Allow; this is the open point for the next recording.
-
     2. In a ``NotResource`` element the simulator answers by another rule, the
-       same under Allow and under Deny: a wildcard matches a colon only in the
-       resource part (after the fifth colon of the pattern) or when no colon
-       follows it in the pattern.
+       same under Allow and under Deny. What the recording proves of it: a
+       wildcard matches a colon when no colon follows it in the pattern, and
+       a wildcard before the resource part that a colon follows does not.
 
        - it does not cross: ``not-resource-dynamodb-allow-03`` and
          ``-deny-03`` (``arn:aws:dynamodb:us-*:table/orders`` does not match
@@ -176,42 +203,63 @@ def arn_wildcard_crosses_colon(
        - it crosses: ``not-resource-s3-allow-03``, ``-deny-03`` (``*``),
          ``not-resource-s3-allow-07`` (``arn:aws:s3:*``),
          ``not-resource-s3-allow-08`` (``?`` for a colon in the resource
-         part).
+         part, with no colon after it).
 
-       The IAM User Guide ("IAM JSON policy elements: NotResource", read
-       2026-11-20) defines the element as one that "explicitly matches every
-       resource except those specified", which is the ``Resource`` rule turned
-       around, and for ``us-*:table/orders`` its Resource page says that a
-       ``*`` that ends a segment "can expand to match beyond the colon
-       boundaries". Where the two rules differ, neither is taken as proven:
-       the answer is None, and a match that needs such a wildcard to cross a
-       colon is ``MAYBE``.
+       Where a colon follows, nothing is taken as proven. Before the resource
+       part the simulator and the documentation disagree: the IAM User Guide
+       ("IAM JSON policy elements: NotResource", read 2026-11-20) defines the
+       element as one that "explicitly matches every resource except those
+       specified", which is the ``Resource`` rule turned around, and for
+       ``us-*:table/orders`` its Resource page says that a ``*`` that ends a
+       segment "can expand to match beyond the colon boundaries". In the
+       resource part no recorded case has such a wildcard that must match a
+       colon, and two rules fit the recording: with and without "or when it
+       stands in the resource part" (open point 1 of the module docstring).
+       The answer is None for both, and a match that needs such a wildcard to
+       cross a colon is ``MAYBE``.
+
+    3. In the ``Resource`` element of a Deny statement the recording proves
+       one crossing: a ``*`` that is the last character of the pattern matches
+       past colons (``basic-s3-object-deny-wider`` and 62 more cases, 517
+       probes, ``arn:aws:s3:*`` and the like). No recorded Deny has another
+       wildcard that must match a colon. The element, not the effect, picks
+       the rule in every case that was recorded, so a Deny is probably read
+       like an Allow; but a rule as narrow as that of ``NotResource`` fits
+       the recording as well, and a Deny that is read too widely takes a
+       request out of MAY that AWS allows (open point 2 of the module
+       docstring). The answer is None for every other wildcard, and a match
+       that needs one of them to cross a colon is ``MAYBE``.
 
     Args:
         not_resource: Whether the pattern stands in a ``NotResource`` element.
         segment: Zero-based index of the pattern segment the wildcard is in,
             counted by the colons before it, where 5 or more is the resource
             part; None when unresolved text before it hides the count and
-            fewer than five colons are known.
+            fewer than five colons are known. No clause looks at it today: it
+            is what open point 1 turns on.
         colon_follows: Whether a colon follows the wildcard anywhere in the
             pattern; None when unresolved text that follows may hold one.
+        deny: Whether the statement of the pattern is a Deny. It matters for a
+            ``Resource`` element only.
+        final_star: Whether the wildcard is a ``*`` and the last character of
+            the pattern. False for a wildcard inside unresolved text, of which
+            that is not known.
 
     Returns:
         True or False when the rule decides, None when it does not: because
-        the two sources disagree, or because it depends on unresolved text. A
+        two readings fit what was recorded, because the recording and the
+        documentation disagree, or because it depends on unresolved text. A
         caller that needs a proof of a match then assumes False, and one that
         needs a proof of no match assumes True.
 
     If a later recording settles more, correct it here; nothing else needs to
     change.
     """
-    if not not_resource:
-        return True
-    if segment is not None and segment >= 5:
-        return True
-    if colon_follows is False:
-        return True
-    return None
+    if not_resource:
+        return True if colon_follows is False else None
+    if deny:
+        return True if final_star else None
+    return True
 
 
 def match_action(
@@ -229,6 +277,7 @@ def match_arn(
     arn: PolicyValue | str,
     *,
     not_resource: bool = False,
+    deny: bool = False,
     budget: StepBudget | None = None,
 ) -> Tri:
     """Whether a ``Resource`` pattern matches an ARN.
@@ -237,13 +286,16 @@ def match_arn(
     may hold unresolved segments, for example the ARN of a resource that the
     same template creates.
 
-    With ``not_resource`` the pattern is one of a ``NotResource`` element, and
-    the answer is still whether the pattern matches: the caller turns it
-    around. Such a pattern has two readings where the colon rule is not
-    settled, see :func:`arn_wildcard_crosses_colon`, and a match under one of
-    them only is ``MAYBE``, also when all the text is known.
+    Say where the pattern stands, because the colon rule depends on it. With
+    ``not_resource`` it is one of a ``NotResource`` element, and the answer is
+    still whether the pattern matches: the caller turns it around. With
+    ``deny`` it is one of a Deny statement. In both places a pattern has two
+    readings where the colon rule is not settled, see
+    :func:`arn_wildcard_crosses_colon`, and a match under one of them only is
+    ``MAYBE``, also when all the text is known. Without either it is the
+    ``Resource`` pattern of an Allow statement, which has one reading.
     """
-    strict, liberal = (_STRICT, _LIBERAL) if not_resource else (_RESOURCE, _RESOURCE)
+    strict, liberal = _narrow(not_resource, deny), _wide(not_resource, deny)
     return _matches(_segments(pattern), _segments(arn), strict, liberal, budget)
 
 
@@ -271,20 +323,23 @@ def arn_covers(
     *,
     outer_not_resource: bool = False,
     inner_not_resource: bool = False,
+    outer_deny: bool = False,
+    inner_deny: bool = False,
     budget: StepBudget | None = None,
 ) -> bool:
     """True when ``outer`` provably matches every ARN that ``inner`` matches.
 
     False means "not proven", which is not the same as "does not cover". Say
-    for each pattern whether it stands in a ``NotResource`` element: such a
-    pattern is read as narrowly as the colon rule allows on the outside and as
-    widely on the inside, so that the proof holds under either reading.
+    for each pattern whether it stands in a ``NotResource`` element and
+    whether its statement is a Deny: a pattern with two readings is read as
+    narrowly as the colon rule allows on the outside and as widely on the
+    inside, so that the proof holds under either reading.
     """
     return _related(
         _segments(outer),
-        _STRICT if outer_not_resource else _RESOURCE,
+        _narrow(outer_not_resource, outer_deny),
         _segments(inner),
-        _LIBERAL if inner_not_resource else _RESOURCE,
+        _wide(inner_not_resource, inner_deny),
         _proof_moves,
         budget,
     )
@@ -298,7 +353,11 @@ def arns_overlap(
     second_not_resource: bool = False,
     budget: StepBudget | None = None,
 ) -> bool:
-    """False only when no ARN can match both patterns, under any reading of either."""
+    """False only when no ARN can match both patterns, under any reading of either.
+
+    The widest reading of a ``Resource`` pattern is the same in an Allow and
+    in a Deny statement, so the effect is not asked for.
+    """
     return _related(
         _segments(first),
         _LIBERAL if first_not_resource else _RESOURCE,
@@ -343,17 +402,19 @@ class ArnSet:
     still costs a step.
 
     ``not_resource`` says that the patterns are those of a ``NotResource``
-    element, which the colon rule reads differently. The set stands for what
-    the patterns match either way; turning that around is the caller's part.
+    element and ``deny`` that their statement is a Deny; the colon rule reads
+    a pattern by both. The set stands for what the patterns match either way;
+    turning an exclusion around is the caller's part.
     """
 
-    __slots__ = ("everything", "globs", "literals", "not_resource")
+    __slots__ = ("deny", "everything", "globs", "literals", "not_resource")
 
     def __init__(
         self,
         patterns: Iterable[PolicyValue | str],
         *,
         not_resource: bool = False,
+        deny: bool = False,
         budget: StepBudget | None = None,
     ) -> None:
         literals: set[str] = set()
@@ -373,6 +434,7 @@ class ArnSet:
         self.globs = tuple(globs)
         self.everything = everything
         self.not_resource = not_resource
+        self.deny = deny
 
     def __len__(self) -> int:
         return len(self.literals) + len(self.globs)
@@ -393,6 +455,8 @@ def arn_set_covers(outer: ArnSet, inner: ArnSet, *, budget: StepBudget | None = 
             narrow,
             outer_not_resource=outer.not_resource,
             inner_not_resource=inner.not_resource,
+            outer_deny=outer.deny,
+            inner_deny=inner.deny,
             budget=budget,
         )
 
@@ -457,94 +521,194 @@ def arn_sets_overlap(first: ArnSet, second: ArnSet, *, budget: StepBudget | None
 
 
 class ScopeKind(str, Enum):
-    """What a ``Resource`` pattern is scoped to; see ``classify_resource``."""
+    """What one ``Resource`` pattern is, as it is written; see ``classify_resource``.
 
-    # ``*``: every resource
+    Only ``REFERENCE`` says that a pattern is a reference to a node and nothing
+    else. The other two kinds with "reference" in their name say that the
+    pattern holds one, among other text.
+    """
+
+    # Stars and nothing else: every resource
     EVERYTHING = "everything"
     # A pattern with a wildcard that is not confined to one resource
     GLOB = "glob"
-    # One resource, named by an attribute of a resource of the same template
-    REFERENCE = "reference"
-    # Such a resource followed by ``/`` or ``:`` and more: its sub-resources
-    REFERENCE_SUFFIX = "reference_suffix"
-    # One resource, named by text: an ARN without a wildcard
+    # Text without a wildcard and without a node reference: one resource, named by text
     LITERAL = "literal"
+    # One reference to an attribute of a node, and nothing else
+    REFERENCE = "reference"
+    # One such reference with text before it, after it or both, and no wildcard:
+    # one resource, named by text that is put together from the attribute
+    REFERENCE_IN_TEXT = "reference_in_text"
+    # One such reference, with or without text before it, followed by ``/`` or
+    # ``:`` and a pattern with a wildcard: what lies below one resource
+    REFERENCE_SUBRESOURCES = "reference_subresources"
     # Anything that cannot be told
     UNKNOWN = "unknown"
 
 
+_NO_TEXT = PolicyValue()
+_WITH_REFERENCE = (
+    ScopeKind.REFERENCE,
+    ScopeKind.REFERENCE_IN_TEXT,
+    ScopeKind.REFERENCE_SUBRESOURCES,
+)
+_ONE_RESOURCE = (ScopeKind.LITERAL, *_WITH_REFERENCE)
+
+
 @dataclass(frozen=True)
 class ResourceScope:
-    """The scope of one ``Resource`` pattern.
+    """What one ``Resource`` pattern is: the answer of ``classify_resource``.
 
-    ``reference`` is the ``ref`` of the node attribute the pattern is anchored
-    to, for ``REFERENCE`` and ``REFERENCE_SUFFIX``. ``suffix`` is the text that
-    follows it for ``REFERENCE_SUFFIX``; it starts with ``/`` or ``:`` and may
-    hold wildcards, as in ``/*``.
+    ``reference`` is the ``ref`` of the one node attribute in the pattern, for
+    the three kinds that have one, and empty for the others. It says that the
+    pattern holds that reference. Whether the pattern is that reference and
+    nothing else is said by the kind alone: ``REFERENCE``.
+
+    ``prefix`` and ``suffix`` are the text before and after the reference, in
+    the order of the pattern, so that ``prefix``, the reference and ``suffix``
+    put together are the pattern again. Both are empty for ``REFERENCE``. For
+    ``REFERENCE_IN_TEXT`` at least one of them holds text, and neither holds a
+    wildcard. For ``REFERENCE_SUBRESOURCES`` the suffix starts with ``/`` or
+    ``:`` and holds a wildcard, as in ``/*``, and the prefix may be empty.
+    Either may hold references that are ``literal`` and no node attribute,
+    such as the region and the account of an ARN that is put together from
+    pseudo parameters, which is why they are values and not strings.
+
+    ``resource`` is the text that names the one resource the pattern is
+    confined to, where there is one: the whole pattern for ``LITERAL``,
+    ``REFERENCE`` and ``REFERENCE_IN_TEXT``, and the pattern without its
+    suffix for ``REFERENCE_SUBRESOURCES``. None for ``EVERYTHING``, ``GLOB``
+    and ``UNKNOWN``. Compare it with the ARN of a node to learn whether the
+    pattern is about that node; the name of the reference does not say so,
+    because ``arn:aws:sqs:us-east-1:111122223333:`` followed by the name of a
+    bucket names a queue.
+
+    Raises:
+        ValueError: if the fields do not fit the kind as described here.
     """
 
     kind: ScopeKind
     reference: str = ""
-    suffix: str = ""
+    prefix: PolicyValue = _NO_TEXT
+    suffix: PolicyValue = _NO_TEXT
+    resource: PolicyValue | None = None
+
+    def __post_init__(self) -> None:
+        problem = self._problem()
+        if problem:
+            raise ValueError(f"a scope of kind {self.kind.value} {problem}")
+
+    def _problem(self) -> str:
+        kind = self.kind
+        around = bool(self.prefix.segments or self.suffix.segments)
+        if (kind in _ONE_RESOURCE) != (self.resource is not None):
+            return "names a resource exactly when it is confined to one"
+        if kind not in _WITH_REFERENCE:
+            return "has no reference and no text around one" if self.reference or around else ""
+        if not self.reference:
+            return "has to name its reference"
+        if _wild(self.prefix.segments):
+            return "has no wildcard before its reference"
+        if kind is ScopeKind.REFERENCE:
+            return "is the reference and nothing else" if around else ""
+        if kind is ScopeKind.REFERENCE_IN_TEXT:
+            if not around:
+                return "has text before or after its reference"
+            return "has no wildcard" if _wild(self.suffix.segments) else ""
+        if not _below(self.suffix.segments):
+            return "has a suffix that starts with / or : and holds a wildcard"
+        return ""
+
+
+def _below(suffix: _Segments) -> bool:
+    """Whether the text after a reference is a separator and a pattern with a wildcard."""
+    if not suffix or not _wild(suffix):
+        return False
+    first = suffix[0]
+    return isinstance(first, Known) and first.text[0] in "/:"
 
 
 def classify_resource(pattern: PolicyValue | str) -> ResourceScope:
-    """Say what one ``Resource`` pattern is scoped to. A pure function of the pattern.
+    """Say what one ``Resource`` pattern is. A pure function of the pattern.
 
-    The anchor of a pattern is its one unresolved segment that is marked
-    ``node`` and ``literal``. Text and other ``literal`` references before the
-    anchor, such as the partition, region and account of an ARN that is put
-    together from pseudo parameters, do not change the kind as long as they
-    hold no wildcard.
+    A node reference is an unresolved segment that is marked ``node`` and
+    ``literal`` and has a name: an attribute of a resource of the same
+    template, which holds no wildcard. Other ``literal`` references, such as
+    the partition, region and account of an ARN that is put together from
+    pseudo parameters, count as text without a wildcard.
 
-    - ``EVERYTHING``: the pattern is ``*``.
-    - ``REFERENCE``: the pattern ends with its anchor, so it names exactly the
-      resource the anchor stands for.
-    - ``REFERENCE_SUFFIX``: the anchor is followed by ``/`` or ``:`` and more
-      text, with or without wildcards: a sub-resource of that resource, or all
-      of them, as in a memory ARN followed by ``/*``.
-    - ``GLOB``: there is a wildcard and the pattern is not confined to one
-      anchored resource. That includes an anchor followed by a wildcard with no
-      separator before it, which also matches resources whose name merely
+    - ``EVERYTHING``: the pattern is ``*``, or more stars.
+    - ``LITERAL``: no wildcard and no node reference. One resource, named by
+      text, with at most ``literal`` references such as the region in it.
+    - ``REFERENCE``: the pattern is one node reference and nothing else, not
+      even empty text. It names what that attribute holds.
+    - ``REFERENCE_IN_TEXT``: one node reference with text before it, after it
+      or both, and no wildcard anywhere: ``arn:aws:s3:::`` and the name of a
+      bucket, the ARN of a memory and ``/records/1``, the ARN of a bucket and
+      ``-backup``. One resource, named by the text as a whole. That resource
+      is the node only if the whole text is the ARN of the node, which the
+      caller decides from ``ResourceScope.resource``.
+    - ``REFERENCE_SUBRESOURCES``: one node reference, text without a wildcard
+      before it or none, and after it ``/`` or ``:`` and more, with a wildcard:
+      the ARN of a memory and ``/*``. The pattern matches only ARNs that
+      start with ``ResourceScope.resource`` and that separator. For most
+      services those are the sub-resources of that resource; that they are
+      is knowledge about the service and not said here.
+    - ``GLOB``: there is a wildcard and the pattern is none of the above.
+      That includes a wildcard before a node reference, and one right after
+      it with no separator, which also matches resources whose name merely
       starts the same way.
-    - ``LITERAL``: no wildcard and no anchor: one resource named by text, with
-      at most ``literal`` references such as the region in it.
     - ``UNKNOWN``: everything else. A segment that is not ``literal`` may hold
-      a wildcard, so nothing can be said about a pattern that has one.
+      a wildcard, so nothing can be said about a pattern that has one, and a
+      reference without a name is no reference to anything. A pattern with
+      two node references or more is ``UNKNOWN`` as well: it is not about one
+      node.
 
-    The kind says how a pattern is written, not whether the anchor is the
-    resource a caller has in mind: compare ``reference`` with that resource.
+    The kind says how a pattern is written and nothing about which resource
+    a caller has in mind. A pattern that holds a reference to a node is not
+    thereby that node: only ``REFERENCE`` says "this reference and nothing
+    else", and even then the caller has to know that the attribute is the ARN
+    of the node and not, say, its name.
     """
     value = PolicyValue.wrap(pattern)
+    segments = value.segments
+    wild = _wild(segments)
     text = value.text
     if text is not None:
         if text and not text.strip("*"):
             return ResourceScope(ScopeKind.EVERYTHING)
-        return ResourceScope(ScopeKind.GLOB if _wild(value.segments) else ScopeKind.LITERAL)
+        if wild:
+            return ResourceScope(ScopeKind.GLOB)
+        return ResourceScope(ScopeKind.LITERAL, resource=value)
 
-    anchors: list[tuple[int, Unresolved]] = []
-    for index, part in enumerate(value.segments):
+    nodes: list[tuple[int, Unresolved]] = []
+    for index, part in enumerate(segments):
         if isinstance(part, Known):
             continue
         if not part.literal or not part.ref:
             return ResourceScope(ScopeKind.UNKNOWN)
         if part.node:
-            anchors.append((index, part))
-    if not anchors:
-        return ResourceScope(ScopeKind.GLOB if _wild(value.segments) else ScopeKind.LITERAL)
-    if len(anchors) > 1:
+            nodes.append((index, part))
+    if not nodes:
+        if wild:
+            return ResourceScope(ScopeKind.GLOB)
+        return ResourceScope(ScopeKind.LITERAL, resource=value)
+    if len(nodes) > 1:
         return ResourceScope(ScopeKind.UNKNOWN)
 
-    position, anchor = anchors[0]
-    before, after = value.segments[:position], value.segments[position + 1 :]
+    position, node = nodes[0]
+    reference = node.ref
+    before, after = segments[:position], segments[position + 1 :]
     if _wild(before):
         return ResourceScope(ScopeKind.GLOB)
-    if not after:
-        return ResourceScope(ScopeKind.REFERENCE, reference=anchor.ref)
-    follows = after[0]
-    if len(after) == 1 and isinstance(follows, Known) and follows.text[0] in "/:":
-        return ResourceScope(ScopeKind.REFERENCE_SUFFIX, anchor.ref, follows.text)
-    return ResourceScope(ScopeKind.GLOB if _wild(after) else ScopeKind.UNKNOWN)
+    prefix, suffix = PolicyValue(before), PolicyValue(after)
+    if not _wild(after):
+        kind = ScopeKind.REFERENCE_IN_TEXT if before or after else ScopeKind.REFERENCE
+        return ResourceScope(kind, reference, prefix, suffix, value)
+    if _below(after):
+        named = PolicyValue(segments[: position + 1])
+        return ResourceScope(ScopeKind.REFERENCE_SUBRESOURCES, reference, prefix, suffix, named)
+    return ResourceScope(ScopeKind.GLOB)
 
 
 # A compiled pattern or text is a sequence of tokens: (kind, payload, colon).
@@ -564,20 +728,44 @@ _CHAR, _ONE, _RUN, _SYM = range(4)
 _ANY_RUN: _Token = (_RUN, "", True)
 
 # How a value is compiled.
-#   _LITERAL   every known character stands for itself
-#   _ACTION    an action pattern: compared in lower case, wildcards match any character
-#   _RESOURCE  an ARN pattern of a Resource element
-#   _STRICT    an ARN pattern of a NotResource element, read narrowly: a wildcard
-#              the colon rule does not decide stops at a colon
-#   _LIBERAL   the same, read widely: such a wildcard matches a colon
-# The colon rule itself is asked for every wildcard of the three ARN modes.
-_LITERAL, _ACTION, _RESOURCE, _STRICT, _LIBERAL = range(5)
+#   _LITERAL       every known character stands for itself
+#   _ACTION        an action pattern: compared in lower case, wildcards match any
+#                  character
+#   _RESOURCE      an ARN pattern of the Resource element of an Allow statement
+#   _STRICT        an ARN pattern of a NotResource element, read narrowly: a
+#                  wildcard the colon rule does not decide stops at a colon
+#   _LIBERAL       the same, read widely: such a wildcard matches a colon
+#   _DENY_STRICT   an ARN pattern of the Resource element of a Deny statement,
+#   _DENY_LIBERAL  read narrowly and widely in the same way
+# The colon rule itself is asked for every wildcard of the five ARN modes.
+_LITERAL, _ACTION, _RESOURCE, _STRICT, _LIBERAL, _DENY_STRICT, _DENY_LIBERAL = range(7)
+_NOT_RESOURCE_MODES = (_STRICT, _LIBERAL)
+_DENY_MODES = (_DENY_STRICT, _DENY_LIBERAL)
+_NARROW_MODES = (_STRICT, _DENY_STRICT)
 # Where an unresolved segment of an action pattern stands: wildcards mean the same
 # everywhere in an action, and an action holds no policy variable
 _IN_ACTION = "action"
 # Where an unresolved segment of an ARN pattern stands when the colon rule lets a
-# wildcard there match a colon whatever follows it
+# wildcard there match a colon whatever follows it: in the Resource pattern of an
+# Allow statement
 _ANYWHERE = "resource"
+
+
+def _narrow(not_resource: bool, deny: bool) -> int:
+    """The mode that reads an ARN pattern as narrowly as the colon rule allows.
+
+    A ``NotResource`` element is read by its own rule under either effect.
+    """
+    if not_resource:
+        return _STRICT
+    return _DENY_STRICT if deny else _RESOURCE
+
+
+def _wide(not_resource: bool, deny: bool) -> int:
+    """The mode that reads an ARN pattern as widely as the colon rule allows."""
+    if not_resource:
+        return _LIBERAL
+    return _DENY_LIBERAL if deny else _RESOURCE
 
 
 def _charge(budget: StepBudget | None, steps: int = 1) -> None:
@@ -706,12 +894,16 @@ def _symbol(part: Unresolved, mode: int, place: str, plain: frozenset[str]) -> _
     pattern the segment matches text of any shape. Between two patterns it
     matches the same texts in both when the wildcards and variables it may
     hold mean the same in both. That is certain when the segment is at the
-    same ``place``: anywhere in an action, anywhere the colon rule lets a
-    wildcard match everything (all of a ``Resource`` pattern, and the
-    resource part of a ``NotResource`` pattern), or in the same ARN segment
-    and followed alike. The payload is the place and the reference; no place
-    starts with ``=`` or holds the separator, so no two kinds of payload can
-    be taken for each other whatever a reference is called.
+    same ``place``: anywhere in an action; anywhere in the ``Resource``
+    pattern of an Allow statement, where the colon rule lets every wildcard
+    match everything; and in a pattern with two readings (a ``NotResource``
+    pattern, the ``Resource`` pattern of a Deny statement) in a pattern of
+    the same kind, in the same ARN segment and followed alike, see
+    ``_place``. Text in a pattern with one reading and the same text in a
+    pattern with two is not at the same place. The payload is the place and
+    the reference; no place starts with ``=`` or holds the separator, so no
+    two kinds of payload can be taken for each other whatever a reference is
+    called.
     """
     if part.literal or part.ref in plain:
         return (_SYM, f"={part.ref}" if part.ref else "", part.colons != 0)
@@ -723,7 +915,7 @@ def _symbol(part: Unresolved, mode: int, place: str, plain: frozenset[str]) -> _
 
 
 def _place(
-    not_resource: bool,
+    mode: int,
     segments: _Segments,
     position: int,
     colons: int,
@@ -734,12 +926,17 @@ def _place(
 
     Empty when that is not known. Two segments with the same place give the
     wildcards inside them the same reach, whichever way the colon rule is
-    read: the place names everything the rule looks at. ``follows`` says
-    whether a colon follows the segment in the pattern.
+    read: the place names everything the rule looks at. That is the element
+    and the effect the pattern is read by, the segment, whether the text ends
+    the pattern, which says whether a wildcard that ends the text ends the
+    pattern, and whether a colon follows, which is what ``follows`` says of
+    the pattern after the segment.
     """
+    not_resource, deny = mode in _NOT_RESOURCE_MODES, mode in _DENY_MODES
     segment = None if hidden and colons < 5 else colons
-    # A wildcard inside the text may have a colon of that text after it
-    if arn_wildcard_crosses_colon(not_resource, segment, None):
+    # A wildcard inside the text may have a colon of that text after it, and
+    # may or may not be the last character
+    if arn_wildcard_crosses_colon(not_resource, segment, None, deny=deny):
         return _ANYWHERE
     if segment is None or follows is None:
         return ""
@@ -750,7 +947,7 @@ def _place(
         if isinstance(following, Unresolved):
             return ""
         after = ":" if following.text[0] == ":" else "."
-    return f"{colons}{after}{'+' if follows else '-'}"
+    return f"{'deny' if deny else 'not'}{segment}{after}{'+' if follows else '-'}"
 
 
 def _colon_after(segments: _Segments, plain: frozenset[str]) -> list[bool | None]:
@@ -792,13 +989,13 @@ def _compile(
     ``_plain_refs``. For an ARN pattern, :func:`arn_wildcard_crosses_colon`
     is asked about every wildcard, with the whole pattern in view, the
     characters left out at either end included. Where it does not decide, the
-    mode picks the reading: ``_STRICT`` stops the wildcard at a colon (the
+    mode picks the reading: a narrow mode stops the wildcard at a colon (the
     least text, for proving a match), the other modes let it match one (the
     most text, for proving that nothing matches).
     """
     tokens: list[_Token] = []
     final = len(segments) - 1
-    not_resource = mode in (_STRICT, _LIBERAL)
+    not_resource, deny = mode in _NOT_RESOURCE_MODES, mode in _DENY_MODES
     follows = _colon_after(segments, plain) if mode >= _RESOURCE else []
     colons = 0  # colons before the current position, as far as they are known
     hidden = False  # text that may hold any number of colons came before
@@ -806,7 +1003,7 @@ def _compile(
         if isinstance(part, Unresolved):
             place = ""
             if mode >= _RESOURCE:
-                place = _place(not_resource, segments, position, colons, hidden, follows[position])
+                place = _place(mode, segments, position, colons, hidden, follows[position])
             tokens.append(_symbol(part, mode, place, plain))
             if part.colons is not None and (part.literal or part.ref in plain):
                 colons += part.colons
@@ -832,6 +1029,8 @@ def _compile(
             continue
         colons += text.count(":", 0, start)
         last_colon = text.rfind(":")
+        # A wildcard is never among the characters left out at the end
+        last_character = len(text) - 1 if position == final else -1
         for index in range(start, stop):
             char = text[index]
             if char == ":":
@@ -842,8 +1041,14 @@ def _compile(
                 # the fifth colon on it is in the resource part either way
                 segment = None if hidden and colons < 5 else colons
                 later = True if index < last_colon else follows[position]
-                crosses = arn_wildcard_crosses_colon(not_resource, segment, later)
-                colon = mode != _STRICT if crosses is None else crosses
+                crosses = arn_wildcard_crosses_colon(
+                    not_resource,
+                    segment,
+                    later,
+                    deny=deny,
+                    final_star=char == "*" and index == last_character,
+                )
+                colon = mode not in _NARROW_MODES if crosses is None else crosses
                 _append(tokens, (_RUN if char == "*" else _ONE, "", colon))
             else:
                 tokens.append((_CHAR, char, False))

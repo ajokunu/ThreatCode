@@ -15,6 +15,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from tests.test_iam.builders import (
+    ACCOUNT,
     CONDITIONAL,
     DEFINITE,
     PROPERTY,
@@ -25,6 +26,7 @@ from tests.test_iam.builders import (
     document,
     policy,
     reference_action_match,
+    reference_deny_match,
     reference_exclusion_match,
     reference_match,
 )
@@ -51,6 +53,7 @@ from threatcode.iam import (
     load_policy,
     match_arn,
     parse_policy,
+    propose_assumptions,
     trust,
 )
 
@@ -83,8 +86,9 @@ RESOURCE_PATTERNS = [
     "arn:aws:s3:::*/x",
     "arn:aws:iam::*:role/*",
     "arn:aws:iam::123456789012:role/r",
-    # Matches the role ARN only if its star takes a colon, which is settled for a
-    # Resource element and left open for a NotResource element
+    # Matches the role ARN only if its star takes a colon, which is settled for the
+    # Resource element of an Allow and left open for a NotResource element and for
+    # the Resource element of a Deny
     "arn:aws:iam:*:role/r",
 ]
 CONDITIONS = [
@@ -381,6 +385,79 @@ class TestPremises:
             ], action
 
     @PROPERTY
+    @given(WORLDS, st.data())
+    def test_a_composed_binding_gives_the_answer_that_the_value_written_out_gives(
+        self, world: World, data: st.DataObject
+    ) -> None:
+        # The text that R stands for is cut in three, and its middle is a reference
+        # of its own: R is bound to text, Q, text. Substitution by hand is the
+        # same world with that composed value written where R stands
+        drawn = self.referring(world, data)
+        if drawn is None:
+            return
+        blurred, text = drawn
+        start = data.draw(st.integers(0, len(text)))
+        stop = data.draw(st.integers(start, len(text)))
+        middle = text[start:stop]
+        plain = not has_wildcard(middle) and data.draw(st.booleans())
+        composed = PolicyValue.of(text[:start], Unresolved("Q", literal=plain), text[stop:])
+        written = copy.deepcopy(blurred)
+        for statement, key, index in value_slots(written):
+            value = statement[key][index]
+            if isinstance(value, PolicyValue):
+                statement[key][index] = PolicyValue(
+                    tuple(
+                        part
+                        for segment in value.segments
+                        for part in (
+                            composed.segments if segment == Unresolved("R") else (segment,)
+                        )
+                    )
+                )
+        policies, by_hand, original = blurred.policies(), written.policies(), world.policies()
+        half = Premises(bindings=(Binding("R", composed),))
+        # With Q bound as well, in either order, it is the world it was made from
+        whole = [
+            Premises(bindings=(Binding("R", composed), Binding("Q", middle))),
+            Premises(bindings=(Binding("Q", middle), Binding("R", composed))),
+        ]
+        for action, resource in REQUESTS:
+            got = decide(policies, action, resource, premises=half)
+            assert got.certainty is decide(by_hand, action, resource).certainty, (action, resource)
+            assert got.assumptions == ()
+            truth = decide(original, action, resource).certainty
+            for premises in whole:
+                assert decide(policies, action, resource, premises=premises).certainty is truth
+        for action in ACTIONS:
+            assert [g.certainty for g in grants(policies, action, premises=half)] == [
+                g.certainty for g in grants(by_hand, action)
+            ], action
+            assert [g.certainty for g in grants(policies, action, premises=whole[0])] == [
+                g.certainty for g in grants(original, action)
+            ], action
+
+    @PROPERTY
+    @given(WORLDS, st.sampled_from(RESOURCES), st.data())
+    def test_a_composed_binding_in_the_request_gives_the_answer_that_the_arn_itself_gives(
+        self, world: World, resource: str, data: st.DataObject
+    ) -> None:
+        # The request is one reference, bound to the ARN in two pieces around a
+        # second reference, which is bound to the piece it stands for
+        start = data.draw(st.integers(0, len(resource)))
+        stop = data.draw(st.integers(start, len(resource)))
+        target = PolicyValue.of(Unresolved("T", literal=True))
+        spelled = PolicyValue.of(resource[:start], Unresolved("U", literal=True), resource[stop:])
+        bound = Premises(bindings=(Binding("T", spelled), Binding("U", resource[start:stop])))
+        policies = world.policies()
+        for action in ACTIONS:
+            got = decide(policies, action, target, premises=bound)
+            assert got.certainty is decide(policies, action, resource).certainty, action
+            # Half bound, the request is an ARN with an unknown piece: never more certain
+            half = decide(policies, action, target, premises=Premises((Binding("T", spelled),)))
+            written = decide(policies, action, spelled)
+            assert half.certainty is written.certainty, action
+
+    @PROPERTY
     @given(WORLDS, st.sampled_from(RESOURCES), st.sampled_from(["", "arn:aws:", "arn:aws:s3:::a"]))
     def test_a_binding_in_the_request_gives_the_answer_that_the_arn_itself_gives(
         self, world: World, resource: str, known: str
@@ -512,8 +589,8 @@ def naive_verdict(world: World, action: str, resource: str) -> Certainty | None:
     """IAM evaluation for fully known policies, written out the long way.
 
     A statement applies, does not apply, or may apply: the last when its
-    ``NotResource`` patterns match the resource under one reading of the colon
-    rule and not under the other.
+    ``NotResource`` patterns, or the ``Resource`` patterns of a Deny, match
+    the resource under one reading of the colon rule and not under the other.
     """
 
     def applies(statement: dict[str, Any]) -> Tri:
@@ -523,6 +600,8 @@ def naive_verdict(world: World, action: str, resource: str) -> Certainty | None:
             action_hit = not any(reference_action_match(p, action) for p in statement["NotAction"])
         if not action_hit:
             return Tri.NO
+        if "Resource" in statement and statement["Effect"] == "Deny":
+            return max(reference_deny_match(p, resource) for p in statement["Resource"])
         if "Resource" in statement:
             hit = any(reference_match(p, resource) for p in statement["Resource"])
             return Tri.YES if hit else Tri.NO
@@ -569,6 +648,144 @@ class TestAgainstNaiveEvaluation:
                 action,
                 resource,
             )
+
+
+class TestTheAccountOfTheResource:
+    @PROPERTY
+    @given(WORLDS)
+    def test_another_account_takes_definite_away_and_nothing_else(self, world: World) -> None:
+        policies = world.policies()
+        for action, resource in REQUESTS:
+            plain = decide(policies, action, resource)
+            own = decide(policies, action, resource, resource_account=ACCOUNT)
+            other = decide(policies, action, resource, resource_account="111122223333")
+            unsure = decide(policies, action, resource, resource_account=PolicyValue.unresolved())
+            # The role's own account: the answer that is given without the account
+            assert own.same_account is Tri.YES
+            assert (own.certainty, own.grants) == (plain.certainty, plain.grants)
+            # Another account, or one that is not known: conditional at most, and
+            # everything that was in MAY is still there
+            for told, same in ((other, Tri.NO), (unsure, Tri.MAYBE)):
+                assert told.same_account is same
+                assert told.may is plain.may, (action, resource)
+                capped = CONDITIONAL if plain.certainty is DEFINITE else plain.certainty
+                assert told.certainty is capped, (action, resource)
+                assert all(grant.certainty is not DEFINITE for grant in told.grants)
+                assert told.denied_by == plain.denied_by
+
+
+# An ARN in six fields, and what a policy and a request may write in each of them
+FIELDS = ["arn", "aws", "sqs", "us-east-1", "123456789012", "queue/orders"]
+FIELD_REFS = [Unresolved(f"F{index}", colons=0, literal=True) for index in range(len(FIELDS))]
+WHOLE_ARN = Unresolved("Queue.Arn", colons=5, literal=True, node=True)
+SEND = "sqs:SendMessage"
+
+
+@st.composite
+def spellings(draw: st.DrawFn) -> tuple[PolicyValue, PolicyValue, list[str]]:
+    """A pattern and an ARN that spell one queue differently, and how each field is written.
+
+    A field of the ARN is its text or a reference to it. A field of the
+    pattern is the text, a star, the text with a star for its end, another
+    text, or, where the ARN has the text, a reference of its own.
+    """
+    if draw(st.integers(0, 9)) == 0:
+        whole = draw(st.sampled_from([":".join(FIELDS), ":".join(FIELDS[:5]) + ":queue/*"]))
+        return PolicyValue.known(whole), PolicyValue.of(WHOLE_ARN), ["whole"]
+    shapes: list[str | Unresolved] = []
+    texts: list[str | Unresolved] = []
+    how: list[str] = []
+    for index, field in enumerate(FIELDS):
+        by_reference = draw(st.booleans())
+        written = draw(
+            st.sampled_from(["text", "text", "text", "star", "partial", "other", "reference"])
+        )
+        if written == "reference" and by_reference:
+            written = "text"
+        shape: str | Unresolved = {
+            "text": field,
+            "star": "*",
+            "partial": field[:2] + "*",
+            "other": field + "x",
+            "reference": FIELD_REFS[index],
+        }[written]
+        how.append(f"{written}/{'reference' if by_reference else 'text'}")
+        for parts, part in ((shapes, shape), (texts, FIELD_REFS[index] if by_reference else field)):
+            if parts:
+                parts.append(":")
+            parts.append(part)
+    return PolicyValue.of(*shapes), PolicyValue.of(*texts), how
+
+
+def as_facts(assumptions: tuple[Assumption, ...]) -> Premises:
+    """The assumptions taken as facts: the world in which every one of them is true."""
+    return Premises(bindings=tuple(Binding(entry.ref, entry.text) for entry in assumptions))
+
+
+class TestProposedAssumptions:
+    @PROPERTY
+    @given(spellings())
+    def test_what_is_proposed_is_sufficient_and_nothing_of_it_can_be_left_out(
+        self, drawn: tuple[PolicyValue, PolicyValue, list[str]]
+    ) -> None:
+        pattern, resource, how = drawn
+        proposed = propose_assumptions(pattern, resource)
+        as_it_is = match_arn(pattern, resource)
+        # Nothing to propose exactly when the pattern matches as it is, and no
+        # proposal at all when it cannot match
+        assert (proposed == ()) is (as_it_is is Tri.YES), how
+        if as_it_is is Tri.NO:
+            assert proposed is None, how
+        if not proposed:
+            return
+        # Each one names a reference of the pattern or the ARN, and none names two
+        refs = [entry.ref for entry in proposed]
+        named = {
+            part.ref
+            for value in (pattern, resource)
+            for part in value.segments
+            if isinstance(part, Unresolved)
+        }
+        assert len(set(refs)) == len(refs) and set(refs) <= named, how
+        # Sufficient: were they all true, the pattern would match for certain
+        world = as_facts(proposed)
+        subject = PolicySet(identity=(policy(allow(SEND, pattern)),), caller=ROLE)
+        assert decide(subject, SEND, resource, premises=world).certainty is DEFINITE, how
+        # Minimal: without any one of them it would not
+        for left_out in proposed:
+            fewer = as_facts(tuple(entry for entry in proposed if entry != left_out))
+            assert decide(subject, SEND, resource, premises=fewer).certainty is UNKNOWN, how
+        # It only proposes: the answer under them is conditional and names them all
+        supposed = decide(subject, SEND, resource, premises=Premises(assumptions=proposed))
+        assert supposed.certainty is CONDITIONAL, how
+        assert supposed.assumptions == proposed, how
+        assert decide(subject, SEND, resource).certainty is UNKNOWN, how
+
+    @PROPERTY
+    @given(st.lists(st.booleans(), min_size=len(FIELDS), max_size=len(FIELDS)), st.booleans())
+    def test_text_against_references_proposes_every_field_that_is_a_reference(
+        self, by_reference: list[bool], in_pattern: bool
+    ) -> None:
+        # One side spells the ARN out, the other writes some fields by reference:
+        # each of those references has to be the text of its field, and no other
+        parts: list[str | Unresolved] = []
+        for index, field in enumerate(FIELDS):
+            parts += [":"] if parts else []
+            parts.append(FIELD_REFS[index] if by_reference[index] else field)
+        mixed, spelled = PolicyValue.of(*parts), ":".join(FIELDS)
+        pattern, resource = (mixed, spelled) if in_pattern else (spelled, mixed)
+        expected = tuple(
+            Assumption(FIELD_REFS[index].ref, field)
+            for index, field in enumerate(FIELDS)
+            if by_reference[index]
+        )
+        assert propose_assumptions(pattern, resource) == expected
+        # What the premises already settle is not proposed again
+        for index, entry in enumerate(expected):
+            rest = expected[:index] + expected[index + 1 :]
+            assert propose_assumptions(pattern, resource, premises=as_facts((entry,))) == rest
+            supposing = Premises(assumptions=(entry,))
+            assert propose_assumptions(pattern, resource, premises=supposing) == rest
 
 
 SCALARS = st.one_of(

@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import datetime
 import json
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import TypeAlias
@@ -57,6 +57,11 @@ MAX_VALUES = 10_000
 # Largest action, ARN or other value, as PolicyValue.size. IAM caps an ARN at
 # 2048 characters.
 MAX_PATTERN_LENGTH = 2_048
+# Most policies one role may hold for the evaluator: its identity policies and
+# its permissions boundary together. A role in AWS holds far fewer: a quota
+# limits the managed policies attached to it, and the total size of its inline
+# policies is limited too.
+MAX_POLICIES = 1_000
 
 VERSION_2012 = "2012-10-17"
 VERSION_2008 = "2008-10-17"
@@ -147,8 +152,8 @@ class Unresolved:
 
     ``node`` says that the text is an attribute of a resource that the same
     template or plan creates, as opposed to a pseudo parameter, a parameter or
-    anything else. ``classify_resource`` reads it to tell a grant scoped to one
-    resource from every other kind.
+    anything else. ``classify_resource`` reads it to say which node attribute
+    a resource pattern is, or holds.
     """
 
     ref: str = ""
@@ -403,18 +408,129 @@ class ConditionClause:
             return bool(self.values) and all((v.text or "").lower() == "true" for v in self.values)
         return False
 
-    def restricts(self, key: str) -> bool:
-        """True when this clause limits requests to chosen values of ``key``.
+    def restricts(self, key: str) -> bool | None:
+        """Whether this clause pins ``key``: limits requests to chosen values of it.
 
-        The clause must compare ``key`` with an equality or pattern operator,
-        must fail when the key is absent, and must not accept every value.
+        True when it does, False when it does not, None when that cannot be
+        told. Only True is a pin; a caller that needs a guard must not take
+        None for one.
+
+        To pin, the clause must compare ``key`` with an equality or pattern
+        operator, must fail when the key is absent, and every one of its
+        values must restrict, because a request passes when one value matches:
+
+        - Under an equality operator (``StringEquals`` and the like) a value is
+          compared as text, so it restricts whatever it is. That is not known
+          of a value with an unresolved segment that is not ``literal``: it
+          may be a policy variable, which compares the key with the request
+          and not with a chosen value.
+        - Under a pattern operator (``StringLike``, ``ArnLike``, ``ArnEquals``)
+          a value restricts when it is one text, with no wildcard in it, or an
+          ARN pattern that fixes at least the account: no wildcard, and no
+          unresolved segment that may hold one, before the fifth colon. Then
+          the account is fixed however a wildcard treats a colon. A reference
+          marked ``literal`` holds no wildcard, so it restricts like text.
+        - A pattern that leaves the account open does not restrict: ``*``,
+          ``**``, ``arn:aws:*:*:*:*``, ``arn:aws:sns:us-east-1:1234*:topic``.
+        - In between is a pattern whose account field holds no wildcard but
+          that has one before it, such as ``arn:aws:sns:*:123456789012:*``.
+          The IAM User Guide ("IAM JSON policy elements: Condition operators",
+          read 2026-11-21) says of ``ArnEquals`` and ``ArnLike``: "Each of the
+          six colon-delimited components of the ARN is checked separately",
+          which fixes the account, and of ``StringLike`` that a wildcard may
+          stand "anywhere in the string", which does not: the first ``*`` may
+          take the colons and a foreign account with them. The recording under
+          ``tests/fixtures/iam_oracle`` does not show which holds for
+          ``ArnLike`` (``condition-arn-like-allow-unmet`` has the foreign
+          account where the pattern expects the account; what would settle it
+          is a context ARN whose resource part holds ``:123456789012:``). In
+          a ``Resource`` element the same documentation was wrong about the
+          colon, so the answer here is None for every pattern operator.
         """
         if self.key.lower() != key.lower() or self.holds_when_key_absent or not self.values:
             return False
         base = self.base_operator
         if base not in _PINNING_OPERATORS:
             return False
-        return not (base in _PATTERN_OPERATORS and any(v.text == "*" for v in self.values))
+        verdicts = [_restricting(value, base in _PATTERN_OPERATORS) for value in self.values]
+        if False in verdicts:
+            return False
+        return None if None in verdicts else True
+
+
+# How many colons stand before the resource part of an ARN. The account is the
+# field between the fourth and the fifth.
+_ARN_COLONS = 5
+
+
+def _restricting(value: PolicyValue, pattern: bool) -> bool | None:
+    """Whether one condition value limits its key to chosen text; see ``restricts``.
+
+    ``pattern`` says that the operator reads ``*`` and ``?`` as wildcards.
+    None means that it cannot be told: the value holds text that may be a
+    wildcard or a policy variable, or the answer depends on whether a wildcard
+    of the operator matches a colon, or on text that is known only by
+    reference.
+    """
+    if not pattern:
+        typed = any(isinstance(part, Unresolved) and not part.literal for part in value.segments)
+        return None if typed else True
+    # Colons passed so far, and whether that count is exact: a reference may
+    # hold colons that nobody counted, and then no later place is known
+    colons, exact = 0, True
+    # Whether the account field holds text: True, False, or None when it lies
+    # inside a reference
+    filled: bool | None = False
+    # Whether a wildcard stands before the account field
+    crossed = False
+    for part in value.segments:
+        if isinstance(part, Unresolved):
+            if not part.literal:
+                # May be a wildcard, and may hold any number of colons
+                return None
+            if part.colons is None:
+                exact = False
+            elif part.colons == 0:
+                if colons == _ARN_COLONS - 1:
+                    filled = True
+            else:
+                before, colons = colons, colons + part.colons
+                if before < _ARN_COLONS <= colons and not (before == _ARN_COLONS - 1 and filled):
+                    # The reference spans the account field: an ARN of a service
+                    # that writes none into it reads the same from here
+                    filled = None
+                elif colons == _ARN_COLONS - 1:
+                    filled = None
+            continue
+        for char in part.text:
+            if char == ":":
+                colons += 1
+            elif char not in "*?":
+                if colons == _ARN_COLONS - 1:
+                    filled = True
+            elif not exact:
+                return None
+            elif colons == _ARN_COLONS - 1:
+                # A wildcard in the account field itself
+                return False
+            elif colons < _ARN_COLONS:
+                crossed = True
+            elif crossed or filled is None:
+                return None
+            elif not filled:
+                # No account in the ARN and a wildcard in its resource part
+                return False
+            if colons >= _ARN_COLONS and exact and filled and not crossed:
+                # Every later wildcard comes after an account that is fixed
+                return True
+    if not crossed:
+        # One text
+        return True
+    if exact and colons < _ARN_COLONS - 1:
+        # A wildcard and no account field after it: any account fits
+        return False
+    # The account field holds no wildcard, but one stands before it
+    return None
 
 
 @dataclass(frozen=True)
@@ -428,6 +544,24 @@ class Statement:
     ``condition_unresolved`` is True when all or part of the ``Condition`` block
     is an unresolved value, so the statement may carry conditions that are not
     listed in ``conditions``.
+
+    A statement that AWS refuses cannot be built. ``parse_policy`` and a
+    statement made by hand go through the same check, ``_shape_problem``: an
+    ``Action``, ``Resource`` or ``Principal`` element that is there holds at
+    least one value, the ``Not...`` form of an element says nothing without
+    the element, and no value is over ``MAX_PATTERN_LENGTH``. Without the
+    check ``NotAction`` with no action at all would read as "every action".
+
+    Two things a statement made by hand does not get from that check, because
+    they are decided before a statement exists. Its known text stands for
+    itself: only ``parse_policy`` reads ``${...}`` as a policy variable, by the
+    ``Version`` of the document. And the operator of a condition is not held
+    to the grammar; a condition is never evaluated, so whatever it says it can
+    only make an answer less certain.
+
+    Raises:
+        PolicyParseError: if the statement has a shape that AWS refuses.
+        PolicyLimitError: if one of its values is over the size cap.
     """
 
     effect: Effect
@@ -441,10 +575,50 @@ class Statement:
     condition_unresolved: bool = False
     sid: str | None = None
 
+    def __post_init__(self) -> None:
+        problem = _shape_problem(self)
+        if problem:
+            raise PolicyParseError(f"statement {problem}")
+        for value in _values(self):
+            if value.size > MAX_PATTERN_LENGTH:
+                raise PolicyLimitError(
+                    f"statement holds a value of size {value.size}, the cap is {MAX_PATTERN_LENGTH}"
+                )
+
     @property
     def unconditional(self) -> bool:
         """True when the statement applies whatever the request context is."""
         return not self.conditions and not self.condition_unresolved
+
+
+def _shape_problem(statement: Statement) -> str:
+    """What makes a statement one that AWS refuses, or an empty string.
+
+    THE ONE CHECK of a statement's shape: the parser reaches it through the
+    statement it builds, and nothing else can build one without it. Each line
+    is a refusal that ``parse_policy`` documents with its recorded case.
+    """
+    if not statement.actions:
+        return "has neither Action nor NotAction, or an empty one"
+    if statement.resources is not None and not statement.resources:
+        return "has an empty Resource or NotResource element"
+    if statement.principals is not None and not statement.principals:
+        return "has an empty Principal or NotPrincipal element"
+    if statement.not_resource and statement.resources is None:
+        return "is marked NotResource and has no such element"
+    if statement.not_principal and statement.principals is None:
+        return "is marked NotPrincipal and has no such element"
+    return ""
+
+
+def _values(statement: Statement) -> Iterator[PolicyValue]:
+    """Every value a statement holds: actions, resources, principals, condition values."""
+    yield from statement.actions
+    yield from statement.resources or ()
+    for principal in statement.principals or ():
+        yield principal.value
+    for clause in statement.conditions:
+        yield from clause.values
 
 
 @dataclass(frozen=True)

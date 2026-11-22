@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from itertools import product
+from itertools import permutations, product
 from typing import Any
 
 import pytest
@@ -28,6 +28,7 @@ from threatcode.iam import (
     DECLINED,
     MAX_DOCUMENT_CHARS,
     MAX_PATTERN_LENGTH,
+    MAX_POLICIES,
     MAX_VALUES,
     QUERY_STEP_BUDGET,
     AnonymousCaller,
@@ -38,6 +39,8 @@ from threatcode.iam import (
     Grant,
     MatchLimitError,
     OpaquePolicy,
+    PassRoleDecision,
+    Policy,
     PolicySet,
     PolicySlot,
     PolicyValue,
@@ -48,6 +51,7 @@ from threatcode.iam import (
     ServiceCaller,
     StatementRef,
     StepBudget,
+    Tri,
     Unresolved,
     classify_resource,
     decide,
@@ -55,6 +59,7 @@ from threatcode.iam import (
     load_policy,
     parse_policy,
     pass_role,
+    propose_assumptions,
     trust,
 )
 
@@ -75,8 +80,8 @@ SHARED_ROLE = role(
 )
 
 
-def not_resource(effect: str, action: Any, resource: Any) -> dict[str, Any]:
-    return {"Effect": effect, "Action": action, "NotResource": resource}
+def not_resource(effect: str, action: Any, resource: Any, **extra: Any) -> dict[str, Any]:
+    return {"Effect": effect, "Action": action, "NotResource": resource, **extra}
 
 
 class TestPublishedAgentCoreRole:
@@ -284,6 +289,14 @@ class TestGrantScopes:
     ) -> None:
         assert certainties(grants(role(*statements), GET)) == expected
 
+    @pytest.mark.parametrize("marks", ["?", "??"])
+    def test_question_marks_alone_are_not_everything(self, marks: str) -> None:
+        # A question mark is one character: such a pattern matches no ARN, so a Deny
+        # on it voids nothing and a boundary of it allows nothing
+        assert certainties(grants(role(allow(GET, A), deny(GET, marks)), GET)) == [DEFINITE]
+        assert grants(role(allow(GET, A), boundary=policy(allow(GET, marks))), GET) == ()
+        assert decide(role(allow(GET, A), deny(GET, marks)), GET, OBJECT_A).must
+
     def test_a_capped_grant_names_what_capped_it(self) -> None:
         (grant,) = grants(role(allow(GET, ALL_S3), deny(GET, A, Sid="NoA")), GET)
         assert grant.limited_by == (StatementRef(PolicySlot.IDENTITY, "inline", 1, "NoA"),)
@@ -448,11 +461,16 @@ class TestDecisionDetail:
                 call()
 
     def test_a_pattern_that_exhausts_the_matcher_raises_instead_of_answering(self) -> None:
-        hostile = role(allow(GET, "*a" * 1000 + "b*"))
+        hostile, text = "*a" * 1000 + "b*", "a" * 2047
         with pytest.raises(MatchLimitError):
-            decide(hostile, GET, "a" * 2047)
+            decide(role(allow(GET, hostile)), GET, text)
+        # The same pattern in a Deny, in a permissions boundary and against a scope
         with pytest.raises(MatchLimitError):
-            grants(role(allow(GET, "*a" * 1000 + "b*"), deny(GET, "*a" * 1000 + "c*")), GET)
+            decide(role(allow(GET), deny(GET, hostile)), GET, text)
+        with pytest.raises(MatchLimitError):
+            grants(role(allow(GET, text), deny(GET, hostile)), GET)
+        with pytest.raises(MatchLimitError):
+            grants(role(allow(GET, hostile), boundary=policy(allow(GET, "*a" * 1000 + "c*"))), GET)
 
     def test_a_shared_budget_is_spent_across_calls(self) -> None:
         budget = StepBudget(40)
@@ -843,6 +861,9 @@ SOURCE_GUARD = {
     "StringEquals": {"aws:SourceAccount": ACCOUNT},
     "ArnLike": {"aws:SourceArn": f"arn:aws:bedrock-agentcore:{REGION}:{ACCOUNT}:*"},
 }
+# Pseudo parameters as a resolver marks them: text AWS fills in, with no wildcard
+OWN_ACCOUNT = Unresolved("AWS::AccountId", colons=0, literal=True)
+OWN_REGION = Unresolved("AWS::Region", colons=0, literal=True)
 
 
 class TestTrust:
@@ -1139,9 +1160,92 @@ class TestTrust:
                         },
                     )
                 ],
-                True,
+                None,
                 False,
-                id="an unresolved value still pins",
+                id="a value that is not known is not known to pin",
+            ),
+            pytest.param(
+                [
+                    trusting(
+                        {"Service": AGENTCORE_SERVICE},
+                        Condition={
+                            "StringEquals": {"aws:SourceAccount": PolicyValue.of(OWN_ACCOUNT)},
+                            "ArnLike": {
+                                "aws:SourceArn": PolicyValue.of(
+                                    "arn:aws:bedrock-agentcore:", OWN_REGION, ":", OWN_ACCOUNT, ":*"
+                                )
+                            },
+                        },
+                    )
+                ],
+                True,
+                True,
+                id="the same guard written with pseudo parameters pins both",
+            ),
+            pytest.param(
+                [
+                    trusting(
+                        {"Service": AGENTCORE_SERVICE},
+                        Condition={
+                            "StringLike": {"aws:SourceAccount": "**"},
+                            "ArnLike": {"aws:SourceArn": "arn:aws:*:*:*:*"},
+                        },
+                    )
+                ],
+                False,
+                False,
+                id="wildcards that leave the account open pin nothing",
+            ),
+            pytest.param(
+                [
+                    trusting(
+                        {"Service": AGENTCORE_SERVICE},
+                        Condition={
+                            "StringLike": {"aws:SourceAccount": PolicyValue.unresolved("Acct")},
+                            "ArnLike": {"aws:SourceArn": PolicyValue.unresolved("Arn")},
+                        },
+                    )
+                ],
+                None,
+                None,
+                id="a pattern that is not known may be a wildcard",
+            ),
+            pytest.param(
+                [
+                    trusting(
+                        {"Service": AGENTCORE_SERVICE},
+                        Condition={
+                            "ArnLike": {"aws:SourceArn": f"arn:aws:bedrock-agentcore:*:{ACCOUNT}:*"}
+                        },
+                    )
+                ],
+                False,
+                None,
+                id="a wildcard before the account fixes it under one reading of ArnLike only",
+            ),
+            pytest.param(
+                [
+                    trusting({"Service": AGENTCORE_SERVICE}, Condition=SOURCE_GUARD),
+                    trusting(
+                        {"Service": AGENTCORE_SERVICE},
+                        Condition={"ArnLike": {"aws:SourceArn": PolicyValue.unresolved("Arn")}},
+                    ),
+                ],
+                False,
+                None,
+                id="one statement that cannot be judged leaves the trust unjudged",
+            ),
+            pytest.param(
+                [
+                    trusting(
+                        {"Service": AGENTCORE_SERVICE},
+                        Condition={"ArnLike": {"aws:SourceArn": PolicyValue.unresolved("Arn")}},
+                    ),
+                    trusting({"Service": AGENTCORE_SERVICE}),
+                ],
+                False,
+                False,
+                id="one statement without a guard decides whatever the others are",
             ),
             pytest.param(
                 [trusting({"Service": AGENTCORE_SERVICE}, Condition=PolicyValue.unresolved("C"))],
@@ -1515,7 +1619,7 @@ class TestWhatProducedTheAnswer:
         assert by_reference.must and grant.statement.sid == "ReadMemory"
         assert grant.matched == (own,)
         assert classify_resource(grant.matched[0]) == ResourceScope(
-            ScopeKind.REFERENCE, "Memory.Arn"
+            ScopeKind.REFERENCE, "Memory.Arn", resource=own
         )
 
         by_wildcard = decide(subject, GET_MEMORY, OTHER_MEMORY)
@@ -1533,7 +1637,10 @@ class TestWhatProducedTheAnswer:
         )
         (grant,) = decision.decisive
         assert classify_resource(grant.matched[0]) == ResourceScope(
-            ScopeKind.REFERENCE_SUFFIX, "Memory.Arn", "/*"
+            ScopeKind.REFERENCE_SUBRESOURCES,
+            "Memory.Arn",
+            suffix=PolicyValue.known("/*"),
+            resource=PolicyValue.of(MEMORY),
         )
 
     def test_every_pattern_that_matches_as_strongly_is_named_in_statement_order(self) -> None:
@@ -1606,15 +1713,32 @@ class TestWhatProducedTheAnswer:
         found = grants(role(allow(GET, logs + "a?*"), deny(GET, logs + "a:b*")), GET)
         assert certainties(found) == [CONDITIONAL]
 
-    def test_a_shared_unknown_lets_a_deny_void_a_grant_wherever_it_stands(self) -> None:
-        # Wildcards reach the same at every place of a Resource pattern, so the
-        # unknown text means the same in both, and "*:" covers what comes before it
-        name = Unresolved("X")
+    def test_a_shared_unknown_lets_a_deny_void_a_grant_only_when_it_stands_for_itself(
+        self,
+    ) -> None:
+        # The Resource pattern of a Deny has two readings where that of an Allow has
+        # one (open point 2 of the matcher), so typed text, which may hold a wildcard,
+        # is not known to reach in the Deny as far as it does in the Allow
+        name, plain = Unresolved("X"), Unresolved("X", literal=True)
         scoped = allow(GET, PolicyValue.of("a:b:c:d:e:", name))
-        assert grants(role(scoped, deny(GET, PolicyValue.of("*:", name))), GET) == ()
-        # Another text, or the same text after a prefix that takes only some of it, voids nothing
-        for guard in (PolicyValue.of("*:", Unresolved("Y")), PolicyValue.of("a:*:f:", name)):
+        for guard in (
+            PolicyValue.of("a:b:c:d:e:", name),
+            PolicyValue.of("*:", name),
+            PolicyValue.of("*:", Unresolved("Y")),
+            PolicyValue.of("a:*:f:", name),
+        ):
             assert certainties(grants(role(scoped, deny(GET, guard)), GET)) == [CONDITIONAL]
+        # Text that stands for itself means the same in both, and one promise is enough
+        same = deny(GET, PolicyValue.of("a:b:c:d:e:", plain))
+        assert grants(role(scoped, same), GET) == ()
+        wider = deny(GET, PolicyValue.of("a:b:c:d:e:", plain, "*"))
+        assert (
+            grants(role(allow(GET, PolicyValue.of("a:b:c:d:e:", name, "/x:y")), wider), GET) == ()
+        )
+        # With X = "*" an Allow on <X> reaches text with a colon, and a Deny on <X>
+        # that is read narrowly would not: the request stays in MAY
+        open_grant = role(allow(GET, PolicyValue.of(name)), deny(GET, PolicyValue.of(name)))
+        assert certainties(grants(open_grant, GET)) == [CONDITIONAL]
 
     def test_between_exclusions_a_shared_unknown_counts_only_at_the_same_place(self) -> None:
         # With X = "?" a Deny on everything but "*:?" read narrowly spares less than
@@ -1638,6 +1762,102 @@ class TestWhatProducedTheAnswer:
         # A Deny written that way cannot be ruled out either
         denied = role(allow(GET), deny(GET, PolicyValue.of("arn:aws:s3:::", Unresolved("N", 0))))
         assert decide(denied, GET, "arn:aws:s3:::b/k:v").certainty is CONDITIONAL
+
+
+FUNCTIONS = "arn:aws:lambda:us-east-1:123456789012:function:"
+CALL = "lambda:InvokeFunction"
+PASS = "iam:PassRole"
+ROLE_R = "arn:aws:iam::123456789012:role/r"
+
+
+class TestWhereTheColonRuleIsOpen:
+    """The two open points of ``threatcode.iam.match``, as they show in an answer.
+
+    Where two readings of a pattern differ, a request is neither definitely
+    allowed nor outside MAY: it is not reported as certain and not dropped.
+    """
+
+    def test_a_not_resource_star_before_a_colon_in_the_resource_part_decides_nothing(self) -> None:
+        # Open point 1. "Only when no colon follows" does not match a:b:prod, "or in
+        # the resource part" does, and no recorded case tells the two apart
+        prod, odd = FUNCTIONS + "*:prod", FUNCTIONS + "a:b:prod"
+        guarded = role(allow(CALL), not_resource("Deny", CALL, prod, Sid="OnlyProd"))
+        decision = decide(guarded, CALL, odd)
+        # Spared by the Deny under one reading, denied under the other
+        assert decision.certainty is CONDITIONAL and decision.denied_by == ()
+        assert [limit.sid for limit in decision.grants[0].limited_by] == ["OnlyProd"]
+        # Left out of the Allow under one reading, granted under the other
+        excluding = role(not_resource("Allow", CALL, prod))
+        assert decide(excluding, CALL, odd).certainty is UNKNOWN
+        # A scope is held to the same: the Deny may or may not spare the function
+        scoped = role(allow(CALL, odd), not_resource("Deny", CALL, prod))
+        assert certainties(grants(scoped, CALL)) == [CONDITIONAL]
+
+    def test_where_that_star_meets_no_colon_both_readings_agree(self) -> None:
+        prod = FUNCTIONS + "*:prod"
+        guarded = role(allow(CALL), not_resource("Deny", CALL, prod, Sid="OnlyProd"))
+        assert decide(guarded, CALL, FUNCTIONS + "a:prod").certainty is DEFINITE
+        denied = decide(guarded, CALL, FUNCTIONS + "a:dev")
+        assert denied.certainty is None
+        assert [blocker.sid for blocker in denied.denied_by] == ["OnlyProd"]
+        excluding = role(not_resource("Allow", CALL, prod))
+        assert decide(excluding, CALL, FUNCTIONS + "a:prod").certainty is None
+        assert decide(excluding, CALL, FUNCTIONS + "a:dev").certainty is DEFINITE
+        spared = role(allow(CALL, FUNCTIONS + "a:prod"), not_resource("Deny", CALL, prod))
+        assert certainties(grants(spared, CALL)) == [DEFINITE]
+
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            pytest.param("arn:aws:iam:*:role/r", id="a star that ends a segment"),
+            pytest.param("arn:aws:iam:?123456789012:role/r", id="a question mark for a colon"),
+            pytest.param("arn:aws:i*123456789012:role/r", id="a star inside a segment"),
+            pytest.param("*:role/r", id="a star that starts the pattern"),
+        ],
+    )
+    def test_a_deny_whose_wildcard_has_to_cross_a_colon_caps_and_does_not_remove(
+        self, pattern: str
+    ) -> None:
+        # Open point 2. Read like an Allow the Deny covers the role; read as narrowly
+        # as the recording allows it does not. So the request is not definite, and it
+        # is not taken out of MAY either
+        decision = decide(role(allow(PASS), deny(PASS, pattern, Sid="NoR")), PASS, ROLE_R)
+        assert decision.certainty is CONDITIONAL and decision.denied_by == ()
+        assert [limit.sid for limit in decision.grants[0].limited_by] == ["NoR"]
+        # The same pattern in an Allow matches for certain
+        assert decide(role(allow(PASS, pattern)), PASS, ROLE_R).certainty is DEFINITE
+        # Against a scope: the grant on the role is capped, not voided
+        scoped = role(allow(PASS, ROLE_R), deny(PASS, pattern))
+        assert certainties(grants(scoped, PASS)) == [CONDITIONAL]
+        # In a permissions boundary and in a resource policy a Deny is read alike
+        bounded = role(allow(PASS), boundary=policy(allow(PASS), deny(PASS, pattern)))
+        assert decide(bounded, PASS, ROLE_R).certainty is CONDITIONAL
+        attached = policy(resource_statement("*", effect="Deny", Action=PASS, Resource=pattern))
+        answer = decide(role(allow(PASS)), PASS, ROLE_R, resource_policy=attached)
+        assert answer.certainty is CONDITIONAL
+
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            pytest.param("arn:aws:iam:*", id="the star that ends the pattern crosses: recorded"),
+            pytest.param("arn:aws:iam::*:role/r", id="a star that meets no colon"),
+            pytest.param("arn:aws:iam::12345678901?:role/r", id="a question mark that meets none"),
+            pytest.param("*", id="everything"),
+        ],
+    )
+    def test_a_deny_that_covers_under_every_reading_still_removes(self, pattern: str) -> None:
+        decision = decide(role(allow(PASS), deny(PASS, pattern, Sid="NoR")), PASS, ROLE_R)
+        assert decision.certainty is None
+        assert [blocker.sid for blocker in decision.denied_by] == ["NoR"]
+        assert grants(role(allow(PASS, ROLE_R), deny(PASS, pattern)), PASS) == ()
+
+    def test_a_deny_scope_is_proven_to_cover_only_under_its_narrowest_reading(self) -> None:
+        # Deny arn:aws:s3*b/* takes in arn:aws:s3:::b/* only if its first star crosses
+        allowed = allow(GET, "arn:aws:s3:::b/*")
+        assert certainties(grants(role(allowed, deny(GET, "arn:aws:s3*b/*")), GET)) == [CONDITIONAL]
+        assert grants(role(allowed, deny(GET, "arn:aws:s3:::b*")), GET) == ()
+        # No reading of a pattern makes it match what its widest reading misses
+        assert certainties(grants(role(allowed, deny(GET, "arn:aws:sq*b/*")), GET)) == [DEFINITE]
 
 
 IN_PARTITION = Unresolved("AWS::Partition", colons=0, literal=True)
@@ -2083,6 +2303,759 @@ class TestPremises:
             decide(HERE_ONLY, INVOKE, OWN_RUNTIME, premises=STACK, budget=StepBudget(8))
 
 
+BUCKET_NAME = Unresolved("Bucket.Name", colons=0, literal=True, node=True)
+BUCKET_ARN = Unresolved("Bucket.Arn", colons=5, literal=True, node=True)
+# Two spellings of one bucket: its ARN by reference, and the ARN written out
+# around its name. That they are the same text is what a composed binding says
+SPELLED = PolicyValue.of("arn:", IN_PARTITION, ":s3:::", BUCKET_NAME)
+SAME_BUCKET = Binding("Bucket.Arn", SPELLED)
+
+
+class TestComposedBindings:
+    def test_two_spellings_of_one_resource_compare_equal(self) -> None:
+        by_name = role(allow(GET, PolicyValue.of(*SPELLED.segments, "/*"), Sid="ByName"))
+        by_arn = role(allow(GET, PolicyValue.of(BUCKET_ARN, "/*"), Sid="ByArn"))
+        asked_by_arn = PolicyValue.of(BUCKET_ARN, "/key")
+        asked_by_name = PolicyValue.of(*SPELLED.segments, "/key")
+        facts = Premises(bindings=(SAME_BUCKET,))
+        # Nothing says that the two are one text
+        assert decide(by_name, GET, asked_by_arn).certainty is UNKNOWN
+        assert decide(by_arn, GET, asked_by_name).certainty is UNKNOWN
+        # With the binding each policy reaches the bucket however the request spells it
+        for subject in (by_name, by_arn):
+            for asked in (asked_by_arn, asked_by_name):
+                decision = decide(subject, GET, asked, premises=facts)
+                assert decision.certainty is DEFINITE and decision.assumptions == ()
+        # The request is reported as it was asked, and the pattern as it was written
+        decision = decide(by_name, GET, asked_by_arn, premises=facts)
+        assert decision.resource == asked_by_arn
+        assert decision.decisive[0].matched == (PolicyValue.of(*SPELLED.segments, "/*"),)
+
+    def test_another_resource_is_still_another_resource(self) -> None:
+        facts = Premises(bindings=(SAME_BUCKET,))
+        other = Unresolved("Other.Name", colons=0, literal=True, node=True)
+        elsewhere = role(allow(GET, PolicyValue.of("arn:", IN_PARTITION, ":s3:::", other, "/*")))
+        decision = decide(elsewhere, GET, PolicyValue.of(BUCKET_ARN, "/key"), premises=facts)
+        assert decision.certainty is UNKNOWN
+        queue = role(allow(GET, PolicyValue.of("arn:", IN_PARTITION, ":sqs:::", BUCKET_NAME)))
+        assert decide(queue, GET, PolicyValue.of(BUCKET_ARN), premises=facts).certainty is None
+
+    def test_the_references_inside_a_composed_value_are_read_under_the_same_premises(self) -> None:
+        literal = role(allow(GET, PolicyValue.of("arn:aws:s3:::", BUCKET_NAME, "/*")))
+        asked = PolicyValue.of(BUCKET_ARN, "/key")
+        # The partition inside the composed value is not known ...
+        alone = Premises(bindings=(SAME_BUCKET,))
+        assert decide(literal, GET, asked, premises=alone).certainty is UNKNOWN
+        # ... unless it is bound as well, in whichever order the two are given
+        for bindings in ((SAME_BUCKET, AWS), (AWS, SAME_BUCKET)):
+            bound = Premises(bindings=bindings)
+            assert decide(literal, GET, asked, premises=bound).certainty is DEFINITE
+        # An assumption inside it is still an assumption, and is named
+        supposed = Assumption("AWS::Partition", "aws")
+        idle = Assumption("AWS::Region", REGION)
+        decision = decide(literal, GET, asked, premises=Premises((SAME_BUCKET,), (idle, supposed)))
+        assert decision.certainty is CONDITIONAL
+        assert decision.assumptions == (supposed,)
+        assert decision.decisive[0].assumptions == (supposed,)
+
+    def test_bindings_may_hold_one_another_in_any_order(self) -> None:
+        chain = (
+            Binding("A", PolicyValue.of("a", Unresolved("B", literal=True), "d")),
+            Binding("B", PolicyValue.of("b", Unresolved("C", literal=True))),
+            Binding("C", "c"),
+        )
+        asked = PolicyValue.of(Unresolved("A", literal=True))
+        for bindings in permutations(chain):
+            facts = Premises(bindings=bindings)
+            assert decide(role(allow(GET, "abcd")), GET, asked, premises=facts).must
+            assert not decide(role(allow(GET, "abxd")), GET, asked, premises=facts).may
+
+    def test_a_composed_value_of_known_text_is_the_text(self) -> None:
+        asked = PolicyValue.of(Unresolved("T", literal=True))
+        subject = role(allow(GET, A))
+        as_text = Premises(bindings=(Binding("T", OBJECT_A),))
+        as_value = Premises(bindings=(Binding("T", PolicyValue.known(OBJECT_A)),))
+        assert decide(subject, GET, asked, premises=as_text) == decide(
+            subject, GET, asked, premises=as_value
+        )
+        assert decide(subject, GET, asked, premises=as_value).must
+
+    @pytest.mark.parametrize(
+        "bindings",
+        [
+            pytest.param((Binding("A", PolicyValue.of("x", Unresolved("A"))),), id="itself"),
+            pytest.param(
+                (
+                    Binding("A", PolicyValue.of(Unresolved("B"))),
+                    Binding("B", PolicyValue.of("y", Unresolved("A"))),
+                ),
+                id="through another binding",
+            ),
+            pytest.param(
+                (
+                    Binding("C", "c"),
+                    Binding("A", PolicyValue.of(Unresolved("B"), Unresolved("C"))),
+                    Binding("B", PolicyValue.of(Unresolved("D"))),
+                    Binding("D", PolicyValue.of(Unresolved("A"), "/", Unresolved("C"))),
+                ),
+                id="through two, beside bindings that are fine",
+            ),
+        ],
+    )
+    def test_a_binding_that_holds_itself_is_refused(self, bindings: tuple[Binding, ...]) -> None:
+        with pytest.raises(ValueError, match="'A' is bound to a value that holds itself"):
+            Premises(bindings=bindings)
+
+    def test_a_reference_that_nothing_binds_stays_the_unknown_it_is(self) -> None:
+        # The name inside the composed value is not bound: it keeps what its own
+        # segment says of it, so a typed one proves no match and a literal one does
+        typed = Binding("Bucket.Arn", PolicyValue.of("arn:aws:s3:::", Unresolved("Param")))
+        by_name = role(allow(GET, PolicyValue.of("arn:aws:s3:::", Unresolved("Param"))))
+        asked = PolicyValue.of(BUCKET_ARN)
+        assert decide(by_name, GET, asked, premises=Premises((typed,))).certainty is UNKNOWN
+        literal = Binding("Bucket.Arn", PolicyValue.of("arn:aws:s3:::", BUCKET_NAME))
+        by_name = role(allow(GET, PolicyValue.of("arn:aws:s3:::", BUCKET_NAME)))
+        assert decide(by_name, GET, asked, premises=Premises((literal,))).certainty is DEFINITE
+
+    def test_what_a_pattern_does_not_take_as_text_it_does_not_take_composed_either(self) -> None:
+        name = Unresolved("N", colons=0, literal=True)
+        starred = Binding("R", PolicyValue.of("arn:aws:s3:::", name, "/*"))
+        facts = Premises(bindings=(starred,))
+        inside, elsewhere = PolicyValue.of("arn:aws:s3:::", name, "/k"), "arn:aws:s3:::x/k"
+        # In a typed segment the star of the composed value is a wildcard ...
+        typed = role(allow(GET, PolicyValue.unresolved("R")))
+        assert decide(typed, GET, inside, premises=facts).certainty is DEFINITE
+        assert decide(typed, GET, elsewhere, premises=facts).certainty is UNKNOWN
+        # ... and a segment that is promised to hold none is left as it was
+        promised = role(allow(GET, PolicyValue.of(Unresolved("R", literal=True))))
+        assert decide(promised, GET, inside, premises=facts).certainty is UNKNOWN
+        # In the ARN of a request the star is an asterisk
+        literal = PolicyValue.of(Unresolved("R", literal=True))
+        spelled = role(allow(GET, PolicyValue.of("arn:aws:s3:::", name, "/?")))
+        assert decide(spelled, GET, literal, premises=facts).certainty is DEFINITE
+        # Text that reads as a policy variable is not written into a pattern, also
+        # when it comes from a binding inside the composed value
+        variable = Premises(
+            bindings=(
+                Binding("R", PolicyValue.of("arn:aws:s3:::b/", Unresolved("V"))),
+                Binding("V", "${aws:username}"),
+            )
+        )
+        home = "arn:aws:s3:::b/${aws:username}"
+        assert decide(typed, GET, home, premises=variable).certainty is UNKNOWN
+        # So is a composed value whose own text reads as one
+        own_variable = Premises(
+            bindings=(Binding("R", PolicyValue.of("arn:aws:s3:::b/${aws:username}/", name)),)
+        )
+        own_home = PolicyValue.of("arn:aws:s3:::b/${aws:username}/", name)
+        assert decide(typed, GET, own_home, premises=own_variable).certainty is UNKNOWN
+        # A reference inside it that is promised to hold no wildcard is bound to
+        # text with a star: in a pattern that text is not written out, and what
+        # is left of the composed value is, with the reference as it was
+        inner = Premises(
+            bindings=(Binding("R", PolicyValue.of("arn:aws:s3:::", name)), Binding("N", "a*"))
+        )
+        assert decide(typed, GET, "arn:aws:s3:::ab", premises=inner).certainty is UNKNOWN
+        assert decide(typed, GET, "arn:aws:sqs:::ab", premises=inner).certainty is None
+        assert decide(role(allow(GET, "arn:aws:s3:::a?")), GET, literal, premises=inner).must
+        # In literal text it is put in place: the request is that text and no other
+        old_rules = policy(allow(GET, home), version="2008-10-17")
+        spelled_out = PolicySet(identity=(old_rules,), caller=ROLE)
+        assert decide(spelled_out, GET, literal, premises=variable).certainty is DEFINITE
+        assert decide(role(allow(GET, A)), GET, literal, premises=variable).certainty is None
+
+    def test_a_composed_value_cannot_make_a_value_larger_than_the_cap(self) -> None:
+        # Each binding is the next one twice: forty of them stand for 2 ** 40 characters
+        doubling = tuple(
+            Binding(f"D{n}", PolicyValue.of(Unresolved(f"D{n + 1}"), Unresolved(f"D{n + 1}")))
+            for n in range(40)
+        )
+        facts = Premises(bindings=(*doubling, Binding("D40", "x")))
+        hostile = role(allow(GET, PolicyValue.unresolved("D0")))
+        with deadline(), pytest.raises(MatchLimitError, match="'D0' in place a value is over"):
+            decide(hostile, GET, OBJECT_A, premises=facts)
+        with deadline(), pytest.raises(MatchLimitError, match="'D0' in place a value is over"):
+            decide(role(allow(GET)), GET, PolicyValue.unresolved("D0"), premises=facts)
+        # One that fits is read, and one that nothing reads refuses nothing
+        fits = role(allow(GET, PolicyValue.unresolved("D35")))
+        with deadline():
+            assert decide(fits, GET, "x" * 32, premises=facts).must
+            assert decide(role(allow(GET, A)), GET, OBJECT_A, premises=facts).must
+
+    def test_what_a_composed_binding_puts_together_is_paid_for(self) -> None:
+        # Ten doublings stand for 1024 segments each time they are worked out, in
+        # every world, for two segments written down
+        wide = Unresolved("W", literal=True)
+        doubling = tuple(
+            Binding(f"D{n}", PolicyValue.of(Unresolved(f"D{n + 1}"), Unresolved(f"D{n + 1}")))
+            for n in range(10)
+        )
+        facts = Premises(bindings=(*doubling, Binding("D10", PolicyValue.of(wide))))
+        budget = StepBudget()
+        with deadline():
+            decide(PolicySet(), GET, OBJECT_A, premises=facts, budget=budget)
+        # 2 + 4 + ... + 1024 segments, once for literal text and once for patterns
+        assert spent(budget) >= 2 * (2**11 - 2)
+        with deadline(), pytest.raises(MatchLimitError, match="steps"):
+            decide(PolicySet(), GET, OBJECT_A, premises=facts, budget=StepBudget(2 * (2**11 - 2)))
+        # One that stands for more than the cap costs as much as the cap, each time:
+        # of forty doublings of one character, 29 are too large
+        deep = tuple(
+            Binding(f"D{n}", PolicyValue.of(Unresolved(f"D{n + 1}"), Unresolved(f"D{n + 1}")))
+            for n in range(40)
+        )
+        oversized = Premises(bindings=(*deep, Binding("D40", "x")))
+        budget = StepBudget()
+        with deadline():
+            decide(PolicySet(), GET, OBJECT_A, premises=oversized, budget=budget)
+        assert spent(budget) >= 29 * 2 * MAX_PATTERN_LENGTH
+        with deadline(), pytest.raises(MatchLimitError, match="steps"):
+            small = StepBudget(29 * 2 * MAX_PATTERN_LENGTH)
+            decide(PolicySet(), GET, OBJECT_A, premises=oversized, budget=small)
+        # The segments that are written down are read whatever they come to: a
+        # thousand references to nothing put nothing together
+        empty = Premises(
+            bindings=(
+                Binding("Long", PolicyValue(tuple(Unresolved("E") for _ in range(1000)))),
+                Binding("E", ""),
+            )
+        )
+        budget = StepBudget()
+        with deadline():
+            decide(PolicySet(), GET, OBJECT_A, premises=empty, budget=budget)
+        assert spent(budget) >= 2 * 1000
+        with deadline(), pytest.raises(MatchLimitError, match="steps"):
+            decide(PolicySet(), GET, OBJECT_A, premises=empty, budget=StepBudget(2 * 1000))
+
+    def test_every_question_takes_composed_bindings(self) -> None:
+        facts = Premises(bindings=(SAME_BUCKET, AWS))
+        objects = PolicyValue.of(BUCKET_ARN, "/*")
+        spelled_objects = PolicyValue.of("arn:aws:s3:::", BUCKET_NAME, "/*")
+        # grants: a Deny on one spelling covers a grant on the other
+        guarded = role(allow(GET, spelled_objects), deny(GET, objects))
+        assert certainties(grants(guarded, GET)) == [CONDITIONAL]
+        assert grants(guarded, GET, premises=facts) == ()
+        # trust and pass_role: the role that is trusted and the role that is passed
+        role_arn = Unresolved("Agent.Arn", colons=5, literal=True, node=True)
+        role_name = Unresolved("Agent.Name", colons=0, literal=True, node=True)
+        spelled_role = PolicyValue.of(f"arn:aws:iam::{ACCOUNT}:role/", role_name)
+        same_role = Premises(bindings=(Binding("Agent.Arn", spelled_role),))
+        trusting_by_name = policy(trusting({"AWS": spelled_role}))
+        caller = RoleCaller(PolicyValue.of(role_arn))
+        assert trust(trusting_by_name, caller).certainty is UNKNOWN
+        assert trust(trusting_by_name, caller, premises=same_role).certainty is DEFINITE
+        passing = role(allow("iam:PassRole", spelled_role), allow(LAUNCH[0]))
+
+        def passed(premises: Premises | None) -> Certainty | None:
+            return pass_role(
+                passing,
+                role_arn=PolicyValue.of(role_arn),
+                trust_policy=AGENT_TRUST,
+                service=AGENTCORE_SERVICE,
+                launch_actions=LAUNCH,
+                premises=premises,
+            ).certainty
+
+        assert passed(None) is UNKNOWN and passed(same_role) is DEFINITE
+
+
+RUNTIME_HERE = f"{AGENTCORE}:runtime/*"
+# A reference to text without a colon, for the fields of made-up ARNs
+LOOSE = Unresolved("X", colons=0, literal=True)
+THIS_PARTITION = Assumption("AWS::Partition", "aws")
+MEMORY_HERE = f"{AGENTCORE}:memory/m1"
+
+
+class TestProposedAssumptions:
+    @pytest.mark.parametrize(
+        ("pattern", "resource", "premises", "expected"),
+        [
+            pytest.param(
+                RUNTIME_HERE,
+                OWN_RUNTIME,
+                None,
+                (THIS_PARTITION, THIS_REGION, THIS_ACCOUNT),
+                id="a policy that names partition, region and account",
+            ),
+            pytest.param(
+                RUNTIME_HERE,
+                OWN_RUNTIME,
+                Premises(bindings=(AWS,)),
+                (THIS_REGION, THIS_ACCOUNT),
+                id="what is bound is not proposed",
+            ),
+            pytest.param(
+                RUNTIME_HERE,
+                OWN_RUNTIME,
+                Premises(bindings=(AWS,), assumptions=(THIS_REGION,)),
+                (THIS_ACCOUNT,),
+                id="what is assumed already is not proposed again",
+            ),
+            pytest.param(
+                RUNTIME_HERE,
+                OWN_RUNTIME,
+                STACK,
+                (),
+                id="with everything assumed nothing is left to propose",
+            ),
+            pytest.param(
+                RUNTIMES,
+                OWN_RUNTIME,
+                None,
+                (THIS_PARTITION,),
+                id="a wildcard needs no assumption: only the partition is named",
+            ),
+            pytest.param("*", OWN_RUNTIME, None, (), id="a star matches as it is"),
+            pytest.param(
+                f"{AGENTCORE}:runtime/agent_a-0123456789",
+                OWN_RUNTIME,
+                Premises(bindings=(AWS,)),
+                (
+                    THIS_REGION,
+                    THIS_ACCOUNT,
+                    Assumption("Runtime.AgentRuntimeId", "agent_a-0123456789"),
+                ),
+                id="a policy that names one runtime: the id beside known text in its field",
+            ),
+            pytest.param(
+                MEMORY_HERE,
+                PolicyValue.of(MEMORY),
+                None,
+                (Assumption("Memory.Arn", MEMORY_HERE),),
+                id="a whole ARN by reference against a whole ARN in text",
+            ),
+            pytest.param(
+                PolicyValue.of("arn:aws:sqs:", IN_REGION, ":", IN_ACCOUNT, ":q"),
+                f"arn:aws:sqs:{REGION}:{ACCOUNT}:q",
+                None,
+                (THIS_REGION, THIS_ACCOUNT),
+                id="the references are in the pattern and the text in the request",
+            ),
+            pytest.param(
+                PolicyValue.of("arn:aws:s3:::", Unresolved("BucketParam")),
+                "arn:aws:s3:::reports",
+                None,
+                (Assumption("BucketParam", "reports"),),
+                id="a parameter in the pattern",
+            ),
+            pytest.param(
+                PolicyValue.of("arn:aws:sqs:", IN_REGION, ":1:q"),
+                PolicyValue.of("arn:aws:sqs:", IN_REGION, ":1:q"),
+                None,
+                (),
+                id="the same reference on both sides matches as it is",
+            ),
+            pytest.param(
+                f"arn:aws:bedrock-agentcore:us-*:{ACCOUNT}:runtime/*",
+                OWN_RUNTIME,
+                None,
+                None,
+                id="a region that meets a partial wildcard: no text to propose",
+            ),
+            pytest.param(
+                f"arn:aws:s3:{REGION}:{ACCOUNT}:runtime/*",
+                OWN_RUNTIME,
+                None,
+                None,
+                id="another service cannot match whatever is assumed",
+            ),
+            pytest.param(
+                RUNTIME_HERE,
+                OWN_RUNTIME,
+                Premises(assumptions=(Assumption("AWS::Region", "eu-west-1"),)),
+                None,
+                id="under an assumption that rules the match out there is nothing to add",
+            ),
+            pytest.param(
+                PolicyValue.of("arn:aws:sqs:", IN_REGION, ":1:q"),
+                PolicyValue.of("arn:aws:sqs:", Unresolved("Other", colons=0, literal=True), ":1:q"),
+                None,
+                None,
+                id="two different references: no text makes them equal",
+            ),
+            pytest.param(
+                "arn:aws:sqs:us-east-1:eu-west-1:q",
+                PolicyValue.of("arn:aws:sqs:", IN_REGION, ":", IN_REGION, ":q"),
+                None,
+                None,
+                id="one reference cannot be two texts",
+            ),
+            pytest.param(
+                f"{AGENTCORE}:memory/*",
+                PolicyValue.of(MEMORY),
+                None,
+                None,
+                id="a whole ARN by reference against a glob: no text to propose",
+            ),
+            pytest.param(
+                "arn:aws:s3:::a",
+                PolicyValue.of("arn:aws:s3:::", Unresolved("Name", colons=1, literal=True)),
+                None,
+                None,
+                id="text with another number of colons than the reference holds",
+            ),
+            pytest.param(OBJECT_A, "arn:aws:s3:::b/x", None, None, id="known text that differs"),
+            pytest.param(
+                "arn:*:x:y",
+                PolicyValue.of("arn:a:b:", Unresolved("F", colons=0, literal=True), ":y"),
+                None,
+                None,
+                id="what the fields suggest is checked: here it would not make the pattern match",
+            ),
+            pytest.param(
+                "arn:aws:*:q",
+                PolicyValue.of(
+                    "arn:", IN_PARTITION, ":sqs:", Unresolved("F", colons=0, literal=True), ":1:q"
+                ),
+                None,
+                (THIS_PARTITION,),
+                id="what the fields suggest and the match does not need is left out",
+            ),
+            pytest.param(
+                PolicyValue.of("arn:aws:s3:::", Unresolved("X", literal=True)),
+                "arn:aws:s3:::b",
+                Premises(assumptions=(Assumption("X", "a*"),)),
+                None,
+                id="a reference the premises name is not proposed, also when a pattern "
+                "could not take its text",
+            ),
+            pytest.param(
+                PolicyValue.of(Unresolved("BucketArnParam", colons=5), "/*"),
+                "arn:aws:s3:::reports/q1.csv",
+                None,
+                None,
+                id="a parameter beside a wildcard in its field: no text to propose",
+            ),
+            pytest.param(
+                PolicyValue.of(Unresolved("QueueArnParam", colons=5)),
+                f"arn:aws:sqs:{REGION}:{ACCOUNT}:orders",
+                None,
+                (Assumption("QueueArnParam", f"arn:aws:sqs:{REGION}:{ACCOUNT}:orders"),),
+                id="a parameter that is said to hold a whole ARN is held against a whole ARN",
+            ),
+            pytest.param(
+                "*:b:b",
+                PolicyValue.of("p:", LOOSE, "z:", LOOSE, ":", LOOSE),
+                None,
+                (Assumption("X", "b"),),
+                id="a field that does not end as the reference's field ends says nothing "
+                "about the reference",
+            ),
+            pytest.param(
+                "*:b:b",
+                PolicyValue.of("p:z", LOOSE, ":", LOOSE, ":", LOOSE),
+                None,
+                (Assumption("X", "b"),),
+                id="nor does one that does not start as it starts",
+            ),
+            pytest.param(
+                "*:aba:c:c",
+                PolicyValue.of("p:ab", LOOSE, "ba:", LOOSE, ":aba:", LOOSE, ":", LOOSE),
+                None,
+                (Assumption("X", "c"),),
+                id="nor one that is too short for what stands around the reference",
+            ),
+        ],
+    )
+    def test_what_is_proposed(
+        self,
+        pattern: PolicyValue | str,
+        resource: PolicyValue | str,
+        premises: Premises | None,
+        expected: tuple[Assumption, ...] | None,
+    ) -> None:
+        assert propose_assumptions(pattern, resource, premises=premises) == expected
+
+    def test_a_proposal_is_what_an_unknown_answer_needs_and_stays_an_assumption(self) -> None:
+        # The flow it is for: the answer is unknown, the pattern of the grant says
+        # what would settle it, and the caller decides whether to assume that
+        facts = Premises(bindings=(AWS,))
+        unknown = decide(HERE_ONLY, INVOKE, OWN_RUNTIME, premises=facts)
+        assert unknown.certainty is UNKNOWN
+        (pattern,) = unknown.grants[0].resources or ()
+        proposed = propose_assumptions(pattern, OWN_RUNTIME, premises=facts)
+        assert proposed == (THIS_REGION, THIS_ACCOUNT)
+        granted = Premises(bindings=(AWS,), assumptions=proposed)
+        decision = decide(HERE_ONLY, INVOKE, OWN_RUNTIME, premises=granted)
+        # Sufficient, and still not a fact: conditional, with the assumptions named
+        assert decision.certainty is CONDITIONAL and decision.assumptions == proposed
+        # Minimal: without any one of them the answer is unknown again
+        for left_out in proposed:
+            fewer = tuple(entry for entry in proposed if entry != left_out)
+            partly = Premises(bindings=(AWS,), assumptions=fewer)
+            assert decide(HERE_ONLY, INVOKE, OWN_RUNTIME, premises=partly).certainty is UNKNOWN
+
+    def test_only_what_the_match_needs_is_proposed(self) -> None:
+        # The field of the id meets known text too, but the star of the pattern
+        # takes the id whatever it is
+        named = PolicyValue.of(*OWN_RUNTIME.segments[:-1], "agent_a-0123456789")
+        pattern = f"arn:aws:bedrock-agentcore:{REGION}:*:runtime/agent_a-*"
+        assert propose_assumptions(pattern, named) == (THIS_PARTITION, THIS_REGION)
+        # A reference that both sides hold is not asked to be anything
+        both = PolicyValue.of("arn:aws:sqs:", IN_REGION, ":", IN_ACCOUNT, ":q")
+        pattern_side = PolicyValue.of("arn:aws:sqs:", IN_REGION, f":{ACCOUNT}:q")
+        assert propose_assumptions(pattern_side, both) == (THIS_ACCOUNT,)
+
+    def test_a_composed_binding_is_read_before_anything_is_proposed(self) -> None:
+        facts = Premises(bindings=(SAME_BUCKET,))
+        proposed = propose_assumptions(
+            "arn:aws:s3:::reports", PolicyValue.of(BUCKET_ARN), premises=facts
+        )
+        assert proposed == (THIS_PARTITION, Assumption("Bucket.Name", "reports"))
+        # Without it the whole ARN is one reference, and is proposed as a whole
+        assert propose_assumptions("arn:aws:s3:::reports", PolicyValue.of(BUCKET_ARN)) == (
+            Assumption("Bucket.Arn", "arn:aws:s3:::reports"),
+        )
+
+    def test_proposing_is_work_and_is_held_to_the_limits(self) -> None:
+        budget = StepBudget()
+        assert propose_assumptions(RUNTIME_HERE, OWN_RUNTIME, budget=budget)
+        assert 0 < spent(budget) < 1000
+        with pytest.raises(MatchLimitError, match="steps"):
+            propose_assumptions(RUNTIME_HERE, OWN_RUNTIME, budget=StepBudget(spent(budget) - 1))
+        # Laying two long values side by side is paid for by their size, although
+        # text that both start with costs the matcher one step
+        long_text = "x" * 1000
+        name = Unresolved("F", colons=0, literal=True)
+        budget = StepBudget()
+        found = propose_assumptions(
+            long_text + ":v", PolicyValue.of(long_text, ":", name), budget=budget
+        )
+        assert found == (Assumption("F", "v"),)
+        assert spent(budget) >= 2 * 1000
+        with pytest.raises(MatchLimitError, match="the pattern is of size 2049"):
+            propose_assumptions("a" * (MAX_PATTERN_LENGTH + 1), OWN_RUNTIME)
+        with pytest.raises(MatchLimitError, match="the resource is of size 2049"):
+            propose_assumptions("*", "a" * (MAX_PATTERN_LENGTH + 1))
+
+    @needs_a_deadline
+    def test_many_references_do_not_make_proposing_run_on(self) -> None:
+        # 400 fields with a reference each: every one is proposed, and leaving
+        # each out in turn is paid for by the step
+        names = [Unresolved(f"F{n}", colons=0, literal=True) for n in range(400)]
+        parts: list[str | Unresolved] = []
+        for name in names:
+            parts += [name, ":"]
+        resource = PolicyValue.of(*parts, "end")
+        pattern = ":".join(f"v{n}" for n in range(400)) + ":end"
+        with deadline(10.0):
+            try:
+                proposed = propose_assumptions(pattern, resource)
+            except MatchLimitError:
+                return
+        assert proposed is not None and len(proposed) == 400
+
+
+OTHER_ACCOUNT = "111122223333"
+PARTNER = "arn:aws:s3:::oracle-partner/*"
+PARTNER_OBJECT = "arn:aws:s3:::oracle-partner/x"
+
+
+class TestTheAccountOfTheResource:
+    """``resource_account``: a rule for one account must not answer for two."""
+
+    @pytest.mark.parametrize(
+        ("identity", "attached", "one_account"),
+        [
+            pytest.param(
+                [allow(GET, PARTNER)],
+                [resource_statement({"AWS": ROLE_ARN}, Resource=PARTNER)],
+                DEFINITE,
+                id="both sides allow, beyond-cross-account-both-sides-allow: AWS allows",
+            ),
+            pytest.param(
+                [allow(GET, PARTNER)],
+                [
+                    resource_statement(
+                        {"AWS": f"arn:aws:iam::{OTHER_ACCOUNT}:root"}, Resource=PARTNER
+                    )
+                ],
+                DEFINITE,
+                id="the identity side only, beyond-cross-account-identity-side-only: AWS denies",
+            ),
+            pytest.param(
+                [allow("ec2:DescribeRegions")],
+                [resource_statement({"AWS": ROLE_ARN}, Resource=PARTNER)],
+                DEFINITE,
+                id="the resource side only, beyond-cross-account-resource-side-only: AWS denies",
+            ),
+            pytest.param(
+                [allow(GET, PARTNER)],
+                [resource_statement({"AWS": f"arn:aws:iam::{ACCOUNT}:root"}, Resource=PARTNER)],
+                DEFINITE,
+                id="the resource side names the account, "
+                "beyond-cross-account-resource-side-names-account: AWS allows",
+            ),
+            pytest.param([allow(GET, PARTNER)], None, DEFINITE, id="no resource policy given"),
+            pytest.param(
+                [allow(GET, PARTNER, Condition=MFA)], None, CONDITIONAL, id="a conditional grant"
+            ),
+            pytest.param(
+                [allow(GET, PolicyValue.unresolved("Param"))], None, UNKNOWN, id="an unknown grant"
+            ),
+            pytest.param([allow("s3:PutObject", PARTNER)], None, None, id="no grant at all"),
+        ],
+    )
+    def test_across_accounts_nothing_is_definite_and_nothing_is_lost(
+        self,
+        identity: list[dict[str, Any]],
+        attached: list[dict[str, Any]] | None,
+        one_account: Certainty | None,
+    ) -> None:
+        subject = role(*identity)
+        bucket_policy = None if attached is None else policy(*attached)
+        # Taken to be in one account, which is what the rules are written for
+        plain = decide(subject, GET, PARTNER_OBJECT, resource_policy=bucket_policy)
+        assert plain.certainty is one_account and plain.same_account is None
+        # Told that the bucket belongs to another account
+        told = decide(
+            subject,
+            GET,
+            PARTNER_OBJECT,
+            resource_policy=bucket_policy,
+            resource_account=OTHER_ACCOUNT,
+        )
+        assert told.same_account is Tri.NO
+        capped = CONDITIONAL if one_account is DEFINITE else one_account
+        assert told.certainty is capped
+        assert [grant.statement for grant in told.grants] == [g.statement for g in plain.grants]
+        assert all(grant.certainty is not DEFINITE for grant in told.grants)
+        # Told that it is the role's own account, nothing changes
+        own = decide(
+            subject, GET, PARTNER_OBJECT, resource_policy=bucket_policy, resource_account=ACCOUNT
+        )
+        assert own.same_account is Tri.YES
+        assert (own.certainty, own.grants) == (plain.certainty, plain.grants)
+
+    @pytest.mark.parametrize(
+        ("caller", "owner", "premises", "same"),
+        [
+            pytest.param(ROLE, ACCOUNT, None, Tri.YES, id="the same id"),
+            pytest.param(ROLE, OTHER_ACCOUNT, None, Tri.NO, id="another id"),
+            pytest.param(
+                ROLE, PolicyValue.of(IN_ACCOUNT), None, Tri.MAYBE, id="an id and a reference"
+            ),
+            pytest.param(
+                RoleCaller(PolicyValue.of(MEMORY), PolicyValue.of(IN_ACCOUNT)),
+                PolicyValue.of(IN_ACCOUNT),
+                None,
+                Tri.YES,
+                id="the same reference: the account of the stack, whichever it is",
+            ),
+            pytest.param(
+                RoleCaller(PolicyValue.of(MEMORY), PolicyValue.of(IN_ACCOUNT)),
+                OTHER_ACCOUNT,
+                None,
+                Tri.MAYBE,
+                id="the account of the stack and an id",
+            ),
+            pytest.param(
+                RoleCaller(PolicyValue.of(MEMORY), PolicyValue.of(IN_ACCOUNT)),
+                OTHER_ACCOUNT,
+                Premises(bindings=(Binding("AWS::AccountId", OTHER_ACCOUNT),)),
+                Tri.YES,
+                id="a binding says which account the stack is in",
+            ),
+            pytest.param(
+                RoleCaller(PolicyValue.of(MEMORY), PolicyValue.of(IN_ACCOUNT)),
+                OTHER_ACCOUNT,
+                Premises(bindings=(Binding("AWS::AccountId", ACCOUNT),)),
+                Tri.NO,
+                id="or that it is in another one",
+            ),
+            pytest.param(
+                RoleCaller(PolicyValue.of(MEMORY), PolicyValue.of(IN_ACCOUNT)),
+                OTHER_ACCOUNT,
+                Premises(assumptions=(Assumption("AWS::AccountId", OTHER_ACCOUNT),)),
+                Tri.MAYBE,
+                id="an assumption is no fact about the account",
+            ),
+            pytest.param(
+                RoleCaller(PolicyValue.of(MEMORY)),
+                ACCOUNT,
+                None,
+                Tri.MAYBE,
+                id="a role whose account is not known",
+            ),
+            pytest.param(None, ACCOUNT, None, Tri.MAYBE, id="no caller given"),
+            pytest.param(
+                ROLE,
+                PolicyValue.unresolved("OwnerParam"),
+                None,
+                Tri.MAYBE,
+                id="an owner that is not known",
+            ),
+            pytest.param(
+                ROLE,
+                PolicyValue.unresolved("OwnerParam"),
+                Premises(bindings=(Binding("OwnerParam", ACCOUNT),)),
+                Tri.YES,
+                id="an owner by reference that a binding says is the role's account",
+            ),
+            pytest.param(
+                ROLE,
+                PolicyValue.unresolved("OwnerParam"),
+                Premises(bindings=(Binding("OwnerParam", OTHER_ACCOUNT),)),
+                Tri.NO,
+                id="or another one",
+            ),
+        ],
+    )
+    def test_only_the_same_account_for_certain_leaves_an_answer_definite(
+        self,
+        caller: RoleCaller | None,
+        owner: PolicyValue | str,
+        premises: Premises | None,
+        same: Tri,
+    ) -> None:
+        subject = PolicySet(identity=(policy(allow(GET, PARTNER)),), caller=caller)
+        decision = decide(subject, GET, PARTNER_OBJECT, resource_account=owner, premises=premises)
+        assert decision.same_account is same
+        assert decision.certainty is (DEFINITE if same is Tri.YES else CONDITIONAL)
+
+    def test_a_grant_to_the_callers_account_is_a_rule_for_one_account(self) -> None:
+        # The delegated grant that needs no identity grant within one account:
+        # across two the role's own policies have to allow the request as well
+        to_account = policy(resource_statement({"AWS": ACCOUNT}))
+        within = decide(role(), GET, OBJECT_A, resource_policy=to_account)
+        assert within.certainty is DEFINITE and within.grants[0].delegated
+        across = decide(
+            role(), GET, OBJECT_A, resource_policy=to_account, resource_account=OTHER_ACCOUNT
+        )
+        assert across.certainty is CONDITIONAL and across.grants[0].delegated
+        # A trust policy that names the role is such a rule too
+        trusted = policy(trusting({"AWS": ROLE_ARN}))
+        assume = decide(role(), ASSUME, TARGET_ROLE, resource_policy=trusted)
+        assert assume.certainty is DEFINITE
+        foreign = decide(
+            role(), ASSUME, TARGET_ROLE, resource_policy=trusted, resource_account=OTHER_ACCOUNT
+        )
+        assert foreign.certainty is CONDITIONAL
+
+    def test_a_request_that_is_denied_stays_denied(self) -> None:
+        subject = role(allow(GET), deny(GET, PARTNER, Sid="NoPartner"))
+        decision = decide(subject, GET, PARTNER_OBJECT, resource_account=OTHER_ACCOUNT)
+        assert decision.certainty is None and decision.same_account is Tri.NO
+        assert [blocker.sid for blocker in decision.denied_by] == ["NoPartner"]
+
+    def test_the_account_is_held_to_the_limits_like_everything_asked_about(self) -> None:
+        with pytest.raises(MatchLimitError, match="the account of the resource is of size 2049"):
+            decide(role(allow(GET)), GET, OBJECT_A, resource_account="1" * (MAX_PATTERN_LENGTH + 1))
+        subject = role(allow(GET))
+        without, with_owner = StepBudget(), StepBudget()
+        decide(subject, GET, OBJECT_A, budget=without)
+        decide(subject, GET, OBJECT_A, resource_account=OTHER_ACCOUNT, budget=with_owner)
+        assert spent(with_owner) > spent(without)
+        with pytest.raises(MatchLimitError, match="steps"):
+            decide(
+                subject,
+                GET,
+                OBJECT_A,
+                resource_account=OTHER_ACCOUNT,
+                budget=StepBudget(spent(without)),
+            )
+
+
 ALLOW_ONLY = OpaquePolicy(
     reason="AWS managed policy that is not vendored",
     source="arn:aws:iam::aws:policy/Y",
@@ -2269,11 +3242,11 @@ class TestTheWorkOfOneCallIsBounded:
         budget = StepBudget(QUERY_STEP_BUDGET // 10)
         with deadline(), pytest.raises(MatchLimitError, match="steps"):
             grants(subject, GET, budget=budget)
-        # Asking about one request looks at each statement once
+        # Asking about one request looks at each statement a few times and matches it once
         budget = StepBudget()
         with deadline():
             assert decide(subject, GET, "a7x", budget=budget).must
-        assert 2_000 <= spent(budget) < 6_000
+        assert 2_000 <= spent(budget) < 8 * 2_000
 
     def test_decide_pays_for_every_value_it_looks_at(self) -> None:
         subject = role(allow(GET, NAMES[:9990]))
@@ -2346,7 +3319,9 @@ class TestTheWorkOfOneCallIsBounded:
                 ask(StepBudget(100 * 100 - 1))
 
     def test_a_flood_of_limits_is_refused(self) -> None:
-        unreadable = tuple(OpaquePolicy(reason="x", source=f"p{n}") for n in range(3000))
+        unreadable = tuple(
+            OpaquePolicy(reason="x", source=f"p{n}") for n in range(MAX_POLICIES - 1)
+        )
         allows = policy(*(allow(GET) for _ in range(1000)))
         subject = PolicySet(identity=(allows, *unreadable), caller=ROLE)
         service = {"Service": AGENTCORE_SERVICE}
@@ -2363,3 +3338,224 @@ class TestTheWorkOfOneCallIsBounded:
             with deadline(), pytest.raises(MatchLimitError, match="steps"):
                 ask(budget)
             assert budget.remaining == 0
+
+    def test_a_policy_listed_fifty_thousand_times_is_refused_at_once(self) -> None:
+        # Took 28.7 seconds for 1,000 steps and raised nothing: the statements were
+        # matched once, remembered, and then walked through fifty thousand times
+        one = parse_policy(json.dumps(document(*[allow("ec2:Describe*")] * 1000)))
+        subject = PolicySet(identity=(one,) * 50_000)
+        for ask in (
+            lambda budget: decide(subject, GET, OBJECT_A, budget=budget),
+            lambda budget: grants(subject, GET, budget=budget),
+            lambda budget: pass_role(
+                subject,
+                role_arn=TARGET_ROLE,
+                trust_policy=AGENT_TRUST,
+                service=AGENTCORE_SERVICE,
+                launch_actions=LAUNCH,
+                budget=budget,
+            ),
+        ):
+            budget = StepBudget()
+            with (
+                deadline(1.0),
+                pytest.raises(MatchLimitError, match="holds 50000 policies, the cap is 1000"),
+            ):
+                ask(budget)
+            # Refused by the count, before a policy is looked at
+            assert spent(budget) == 0
+
+    def test_the_boundary_counts_as_a_policy_of_the_role(self) -> None:
+        tiny = policy(allow(GET, A))
+        full = (tiny,) * MAX_POLICIES
+        with deadline():
+            assert decide(PolicySet(identity=full), GET, OBJECT_A).must
+            assert decide(PolicySet(identity=full[1:], boundary=tiny), GET, OBJECT_A).may
+        for subject in (
+            PolicySet(identity=full, boundary=tiny),
+            PolicySet(identity=(*full, tiny)),
+        ):
+            with deadline(1.0), pytest.raises(MatchLimitError, match="holds 1001 policies"):
+                decide(subject, GET, OBJECT_A)
+            with deadline(1.0), pytest.raises(MatchLimitError, match="holds 1001 policies"):
+                grants(subject, GET)
+
+    def test_a_policy_listed_as_often_as_the_cap_allows_is_paid_for_every_time(self) -> None:
+        # A million statement visits for one policy object: the budget ends it, and
+        # early, because a policy is paid for before it is walked through
+        one = policy(*[allow("ec2:Describe*")] * 1000)
+        subject = PolicySet(identity=(one,) * MAX_POLICIES)
+        for ask in (
+            lambda budget: decide(subject, GET, OBJECT_A, budget=budget),
+            lambda budget: grants(subject, GET, budget=budget),
+        ):
+            budget = StepBudget()
+            with deadline(), pytest.raises(MatchLimitError, match="steps"):
+                ask(budget)
+            assert budget.remaining == 0
+
+    def test_every_look_at_a_statement_is_paid_for_whatever_is_remembered(self) -> None:
+        def hundred() -> Policy:
+            return policy(*[allow("ec2:Describe*")] * 100)
+
+        listed = PolicySet(identity=(hundred(),) * 100)
+        copied = PolicySet(identity=tuple(hundred() for _ in range(100)))
+        visits = 100 * 100
+        for ask in (
+            lambda subject, budget: decide(subject, GET, OBJECT_A, budget=budget).may,
+            lambda subject, budget: bool(grants(subject, GET, budget=budget)),
+        ):
+            once, each = StepBudget(), StepBudget()
+            with deadline():
+                assert not ask(listed, once) and not ask(copied, each)
+            # Four steps a statement: it is looked over for its place, passed in the
+            # walk for Deny statements and in the one for Allow statements, and its
+            # Action element is asked about
+            assert spent(once) >= 4 * visits
+            # What is remembered saves the comparison and nothing else: one step for
+            # each statement but the hundred that are compared
+            assert spent(each) - spent(once) == visits - 100
+            with deadline(), pytest.raises(MatchLimitError, match="steps"):
+                ask(listed, StepBudget(4 * visits))
+
+    def test_a_trust_policy_is_paid_for_by_the_statement_as_well(self) -> None:
+        guarded = policy(*[trusting({"Service": "lambda.amazonaws.com"})] * 1000)
+        budget = StepBudget()
+        with deadline():
+            assert trust(guarded, SERVICE, budget=budget).certainty is None
+        # As above: its place, two walks, and the Action element of each statement
+        assert spent(budget) >= 4 * 1000
+        with deadline(), pytest.raises(MatchLimitError, match="steps"):
+            trust(guarded, SERVICE, budget=StepBudget(4 * 1000))
+
+    def test_every_question_costs_a_step_even_about_nothing(self) -> None:
+        nobody = PolicySet()
+        for ask in (
+            lambda budget: decide(nobody, GET, OBJECT_A, budget=budget),
+            lambda budget: grants(nobody, GET, budget=budget),
+            lambda budget: trust(None, SERVICE, budget=budget),
+            lambda budget: trust(policy(), SERVICE, budget=budget),
+        ):
+            budget = StepBudget()
+            ask(budget)
+            assert spent(budget) >= 1
+            with pytest.raises(MatchLimitError, match="steps"):
+                ask(StepBudget(0))
+
+    def test_a_long_list_of_launch_actions_is_paid_for(self) -> None:
+        launch = [f"bedrock-agentcore:Create{n}" for n in range(5000)]
+
+        def ask(budget: StepBudget) -> PassRoleDecision:
+            return pass_role(
+                PolicySet(),
+                role_arn=TARGET_ROLE,
+                trust_policy=AGENT_TRUST,
+                service=AGENTCORE_SERVICE,
+                launch_actions=launch,
+                budget=budget,
+            )
+
+        budget = StepBudget()
+        with deadline():
+            assert ask(budget).certainty is None
+        assert spent(budget) >= 5000
+        with deadline(), pytest.raises(MatchLimitError, match="steps"):
+            ask(StepBudget(5000))
+
+    def test_premises_are_paid_for_by_the_entry_in_every_world(self) -> None:
+        facts = Premises(bindings=tuple(Binding(f"b{n}", "x") for n in range(3000)))
+        budget = StepBudget()
+        with deadline():
+            decide(PolicySet(), GET, OBJECT_A, premises=facts, budget=budget)
+        assert spent(budget) >= 3000
+        with deadline(), pytest.raises(MatchLimitError, match="steps"):
+            decide(PolicySet(), GET, OBJECT_A, premises=facts, budget=StepBudget(3000))
+        # Assumptions that nothing uses are still sorted, and read in the world they make
+        idle = Premises(assumptions=tuple(Assumption(f"a{n}", "x") for n in range(3000)))
+        unknown = role(allow(GET, PolicyValue.unresolved("Somewhere")))
+        budget = StepBudget()
+        with deadline():
+            assert decide(unknown, GET, OBJECT_A, premises=idle, budget=budget).certainty is UNKNOWN
+        assert spent(budget) >= 2 * 3000
+        with deadline(), pytest.raises(MatchLimitError, match="steps"):
+            decide(unknown, GET, OBJECT_A, premises=idle, budget=StepBudget(2 * 3000))
+
+    def test_working_out_which_assumptions_a_grant_needs_is_paid_for(self) -> None:
+        # Sixty grants that each need the same forty assumptions: every grant tries
+        # leaving each one out, and reads the list to do so, although the worlds that
+        # answer are worked out once
+        many, grants_wanted = 40, 60
+        target = PolicyValue(
+            tuple(Unresolved(f"r{n}", colons=0, literal=True) for n in range(many))
+        )
+        subject = role(*(allow(GET, "x" * many) for _ in range(grants_wanted)))
+        premises = Premises(assumptions=tuple(Assumption(f"r{n}", "x") for n in range(many)))
+        budget = StepBudget()
+        with deadline():
+            decision = decide(subject, GET, target, premises=premises, budget=budget)
+        assert decision.certainty is CONDITIONAL and len(decision.assumptions) == many
+        assert all(grant.assumptions == premises.assumptions for grant in decision.grants)
+        tries = grants_wanted * many * many
+        assert spent(budget) >= tries
+        with deadline(), pytest.raises(MatchLimitError, match="steps"):
+            decide(subject, GET, target, premises=premises, budget=StepBudget(tries))
+
+    @pytest.mark.parametrize(
+        ("ask", "says"),
+        [
+            pytest.param(
+                lambda: decide(PolicySet(), GET, "a" * (MAX_PATTERN_LENGTH + 1)),
+                "the resource is of size 2049",
+                id="the resource",
+            ),
+            pytest.param(
+                lambda: decide(PolicySet(), "s3:" + "a" * MAX_PATTERN_LENGTH, OBJECT_A),
+                "the action has 2051 characters",
+                id="the action",
+            ),
+            pytest.param(
+                lambda: grants(PolicySet(), "s3:" + "a" * MAX_PATTERN_LENGTH),
+                "the action has 2051 characters",
+                id="the action of grants",
+            ),
+            pytest.param(
+                lambda: decide(
+                    PolicySet(caller=RoleCaller(PolicyValue.known("r" * (MAX_PATTERN_LENGTH + 1)))),
+                    GET,
+                    OBJECT_A,
+                ),
+                "the ARN of the caller is of size 2049",
+                id="the ARN of the caller",
+            ),
+            pytest.param(
+                lambda: grants(
+                    PolicySet(
+                        caller=RoleCaller(
+                            PolicyValue.known(ROLE_ARN),
+                            PolicyValue.known("1" * (MAX_PATTERN_LENGTH + 1)),
+                        )
+                    ),
+                    GET,
+                ),
+                "the account of the caller is of size 2049",
+                id="the account of the caller",
+            ),
+            pytest.param(
+                lambda: trust(AGENT_TRUST, ServiceCaller("s" * (MAX_PATTERN_LENGTH + 1))),
+                "the service principal of the caller is of size 2049",
+                id="a service principal",
+            ),
+            pytest.param(
+                lambda: trust(None, RoleCaller(PolicyValue.known("r" * (MAX_PATTERN_LENGTH + 1)))),
+                "the ARN of the caller is of size 2049",
+                id="a caller asked about without a trust policy",
+            ),
+        ],
+    )
+    def test_what_is_asked_about_is_held_to_the_size_cap_before_it_is_read(
+        self, ask: Any, says: str
+    ) -> None:
+        # No policy has to hold a value for these to be compared with: the size is
+        # checked when the question is asked, not when a comparison happens to see it
+        with pytest.raises(MatchLimitError, match=says):
+            ask()

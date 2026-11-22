@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import datetime
 import json
 from typing import Any
@@ -48,6 +49,13 @@ def only_statement(body: Any, version: str | None = "2012-10-17") -> Statement:
 
 # A statement for a document whose other elements are what a test looks at
 ANY = allow("s3:GetObject")
+# Condition values: an ARN pattern that fixes the account, and references as a
+# resolver marks them (text AWS generates is literal, a parameter is not)
+PINNED_ARN = "arn:aws:sns:us-east-1:123456789012:*"
+ACCOUNT_REF = Unresolved("AWS::AccountId", colons=0, literal=True)
+REGION_REF = Unresolved("AWS::Region", colons=0, literal=True)
+ARN_REF = Unresolved("Topic.Arn", colons=5, literal=True)
+TYPED_REF = Unresolved("AccountParam")
 
 
 class TestPolicyValue:
@@ -454,7 +462,9 @@ class TestConditionClassification:
         [
             pytest.param("StringEquals", "aws:SourceAccount", ["1"], True, id="equality pins"),
             pytest.param("StringEquals", "AWS:sourceaccount", ["1"], True, id="key case ignored"),
-            pytest.param("ArnLike", "aws:SourceAccount", ["arn:aws:x:*"], True, id="pattern pins"),
+            pytest.param(
+                "ArnLike", "aws:SourceAccount", [PINNED_ARN], True, id="a pattern that pins"
+            ),
             pytest.param("ArnLike", "aws:SourceAccount", ["*"], False, id="star accepts all"),
             pytest.param("ArnEquals", "aws:SourceAccount", ["*"], False, id="ArnEquals is ArnLike"),
             pytest.param("StringEquals", "aws:SourceAccount", ["*"], True, id="literal star"),
@@ -468,11 +478,173 @@ class TestConditionClassification:
             pytest.param("StringNotEquals", "aws:SourceAccount", ["1"], False, id="negated"),
             pytest.param("Null", "aws:SourceAccount", ["false"], False, id="presence only"),
             pytest.param("StringEquals", "aws:SourceAccount", [], False, id="no values"),
+            pytest.param(
+                "StringLike",
+                "aws:SourceAccount",
+                ["123456789012", "*"],
+                False,
+                id="one value that accepts all opens the clause",
+            ),
+            pytest.param(
+                "ArnLike",
+                "aws:SourceAccount",
+                [PINNED_ARN, "arn:aws:sns:*:123456789012:*"],
+                None,
+                id="one value that cannot be judged leaves the clause unjudged",
+            ),
+            pytest.param(
+                "ArnLike",
+                "aws:SourceAccount",
+                ["arn:aws:sns:*:123456789012:*", "*"],
+                False,
+                id="what is open for certain decides before what cannot be judged",
+            ),
         ],
     )
-    def test_restricts(self, operator: str, key: str, values: list[str], expected: bool) -> None:
+    def test_restricts(
+        self, operator: str, key: str, values: list[str], expected: bool | None
+    ) -> None:
         clause = ConditionClause(operator, key, tuple(known(v) for v in values))
         assert clause.restricts("aws:SourceAccount") is expected
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            pytest.param("123456789012", True, id="an account id"),
+            pytest.param("", True, id="empty text is one text"),
+            pytest.param(PINNED_ARN, True, id="a wildcard after the account"),
+            pytest.param("arn:aws:sns:us-east-1:123456789012:a*:b", True, id="and a colon later"),
+            pytest.param("arn:aws:sns:us-east-1:123456789012:topic", True, id="one ARN"),
+            pytest.param("arn:aws:s3:::bucket", True, id="one ARN without an account in it"),
+            pytest.param("*", False, id="a star"),
+            pytest.param("**", False, id="two stars"),
+            pytest.param("?*", False, id="a question mark and a star"),
+            pytest.param("*?", False, id="a star and a question mark"),
+            pytest.param("1234*", False, id="an account id cut short"),
+            pytest.param("arn:aws:*:*:*:*", False, id="an ARN of wildcards"),
+            pytest.param("arn:aws:sns:*", False, id="no account field after the wildcard"),
+            pytest.param("arn:aws:sns:us-east-1:*:topic", False, id="any account"),
+            pytest.param("arn:aws:sns:us-east-1:1234*:topic", False, id="an account cut short"),
+            pytest.param("arn:aws:sns:us-east-1:?23456789012:topic", False, id="or with a hole"),
+            pytest.param("arn:aws:s3:*:*:bucket", False, id="a bucket of any account"),
+            pytest.param("arn:aws:s3:::*", False, id="no account and any resource"),
+            pytest.param("arn:aws:s3:::my-*", False, id="no account and a family of resources"),
+            pytest.param(
+                "arn:aws:sns:*:123456789012:*", None, id="a wildcard before a fixed account"
+            ),
+            pytest.param("arn:aws:sns:?:123456789012:t", None, id="also a question mark"),
+            pytest.param("arn:aws:sns:*:123456789012", None, id="also when the account ends it"),
+            pytest.param(PolicyValue.of(ACCOUNT_REF), True, id="a reference to an account id"),
+            pytest.param(
+                PolicyValue.of("arn:aws:sns:", REGION_REF, ":", ACCOUNT_REF, ":*"),
+                True,
+                id="an ARN put together from pseudo parameters",
+            ),
+            pytest.param(
+                PolicyValue.of("arn:aws:sns:us-east-1:", ACCOUNT_REF, "9:*"),
+                True,
+                id="a reference beside text in the account field",
+            ),
+            pytest.param(
+                PolicyValue.of("arn:aws:sns:*:", ACCOUNT_REF, ":*"),
+                None,
+                id="a wildcard before a referenced account",
+            ),
+            pytest.param(PolicyValue.of(ARN_REF), True, id="a reference to one ARN"),
+            pytest.param(
+                PolicyValue.of(ARN_REF, "/*"),
+                None,
+                id="an ARN by reference may be one that holds no account",
+            ),
+            pytest.param(
+                PolicyValue.of(Unresolved("Topic.Arn", literal=True), "*"),
+                None,
+                id="a reference whose colons nobody counted hides where the wildcard stands",
+            ),
+            pytest.param(
+                PolicyValue.of("arn:", Unresolved("X", literal=True), ":x:y:z:w:*"),
+                None,
+                id="also when enough colons follow it",
+            ),
+            pytest.param(
+                PolicyValue.of("arn:aws:", Unresolved("X", colons=2, literal=True), ":*"),
+                None,
+                id="a reference that ends where the account begins",
+            ),
+            pytest.param(
+                PolicyValue.of("arn:aws:sns:us-east-1:", Unresolved("X", colons=1, literal=True)),
+                True,
+                id="a reference across the account field and no wildcard",
+            ),
+            pytest.param(
+                PolicyValue.of(
+                    "arn:aws:sns:us-east-1:", Unresolved("X", colons=1, literal=True), "/*"
+                ),
+                None,
+                id="a reference across the account field may start with the colon",
+            ),
+            pytest.param(
+                PolicyValue.of(
+                    "arn:aws:sns:us-east-1:1", Unresolved("X", colons=1, literal=True), "/*"
+                ),
+                True,
+                id="unless text stands in the field before it",
+            ),
+            pytest.param(PolicyValue.unresolved(), None, id="nothing known"),
+            pytest.param(PolicyValue.of(TYPED_REF), None, id="a parameter may be a wildcard"),
+            pytest.param(
+                PolicyValue.of("arn:aws:sns:us-east-1:", TYPED_REF, ":*"),
+                None,
+                id="a parameter as the account",
+            ),
+            pytest.param(
+                PolicyValue.of("arn:aws:sns:us-east-1:123456789012:", TYPED_REF),
+                True,
+                id="a parameter after a fixed account",
+            ),
+        ],
+    )
+    def test_a_pattern_pins_when_it_fixes_at_least_the_account(
+        self, value: PolicyValue | str, expected: bool | None
+    ) -> None:
+        for operator in ("StringLike", "ArnLike", "ArnEquals", "ForAnyValue:ArnLike"):
+            clause = ConditionClause(operator, "aws:SourceArn", (PolicyValue.wrap(value),))
+            assert clause.restricts("aws:SourceArn") is expected, operator
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            pytest.param("123456789012", True, id="text"),
+            pytest.param("*", True, id="a star is a character here"),
+            pytest.param("arn:aws:*:*:*:*", True, id="and so is every one of these"),
+            pytest.param(PolicyValue.of(ACCOUNT_REF), True, id="a reference to text"),
+            pytest.param(
+                PolicyValue.of(TYPED_REF), None, id="a parameter may be a policy variable"
+            ),
+            pytest.param(PolicyValue.unresolved(), None, id="nothing known"),
+            pytest.param(
+                PolicyValue.of("1234", Unresolved("${aws:PrincipalAccount}")),
+                None,
+                id="a policy variable compares with the request, not with a chosen value",
+            ),
+        ],
+    )
+    def test_text_pins_under_an_equality_operator(
+        self, value: PolicyValue | str, expected: bool | None
+    ) -> None:
+        for operator in ("StringEquals", "StringEqualsIgnoreCase"):
+            clause = ConditionClause(operator, "aws:SourceAccount", (PolicyValue.wrap(value),))
+            assert clause.restricts("aws:SourceAccount") is expected, operator
+
+    def test_a_variable_in_a_parsed_condition_is_no_pin(self) -> None:
+        condition = {"StringEquals": {"aws:SourceAccount": "${aws:PrincipalAccount}"}}
+        (clause,) = only_statement(allow("s3:GetObject", Condition=condition)).conditions
+        assert clause.restricts("aws:SourceAccount") is None
+        # Under the older rules the same text is text
+        (older,) = only_statement(
+            allow("s3:GetObject", Condition=condition), version="2008-10-17"
+        ).conditions
+        assert older.restricts("aws:SourceAccount") is True
 
 
 class TestPolicyVariables:
@@ -910,3 +1082,143 @@ class TestLimits:
         # What could not be read may hold a Deny; only a caller can know otherwise
         assert not loaded.allow_only
         assert OpaquePolicy(reason="not vendored", allow_only=True) != OpaquePolicy("not vendored")
+
+
+STAR = known("*")
+GET_OBJECT = known("s3:GetObject")
+ANYONE = Principal(PrincipalKind.AWS, STAR)
+
+
+class TestStatementsBuiltByHand:
+    """A statement AWS refuses cannot be built: the parser's check is the dataclass's own."""
+
+    def test_not_action_without_an_action_is_no_statement(self) -> None:
+        # Read as "every action but none", it made every request definite
+        with pytest.raises(PolicyParseError, match="neither Action nor NotAction"):
+            Statement(effect=Effect.ALLOW, actions=(), not_action=True, resources=(STAR,))
+
+    @pytest.mark.parametrize(
+        ("fields", "says", "body"),
+        [
+            pytest.param(
+                {"actions": ()},
+                "neither Action nor NotAction",
+                {"Effect": "Allow", "Action": [], "Resource": "*"},
+                id="no action",
+            ),
+            pytest.param(
+                {"actions": (), "not_action": True},
+                "neither Action nor NotAction",
+                {"Effect": "Allow", "NotAction": [], "Resource": "*"},
+                id="NotAction of nothing",
+            ),
+            pytest.param(
+                {"resources": ()},
+                "empty Resource or NotResource",
+                {"Effect": "Allow", "Action": "s3:GetObject", "Resource": []},
+                id="no resource in the element",
+            ),
+            pytest.param(
+                {"resources": (), "not_resource": True},
+                "empty Resource or NotResource",
+                {"Effect": "Allow", "Action": "s3:GetObject", "NotResource": []},
+                id="NotResource of nothing, which would read as every resource",
+            ),
+            pytest.param(
+                {"resources": None, "principals": ()},
+                "empty Principal or NotPrincipal",
+                {"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {}},
+                id="no principal in the element",
+            ),
+            pytest.param(
+                {"resources": None, "principals": (), "not_principal": True},
+                "empty Principal or NotPrincipal",
+                {"Effect": "Deny", "Action": "sts:AssumeRole", "NotPrincipal": {"AWS": []}},
+                id="NotPrincipal of nobody, which would read as everybody",
+            ),
+        ],
+    )
+    def test_what_the_parser_refuses_cannot_be_built_either(
+        self, fields: dict[str, Any], says: str, body: dict[str, Any]
+    ) -> None:
+        with pytest.raises(PolicyParseError):
+            parse_policy(document(body))
+        made: dict[str, Any] = {"effect": Effect.ALLOW, "actions": (GET_OBJECT,)}
+        made["resources"] = (STAR,)
+        made.update(fields)
+        with pytest.raises(PolicyParseError, match=says):
+            Statement(**made)
+
+    @pytest.mark.parametrize(
+        ("fields", "says"),
+        [
+            pytest.param({"not_resource": True}, "marked NotResource", id="NotResource"),
+            pytest.param({"not_principal": True}, "marked NotPrincipal", id="NotPrincipal"),
+        ],
+    )
+    def test_the_not_form_of_an_element_that_is_absent_is_refused(
+        self, fields: dict[str, Any], says: str
+    ) -> None:
+        # The parser sets these flags from the element it read; nothing else may
+        with pytest.raises(PolicyParseError, match=says):
+            Statement(effect=Effect.DENY, actions=(GET_OBJECT,), **fields)
+
+    @pytest.mark.parametrize(
+        "place",
+        ["actions", "resources", "principals", "conditions"],
+    )
+    def test_a_value_over_the_size_cap_is_refused_wherever_it_stands(self, place: str) -> None:
+        long = known("a" * (MAX_PATTERN_LENGTH + 1))
+        fine = known("a" * MAX_PATTERN_LENGTH)
+
+        def build(value: PolicyValue) -> Statement:
+            fields: dict[str, Any] = {
+                "actions": (value,) if place == "actions" else (GET_OBJECT,),
+                "resources": (value,) if place == "resources" else (STAR,),
+            }
+            if place == "principals":
+                fields["principals"] = (Principal(PrincipalKind.AWS, value),)
+            if place == "conditions":
+                fields["conditions"] = (ConditionClause("StringEquals", "aws:k", (value,)),)
+            return Statement(effect=Effect.ALLOW, **fields)
+
+        assert build(fine).effect is Effect.ALLOW
+        with pytest.raises(PolicyLimitError, match="cap"):
+            build(long)
+
+    def test_a_copy_with_other_values_is_checked_too(self) -> None:
+        made = Statement(effect=Effect.ALLOW, actions=(GET_OBJECT,), resources=(STAR,))
+        with pytest.raises(PolicyParseError, match="neither Action nor NotAction"):
+            dataclasses.replace(made, actions=())
+
+    def test_the_shapes_the_parser_builds_can_be_built(self) -> None:
+        identity = Statement(effect=Effect.ALLOW, actions=(GET_OBJECT,), resources=(STAR,))
+        assert identity == only_statement(allow("s3:GetObject", "*"))
+        trusting = Statement(effect=Effect.ALLOW, actions=(GET_OBJECT,), principals=(ANYONE,))
+        assert trusting == only_statement(allow("s3:GetObject", None, Principal="*"))
+        excluding = Statement(
+            effect=Effect.DENY,
+            actions=(GET_OBJECT,),
+            not_action=True,
+            resources=(STAR,),
+            not_resource=True,
+            principals=(ANYONE,),
+            not_principal=True,
+        )
+        body = {"Effect": "Deny", "NotAction": "s3:GetObject", "NotResource": "*"}
+        assert excluding == only_statement({**body, "NotPrincipal": "*"})
+        # A condition without a value is one the parser accepts
+        clause = ConditionClause("StringEquals", "k", ())
+        assert Statement(
+            effect=Effect.ALLOW, actions=(GET_OBJECT,), resources=(STAR,), conditions=(clause,)
+        ).conditions == (clause,)
+
+    def test_known_text_of_a_statement_made_by_hand_stands_for_itself(self) -> None:
+        # Only parse_policy knows the Version, so only it reads a policy variable
+        text = "arn:aws:s3:::b/${aws:username}"
+        parsed = only_statement(allow("s3:GetObject", text))
+        assert parsed.resources == (
+            PolicyValue.of("arn:aws:s3:::b/", Unresolved("${aws:username}")),
+        )
+        made = Statement(effect=Effect.ALLOW, actions=(GET_OBJECT,), resources=(known(text),))
+        assert made.resources == (known(text),)

@@ -139,25 +139,45 @@ def certainties(found: tuple[Grant, ...]) -> list[Certainty]:
     return [grant.certainty for grant in found]
 
 
-def reference_match(pattern: str, text: str, *, narrow: bool = False) -> bool:
+def reference_match(
+    pattern: str,
+    text: str,
+    *,
+    narrow: bool = False,
+    deny: bool = False,
+    resource_part: bool = False,
+) -> bool:
     """The ARN wildcard rule, written as plain recursion over characters.
 
     A second, deliberately naive implementation that the property tests compare
     the matcher with. It only takes fully known text.
 
-    Without ``narrow`` both wildcards match any character: the rule of a
-    ``Resource`` element, and the widest reading of a ``NotResource`` pattern.
-    With ``narrow`` it is the narrowest reading of a ``NotResource`` pattern,
-    the one the policy simulator answers by: a wildcard matches a colon only
-    after the fifth colon of the pattern, or when no colon follows it there.
+    Without ``narrow`` both wildcards match any character: the rule of the
+    ``Resource`` element of an Allow statement, and the widest reading of
+    every other pattern. With ``narrow`` it is the narrowest reading: of a
+    ``NotResource`` pattern, a wildcard matches a colon only when no colon
+    follows it in the pattern; of the ``Resource`` pattern of a Deny statement
+    (``deny``), only a ``*`` that ends the pattern does. Those are the
+    crossings the recording proves for each place.
+
+    ``resource_part`` with ``narrow`` is the reading in between that the
+    recording does not rule out for a ``NotResource`` pattern: a wildcard also
+    matches a colon after the fifth colon of the pattern.
     """
     last_colon = pattern.rfind(":")
+    last = len(pattern) - 1
     wildcards: list[tuple[str, bool]] = []
     colons = 0
     for index, char in enumerate(pattern):
         if char == ":":
             colons += 1
-        wildcards.append((char, not narrow or colons >= 5 or index > last_colon))
+        if not narrow:
+            crosses = True
+        elif deny:
+            crosses = char == "*" and index == last
+        else:
+            crosses = index > last_colon or (resource_part and colons >= 5)
+        wildcards.append((char, crosses))
 
     @cache
     def matches(i: int, j: int) -> bool:
@@ -180,6 +200,13 @@ def reference_match(pattern: str, text: str, *, narrow: bool = False) -> bool:
 def reference_exclusion_match(pattern: str, text: str) -> Tri:
     """What a ``NotResource`` pattern says about a text: both readings, or neither, or one."""
     if reference_match(pattern, text, narrow=True):
+        return Tri.YES
+    return Tri.MAYBE if reference_match(pattern, text) else Tri.NO
+
+
+def reference_deny_match(pattern: str, text: str) -> Tri:
+    """The same for the ``Resource`` pattern of a Deny statement."""
+    if reference_match(pattern, text, narrow=True, deny=True):
         return Tri.YES
     return Tri.MAYBE if reference_match(pattern, text) else Tri.NO
 
