@@ -32,6 +32,15 @@ reported as not attached because it could not be read):
   it runs as, the same value is a role the input does not create, as the interface
   defines it.
 
+What the input holds beyond the graph (``InfraGraph.gaps``) can apply to any role of it.
+A transform, a macro or ``Fn::ForEach`` generates resources when the template is
+processed, and a module that is nested too deeply is not read; each such resource can be
+a policy or an attachment that names a role of the input. Every role then holds one
+opaque policy that stands for them, which may allow and may deny anything, and says why
+it is not evaluated in full: what a transform generates lies outside the input
+(``REWRITTEN_BY_TRANSFORM``), a module that was not read is input that was not analyzed
+(``RESOLUTION_TRUNCATED``).
+
 A resource that exists only under a condition (``InfraNode.existence``, the ``Condition``
 of a CloudFormation resource) says what it says only while it is there. The policy such a
 resource attaches to a role, and that such a resource runs as a role, are conditional,
@@ -49,7 +58,8 @@ from enum import Enum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
-from threatcode.agentcore import snapshots
+from threatcode.agentcore import model as typed_model
+from threatcode.agentcore import snapshots, tc_facts
 from threatcode.agentcore.normalize import KIND_FACT, TC_KEY, UNKNOWN, FactValue
 from threatcode.iam import documents
 from threatcode.iam.evaluate import AnonymousCaller, Certainty, ServiceCaller, grants, trust
@@ -106,41 +116,32 @@ __all__ = [
     "role_facts",
 ]
 
-# -- What stream KNOW owns, as this module needs it ---------------------------------------------
-#
-# The four values below repeat entries of threatcode.agentcore.model and
-# threatcode.agentcore.tc_facts, which are not on this branch. The tests compare them
-# with those modules as soon as they can be imported; at the merge the values can be
-# replaced by imports.
+# -- What the fact table and the typed model say, as this module needs it -----------------------
+
+
+def _execution_role_properties() -> Mapping[str, tuple[str, str]]:
+    """The property that names the role of each kind that runs as one, per dialect.
+
+    Read from the derivations of the ``execution_role`` fact, so that the pass binds a
+    resource to its role through the same property the normalizer reads the fact from.
+    """
+    fact = tc_facts.fact("execution_role")
+    found: dict[str, tuple[str, str]] = {}
+    for kind in typed_model.EXECUTION_ROLE_KINDS:
+        derivation = fact.derivation(kind)
+        (template,) = derivation.of(tc_facts.Dialect.CLOUDFORMATION)
+        (plan,) = derivation.of(tc_facts.Dialect.TERRAFORM)
+        found[kind.value] = (template.path, plan.path)
+    return MappingProxyType(found)
+
 
 # The kinds of AgentCore resource that run as an IAM role, each with the property that
-# names the role: (CloudFormation, Terraform). model.EXECUTION_ROLE_KINDS and the
-# derivations of the execution_role fact.
-EXECUTION_ROLE_PROPERTIES: Final[Mapping[str, tuple[str, str]]] = MappingProxyType(
-    {
-        "runtime": ("RoleArn", "role_arn"),
-        "harness": ("ExecutionRoleArn", "execution_role_arn"),
-        "gateway": ("RoleArn", "role_arn"),
-        "code_interpreter": ("ExecutionRoleArn", "execution_role_arn"),
-        "browser": ("ExecutionRoleArn", "execution_role_arn"),
-        "memory": ("MemoryExecutionRoleArn", "memory_execution_role_arn"),
-    }
-)
-# model.AGENTCORE_SERVICE_PRINCIPAL
-AGENTCORE_SERVICE_PRINCIPAL: Final = "bedrock-agentcore.amazonaws.com"
-# model.FULL_ACCESS_MANAGED_POLICIES
-FULL_ACCESS_MANAGED_POLICIES: Final = frozenset(
-    {"AdministratorAccess", "BedrockAgentCoreFullAccess", "PowerUserAccess"}
-)
-# The fields of model.IamRoleFacts, in their order
-ROLE_FACTS: Final = (
-    "is_agentcore_execution_role",
-    "trust_has_source_condition",
-    "grants_all_agentcore_actions",
-    "allows_user_id_token",
-    "attaches_full_access_policy",
-    "shared_by_agentcore_resources",
-)
+# names the role: (CloudFormation, Terraform)
+EXECUTION_ROLE_PROPERTIES: Final[Mapping[str, tuple[str, str]]] = _execution_role_properties()
+AGENTCORE_SERVICE_PRINCIPAL: Final = typed_model.AGENTCORE_SERVICE_PRINCIPAL
+FULL_ACCESS_MANAGED_POLICIES: Final = frozenset(typed_model.FULL_ACCESS_MANAGED_POLICIES)
+# The facts of an IAM role the typed model reads back, in its order
+ROLE_FACTS: Final = tuple(typed_model.field_types(typed_model.IamRoleFacts))
 _USER_ID_TOKEN_ACTION: Final = "bedrock-agentcore:GetWorkloadAccessTokenForUserId"
 _SOURCE_KEYS: Final = ("aws:SourceAccount", "aws:SourceArn")
 
@@ -638,6 +639,7 @@ class _Assembler:
             self._inline(role)
             self._managed(role)
         self._strays()
+        self._unseen()
         if self.graph.metadata.get("resolution_truncated"):
             for role in self.roles:
                 self.gap(
@@ -918,6 +920,38 @@ class _Assembler:
             )
             self.gap(role.id, NotEvaluableReason.ATTACHMENT_UNRESOLVED, reason)
 
+    def _unseen(self) -> None:
+        """What the input holds beyond the graph may apply to any role; see ``_UNSEEN``.
+
+        A resource that is generated when the template is processed, or that lies in a
+        module that was not read, can be a policy or an attachment that names a role of
+        the input. So every role gets one policy that stands for all of them and that
+        may allow and may deny anything: what the other policies allow is conditional
+        at most, and the role says why it is not evaluated in full.
+        """
+        if not self.roles:
+            return
+        by_reason: dict[NotEvaluableReason, list[str]] = {}
+        for gap in self.graph.gaps:
+            reason = _UNSEEN.get(gap.reason)
+            if reason is not None:
+                by_reason.setdefault(reason, []).append(gap.detail or gap.reason.value)
+        for reason, sources in sorted(by_reason.items(), key=lambda entry: entry[0].value):
+            named = sorted(set(sources))
+            shown = ", ".join(named[:3]) + (" and more" if len(named) > 3 else "")
+            detail = (
+                f"resources that are not in the input may attach policies to this role: {shown} "
+                + _UNSEEN_WHY[reason]
+            )
+            for role in self.roles:
+                label = policy_label(
+                    role.id, (f"policies the input does not show ({reason.value})",)
+                )
+                self.identity[role.id][label] = RolePolicy(
+                    label, PolicyProvenance.OPAQUE, OpaquePolicy(detail, label)
+                )
+                self.gap(role.id, reason, detail)
+
     def _binding(self, node: InfraNode) -> None:
         """A resource that runs as a role: bind it, or list it as unresolved."""
         property_name = self._role_property(node)
@@ -1056,6 +1090,30 @@ def _kind(node: InfraNode) -> str:
     facts = properties.get(TC_KEY) if isinstance(properties, Mapping) else None
     kind = facts.get(KIND_FACT) if isinstance(facts, Mapping) else None
     return kind if isinstance(kind, str) else ""
+
+
+# The gaps of a graph (``InfraGraph.gaps``) that say resources exist which the graph does
+# not hold, each with the reason it gives a role. What a transform generates is outside
+# the input: no scan of the template can read it. A module that was not read is input
+# that is there and was not analyzed.
+_UNSEEN: Final[Mapping[ir.GapReason, NotEvaluableReason]] = MappingProxyType(
+    {
+        ir.GapReason.TEMPLATE_REWRITTEN: NotEvaluableReason.REWRITTEN_BY_TRANSFORM,
+        ir.GapReason.SERVERLESS_GENERATED: NotEvaluableReason.REWRITTEN_BY_TRANSFORM,
+        ir.GapReason.FOR_EACH_GENERATED: NotEvaluableReason.REWRITTEN_BY_TRANSFORM,
+        ir.GapReason.MODULES_TOO_DEEP: NotEvaluableReason.RESOLUTION_TRUNCATED,
+    }
+)
+_UNSEEN_WHY: Final[Mapping[NotEvaluableReason, str]] = MappingProxyType(
+    {
+        NotEvaluableReason.REWRITTEN_BY_TRANSFORM: (
+            "generates resources when the template is processed"
+        ),
+        NotEvaluableReason.RESOLUTION_TRUNCATED: (
+            "is a module nested more deeply than modules are read"
+        ),
+    }
+)
 
 
 def _why_opaque(document: OpaquePolicy, otherwise: NotEvaluableReason) -> NotEvaluableReason:

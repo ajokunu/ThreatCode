@@ -246,6 +246,14 @@ class AssumptionKind(str, Enum):
     # A configuration gate whose state the input does not show: the inbound auth of a
     # runtime, whether a code interpreter has an execution role
     GATE = "gate"
+    # A point no published source settles, which the capability catalog names: whether
+    # the service authorizes an action on the ARN a statement names, for one. The
+    # subject is the id of the open point in the catalog.
+    OPEN_QUESTION = "open_question"
+    # The entry is a gateway that anyone can call. Its caller acts through the tools of
+    # the gateway and not with its role: the role bounds what a tool can do, and the
+    # reach holds where a tool makes the request for its caller.
+    GATEWAY_TOOL = "gateway_tool"
 
 
 @dataclass(frozen=True)
@@ -314,6 +322,36 @@ class GrantEvidence:
 
 
 @dataclass(frozen=True)
+class OpenAccess:
+    """What a hop rests on when it needs no grant: a resource that asks for no credentials.
+
+    A gateway without inbound auth forwards the request of anyone to its targets, so
+    the hop from that gateway to a target is allowed by no IAM statement and by no
+    role: it is allowed by how the gateway is configured. ``resource`` is the address
+    of the resource that lets anyone in, ``fact`` the derived fact that shows it
+    (``threatcode.agentcore.tc_facts``) and ``value`` what the fact holds, as it is
+    stored. ``text`` says the same in one sentence a report can show.
+    """
+
+    resource: str
+    fact: str
+    value: str
+    text: str
+
+    def __post_init__(self) -> None:
+        if not self.resource or not self.fact or not self.value or not self.text:
+            raise ValueError("open access names the resource, the fact, its value and says so")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "resource": self.resource,
+            "fact": self.fact,
+            "value": self.value,
+            "text": self.text,
+        }
+
+
+@dataclass(frozen=True)
 class PathHop:
     """One step of an attack path.
 
@@ -321,10 +359,16 @@ class PathHop:
     of the input is an external target id (``threatcode.agentcore.access.Target``).
     ``capability`` is the id of the capability the hop uses, from the capability
     catalog. ``certainty`` is that of the weakest thing the hop needs: its grants, the
-    binding of the source to its role, its gates. ``evidence`` lists the grants, at
-    least one. ``assumptions`` are those of the hop that are not about one grant: a
-    gate, the binding of a resource to its role. A hop that is definite has no
-    assumption, here or on its evidence.
+    binding of the source to its role, its gates.
+
+    A hop rests on one of two things, and says which. ``evidence`` lists the grants of
+    a hop a role is allowed to take, at least one. ``open_access`` stands in their
+    place for a hop that needs no credentials at all (``OpenAccess``): such a hop cites
+    no statement, because none allows it. A hop has one or the other, never neither.
+
+    ``assumptions`` are those of the hop that are not about one grant: a gate, the
+    binding of a resource to its role. A hop that is definite has no assumption, here
+    or on its evidence.
     """
 
     source: str
@@ -334,19 +378,25 @@ class PathHop:
     certainty: ReachCertainty
     evidence: tuple[GrantEvidence, ...]
     assumptions: tuple[PathAssumption, ...] = ()
+    open_access: OpenAccess | None = None
 
     def __post_init__(self) -> None:
         if self.certainty is ReachCertainty.UNKNOWN:
             raise ValueError("unknown reach is never a hop of a path")
-        if not self.evidence:
-            raise ValueError("a hop needs the grant it rests on as evidence")
+        if not self.evidence and self.open_access is None:
+            raise ValueError(
+                "a hop needs the grant it rests on as evidence, or the open access that "
+                "makes a grant unnecessary"
+            )
+        if self.evidence and self.open_access is not None:
+            raise ValueError("a hop that needs no credentials cites no grant")
         if self.certainty is ReachCertainty.DEFINITE and (
             self.assumptions or any(entry.assumptions for entry in self.evidence)
         ):
             raise ValueError("a hop that rests on an assumption is conditional, not definite")
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "source": self.source,
             "destination": self.destination,
             "kind": self.kind.value,
@@ -355,6 +405,10 @@ class PathHop:
             "evidence": [entry.to_dict() for entry in self.evidence],
             "assumptions": [assumption.to_dict() for assumption in self.assumptions],
         }
+        if self.open_access is not None:
+            # Only where it is set: a hop that rests on grants serializes as it always did
+            data["open_access"] = self.open_access.to_dict()
+        return data
 
 
 @dataclass(frozen=True)

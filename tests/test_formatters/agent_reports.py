@@ -39,6 +39,7 @@ from threatcode.models.threat import (
     AttackPath,
     GrantEvidence,
     HopKind,
+    OpenAccess,
     PathAssumption,
     PathClass,
     PathHop,
@@ -319,6 +320,45 @@ def agent_report(*, resource_gap: bool = False) -> ThreatReport:
     return report
 
 
+OPEN_GATEWAY = OpenAccess(
+    resource="ToolsGateway",
+    fact="inbound_auth",
+    value="none",
+    text=(
+        "ToolsGateway has no inbound auth: it forwards the request of anyone to its "
+        "targets, and no credentials are needed."
+    ),
+)
+
+
+def open_gateway_report() -> ThreatReport:
+    """A gateway anyone can call, and the one hop to its target that no grant backs."""
+    forwarded = PathHop(
+        source="ToolsGateway",
+        destination="PartnerTools",
+        kind=HopKind.INFLUENCE,
+        capability="gateway.invoke",
+        certainty=DEFINITE,
+        evidence=(),
+        open_access=OPEN_GATEWAY,
+    )
+    path = AttackPath("ToolsGateway", "PartnerTools", "gateway.invoke", (forwarded,))
+    report = ThreatReport(
+        scanned_resources=3, input_file="gateway.json", timestamp=TIMESTAMP, version=VERSION
+    )
+    threat = path_threat(path, Severity.MEDIUM, title="Anyone can call the tools of a gateway")
+    report.add(threat)
+    report.agent_blast_radius = [
+        AgentBlastRadius(
+            agent="ToolsGateway",
+            kind=EntryKind.GATEWAY,
+            roles=("GatewayRole",),
+            reach=(Reach("gateway.invoke", "PartnerTools", DEFINITE, "", threat_id=threat.id),),
+        )
+    ]
+    return report
+
+
 def hostile_report(text: str) -> ThreatReport:
     """A report in which every value that a scanned file can set holds ``text``.
 
@@ -429,10 +469,35 @@ _EDGES: tuple[tuple[str, str, EdgeType], ...] = (
 )
 
 
+# The stack of ``open_gateway_report``: a gateway, its role and the target it forwards to
+_GATEWAY_NODES: tuple[tuple[str, str, NodeCategory, TrustZone], ...] = (
+    ("ToolsGateway", "AWS::BedrockAgentCore::Gateway", NodeCategory.NETWORK, TrustZone.INTERNET),
+    (
+        "PartnerTools",
+        "AWS::BedrockAgentCore::GatewayTarget",
+        NodeCategory.COMPUTE,
+        TrustZone.INTERNET,
+    ),
+    ("GatewayRole", ROLE_TYPE, NodeCategory.IAM, TrustZone.MANAGEMENT),
+)
+
+
+def gateway_graph() -> InfraGraph:
+    """The graph of the open gateway stack."""
+    return _graph(_GATEWAY_NODES, (("ToolsGateway", "GatewayRole", EdgeType.IAM_BINDING),))
+
+
 def agent_graph() -> InfraGraph:
     """The graph of the stack, built by hand as the tests of the diagram build theirs."""
+    return _graph(_NODES, _EDGES)
+
+
+def _graph(
+    nodes: tuple[tuple[str, str, NodeCategory, TrustZone], ...],
+    edges: tuple[tuple[str, str, EdgeType], ...],
+) -> InfraGraph:
     graph = InfraGraph()
-    for address, resource_type, category, zone in _NODES:
+    for address, resource_type, category, zone in nodes:
         graph._nodes[address] = InfraNode(
             id=address,
             resource_type=resource_type,
@@ -441,7 +506,7 @@ def agent_graph() -> InfraGraph:
             trust_zone=zone,
         )
         graph._graph.add_node(address)
-    for source, target, edge_type in _EDGES:
+    for source, target, edge_type in edges:
         graph._edges.append(InfraEdge(source=source, target=target, edge_type=edge_type))
         graph._graph.add_edge(source, target, type=edge_type.value)
     return graph

@@ -9,8 +9,9 @@ This module is the face of that analysis: its types, its caps, the predicates th
 tell a finding from inventory, and ``analyze`` and ``threats``. The work is done in the
 modules beside it: ``access_iam`` puts the questions to the IAM evaluator,
 ``access_reach`` works out what one role holds, ``access_paths`` follows the hops from
-each entry point, ``access_threats`` writes the findings, and ``access_adapters`` is
-where the parts other streams build come in.
+each entry point, ``access_threats`` writes the findings, ``access_catalog`` hands the
+capability catalog over in the shape asked for here, and ``access_adapters`` is where
+the facts, the role assembly and the ARNs of the nodes come in.
 
 The model
 =========
@@ -26,11 +27,14 @@ pair of nodes, reports a boundary crossing for each, and drops edges past its li
   or one it gained through ``ASSUME`` hops. Any role reached from an entry is
   evaluated, whatever resource it belongs to.
 - Capabilities come from the catalog (``CapabilityCatalog``; the real one is
-  ``threatcode.agentcore.capabilities`` of stream KNOW, which this module does not
-  import). A capability names the actions a principal needs, the kinds of resource it
-  applies to, whether using it gains a role (``HopKind.ASSUME``), acts on another agent
+  ``threatcode.agentcore.capabilities``, adapted by ``access_catalog``, which this
+  module does not import). A capability names the actions a principal needs on a
+  target of each kind (``Capability.needs``), where each is asked
+  (``Capability.places``), what it needs beside the target (``Capability.ways``),
+  whether using it gains a role (``HopKind.ASSUME``), acts on another agent
   (``HopKind.INFLUENCE``) or reads or writes a resource (``HopKind.ACCESS``), and its
-  gates.
+  gates. A family of the catalog (create a resource and pass it a role, four ways) is
+  one capability here, with one way per member.
 - Targets (``targets``): the nodes of the kinds the catalog names, and one external
   target for each scope that names something the input does not create.
 
@@ -47,19 +51,36 @@ others:
    with ``iam.decide`` against the targets of the capability's kinds; a pattern that
    names something by text which is no node of the input reaches one external target,
    and one whose text is not known reaches one external target at unknown certainty.
-2. The ARN a target is asked about is ``threatcode.iam.roles.node_arn``, with the
-   premises of ``analysis_premises``. Nothing else builds a ``PolicyValue`` for a node.
-3. A capability that needs several actions holds when each holds on the same target;
-   its certainty is that of the weakest. Where the target has sub-resources the
-   action has to be allowed on as well (``Capability.sub_resources``: the endpoint of
-   a runtime), it is asked on those too. What a capability needs beside its target
-   (``Capability.elsewhere``: an action that takes no resource and is granted on ``*``
-   only, an action on a resource the principal creates) is asked once per role. A
+2. The ARN a target is asked about is ``NodeArns.arn`` (by default
+   ``threatcode.iam.roles.node_arn``), with the premises of ``analysis_premises``,
+   which bind that reference to the same ARN written out (``NodeArns.spelled``).
+   Nothing else builds a ``PolicyValue`` for a node.
+3. A capability holds on a target when every group of ``Capability.needs`` holds
+   there: one action of the group (``ActionGroup.actions``, any of them), allowed on
+   every place of ``Capability.places``: the target itself, a resource under it (the
+   endpoint of a runtime, the objects of a bucket) or the resource it lies under (the
+   engine of a policy). Its certainty is that of the weakest answer. Beyond the
+   grants, a group says three things the service reference does not:
+
+   - an action that lists no resource type is certain only on ``*``; on anything
+     narrower it counts as the catalog says (``ActionGroup.unlisted``: conditional,
+     under the open point it names);
+   - an update that always carries a role needs ``iam:PassRole`` on the role the
+     target runs as (``ActionGroup.with_pass_role``); without it the action counts as
+     ``ActionGroup.without_pass_role`` says, or not at all;
+   - what no source settles about a target of a kind (``Capability.assumed``) makes
+     every hold on such a target conditional and names the open point
+     (``AssumptionKind.OPEN_QUESTION``).
+
+   What a capability needs beside its target (``Capability.ways``: an action that
+   takes no resource and is granted on ``*`` only, an action on a resource the
+   principal creates) is asked once per role, and the way that holds best counts. A
    create-and-pass-role capability holds when ``iam:PassRole`` is allowed on the role,
-   what it needs elsewhere is allowed, and the role trusts the service; that is the
+   one of its ways is allowed, and the role trusts the service; that is the
    conjunction of ``iam.pass_role``, asked leg by leg because the capability says
    where each action has to be allowed. ``sts:AssumeRole`` is asked with the trust
-   policy of the target role as the resource policy.
+   policy of the target role as the resource policy, and the account of the target
+   (``access_iam.account_of``) as the account of the resource.
 4. The certainty of a grant is the answer of the evaluator, capped by
    ``RolePolicy.certainty_cap`` of the policy the statement is in: a recovered
    document and a Terraform computed read are at best conditional. Every conditional
@@ -84,6 +105,26 @@ A hop exists when the grants hold and no gate says no:
 - ``Gate.TARGET_IS_OWN`` and ``Gate.TARGET_IS_NOT_OWN``: the capability is about the
   entry's own resources only, or about the resources of others only. They are decided
   per entry (``own_targets``), not from a fact of the target.
+- ``Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER``: the resource policies attached to the
+  target (``access_adapters.resource_policies``) can take away what the role's own
+  policies allow. A Deny that applies for certain closes the hop; one that may apply,
+  a document that cannot be read and a policy whose attachment the input does not
+  settle make it conditional (``access_iam.Questions.admitted``). What a resource
+  policy allows on its own, to a role whose identity policies allow nothing, is not
+  asked.
+
+A target that exists only under a condition of the template is reached conditionally
+(``access_adapters.while_it_exists``), and an entry that exists only under one is a
+conditional entry.
+
+One hop needs no grant. A gateway without inbound auth forwards the calls of anyone to
+its targets: for each target it forwards to (``access_adapters.open_gateway_targets``)
+there is a hop of the capability ``OPEN_GATEWAY_CAPABILITY`` that rests on the fact
+that the gateway is open (``PathHop.open_access``) and cites no statement. The
+gateway's role is still evaluated, because the tools act with it; what it reaches is
+reported as conditional at most, under ``AssumptionKind.GATEWAY_TOOL``: a caller acts
+through the tools the gateway offers and not with the role itself, so the role is an
+upper bound of what the caller reaches.
 
 The certainty of a hop is that of the weakest of: its grants, the binding of the
 source to the role it acts with (``BoundResource.certainty``; a Terraform computed
@@ -113,8 +154,9 @@ well.
 The scope of a hop (``GrantScope``) is that of the statements it cites: for one action
 the widest among the statements that allow it as surely as the answer says, and for a
 capability of several actions the narrowest of its actions, because the capability
-reaches only what every one of them reaches. What a capability needs elsewhere says
-nothing about which resources it reaches and has no part in the scope.
+reaches only what every one of them reaches. What a capability needs elsewhere, and
+the permission to pass the role an update names, say nothing about which resources it
+reaches and have no part in the scope.
 
 A reach of unknown certainty is never a path threat. Beside the paths, a grant that is
 not confined to named resources (``*``, a glob, an exclusion) raises one finding per
@@ -195,13 +237,18 @@ __all__ = [
     "METADATA_CLASS",
     "METADATA_EVIDENCE",
     "METADATA_REASONS",
+    "OPEN_GATEWAY_CAPABILITY",
+    "THE_TARGET",
     "AccessAnalysis",
+    "ActionGroup",
     "Capability",
     "CapabilityCatalog",
     "Elsewhere",
     "EntryPoint",
     "Gate",
     "GrantScope",
+    "Place",
+    "Relation",
     "Target",
     "TargetKind",
     "UnscopedGrant",
@@ -244,6 +291,11 @@ MAX_LISTED_REACH_PER_ENTRY: Final = 200
 # it the remaining entries are listed, marked truncated and reported as not evaluated.
 MAX_REACH_VISITS: Final = 1_000_000
 
+# The capability an open gateway gives whoever calls it: its tools. A gateway without
+# inbound auth needs no grant for it (fact aws.gateway.none-unauthenticated), so the
+# hop from such a gateway to each of its targets rests on ``OpenAccess`` and on no role.
+OPEN_GATEWAY_CAPABILITY: Final = "gateway.invoke"
+
 # -- Keys of Threat.metadata on the threats of the analysis ------------------------------------
 
 # Every threat of the analysis: the PathClass value, the capability id (absent for a
@@ -272,6 +324,10 @@ class Gate(str, Enum):
     # The target has an execution role attached. A code interpreter or a browser
     # without one has no credentials to expose (fact research.beyondtrust.role-optional).
     TARGET_HAS_EXECUTION_ROLE = "target_has_execution_role"
+    # The resource policy attached to the target does not deny the caller. It is decided
+    # per role and action, with the policy as the policy on the resource
+    # (``access_iam.Questions.admitted``), not from a fact of the target.
+    TARGET_RESOURCE_POLICY_ADMITS_CALLER = "target_resource_policy_admits_caller"
     # The target is one of the entry's own resources (``own_targets``): the capability
     # is about what an agent can do to itself. Decided per entry, not from a fact.
     TARGET_IS_OWN = "target_is_own"
@@ -293,6 +349,9 @@ class Elsewhere:
 
     any_of: tuple[str, ...]
     resources: tuple[PolicyValue, ...] = (EVERY_RESOURCE,)
+    # Set when the service reference lists no resource type for the actions: see
+    # ``ActionGroup.unlisted``, which says the same of an action asked on a target
+    unlisted: PathAssumption | None = None
 
     def __post_init__(self) -> None:
         if not self.any_of:
@@ -301,11 +360,81 @@ class Elsewhere:
             raise ValueError("a requirement names the resources its action is asked on")
 
 
+@dataclass(frozen=True)
+class ActionGroup:
+    """Actions of which one is enough, asked on the target of a capability.
+
+    ``unlisted`` is set when the service reference lists no resource type for the
+    actions. By IAM's rule only a statement on ``*`` grants such an action, and AWS's
+    own policies grant some of them on ARNs all the same. So a statement on ``*`` grants
+    it as surely as the evaluator says, and a statement on anything narrower that
+    covers the resource grants it under this assumption: conditional, never definite
+    and never absent.
+
+    ``with_pass_role`` are the actions of the group whose request always names a role:
+    each counts as the evaluator says only when ``iam:PassRole`` is allowed on the role
+    the target runs as too. Without that, such an action holds under
+    ``without_pass_role``, which makes it conditional; with None there it does not
+    count at all.
+    """
+
+    actions: tuple[str, ...]
+    unlisted: PathAssumption | None = None
+    with_pass_role: tuple[str, ...] = ()
+    without_pass_role: PathAssumption | None = None
+
+    def __post_init__(self) -> None:
+        if not self.actions:
+            raise ValueError("a group names at least one action")
+        if not set(self.with_pass_role) <= set(self.actions):
+            raise ValueError("the actions that name a role are actions of the group")
+
+
+class Relation(str, Enum):
+    """How a resource an action is asked on lies to the target of the capability."""
+
+    # The target itself: its ARN
+    ITSELF = "itself"
+    # Something that lies under the target: its ARN followed by ``Place.suffix`` (the
+    # endpoint of a runtime, the objects of a bucket)
+    UNDER = "under"
+    # What the target lies under: its ARN cut after ``Place.keep`` parts of its
+    # resource path (the engine of a policy, the token vault of a credential provider)
+    ABOVE = "above"
+
+
+@dataclass(frozen=True)
+class Place:
+    """One resource the actions of a capability are asked on, seen from its target.
+
+    A capability asks each action on every place of the target's kind, and holds on the
+    target only when the action is allowed on all of them. ``suffix`` is what follows
+    the ARN of the target for ``UNDER``: text, and an anonymous segment for a name the
+    input cannot state (the name of an endpoint, the key of an object), which only a
+    wildcard covers. ``keep`` says for ``ABOVE`` how many parts of the resource path,
+    between its slashes, the resource above has.
+    """
+
+    relation: Relation = Relation.ITSELF
+    suffix: PolicyValue | None = None
+    keep: int = 0
+
+    def __post_init__(self) -> None:
+        if (self.relation is Relation.UNDER) is (self.suffix is None):
+            raise ValueError("what lies under a target is named by a suffix, and nothing else is")
+        if (self.relation is Relation.ABOVE) is (self.keep < 1):
+            raise ValueError("what a target lies under keeps at least one part of its path")
+
+
+THE_TARGET: Final = Place()
+"""The place every capability asks on unless it says otherwise: the target itself."""
+
+
 class Capability(Protocol):
     """One thing a principal can do, as the catalog describes it.
 
-    The real entries are those of ``threatcode.agentcore.capabilities``; stream ACCESS
-    adapts them to this shape where the names differ.
+    The real entries are those of ``threatcode.agentcore.capabilities``;
+    ``threatcode.agentcore.access_catalog`` adapts them to this shape.
     """
 
     @property
@@ -334,30 +463,47 @@ class Capability(Protocol):
         """
         ...
 
-    @property
-    def all_of(self) -> tuple[str, ...]:
-        """The IAM actions the principal needs, every one of them, on the same target."""
+    def needs(self, kind: str) -> tuple[ActionGroup, ...]:
+        """What the principal needs on a target of ``kind``: every group, one action of each.
+
+        The actions of a group are the ones that count on a target of that kind: a
+        capability over several kinds names for each the actions that apply to it.
+        """
         ...
 
-    @property
-    def any_of(self) -> tuple[str, ...]:
-        """IAM actions of which one is enough, beside ``all_of``; empty when none."""
+    def places(self, kind: str) -> tuple[Place, ...]:
+        """Where each action is asked for a target of ``kind``; ``(THE_TARGET,)`` for most."""
         ...
 
-    @property
-    def sub_resources(self) -> Mapping[str, tuple[str, ...]]:
-        """By target kind, the ARN suffixes the actions have to be allowed on as well.
+    def assumed(self, kind: str) -> PathAssumption | None:
+        """What the capability rests on for every target of ``kind``; None for most.
 
-        Each action that is used is asked on the ARN of the target followed by each
-        suffix of the target's kind, for example ``/runtime-endpoint/DEFAULT`` for a
-        runtime, whose invoke and exec actions are authorized against the endpoint
-        too. Empty for most capabilities.
+        Set where no source settles that the capability applies to such a target at
+        all (a command sent to a harness): the reach is then conditional under it.
+        """
+        ...
+
+    def kind_of_arn(self, arn: str) -> str | None:
+        """The kind a literal ARN is of, when the capability applies to such a resource.
+
+        A statement that names a resource by text which is no node of the input reaches
+        something the input does not create. It is a target of the capability only when
+        the ARN has the form of one of its target kinds: the ARN of a workload identity
+        directory is no workload identity. None for any other text. The answer is the
+        ``resource_kind`` of the external target, and what ``needs``, ``places`` and
+        ``assumed`` are asked with for it.
         """
         ...
 
     @property
-    def elsewhere(self) -> tuple[Elsewhere, ...]:
-        """What the principal needs beside the target; every entry has to hold."""
+    def ways(self) -> tuple[tuple[Elsewhere, ...], ...]:
+        """What the principal needs beside the target: one of these sets, every entry of it.
+
+        Most capabilities have one way, and many an empty one. A capability that is
+        one thing done several ways (create a runtime, a harness, a code interpreter or
+        a browser that runs as a role of the caller's choosing) has one set per way and
+        holds when one of them does; the surest is the one cited.
+        """
         ...
 
     @property
@@ -369,9 +515,9 @@ class Capability(Protocol):
     def passes_role_to(self) -> str | None:
         """The service principal a create-and-pass-role capability hands a role to.
 
-        None for every other capability. When it is set, ``all_of`` holds
-        ``iam:PassRole``, ``elsewhere`` the create actions, the target is the role that
-        is passed, and that role has to trust the service.
+        None for every other capability. When it is set, ``needs`` holds
+        ``iam:PassRole``, ``ways`` the create actions, the target is the role that is
+        passed, and that role has to trust the service.
         """
         ...
 
@@ -567,7 +713,10 @@ def gate_state(gate: Gate, target: InfraNode) -> Tri:
     apply to is ``YES``.
 
     ``TARGET_IS_OWN`` and ``TARGET_IS_NOT_OWN`` are no facts of a target: whose it is
-    depends on the entry, and the traversal decides them. Here they are ``YES``.
+    depends on the entry, and the traversal decides them. Neither is
+    ``TARGET_RESOURCE_POLICY_ADMITS_CALLER``: what a resource policy takes away depends
+    on the role and the action, and is asked where a role is asked about
+    (``access_iam.Questions.admitted``). Here all three are ``YES``.
     """
     kind = adapters.kind_of(target)
     facts = adapters.facts_of(target)
@@ -750,28 +899,37 @@ def entry_points(graph: InfraGraph, roles: RoleAssembly) -> tuple[EntryPoint, ..
     """The entry points of a graph, sorted by address; see ``EntryPoint``.
 
     Read from the derived facts of each node: its kind, and for a gateway its inbound
-    auth. An entry whose role is not in ``roles`` is still an entry: it has an empty
-    reach and a ``NotEvaluable`` entry that says why. So ``roles`` decides nothing
-    here; it is taken so that the callers of the analysis pass what belongs together.
+    auth. An entry that the input creates only under a condition is conditional, with
+    the assumption that names the condition. An entry whose role is not in ``roles`` is
+    still an entry: it has an empty reach and a ``NotEvaluable`` entry that says why.
+    So ``roles`` decides nothing here; it is taken so that the callers of the analysis
+    pass what belongs together.
     """
     found: list[EntryPoint] = []
     for address, node in sorted(graph.nodes.items()):
         kind = _ENTRY_KINDS.get(adapters.kind_of(node) or "")
         if kind is None:
             continue
-        if kind is not EntryKind.GATEWAY:
-            found.append(EntryPoint(address, kind))
-            continue
-        auth = adapters.facts_of(node).get(adapters.INBOUND_AUTH_FACT)
-        if auth == adapters.NO_INBOUND_AUTH:
-            found.append(EntryPoint(address, kind))
-        elif not isinstance(auth, str) or auth not in adapters.INBOUND_AUTH_VALUES:
-            assumption = PathAssumption(
-                AssumptionKind.GATE,
-                address,
-                "The inbound auth of the gateway is not known; it is taken to accept anyone.",
-            )
-            found.append(EntryPoint(address, kind, ReachCertainty.CONDITIONAL, (assumption,)))
+        assumptions: list[PathAssumption] = []
+        if kind is EntryKind.GATEWAY:
+            auth = adapters.facts_of(node).get(adapters.INBOUND_AUTH_FACT)
+            if isinstance(auth, str) and auth in adapters.INBOUND_AUTH_VALUES:
+                if auth != adapters.NO_INBOUND_AUTH:
+                    continue
+            else:
+                assumptions.append(
+                    PathAssumption(
+                        AssumptionKind.GATE,
+                        address,
+                        "The inbound auth of the gateway is not known; it is taken to "
+                        "accept anyone.",
+                    )
+                )
+        there = adapters.while_it_exists(node)
+        if there is not None:
+            assumptions.append(there)
+        certainty = ReachCertainty.CONDITIONAL if assumptions else ReachCertainty.DEFINITE
+        found.append(EntryPoint(address, kind, certainty, tuple(assumptions)))
     return tuple(found)
 
 

@@ -40,6 +40,7 @@ from tests.test_agentcore.test_normalize_support import (
     RULE_IDS,
     RULES,
 )
+from tests.test_ir.test_golden import AGENTCORE_GOLDEN_INPUTS, GOLDEN_INPUTS
 from threatcode.agentcore import model, snapshots, tc_facts
 from threatcode.agentcore.model import Kind
 from threatcode.agentcore.normalize import TC_KEY, UNKNOWN, Dialect, derivation_plan
@@ -269,11 +270,6 @@ def test_the_rules_on_agentcore_resources_fire_as_the_intent_says(name: str, for
 @pytest.mark.parametrize("form", FORMS)
 @pytest.mark.parametrize("name", NAMES)
 def test_the_rules_on_roles_fire_as_the_intent_says(name: str, form: str) -> None:
-    if not support.role_facts_have_landed():
-        # The facts of IAM roles are written by the role pass, which is another piece of
-        # work. Without them no rule on a role can fire; with them this test compares.
-        assert not support.fired(name, form, ROLE_RULE_IDS)
-        pytest.skip("the role pass does not write the facts of IAM roles yet")
     assert support.fired(name, form, ROLE_RULE_IDS) == support.expected(name, ROLE_RULE_IDS, form)
 
 
@@ -643,10 +639,21 @@ def test_the_boundary_findings_of_a_scan_are_the_crossings_of_the_graph() -> Non
 # -- The recordings ----------------------------------------------------------------------
 
 
-def test_no_golden_recording_holds_an_agentcore_resource() -> None:
-    """Why the recordings cannot change: normalization touches AgentCore resources only."""
-    recordings = [path for path in (FIXTURES.parent / "golden").rglob("*") if path.is_file()]
+def test_no_recording_of_an_input_without_agents_holds_an_agentcore_resource() -> None:
+    """Why those recordings cannot change: normalization touches AgentCore resources only.
 
-    assert recordings
-    for path in recordings:
+    The fixtures of this directory are recorded too. Their recordings are named
+    ``agentcore__...``, and they are the only ones that hold an AgentCore resource.
+    """
+    recordings = [path for path in (FIXTURES.parent / "golden").rglob("*") if path.is_file()]
+    of_fixtures = [path for path in recordings if path.name.startswith("agentcore__")]
+    of_other_inputs = [path for path in recordings if not path.name.startswith("agentcore__")]
+
+    # A report in JSON, Markdown, SARIF and SVG for each input
+    assert len(of_other_inputs) == 4 * len(GOLDEN_INPUTS)
+    assert len(of_fixtures) == 4 * len(AGENTCORE_GOLDEN_INPUTS)
+    for path in of_other_inputs:
         assert "bedrockagentcore" not in path.read_text(encoding="utf-8").lower(), path
+    for path in of_fixtures:
+        if path.name.endswith(".json.json"):
+            assert "bedrockagentcore" in path.read_text(encoding="utf-8").lower(), path

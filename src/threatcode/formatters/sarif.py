@@ -310,10 +310,15 @@ def _code_flow(path: AttackPath) -> dict[str, Any]:
 
 
 def _hop_text(hop: PathHop) -> str:
-    actions = ", ".join(dict.fromkeys(grant.action for grant in hop.evidence))
+    if hop.open_access is not None:
+        # The hop needs no credentials, so no action allows it
+        rests_on = f"no grant is needed, {hop.open_access.resource} takes requests from anyone"
+    else:
+        actions = ", ".join(dict.fromkeys(grant.action for grant in hop.evidence))
+        rests_on = f"allowed by {actions}"
     return (
         f"{hop.kind.value}: {hop.capability} on {hop.destination} "
-        f"({hop.certainty.value}; allowed by {actions})"
+        f"({hop.certainty.value}; {rests_on})"
     )
 
 

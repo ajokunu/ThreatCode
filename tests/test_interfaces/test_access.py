@@ -59,6 +59,7 @@ class TestCaps:
         assert [gate.value for gate in Gate] == [
             "target_uses_iam_inbound_auth",
             "target_has_execution_role",
+            "target_resource_policy_admits_caller",
             "target_is_own",
             "target_is_not_own",
         ]

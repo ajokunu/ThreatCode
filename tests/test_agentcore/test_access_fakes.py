@@ -24,15 +24,19 @@ from typing import Any
 from threatcode import iam
 from threatcode.agentcore import access
 from threatcode.agentcore.access import (
+    THE_TARGET,
     AccessAnalysis,
+    ActionGroup,
     Capability,
     CapabilityCatalog,
     Elsewhere,
     Gate,
+    Place,
+    Relation,
 )
 from threatcode.agentcore.access_adapters import NodeArns
-from threatcode.agentcore.access_iam import ASSUMED_CONDITION_KEY
 from threatcode.agentcore.normalize import TC_KEY
+from threatcode.iam import roles as iam_roles
 from threatcode.iam.policy import Known, OpaquePolicy, PolicyDocument, PolicyValue
 from threatcode.iam.roles import (
     ID,
@@ -48,7 +52,17 @@ from threatcode.iam.roles import (
 )
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode
-from threatcode.ir.values import Access, NodeAttribute, Read
+from threatcode.ir.values import (
+    Access,
+    Certainty,
+    MapValue,
+    NodeAttribute,
+    Occurrence,
+    Read,
+    Scalar,
+    Unknown,
+    UnknownReason,
+)
 from threatcode.models.report import NotEvaluable, NotEvaluableKind, NotEvaluableReason
 from threatcode.models.threat import (
     AssumptionKind,
@@ -101,7 +115,9 @@ _TYPES: dict[str, str] = {
     "policy": "aws_bedrockagentcore_policy",
     "code_interpreter": "aws_bedrockagentcore_code_interpreter",
     "browser": "aws_bedrockagentcore_browser",
+    "gateway_target": "aws_bedrockagentcore_gateway_target",
 }
+_OCCURRENCE = Occurrence("Target", 0)
 
 
 def pattern(service: str, resource: str, *, region: bool = True, account: bool = True) -> Any:
@@ -152,13 +168,6 @@ def deny(actions: str | Sequence[str], resources: object, **more: Any) -> dict[s
     return statement
 
 
-def _assumed(statement: Mapping[str, Any]) -> dict[str, Any]:
-    """The statement with the mark of the role assembly, beside its own conditions."""
-    condition = {name: dict(keys) for name, keys in statement.get("Condition", {}).items()}
-    condition.setdefault("Bool", {})[ASSUMED_CONDITION_KEY] = "true"
-    return {**statement, "Condition": condition}
-
-
 def _listed(value: object) -> list[object]:
     return list(value) if isinstance(value, (list, tuple)) else [value]
 
@@ -178,8 +187,17 @@ TRUSTS_AGENTCORE = trusting({"Service": SERVICE})
 TRUSTS_LAMBDA = trusting({"Service": "lambda.amazonaws.com"})
 
 
-def document(label: str, statements: Sequence[Mapping[str, Any]]) -> PolicyDocument:
-    return iam.parse_policy({"Version": "2012-10-17", "Statement": list(statements)}, source=label)
+def document(
+    label: str, statements: Sequence[Mapping[str, Any]], *, assumed: bool = False
+) -> PolicyDocument:
+    """A policy of these statements; ``assumed`` marks each as the role assembly does."""
+    parsed = iam.parse_policy(
+        {"Version": "2012-10-17", "Statement": list(statements)}, source=label
+    )
+    if not assumed or not isinstance(parsed, iam.Policy):
+        return parsed
+    marked = tuple(iam_roles.assumed(statement) for statement in parsed.statements)
+    return iam.Policy(marked, parsed.version, parsed.source)
 
 
 @dataclass
@@ -236,6 +254,7 @@ class Stack:
         refers_to: Sequence[str] = (),
         resource_type: str = "",
         properties: Mapping[str, Any] | None = None,
+        resolved: MapValue | None = None,
     ) -> str:
         properties = dict(properties or {})
         if facts is not None:
@@ -251,6 +270,7 @@ class Stack:
             provider="aws",
             properties=properties,
             references=references,
+            resolved=resolved,
         )
         self._kinds[address] = kind
         return address
@@ -299,6 +319,29 @@ class Stack:
     ) -> str:
         facts = {"inbound_auth": inbound_auth}
         return self._agentcore("gateway", address, role, (), facts, ReachCertainty.DEFINITE)
+
+    def gateway_target(
+        self, address: str, gateway: str, *, computed: bool = False, condition: str = ""
+    ) -> str:
+        """A target of a gateway, which names its gateway in ``gateway_identifier``.
+
+        The value is the id of the gateway by reference, as a template states it; with
+        ``computed`` it is unknown at plan time and only reads the gateway, as a plan
+        records it.
+        """
+        read = NodeAttribute(gateway, "gateway_id")
+        named = (
+            Scalar((Unknown(UnknownReason.EXPRESSION_NOT_IN_PLAN, "", (read,), _OCCURRENCE),))
+            if computed
+            else Scalar((read,))
+        )
+        facts = {"kind": "gateway_target", "gateway": gateway}
+        resolved = MapValue((("gateway_identifier", named),))
+        added = self._add("gateway_target", address, facts=facts, resolved=resolved)
+        if condition:
+            self._resources[address].existence = Certainty.CONDITIONAL
+            self._resources[address].condition = condition
+        return added
 
     def interpreter(
         self, address: str, role: str | None = None, *, has_role: bool | str | None = None
@@ -423,15 +466,13 @@ class Stack:
         for index, statements in enumerate(role.statements):
             path = ("Policies", index, "PolicyDocument")
             label = policy_label(role.address, path)
-            if role.assumptions:
-                # As the role assembly does: a statement that holds only under an
-                # assumption carries a condition that no policy can hold
-                statements = [_assumed(statement) for statement in statements]
             identity.append(
                 RolePolicy(
                     label,
                     provenance,
-                    document(label, statements),
+                    # As the role assembly does: a statement that holds only under an
+                    # assumption is marked as assumed
+                    document(label, statements, assumed=bool(role.assumptions)),
                     role.address,
                     path,
                     role.assumptions,
@@ -524,6 +565,10 @@ class StackArns:
     def arn(self, node: InfraNode) -> PolicyValue:
         return self.arn_of(node.id)
 
+    def spelled(self, node: InfraNode) -> PolicyValue:
+        # The policies of a stack spell every ARN out already
+        return self.arn_of(node.id)
+
     def bindings(self, nodes: Sequence[InfraNode]) -> tuple[iam.Binding, ...]:
         return ()
 
@@ -533,7 +578,14 @@ class StackArns:
 
 @dataclass(frozen=True)
 class Cap:
-    """A capability as the analysis takes it."""
+    """A capability as the analysis takes it, written the short way.
+
+    ``all_of`` are the actions the principal needs every one of, ``any_of`` actions of
+    which one is enough beside them, ``sub_resources`` the suffixes, by kind, each
+    action is asked on as well, and ``elsewhere`` what is needed beside the target.
+    The methods give the same in the shape ``access.Capability`` asks for; every kind
+    takes the same actions, and a literal ARN is a target whatever it looks like.
+    """
 
     id: str
     hop: HopKind
@@ -546,6 +598,29 @@ class Cap:
     gates: tuple[Gate, ...] = ()
     passes_role_to: str | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
+
+    def needs(self, kind: str) -> tuple[ActionGroup, ...]:
+        groups = [ActionGroup((action,)) for action in self.all_of]
+        if self.any_of:
+            groups.append(ActionGroup(self.any_of))
+        return tuple(groups)
+
+    def places(self, kind: str) -> tuple[Place, ...]:
+        under = (
+            Place(Relation.UNDER, suffix=PolicyValue.known(suffix))
+            for suffix in self.sub_resources.get(kind, ())
+        )
+        return (THE_TARGET, *under)
+
+    def assumed(self, kind: str) -> PathAssumption | None:
+        return None
+
+    def kind_of_arn(self, arn: str) -> str | None:
+        return "/".join(self.target_kinds)
+
+    @property
+    def ways(self) -> tuple[tuple[Elsewhere, ...], ...]:
+        return (self.elsewhere,)
 
 
 class Catalog:

@@ -145,16 +145,22 @@ def _path_threat(
     steps = []
     assumptions: list[PathAssumption] = []
     for number, hop in enumerate(path.hops, start=1):
+        if hop.open_access is not None:
+            # No statement allows the hop, because none is needed
+            rests_on = f"no grant is needed: {hop.open_access.text}"
+        else:
+            rests_on = f"allowed by {_cited(hop.evidence)}."
         steps.append(
             f"{number}. {hop.source} -> {hop.destination}: {hop.capability} "
-            f"({hop.kind.value}, {hop.certainty.value}), allowed by {_cited(hop.evidence)}."
+            f"({hop.kind.value}, {hop.certainty.value}), {rests_on}"
         )
         assumptions.extend(hop.assumptions)
         for entry in hop.evidence:
             assumptions.extend(entry.assumptions)
+    whose = "" if kinds.get(path.entry) is EntryKind.GATEWAY else ", which is not its own"
     description = (
-        f"{start} Whoever controls it can use {path.capability} on {path.target}, which is "
-        f"not its own.{_summary(metadata)} Hops: {' '.join(steps)}{_conditions(assumptions)}"
+        f"{start} Whoever controls it can use {path.capability} on {path.target}{whose}."
+        f"{_summary(metadata)} Hops: {' '.join(steps)}{_conditions(assumptions)}"
     )
     techniques, tactics = _mitre(metadata)
     metadata.update(

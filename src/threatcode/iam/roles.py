@@ -1082,6 +1082,12 @@ def assemble_roles(graph: InfraGraph) -> RoleAssembly:
       that state is attached to every role as an ``OpaquePolicy``. While
       ``graph.metadata["resolution_truncated"]`` is set no role is evaluable in full,
       because a reference to it may be among those that were not followed.
+    - Where the input holds resources the graph does not (``InfraGraph.gaps``: what a
+      transform, a macro or ``Fn::ForEach`` generates, a module that is nested too
+      deeply), each of them may be a policy or an attachment that names a role. Every
+      role then holds one ``OpaquePolicy`` for them and is not evaluable in full:
+      ``REWRITTEN_BY_TRANSFORM`` for what is generated, which no scan of the input can
+      read, and ``RESOLUTION_TRUNCATED`` for a module that was not read.
     - The result is deterministic: it does not depend on the order of the nodes of the
       graph or on the hash seed.
 

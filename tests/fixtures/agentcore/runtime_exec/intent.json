@@ -112,8 +112,8 @@
           "why": "the action is granted on the ledger runtime and on its endpoints, both by reference; the runtime declares no JWT authorizer, so it uses IAM inbound auth and accepts the call; its role reads the secret by reference"
         },
         "terraform": {
-          "value": "conditional",
-          "why": "the role binding and the referenced ARNs are unknown at plan time and the policy document is recovered from configuration, so the reach is conditional at best (plan step log, step 4 check and step 4 fix round)"
+          "value": "absent",
+          "why": "the grant names the runtime and its endpoints by two values that are known only after apply and read the same runtime; the plan records the read and not the text, so the element that spells the endpoints (the runtime's ARN followed by /runtime-endpoint/*) cannot be told from the runtime's ARN itself. A command is authorized on the runtime and on its endpoint, and the endpoint is not shown to be covered: the reach is unknown, listed in the blast radius at unknown certainty, and unknown reach is never a path"
         }
       },
       "facts": [

@@ -394,3 +394,32 @@ class TestKeysTheModelHasNoFieldFor:
         text = " ".join((model.__doc__ or "").split())
         assert "``_tc`` is reserved: it is always computed and never read from the input" in text
         assert "tc_facts.OTHER_FACTS" in text
+
+
+class TestFieldTypes:
+    def test_the_types_of_a_class_are_worked_out_once(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Reading a resource back does not resolve the annotations of its class again."""
+        resolved: list[type] = []
+        real = model.typing.get_type_hints
+
+        def counting(cls: type) -> dict[str, Any]:
+            resolved.append(cls)
+            return real(cls)
+
+        monkeypatch.setattr(model.typing, "get_type_hints", counting)
+        monkeypatch.setattr(model, "_FIELD_TYPES", {})
+
+        for _ in range(3):
+            assert isinstance(model.resource_from_facts({"kind": "runtime"}), model.Runtime)
+            assert model.role_facts_from({"is_agentcore_execution_role": True}) is not None
+            model.field_types(model.Runtime)
+
+        assert resolved == [model.Runtime, IamRoleFacts]
+
+    def test_a_caller_gets_a_mapping_of_its_own(self) -> None:
+        first = model.field_types(model.Gateway)
+        first.clear()
+
+        assert "inbound_auth" in model.field_types(model.Gateway)

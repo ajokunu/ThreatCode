@@ -20,7 +20,7 @@ from tests.test_iam.test_roles_support import (
 )
 from tests.test_ir.test_golden import GOLDEN_INPUTS, REPO_ROOT
 from tests.test_parsers.terraform_plans import change, plan, planned
-from threatcode.agentcore import normalize
+from threatcode.agentcore import model, normalize, tc_facts
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.iam import assembly
 from threatcode.iam.roles import ALL_ACTIONS_FACT, OPEN_TRUST_FACT, role_facts
@@ -669,13 +669,10 @@ class TestExecutionRoleFacts:
         )
 
 
-class TestAgainstTheKnowledgeOfStreamKnow:
-    """Checks that turn on once the fact table and the typed model are merged."""
+class TestTheTablesOfTheFactTableAndTheTypedModel:
+    """Role assembly holds no copy of what the fact table and the typed model say."""
 
     def test_the_execution_role_properties_are_those_the_fact_table_derives(self) -> None:
-        tc_facts = pytest.importorskip("threatcode.agentcore.tc_facts")
-        model = pytest.importorskip("threatcode.agentcore.model")
-
         fact = tc_facts.fact("execution_role")
         derived = {}
         for kind in model.EXECUTION_ROLE_KINDS:
@@ -685,12 +682,47 @@ class TestAgainstTheKnowledgeOfStreamKnow:
             derived[kind.value] = (template.path, planned_.path)
 
         assert dict(assembly.EXECUTION_ROLE_PROPERTIES) == derived
+        # What the table says today, written out: a change of it changes what binds
+        assert derived == {
+            "runtime": ("RoleArn", "role_arn"),
+            "harness": ("ExecutionRoleArn", "execution_role_arn"),
+            "gateway": ("RoleArn", "role_arn"),
+            "code_interpreter": ("ExecutionRoleArn", "execution_role_arn"),
+            "browser": ("ExecutionRoleArn", "execution_role_arn"),
+            "memory": ("MemoryExecutionRoleArn", "memory_execution_role_arn"),
+        }
+
+    def test_a_property_the_table_names_is_the_one_that_binds(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The pass reads the table, so a kind bound through another property follows it."""
+        resources = {
+            "Role": agent_role(),
+            "Agent": {
+                "Type": "AWS::BedrockAgentCore::Runtime",
+                "Properties": {"AgentRuntimeName": "a", "RoleArn": {"Fn::GetAtt": ["Role", "Arn"]}},
+            },
+        }
+        bound = template_graph(resources).roles.get("Role")
+        assert bound is not None and [entry.address for entry in bound.bound] == ["Agent"]
+
+        elsewhere = {**assembly.EXECUTION_ROLE_PROPERTIES, "runtime": ("OtherArn", "other_arn")}
+        monkeypatch.setattr(assembly, "EXECUTION_ROLE_PROPERTIES", elsewhere)
+        unbound = template_graph(resources).roles.get("Role")
+        assert unbound is not None and unbound.bound == ()
 
     def test_the_role_facts_and_constants_are_those_of_the_typed_model(self) -> None:
-        model = pytest.importorskip("threatcode.agentcore.model")
-
         assert assembly.ROLE_FACTS == tuple(model.field_types(model.IamRoleFacts))
-        assert model.AGENTCORE_SERVICE_PRINCIPAL == assembly.AGENTCORE_SERVICE_PRINCIPAL
+        assert assembly.ROLE_FACTS == (
+            "is_agentcore_execution_role",
+            "trust_has_source_condition",
+            "grants_all_agentcore_actions",
+            "allows_user_id_token",
+            "attaches_full_access_policy",
+            "shared_by_agentcore_resources",
+        )
+        assert assembly.AGENTCORE_SERVICE_PRINCIPAL is model.AGENTCORE_SERVICE_PRINCIPAL
+        assert assembly.AGENTCORE_SERVICE_PRINCIPAL == "bedrock-agentcore.amazonaws.com"
         assert (
             frozenset(model.FULL_ACCESS_MANAGED_POLICIES) == assembly.FULL_ACCESS_MANAGED_POLICIES
         )

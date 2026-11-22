@@ -26,24 +26,30 @@ that package is a change here and nowhere else. It holds four things:
   an assumption as a reference and the text it is taken to have, so the text comes from
   the patterns of the role that is asked about.
 
-What changes when the second IAM fix round is merged, all of it here:
+How the evaluator's own notions are used:
 
 - ``iam.classify_resource`` tells "is exactly this reference" from "holds this
-  reference" and gives the text of the resource a pattern is confined to. ``shape_of``
-  already reads the new kinds by value, and tells a pattern on a node from one on what
-  lies under it by whether anything follows the reference, so it gives the same shapes
-  before and after. What is left to do: a pattern that holds a reference inside text
-  should count as anchored only when that text spells the ARN of the node
-  (``ResourceScope.resource`` against the composed ARN).
-- ``iam.propose_assumptions(pattern, resource, ...)`` replaces
-  ``proposed_assumptions``.
-- A binding may hold a composed value, which is what
-  ``access_adapters.RoleArns.bindings`` is waiting for.
+  reference"; ``shape_of`` reads its kinds by value, and tells a pattern on a node from
+  one on what lies under it by whether anything follows the reference.
+- A statement that holds only under an assumption of the role assembly is marked
+  ``Statement.assumed``, and a grant says so in ``Grant.assumed``. It is no condition of
+  the input and is never listed as one: what the statement rests on is in
+  ``RolePolicy.assumptions``, which every answer from the policy names.
+- ``iam.decide`` is told the account of a resource the input does not create
+  (``resource_account``), so that a rule for one account does not answer for two; the
+  answer is then conditional unless the account is the role's own for certain.
+- A binding may hold a composed value: ``access_adapters.RoleArns.bindings`` binds the
+  reference of each node's ARN to the ARN written out.
+- ``Questions.admitted`` is the gate of the capability catalog on the resource policy
+  of a target: the policy is given to ``iam.decide`` as the policy on the resource, and
+  the one form of Deny the evaluator cannot read, the caller pin, is read here.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+import dataclasses
+import functools
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
 from types import MappingProxyType
@@ -77,17 +83,20 @@ from threatcode.models.threat import (
 )
 
 __all__ = [
-    "ASSUMED_CONDITION_KEY",
     "ASSUME_ROLE",
     "EVERY_RESOURCE",
     "ROLE_STEP_BUDGET",
+    "CallerPin",
     "Cited",
     "LimitExceeded",
+    "PASS_ROLE",
     "PatternKind",
     "PatternShape",
     "Questions",
     "StepBudget",
+    "account_of",
     "in_own_account",
+    "other_account",
     "proposed_assumptions",
     "references_in",
     "shape_of",
@@ -103,12 +112,8 @@ ROLE_STEP_BUDGET: Final = 5_000_000
 # The action a trust policy has to allow for a role to be assumed
 ASSUME_ROLE: Final = "sts:AssumeRole"
 
-# The condition key with which the role assembly marks a statement that holds only under
-# an assumption (``threatcode.iam.roles.ASSUMED_CONDITION_KEY``, which this branch does
-# not hold yet). The evaluator answers conditional for such a statement. It is no
-# condition of the input, so it is never listed as one: what the statement rests on is
-# in ``RolePolicy.assumptions``, which every answer from the policy names.
-ASSUMED_CONDITION_KEY: Final = "threatcode:Assumed"
+# The action that hands a role to a service, or to a resource that runs as it
+PASS_ROLE: Final = "iam:PassRole"
 
 # The resource of an action that takes no resource type: only `*` grants it
 EVERY_RESOURCE: Final = PolicyValue.known("*")
@@ -264,6 +269,19 @@ def in_own_account(value: PolicyValue) -> bool:
     )
 
 
+def account_of(value: PolicyValue) -> PolicyValue | None:
+    """The account an ARN names, for ``iam.decide``; None when it names none.
+
+    The account field as it is written: an account id, or a reference to one. None for
+    a value that is no ARN and for an ARN whose account field is empty, as that of a
+    bucket is: such a resource may be in any account, which ``in_own_account`` says.
+    """
+    fields = _arn_fields(value)
+    if not fields or not fields[4]:
+        return None
+    return PolicyValue(tuple(fields[4]))
+
+
 def _is_plain(text: str | None) -> bool:
     return text is not None and text != "" and _PLAIN_CHARACTERS.issuperset(text)
 
@@ -386,11 +404,30 @@ def _limit(ref: iam.StatementRef) -> PathAssumption:
     return PathAssumption(AssumptionKind.LIMITED_BY, subject, text)
 
 
-def _assumptions(grant: iam.Grant, policy: RolePolicy) -> tuple[PathAssumption, ...]:
-    """What a grant that is conditional rests on, each thing once."""
+_OTHER_ACCOUNT: Final = (
+    "The resource is not created by the input and may be in another account, where its "
+    "own policy has to allow the request as well."
+)
+
+
+def other_account(resource: str) -> PathAssumption:
+    """Why a grant on a resource the input does not create is conditional."""
+    return PathAssumption(AssumptionKind.LIMITED_BY, resource, _OTHER_ACCOUNT)
+
+
+def _assumptions(
+    grant: iam.Grant, policy: RolePolicy, more: tuple[PathAssumption, ...] = ()
+) -> tuple[PathAssumption, ...]:
+    """What a grant that is conditional rests on, each thing once.
+
+    ``more`` are the reasons that are about the question and not about the statement:
+    a resource that may be in another account. A statement the role assembly marked as
+    assumed (``Grant.assumed``) rests on the assumptions of its policy, which are listed
+    first; the mark itself is no condition and is not listed as one.
+    """
     subject = _statement_label(grant.statement.policy, grant.statement.index)
-    found: list[PathAssumption] = list(policy.assumptions)
-    stated = [clause.key for clause in grant.conditions if clause.key != ASSUMED_CONDITION_KEY]
+    found: list[PathAssumption] = [*policy.assumptions, *more]
+    stated = [clause.key for clause in grant.conditions]
     if stated or grant.condition_unresolved:
         keys = ", ".join(dict.fromkeys(stated))
         named = f" on {keys}" if keys else ""
@@ -515,6 +552,11 @@ class _View:
     positions: _Positions = _NO_POSITIONS
     exclusions: Mapping[tuple[str, int], tuple[PolicyValue, ...]] = MappingProxyType({})
 
+    @functools.cached_property
+    def references(self) -> frozenset[str]:
+        """Every reference the policies hold, wherever a value of them holds one."""
+        return references_of(self.policies)
+
 
 class _RoleView:
     """The policies of one role without the patterns that cannot be about a question.
@@ -546,6 +588,11 @@ class _RoleView:
         self.anchored = frozenset(anchored)
         self._views: dict[_Asked, _View] = {}
         self._full = _View(self.full)
+
+    @property
+    def references(self) -> frozenset[str]:
+        """Every reference the policies of the role hold."""
+        return self._full.references
 
     def _documents(self) -> tuple[PolicyDocument, ...]:
         boundary = self.full.boundary
@@ -626,6 +673,188 @@ def _without_others(
     return None
 
 
+# -- The caller pin of a resource policy -------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class CallerPin:
+    """The Deny by which a resource policy lets named principals in and no one else.
+
+    The form AWS documents for a resource policy of an AgentCore resource: a Deny whose
+    principal is everyone and whose one condition says, with one of ``operators``, that
+    the value of ``key`` (the ARN of the caller) is none of the listed values. The
+    capability catalog names the operators and the key (``capabilities.RESOURCE_POLICY``);
+    ``operators`` are in lower case, without ``IfExists``.
+    """
+
+    operators: tuple[str, ...]
+    key: str
+
+    def applies_to(
+        self,
+        statement: Statement,
+        caller: PolicyValue,
+        bound: Mapping[str, PolicyValue | str],
+        budget: StepBudget,
+    ) -> iam.Tri | None:
+        """Whether a statement pins the caller out; None for a statement that is no pin.
+
+        ``YES``: the caller matches none of the listed values, so the Deny applies to
+        it. ``NO``: it matches one for certain, so the Deny does not. ``MAYBE``: a match
+        cannot be told. How a value is compared depends on the operator (``_lists``).
+        ``bound`` is what the premises of the analysis bind (``bound_texts``).
+        """
+        if statement.effect is not iam.Effect.DENY or statement.assumed:
+            return None
+        if statement.condition_unresolved or len(statement.conditions) != 1:
+            return None
+        if statement.not_principal or not any(
+            principal.is_anyone for principal in statement.principals or ()
+        ):
+            return None
+        (clause,) = statement.conditions
+        if clause.base_operator not in self.operators or clause.key.lower() != self.key.lower():
+            return None
+        if clause.qualifier:
+            return iam.Tri.MAYBE
+        answer = iam.Tri.YES
+        who = _read(caller, bound, pattern=False)
+        for value in clause.values:
+            listed = _lists(clause.base_operator, value, who, bound, budget)
+            if listed is iam.Tri.YES:
+                return iam.Tri.NO
+            if listed is iam.Tri.MAYBE:
+                answer = iam.Tri.MAYBE
+        return answer
+
+
+# The colons before the resource part of an ARN: a pattern with as many has its six fields
+_ARN_FIELD_COLONS: Final = 5
+
+
+def _lists(
+    operator: str,
+    value: PolicyValue,
+    caller: PolicyValue,
+    bound: Mapping[str, PolicyValue | str],
+    budget: StepBudget,
+) -> iam.Tri:
+    """Whether one value of a caller pin lists the caller, by the operator of the pin.
+
+    ``operator`` is in lower case, without ``IfExists``; ``caller`` is read already.
+
+    - ``StringNotEquals`` compares text: no character is a wildcard.
+    - ``StringNotLike`` is a glob over the whole text, in which a wildcard matches any
+      character.
+    - ``ArnNotEquals`` and ``ArnNotLike`` take wildcards in both spellings. The IAM
+      User Guide says of the ARN operators that each of the six fields between the
+      colons is compared by itself, which is not how a ``Resource`` pattern is read
+      (``iam.arn_wildcard_crosses_colon``), and no recorded answer of AWS settles it
+      for a condition. So neither reading is relied on. The caller is not listed for
+      certain when it does not match under the widest reading, in which a wildcard
+      matches a colon. It is listed for certain when the two are the same text, or
+      when the value has its six fields and matches without a wildcard that crosses a
+      colon before the resource part. Anything between is not decided.
+    """
+    if operator.startswith("string") and not operator.endswith("like"):
+        return iam.texts_equal(_read(value, bound, pattern=False), caller, budget=budget)
+    pattern = _read(value, bound, pattern=True)
+    widest = iam.match_arn(pattern, caller, budget=budget)
+    if widest is not iam.Tri.YES or operator.startswith("string"):
+        return widest
+    if iam.texts_equal(pattern, caller, budget=budget) is iam.Tri.YES:
+        return iam.Tri.YES
+    colons = _colons_of(pattern)
+    if colons is not None and colons >= _ARN_FIELD_COLONS:
+        # Read as the Resource of a Deny, a wildcard is not taken to match a colon
+        # unless it ends the pattern, which is then in the resource part
+        if iam.match_arn(pattern, caller, deny=True, budget=budget) is iam.Tri.YES:
+            return iam.Tri.YES
+    return iam.Tri.MAYBE
+
+
+def _colons_of(value: PolicyValue) -> int | None:
+    """How many colons a value holds for certain; None when a reference hides the count."""
+    total = 0
+    for segment in value.segments:
+        if isinstance(segment, Known):
+            total += segment.text.count(":")
+        elif segment.colons is None:
+            return None
+        else:
+            total += segment.colons
+    return total
+
+
+def bound_texts(premises: iam.Premises) -> Mapping[str, PolicyValue | str]:
+    """What the premises bind, by reference."""
+    return {binding.ref: binding.text for binding in premises.bindings}
+
+
+def _read(
+    value: PolicyValue, bound: Mapping[str, PolicyValue | str], *, pattern: bool
+) -> PolicyValue:
+    """A value with the references that are bound written out, as the evaluator reads it.
+
+    A reference bound to text becomes that text, and one bound to a composed value
+    becomes that value, whose own references are read in turn (``iam.Premises`` refuses
+    bindings that go round in a circle). So the ARN of a role that the input names by
+    one reference is compared as the ARN it is, with the name the input states for it.
+    In a pattern, text is not written where it would change what the pattern means:
+    text with ``${``, and text with a wildcard for a reference marked ``literal``
+    (``iam.Binding``); the reference then stays the unknown it is.
+    """
+    if not bound or value.is_known:
+        return value
+    parts: list[str | Segment] = []
+
+    def write(segment: Segment) -> None:
+        text = None if isinstance(segment, Known) else bound.get(segment.ref)
+        if text is None:
+            parts.append(segment)
+        elif isinstance(text, PolicyValue):
+            for inner in text.segments:
+                write(inner)
+        elif pattern and ("${" in text or (_stands_for_itself(segment) and iam.has_wildcard(text))):
+            parts.append(segment)
+        else:
+            parts.append(text)
+
+    for segment in value.segments:
+        write(segment)
+    return PolicyValue.of(*parts)
+
+
+def _stands_for_itself(segment: Segment) -> bool:
+    """True for a reference that promises to stand for itself in a pattern."""
+    return not isinstance(segment, Known) and segment.literal
+
+
+def references_of(*values: object) -> frozenset[str]:
+    """Every reference in the values: in a policy value, and in whatever holds one.
+
+    A policy set, a document, a statement, a principal and a condition are walked field
+    by field, so a value that a later field holds is found without being named here.
+    """
+    found: set[str] = set()
+    pending = list(values)
+    while pending:
+        value = pending.pop()
+        if isinstance(value, PolicyValue):
+            found.update(
+                segment.ref
+                for segment in value.segments
+                if not isinstance(segment, Known) and segment.ref
+            )
+        elif isinstance(value, (tuple, list, frozenset)):
+            pending.extend(value)
+        elif isinstance(value, Mapping):
+            pending.extend(value.values())
+        elif dataclasses.is_dataclass(value) and not isinstance(value, type):
+            pending.extend(getattr(value, entry.name) for entry in dataclasses.fields(value))
+    return frozenset(found)
+
+
 # -- The questions -----------------------------------------------------------------------------
 
 _RANK: Final[Mapping[iam.Certainty | None, int]] = MappingProxyType(
@@ -644,6 +873,13 @@ class Questions:
 
     Every question takes the ``StepBudget`` of the role it is about and raises
     ``LimitExceeded`` when it is used up.
+
+    A question is put with the bindings it can touch and no others: those of the
+    references its policies and its resource hold, and of the references inside what
+    those are bound to. The premises of an analysis bind the ARN of every node, and the
+    evaluator reads every binding it is given for every question, so handing all of
+    them over would make one question cost as much as the input is large. A binding
+    of a reference that no value of the question holds cannot change its answer.
     """
 
     def __init__(self, premises: iam.Premises) -> None:
@@ -651,7 +887,14 @@ class Questions:
         self._bound = frozenset(binding.ref for binding in premises.bindings) | frozenset(
             assumed.ref for assumed in premises.assumptions
         )
-        self._premises: dict[tuple[iam.Assumption, ...], iam.Premises] = {(): premises}
+        self._texts = bound_texts(premises)
+        self._order = {binding.ref: index for index, binding in enumerate(premises.bindings)}
+        # By bound reference, the bound references its value holds, itself included
+        self._reaches: dict[str, frozenset[str]] = {}
+        self._premises: dict[tuple[frozenset[str], tuple[iam.Assumption, ...]], iam.Premises] = {}
+        # The references of a document that is the policy on a resource, with the
+        # document, so that its identity is not handed out again
+        self._document_refs: dict[int, tuple[object, frozenset[str]]] = {}
         self._views: dict[str, _RoleView] = {}
         self._raw: dict[tuple[str, str], tuple[iam.Grant, ...]] = {}
         self._proposed: dict[tuple[str, str], tuple[tuple[iam.Assumption, ...], ...]] = {}
@@ -666,11 +909,45 @@ class Questions:
             self._views[role.address] = view
         return view
 
-    def _with(self, assumed: tuple[iam.Assumption, ...]) -> iam.Premises:
-        premises = self._premises.get(assumed)
+    def _reach(self, reference: str) -> frozenset[str]:
+        """The bound references a bound reference brings with it: itself and what it holds."""
+        found = self._reaches.get(reference)
+        if found is None:
+            inside: set[str] = {reference}
+            text = self._texts[reference]
+            if isinstance(text, PolicyValue):
+                for inner in references_of(text):
+                    if inner in self._texts:
+                        inside |= self._reach(inner)
+            found = frozenset(inside)
+            self._reaches[reference] = found
+        return found
+
+    def _refs_of(self, document: object) -> frozenset[str]:
+        """The references of one document, worked out once."""
+        if document is None:
+            return frozenset()
+        known = self._document_refs.get(id(document))
+        if known is None:
+            known = (document, references_of(document))
+            self._document_refs[id(document)] = known
+        return known[1]
+
+    def _with(
+        self, references: frozenset[str], assumed: tuple[iam.Assumption, ...] = ()
+    ) -> iam.Premises:
+        """The premises for a question whose values hold ``references``."""
+        needed: set[str] = set()
+        for reference in references:
+            if reference in self._texts:
+                needed |= self._reach(reference)
+        key = (frozenset(needed), assumed)
+        premises = self._premises.get(key)
         if premises is None:
-            premises = iam.Premises(self._base.bindings, (*self._base.assumptions, *assumed))
-            self._premises[assumed] = premises
+            bindings = self._base.bindings
+            chosen = tuple(bindings[index] for index in sorted(self._order[ref] for ref in needed))
+            premises = iam.Premises(chosen, (*self._base.assumptions, *assumed))
+            self._premises[key] = premises
         return premises
 
     def _grants(self, role: RoleModel, action: str, budget: StepBudget) -> tuple[iam.Grant, ...]:
@@ -678,7 +955,9 @@ class Questions:
         found = self._raw.get(key)
         if found is None:
             self.operations += 1
-            found = iam.grants(self._view(role).full, action, premises=self._base, budget=budget)
+            view = self._view(role)
+            premises = self._with(view.references)
+            found = iam.grants(view.full, action, premises=premises, budget=budget)
             self._raw[key] = found
         return found
 
@@ -705,6 +984,7 @@ class Questions:
         action: str,
         patterns: tuple[PolicyValue, ...],
         excluded: bool | None = None,
+        more: tuple[PathAssumption, ...] = (),
     ) -> Cited | None:
         index = grant.statement.index
         policy = holder.policy(grant.statement.policy)
@@ -714,7 +994,7 @@ class Questions:
         certainty = weakest_certainty((ReachCertainty(grant.certainty.value), policy.certainty_cap))
         assumptions: tuple[PathAssumption, ...] = ()
         if certainty is ReachCertainty.CONDITIONAL:
-            assumptions = _assumptions(grant, policy)
+            assumptions = _assumptions(grant, policy, more)
         return Cited(
             role=holder.address,
             policy=policy.label,
@@ -744,6 +1024,43 @@ class Questions:
         )
         return tuple(entry for entry in cited if entry is not None)
 
+    def _decision(
+        self,
+        role: RoleModel,
+        view: _View,
+        action: str,
+        resource: PolicyValue,
+        budget: StepBudget,
+        *,
+        resource_policy: PolicyDocument | None = None,
+        resource_account: PolicyValue | None = None,
+    ) -> iam.Decision | None:
+        """The surest answer of the evaluator over the assumptions the role's patterns offer."""
+        best: iam.Decision | None = None
+        references = (
+            view.references
+            | self._refs_of(resource_policy)
+            | references_of(resource, resource_account)
+        )
+        for assumed in self._proposals(role, action, budget):
+            self.operations += 1
+            decision = iam.decide(
+                view.policies,
+                action,
+                resource,
+                resource_policy=resource_policy,
+                resource_account=resource_account,
+                premises=self._with(references, assumed),
+                budget=budget,
+            )
+            if best is None or _RANK[decision.certainty] > _RANK[best.certainty]:
+                best = decision
+            # Assumptions are looked at only where the answer is unknown: an answer
+            # that is anything else is the same under every set of them
+            if decision.certainty is not iam.Certainty.UNKNOWN:
+                break
+        return best
+
     def decide(
         self,
         role: RoleModel,
@@ -755,6 +1072,7 @@ class Questions:
         parents: frozenset[str] = frozenset(),
         under: bool = False,
         assumed_role: RoleModel | None = None,
+        resource_account: PolicyValue | None = None,
     ) -> tuple[Cited, ...] | None:
         """Whether the role may perform ``action`` on ``resource``, and by which statements.
 
@@ -766,6 +1084,11 @@ class Questions:
         ``sts:AssumeRole``: its trust policy is the policy on the resource, and a
         statement of it is cited with that role as its holder.
 
+        ``resource_account`` is the account of a resource the input does not create,
+        as its ARN names it. The evaluator then answers definite only when that is the
+        account of the role for certain; any other answer that would be definite is
+        conditional, and says that the resource may be in another account.
+
         None when the request is outside what the policies may allow. Otherwise the
         statements that allow it, each with its own certainty; an empty tuple when only
         a policy that could not be read may allow it.
@@ -775,25 +1098,25 @@ class Questions:
         trust: PolicyDocument | None = None
         if assumed_role is not None and action.lower() == ASSUME_ROLE.lower():
             trust = assumed_role.trust.document
-        best: iam.Decision | None = None
-        for assumed in self._proposals(role, action, budget):
-            self.operations += 1
-            decision = iam.decide(
-                view.policies,
-                action,
-                resource,
-                resource_policy=trust,
-                premises=self._with(assumed),
-                budget=budget,
-            )
-            if best is None or _RANK[decision.certainty] > _RANK[best.certainty]:
-                best = decision
-            # Assumptions are looked at only where the answer is unknown: an answer
-            # that is anything else is the same under every set of them
-            if decision.certainty is not iam.Certainty.UNKNOWN:
-                break
+        best = self._decision(
+            role,
+            view,
+            action,
+            resource,
+            budget,
+            resource_policy=trust,
+            resource_account=resource_account,
+        )
         if best is None or best.certainty is None:
+            if node and under:
+                # A plan may not state what the question is about: see ``_not_stated``
+                unstated = self._not_stated(role, action, node, budget)
+                if unstated:
+                    return unstated
             return None
+        more: tuple[PathAssumption, ...] = ()
+        if best.same_account is not None and best.same_account is not iam.Tri.YES:
+            more = (other_account(str(resource)),)
         cited: list[Cited] = []
         for grant in best.grants:
             holder = role
@@ -811,10 +1134,119 @@ class Questions:
                 written = view.exclusions.get((grant.statement.policy, grant.statement.index))
                 if written is not None:
                     patterns, excluded = written, True
-            entry = self._cite(holder, grant, action, patterns, excluded)
+            entry = self._cite(holder, grant, action, patterns, excluded, more)
             if entry is not None:
                 cited.append(entry)
         return tuple(cited)
+
+    def _not_stated(
+        self, role: RoleModel, action: str, node: str, budget: StepBudget
+    ) -> tuple[Cited, ...]:
+        """The statements that may allow ``action`` on what lies under ``node``, unknown each.
+
+        A Terraform plan records what a value that is known only after apply reads, not
+        its text: ``runtime.arn`` and ``"${runtime.arn}/runtime-endpoint/*"`` are the
+        same read. The role assembly takes such a value to be exactly the attribute
+        (``COMPUTED_READ``), which names the node and nothing under it. That is an
+        assumption, and an answer of "not allowed" that follows from it alone would
+        report as absent what the input does not state. So a statement that names the
+        node through such a value is cited at unknown certainty for what lies under
+        the node: reach that is listed and is never a path.
+        """
+        found: list[Cited] = []
+        for grant in self._grants(role, action, budget):
+            policy = role.policy(grant.statement.policy)
+            if policy is None or not grant.assumed or grant.not_resource:
+                continue
+            computed = {
+                assumption.subject
+                for assumption in policy.assumptions
+                if assumption.kind is AssumptionKind.COMPUTED_READ
+            }
+            for pattern in grant.resources or ():
+                shape = shape_of(pattern)
+                if shape.kind is not PatternKind.ANCHORED or shape.node != node or not shape.exact:
+                    continue
+                if iam.classify_resource(pattern).reference not in computed:
+                    continue
+                unknown = replace(grant, certainty=iam.Certainty.UNKNOWN)
+                entry = self._cite(role, unknown, action, (pattern,))
+                if entry is not None:
+                    found.append(entry)
+        return tuple(found)
+
+    def admitted(
+        self,
+        role: RoleModel,
+        action: str,
+        resource: PolicyValue,
+        policies: Sequence[RolePolicy],
+        pin: CallerPin,
+        budget: StepBudget,
+        *,
+        node: str = "",
+        parents: frozenset[str] = frozenset(),
+        under: bool = False,
+    ) -> iam.Tri:
+        """Whether the resource policies of a resource let the role use ``action`` on it.
+
+        ``policies`` are the documents attached to the resource, each given to the
+        evaluator as the policy on the resource. ``YES`` when none of them takes the
+        request away; ``NO`` when one denies it for certain; ``MAYBE`` when that
+        cannot be told: a document that could not be read, a Deny that may apply.
+
+        The evaluator reads every Deny with a condition as one that may apply, for the
+        role the condition lets in and for every other role alike. One such Deny is
+        read here, because it is how AWS says to keep other principals out: the caller
+        pin (``CallerPin``), a Deny for everyone whose only condition says that the
+        caller's ARN is not one of the listed values. It denies a role that matches no
+        value for certain, has no effect on a role that matches one for certain, and
+        is not decided where a match cannot be told.
+
+        What a resource policy allows on its own is not asked here: the answer is only
+        about what it takes away from what the role's own policies allow.
+        """
+        if not policies:
+            return iam.Tri.YES
+        asked = _Asked(node, parents, under) if node else _NOTHING_ASKED
+        view = self._view(role).view(asked)
+        base = self._decision(role, view, action, resource, budget)
+        allowed = _RANK[base.certainty] if base is not None else 0
+        answer = iam.Tri.YES
+        for policy in policies:
+            document = policy.document
+            if not isinstance(document, Policy):
+                answer = iam.Tri.MAYBE
+                continue
+            kept: list[Statement] = []
+            for statement in document.statements:
+                state = pin.applies_to(statement, role.arn, self._texts, budget)
+                if state is None:
+                    kept.append(statement)
+                    continue
+                if state is iam.Tri.NO:
+                    continue  # the pin lets this role in: it changes nothing for it
+                # Whether the statement covers this action on this resource at all is
+                # asked of the evaluator, of the statement without its condition
+                bare = replace(statement, conditions=(), condition_unresolved=False)
+                only = Policy((bare,), document.version, document.source)
+                covered = self._decision(role, view, action, resource, budget, resource_policy=only)
+                now = _RANK[covered.certainty] if covered is not None else 0
+                if now >= allowed:
+                    continue  # the Deny is about something else
+                if now == 0 and state is iam.Tri.YES:
+                    return iam.Tri.NO
+                answer = iam.Tri.MAYBE
+            rest = Policy(tuple(kept), document.version, document.source) if kept else None
+            if rest is None:
+                continue
+            decided = self._decision(role, view, action, resource, budget, resource_policy=rest)
+            now = _RANK[decided.certainty] if decided is not None else 0
+            if now == 0 and allowed:
+                return iam.Tri.NO
+            if now < allowed:
+                answer = iam.Tri.MAYBE
+        return answer
 
     def trusts(self, role: RoleModel, service: str, budget: StepBudget) -> tuple[Cited, ...] | None:
         """Whether the trust policy of ``role`` lets the service principal assume it.
@@ -823,9 +1255,9 @@ class Questions:
         tuple when the trust policy could not be read, so that it may.
         """
         self.operations += 1
-        decision = iam.trust(
-            role.trust.document, iam.ServiceCaller(service), premises=self._base, budget=budget
-        )
+        document = role.trust.document
+        premises = self._with(self._refs_of(document))
+        decision = iam.trust(document, iam.ServiceCaller(service), premises=premises, budget=budget)
         if decision.certainty is None:
             return None
         cited = (self._cite(role, grant, ASSUME_ROLE, ()) for grant in decision.grants)

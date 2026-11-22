@@ -77,6 +77,16 @@
         "aws.execution-role.documented",
         "iam.ecr.pull"
       ]
+    },
+    {
+      "role": "support_role",
+      "capability": "identity.mint_user_token",
+      "description": "unscoped grant: bedrock-agentcore:GetWorkloadAccessTokenForUserId on workload-identity/support_agent-* of the default directory, a wildcard over workload identities",
+      "facts": [
+        "aws.execution-role.documented",
+        "aws.execution-role.user-id-token",
+        "iam.agentcore.workload-tokens"
+      ]
     }
   ],
   "paths": [
@@ -155,6 +165,6 @@
   "notes": [
     "The policy and the trust policy are those of the AgentCore Runtime permissions page of the AWS documentation as read on 2026-11-21, with agentName replaced by support_agent as the page instructs. Nothing else was changed, which is why the account id and the Region are literals in the CloudFormation twins too.",
     "The payments repository is not part of the documentation. It gives the repository/* grant something to reach.",
-    "GetWorkloadAccessTokenForUserId maps to the capability identity.mint_user_token of design 5. Whether that is reported through the role condition, a role-level finding or both is for the analysis to decide; no path is expected for it, because the workload identity is created by the service and is no node of the template."
+    "GetWorkloadAccessTokenForUserId maps to the capability identity.mint_user_token of design 5. It is reported twice, by what each finding is about: the role condition says that the role allows the action at all, and the role-level finding that it allows it through a wildcard (support_agent-*). No path is expected for it, because the workload identity is created by the service and is no node of the template, and the directory the statement names by text is no workload identity."
   ]
 }

@@ -5,6 +5,14 @@ The report (minus timestamp and version), every node's category and trust zone,
 and every edge with its trust-boundary metadata are compared with a recording in
 ``tests/fixtures/golden/``.
 
+``GOLDEN_INPUTS`` are the inputs without an AgentCore resource: their recordings say
+that nothing the AgentCore work added changes what is reported for them.
+``AGENTCORE_GOLDEN_INPUTS`` are the fixtures of ``tests/fixtures/agentcore``, each as
+its CloudFormation template and as its Terraform plan: their recordings hold the whole
+report, with the paths, the blast radius of every agent and what was not evaluated.
+The YAML form of a template has no recording: it names its resources differently and
+is held to its paths, one by one, by ``tests/test_agentcore/test_fixture_paths.py``.
+
 To re-record after an intended change in IaC output, run::
 
     THREATCODE_UPDATE_GOLDEN=1 pytest tests/test_ir/test_golden.py
@@ -51,6 +59,18 @@ GOLDEN_INPUTS: list[str] = sorted(
 )
 
 
+# The two forms of an AgentCore fixture that are recorded, where the fixture has them
+AGENTCORE_GOLDEN_FORMS = ("template.json", "plan.json")
+AGENTCORE_GOLDEN_INPUTS: list[str] = sorted(
+    str(path.relative_to(REPO_ROOT))
+    for directory in (FIXTURES / "agentcore").iterdir()
+    if directory.is_dir()
+    for path in (directory / form for form in AGENTCORE_GOLDEN_FORMS)
+    if path.is_file()
+)
+ALL_GOLDEN_INPUTS: list[str] = GOLDEN_INPUTS + AGENTCORE_GOLDEN_INPUTS
+
+
 def _snapshot(relpath: str) -> dict[str, Any]:
     parsed = detect_and_parse(REPO_ROOT / relpath)
     graph = InfraGraph.from_parsed(parsed)
@@ -82,7 +102,7 @@ def _golden_path(relpath: str) -> Path:
     return GOLDEN_DIR / f"{name}.json"
 
 
-@pytest.mark.parametrize("relpath", GOLDEN_INPUTS)
+@pytest.mark.parametrize("relpath", ALL_GOLDEN_INPUTS)
 def test_iac_output_matches_golden(relpath: str) -> None:
     actual = json.loads(json.dumps(_snapshot(relpath), sort_keys=True))
     path = _golden_path(relpath)
@@ -93,3 +113,15 @@ def test_iac_output_matches_golden(relpath: str) -> None:
     assert path.exists(), f"No golden recording for {relpath}; see the module docstring."
     expected = json.loads(path.read_text(encoding="utf-8"))
     assert actual == expected
+
+
+def test_every_agentcore_fixture_is_recorded() -> None:
+    """A new fixture is recorded without being listed: the list is read from the directory."""
+    described = sorted(path.parent.name for path in (FIXTURES / "agentcore").glob("*/intent.json"))
+
+    assert len(described) >= 16
+    for name in described:
+        for form in AGENTCORE_GOLDEN_FORMS:
+            assert f"tests/fixtures/agentcore/{name}/{form}" in AGENTCORE_GOLDEN_INPUTS
+    assert not set(GOLDEN_INPUTS) & set(AGENTCORE_GOLDEN_INPUTS)
+    assert len(set(map(_golden_path, ALL_GOLDEN_INPUTS))) == len(ALL_GOLDEN_INPUTS)

@@ -1,6 +1,7 @@
 """Golden test: Markdown, SARIF and SVG diagram output must not change by accident.
 
-Every input in ``GOLDEN_INPUTS`` (the list ``test_golden.py`` snapshots) is parsed, built
+Every input in ``ALL_GOLDEN_INPUTS`` (the lists ``test_golden.py`` snapshots: the inputs
+without an AgentCore resource and the AgentCore fixtures) is parsed, built
 into an InfraGraph and analyzed without an LLM, exactly as ``test_golden.py`` does. The
 report then goes through the CLI's own output dispatch, so the recordings are what
 ``threatcode scan --no-llm --format markdown|sarif|diagram`` writes, and the text is
@@ -25,7 +26,13 @@ from pathlib import Path
 
 import pytest
 
-from tests.test_ir.test_golden import GOLDEN_DIR, GOLDEN_INPUTS, REPO_ROOT, UPDATE, _golden_path
+from tests.test_ir.test_golden import (
+    ALL_GOLDEN_INPUTS,
+    GOLDEN_DIR,
+    REPO_ROOT,
+    UPDATE,
+    _golden_path,
+)
 from threatcode.cli import _format_output
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.ir.graph import InfraGraph
@@ -66,7 +73,7 @@ def _format_golden_path(relpath: str, output_format: str) -> Path:
 
 
 @pytest.mark.parametrize("output_format", list(OUTPUT_FORMATS))
-@pytest.mark.parametrize("relpath", GOLDEN_INPUTS)
+@pytest.mark.parametrize("relpath", ALL_GOLDEN_INPUTS)
 def test_formatted_output_matches_golden(
     engine: HybridEngine, relpath: str, output_format: str
 ) -> None:

@@ -507,7 +507,8 @@ def test_the_stack_is_small_short_lived_and_holds_no_secret(variant: str) -> Non
 def test_the_scanner_reads_the_template(variant: str) -> None:
     parsed = detect_and_parse(TEMPLATES[variant])
     types = sorted({resource.resource_type for resource in parsed.resources})
-    assert "aws_bedrockagentcore_runtime" in types
+    # The type of the explicit type table, the same for a template and a plan
+    assert "aws_bedrockagentcore_agent_runtime" in types
     assert len(parsed.resources) == len(_resources(variant))
 
 

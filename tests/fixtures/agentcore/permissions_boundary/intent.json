@@ -176,6 +176,28 @@
       "facts": [
         "research.toolkit.original-statements"
       ]
+    },
+    {
+      "role": "agent_role",
+      "capability": "runtime.invoke",
+      "description": "unscoped grant: InvokeAgentRuntime on runtime/*",
+      "facts": [
+        "research.toolkit.original-statements"
+      ],
+      "only_in": {
+        "terraform": "the role's permissions_boundary is the ARN of a policy that exists only after apply, so the boundary cannot be read from the plan and does not void the grant: it survives as conditional"
+      }
+    },
+    {
+      "role": "agent_role",
+      "capability": "interpreter.invoke",
+      "description": "unscoped grant: the two session actions on code-interpreter-custom/*",
+      "facts": [
+        "research.toolkit.original-statements"
+      ],
+      "only_in": {
+        "terraform": "the role's permissions_boundary is the ARN of a policy that exists only after apply, so the boundary cannot be read from the plan and does not void the grant: it survives as conditional"
+      }
     }
   ],
   "paths": [
@@ -703,5 +725,19 @@
   "notes": [
     "role_findings lists the three unscoped grants that survive the boundary in both dialects. In Terraform the invoke and interpreter grants survive too, as conditional, for the reason given on their paths.",
     "The boundary is an AWS::IAM::ManagedPolicy in the template, and the role names it with Ref, which returns the policy's ARN."
+  ],
+  "not_evaluable": [
+    {
+      "resource": "agent_role",
+      "description": "the permissions boundary of the role cannot be read, so what the role reaches is an upper bound that the boundary may cut; one finding on the role says so",
+      "why": {
+        "cloudformation": "the boundary is a managed policy of the template, named by reference, and is read: the role is evaluated in full",
+        "terraform": "permissions_boundary is the ARN of aws_iam_policy.agent_boundary, which is unknown at plan time; that the boundary is this policy cannot be proven from the plan"
+      },
+      "facts": [],
+      "only_in": {
+        "terraform": "only the plan leaves the boundary unread"
+      }
+    }
   ]
 }

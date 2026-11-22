@@ -1513,11 +1513,15 @@ def _agent_path_steps(path: AttackPath) -> list[tuple[str, str, str, str]]:
 
     def step(index: int) -> tuple[str, str, str, str]:
         hop = path.hops[index]
-        actions = ", ".join(dict.fromkeys(grant.action for grant in hop.evidence))
+        if hop.open_access is not None:
+            rests_on = "No grant is needed: the source takes requests from anyone"
+        else:
+            actions = ", ".join(dict.fromkeys(grant.action for grant in hop.evidence))
+            rests_on = f"Allowed by: {actions}"
         tooltip = (
             f"{hop.destination}\n"
             f"Hop {index + 1}: {hop.kind.value} with {hop.capability} ({hop.certainty.value})\n"
-            f"Allowed by: {actions}"
+            f"{rests_on}"
         )
         return (
             hop.capability,

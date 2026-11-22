@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from threatcode.agentcore import snapshots, validators
+from threatcode.agentcore import capabilities, model, snapshots, validators
 from threatcode.iam import identity
 from threatcode.iam.identity import IDENTITIES, Identity
 from threatcode.iam.roles import (
@@ -167,12 +167,10 @@ class TestTheTable:
         assert identity.arn_colons_of("aws_instance") is None
 
 
-class TestTheTableAgainstTheOtherStreams:
-    """Checks that turn on once the typed model and the capability catalog are merged."""
+class TestTheTableAgainstTheTypedModelAndTheCatalog:
+    """The identity table covers what the typed model and the capability catalog name."""
 
     def test_every_kind_of_the_typed_model_has_a_row_under_both_of_its_types(self) -> None:
-        model = pytest.importorskip("threatcode.agentcore.model")
-
         for names in model.RESOURCE_TYPES:
             row = identity.template_identity(names.terraform)
             assert row is not None, names
@@ -180,8 +178,6 @@ class TestTheTableAgainstTheOtherStreams:
             assert identity.plan_identity(names.terraform) is row
 
     def test_every_target_of_the_capability_catalog_has_a_row(self) -> None:
-        capabilities = pytest.importorskip("threatcode.agentcore.capabilities")
-
         listed = {row.cloudformation for row in IDENTITIES}
         plan_types = {row.terraform for row in IDENTITIES}
         for capability in capabilities.CAPABILITIES:

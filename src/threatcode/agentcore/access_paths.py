@@ -13,6 +13,14 @@ from a queue, and what is settled stays settled.
 Nothing here asks the evaluator: the reach of a role is worked out once and shared by
 every entry that acts with it. What one entry costs is the number of things its roles
 hold, which ``MAX_REACH_VISITS`` caps over all entries.
+
+An agent acts with its role: whoever controls its prompt has its credentials. A gateway
+that anyone can call is another kind of entry. Its caller holds no credentials at all
+and gets what the gateway forwards: one hop to each of its targets, allowed by no
+statement and resting on the open access itself (``OpenAccess``). The role of the
+gateway is not in the caller's hands. It signs what the tools do, so it bounds what a
+tool can do for its caller, and what it reaches is reported on the assumption that a
+tool makes the request (``GATEWAY_TOOL``): conditional, never definite.
 """
 
 from __future__ import annotations
@@ -28,7 +36,9 @@ from threatcode.agentcore.access import (
     MAX_LISTED_REACH_PER_ENTRY,
     MAX_PATH_THREATS_PER_ENTRY,
     MAX_REACH_VISITS,
+    OPEN_GATEWAY_CAPABILITY,
     AccessAnalysis,
+    Capability,
     CapabilityCatalog,
     EntryPoint,
     Gate,
@@ -52,14 +62,17 @@ from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import (
     AgentBlastRadius,
     AggregatedReach,
+    EntryKind,
     NotEvaluable,
     NotEvaluableKind,
     NotEvaluableReason,
     Reach,
 )
 from threatcode.models.threat import (
+    AssumptionKind,
     AttackPath,
     HopKind,
+    OpenAccess,
     PathAssumption,
     PathClass,
     PathHop,
@@ -205,11 +218,15 @@ class _Walker:
         roles: RoleAssembly,
         entries: Sequence[EntryPoint],
         reaches: RoleReaches,
+        open_gateway: Capability | None = None,
     ) -> None:
         self._graph = graph
         self._roles = roles
         self._entries = entries
         self._reaches = reaches
+        # The capability a gateway without inbound auth gives its caller; None when the
+        # catalog has none, and then such a gateway is walked for its role alone
+        self._open_gateway = open_gateway
         self._unresolved: dict[str, list[UnresolvedRole]] = {}
         for unresolved in roles.unresolved:
             self._unresolved.setdefault(unresolved.resource, []).append(unresolved)
@@ -264,6 +281,60 @@ class _Walker:
 
     def _unnamed(self, resource: str) -> list[NotEvaluable]:
         return [_unresolved_gap(unresolved) for unresolved in self._unresolved.get(resource, ())]
+
+    def _forwarded(self, entry: EntryPoint) -> list[AttackPath]:
+        """The paths an open gateway gives whoever calls it: one to each of its targets.
+
+        The hop needs no grant, so it cites none: it rests on the gateway taking
+        requests without credentials. It is as sure as the entry and as the target's
+        belonging to the gateway, and conditional where the target is created under a
+        condition.
+        """
+        capability = self._open_gateway
+        if capability is None or entry.kind is not EntryKind.GATEWAY:
+            return []
+        opened = OpenAccess(
+            resource=entry.address,
+            fact=adapters.INBOUND_AUTH_FACT,
+            value=adapters.NO_INBOUND_AUTH,
+            text=(
+                f"{entry.address} has no inbound auth: it forwards the request of anyone "
+                "to its targets, and no credentials are needed."
+            ),
+        )
+        paths: list[AttackPath] = []
+        for forwarded in adapters.open_gateway_targets(self._graph, entry.address):
+            assumptions = [*entry.assumptions, *forwarded.assumptions]
+            node = self._graph.get_node(forwarded.address)
+            there = adapters.while_it_exists(node) if node is not None else None
+            if there is not None:
+                assumptions.append(there)
+            certainty = ReachCertainty.CONDITIONAL if assumptions else ReachCertainty.DEFINITE
+            hop = PathHop(
+                source=entry.address,
+                destination=forwarded.address,
+                kind=capability.hop,
+                capability=capability.id,
+                certainty=certainty,
+                evidence=(),
+                assumptions=tuple(dict.fromkeys(assumptions)),
+                open_access=opened,
+            )
+            paths.append(AttackPath(entry.address, forwarded.address, capability.id, (hop,)))
+        return paths
+
+    @staticmethod
+    def _through_a_tool(entry: EntryPoint) -> PathAssumption | None:
+        """What the reach of a gateway's role rests on, for whoever calls the gateway."""
+        if entry.kind is not EntryKind.GATEWAY:
+            return None
+        return PathAssumption(
+            AssumptionKind.GATEWAY_TOOL,
+            entry.address,
+            f"Whoever calls {entry.address} acts through its tools and not with its role. "
+            "The role bounds what a tool can do, so this holds where a tool of the gateway "
+            "makes the request for its caller.",
+        )
 
     # -- one entry ----------------------------------------------------------------------------
 
@@ -331,8 +402,13 @@ class _Walker:
             heapq.heappush(queue, (key, pushed, state))
             pushed += 1
 
+        tool = self._through_a_tool(entry)
         for role, binding in self._roles.roles_of(entry.address):
-            push(_State(role, entry.address, (), binding.certainty, binding.assumptions))
+            certainty, assumptions = binding.certainty, binding.assumptions
+            if tool is not None:
+                certainty = ReachCertainty.CONDITIONAL
+                assumptions = (*assumptions, tool)
+            push(_State(role, entry.address, (), certainty, assumptions))
         if not queue and not gaps:
             gaps.append(
                 NotEvaluable(
@@ -420,19 +496,27 @@ class _Walker:
                 if self._is_finding(candidate, ordered):
                     findings.append(candidate)
                     break
-        findings.sort(key=lambda found: found.key)
-        reported = findings[:MAX_PATH_THREATS_PER_ENTRY]
-
-        paths: list[AttackPath] = []
-        threat_ids: dict[tuple[str, str, str], str] = {}
-        for candidate in reported:
+        # What a threat reports: the paths that rest on a role, and for an open gateway
+        # the ones that rest on nothing but its being open. Each with the row of the
+        # blast radius it is listed in: capability, target and role.
+        found: list[tuple[_OrderKey, AttackPath, tuple[str, str, str]]] = []
+        for candidate in findings:
             held = candidate.held
             hops = (*candidate.state.prefix, self._hop(entry, candidate))
             path = AttackPath(entry.address, held.target.address, held.capability.id, hops)
+            found.append((candidate.key, path, candidate.row))
+        opened = self._forwarded(entry)
+        for path in opened:
+            found.append((path.order_key(), path, (path.capability, path.target, "")))
+        found.sort(key=lambda entry_: entry_[0])
+
+        paths: list[AttackPath] = []
+        threat_ids: dict[tuple[str, str, str], str] = {}
+        for _, path, listed_as in found[:MAX_PATH_THREATS_PER_ENTRY]:
             paths.append(path)
-            rule_id = path_rule_id(PathClass.PATH, held.capability.id)
-            threat_ids[candidate.row] = path_threat_id(
-                rule_id, entry.address, held.target.address, held.capability.id
+            rule_id = path_rule_id(PathClass.PATH, path.capability)
+            threat_ids[listed_as] = path_threat_id(
+                rule_id, entry.address, path.target, path.capability
             )
 
         # -- the blast radius -------------------------------------------------------------------
@@ -450,6 +534,9 @@ class _Walker:
                     candidate.own,
                 )
             )
+        for path in opened:
+            reached = (path.capability, path.target, "")
+            rows.append((reached not in threat_ids, *reached, path.certainty, 1, False))
         for held, state, is_own in unknown:
             rows.append(
                 (
@@ -486,7 +573,7 @@ class _Walker:
             for (by_role, capability), (count, best) in sorted(counted.items())
         )
         truncated = (
-            len(findings) > MAX_PATH_THREATS_PER_ENTRY
+            len(found) > MAX_PATH_THREATS_PER_ENTRY
             or len(rows) > MAX_LISTED_REACH_PER_ENTRY
             or any(address not in settled for address in cut)
         )
@@ -539,8 +626,9 @@ def run(
         return AccessAnalysis()
     source: NodeArns = arns if arns is not None else adapters.RoleArns()
     questions = Questions(analysis_premises(graph, arns=source))
-    reaches = RoleReaches(graph, roles, catalog, source, questions)
-    walker = _Walker(graph, roles, entries, reaches)
+    policies = adapters.resource_policies(graph)
+    reaches = RoleReaches(graph, roles, catalog, source, questions, policies)
+    walker = _Walker(graph, roles, entries, reaches, catalog.get(OPEN_GATEWAY_CAPABILITY))
 
     paths: list[AttackPath] = []
     radii: list[AgentBlastRadius] = []

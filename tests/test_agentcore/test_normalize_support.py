@@ -174,16 +174,6 @@ def expected(
     }
 
 
-def role_facts_have_landed() -> bool:
-    """Whether the role pass writes the facts of IAM roles yet.
-
-    That is another piece of work. Until it is merged no role carries a fact, the rules
-    on roles cannot fire, and what the intents say about roles cannot be compared.
-    """
-    nodes = graph("shared_wildcard_role", FORMS["json"]).nodes.values()
-    return any(TC_KEY in node.properties for node in nodes if node.resource_type == "aws_iam_role")
-
-
 def agentcore_resources(template: Mapping[str, Any]) -> Iterator[tuple[str, Kind, dict[str, Any]]]:
     """The AgentCore resources of a CloudFormation template: logical id, kind, definition."""
     for logical_id, definition in template["Resources"].items():

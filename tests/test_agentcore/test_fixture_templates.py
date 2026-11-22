@@ -843,6 +843,18 @@ def _path_problems(path: object, names: Mapping[str, Any], where: str) -> Iterat
     yield from _fact_problems(path["facts"], where)
 
 
+def _only_in_problems(item: Mapping[str, Any], where: str) -> Iterator[str]:
+    """``only_in`` names the dialects an entry holds in, each with the reason, and not all."""
+    only_in = item.get("only_in")
+    if only_in is not None and (
+        not isinstance(only_in, dict)
+        or not only_in
+        or not set(only_in) < set(DIALECTS)
+        or not all(_text(reason) for reason in only_in.values())
+    ):
+        yield f"{where}: only_in names some of {' and '.join(DIALECTS)}, each with a reason"
+
+
 def _intent_problems(name: str, intent: Mapping[str, Any]) -> Iterator[str]:
     """Why ``intent`` is not a well-formed intent of the fixture ``name``; nothing if it is."""
     for key in sorted(INTENT_REQUIRED - set(intent)):
@@ -925,9 +937,10 @@ def _intent_problems(name: str, intent: Mapping[str, Any]) -> Iterator[str]:
     for index, item in enumerate(intent.get("role_findings", [])):
         at = f"role_findings[{index}]"
         keys = {"role", "capability", "description", "facts"}
-        if not isinstance(item, dict) or set(item) != keys:
-            yield f"{at}: needs exactly {sorted(keys)}"
+        if not isinstance(item, dict) or not keys <= set(item) or set(item) - keys - {"only_in"}:
+            yield f"{at}: needs {sorted(keys)} and may have only_in"
             continue
+        yield from _only_in_problems(item, at)
         if names.get(item["role"], {}).get("type") != "AWS::IAM::Role":
             yield f"{at}: {item['role']!r} is not a role in addresses"
         if item["capability"] not in CAPABILITIES or not _text(item["description"]):
@@ -951,9 +964,10 @@ def _intent_problems(name: str, intent: Mapping[str, Any]) -> Iterator[str]:
     for index, item in enumerate(intent.get("not_evaluable", [])):
         at = f"not_evaluable[{index}]"
         keys = {"resource", "description", "why", "facts"}
-        if not isinstance(item, dict) or set(item) != keys:
-            yield f"{at}: needs exactly {sorted(keys)}"
+        if not isinstance(item, dict) or not keys <= set(item) or set(item) - keys - {"only_in"}:
+            yield f"{at}: needs {sorted(keys)} and may have only_in"
             continue
+        yield from _only_in_problems(item, at)
         if item["resource"] not in names or not _text(item["description"]):
             yield f"{at}: unknown resource, or no description"
         why = item["why"]
@@ -1060,6 +1074,31 @@ def _broken_intents() -> Iterator[tuple[str, dict[str, Any], str]]:
         "a runtime that is not an entry",
         changed(lambda i: i.update(entries=i["entries"][:1])),
         "every runtime and harness is an entry",
+    )
+    # What a dialect cannot show is said per dialect, with the reason, and never of both
+    yield (
+        "a condition that no dialect determines",
+        changed(
+            lambda i: i["conditions"][0].update(
+                unknown_in={"cloudformation": "because", "terraform": "because"}
+            )
+        ),
+        "unknown_in names some of cloudformation and terraform",
+    )
+    yield (
+        "a condition that is unknown without a reason",
+        changed(lambda i: i["conditions"][0].update(unknown_in={"terraform": " "})),
+        "unknown_in names some of cloudformation and terraform",
+    )
+    yield (
+        "a role finding in a dialect that is none",
+        changed(lambda i: i["role_findings"][0].update(only_in={"pulumi": "because"})),
+        "only_in names some of cloudformation and terraform",
+    )
+    yield (
+        "a role finding with a key of its own",
+        changed(lambda i: i["role_findings"][0].update(severity="high")),
+        "may have only_in",
     )
 
 

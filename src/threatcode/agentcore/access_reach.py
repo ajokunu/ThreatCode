@@ -11,11 +11,19 @@ How the questions are kept few is the subject of the module docstring of
 ``threatcode.agentcore.access``; in short:
 
 - an action is listed once per role (``Questions.listed``), and a capability one of
-  whose actions no statement allows costs nothing more;
+  whose groups of actions no statement allows costs nothing more;
 - a role whose statements for a capability are all anchored to nodes is asked about
   those nodes only, and about their children, never about every node of the kind;
 - a role with a statement that can cover any node is asked about each target of the
-  capability's kinds, once per action, which is the one product the analysis has.
+  capability's kinds, once per action and place, which is the one product the
+  analysis has.
+
+What the capability catalog says beyond "these actions on that target" is applied
+here, each as the catalog words it: where an action is asked (``Place``), what a
+scoped grant of an action without a resource type counts as (``ActionGroup.unlisted``),
+what an update that names a role needs (``with_pass_role``), a target the sources do
+not settle (``Capability.assumed``), the resource policy of a target, and a target
+that the input creates only under a condition.
 
 A role that the evaluator cannot finish (``EVALUATION_LIMIT``) or that the analysis
 fails on (``ANALYSIS_ERROR``) keeps what was worked out before the failure and says
@@ -29,10 +37,14 @@ from dataclasses import dataclass, replace
 from typing import Final
 
 from threatcode.agentcore.access import (
+    ActionGroup,
     Capability,
     CapabilityCatalog,
+    Elsewhere,
     Gate,
     GrantScope,
+    Place,
+    Relation,
     Target,
     TargetKind,
     external_target_id,
@@ -40,22 +52,31 @@ from threatcode.agentcore.access import (
     grant_scope,
     targets,
 )
-from threatcode.agentcore.access_adapters import NodeArns
+from threatcode.agentcore.access_adapters import (
+    AttachedPolicies,
+    NodeArns,
+    cut_above,
+    while_it_exists,
+)
 from threatcode.agentcore.access_iam import (
     ASSUME_ROLE,
+    PASS_ROLE,
     ROLE_STEP_BUDGET,
+    CallerPin,
     Cited,
     LimitExceeded,
     PatternKind,
     Questions,
     StepBudget,
+    account_of,
     in_own_account,
+    other_account,
     references_in,
     shape_of,
     trusted_principals,
 )
 from threatcode.iam.match import Tri
-from threatcode.iam.policy import Known, PolicyValue
+from threatcode.iam.policy import PolicyValue
 from threatcode.iam.roles import RoleAssembly, RoleModel
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode
@@ -73,6 +94,7 @@ __all__ = ["Held", "RoleReach", "RoleReaches", "WildcardHold"]
 _DETAIL_LENGTH: Final = 200
 _WILDCARD_KINDS: Final = (PatternKind.EVERYTHING, PatternKind.GLOB)
 _WIDE_KINDS: Final = (PatternKind.EVERYTHING, PatternKind.GLOB, PatternKind.LITERAL)
+_ROLE_KIND: Final = "aws_iam_role"
 
 
 @dataclass(frozen=True)
@@ -119,20 +141,54 @@ class RoleReach:
 
 @dataclass(frozen=True)
 class _Answer:
-    """One action on one resource: how surely, how wide, and the statement to cite."""
+    """One action on one resource: how surely, how wide, and the statement to cite.
+
+    ``assumptions`` are what the answer rests on beyond what its statement says of
+    itself: an open point of the catalog, a resource policy that may deny. ``beside``
+    marks an answer about another resource than the target (the role an update names):
+    it says nothing about which targets the capability reaches and has no part in the
+    scope of the hop.
+    """
 
     action: str
     certainty: ReachCertainty
     scope: GrantScope
     evidence: GrantEvidence | None
+    assumptions: tuple[PathAssumption, ...] = ()
+    beside: bool = False
+
+    def under(self, assumption: PathAssumption) -> _Answer:
+        """The answer where it holds only under ``assumption``: conditional at most."""
+        certainty = weakest_certainty((self.certainty, ReachCertainty.CONDITIONAL))
+        resting = tuple(dict.fromkeys((*self.assumptions, assumption)))
+        return replace(self, certainty=certainty, assumptions=resting)
 
 
 @dataclass(frozen=True)
 class _Side:
-    """What a capability needs beside its target, for one role."""
+    """What a capability needs beside its target, for one role: the way that holds best."""
 
     certainty: ReachCertainty = ReachCertainty.DEFINITE
     evidence: tuple[GrantEvidence, ...] = ()
+    assumptions: tuple[PathAssumption, ...] = ()
+
+
+@dataclass(frozen=True)
+class _Where:
+    """One resource an action is asked on: its ARN, and what the question is about.
+
+    ``key`` tells the places of one target apart. ``node`` is the node the ARN is of,
+    empty when it is of none; ``parents`` are the nodes that ARN names besides, and
+    ``under`` says that the resource lies under the node. ``account`` is the account a
+    resource the input does not create is in, as its ARN names it.
+    """
+
+    key: str
+    resource: PolicyValue
+    node: str = ""
+    parents: frozenset[str] = frozenset()
+    under: bool = False
+    account: PolicyValue | None = None
 
 
 def _shown(patterns: Sequence[PolicyValue]) -> str:
@@ -168,8 +224,9 @@ class _Asked:
         self.questions = questions
         self.budget = StepBudget(ROLE_STEP_BUDGET)
         self._listed: dict[str, tuple[Cited, ...]] = {}
-        self._answers: dict[tuple[str, str, str], _Answer | None] = {}
-        self._elsewhere: dict[tuple[str, PolicyValue], _Answer | None] = {}
+        self._answers: dict[tuple[str, str, str, bool], _Answer | None] = {}
+        self._elsewhere: dict[tuple[str, PolicyValue, bool], _Answer | None] = {}
+        self._admitted: dict[tuple[str, str], Tri] = {}
         # The literal patterns that matched a node: they name that node, not something
         # the input does not create
         self.named: set[str] = set()
@@ -181,70 +238,115 @@ class _Asked:
             self._listed[action] = found
         return found
 
+    def allows(self, group: ActionGroup) -> tuple[str, ...]:
+        """The actions of a group that a statement of the role may allow.
+
+        A role can be assumed without a grant of its own, when the trust policy of the
+        target names it; every other action needs a statement that allows it.
+        """
+        return tuple(
+            action for action in group.actions if self.listed(action) or _is_assume(action)
+        )
+
     def on(
         self,
         action: str,
         target: Target,
-        resource: PolicyValue,
-        suffix: str,
-        parents: frozenset[str] | None,
-        assumed_role: RoleModel | None,
+        where: _Where,
+        *,
+        assumed_role: RoleModel | None = None,
+        unlisted: PathAssumption | None = None,
     ) -> _Answer | None:
-        """The answer for ``action`` on the ARN of ``target`` followed by ``suffix``.
-
-        ``parents`` are the nodes the ARN of a node target names; None for a target
-        that is no node.
-        """
-        key = (action, target.address, suffix)
+        """The answer for ``action`` on one place of ``target``."""
+        key = (action, target.address, where.key, unlisted is not None)
         if key in self._answers:
             return self._answers[key]
-        asked = PolicyValue((*resource.segments, Known(suffix))) if suffix else resource
         cited = self.questions.decide(
             self.role,
             action,
-            asked,
+            where.resource,
             self.budget,
-            node=target.address if parents is not None else "",
-            parents=parents or frozenset(),
-            under=bool(suffix),
+            node=where.node,
+            parents=where.parents,
+            under=where.under,
             assumed_role=assumed_role,
+            resource_account=where.account,
         )
-        answer = self._best(action, cited, target)
+        answer = self._best(action, cited, target, unlisted)
         self._answers[key] = answer
         return answer
 
-    def elsewhere(self, action: str, resource: PolicyValue) -> _Answer | None:
+    def elsewhere(
+        self, action: str, resource: PolicyValue, unlisted: PathAssumption | None = None
+    ) -> _Answer | None:
         """The answer for ``action`` on a resource that is no target."""
-        key = (action, resource)
+        key = (action, resource, unlisted is not None)
         if key in self._elsewhere:
             return self._elsewhere[key]
         cited = self.questions.decide(self.role, action, resource, self.budget)
-        answer = self._best(action, cited, None)
+        answer = self._best(action, cited, None, unlisted)
         self._elsewhere[key] = answer
         return answer
 
+    def admitted(
+        self, action: str, target: Target, where: _Where, policies: AttachedPolicies
+    ) -> Tri:
+        """Whether the resource policies of a node target let the role use ``action`` on it."""
+        key = (action, target.address)
+        found = self._admitted.get(key)
+        if found is None:
+            pin = CallerPin(policies.pin_operators, policies.pin_key)
+            found = self.questions.admitted(
+                self.role,
+                action,
+                where.resource,
+                policies.of(target.address),
+                pin,
+                self.budget,
+                node=where.node,
+                parents=where.parents,
+                under=where.under,
+            )
+            if found is Tri.YES and policies.anywhere:
+                # A policy the input attaches somewhere it does not settle may be here
+                found = Tri.MAYBE
+            self._admitted[key] = found
+        return found
+
     def _best(
-        self, action: str, cited: tuple[Cited, ...] | None, target: Target | None
+        self,
+        action: str,
+        cited: tuple[Cited, ...] | None,
+        target: Target | None,
+        unlisted: PathAssumption | None,
     ) -> _Answer | None:
         """The statement to cite: the surest, of those the widest, of those the first.
 
         None when nothing readable allows the request: it is outside what the policies
         may allow, or only a policy that could not be read may allow it. Such a policy
         adds nothing to the reach; its role says that it was not evaluated in full.
+
+        ``unlisted`` is set for an action without a resource type: a statement on ``*``
+        counts as the evaluator says, any other one only under that assumption.
         """
         best: _Answer | None = None
         for entry in sorted(cited or (), key=lambda found: found.order):
             scope, shown = _scope_of(entry, target)
             if entry.certainty is not ReachCertainty.UNKNOWN and target is not None:
                 self._note_named(entry, target)
-            if best is None or (entry.certainty.rank, scope.width) > (
+            certainty = entry.certainty
+            resting: tuple[PathAssumption, ...] = ()
+            if unlisted is not None and not _on_everything(entry):
+                certainty = weakest_certainty((certainty, ReachCertainty.CONDITIONAL))
+                resting = (unlisted,)
+            if best is None or (certainty.rank, scope.width) > (
                 best.certainty.rank,
                 best.scope.width,
             ):
                 evidence = None
-                if entry.certainty is not ReachCertainty.UNKNOWN:
+                if certainty is not ReachCertainty.UNKNOWN:
                     evidence = entry.evidence(shown)
-                best = _Answer(action, entry.certainty, scope, evidence)
+                best = _Answer(action, certainty, scope, evidence, resting if evidence else ())
         return best
 
     def _note_named(self, entry: Cited, target: Target) -> None:
@@ -253,6 +355,13 @@ class _Asked:
         for pattern in entry.patterns:
             if shape_of(pattern).kind is PatternKind.LITERAL:
                 self.named.add(str(pattern))
+
+
+def _on_everything(entry: Cited) -> bool:
+    """Whether a cited statement names every resource: a pattern of it is ``*``."""
+    if entry.not_resource:
+        return False
+    return any(shape_of(pattern).kind is PatternKind.EVERYTHING for pattern in entry.patterns)
 
 
 def _scope_of(entry: Cited, target: Target | None) -> tuple[GrantScope, str]:
@@ -279,10 +388,6 @@ def _scope_of(entry: Cited, target: Target | None) -> tuple[GrantScope, str]:
     return widest, shown
 
 
-_OTHER_ACCOUNT: Final = (
-    "The resource is not created by the input and may be in another account, where its "
-    "own policy has to allow the request as well."
-)
 _GATE_TEXTS: Final[Mapping[Gate, str]] = {
     Gate.TARGET_USES_IAM_INBOUND_AUTH: (
         "The inbound auth of the target is not known; it is taken to accept requests "
@@ -292,6 +397,10 @@ _GATE_TEXTS: Final[Mapping[Gate, str]] = {
         "Whether the target has an execution role is not known; it is taken to have one."
     ),
 }
+_RESOURCE_POLICY_TEXT: Final = (
+    "A resource policy that is or may be attached to the target may deny the request; it "
+    "is taken not to."
+)
 
 
 class RoleReaches:
@@ -304,18 +413,22 @@ class RoleReaches:
         catalog: CapabilityCatalog,
         arns: NodeArns,
         questions: Questions,
+        policies: AttachedPolicies | None = None,
     ) -> None:
         self._nodes: dict[str, InfraNode] = graph.nodes
         self._roles = roles
         self._capabilities = tuple(catalog.capabilities())
         self._arns = arns
         self._questions = questions
+        self._policies = policies if policies is not None else AttachedPolicies({})
         self._by_kind: dict[str, list[Target]] = {}
         for target in targets(graph, catalog):
             self._by_kind.setdefault(target.resource_kind, []).append(target)
         self._resources: dict[str, PolicyValue] = {}
+        self._spelled: dict[str, PolicyValue] = {}
         self._related: dict[str, frozenset[str]] = {}
         self._children: dict[str, dict[str, list[Target]]] = {}
+        self._by_spelling: dict[PolicyValue, str] | None = None
         self._trusting: dict[PolicyValue, list[str]] | None = None
         self._reach: dict[str, RoleReach] = {}
 
@@ -355,40 +468,51 @@ class RoleReaches:
     def _capability(
         self, asked: _Asked, capability: Capability
     ) -> tuple[list[Held], WildcardHold | None]:
-        needed = capability.all_of
-        if not needed and not capability.any_of:
-            return [], None
-        # A role can be assumed without a grant of its own, when the trust policy of
-        # the target names it; every other action needs a statement that allows it
-        if any(not asked.listed(action) and not _is_assume(action) for action in needed):
-            return [], None
-        alternatives = tuple(action for action in capability.any_of if asked.listed(action))
-        if capability.any_of and not alternatives:
+        # A kind is worth asking about when a statement may allow an action of every
+        # group the capability needs there
+        kinds = [
+            kind
+            for kind in capability.target_kinds
+            if (groups := capability.needs(kind)) and all(asked.allows(group) for group in groups)
+        ]
+        if not kinds:
             return [], None
         side = self._side(asked, capability)
         if side is None:
             return [], None
 
-        held: list[Held] = []
-        for target in self._candidates(asked, capability, alternatives):
-            found = self._on(asked, capability, target, alternatives, side)
-            if found is not None:
-                held.append(found)
-        held.extend(self._external(asked, capability, alternatives, side))
-        return held, self._wildcard(asked, capability, alternatives, side)
+        found: dict[str, Held] = {}
+        for kind in kinds:
+            for target in self._candidates(asked, capability, kind):
+                held = self._on(asked, capability, target, side)
+                if held is not None:
+                    found[target.address] = held
+        ordered = [found[address] for address in sorted(found)]
+        ordered.extend(self._external(asked, capability, kinds, side))
+        return ordered, self._wildcard(asked, capability, kinds, side)
 
     # -- what a capability needs beside its target --------------------------------------------
 
     def _side(self, asked: _Asked, capability: Capability) -> _Side | None:
-        """None when something the capability needs elsewhere is not allowed."""
+        """The way of the capability that holds best; None when none of them holds."""
+        best: _Side | None = None
+        for way in capability.ways or ((),):
+            found = self._way(asked, way)
+            if found is not None and (best is None or found.certainty.rank > best.certainty.rank):
+                best = found
+        return best
+
+    def _way(self, asked: _Asked, way: Sequence[Elsewhere]) -> _Side | None:
+        """None when something the way needs elsewhere is not allowed."""
         certainties: list[ReachCertainty] = []
         evidence: list[GrantEvidence | None] = []
-        for requirement in capability.elsewhere:
+        assumptions: list[PathAssumption] = []
+        for requirement in way:
             best: list[_Answer] | None = None
             for action in requirement.any_of:
                 answers: list[_Answer] = []
                 for resource in requirement.resources:
-                    answer = asked.elsewhere(action, resource)
+                    answer = asked.elsewhere(action, resource, requirement.unlisted)
                     if answer is None:
                         break
                     answers.append(answer)
@@ -399,7 +523,8 @@ class RoleReaches:
                 return None
             certainties.extend(answer.certainty for answer in best)
             evidence.extend(answer.evidence for answer in best)
-        return _Side(_weakest(certainties), _unique(evidence))
+            assumptions.extend(entry for answer in best for entry in answer.assumptions)
+        return _Side(_weakest(certainties), _unique(evidence), tuple(dict.fromkeys(assumptions)))
 
     # -- the targets to ask about -------------------------------------------------------------
 
@@ -411,13 +536,34 @@ class RoleReaches:
             self._resources[target.address] = found
         return found
 
-    def _parents(self, target: Target) -> frozenset[str]:
-        """The other nodes the ARN of a target names: the policy engine of a policy."""
-        found = self._related.get(target.address)
+    def _written_out(self, address: str) -> PolicyValue:
+        """The ARN of a node written out; see ``NodeArns.spelled``."""
+        found = self._spelled.get(address)
         if found is None:
-            found = references_in(self._resource(target)) - {target.address}
-            self._related[target.address] = found
+            found = self._arns.spelled(self._nodes[address])
+            self._spelled[address] = found
         return found
+
+    def _parents_of(self, address: str) -> frozenset[str]:
+        """The other nodes the ARN of a node names: the policy engine of a policy."""
+        found = self._related.get(address)
+        if found is None:
+            found = references_in(self._written_out(address)) - {address}
+            self._related[address] = found
+        return found
+
+    def _parents(self, target: Target) -> frozenset[str]:
+        return self._parents_of(target.address)
+
+    def _node_spelled(self, arn: PolicyValue) -> str:
+        """The address of the node whose ARN, written out, is ``arn``; empty when none is."""
+        if self._by_spelling is None:
+            self._by_spelling = {}
+            for address in sorted(self._nodes):
+                written = self._written_out(address)
+                if len(written.segments) > 1:
+                    self._by_spelling.setdefault(written, address)
+        return self._by_spelling.get(arn, "")
 
     def _by_relation(self, kind: str) -> dict[str, list[Target]]:
         """The targets of a kind by each node they are related to."""
@@ -439,17 +585,15 @@ class RoleReaches:
                     self._trusting.setdefault(principal, []).append(other.address)
         return self._trusting.get(role.arn, [])
 
-    def _candidates(
-        self, asked: _Asked, capability: Capability, alternatives: tuple[str, ...]
-    ) -> list[Target]:
-        """The node targets the role's statements for the capability can be about.
+    def _candidates(self, asked: _Asked, capability: Capability, kind: str) -> list[Target]:
+        """The node targets of a kind the role's statements for the capability can be about.
 
-        Every target of the capability's kinds when a statement of each action can
-        cover any node; otherwise the targets the statements are anchored to, with the
-        targets whose ARN names such a node: those of every action of ``all_of``, and
-        of one of the alternatives.
+        Every target of the kind when, for each group of actions, a statement of one of
+        its actions can cover any node; otherwise the targets the statements are
+        anchored to, with the targets whose ARN names such a node: for each group those
+        of any of its actions, and over the groups those common to all.
         """
-        kinds = capability.target_kinds
+        index = self._by_relation(kind)
         known: dict[str, Target] = {}
 
         def about(action: str) -> set[str] | None:
@@ -460,22 +604,16 @@ class RoleReaches:
             if _is_assume(action):
                 anchors = anchors | set(self._trusted_by(asked.role))
             found: set[str] = set()
-            for kind in kinds:
-                index = self._by_relation(kind)
-                for address in anchors:
-                    for target in index.get(address, ()):
-                        known[target.address] = target
-                        found.add(target.address)
+            for address in anchors:
+                for target in index.get(address, ()):
+                    known[target.address] = target
+                    found.add(target.address)
             return found
 
         named: set[str] | None = None
-        for action in capability.all_of:
-            found = about(action)
-            if found is not None:
-                named = found if named is None else named & found
-        if alternatives:
+        for group in capability.needs(kind):
             union: set[str] | None = set()
-            for action in alternatives:
+            for action in asked.allows(group):
                 found = about(action)
                 if found is None or union is None:
                     union = None
@@ -484,10 +622,7 @@ class RoleReaches:
             if union is not None:
                 named = union if named is None else named & union
         if named is None:
-            every = {
-                target.address: target for kind in kinds for target in self._by_kind.get(kind, ())
-            }
-            return [every[address] for address in sorted(every)]
+            return sorted(self._by_kind.get(kind, ()), key=lambda target: target.address)
         return [known[address] for address in sorted(named)]
 
     # -- one target ---------------------------------------------------------------------------
@@ -495,13 +630,17 @@ class RoleReaches:
     def _gates(
         self, capability: Capability, target: Target
     ) -> tuple[ReachCertainty, tuple[PathAssumption, ...]] | None:
-        """What the gates of the target say; None when one says that the hop does not exist."""
+        """What the gates of the target say; None when one says that the hop does not exist.
+
+        Only the gates a fact of the target decides. Whose the target is depends on the
+        entry, which the traversal decides, and the resource policy on the role and the
+        action, which ``_unit`` asks.
+        """
         certainty = ReachCertainty.DEFINITE
         assumptions: list[PathAssumption] = []
         for gate in capability.gates:
             text = _GATE_TEXTS.get(gate)
             if text is None:
-                # Whose the target is depends on the entry; the traversal decides it
                 continue
             state = Tri.MAYBE
             if target.kind is TargetKind.NODE:
@@ -513,63 +652,156 @@ class RoleReaches:
                 assumptions.append(PathAssumption(AssumptionKind.GATE, target.address, text))
         return certainty, tuple(assumptions)
 
+    def _wheres(
+        self, capability: Capability, target: Target, literal: PolicyValue | None
+    ) -> list[_Where]:
+        """Every resource the actions of a capability are asked on, for one target.
+
+        ``literal`` is the ARN of a target the input does not create; a node target is
+        asked about by the ARN the policies of the input refer to it by.
+        """
+        found: list[_Where] = []
+        node = target.address if literal is None else ""
+        parents = self._parents(target) if literal is None else frozenset()
+        arn = self._resource(target) if literal is None else literal
+        account = account_of(literal) if literal is not None else None
+        for place in capability.places(target.resource_kind):
+            found.append(self._where(place, target, arn, node, parents, account))
+        return found
+
+    def _where(
+        self,
+        place: Place,
+        target: Target,
+        arn: PolicyValue,
+        node: str,
+        parents: frozenset[str],
+        account: PolicyValue | None,
+    ) -> _Where:
+        if place.relation is Relation.ITSELF:
+            return _Where("", arn, node, parents, account=account)
+        if place.relation is Relation.UNDER:
+            suffix = place.suffix if place.suffix is not None else PolicyValue(())
+            under = PolicyValue((*arn.segments, *suffix.segments))
+            return _Where(f"under {suffix}", under, node, parents, under=True, account=account)
+        key = f"above {place.keep}"
+        written = self._written_out(node) if node else arn
+        above = cut_above(written, place.keep)
+        if above is None:
+            # What the target lies under cannot be named: only a wildcard covers it
+            return _Where(key, PolicyValue.unresolved(), account=account)
+        holder = self._node_spelled(above) if node else ""
+        if holder:
+            # The resource above is a node of the input: asked about as that node
+            return _Where(
+                key, self._arns.arn(self._nodes[holder]), holder, self._parents_of(holder)
+            )
+        return _Where(key, above, account=account)
+
     def _unit(
         self,
         asked: _Asked,
         capability: Capability,
+        group: ActionGroup,
         action: str,
         target: Target,
-        resource: PolicyValue,
-        parents: frozenset[str] | None,
+        wheres: Sequence[_Where],
     ) -> list[_Answer] | None:
-        """The answers for one action: on the target and on each of its sub-resources."""
+        """The answers for one action: on every place it is asked for the target.
+
+        None when the action does not hold on the target: a place it is not allowed
+        on, a resource policy that denies it, or an update that names a role without
+        the permission to pass that role where the catalog does not let it count.
+        """
         assumed = self._roles.get(target.address) if _is_assume(action) else None
         answers: list[_Answer] = []
-        for suffix in ("", *capability.sub_resources.get(target.resource_kind, ())):
-            answer = asked.on(action, target, resource, suffix, parents, assumed)
+        for where in wheres:
+            answer = asked.on(action, target, where, assumed_role=assumed, unlisted=group.unlisted)
             if answer is None:
                 return None
             answers.append(answer)
+        if not answers:
+            return None
+        if action in group.with_pass_role:
+            passed = self._pass_role(asked, target)
+            if passed is not None and passed.certainty is not ReachCertainty.UNKNOWN:
+                answers.append(passed)
+            elif group.without_pass_role is None:
+                return None
+            else:
+                answers[0] = answers[0].under(group.without_pass_role)
+        if (
+            Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER in capability.gates
+            and target.kind is TargetKind.NODE
+        ):
+            admitted = asked.admitted(action, target, wheres[0], self._policies)
+            if admitted is Tri.NO:
+                return None
+            if admitted is Tri.MAYBE:
+                gate = PathAssumption(AssumptionKind.GATE, target.address, _RESOURCE_POLICY_TEXT)
+                answers[0] = answers[0].under(gate)
         return answers
+
+    def _pass_role(self, asked: _Asked, target: Target) -> _Answer | None:
+        """``iam:PassRole`` on the role a node target runs as; None when it is not allowed.
+
+        A target whose role the input does not settle runs as each role it may be, and
+        the permission has to hold for all of them. None for a target that is no node
+        and for one the input binds no role to: nothing is shown then.
+        """
+        if target.kind is not TargetKind.NODE:
+            return None
+        bound = self._roles.roles_of(target.address)
+        if not bound:
+            return None
+        found: list[_Answer] = []
+        for role, binding in bound:
+            role_target = Target(role.address, TargetKind.NODE, _ROLE_KIND)
+            where = _Where("", role.arn, role.address, self._parents_of(role.address))
+            answer = asked.on(PASS_ROLE, role_target, where)
+            if answer is None:
+                return None
+            if binding.certainty is not ReachCertainty.DEFINITE:
+                for assumption in binding.assumptions:
+                    answer = answer.under(assumption)
+            found.append(answer)
+        weakest = min(found, key=lambda answer: answer.certainty.rank)
+        resting = tuple(dict.fromkeys(entry for answer in found for entry in answer.assumptions))
+        return replace(weakest, assumptions=resting, beside=True)
 
     def _on(
         self,
         asked: _Asked,
         capability: Capability,
         target: Target,
-        alternatives: tuple[str, ...],
         side: _Side,
-        resource: PolicyValue | None = None,
+        literal: PolicyValue | None = None,
     ) -> Held | None:
         """The hold of the capability on one target; None when it does not hold there."""
         gates = self._gates(capability, target)
         if gates is None:
             return None
-        parents: frozenset[str] | None = None
-        if resource is None:
-            resource = self._resource(target)
-            parents = self._parents(target)
+        wheres = self._wheres(capability, target, literal)
 
         answers: list[_Answer] = []
-        for action in capability.all_of:
-            unit = self._unit(asked, capability, action, target, resource, parents)
-            if unit is None:
-                return None
-            answers.extend(unit)
-        if alternatives:
+        for group in capability.needs(target.resource_kind):
             best: list[_Answer] | None = None
-            for action in alternatives:
-                unit = self._unit(asked, capability, action, target, resource, parents)
+            for action in asked.allows(group):
+                unit = self._unit(asked, capability, group, action, target, wheres)
                 if unit is not None and (best is None or _rank(unit) > _rank(best)):
                     best = unit
             if best is None:
                 return None
             answers.extend(best)
+        if not answers:
+            return None
 
         certainties = [answer.certainty for answer in answers]
         evidence: list[GrantEvidence | None] = [answer.evidence for answer in answers]
+        assumptions = [entry for answer in answers for entry in answer.assumptions]
         certainties.append(side.certainty)
         evidence.extend(side.evidence)
+        assumptions.extend(side.assumptions)
         service = capability.passes_role_to
         if service is not None:
             trust = self._trust(asked, target, service)
@@ -578,12 +810,27 @@ class RoleReaches:
             certainties.append(trust.certainty)
             evidence.append(trust.evidence)
 
-        gate_certainty, assumptions = gates
-        certainty = _weakest((*certainties, gate_certainty))
-        scope = _narrowest(answer.scope for answer in answers)
+        gate_certainty, gate_assumptions = gates
+        certainties.append(gate_certainty)
+        assumptions.extend(gate_assumptions)
+        # What no source settles about a target of this kind, and a target that is
+        # there only under a condition of the template: conditional at most
+        conditional = [capability.assumed(target.resource_kind)]
+        if target.kind is TargetKind.NODE:
+            conditional.append(while_it_exists(self._nodes[target.address]))
+        for assumption in conditional:
+            if assumption is not None:
+                certainties.append(ReachCertainty.CONDITIONAL)
+                assumptions.append(assumption)
+
+        certainty = _weakest(certainties)
+        scope = _scope(answers)
         if certainty is ReachCertainty.UNKNOWN:
             return Held(capability, target, certainty, scope)
-        return Held(capability, target, certainty, scope, _unique(evidence), assumptions)
+        resting: tuple[PathAssumption, ...] = ()
+        if certainty is ReachCertainty.CONDITIONAL:
+            resting = tuple(dict.fromkeys(assumptions))
+        return Held(capability, target, certainty, scope, _unique(evidence), resting)
 
     def _trust(self, asked: _Asked, target: Target, service: str) -> _Answer | None:
         """Whether the role that is passed trusts the service; None when it does not."""
@@ -606,17 +853,24 @@ class RoleReaches:
     # -- what the input does not create -------------------------------------------------------
 
     def _external(
-        self, asked: _Asked, capability: Capability, alternatives: tuple[str, ...], side: _Side
+        self, asked: _Asked, capability: Capability, kinds: Sequence[str], side: _Side
     ) -> list[Held]:
         """One target for each scope that names something the input does not create.
 
-        A literal ARN that matched no node is asked about like a node, as the resource
-        it names. A scope whose text is not known, and that names no node either, is one
-        target of unknown certainty.
+        A literal ARN that matched no node and has the form of a target of the
+        capability is asked about like a node, as the resource it names. A scope whose
+        text is not known, and that names no node either, is one target of unknown
+        certainty.
         """
         literal: dict[str, PolicyValue] = {}
         unknown: dict[str, PolicyValue] = {}
-        for action in (*capability.all_of, *alternatives):
+        actions = dict.fromkeys(
+            action
+            for kind in kinds
+            for group in capability.needs(kind)
+            for action in asked.allows(group)
+        )
+        for action in actions:
             for cited in asked.listed(action):
                 if cited.not_resource:
                     continue
@@ -627,26 +881,28 @@ class RoleReaches:
                     elif kind is PatternKind.UNKNOWN and not references_in(pattern):
                         # One that names a node was asked about that node
                         unknown.setdefault(str(pattern), pattern)
-        label = "/".join(capability.target_kinds)
         held: list[Held] = []
         for text in sorted(literal):
             if not text or text in asked.named:
                 continue
-            target = Target(external_target_id(label, text), TargetKind.EXTERNAL, label)
-            found = self._on(asked, capability, target, alternatives, side, literal[text])
+            named = capability.kind_of_arn(text)
+            if named is None:
+                # A resource of another type: an action of the capability lists it and
+                # acts on something else
+                continue
+            target = Target(external_target_id(named, text), TargetKind.EXTERNAL, named)
+            found = self._on(asked, capability, target, side, literal[text])
             if found is None:
                 continue
             if found.certainty is ReachCertainty.DEFINITE and not in_own_account(literal[text]):
                 # The evaluator takes the role and the resource to be in one account
-                elsewhere = PathAssumption(
-                    AssumptionKind.LIMITED_BY, target.address, _OTHER_ACCOUNT
-                )
                 found = replace(
                     found,
                     certainty=ReachCertainty.CONDITIONAL,
-                    assumptions=(*found.assumptions, elsewhere),
+                    assumptions=(*found.assumptions, other_account(target.address)),
                 )
             held.append(found)
+        label = "/".join(capability.target_kinds)
         for text in sorted(unknown):
             if text:
                 target = Target(external_target_id(label, text), TargetKind.EXTERNAL, label)
@@ -658,34 +914,69 @@ class RoleReaches:
     # -- the role-level grant -----------------------------------------------------------------
 
     def _wildcard(
-        self, asked: _Asked, capability: Capability, alternatives: tuple[str, ...], side: _Side
+        self, asked: _Asked, capability: Capability, kinds: Sequence[str], side: _Side
     ) -> WildcardHold | None:
-        """The capability held through wildcard grants on every action it needs, if it is."""
+        """The capability held through wildcard grants on every action it needs, if it is.
+
+        For one of its kinds: the surest. A group of actions is held by a wildcard when
+        a statement that is not confined to named resources allows one of its actions.
+        """
         if side.certainty is ReachCertainty.UNKNOWN:
             return None
-        chosen: list[tuple[Cited, str]] = []
-        for action in capability.all_of:
-            best = _widest(asked.listed(action))
-            if best is None:
+        best: WildcardHold | None = None
+        for kind in kinds:
+            found = self._wildcard_on(asked, capability, kind, side)
+            if found is not None and (best is None or found.certainty.rank > best.certainty.rank):
+                best = found
+        return best
+
+    def _wildcard_on(
+        self, asked: _Asked, capability: Capability, kind: str, side: _Side
+    ) -> WildcardHold | None:
+        certainties: list[ReachCertainty] = [side.certainty]
+        evidence: list[GrantEvidence | None] = []
+        for group in capability.needs(kind):
+            chosen: tuple[Cited, str, ReachCertainty] | None = None
+            for action in asked.allows(group):
+                found = _widest(asked.listed(action))
+                if found is None:
+                    continue
+                cited, shown = found
+                certainty = cited.certainty
+                conditional = (
+                    # A scoped grant of an action without a resource type, and an
+                    # update that names a role without a wildcard to pass it
+                    (group.unlisted is not None and not _on_everything(cited))
+                    or (action in group.with_pass_role and _widest(asked.listed(PASS_ROLE)) is None)
+                )
+                if conditional:
+                    if action in group.with_pass_role and group.without_pass_role is None:
+                        continue
+                    certainty = weakest_certainty((certainty, ReachCertainty.CONDITIONAL))
+                if chosen is None or certainty.rank > chosen[2].rank:
+                    chosen = (cited, shown, certainty)
+            if chosen is None:
                 return None
-            chosen.append(best)
-        if alternatives:
-            found = [_widest(asked.listed(action)) for action in alternatives]
-            usable = [entry for entry in found if entry is not None]
-            if not usable:
-                return None
-            chosen.append(max(usable, key=lambda entry: entry[0].certainty.rank))
-        if not chosen:
+            certainties.append(chosen[2])
+            evidence.append(chosen[0].evidence(chosen[1]))
+        if capability.assumed(kind) is not None:
+            certainties.append(ReachCertainty.CONDITIONAL)
+        if not evidence:
             return None
-        certainty = _weakest((*(cited.certainty for cited, _ in chosen), side.certainty))
-        evidence = _unique((*(cited.evidence(shown) for cited, shown in chosen), *side.evidence))
-        return WildcardHold(capability.id, certainty, evidence)
+        return WildcardHold(
+            capability.id, _weakest(certainties), _unique((*evidence, *side.evidence))
+        )
+
+
+def _scope(answers: Sequence[_Answer]) -> GrantScope:
+    """The scope of a group of answers: the narrowest of those about the target."""
+    return _narrowest(answer.scope for answer in answers if not answer.beside)
 
 
 def _rank(answers: Sequence[_Answer]) -> tuple[int, int]:
     """How good a group of answers is: by its weakest certainty, then its narrowest scope."""
     certainty = _weakest(answer.certainty for answer in answers)
-    return certainty.rank, _narrowest(answer.scope for answer in answers).width
+    return certainty.rank, _scope(answers).width
 
 
 def _anchors(listed: Sequence[Cited]) -> set[str] | None:

@@ -1,0 +1,72 @@
+{
+  "fixture": "passrole_privesc",
+  "recorded_by": "tests/test_agentcore/test_fixture_paths.py",
+  "paths": {
+    "json": [
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "IntakeAgentRuntime1DE91EDD",
+        "target": "LedgerCredentials25B26841",
+        "hops": [
+          [
+            "IntakeAgentRuntime1DE91EDD",
+            "LedgerPipelineRole356E1380",
+            "assume",
+            "iam.pass_role_create"
+          ],
+          [
+            "LedgerPipelineRole356E1380",
+            "LedgerCredentials25B26841",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "definite"
+      }
+    ],
+    "yaml": [
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "IntakeRuntime",
+        "target": "LedgerSecret",
+        "hops": [
+          [
+            "IntakeRuntime",
+            "PipelineRole",
+            "assume",
+            "iam.pass_role_create"
+          ],
+          [
+            "PipelineRole",
+            "LedgerSecret",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "definite"
+      }
+    ],
+    "terraform": [
+      {
+        "rule_id": "AGENTCORE_PATH_SECRETS_READ",
+        "entry": "aws_bedrockagentcore_agent_runtime.intake",
+        "target": "aws_secretsmanager_secret.ledger",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.intake",
+            "aws_iam_role.pipeline",
+            "assume",
+            "iam.pass_role_create"
+          ],
+          [
+            "aws_iam_role.pipeline",
+            "aws_secretsmanager_secret.ledger",
+            "access",
+            "secrets.read"
+          ]
+        ],
+        "certainty": "conditional"
+      }
+    ]
+  }
+}

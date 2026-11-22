@@ -34,6 +34,7 @@ from threatcode.iam.roles import (
     BoundResource,
     RoleAssembly,
     RoleModel,
+    RolePolicy,
     assemble_roles,
     node_arn,
 )
@@ -1075,6 +1076,106 @@ def under(condition: str | None, definition: dict[str, Any]) -> dict[str, Any]:
 def extra_policy(*statements: dict[str, Any], roles: list[Any]) -> dict[str, Any]:
     properties = {"PolicyName": "x", "Roles": roles, "PolicyDocument": document(*statements)}
     return {"Type": "AWS::IAM::Policy", "Properties": properties}
+
+
+class TestWhatTheInputHoldsBeyondTheGraph:
+    """Resources the graph does not hold may attach policies to the roles it does hold."""
+
+    SERVERLESS = "AWS::Serverless-2016-10-31"
+    FUNCTION = {
+        "Type": "AWS::Serverless::Function",
+        "Properties": {"Handler": "index.handler", "Runtime": "python3.13", "CodeUri": "."},
+    }
+    FOR_EACH = {
+        "Fn::ForEach::Topics": [
+            "Name",
+            ["a", "b"],
+            {"Topic${Name}": {"Type": "AWS::SNS::Topic", "Properties": {}}},
+        ]
+    }
+
+    def unseen(self, role: RoleModel) -> list[RolePolicy]:
+        return [policy for policy in role.identity if "the input does not show" in policy.label]
+
+    @pytest.mark.parametrize(
+        ("more", "sections", "named"),
+        [
+            ({"Fn": FUNCTION}, {"Transform": SERVERLESS}, SERVERLESS),
+            (FOR_EACH, {"Transform": "AWS::LanguageExtensions"}, "Fn::ForEach::Topics"),
+        ],
+        ids=["serverless", "for each"],
+    )
+    def test_what_a_transform_generates_may_be_attached_to_every_role(
+        self, more: dict[str, Any], sections: dict[str, Any], named: str
+    ) -> None:
+        graph = template_graph(
+            {"A": cfn_role(Policies=[inline(READ)]), "B": cfn_role(), **more}, **sections
+        )
+
+        assert graph.gaps, "the parser reports what the template generates"
+        for address in ("A", "B"):
+            role = model(graph, address)
+            (gap,) = [g for g in role.not_evaluable if "not in the input" in g.detail]
+            assert gap.reason is NotEvaluableReason.REWRITTEN_BY_TRANSFORM
+            assert named in gap.detail
+            # No scan of the template can read what is generated: the scan is complete
+            assert not gap.reason.leaves_scan_incomplete
+            (policy,) = self.unseen(role)
+            assert isinstance(policy.document, OpaquePolicy) and not policy.document.allow_only
+            assert policy.provenance is PolicyProvenance.OPAQUE
+
+    def test_what_such_a_role_allows_is_conditional_at_most(self) -> None:
+        resources = {"A": cfn_role(Policies=[inline(READ)])}
+        plain = model(template_graph(resources), "A")
+        generating = model(
+            template_graph({**resources, "Fn": self.FUNCTION}, Transform=self.SERVERLESS), "A"
+        )
+        bucket = "arn:aws:s3:::bucket/key"
+
+        assert iam.decide(plain.policy_set(), "s3:GetObject", bucket).certainty is (
+            iam.Certainty.DEFINITE
+        )
+        # A policy the transform generates may hold a Deny for the same request
+        assert iam.decide(generating.policy_set(), "s3:GetObject", bucket).certainty is (
+            iam.Certainty.CONDITIONAL
+        )
+        assert plain.evaluable and not generating.evaluable
+
+    def test_a_template_that_generates_nothing_leaves_its_roles_as_they_are(self) -> None:
+        graph = template_graph({"A": cfn_role(Policies=[inline(READ)])})
+
+        assert graph.gaps == []
+        assert model(graph, "A").evaluable
+        assert self.unseen(model(graph, "A")) == []
+
+    def test_a_module_that_was_not_read_is_input_that_was_not_analyzed(self) -> None:
+        """The resources of a module nested too deeply may attach policies as well."""
+        role = planned("aws_iam_role", "agent", name="agent", assume_role_policy=TRUST_JSON)
+        deepest: dict[str, Any] = {"address": "module.deep", "resources": []}
+        for _ in range(60):
+            deepest = {"address": "module.outer", "resources": [], "child_modules": [deepest]}
+        changes = [change("aws_iam_role.agent", {})]
+        graph = plan_graph(
+            plan([role], [block("aws_iam_role", "agent")], child_modules=[deepest], changes=changes)
+        )
+
+        assert [gap.reason for gap in graph.gaps] == [ir.GapReason.MODULES_TOO_DEEP]
+        found = model(graph, "aws_iam_role.agent")
+        (gap,) = [g for g in found.not_evaluable if "not in the input" in g.detail]
+        assert gap.reason is NotEvaluableReason.RESOLUTION_TRUNCATED
+        assert gap.reason.leaves_scan_incomplete
+        assert len(self.unseen(found)) == 1
+
+    def test_a_gap_that_is_about_single_resources_adds_nothing_to_the_roles(self) -> None:
+        """Entries that are no resources and unreadable properties say so themselves."""
+        unreadable = {"Type": "AWS::S3::Bucket", "Properties": 7}
+        graph = template_graph({"A": cfn_role(), "Odd": "not a resource", "Bad": unreadable})
+
+        assert {gap.reason for gap in graph.gaps} == {
+            ir.GapReason.ENTRIES_NOT_RESOURCES,
+            ir.GapReason.PROPERTIES_NOT_READABLE,
+        }
+        assert model(graph, "A").evaluable
 
 
 class TestResourcesThatExistUnderACondition:

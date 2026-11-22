@@ -47,6 +47,7 @@ from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import NodeCategory, TrustZone, categorize_resource, infer_trust_zone
 from threatcode.ir.values import (
     Choice,
+    GapReason,
     ListValue,
     MapValue,
     NodeAttribute,
@@ -908,7 +909,7 @@ class TestLiteralSecretInTheEnvironment:
     def runtime(self, variables: Any) -> Any:
         return cfn(Kind.RUNTIME, {"EnvironmentVariables": variables})["has_literal_secret_env"]
 
-    def test_a_literal_credential_is_found_by_the_detector_of_the_mcp_rule(self) -> None:
+    def test_a_literal_credential_is_found_by_its_shape(self) -> None:
         assert self.runtime({"PAYMENTS_API_KEY": self.SECRET, "LOG_LEVEL": "info"}) is True
         assert self.runtime({"GITHUB_TOKEN": "ghp_" + "a1B2" * 9}) is True
         planned = {"environment_variables": {"PAYMENTS_API_KEY": self.SECRET}}
@@ -922,18 +923,43 @@ class TestLiteralSecretInTheEnvironment:
         [
             {},
             {"LOG_LEVEL": "info", "REGION": "us-east-1"},
-            # A reference, a parameter and a dynamic reference are no literal
-            {"PAYMENTS_API_KEY": {"Ref": "Key"}},
-            {"PAYMENTS_API_KEY": PARAM},
-            {"PAYMENTS_API_KEY": "{{resolve:secretsmanager:payments:SecretString:key}}"},
             # What the detector takes for a placeholder
             {"PAYMENTS_API_KEY": "${PAYMENTS_API_KEY}"},
             {"PAYMENTS_API_KEY": "<your key here>"},
+            # The name of a variable alone says nothing: the ARN, the name and the URL
+            # of a secret are literals that are no credential
+            {
+                "SECRET_ARN": "arn:aws:secretsmanager:us-east-1:123456789012:secret:ledger-AbCdEf",
+                "OAUTH_TOKEN_URL": "https://login.example.com/oauth2/token",
+                "AUTH_MODE": "cognito-jwt",
+                "MAX_OUTPUT_TOKENS": 16000000,
+            },
         ],
         ids=lambda variables: json.dumps(variables)[:50],
     )
-    def test_no_literal_credential(self, variables: dict[str, Any]) -> None:
+    def test_every_value_is_a_literal_and_none_is_a_credential(
+        self, variables: dict[str, Any]
+    ) -> None:
         assert self.runtime(variables) is False
+
+    @pytest.mark.parametrize(
+        "variables",
+        [
+            # A reference, a parameter and a dynamic reference are values the input does
+            # not state: what they resolve to is not in the template
+            {"PAYMENTS_API_KEY": {"Ref": "Key"}},
+            {"PAYMENTS_API_KEY": PARAM},
+            {"PAYMENTS_API_KEY": "{{resolve:secretsmanager:payments:SecretString:key}}"},
+            {"LOG_LEVEL": "info", "LEDGER_SECRET_ARN": {"Ref": "Key"}},
+        ],
+        ids=lambda variables: json.dumps(variables)[:50],
+    )
+    def test_a_value_the_input_does_not_state_is_unknown_and_never_false(
+        self, variables: dict[str, Any]
+    ) -> None:
+        assert self.runtime(variables) == UNKNOWN
+        # ... and a literal credential beside it is found all the same
+        assert self.runtime({**variables, "API_TOKEN": self.SECRET}) is True
 
     def test_no_environment_at_all(self) -> None:
         assert cfn(Kind.RUNTIME, {})["has_literal_secret_env"] is False
@@ -957,18 +983,21 @@ class TestLiteralSecretInTheEnvironment:
 
     def test_a_condition_that_decides_nothing_about_a_credential_changes_nothing(self) -> None:
         assert self.runtime({"LOG_LEVEL": condition("info", "debug")}) is False
+        assert self.runtime({"LOG_LEVEL": condition("info", NO_VALUE)}) is False
+        # ... while one between a literal and a value the input does not state decides it
+        assert self.runtime({"LOG_LEVEL": condition("info", PARAM)}) == UNKNOWN
         assert self.runtime(condition({"LOG_LEVEL": "info"}, NO_VALUE)) is False
         both = condition({"A_TOKEN": self.SECRET}, {"B_TOKEN": self.SECRET, "LOG_LEVEL": "info"})
         assert self.runtime(both) is True
 
-    def test_a_variable_of_a_plan_that_is_known_after_apply_is_no_literal(self) -> None:
+    def test_a_variable_of_a_plan_that_is_known_after_apply_is_not_stated(self) -> None:
         """As the ledger agent of the jwt_runtime fixture: the ARN of a secret."""
         values = {"environment_variables": {"LOG_LEVEL": "info"}}
         marks = {"environment_variables": {"LEDGER_SECRET_ARN": True}}
         assigned = {"environment_variables": reads("aws_kms_key.key.arn")}
 
-        assert tf(Kind.RUNTIME, values, marks, assigned)["has_literal_secret_env"] is False
-        # A variable that could not be read may be a literal: nothing is said of it
+        # Whether the configuration assigns it or not, the plan does not state its value
+        assert tf(Kind.RUNTIME, values, marks, assigned)["has_literal_secret_env"] == UNKNOWN
         assert tf(Kind.RUNTIME, values, marks)["has_literal_secret_env"] == UNKNOWN
         secret = {"environment_variables": {"API_TOKEN": self.SECRET}}
         assert tf(Kind.RUNTIME, secret, marks)["has_literal_secret_env"] is True
@@ -1601,6 +1630,62 @@ class TestWhatTheHookReturns:
         assert found.properties[TC_KEY]["network_mode"] == "public"
 
 
+class TestTheReasonsAValueIsUnknownFor:
+    """How the normalizer reads each reason of ``threatcode.ir.values``; a new reason
+    has to be put in one of the three groups here before this test passes again."""
+
+    # A value is certainly there: CloudFormation fills it in when it deploys
+    SET = {
+        UnknownReason.PARAMETER,
+        UnknownReason.IMPORT_VALUE,
+        UnknownReason.FIND_IN_MAP,
+        UnknownReason.DYNAMIC_REFERENCE,
+        UnknownReason.UNSUPPORTED_INTRINSIC,
+    }
+    # The configuration assigns an expression whose value is known after apply
+    ASSIGNED = {UnknownReason.EXPRESSION_NOT_IN_PLAN, UnknownReason.WRITE_ONLY}
+    # Whether anything is set is not shown: among them a value the provider computes
+    # on its own, and what a dynamic block may have generated
+    UNDETERMINED = {
+        UnknownReason.MALFORMED_INTRINSIC,
+        UnknownReason.NOT_DOCUMENTED,
+        UnknownReason.MALFORMED_INPUT,
+        UnknownReason.UNDEFINED_REFERENCE,
+        UnknownReason.TRANSFORM,
+        UnknownReason.CONDITION,
+        UnknownReason.COMPUTED,
+        UnknownReason.NO_UNKNOWN_MARKS,
+        UnknownReason.LOCAL_VALUE,
+        UnknownReason.REFERENCE_CHAIN,
+        UnknownReason.DYNAMIC_BLOCK,
+        UnknownReason.HCL_NOT_EVALUATED,
+        UnknownReason.MALFORMED_POLICY,
+        UnknownReason.TOO_MANY_ALTERNATIVES,
+        UnknownReason.TOO_DEEP,
+        UnknownReason.BUDGET,
+    }
+
+    def test_every_reason_is_in_exactly_one_group(self) -> None:
+        assert self.SET | self.ASSIGNED | self.UNDETERMINED == set(UnknownReason)
+        assert not self.SET & self.ASSIGNED
+        assert not (self.SET | self.ASSIGNED) & self.UNDETERMINED
+
+    @pytest.mark.parametrize("reason", sorted(UnknownReason, key=lambda reason: reason.value))
+    def test_a_role_property_that_is_unknown_for_the_reason(self, reason: UnknownReason) -> None:
+        """has_execution_role of a code interpreter: set, assigned, or not shown."""
+        row = model.resource_type(Kind.CODE_INTERPRETER)
+        value = Unknowns("subject").scalar(reason)
+        for dialect, type_name, name in (
+            (Dialect.CLOUDFORMATION, row.cloudformation, "ExecutionRoleArn"),
+            (Dialect.TERRAFORM, row.terraform, "execution_role_arn"),
+        ):
+            resolved = MapValue(((name, value),))
+            found = normalize.normalize(dialect, type_name, {}, resolved).properties[TC_KEY]
+            assigned = reason in self.ASSIGNED and dialect is Dialect.TERRAFORM
+            expected: bool | str = True if reason in self.SET or assigned else UNKNOWN
+            assert found["has_execution_role"] == expected, (dialect, reason)
+
+
 class TestFactsTheInputWrites:
     """``_tc`` is reserved: a template cannot state its own facts to silence a rule."""
 
@@ -1640,6 +1725,85 @@ class TestFactsTheInputWrites:
             (found,) = (item for item in resources if item.resource_type == "aws_s3_bucket")
             assert TC_KEY not in found.properties
             assert found.properties in ({"BucketName": "b"}, {"bucket": "b"})
+
+    # What an input would plant to raise a finding it does not deserve, and to pass for
+    # an execution role with every AgentCore action
+    OPEN_GATEWAY = {"kind": "gateway", "inbound_auth": "none"}
+    WILDCARD_ROLE = {"is_agentcore_execution_role": True, "grants_all_agentcore_actions": True}
+    ROLE_TRUST = json.dumps(
+        {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Effect": "Allow",
+                    "Principal": {"Service": "lambda.amazonaws.com"},
+                    "Action": "sts:AssumeRole",
+                }
+            ],
+        }
+    )
+
+    def _scanned(self, site: str, *, planted: bool) -> list[dict[str, Any]]:
+        """The threats of a gateway behind IAM auth and a Lambda role, from one call site."""
+        gateway: dict[str, Any] = {"authorizer_type": "AWS_IAM", "kms_key_arn": "arn:aws:kms:k"}
+        role: dict[str, Any] = {"name": "fn", "assume_role_policy": self.ROLE_TRUST}
+        if site == "template":
+            gateway = {"AuthorizerType": "AWS_IAM", "KmsKeyArn": "arn:aws:kms:k"}
+            role = {"AssumeRolePolicyDocument": json.loads(self.ROLE_TRUST)}
+        if planted:
+            gateway[TC_KEY] = dict(self.OPEN_GATEWAY)
+            role[TC_KEY] = dict(self.WILDCARD_ROLE)
+        if site == "template":
+            parsed = cfn_parse(
+                {
+                    SUBJECT: {"Type": "AWS::BedrockAgentCore::Gateway", "Properties": gateway},
+                    "Planted": {"Type": "AWS::IAM::Role", "Properties": role},
+                }
+            )
+        elif site == "plan":
+            others = {"aws_iam_role.planted": {"values": role}}
+            plan = plan_of("aws_bedrockagentcore_gateway", gateway, others=others)
+            parsed = TerraformPlanParser().parse(plan)
+        else:
+            blocks = [
+                {"aws_bedrockagentcore_gateway": {"subject": quoted(gateway)}},
+                {"aws_iam_role": {"planted": quoted(role)}},
+            ]
+            parsed = TerraformHCLParser().parse({"resource": blocks})
+        report = HybridEngine().analyze(InfraGraph.from_parsed(parsed))
+        return [threat.to_dict() for threat in report.threats]
+
+    @pytest.mark.parametrize("site", ["template", "plan", "raw file"])
+    def test_planted_facts_change_no_finding_of_a_whole_scan(self, site: str) -> None:
+        """End to end, at each of the three call sites: the reserved key is never believed."""
+        honest = self._scanned(site, planted=False)
+        forged = self._scanned(site, planted=True)
+
+        assert forged == honest
+        fired = {threat["rule_id"] for threat in forged}
+        assert "AGENTCORE_GATEWAY_NO_AUTH" not in fired
+        assert "AGENTCORE_ROLE_SERVICE_WILDCARD" not in fired
+        on_the_role = {
+            threat["rule_id"]
+            for threat in forged
+            if threat["resource_address"] in ("Planted", "aws_iam_role.planted")
+        }
+        assert not {rule_id for rule_id in on_the_role if rule_id.startswith("AGENTCORE_")}
+
+    def test_the_same_facts_written_by_a_writer_do_raise_the_findings(self) -> None:
+        """The control of the test above: the planted values are ones the rules fire on."""
+        graph = InfraGraph.from_parsed(
+            cfn_parse({SUBJECT: {"Type": "AWS::S3::Bucket", "Properties": {}}})
+        )
+        gateway = graph.nodes[SUBJECT]
+        gateway.resource_type = "aws_bedrockagentcore_gateway"
+        gateway.properties = with_facts({}, self.OPEN_GATEWAY)
+        role = graph.nodes["Role"]
+        role.properties = with_facts({}, self.WILDCARD_ROLE)
+
+        fired = {threat.rule_id for threat in HybridEngine().analyze(graph).threats}
+
+        assert {"AGENTCORE_GATEWAY_NO_AUTH", "AGENTCORE_ROLE_SERVICE_WILDCARD"} <= fired
 
     def test_a_forged_fact_does_not_move_a_gateway_out_of_the_internet_zone(self) -> None:
         gateway = {
@@ -1781,6 +1945,17 @@ class TestAFailure:
         for parsed in (from_plan, from_file):
             (gap,) = parsed.metadata["resolution_gaps"]
             assert "aws_bedrockagentcore_gateway.subject" in gap
+        # Each parser hands the same on as a typed gap, for whoever counts and not reads
+        (typed,) = from_template.gaps
+        assert (typed.reason, typed.detail, typed.count) == (
+            GapReason.FACTS_NOT_DERIVED,
+            SUBJECT,
+            2,
+        )
+        assert typed.sentence == from_template.metadata["resolution_gaps"][0]
+        for parsed in (from_plan, from_file):
+            (typed,) = parsed.gaps
+            assert typed.reason is GapReason.FACTS_NOT_DERIVED and typed.count == 1
 
     def test_no_rule_fires_on_the_resource(self, broken: None) -> None:
         subject = {

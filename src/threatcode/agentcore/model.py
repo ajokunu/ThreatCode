@@ -628,9 +628,22 @@ class IamRoleFacts:
 
 
 def field_types(cls: type[Resource] | type[IamRoleFacts]) -> dict[str, object]:
-    """The declared type of each fact field of a class, by field name."""
-    hints = typing.get_type_hints(cls)
-    return {item.name: hints[item.name] for item in fields(cls)}
+    """The declared type of each fact field of a class, by field name.
+
+    The types of a class are worked out once: every resource that is read back through
+    the typed model asks for them, and resolving the annotations of a class costs far
+    more than reading one resource.
+    """
+    found = _FIELD_TYPES.get(cls)
+    if found is None:
+        hints = typing.get_type_hints(cls)
+        found = MappingProxyType({item.name: hints[item.name] for item in fields(cls)})
+        _FIELD_TYPES[cls] = found
+    return dict(found)
+
+
+# The field types of each class that was asked about, kept for the life of the process
+_FIELD_TYPES: dict[type, Mapping[str, object]] = {}
 
 
 def facts_of(properties: object) -> Mapping[str, object] | None:

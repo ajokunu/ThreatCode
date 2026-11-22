@@ -10,6 +10,7 @@ that a path too many fails a test as a path too few does.
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 from tests.test_agentcore.test_access_fakes import (
     AC,
@@ -30,6 +31,7 @@ from tests.test_agentcore.test_access_fakes import (
     Stack,
     actions,
     allow,
+    catalog_of,
     deny,
     direct,
     expected,
@@ -1054,6 +1056,8 @@ class TestTerraformShape:
 
 
 class TestGatewayEntry:
+    """A gateway anyone can call: its caller holds no credentials, and gets its tools."""
+
     def stack(self, inbound_auth: str) -> Stack:
         stack = Stack()
         stack.memory("Memory")
@@ -1067,9 +1071,104 @@ class TestGatewayEntry:
         assert [(entry.address, entry.kind) for entry in analysis.entries] == [
             ("Gateway", EntryKind.GATEWAY)
         ]
-        assert paths_of(analysis) == {direct("Gateway", "Memory", "access", "memory.read")}
+
+    def test_what_its_role_reaches_holds_where_a_tool_makes_the_request(self) -> None:
+        """The caller does not hold the role: the role bounds what a tool can do."""
+        analysis = run(self.stack("none"))
+
+        assert paths_of(analysis) == {
+            direct("Gateway", "Memory", "access", "memory.read", "conditional")
+        }
+        (hop,) = analysis.paths[0].hops
+        (assumption,) = hop.assumptions
+        assert (assumption.kind, assumption.subject) == (AssumptionKind.GATEWAY_TOOL, "Gateway")
+        assert "through its tools and not with its role" in assumption.text
+        assert hop.open_access is None and len(hop.evidence) == 1
+
+    def test_an_agent_with_the_same_role_reaches_the_same_for_certain(self) -> None:
+        """The control: an agent holds the credentials of its role, a caller of a gateway none."""
+        stack = self.stack("none")
+        stack.runtime("Agent", "GatewayRole")
+
+        analysis = run(stack)
+
+        assert direct("Agent", "Memory", "access", "memory.read") in paths_of(analysis)
 
     def test_a_gateway_whose_inbound_auth_is_not_known_is_a_conditional_entry(self) -> None:
+        analysis = run(self.stack("unknown"))
+
+        (path,) = analysis.paths
+        assert path.certainty is ReachCertainty.CONDITIONAL
+        kinds = {(found.kind, found.subject) for found in path.hops[0].assumptions}
+        assert kinds == {
+            (AssumptionKind.GATE, "Gateway"),
+            (AssumptionKind.GATEWAY_TOOL, "Gateway"),
+        }
+
+    def test_a_gateway_with_iam_inbound_auth_is_no_entry(self) -> None:
+        analysis = run(self.stack("aws_iam"))
+
+        assert analysis == AccessAnalysis()
+
+
+class TestWhatAnOpenGatewayForwards:
+    """The hop no grant backs: from a gateway without inbound auth to each of its targets."""
+
+    def stack(self, inbound_auth: str = "none", **target: Any) -> Stack:
+        stack = Stack()
+        stack.role("GatewayRole")
+        stack.gateway("Gateway", "GatewayRole", inbound_auth=inbound_auth)
+        stack.gateway_target("Tools", "Gateway", **target)
+        return stack
+
+    def test_anyone_reaches_each_target_of_the_gateway(self) -> None:
+        stack = self.stack()
+        stack.gateway_target("MoreTools", "Gateway")
+        stack.gateway("Other", "GatewayRole", inbound_auth="custom_jwt")
+        stack.gateway_target("NotMine", "Other")
+
+        analysis = run(stack)
+
+        assert paths_of(analysis) == {
+            direct("Gateway", "MoreTools", "influence", "gateway.invoke"),
+            direct("Gateway", "Tools", "influence", "gateway.invoke"),
+        }
+
+    def test_the_hop_rests_on_the_open_access_and_cites_no_grant(self) -> None:
+        analysis = run(self.stack())
+
+        (hop,) = analysis.paths[0].hops
+        assert hop.evidence == () and hop.assumptions == ()
+        assert hop.certainty is ReachCertainty.DEFINITE
+        opened = hop.open_access
+        assert opened is not None
+        assert (opened.resource, opened.fact, opened.value) == ("Gateway", "inbound_auth", "none")
+        assert "no credentials are needed" in opened.text
+        assert hop.to_dict()["open_access"] == opened.to_dict()
+
+    def test_it_is_listed_in_the_blast_radius_without_a_role(self) -> None:
+        analysis = run(self.stack())
+
+        (radius,) = analysis.blast_radius
+        (row,) = radius.reach
+        assert (row.capability, row.target, row.role, row.hops) == (
+            "gateway.invoke",
+            "Tools",
+            "",
+            1,
+        )
+        assert row.certainty is ReachCertainty.DEFINITE and row.threat_id
+
+    def test_a_target_that_only_reads_the_gateway_is_reached_conditionally(self) -> None:
+        """A plan records that the value reads the gateway, not that it is the gateway."""
+        analysis = run(self.stack(computed=True))
+
+        (path,) = analysis.paths
+        assert path.certainty is ReachCertainty.CONDITIONAL
+        (assumption,) = path.hops[0].assumptions
+        assert assumption.kind is AssumptionKind.COMPUTED_READ
+
+    def test_a_gateway_whose_auth_is_not_known_forwards_conditionally(self) -> None:
         analysis = run(self.stack("unknown"))
 
         (path,) = analysis.paths
@@ -1077,10 +1176,22 @@ class TestGatewayEntry:
         (assumption,) = path.hops[0].assumptions
         assert (assumption.kind, assumption.subject) == (AssumptionKind.GATE, "Gateway")
 
-    def test_a_gateway_with_iam_inbound_auth_is_no_entry(self) -> None:
-        analysis = run(self.stack("aws_iam"))
+    def test_a_target_under_a_condition_is_reached_conditionally(self) -> None:
+        analysis = run(self.stack(condition="IsProd"))
 
-        assert analysis == AccessAnalysis()
+        (path,) = analysis.paths
+        (assumption,) = path.hops[0].assumptions
+        assert assumption.kind is AssumptionKind.CONDITIONAL_REFERENCE
+        assert "Tools is created only when the condition IsProd" in assumption.text
+
+    def test_a_gateway_with_inbound_auth_forwards_nothing_to_anyone(self) -> None:
+        assert run(self.stack("custom_jwt")) == AccessAnalysis()
+        assert run(self.stack("authenticate_only")) == AccessAnalysis()
+
+    def test_a_catalog_without_the_capability_reports_no_such_hop(self) -> None:
+        analysis = run(self.stack(), catalog_of("memory.read"))
+
+        assert analysis.paths == ()
 
 
 class TestAssumeRole:
@@ -1506,10 +1617,12 @@ class TestExternalTargets:
         assert paths_of(analysis) == {
             direct("Agent", target, "access", "secrets.read", "conditional")
         }
-        (assumption,) = analysis.paths[0].hops[0].assumptions
-        assert (assumption.kind, assumption.subject) == (AssumptionKind.LIMITED_BY, target)
+        # The evaluator is told the account the ARN names, and says so of the grant
+        hop = analysis.paths[0].hops[0]
+        assert hop.assumptions == ()
+        (assumption,) = hop.evidence[0].assumptions
+        assert (assumption.kind, assumption.subject) == (AssumptionKind.LIMITED_BY, outside)
         assert "another account" in assumption.text
-        assert analysis.paths[0].hops[0].evidence[0].assumptions == ()
 
     def test_a_bucket_named_by_text_may_be_in_any_account(self) -> None:
         stack = Stack()

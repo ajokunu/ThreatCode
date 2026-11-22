@@ -149,7 +149,6 @@ from threatcode.ir.values import (
     Value,
     elements,
 )
-from threatcode.parsers.mcp_config import _literal_secret_keys
 
 __all__ = [
     "KIND_FACT",
@@ -777,7 +776,7 @@ def _jwt_issuer_only(view: _View, plan: _Plan) -> str:
 
 
 def _literal_secret_env(view: _View, plan: _Plan) -> str:
-    """``Derivation.rule`` of has_literal_secret_env: the detector of MCP_SECRET_IN_CONFIG."""
+    """``Derivation.rule`` of has_literal_secret_env: ``tc_facts.literal_secret_env``."""
     answers: set[str] = set()
     for source in plan.sources:
         reading = source.reading
@@ -786,30 +785,40 @@ def _literal_secret_env(view: _View, plan: _Plan) -> str:
 
 
 def _secret_in(leaf: _Leaf, reading: Reading) -> str:
+    """What one map of environment variables says: the table's rule, entry by entry.
+
+    A value the input states in full is a literal. Any other value is one the input
+    does not state (a reference, a parameter, a dynamic reference, a value computed at
+    plan time), and so is everything an open map does not list. A literal that is
+    there only under a condition (``Fn::If``) can make the fact true only where the
+    condition holds, which the input does not say: a credential among those makes the
+    fact unknown, never true and never false, and a variable whose every option is a
+    literal that is no credential is one the input states.
+    """
     if leaf.presence is _Presence.ABSENT:
         return reading.absent if reading.absent is not None else UNKNOWN
     variables = leaf.value
     if not leaf.stated or not isinstance(variables, MapValue):
         return UNKNOWN
-    literals: dict[str, str] = {}
-    # Literals that are there under a condition only, and whether every other entry is
-    # shown to be no literal: a reference, a parameter, an expression that is assigned
-    conditional: list[dict[str, str]] = []
-    all_told = variables.rest is None
+    entries: list[tuple[str, str | None]] = []
+    conditional: list[tuple[str, str]] = []
     for name, value in variables.entries:
-        options = value.options if isinstance(value, Choice) else (value,)
-        for option in options:
-            text = _text(option)
-            if text is None:
-                written = isinstance(option, Scalar) and _surely_there(option)
-                all_told = all_told and (written or option is None)
-            elif isinstance(value, Choice):
-                conditional.append({name: text})
-            else:
-                literals[name] = text
-    if _literal_secret_keys(literals, "env"):
+        if not isinstance(value, Choice):
+            entries.append((name, _text(value)))
+            continue
+        # An option of "not set" leaves the variable out; every other one is a value
+        texts = [_text(option) for option in value.options if option is not None]
+        conditional.extend((name, text) for text in texts if text is not None)
+        if any(text is None for text in texts):
+            entries.append((name, None))
+    answer = tc_facts.literal_secret_env(entries)
+    if answer is model.TriState.TRUE:
         return tc_facts.TRUE
-    if not all_told or any(_literal_secret_keys(one, "env") for one in conditional):
+    if (
+        answer is model.TriState.UNKNOWN
+        or variables.rest is not None
+        or tc_facts.literal_secret_env(conditional) is model.TriState.TRUE
+    ):
         return UNKNOWN
     return tc_facts.FALSE
 

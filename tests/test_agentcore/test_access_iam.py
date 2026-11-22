@@ -40,7 +40,7 @@ from threatcode.agentcore.access_iam import (
     shape_of,
     trusted_principals,
 )
-from threatcode.iam.policy import OpaquePolicy, PolicyValue
+from threatcode.iam.policy import OpaquePolicy, PolicyValue, Unresolved
 from threatcode.iam.roles import (
     ACCOUNT_REFERENCE,
     PARTITION_REFERENCE,
@@ -547,6 +547,152 @@ class TestWhatAQuestionKeeps:
         # pattern out, because two nodes are two resources
         assert iam.decide(policies, READ, SIBLING).certainty is iam.Certainty.UNKNOWN
         assert iam.decide(policies, READ, POLICY).certainty is iam.Certainty.DEFINITE
+
+
+def _reference(ref: str, colons: int = 0) -> Unresolved:
+    return Unresolved(ref, colons, literal=True)
+
+
+class TestTheBindingsOfAQuestion:
+    """A question is put with the bindings its values can touch, and no others."""
+
+    NODES = ("A", "B", "C")
+
+    def premises(self) -> iam.Premises:
+        """The ARN of each node written out around its name, and the name stated."""
+        bindings = [iam.Binding(PARTITION_REFERENCE, "aws")]
+        for address in self.NODES:
+            written = PolicyValue.of(
+                "arn:",
+                _reference(PARTITION_REFERENCE),
+                ":svc:::thing/",
+                _reference(f"node:{address}#name"),
+            )
+            bindings.append(iam.Binding(f"node:{address}#arn", written))
+            bindings.append(iam.Binding(f"node:{address}#name", address.lower()))
+        return iam.Premises(bindings=tuple(bindings))
+
+    def arn(self, address: str) -> PolicyValue:
+        return PolicyValue((_reference(f"node:{address}#arn", 5),))
+
+    def bound(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        statements: list[dict[str, Any]],
+        resource: PolicyValue,
+    ) -> tuple[set[str], iam.Certainty | None]:
+        """The references bound in the premises of a question, and its answer."""
+        stack = Stack()
+        stack.role("Role", statements)
+        asking = Questions(self.premises())
+        given: list[iam.Premises] = []
+        answers: list[iam.Decision] = []
+        real = iam.decide
+
+        def decide(*args: Any, **kwargs: Any) -> iam.Decision:
+            given.append(kwargs["premises"])
+            answers.append(real(*args, **kwargs))
+            return answers[-1]
+
+        monkeypatch.setattr(iam, "decide", decide)
+        asking.decide(role_of(stack), READ, resource, StepBudget())
+        assert given
+        return {binding.ref for premises in given for binding in premises.bindings}, answers[
+            -1
+        ].certainty
+
+    def test_the_node_asked_about_brings_what_its_arn_is_made_of(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        wide = [allow(READ, ["arn:aws:svc:::thing/*"])]
+
+        bound, certainty = self.bound(monkeypatch, wide, self.arn("A"))
+
+        assert bound == {"node:A#arn", "node:A#name", PARTITION_REFERENCE}
+        # The pattern in text covers the node, which only the composed ARN can show
+        assert certainty is iam.Certainty.DEFINITE
+
+    def test_a_node_the_policy_names_is_bound_too(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        named = [allow(READ, [self.arn("B")])]
+
+        bound, certainty = self.bound(monkeypatch, named, self.arn("A"))
+
+        assert bound == {
+            "node:A#arn",
+            "node:A#name",
+            "node:B#arn",
+            "node:B#name",
+            PARTITION_REFERENCE,
+        }
+        # thing/a is not thing/b: the names are stated
+        assert certainty is None
+
+    def test_a_name_typed_into_a_pattern_meets_the_node(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        typed = [allow(READ, ["arn:aws:svc:::thing/a"])]
+
+        assert self.bound(monkeypatch, typed, self.arn("A"))[1] is iam.Certainty.DEFINITE
+        assert self.bound(monkeypatch, typed, self.arn("C"))[1] is None
+
+    def test_a_question_that_names_no_node_is_given_the_binding_of_none(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        wide = [allow(READ, ["*"])]
+        parameter = PolicyValue((parameter_segment("SomeArn"),))
+
+        for resource in (PolicyValue.known("arn:aws:svc:::thing/x"), parameter):
+            bound, certainty = self.bound(monkeypatch, wide, resource)
+            # The ARN of the role itself names the partition, and nothing names a node
+            assert bound <= {PARTITION_REFERENCE}
+            assert certainty is iam.Certainty.DEFINITE
+
+    def test_the_premises_of_equal_needs_are_made_once(self) -> None:
+        asking = Questions(self.premises())
+
+        first = asking._with(frozenset({"node:A#arn"}))
+
+        assert asking._with(frozenset({"node:A#arn", "node:A#name", "unbound"})) is first
+        assert asking._with(frozenset({"node:B#arn"})) is not first
+        # In the order of the premises of the analysis, whatever order they are asked in
+        both = asking._with(frozenset({"node:C#arn", "node:A#name"}))
+        assert [binding.ref for binding in both.bindings] == [
+            PARTITION_REFERENCE,
+            "node:A#name",
+            "node:C#arn",
+            "node:C#name",
+        ]
+
+    def test_every_value_of_a_policy_is_looked_at(self) -> None:
+        def at(name: str) -> PolicyValue:
+            return PolicyValue.of("arn:aws:svc:::", _reference(name))
+
+        policy = iam.parse_policy(
+            {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {
+                        "Effect": "Allow",
+                        "Principal": {"AWS": at("principal")},
+                        "Action": "sts:AssumeRole",
+                        "Condition": {"ArnLike": {"aws:SourceArn": [at("one"), at("two")]}},
+                    },
+                    {"Effect": "Deny", "Action": "svc:Read", "NotResource": at("excluded")},
+                ],
+            }
+        )
+        boundary = iam.parse_policy(
+            {
+                "Version": "2012-10-17",
+                "Statement": [{"Effect": "Allow", "Action": "*", "Resource": at("boundary")}],
+            }
+        )
+
+        assert access_iam.references_of(policy) == {"principal", "one", "two", "excluded"}
+        assert access_iam.references_of(
+            iam.PolicySet(identity=(policy,), boundary=boundary), at("asked"), None
+        ) == {"principal", "one", "two", "excluded", "boundary", "asked"}
+        assert access_iam.references_of(OpaquePolicy("why"), "text", 3) == set()
 
 
 class TestTheAccountOfAResource:

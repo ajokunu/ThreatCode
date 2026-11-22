@@ -137,8 +137,8 @@
           "why": "StartBrowserSession is granted on the browser by reference and ConnectBrowserAutomationStream on *, the only scope that action has; the browser's ExecutionRoleArn is the portal role by reference, and that role reads the secret by reference"
         },
         "terraform": {
-          "value": "conditional",
-          "why": "the role binding and the referenced ARNs are unknown at plan time and the policy document is recovered from configuration, so the reach is conditional at best (plan step log, step 4 check and step 4 fix round)"
+          "value": "absent",
+          "why": "the grant is a list of two values that are known only after apply; the plan records what the list reads (both browsers) and not which element is which, so neither element can be taken to be one browser: the reach is unknown, listed in the blast radius at unknown certainty, and unknown reach is never a path. The CloudFormation twins state each element by reference"
         }
       },
       "facts": [

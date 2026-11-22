@@ -341,6 +341,9 @@ class _FailingArns:
         result: PolicyValue = self._inner.arn(node)
         return result
 
+    def spelled(self, node: InfraNode) -> PolicyValue:
+        return self.arn(node)
+
     def bindings(self, nodes: Any) -> tuple[Any, ...]:
         return ()
 
@@ -377,15 +380,15 @@ class TestAFailureIsAGap:
             direct("Other", "Memory", "access", "memory.read"),
         }
 
-    def test_the_default_arn_source_fails_until_the_role_stream_lands(self) -> None:
+    def test_the_default_arn_source_finds_what_the_stack_s_own_finds(self) -> None:
+        """The ARNs of the role model, bound to the ARNs written out, are the stack's ARNs."""
         stack = self.stack()
 
         analysis = access.analyze(stack.graph(), stack.roles(), CATALOG)
 
-        assert {reason for _, reason in gaps_of(analysis)} <= {"analysis_error"}
-        if analysis.not_evaluable:
-            assert "stream ROLES" in analysis.not_evaluable[0].detail
-            assert analysis.paths == ()
+        assert gaps_of(analysis) == set()
+        assert paths_of(analysis) == paths_of(run(stack))
+        assert len(analysis.paths) == 3
 
     def test_an_entry_the_walk_fails_on_is_reported(self, monkeypatch: pytest.MonkeyPatch) -> None:
         stack = self.stack()

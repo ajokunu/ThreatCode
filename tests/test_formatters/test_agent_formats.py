@@ -105,6 +105,74 @@ class TestEveryFormat:
         assert digests["0"] == digests["1"] == digests["4242"]
 
 
+class TestAHopThatNeedsNoGrant:
+    """An open gateway forwards to its targets without credentials: the hop cites no grant."""
+
+    @pytest.mark.parametrize("output_format", FORMATS)
+    def test_every_format_renders_it(self, output_format: str) -> None:
+        report = agent_reports.open_gateway_report()
+
+        output = _format_output(report, output_format, graph=agent_reports.agent_graph())
+
+        if output_format == "diagram":
+            ElementTree.fromstring(output)
+        elif output_format != "markdown":
+            json.loads(output)
+        if output_format != "matrix":
+            assert "ToolsGateway" in output
+
+    def test_json_carries_the_open_access_in_place_of_grants(self) -> None:
+        data = json.loads(format_json(agent_reports.open_gateway_report()))
+
+        (hop,) = data["threats"][0]["path"]["hops"]
+        assert hop["evidence"] == []
+        assert hop["open_access"] == agent_reports.OPEN_GATEWAY.to_dict()
+        assert data["agent_blast_radius"][0]["reach"][0]["role"] == ""
+
+    def test_a_hop_that_rests_on_grants_has_no_such_key(self) -> None:
+        data = json.loads(format_json(agent_reports.agent_report()))
+
+        for threat in data["threats"]:
+            for hop in threat.get("path", {}).get("hops", []):
+                assert "open_access" not in hop
+
+    def test_markdown_says_that_no_grant_is_needed(self) -> None:
+        output = _format_output(agent_reports.open_gateway_report(), "markdown")
+
+        (row,) = [line for line in output.splitlines() if line.startswith("| 1 |")]
+        assert "No grant is needed: ToolsGateway has no inbound auth" in row
+        assert "statement" not in row
+
+    def test_sarif_says_it_in_the_hop_of_the_code_flow(self) -> None:
+        sarif = json.loads(_format_output(agent_reports.open_gateway_report(), "sarif"))
+
+        (result,) = sarif["runs"][0]["results"]
+        locations = result["codeFlows"][0]["threadFlows"][0]["locations"]
+        text = locations[-1]["location"]["message"]["text"]
+        assert "no grant is needed, ToolsGateway takes requests from anyone" in text
+        assert "allowed by" not in text
+
+    def test_the_diagram_says_it_in_the_tooltip_of_the_step(self) -> None:
+        report = agent_reports.open_gateway_report()
+
+        svg = _format_output(report, "diagram", graph=agent_reports.gateway_graph())
+
+        ElementTree.fromstring(svg)
+        assert "No grant is needed: the source takes requests from anyone" in svg
+        assert "Allowed by:" not in svg
+        # ... while a hop that rests on grants names them
+        other = _format_output(
+            agent_reports.agent_report(), "diagram", graph=agent_reports.agent_graph()
+        )
+        assert "Allowed by:" in other and "No grant is needed" not in other
+
+    def test_bitbucket_names_the_hop(self) -> None:
+        data = json.loads(_format_output(agent_reports.open_gateway_report(), "bitbucket"))
+
+        details = data["annotations"][0]["details"]
+        assert "Path (definite): ToolsGateway -> PartnerTools" in details
+
+
 class TestJson:
     def test_a_path_finding_carries_its_path(self) -> None:
         report = agent_reports.agent_report()

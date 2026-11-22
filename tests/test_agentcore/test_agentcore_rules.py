@@ -34,6 +34,7 @@ from threatcode.engine.rules.matcher import matches_rule
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode
 from threatcode.parsers.base import ParsedOutput, ParsedResource
+from threatcode.parsers.cloudformation import CloudFormationParser
 
 RULE_FILE = BUILTIN_RULES_DIR / "aws" / "bedrock_agentcore.yml"
 AGENTCORE_TYPE = "aws_bedrockagentcore_"
@@ -195,7 +196,15 @@ def _base_facts(kind: Kind | None) -> dict[str, Any]:
 
 
 def _node(resource_type: str, properties: dict[str, Any]) -> InfraNode:
-    """A graph node made the way a parser's resource becomes one."""
+    """A graph node that carries ``properties``, a ``_tc`` among them as its derived facts.
+
+    The node is made the way a parser's resource becomes one. Facts are never read from
+    what a parser hands over: the graph's role pass owns those of an IAM node, drops a
+    reserved key it finds there and writes what it derives. A test here is about what a
+    rule does with given facts, whoever derived them, so properties that state facts are
+    put on the finished node as they are. Properties without facts keep what the passes
+    wrote.
+    """
     resource = ParsedResource(
         resource_type=resource_type,
         address=f"{resource_type}.subject",
@@ -204,7 +213,10 @@ def _node(resource_type: str, properties: dict[str, Any]) -> InfraNode:
         properties=properties,
     )
     graph = InfraGraph.from_parsed(ParsedOutput(resources=[resource], format_type="test"))
-    return graph.nodes[resource.address]
+    node = graph.nodes[resource.address]
+    if "_tc" in properties:
+        node.properties = properties
+    return node
 
 
 def _fired(resource_type: str, properties: dict[str, Any]) -> set[str]:
@@ -543,55 +555,138 @@ class TestSiblingTypesByPrefix:
 # ---------------------------------------------------------------------------
 
 
-def _resource(resource_type: str, name: str, tc: dict[str, Any]) -> ParsedResource:
-    return ParsedResource(
-        resource_type=resource_type,
-        address=f"{resource_type}.{name}",
-        name=name,
-        provider="aws",
-        properties={"_tc": tc},
-    )
+_TRUST = {
+    "Effect": "Allow",
+    "Principal": {"Service": "bedrock-agentcore.amazonaws.com"},
+    "Action": "sts:AssumeRole",
+}
+_SOURCE = {
+    "StringEquals": {"aws:SourceAccount": {"Ref": "AWS::AccountId"}},
+    "ArnLike": {
+        "aws:SourceArn": {
+            "Fn::Sub": (
+                "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+            )
+        }
+    },
+}
+_MCP_SERVER = {"Mcp": {"McpServer": {"Endpoint": "https://mcp.partner-tools.example.com/mcp"}}}
+
+
+def _document(*statements: dict[str, Any]) -> dict[str, Any]:
+    return {"Version": "2012-10-17", "Statement": list(statements)}
 
 
 def _stack(*, hardened: bool) -> ParsedOutput:
-    gateway = model.Gateway(
-        inbound_auth=model.InboundAuth.CUSTOM_JWT if hardened else model.InboundAuth.NONE,
-        jwt_issuer_only=model.TriState.FALSE,
-        policy_engine_mode=(
-            model.PolicyEngineMode.ENFORCE if hardened else model.PolicyEngineMode.NONE
-        ),
-        policy_engine=None,
-        debug_exceptions=model.TriState.of(not hardened),
-        uses_customer_managed_key=model.TriState.of(hardened),
-        execution_role="aws_iam_role.gateway",
-    )
-    target = model.GatewayTarget(
-        target_kind=(model.TargetKind.MCP_LAMBDA if hardened else model.TargetKind.MCP_SERVER),
-        credential_provider_type=(
-            model.CredentialProviderType.OAUTH
-            if hardened
-            else model.CredentialProviderType.GATEWAY_IAM_ROLE
-        ),
-        gateway="aws_bedrockagentcore_gateway.tools",
-        lambda_function=None,
-        runtime=None,
-    )
-    role = model.IamRoleFacts(
-        is_agentcore_execution_role=model.TriState.TRUE,
-        trust_has_source_condition=model.TriState.of(hardened),
-        grants_all_agentcore_actions=model.TriState.of(not hardened),
-        allows_user_id_token=model.TriState.FALSE,
-        attaches_full_access_policy=model.TriState.FALSE,
-        shared_by_agentcore_resources=model.TriState.FALSE,
-    )
-    return ParsedOutput(
-        resources=[
-            _resource("aws_bedrockagentcore_gateway", "tools", gateway.to_facts()),
-            _resource("aws_bedrockagentcore_gateway_target", "search", target.to_facts()),
-            _resource("aws_iam_role", "gateway", role.to_facts()),
-        ],
-        format_type="test",
-    )
+    """A gateway, a target and the gateway's role, read from a template by the parser.
+
+    Nothing states a fact here: the normalizer derives those of the gateway and the
+    target, and the role pass those of the role. The weak stack has no inbound auth, no
+    policy engine, granular exceptions and no key of its own, a remote MCP server that
+    is called with the gateway's role, and a role that trusts the service without a
+    source condition and allows every AgentCore action on everything. Its hardened twin
+    has every one of these put right, and a function of its own stack as its tool.
+    """
+    trust = {**_TRUST, "Condition": _SOURCE} if hardened else _TRUST
+    granted: dict[str, Any] = {"Effect": "Allow", "Action": "bedrock-agentcore:*", "Resource": "*"}
+    configuration: dict[str, Any] = _MCP_SERVER
+    role = {
+        "Type": "AWS::IAM::Role",
+        "Properties": {
+            "AssumeRolePolicyDocument": _document(trust),
+            "Policies": [{"PolicyName": "tools", "PolicyDocument": _document(granted)}],
+        },
+    }
+    gateway: dict[str, Any] = {
+        "Name": "tools-gateway",
+        "ProtocolType": "MCP",
+        "RoleArn": {"Fn::GetAtt": ["GatewayRole", "Arn"]},
+        "AuthorizerType": "NONE",
+        "ExceptionLevel": "DEBUG",
+    }
+    credentials: dict[str, Any] = {
+        "CredentialProviderType": "GATEWAY_IAM_ROLE",
+        "CredentialProvider": {
+            "IamCredentialProvider": {"Service": "execute-api", "Region": "us-east-1"}
+        },
+    }
+    resources: dict[str, Any] = {"GatewayRole": role}
+    if hardened:
+        del gateway["ExceptionLevel"]
+        gateway.update(
+            AuthorizerType="CUSTOM_JWT",
+            AuthorizerConfiguration={
+                "CustomJWTAuthorizer": {
+                    "DiscoveryUrl": "https://login.example.com/.well-known/openid-configuration",
+                    "AllowedAudience": ["tools-gateway"],
+                }
+            },
+            PolicyEngineConfiguration={
+                "Arn": {"Fn::GetAtt": ["Engine", "PolicyEngineArn"]},
+                "Mode": "ENFORCE",
+            },
+            KmsKeyArn={"Fn::GetAtt": ["Key", "Arn"]},
+        )
+        # A function of the same stack takes no other credential than the gateway's role
+        credentials = {"CredentialProviderType": "GATEWAY_IAM_ROLE"}
+        configuration = {
+            "Mcp": {
+                "Lambda": {
+                    "LambdaArn": {"Fn::GetAtt": ["Lookup", "Arn"]},
+                    "ToolSchema": {
+                        "InlinePayload": [
+                            {
+                                "Name": "lookup_order",
+                                "Description": "Look up an order by its id",
+                                "InputSchema": {"Type": "object"},
+                            }
+                        ]
+                    },
+                }
+            }
+        }
+        granted["Action"] = "lambda:InvokeFunction"
+        granted["Resource"] = {"Fn::GetAtt": ["Lookup", "Arn"]}
+        resources["Key"] = {"Type": "AWS::KMS::Key", "Properties": {"EnableKeyRotation": True}}
+        resources["Engine"] = {
+            "Type": "AWS::BedrockAgentCore::PolicyEngine",
+            "Properties": {
+                "Name": "tools_engine",
+                "EncryptionKeyArn": {"Fn::GetAtt": ["Key", "Arn"]},
+            },
+        }
+        resources["Lookup"] = {
+            "Type": "AWS::Lambda::Function",
+            "Properties": {
+                "Runtime": "python3.13",
+                "Handler": "index.handler",
+                "Role": {"Fn::GetAtt": ["LookupRole", "Arn"]},
+                "Code": {"ZipFile": "def handler(event, context):\n    return {}\n"},
+            },
+        }
+        resources["LookupRole"] = {
+            "Type": "AWS::IAM::Role",
+            "Properties": {
+                "AssumeRolePolicyDocument": _document(
+                    {
+                        "Effect": "Allow",
+                        "Principal": {"Service": "lambda.amazonaws.com"},
+                        "Action": "sts:AssumeRole",
+                    }
+                )
+            },
+        }
+    resources["Tools"] = {"Type": "AWS::BedrockAgentCore::Gateway", "Properties": gateway}
+    resources["Search"] = {
+        "Type": "AWS::BedrockAgentCore::GatewayTarget",
+        "Properties": {
+            "Name": "partner-tools",
+            "GatewayIdentifier": {"Fn::GetAtt": ["Tools", "GatewayIdentifier"]},
+            "CredentialProviderConfigurations": [credentials],
+            "TargetConfiguration": configuration,
+        },
+    }
+    return CloudFormationParser().parse({"Resources": resources})
 
 
 def _threats(parsed: ParsedOutput) -> set[tuple[str, str]]:
@@ -606,22 +701,35 @@ def _threats(parsed: ParsedOutput) -> set[tuple[str, str]]:
 class TestThroughTheEngine:
     def test_a_weak_stack_gets_exactly_its_findings(self) -> None:
         assert _threats(_stack(hardened=False)) == {
-            ("aws_bedrockagentcore_gateway.tools", "AGENTCORE_GATEWAY_NO_AUTH"),
-            ("aws_bedrockagentcore_gateway.tools", "AGENTCORE_GATEWAY_NO_POLICY_ENGINE"),
-            ("aws_bedrockagentcore_gateway.tools", "AGENTCORE_GATEWAY_DEBUG_EXCEPTIONS"),
-            ("aws_bedrockagentcore_gateway.tools", "AGENTCORE_GATEWAY_NO_CMK"),
-            ("aws_bedrockagentcore_gateway_target.search", "AGENTCORE_TARGET_REMOTE_MCP_SERVER"),
+            ("Tools", "AGENTCORE_GATEWAY_NO_AUTH"),
+            ("Tools", "AGENTCORE_GATEWAY_NO_POLICY_ENGINE"),
+            ("Tools", "AGENTCORE_GATEWAY_DEBUG_EXCEPTIONS"),
+            ("Tools", "AGENTCORE_GATEWAY_NO_CMK"),
+            ("Search", "AGENTCORE_TARGET_REMOTE_MCP_SERVER"),
             # an MCP server can be called with the caller's identity, so the role is a choice
-            (
-                "aws_bedrockagentcore_gateway_target.search",
-                "AGENTCORE_TARGET_GATEWAY_ROLE_CREDENTIALS",
-            ),
-            ("aws_iam_role.gateway", "AGENTCORE_ROLE_SERVICE_WILDCARD"),
-            ("aws_iam_role.gateway", "AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION"),
+            ("Search", "AGENTCORE_TARGET_GATEWAY_ROLE_CREDENTIALS"),
+            ("GatewayRole", "AGENTCORE_ROLE_SERVICE_WILDCARD"),
+            # every AgentCore action holds the one that issues a token for any user id
+            ("GatewayRole", "AGENTCORE_ROLE_USER_ID_TOKEN"),
+            ("GatewayRole", "AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION"),
         }
 
     def test_its_hardened_twin_gets_none(self) -> None:
         assert _threats(_stack(hardened=True)) == set()
+
+    def test_the_facts_behind_the_findings_are_derived_and_not_stated(self) -> None:
+        for hardened in (False, True):
+            parsed = _stack(hardened=hardened)
+            stated = [resource.address for resource in parsed.resources if resource.address]
+            graph = InfraGraph.from_parsed(parsed)
+            facts_ = {address: graph.nodes[address].properties.get("_tc") for address in stated}
+            assert facts_["Tools"]["kind"] == "gateway"
+            assert facts_["Tools"]["inbound_auth"] == ("custom_jwt" if hardened else "none")
+            assert facts_["Tools"]["execution_role"] == "GatewayRole"
+            role = facts_["GatewayRole"]
+            assert role["is_agentcore_execution_role"] is True
+            assert role["trust_has_source_condition"] is hardened
+            assert role["grants_all_agentcore_actions"] is (not hardened)
 
     def test_a_threat_carries_the_rule_metadata(self) -> None:
         report = HybridEngine().analyze(InfraGraph.from_parsed(_stack(hardened=False)))

@@ -617,10 +617,24 @@ class TestPremises:
             Binding("node:A#arn", "arn:aws:s3:::a"),
         )
 
-    def test_the_default_source_binds_nothing_until_the_role_stream_lands(self) -> None:
-        assert analysis_premises(self.stack().graph()).bindings == (
-            Binding(PARTITION_REFERENCE, "aws"),
-        )
+    def test_the_default_source_binds_each_arn_to_the_arn_written_out(self) -> None:
+        stack = self.stack()
+        stack.runtime("Agent", "Role")
+
+        bound = {
+            binding.ref: str(binding.text) for binding in analysis_premises(stack.graph()).bindings
+        }
+
+        place = "<pseudo:AWS::Region>:<pseudo:AWS::AccountId>"
+        assert bound == {
+            PARTITION_REFERENCE: "aws",
+            "node:Agent#arn": (
+                f"arn:<pseudo:AWS::Partition>:bedrock-agentcore:{place}:runtime/<node:Agent#id>"
+            ),
+            "node:Role#arn": (
+                "arn:<pseudo:AWS::Partition>:iam::<pseudo:AWS::AccountId>:role/<node:Role#name>"
+            ),
+        }
 
 
 class TestWhatACapabilityNeedsElsewhere:

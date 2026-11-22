@@ -98,8 +98,8 @@
       ],
       "certainty": {
         "cloudformation": {
-          "value": "definite",
-          "why": "the action is granted on the harness and on its endpoints, both by reference; the harness declares no JWT authorizer; its ExecutionRoleArn is the harness role by reference, and that role reads the secret by reference"
+          "value": "conditional",
+          "why": "the action is granted on the harness by reference, the harness declares no JWT authorizer, its ExecutionRoleArn is the harness role by reference and that role reads the secret by reference; what is not settled is whether a command is authorized against the ARN of a harness at all: the service reference lists the command actions for a runtime and its endpoint only, and one write-up reports that the harness ARN is accepted (the catalog's open point command-on-harness-arn), so the first hop is conditional"
         },
         "terraform": {
           "value": "conditional",
@@ -138,10 +138,20 @@
       "why": "the harness declares no environment, and the condition is defined for runtimes",
       "resource": "research_harness",
       "condition": "runtime.public_network"
+    },
+    {
+      "what": "the path as definite",
+      "why": "that a command is authorized against the ARN of a harness rests on one write-up and not on the service reference; until the live lab has run it, the hop is conditional in both dialects",
+      "entry": "coordinator_runtime",
+      "capability": "secrets.read",
+      "facts": [
+        "research.beyondtrust.existing-resource-permissions",
+        "iam.agentcore.runtime-exec"
+      ]
     }
   ],
   "notes": [
-    "That InvokeAgentRuntimeCommand works against a harness ARN rests on the BeyondTrust write-up alone: AWS's service reference scopes the action to runtimes and their endpoints. The certainty above is about the policy and the template; whether the service accepts the call is for the capability catalog to mark (docs-derived until the live lab proves it).",
+    "That InvokeAgentRuntimeCommand works against a harness ARN rests on the BeyondTrust write-up alone: AWS's service reference scopes the action to runtimes and their endpoints. The capability catalog marks it as an open point (command-on-harness-arn), and a reach that rests on an open point is conditional: never definite and never absent.",
     "The grant names the harness ARN and its harness-endpoint ARNs, as runtime_exec names a runtime and its endpoints, so the path does not depend on whether the endpoint is authorized separately.",
     "The harness is an entry of its own. Its role reaches only what is named by reference, so it yields no path."
   ]

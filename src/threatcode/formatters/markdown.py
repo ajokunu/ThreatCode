@@ -12,6 +12,7 @@ from threatcode.models.threat import (
     AttackPath,
     GrantEvidence,
     PathAssumption,
+    PathHop,
     ReachCertainty,
     Threat,
     ThreatSource,
@@ -178,7 +179,7 @@ def _attack_path(threat_id: str, path: AttackPath) -> list[str]:
                     _escape_md(hop.kind.value),
                     _code(hop.capability, in_table=True),
                     hop.certainty.value,
-                    "; ".join(_grant_sentence(grant) for grant in hop.evidence),
+                    _allowed_by(hop),
                 )
                 for number, hop in enumerate(path.hops, start=1)
             ),
@@ -204,6 +205,13 @@ def _assumptions(path: AttackPath) -> list[PathAssumption]:
             for assumption in grant.assumptions:
                 found.setdefault(assumption)
     return list(found)
+
+
+def _allowed_by(hop: PathHop) -> str:
+    """What a hop rests on, in a table cell: its grants, or that it needs none."""
+    if hop.open_access is not None:
+        return f"No grant is needed: {_escape_md(hop.open_access.text)}"
+    return "; ".join(_grant_sentence(grant) for grant in hop.evidence)
 
 
 def _grant_sentence(grant: GrantEvidence) -> str:
