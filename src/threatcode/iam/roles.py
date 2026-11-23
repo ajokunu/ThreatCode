@@ -818,7 +818,8 @@ def policy_label(holder: str, attribute: Sequence[str | int]) -> str:
 
 # The most alternatives a policy lists (RolePolicy.alternatives): the ways the conditions
 # of the template inside one document can fall. Each is one more document to read, and
-# their number is the product of the options of every choice in it.
+# their number is that of the assignments of true and false to the named conditions in
+# it, times the options of every choice without a name (threatcode.iam.documents._ways).
 MAX_ALTERNATIVES: Final = 64
 
 
@@ -857,13 +858,14 @@ class RolePolicy:
     template (``Fn::If``) inside it can fall, for a fact that is about one document as
     it is deployed: such a fact holds for certain when it holds in each of them, and
     is certainly absent when it holds in none. ``document`` is what the evaluator
-    takes, the one policy that says what may and what must hold over them. The
-    conditions are taken to fall independently of each other, which may list ways the
-    template cannot take, never fewer than it can: what holds in every listed way holds
-    in every real one. An alternative is read as ``document`` is, without the marks a
-    choice puts on it; one that AWS would refuse, or that cannot be read, is an
-    ``OpaquePolicy``, and one in which the attribute is not set is a ``Policy``
-    without statements. ``each_way`` reads the field:
+    takes, the one policy that says what may and what must hold over them. Every
+    choice on one named condition falls the same way in a way (``ir.Choice.condition``);
+    two conditions, and choices without a name, are taken to fall independently of each
+    other, which may list ways the template cannot take, never fewer than it can: what
+    holds in every listed way holds in every real one. An alternative is read as
+    ``document`` is, without the marks a choice puts on it; one that AWS would refuse,
+    or that cannot be read, is an ``OpaquePolicy``, and one in which the attribute is
+    not set is a ``Policy`` without statements. ``each_way`` reads the field:
 
     - empty, with ``too_many_ways`` False: no condition decides anything in the
       document, which is then its only alternative (this is also so for an opaque
@@ -1019,8 +1021,8 @@ class RoleModel:
 
     ``managed_ways`` is for a role whose own list of managed policy ARNs a condition of
     the template decides (``Fn::If`` around a member or the list): the ARNs, as known
-    text, that the list holds in each way the conditions can fall, taken as independent
-    of each other; empty when none decides, or when the ways are more than
+    text, that the list holds in each way the conditions can fall, as
+    ``RolePolicy.alternatives`` counts them; empty when none decides, or when the ways are more than
     ``MAX_ALTERNATIVES``. An ARN that every way holds is attached for certain; one that
     only some do is attached under the condition, which its policy in ``identity``
     rests on.

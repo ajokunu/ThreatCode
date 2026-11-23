@@ -269,12 +269,13 @@ class TestIf:
             (
                 Scalar((_conditional(BUCKET_ARN),)),
                 Scalar((NodeAttribute("Queue", "", Access.REF, Certainty.CONDITIONAL),)),
-            )
+            ),
+            "IsProd",
         )
 
     def test_a_no_value_branch_is_an_option_of_none(self) -> None:
         value = {"Fn::If": ["IsProd", "set", {"Ref": "AWS::NoValue"}]}
-        assert _resolve(value) == Choice((text_scalar("set"), None))
+        assert _resolve(value) == Choice((text_scalar("set"), None), "IsProd")
 
     def test_two_no_value_branches_leave_the_property_unset(self) -> None:
         value = {"Fn::If": ["IsProd", {"Ref": "AWS::NoValue"}, {"Ref": "AWS::NoValue"}]}
@@ -282,7 +283,23 @@ class TestIf:
 
     def test_nested_ifs_are_one_choice(self) -> None:
         value = {"Fn::If": ["A", "x", {"Fn::If": ["B", "y", "z"]}]}
+        # Of its own: one condition does not decide it (ir.Choice.condition)
         assert _resolve(value) == Choice((text_scalar("x"), text_scalar("y"), text_scalar("z")))
+
+    def test_a_choice_names_its_condition_where_the_condition_alone_decides(self) -> None:
+        """The true branch first, then the false one: the order the condition picks in."""
+        assert _resolve({"Fn::If": ["A", "x", "y"]}) == Choice(
+            (text_scalar("x"), text_scalar("y")), "A"
+        )
+        assert _resolve({"Fn::If": ["A", "y", "x"]}) == Choice(
+            (text_scalar("y"), text_scalar("x")), "A"
+        )
+        # Equal branches, a nested choice and a name that is no text are choices of their own
+        assert _resolve({"Fn::If": ["A", "x", "x"]}) == Choice((text_scalar("x"),))
+        nested = _resolve({"Fn::If": ["A", {"Fn::If": ["B", "x", "y"]}, "z"]})
+        assert isinstance(nested, Choice) and nested.condition == ""
+        unnamed = _resolve({"Fn::If": [{"Ref": "P"}, "x", "y"]})
+        assert isinstance(unnamed, Choice) and unnamed.condition == ""
 
     def test_an_if_inside_a_join_gives_one_scalar_per_branch(self) -> None:
         value = {
@@ -459,7 +476,8 @@ class TestPolicyDocumentsInProperties:
         role = _resource(policies, "AppRole")
         resource = role.attribute("Policies.0.PolicyDocument.Statement.1.Resource")
         queue = NodeAttribute("JobsQueue", "Arn", Access.GET_ATT, Certainty.CONDITIONAL)
-        assert resource == Choice((Scalar((queue,)), None))
+        assert isinstance(resource, Choice) and resource.condition
+        assert resource == Choice((Scalar((queue,)), None), resource.condition)
         assert elements(resource) == (Element(Scalar((queue,)), False),)
 
     def test_a_policy_document_under_a_condition_is_a_choice_of_documents(self) -> None:

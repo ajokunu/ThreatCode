@@ -38,8 +38,9 @@ What is refused
 - a key that is neither form, or that is given twice;
 - a key in the account ``aws``: an AWS managed policy is never overridden, the
   vendored document or its absence decides (``threatcode.agentcore.snapshots``);
-- a file that cannot be read, is larger than ``MAX_FILE_BYTES``, or is not a policy
-  document AWS takes as a managed policy. The text goes through the same checked
+- a file that cannot be read, that is not a regular file once a symlink is followed
+  (a FIFO, a device, a directory), that is larger than ``MAX_FILE_BYTES``, or that is
+  not a policy document AWS takes as a managed policy. The text goes through the same checked
   loading and parsing as a policy document a template holds as JSON text
   (``threatcode.iam.policy.load_policy``: the decoder of JSON inside the input,
   duplicate keys refused, the size caps of the evaluator), and a managed policy holds
@@ -59,11 +60,12 @@ it would look for an AWS managed policy.
 
 from __future__ import annotations
 
+import os
 import re
+import stat
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from os import PathLike
-from pathlib import Path
 from typing import Final
 
 from threatcode.exceptions import ThreatCodeError
@@ -177,20 +179,61 @@ def parse_key(text: str) -> PolicyKey:
     return PolicyKey(text, found["path"] or "/", found["name"])
 
 
+# Opened without waiting for a writer: a FIFO is then refused at once, not read
+_OPEN_FLAGS: Final = (
+    os.O_RDONLY
+    | getattr(os, "O_NONBLOCK", 0)
+    | getattr(os, "O_CLOEXEC", 0)
+    | getattr(os, "O_BINARY", 0)
+)
+
+
+def _read_capped(source: str) -> bytes:
+    """The bytes of a regular file of at most ``MAX_FILE_BYTES``; else ``SuppliedPolicyError``.
+
+    The file is opened first and what was opened is checked, so that nothing can be
+    swapped in between: a symlink is followed, and what it leads to must be a regular
+    file, not a FIFO, a device, a socket or a directory. Whatever the size the file
+    system reports, no more than one byte past the cap is read: a file that grows while
+    it is read is refused as one over the cap.
+    """
+    descriptor = os.open(source, _OPEN_FLAGS)
+    try:
+        regular = stat.S_ISREG(os.fstat(descriptor).st_mode)
+    except OSError:
+        os.close(descriptor)
+        raise
+    if not regular:
+        os.close(descriptor)
+        raise SuppliedPolicyError(
+            f"{source} is not a regular file; a policy document is read from a file"
+        )
+    with os.fdopen(descriptor, "rb", buffering=0) as handle:
+        chunks: list[bytes] = []
+        held = 0
+        while held <= MAX_FILE_BYTES:
+            chunk = handle.read(MAX_FILE_BYTES + 1 - held)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            held += len(chunk)
+    if held > MAX_FILE_BYTES:
+        raise SuppliedPolicyError(
+            f"{source} is over {MAX_FILE_BYTES} bytes; a policy document is read up to "
+            f"{MAX_FILE_BYTES}"
+        )
+    return b"".join(chunks)
+
+
 def _load(key: PolicyKey, file: str | PathLike[str]) -> SuppliedPolicy:
-    path = Path(file)
     source = str(file)
     try:
-        size = path.stat().st_size
-        if size > MAX_FILE_BYTES:
-            raise SuppliedPolicyError(
-                f"{source} is {size} bytes; a policy document is read up to {MAX_FILE_BYTES}"
-            )
         # utf-8-sig drops a byte order mark, as the input files are read
-        text = path.read_text(encoding="utf-8-sig")
+        text = _read_capped(os.fspath(file)).decode("utf-8-sig")
     except SuppliedPolicyError:
         raise
-    except (OSError, UnicodeDecodeError) as error:
+    except (OSError, UnicodeDecodeError, RuntimeError) as error:
+        # RuntimeError: a symlink loop, where Python 3.10 resolves a path
         raise SuppliedPolicyError(f"{source} cannot be read: {error}") from error
     document = load_policy(text, source=key.text)
     if isinstance(document, OpaquePolicy):

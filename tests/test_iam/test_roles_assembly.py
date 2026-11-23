@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -2524,6 +2525,181 @@ class TestWhetherTheInputHoldsAnUnreadableDocument:
         assert isinstance(role.trust.document, iam.OpaquePolicy)
         assert not role.trust.stated
         assert reasons(role) == {NotEvaluableReason.TRUST_POLICY_OPAQUE}
+
+    @pytest.mark.parametrize("where", ["Statement", "Action"])
+    def test_a_refused_document_with_an_open_list_keeps_its_reason(self, where: str) -> None:
+        """An open list may hold what AWS takes, so the refusal is not the input's own.
+
+        The same document with the list closed is the input's (``_refused_as_stated``).
+        """
+        refused = parse_policy_json(json.dumps(_trust_with(Effect="Maybe")))
+        assert isinstance(refused, ir.MapValue)
+        rest = ir.Scalar((ir.Unknown(ir.UnknownReason.TRANSFORM, "Transform"),))
+
+        def opened(value: ir.Value, open_it: bool) -> ir.Value:
+            if isinstance(value, ir.MapValue):
+                return ir.MapValue(
+                    tuple((key, opened(child, open_it)) for key, child in value.entries),
+                    value.rest,
+                )
+            if isinstance(value, ir.ListValue):
+                items = tuple(opened(item, open_it) for item in value.items)
+                return ir.ListValue(items, rest if open_it else value.rest)
+            return value
+
+        def trust_of(open_it: bool) -> RoleModel:
+            document = opened(refused, False)
+            if where == "Statement":
+                document = opened(refused, open_it)
+            else:
+                (statement,) = refused.get("Statement").items  # type: ignore[union-attr]
+                assert isinstance(statement, ir.MapValue)
+                action = ir.ListValue((statement.get("Action"),), rest if open_it else None)  # type: ignore[arg-type]
+                changed = ir.MapValue(
+                    tuple(
+                        (key, action if key == "Action" else child)
+                        for key, child in statement.entries
+                    )
+                )
+                document = ir.MapValue(
+                    tuple(
+                        (key, ir.ListValue((changed,)) if key == "Statement" else child)
+                        for key, child in refused.entries
+                    )
+                )
+            role = ir.MapValue((("AssumeRolePolicyDocument", document),))
+            return model(graph_of(resource("aws_iam_role", "Role", resolved=role)))
+
+        closed, open_one = trust_of(False), trust_of(True)
+        assert closed.trust.stated
+        assert reasons(closed) == {NotEvaluableReason.POLICY_UNREADABLE}
+        assert isinstance(open_one.trust.document, iam.OpaquePolicy)
+        assert not open_one.trust.stated
+        assert reasons(open_one) == {NotEvaluableReason.TRUST_POLICY_OPAQUE}
+
+    def test_a_policy_known_to_hold_no_deny_is_never_the_inputs_refusal(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``read_policy`` marks no ``allow_only`` policy as stated, whatever the input holds.
+
+        Such a policy stands for one the input names and does not show (an AWS managed
+        policy the index lists without a Deny), so an unreadable document beside it is
+        not what it is.
+        """
+        from threatcode.iam import assembly as iam_assembly
+
+        graph = template_graph({"Role": cfn_role(AssumeRolePolicyDocument="this is not json")})
+        node = graph.get_node("Role")
+        assert node is not None
+        path = ("AssumeRolePolicyDocument",)
+        assert iam_assembly.read_policy(node, path, graph).stated
+        real = iam_assembly.role_policy
+
+        def allow_only(*args: Any) -> Any:
+            found = real(*args)
+            return replace(found, document=OpaquePolicy("listed", found.label, allow_only=True))
+
+        monkeypatch.setattr(iam_assembly, "role_policy", allow_only)
+        assert not iam_assembly.read_policy(node, path, graph).stated
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            allow(5),
+            allow(["s3:GetObject", 5]),
+            allow(True),
+            allow("s3:GetObject", 7),
+            allow("s3:GetObject", [True]),
+            allow("s3:GetObject", 1.5),
+            {"Effect": "Allow", "NotAction": 5, "Resource": "*"},
+            {"Effect": "Allow", "Action": "s3:GetObject", "NotResource": 5},
+            allow("s3:GetObject", Sid=True),
+            allow("s3:GetObject", Sid=1.5),
+            allow("s3:GetObject", Sid=12),
+            allow("s3:GetObject", Condition=5),
+            allow("s3:GetObject", Condition="x"),
+            allow("s3:GetObject", Condition={"StringEquals": 5}),
+            allow("s3:GetObject", Condition={"StringEquals": "aws:SourceAccount"}),
+        ],
+        ids=[
+            "action-number",
+            "action-list-member-number",
+            "action-boolean",
+            "resource-number",
+            "resource-list-member-boolean",
+            "resource-float",
+            "not-action-number",
+            "not-resource-number",
+            "sid-boolean",
+            "sid-float",
+            "sid-integer",
+            "condition-number",
+            "condition-text",
+            "operator-number",
+            "operator-text",
+        ],
+    )
+    @pytest.mark.parametrize("form", ["json", "yaml"])
+    def test_a_value_of_the_wrong_type_is_the_inputs_refusal(
+        self, statement: dict[str, Any], form: str, tmp_path: Path
+    ) -> None:
+        """IAM refuses a number or a boolean where it takes a string, as the parser does.
+
+        Once references are followed ``5`` and ``"5"`` read the same, so the document
+        is judged as the input writes it. Before, ``"Action": 5`` was read as the action
+        ``5``: the path disappeared and nothing said so.
+        """
+        resources = {"Role": cfn_role(Policies=[inline(statement)])}
+        if form == "json":
+            graph = template_graph(resources)
+        else:
+            import yaml
+
+            path = tmp_path / "template.yml"
+            text = yaml.safe_dump(
+                {"AWSTemplateFormatVersion": "2010-09-09", "Resources": resources}
+            )
+            path.write_text(text, encoding="utf-8")
+            graph = InfraGraph.from_parsed(detect_and_parse(path))
+
+        role = model(graph)
+        (policy,) = role.identity
+        assert isinstance(policy.document, iam.OpaquePolicy)
+        assert policy.stated
+        assert reasons(role) == {NotEvaluableReason.POLICY_UNREADABLE}
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            allow("s3:GetObject", Condition={"NumericLessThan": {"aws:MultiFactorAuthAge": 3600}}),
+            allow("s3:GetObject", Condition={"Bool": {"aws:SecureTransport": True}}),
+            allow("s3:GetObject", Condition={"StringEquals": {"aws:SourceAccount": [1, 2.5]}}),
+        ],
+        ids=["condition-number", "condition-boolean", "condition-list"],
+    )
+    def test_a_number_where_iam_takes_one_is_read(self, statement: dict[str, Any]) -> None:
+        role = model(template_graph({"Role": cfn_role(Policies=[inline(statement)])}))
+        (policy,) = role.identity
+        assert isinstance(policy.document, Policy)
+        assert reasons(role) == set()
+
+    def test_an_account_id_written_as_a_number_is_a_principal(self) -> None:
+        trusting = {
+            "Version": "2012-10-17",
+            "Statement": [
+                {"Effect": "Allow", "Principal": {"AWS": 123456789012}, "Action": "sts:AssumeRole"}
+            ],
+        }
+        role = model(template_graph({"Role": cfn_role(AssumeRolePolicyDocument=trusting)}))
+        assert isinstance(role.trust.document, Policy)
+        for principal in ({"AWS": True}, {"AWS": [1.5]}, 7):
+            refused = {
+                **trusting,
+                "Statement": [{**trusting["Statement"][0], "Principal": principal}],
+            }
+            role = model(template_graph({"Role": cfn_role(AssumeRolePolicyDocument=refused)}))
+            assert role.trust.stated, principal
+            assert reasons(role) == {NotEvaluableReason.POLICY_UNREADABLE}, principal
 
     def test_an_identity_policy_by_a_parameter_keeps_its_reason(self) -> None:
         graph = template_graph(

@@ -28,6 +28,8 @@ UNKNOWN = "unknown"
 CONDITIONS = {
     "Prod": {"Fn::Equals": [{"Ref": "AWS::Region"}, "us-east-1"]},
     "Large": {"Fn::Equals": [{"Ref": "AWS::AccountId"}, "123456789012"]},
+    # Conditions of their own, as many as it takes to have more ways than are listed
+    **{f"C{n}": {"Fn::Equals": [{"Ref": "AWS::StackName"}, f"s{n}"]} for n in range(8)},
 }
 SERVICE = "bedrock-agentcore.amazonaws.com"
 NO_VALUE = {"Ref": "AWS::NoValue"}
@@ -250,6 +252,92 @@ ALL_ACTIONS_ROWS = [
 ]
 
 
+# One condition used in two places falls the same way in both (ir.Choice.condition)
+CORRELATED_ROWS = [
+    pytest.param(
+        document(allow(when("*", "s3:GetObject")), allow(when("s3:GetObject", "*"))),
+        True,
+        id="two actions, swapped",
+    ),
+    pytest.param(
+        document(when(allow("*"), allow("s3:GetObject")), when(allow("s3:GetObject"), allow("*"))),
+        True,
+        id="two statements, swapped",
+    ),
+    pytest.param(
+        document(allow([when("*", "s3:GetObject")]), allow([when("s3:PutObject", "*")])),
+        True,
+        id="two list members, swapped",
+    ),
+    pytest.param(
+        document(allow(when("*", "s3:GetObject")), allow(when("*", "s3:PutObject"))),
+        UNKNOWN,
+        id="two actions, the same way round",
+    ),
+    pytest.param(
+        document(allow(when("*", "s3:GetObject")), allow(when("s3:GetObject", "*", "Large"))),
+        UNKNOWN,
+        id="two conditions",
+    ),
+    pytest.param(
+        # A choice with a nested one is a choice of its own: no correlation is claimed
+        document(
+            allow(when(when("*", "s3:PutObject", "Large"), "s3:GetObject")),
+            allow(when("s3:GetObject", "*")),
+        ),
+        UNKNOWN,
+        id="a nested choice is its own",
+    ),
+    pytest.param(
+        # Six conditions of their own make 64 ways, as many as are listed
+        document(
+            *(allow(when("s3:GetObject", "s3:PutObject", f"C{n}")) for n in range(6)),
+            allow(when("*", "s3:GetObject")),
+            allow(when("s3:GetObject", "*")),
+        ),
+        UNKNOWN,
+        id="at the cap: seven conditions",
+    ),
+    pytest.param(
+        document(
+            *(allow(when("s3:GetObject", "s3:PutObject", f"C{n}")) for n in range(5)),
+            allow(when("*", "s3:GetObject")),
+            allow(when("s3:GetObject", "*")),
+        ),
+        True,
+        id="at the cap: six conditions",
+    ),
+]
+
+
+@FORMS
+@pytest.mark.parametrize(("policy", "expected"), CORRELATED_ROWS)
+def test_one_condition_falls_the_same_way_wherever_it_is_used(
+    policy: object, expected: object, form: str, tmp_path: Path
+) -> None:
+    resources = {"Role": inline_role(policy)}
+    check(resources, "Role", ALL_ACTIONS_FACT, WILDCARD, expected, form, tmp_path)
+
+
+def test_the_ways_are_the_assignments_of_the_conditions() -> None:
+    """Six conditions are 64 ways, seven are more than are listed, however often used."""
+
+    def ways(count: int, uses: int) -> object:
+        statements = [
+            allow(when("s3:GetObject", "s3:PutObject", f"C{n}"))
+            for n in range(count)
+            for _ in range(uses)
+        ]
+        graph = template_graph({"Role": inline_role(document(*statements))}, Conditions=CONDITIONS)
+        (role,) = graph.roles.roles
+        (policy,) = role.identity
+        return None if policy.too_many_ways else len(policy.alternatives)
+
+    assert ways(1, 5) == 2
+    assert ways(6, 1) == ways(6, 3) == MAX_ALTERNATIVES == 64
+    assert ways(7, 1) is None
+
+
 @FORMS
 @pytest.mark.parametrize(("policy", "expected"), ALL_ACTIONS_ROWS)
 def test_a_wildcard_action_is_a_finding_exactly_when_every_way_has_it(
@@ -286,11 +374,15 @@ def test_two_policies_of_one_role_are_separate_documents(tmp_path: Path) -> None
 
 
 def many_choices() -> list[dict[str, Any]]:
-    """Statements whose choices make more ways than ``MAX_ALTERNATIVES``."""
+    """Statements whose choices make more ways than ``MAX_ALTERNATIVES``.
+
+    Each on a condition of its own: choices on one condition fall the same way, and
+    make two ways however many there are.
+    """
     count = 1
     statements = []
     while count <= MAX_ALTERNATIVES:
-        statements.append(allow(when("s3:GetObject", "s3:PutObject")))
+        statements.append(allow(when("s3:GetObject", "s3:PutObject", f"C{len(statements)}")))
         count *= 2
     return statements
 
@@ -359,6 +451,38 @@ OPEN_TRUST_ROWS = [
         True,
         id="document: nested statements, either way",
     ),
+    pytest.param(
+        trust_of(when(anyone(), service()), when(service(), anyone())),
+        True,
+        id="statements: one condition, swapped",
+    ),
+    pytest.param(
+        trust_of(
+            anyone({"AWS": when("*", "arn:aws:iam::123456789012:root")}),
+            anyone({"AWS": when("arn:aws:iam::123456789012:root", "*")}),
+        ),
+        True,
+        id="members: one condition, swapped",
+    ),
+    pytest.param(
+        trust_of(when(anyone(), service()), when(service(), anyone(), "Large")),
+        UNKNOWN,
+        id="statements: two conditions",
+    ),
+    # A choice of the whole Principal is read like one inside it
+    pytest.param(trust_of(anyone(when("*", "*"))), True, id="principal: * either way"),
+    pytest.param(trust_of(anyone(when("*", {"AWS": "*"}))), True, id="principal: * or AWS *"),
+    pytest.param(
+        trust_of(anyone(when("*", {"Service": "lambda.amazonaws.com"}))),
+        UNKNOWN,
+        id="principal: * one way",
+    ),
+    pytest.param(
+        trust_of(anyone(when({"Service": "lambda.amazonaws.com"}, {"Service": SERVICE}))),
+        False,
+        id="principal: neither way",
+    ),
+    pytest.param(trust_of(anyone(when("*", NO_VALUE))), UNKNOWN, id="principal: * or none"),
 ]
 
 

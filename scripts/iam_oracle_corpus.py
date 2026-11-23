@@ -3475,6 +3475,207 @@ def _generated_bounded_cases(corpus: _Corpus) -> None:
         )
 
 
+def _nowhere_cases(corpus: _Corpus) -> None:
+    """Statements that may allow an action nowhere, and an empty Condition block.
+
+    Added after the boundary recording. An Allow whose NotResource covers every ARN
+    of the action is no grant (``threatcode.iam.grants``): a whole service by prefix,
+    every ARN, and the same beside a plain Allow, which alone grants. One whose
+    patterns cover every bucket asked about but one grants on that one. An empty
+    Condition block, in an identity policy and in a boundary, is a document nothing
+    recorded says AWS takes. The malformed ones put a number or a boolean where IAM
+    takes a string, as ``threatcode.iam.documents`` refuses them in a template.
+    """
+    get, put, _ = S3_OBJECT.actions
+    tokens = list(AC_IDENTITY.actions)
+    whole_service = f"arn:aws:{_AGENTCORE}:*"
+    corpus.probe(
+        "nowhere-not-resource-whole-service",
+        ("not-resource", "agentcore"),
+        [_policy(_statement("Allow", action=tokens, not_resource=whole_service))],
+        AC_IDENTITY,
+        note=f"Allow the token actions NotResource {whole_service}",
+    )
+    corpus.probe(
+        "nowhere-not-resource-every-arn",
+        ("not-resource",),
+        [_policy(_statement("Allow", action=[get, put], not_resource="arn:*"))],
+        S3_OBJECT,
+        note="Allow NotResource arn:*",
+    )
+    corpus.probe(
+        "nowhere-not-resource-every-bucket-but-one",
+        ("not-resource", "arn-wildcard"),
+        [
+            _policy(
+                _statement(
+                    "Allow",
+                    action=[get, put],
+                    not_resource=[_s3("oracle-data-*"), _s3("oracle-l*")],
+                )
+            )
+        ],
+        S3_OBJECT,
+        note="Allow NotResource that leaves out every bucket asked about but oracle-data",
+    )
+    corpus.probe(
+        "nowhere-not-resource-s3-beside-a-plain-allow",
+        ("not-resource", "allow"),
+        [
+            _policy(
+                _statement("Allow", action=[get, put], not_resource="arn:aws:s3:::*"),
+                _allow(get, _DATA),
+            )
+        ],
+        S3_OBJECT,
+        note="Allow NotResource arn:aws:s3:::*, and Allow s3:GetObject on oracle-data/*",
+    )
+    corpus.probe(
+        "nowhere-not-resource-agentcore-beside-a-plain-allow",
+        ("not-resource", "allow", "agentcore"),
+        [
+            _policy(
+                _statement("Allow", action=tokens, not_resource=whole_service),
+                _allow(tokens[1], f"{_DIRECTORY}/workload-identity/agent_a"),
+            )
+        ],
+        AC_IDENTITY,
+        note=f"Allow NotResource {whole_service}, and Allow one token action on agent_a",
+    )
+    empty = _statement("Allow", action=get, resource=_DATA, condition={})
+    corpus.probe(
+        "nowhere-empty-condition-identity",
+        ("condition",),
+        [_policy(empty)],
+        S3_OBJECT,
+        note="Allow s3:GetObject on oracle-data/* with Condition {}",
+    )
+    corpus.probe(
+        "nowhere-empty-condition-boundary",
+        ("condition",),
+        [_policy(_allow([get, put], _DATA))],
+        S3_OBJECT,
+        boundary=_policy(_statement("Allow", action=get, resource="*", condition={})),
+        note="Allow s3:GetObject and PutObject on oracle-data/*, under a boundary that "
+        "allows s3:GetObject with Condition {}",
+    )
+    grant = _allow(get, _DATA)
+    table: tuple[tuple[str, dict[str, object], str], ...] = (
+        ("resource-number", {**grant, "Resource": 7}, "Resource as a number"),
+        (
+            "not-resource-boolean",
+            {"Effect": "Allow", "Action": get, "NotResource": True},
+            ("NotResource as a boolean"),
+        ),
+        ("sid-number", {"Sid": 12, **grant}, "Sid as a number"),
+        ("sid-boolean", {"Sid": True, **grant}, "Sid as a boolean"),
+        (
+            "condition-operator-number",
+            {**grant, "Condition": {"StringEquals": 5}},
+            "the keys of a condition operator as a number",
+        ),
+    )
+    for slug, statement, note in table:
+        corpus.add(
+            f"nowhere-malformed-{slug}",
+            ("malformed",),
+            [_document(Version=VERSION_2012, Statement=[statement])],
+            (get,),
+            S3_OBJECT.resources[:2],
+            note=f"not valid: {note}",
+        )
+
+
+def _secure_transport_cases(corpus: _Corpus) -> None:
+    """The Deny that CDK's ``enforceSSL`` writes on a bucket, and its near relatives.
+
+    Each is asked with ``aws:SecureTransport`` given as true, as false and not given.
+    The note of each case says what AWS is expected to answer, so that the recording
+    can contradict it: a ``Bool`` Deny applies only when the key is given and matches,
+    a ``BoolIfExists`` one also when the key is not given.
+    """
+    get = S3_OBJECT.actions[0]
+    bucket = _s3("oracle-data")
+    identity = _policy(_allow(get, _DATA))
+
+    def deny(operator: str, value: object) -> dict[str, object]:
+        return _statement(
+            "Deny",
+            principal="*",
+            action="s3:*",
+            resource=[bucket, _DATA],
+            condition={operator: {"aws:SecureTransport": value}},
+        )
+
+    contexts: tuple[tuple[str, tuple[ContextEntry, ...]], ...] = (
+        ("true", _one("aws:SecureTransport", "boolean", "true")),
+        ("false", _one("aws:SecureTransport", "boolean", "false")),
+        ("none", ()),
+    )
+    # slug, the Deny, where it stands, and for each context whether AWS denies
+    shapes: tuple[tuple[str, dict[str, object], bool, dict[str, bool]], ...] = (
+        ("bucket-bool", deny("Bool", "false"), True, {"true": False, "false": True, "none": False}),
+        (
+            "bucket-bool-json-false",
+            deny("Bool", False),
+            True,
+            {"true": False, "false": True, "none": False},
+        ),
+        (
+            "bucket-bool-if-exists",
+            deny("BoolIfExists", "false"),
+            True,
+            {"true": False, "false": True, "none": True},
+        ),
+        (
+            "bucket-bool-inverted",
+            deny("Bool", "true"),
+            True,
+            {"true": True, "false": False, "none": False},
+        ),
+        (
+            "identity-bool",
+            deny("Bool", "false"),
+            False,
+            {"true": False, "false": True, "none": False},
+        ),
+    )
+    for slug, statement, on_the_bucket, denies in shapes:
+        for supplied, context in contexts:
+            expected = "denied" if denies[supplied] else "allowed"
+            if on_the_bucket:
+                corpus.add(
+                    f"secure-transport-{slug}-{supplied}",
+                    ("deny", "resource-policy", "condition"),
+                    [identity],
+                    (get,),
+                    S3_OBJECT.resources[:2],
+                    note=(
+                        f"bucket policy Deny under {_compact(statement['Condition'])}, identity "
+                        f"Allow s3:GetObject, aws:SecureTransport {supplied}: AWS expected "
+                        f"{expected}"
+                    ),
+                    resource_policy=_policy(statement),
+                    caller_arn=ROLE_CALLER,
+                    resource_owner=OWNER,
+                    context=context,
+                )
+                continue
+            in_identity = {key: value for key, value in statement.items() if key != "Principal"}
+            corpus.add(
+                f"secure-transport-{slug}-{supplied}",
+                ("deny", "condition"),
+                [_policy(_allow(get, _DATA), in_identity)],
+                (get,),
+                S3_OBJECT.resources[:2],
+                note=(
+                    f"identity Deny under {_compact(statement['Condition'])} beside Allow "
+                    f"s3:GetObject, aws:SecureTransport {supplied}: AWS expected {expected}"
+                ),
+                context=context,
+            )
+
+
 def build_corpus() -> list[CaseSpec]:
     """Every case, in the order ``cases.json`` lists them."""
     corpus = _Corpus()
@@ -3501,4 +3702,7 @@ def build_corpus() -> list[CaseSpec]:
     _bounded_variable_cases(corpus)
     _bounded_resource_policy_cases(corpus)
     _generated_bounded_cases(corpus)
+    # Added after the boundary recording; nothing above may come after these
+    _nowhere_cases(corpus)
+    _secure_transport_cases(corpus)
     return corpus.cases

@@ -49,16 +49,21 @@ import pytest
 
 from tests.test_scripts.loading import load_script
 from threatcode.iam import (
+    Binding,
+    Certainty,
     Decision,
     PolicyParseError,
     PolicySet,
     PolicyValue,
+    Premises,
     RoleCaller,
     Tri,
     decide,
+    grants,
     load_policy,
     parse_policy,
 )
+from threatcode.iam.evaluate import PARTITION_REF
 
 oracle = load_script("record_iam_oracle")
 
@@ -131,23 +136,42 @@ _BOUNDARIES = f"{_GUIDE}/access_policies_boundaries.html"
 _ENFORCEMENT = f"{_GUIDE}/reference_policies_evaluation-logic_policy-eval-denyallow.html"
 
 
-def _granted_under_a_boundary(whom: str, *, asked_as_a_user: bool = False) -> str:
-    """Why a resource-policy grant is conditional under a boundary that does not allow it."""
+_FOR_A_ROLE_ARN = (
+    'The IAM User Guide: "Resource-based policies that grant permissions to an IAM role ARN '
+    'are limited by an implicit deny in a permissions boundary or session policy." '
+    f'({_BOUNDARIES}). The only grants it exempts are those made "directly to the IAM user '
+    f'or the session principal that is making the request" ({_ENFORCEMENT}). '
+)
+# Rule 4 of threatcode.iam.evaluate, "Everyone": the sentence on a grant to `*`
+_FOR_EVERYONE = (
+    'The IAM User Guide: "Permissions boundaries and session policies do not limit '
+    "permissions granted using the aws:PrincipalArn condition key with a wildcard(*) in the "
+    'Principal element, unless the identity-based policies contain an explicit deny." '
+    f"({_ENFORCEMENT}). The grant here is to `*` with no aws:PrincipalArn condition, which "
+    "that sentence does not cover, so the guide does not settle it either way. "
+)
+
+
+def _granted_under_a_boundary(
+    whom: str, *, asked_as_a_user: bool = False, to_everyone: bool = False
+) -> str:
+    """Why a resource-policy grant is conditional under a boundary that does not allow it.
+
+    ``to_everyone`` cites the rule for a grant to ``*`` (rule 4 of
+    ``threatcode.iam.evaluate``, "Everyone"); otherwise the rule for a role ARN.
+    """
     reason = (
         f"The simulator allows what a resource policy grants to {whom}, although the "
         "permissions boundary of the caller does not allow the request, and says so with its "
-        "answer (AllowedByPermissionsBoundary is false). The IAM User Guide: "
-        '"Resource-based policies that grant permissions to an IAM role ARN are limited by an '
-        f'implicit deny in a permissions boundary or session policy." ({_BOUNDARIES}). The '
-        'only grants it exempts are those made "directly to the IAM user or the session '
-        f'principal that is making the request" ({_ENFORCEMENT}). '
+        "answer (AllowedByPermissionsBoundary is false). "
     )
+    reason += _FOR_EVERYONE if to_everyone else _FOR_A_ROLE_ARN
     if asked_as_a_user:
         reason += (
             "The simulator was asked as an IAM user, the evaluator is given a role of the same "
-            "name in its place (see documents), and for a role the guide says the grant is "
-            "limited. "
+            "name in its place (see documents)"
         )
+        reason += ". " if to_everyone else ", and for a role the guide says the grant is limited. "
     return reason + (
         "The evaluator takes neither the guide nor the simulator as proven: the grant is kept "
         "in MAY and is conditional."
@@ -201,7 +225,9 @@ EXCEPTIONS: dict[str, str] = {
     "resource-policy-s3-role-boundary-shut-account-root": _granted_under_a_boundary(
         "the account of the role"
     ),
-    "resource-policy-s3-role-boundary-shut-star": _granted_under_a_boundary("everyone"),
+    "resource-policy-s3-role-boundary-shut-star": _granted_under_a_boundary(
+        "everyone", to_everyone=True
+    ),
     "resource-policy-s3-user-boundary-shut-caller": _granted_under_a_boundary(
         "the ARN of the caller", asked_as_a_user=True
     ),
@@ -209,7 +235,7 @@ EXCEPTIONS: dict[str, str] = {
         "the account of the caller", asked_as_a_user=True
     ),
     "resource-policy-s3-user-boundary-shut-star": _granted_under_a_boundary(
-        "everyone", asked_as_a_user=True
+        "everyone", asked_as_a_user=True, to_everyone=True
     ),
     "bounded-not-resource-dynamodb-03": _NOT_RESOURCE_IN_A_BOUNDARY.format(
         same="recorded: arn-dynamodb-29", twin="not-resource-dynamodb-allow-03"
@@ -771,6 +797,24 @@ def test_the_exception_table_names_cases_it_can_apply_to() -> None:
         assert OUTCOMES[case_id].kind == oracle.EVALUATED, f"{case_id}: AWS refused it"
 
 
+def test_a_boundary_row_cites_the_rule_for_whom_the_grant_names() -> None:
+    """A grant to ``*`` cites the rule on ``*``, a grant to a role or account the role ARN rule.
+
+    Rule 4 of ``threatcode.iam.evaluate`` gives a sentence per principal; the row of a
+    grant to everyone citing the sentence about a role ARN was a wrong citation.
+    """
+    for case_id, reason in EXCEPTIONS.items():
+        if "-boundary-shut-" not in case_id:
+            continue
+        statement = json.loads(CASES[case_id].resource_policy)["Statement"][0]
+        if statement["Principal"] == "*":
+            assert "aws:PrincipalArn condition key with a wildcard(*)" in reason, case_id
+            assert "IAM role ARN" not in reason, case_id
+        else:
+            assert "grant permissions to an IAM role ARN" in reason, case_id
+            assert "aws:PrincipalArn" not in reason, case_id
+
+
 def test_every_refusal_of_the_recording_is_one_the_comparison_knows() -> None:
     """Fails when AWS refused a request with a message ``REFUSALS`` does not classify."""
     assert RECORDED is not None, NOT_RECORDED
@@ -780,7 +824,26 @@ def test_every_refusal_of_the_recording_is_one_the_comparison_knows() -> None:
     assert not unknown, f"decide in REFUSALS what these refusals mean: {unknown}"
     # Every message of the table is one AWS gave: the table names nothing made up
     assert {_ITEM_NUMBER.sub("#", o.error_message) for o in refused} == set(REFUSALS)
-    assert (kinds.count(POLICY_REFUSED), kinds.count(REQUEST_REFUSED)) == (42, 9)
+    # 47: the 42 before, and the five nowhere-malformed-* cases of the nowhere round
+    # (Resource a number, NotResource a boolean, Sid a number, Sid a boolean, the keys
+    # of a condition operator a number), each refused as "Policy input list item #
+    # has invalid content"
+    assert (kinds.count(POLICY_REFUSED), kinds.count(REQUEST_REFUSED)) == (47, 9)
+    newly = sorted(
+        outcome.case_id
+        for outcome in refused
+        if CASES[outcome.case_id] in nowhere_round() + list(CASES.values())[NOWHERE_END:]
+    )
+    assert newly == sorted(
+        f"nowhere-malformed-{slug}"
+        for slug in (
+            "resource-number",
+            "not-resource-boolean",
+            "sid-number",
+            "sid-boolean",
+            "condition-operator-number",
+        )
+    )
     # A request the simulator does not take is under a caveat, or names a principal
     # of a type that only a resource policy of some services takes
     for outcome, kind in zip(refused, kinds):
@@ -859,9 +922,13 @@ FIRST_RECORDING = 880
 BOUNDED = ("bounded-", "generated-bounded-")
 
 
+# The number of cases of the second recording, which added the boundary round
+SECOND_RECORDING = 1120
+
+
 def boundary_round() -> list[Any]:
     """The cases that were added for the evaluated permissions boundary."""
-    return list(CASES.values())[FIRST_RECORDING:]
+    return list(CASES.values())[FIRST_RECORDING:SECOND_RECORDING]
 
 
 def _statements(text: str | None) -> list[dict[str, Any]]:
@@ -993,6 +1060,153 @@ class TestThePermissionsBoundaryRound:
         assert len(under_caveat) == 11
         assert all(case.caveat.scope == "exactness" for case in under_caveat)
         assert not any(case.id in EXCEPTIONS for case in rest)
+
+
+# --------------------------------------------------------------------------
+# The cases added when ``grants`` began to hold a statement against the resources
+# of its action (statements that may allow an action nowhere), with an empty
+# Condition block and with values of the wrong type. Like the boundary round, these
+# tests say what the evaluator predicts before AWS has answered.
+
+
+NOWHERE_END = SECOND_RECORDING + 12
+
+
+def nowhere_round() -> list[Any]:
+    """The cases added after the second recording, for statements that allow nowhere."""
+    return list(CASES.values())[SECOND_RECORDING:NOWHERE_END]
+
+
+# Case id -> (probes definite, probes in MAY and out of MUST, probes outside MAY)
+NOWHERE_PREDICTIONS: dict[str, tuple[int, int, int]] = {
+    # Every ARN of the action is excluded: denied everywhere
+    "nowhere-not-resource-whole-service": (0, 0, 6),
+    "nowhere-not-resource-every-arn": (0, 0, 18),
+    # Allowed on the four objects of oracle-data, for both actions, and nowhere else
+    "nowhere-not-resource-every-bucket-but-one": (8, 0, 10),
+    # Only the plain Allow grants: s3:GetObject on the four objects of oracle-data
+    "nowhere-not-resource-s3-beside-a-plain-allow": (4, 0, 14),
+    "nowhere-not-resource-agentcore-beside-a-plain-allow": (1, 0, 5),
+    # An empty Condition block is read as no condition: allowed as without it. Nothing
+    # recorded says that AWS takes such a document; the recording decides
+    "nowhere-empty-condition-identity": (4, 0, 14),
+    "nowhere-empty-condition-boundary": (4, 0, 14),
+    # Refused by IAM, as malformed-action-number is: unreadable, so unknown
+    "nowhere-malformed-resource-number": (0, 2, 0),
+    "nowhere-malformed-not-resource-boolean": (0, 2, 0),
+    # Recorded: IAM refuses a Sid written as a number, and so does the parser now
+    "nowhere-malformed-sid-number": (0, 2, 0),
+    "nowhere-malformed-sid-boolean": (0, 2, 0),
+    "nowhere-malformed-condition-operator-number": (0, 2, 0),
+}
+
+
+class TestTheNowhereRound:
+    def test_the_cases_come_after_the_second_recording(self) -> None:
+        added = nowhere_round()
+        assert [case.id for case in added] == list(NOWHERE_PREDICTIONS)
+        assert all(case.id.startswith("nowhere-") for case in added)
+        others = list(CASES.values())[:SECOND_RECORDING] + list(CASES.values())[NOWHERE_END:]
+        assert not any(case.id.startswith("nowhere-") for case in others)
+
+    @pytest.mark.parametrize("case_id", list(NOWHERE_PREDICTIONS))
+    def test_what_the_evaluator_predicts(self, case_id: str) -> None:
+        """Written down before AWS has answered; a recording that disagrees fails elsewhere."""
+        case = CASES[case_id]
+        found = decisions(case, documents(case))
+        counted = (
+            sum(1 for said in found.values() if said.must),
+            sum(1 for said in found.values() if said.may and not said.must),
+            sum(1 for said in found.values() if not said.may),
+        )
+        assert counted == NOWHERE_PREDICTIONS[case_id]
+        # A plain case is answered definite or not at all, as exactness will ask
+        if is_plain(case) and "malformed" not in case.features:
+            assert counted[1] == 0
+
+    def test_the_static_listing_agrees_with_the_answers(self) -> None:
+        """``grants`` for the statements of a case, held against the resources of the action."""
+        for case_id in (
+            "nowhere-not-resource-whole-service",
+            "nowhere-not-resource-every-arn",
+            "nowhere-not-resource-s3-beside-a-plain-allow",
+            "nowhere-not-resource-agentcore-beside-a-plain-allow",
+            "nowhere-not-resource-every-bucket-but-one",
+        ):
+            case = CASES[case_id]
+            policies = PolicySet(
+                identity=tuple(load_policy(text, source="identity") for text in case.identity)
+            )
+            partition = Premises(bindings=(Binding(PARTITION_REF, "aws"),))
+            for action in case.actions:
+                listed = grants(policies, action, premises=partition)
+                allowed = [
+                    resource
+                    for resource in case.resources
+                    if decide(policies, action, resource).must
+                ]
+                # A statement that allows the action nowhere is not listed, and one that
+                # allows it somewhere is, definite. NotResource arn:aws:s3:::* leaves the
+                # ARNs of S3 access points out, which no probe asks about: unknown
+                certain = [grant for grant in listed if not grant.scope_doubt]
+                assert bool(certain) is bool(allowed), (case_id, action)
+                assert all(grant.certainty is Certainty.DEFINITE for grant in certain), case_id
+                doubted = [grant for grant in listed if grant.scope_doubt]
+                assert all(grant.certainty is Certainty.UNKNOWN for grant in doubted)
+                if doubted:
+                    assert case_id == "nowhere-not-resource-s3-beside-a-plain-allow"
+                    assert action in ("s3:GetObject", "s3:PutObject")
+
+
+# --------------------------------------------------------------------------
+# The Deny CDK's enforceSSL writes on a bucket (Bool aws:SecureTransport false), and
+# its relatives, each asked with the key true, false and not given. The access
+# analysis sets that statement aside; these cases are what the recording settles it
+# by. Case id -> whether AWS is expected to deny s3:GetObject on the two objects.
+SECURE_TRANSPORT_EXPECTED: dict[str, bool] = {
+    # Bool: applies only when the key is given and matches
+    **{
+        f"secure-transport-{shape}-{given}": given == "false"
+        for shape in ("bucket-bool", "bucket-bool-json-false", "identity-bool")
+        for given in ("true", "false", "none")
+    },
+    # BoolIfExists: applies also when the key is not given
+    **{
+        f"secure-transport-bucket-bool-if-exists-{given}": given != "true"
+        for given in ("true", "false", "none")
+    },
+    # The inverted value denies a request that is made over TLS
+    **{
+        f"secure-transport-bucket-bool-inverted-{given}": given == "true"
+        for given in ("true", "false", "none")
+    },
+}
+
+
+class TestTheSecureTransportRound:
+    def test_the_cases_come_after_the_nowhere_round(self) -> None:
+        added = list(CASES.values())[NOWHERE_END:]
+        assert sorted(case.id for case in added) == sorted(SECURE_TRANSPORT_EXPECTED)
+        for case in added:
+            given = case.id.rsplit("-", 1)[1]
+            assert [entry.values for entry in case.context] == (
+                [] if given == "none" else [(given,)]
+            ), case.id
+            assert ("denied" if SECURE_TRANSPORT_EXPECTED[case.id] else "allowed") in case.note
+
+    @pytest.mark.parametrize("case_id", sorted(SECURE_TRANSPORT_EXPECTED))
+    def test_what_the_evaluator_predicts(self, case_id: str) -> None:
+        """Conditions are not evaluated: the Deny may apply, so the Allow is in MAY only.
+
+        MUST is empty and MAY holds both probes, in every context: sound whichever way
+        AWS answers, and complete, since nothing AWS can allow here is outside MAY.
+        """
+        case = CASES[case_id]
+        found = decisions(case, documents(case))
+        assert len(found) == 2
+        for said in found.values():
+            assert said.may and not said.must, case_id
+            assert {grant.certainty for grant in said.grants} == {Certainty.CONDITIONAL}
 
 
 # --------------------------------------------------------------------------
@@ -1295,7 +1509,7 @@ class TestTheMissingRecording:
     def test_the_recording_is_there(self) -> None:
         assert RECORDING_REQUIRED
         assert RECORDED is not None and OUTCOMES is not None, NOT_RECORDED
-        assert len(OUTCOMES) == len(CASES) == 1120, NOT_ALL_RECORDED
+        assert len(OUTCOMES) == len(CASES) == 1147, NOT_ALL_RECORDED
 
     def test_it_is_a_failure_with_the_reason_and_never_a_skip(
         self, monkeypatch: pytest.MonkeyPatch

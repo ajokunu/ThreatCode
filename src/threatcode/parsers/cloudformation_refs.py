@@ -20,7 +20,10 @@ Followed inside the template:
   2026-11-21), so whether the member, its delimiter or the whole value is dropped is
   not known;
 - ``Fn::If``: both branches are kept as a ``Choice`` and their references are marked
-  conditional. Conditions are not evaluated.
+  conditional. Conditions are not evaluated. A choice between two values that are no
+  choice themselves carries the name of its condition (``Choice.condition``), so that
+  two ``Fn::If`` on one condition are known to fall the same way; one with a nested
+  ``Fn::If`` in a branch, or with two equal branches, is a choice of its own.
 
 Not resolvable from the template, so unknown with a reason: template parameters (also
 those with a default, since a deployment can override it), ``Fn::ImportValue``,
@@ -731,14 +734,16 @@ class TemplateResolver:
     def _if(self, argument: object, depth: int) -> Value | None:
         if not (isinstance(argument, (list, tuple)) and len(argument) == 3):
             return Scalar((self._unplaceable(UnknownReason.MALFORMED_INTRINSIC, "Fn::If"),))
-        _condition, when_true, when_false = argument
+        condition, when_true, when_false = argument
         # Each option once. Values keep their hash, so an option is told from the others
         # by one lookup and not by comparing it with each of them: long branches that
         # differ only at their end cost what it costs to resolve them
         options: dict[Value | None, None] = {}
+        nested = False
         for branch in (when_true, when_false):
             option = self._resolve(branch, depth + 1, Certainty.CONDITIONAL)
             # A nested Fn::If adds its options to this one
+            nested = nested or isinstance(option, Choice)
             members = option.options if isinstance(option, Choice) else (option,)
             if not self._budget.spend(len(members)):
                 return self._unknowns.over_budget()
@@ -747,6 +752,11 @@ class TemplateResolver:
         if len(options) == 1 and None in options:
             # AWS::NoValue in both branches
             return absent(Complete.NO_VALUE)
+        if isinstance(condition, str) and condition and not nested and len(options) == 2:
+            # The two branches as they are, in order: the choice is the condition's
+            # (ir.Choice.condition), and another Fn::If on it falls the same way. A
+            # nested one, or two equal branches, is a choice of its own, as before
+            return Choice(tuple(options), condition)
         return Choice(tuple(options))
 
     def _not_evaluated(

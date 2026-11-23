@@ -207,8 +207,10 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from typing import TypeAlias
+from functools import lru_cache
+from typing import Final, TypeAlias
 
+from threatcode.agentcore import snapshots
 from threatcode.iam.match import (
     ArnSet,
     MatchLimitError,
@@ -482,6 +484,12 @@ class Grant:
     ``assumptions`` are the assumptions without which the grant would be
     ``unknown``; with them it is ``conditional``. They are the ones this grant
     needs, so two grants of one answer may name different ones.
+
+    ``scope_doubt`` is set by ``grants`` only: why the scope of the statement may
+    hold no resource that the action can take, which makes the grant ``unknown``
+    (see "Statements that may allow the action nowhere" in ``grants``). Empty when
+    the scope provably holds one, and for every grant of ``decide`` and ``trust``,
+    which are asked about one request.
     """
 
     statement: StatementRef
@@ -496,6 +504,7 @@ class Grant:
     assumptions: tuple[Assumption, ...] = ()
     assumed: bool = False
     boundary: StatementRef | None = None
+    scope_doubt: str = ""
 
     @property
     def wildcard(self) -> bool:
@@ -717,8 +726,51 @@ def grants(
     Each grant carries the statement's resource scope, its conditions and a
     certainty for the scope as a whole. A grant is dropped when its scope is
     empty (``NotResource`` with ``*``: every resource but every resource), when
+    its scope provably holds no resource the action can take (below), when
     an unconditional Deny covers its whole scope, or when the permissions
-    boundary cannot allow any of it. It is capped at ``conditional`` when a Deny may
+    boundary cannot allow any of it.
+
+    Statements that may allow the action nowhere. AWS matches the patterns of a
+    statement against the ARN of the request, and the request of an action names
+    a resource of one of the types the action takes. So a statement grants the
+    action only where its scope holds such a resource: ``NotResource:
+    "arn:aws:bedrock-agentcore:*"`` allows
+    ``bedrock-agentcore:GetWorkloadAccessTokenForUserId`` on no ARN it can be
+    asked for, in the ``aws`` partition. The resource types and their ARN formats
+    are those of the vendored service reference (``threatcode.agentcore.snapshots``),
+    with the partition read as the reference ``PARTITION_REF`` (the partition of
+    the deployment, ``threatcode.iam.roles.PARTITION_REFERENCE``): a binding or an
+    assumption of it is used, and without one the partition is open.
+
+    - A ``NotResource`` statement is a grant as certain as its other elements make
+      it only when it provably leaves a resource of the action out of its patterns:
+      an ARN of one of the formats, with an invented name in each part that names a
+      resource and the region and account open, that no pattern matches under any
+      reading. It is dropped when its patterns provably cover every ARN of each
+      service the formats belong to (``arn:aws:bedrock-agentcore:*``, ``arn:*``):
+      that holds whatever resource types of the service the reference may leave
+      out. Anything in between is ``unknown``, with ``Grant.scope_doubt`` saying
+      why: patterns that cover the action in one partition and not in another, or
+      cover the listed types of a service and not all of it (``arn:aws:s3:::*``
+      leaves the ARNs of S3 access points out).
+    - For an action that the reference lists without a resource type, or does not
+      list, what the request names is not known. The IAM User Guide has a statement
+      write ``"Resource": "*"`` for an action that takes no resource
+      (reference_policies_elements_resource.html) and says nothing of
+      ``NotResource``; the policy simulator cannot be asked without an ARN, so no
+      recording settles it; and ``threatcode.agentcore.capabilities`` has one such
+      action (``ConnectBrowserAutomationStream``) granted on the ARN of a browser. So
+      the statement is a grant as certain as its other elements make it when its
+      patterns provably match neither ``*`` nor an invented ARN of the service the
+      action is named for, and ``unknown`` otherwise.
+    - A ``Resource`` statement written as ARNs is dropped when none of its patterns
+      can match an ARN in the partition, under any reading: one written for
+      another partition than the bound one, where a role cannot reach. Nothing else
+      about it changes. Patterns for resources of another type are not looked at,
+      because the reference is not known to list every type an action takes.
+
+    ``decide`` needs none of this: it is asked about one ARN, and matches the
+    patterns against it. It is capped at ``conditional`` when a Deny may
     apply to part of it, and under a permissions boundary unless one Allow
     statement of the boundary that applies for certain covers the whole
     scope. Pass each pattern of
@@ -969,6 +1021,8 @@ class _World:
 
     __slots__ = (
         "_acts",
+        "_reaches",
+        "_spaces",
         "_scopes",
         "_statements",
         "action",
@@ -1004,6 +1058,10 @@ class _World:
         self._statements: dict[int, tuple[Statement, Statement]] = {}
         self._acts: dict[int, tuple[Statement, Tri]] = {}
         self._scopes: dict[int, tuple[Statement, ArnSet]] = {}
+        # For ``_reach``: the ARN formats of the action as this world reads them, and
+        # the answer for each scope, by what the scope says
+        self._spaces: dict[str, ArnSet] = {}
+        self._reaches: dict[tuple[bool, tuple[PolicyValue, ...]], tuple[Tri, str]] = {}
 
     def value(self, value: PolicyValue, *, pattern: bool) -> PolicyValue:
         """``value`` with the texts of this world in place of its references.
@@ -1456,6 +1514,11 @@ def _grants(world: _World, given: _Documents) -> _Found:
                 # Every resource but every resource is none: the statement allows
                 # nothing (recorded: not-resource-s3-allow-03 is denied on every ARN)
                 continue
+            reach, doubt = _reach(world, statement)
+            if reach is Tri.NO:
+                continue
+            if reach is Tri.MAYBE:
+                certainty = _weakest(certainty, Certainty.UNKNOWN)
             bound: StatementRef | None = None
             through: StatementRef | None = None
             if boundary is not None:
@@ -1475,8 +1538,192 @@ def _grants(world: _World, given: _Documents) -> _Found:
             grant = _grant(world, ref, statement, certainty)
             if through is not None:
                 grant = replace(grant, boundary=through)
+            if doubt:
+                grant = replace(grant, scope_doubt=doubt)
             found.append((_key(ref, position), _capped(grant, tuple(limits)) if limits else grant))
     return found
+
+
+# The reference that stands for the partition of the deployment. It is
+# ``threatcode.iam.roles.PARTITION_REFERENCE``, spelled out here because that
+# module imports this one; a test holds the two to be the same.
+PARTITION_REF: Final = "pseudo:AWS::Partition"
+_PARTITION: Final = Unresolved(PARTITION_REF, 0, True)
+# Region and account of a resource the statement is held against: any of them
+_OPEN_PART: Final = Unresolved("", 0, True)
+_OPEN_PARTS: Final = frozenset({"Region", "Account"})
+# Names for the parts of a format that name a resource, tried in turn: a pattern
+# that happens to match the first may leave the second out
+_INVENTED_NAMES: Final = ("threatcode-witness", "0")
+
+
+@dataclass(frozen=True)
+class _Space:
+    """The ARNs an action can take, from the vendored service reference.
+
+    ``services`` stand for every ARN of a service of the ARN formats, one pattern
+    for each service, in the partition ``_PARTITION``. They hold every ARN the action
+    can take whatever resource types of that service the reference may leave out:
+    the reference lists the command actions of a runtime for the runtime and its
+    endpoint only, and one write-up reports that the ARN of a harness is accepted
+    too (``threatcode.agentcore.capabilities``). Empty for an action without formats.
+
+    ``witnesses`` are requests a ``NotResource`` statement may leave out, in groups: a
+    statement provably leaves a resource of the action out when it matches no member
+    of some group. With formats each group is one ARN of one format, for each invented
+    name: the parts that name a resource hold the name, the region and the account
+    are open. Without formats the request is not known, so a group holds every reading
+    of it: ``*``, which the IAM User Guide has a statement write for an action that
+    takes no resource, and an ARN of the service the action is named for, as
+    ``threatcode.agentcore.capabilities`` has it for ``ConnectBrowserAutomationStream``.
+
+    ``unlisted`` says why the action has no formats; empty when it has.
+    """
+
+    services: tuple[PolicyValue, ...] = ()
+    witnesses: tuple[tuple[PolicyValue, ...], ...] = ()
+    unlisted: str = ""
+
+
+@lru_cache(maxsize=512)
+def _space(action: str) -> _Space:
+    """The resource space of ``action``; see ``grants`` for what it is used for."""
+    prefix = action.split(":", 1)[0]
+    unlisted = f"the vendored service reference does not list {action}"
+    try:
+        scope = snapshots.action_scope(action)
+    except snapshots.SnapshotError:
+        # A service whose reference is not vendored, or a name that is no action
+        scope = None
+    if scope is not None and scope.known and not scope.arn_formats:
+        unlisted = f"the vendored service reference lists no resource type for {action}"
+    if scope is None or not scope.arn_formats:
+        unread = (
+            tuple(
+                (PolicyValue.known("*"), _from_format(f"arn:${{Partition}}:{prefix}:{_ANY}", name))
+                for name in _INVENTED_NAMES
+            )
+            if prefix and prefix != action
+            else ()
+        )
+        return _Space(witnesses=unread, unlisted=unlisted)
+    services = dict.fromkeys(text.split(":")[2] for text in scope.arn_formats)
+    witnesses = tuple(
+        (_from_format(text, name),) for name in _INVENTED_NAMES for text in scope.arn_formats
+    )
+    return _Space(tuple(_any_arn(f":{service}:*") for service in services), witnesses)
+
+
+# The region, account and resource of an ARN of a service, as a format writes them
+_ANY: Final = "${Region}:${Account}:${Resource}"
+
+
+def _any_arn(rest: str) -> PolicyValue:
+    """The pattern ``arn:`` + the partition + ``rest``."""
+    return PolicyValue((Known("arn:"), _PARTITION, Known(rest)))
+
+
+# Every ARN in the partition of the deployment
+_IN_THE_PARTITION: Final = _any_arn(":*")
+
+
+def _from_format(text: str, name: str) -> PolicyValue:
+    """One ARN of an ARN format of the reference.
+
+    ``${Partition}`` becomes ``_PARTITION``, the region and the account are open text
+    without a colon, and every other variable is ``name``.
+    """
+    segments: list[Segment] = []
+    rest = text
+    while True:
+        opening = rest.find("${")
+        closing = rest.find("}", opening + 2) if opening >= 0 else -1
+        if closing < 0:
+            segments.append(Known(rest))
+            break
+        segments.append(Known(rest[:opening]))
+        variable = rest[opening + 2 : closing]
+        if variable == "Partition":
+            segments.append(_PARTITION)
+        elif variable in _OPEN_PARTS:
+            segments.append(_OPEN_PART)
+        else:
+            segments.append(Known(name))
+        rest = rest[closing + 1 :]
+    return PolicyValue(tuple(segment for segment in segments if segment != Known("")))
+
+
+def _written_as_an_arn(pattern: PolicyValue) -> bool:
+    """Whether a pattern is known to begin with ``arn:``."""
+    first = pattern.segments[0] if pattern.segments else None
+    return isinstance(first, Known) and first.text.startswith("arn:")
+
+
+def _reach(world: _World, statement: Statement) -> tuple[Tri, str]:
+    """Whether the scope of an Allow holds a resource the action can take, and if not why.
+
+    ``YES``: provably, or nothing is claimed (a statement without Resource, a
+    ``Resource`` statement that may match an ARN in the partition). ``NO``: provably
+    not. ``MAYBE``: a ``NotResource`` statement that cannot be told either way, with
+    the reason. See ``grants``.
+    """
+    read = world.statement(statement)
+    if read.resources is None:
+        return Tri.YES, ""
+    # Worked out once for each scope, and paid for each time it is asked
+    world.steps.charge()
+    key = (read.not_resource, read.resources)
+    held = world._reaches.get(key)
+    if held is None:
+        held = world._reaches[key] = _reach_of(world, statement, read)
+    return held
+
+
+def _prepared(world: _World, name: str, patterns: Sequence[PolicyValue]) -> ArnSet:
+    """Patterns of the resource space as this world reads them, prepared once."""
+    held = world._spaces.get(name)
+    if held is None:
+        world.steps.charge(len(patterns))
+        held = world._spaces[name] = ArnSet(
+            [world.value(value, pattern=True) for value in patterns], budget=world.steps
+        )
+    return held
+
+
+def _reach_of(world: _World, statement: Statement, read: Statement) -> tuple[Tri, str]:
+    """``_reach`` worked out for one scope."""
+    steps = world.steps
+    resources = read.resources or ()
+    scope = world.scope(statement)
+    if not read.not_resource:
+        if not all(_written_as_an_arn(pattern) for pattern in resources):
+            # Text that is no ARN and not "*" is refused by IAM
+            # (recorded: malformed-resource-not-an-arn); nothing is claimed about it here
+            return Tri.YES, ""
+        partition = _prepared(world, "partition", (_IN_THE_PARTITION,))
+        return (Tri.YES, "") if arn_sets_overlap(scope, partition, budget=steps) else (Tri.NO, "")
+    space = _space(world.action)
+    if space.services and arn_set_covers(
+        scope, _prepared(world, "services", space.services), budget=steps
+    ):
+        return Tri.NO, ""
+    for group in space.witnesses:
+        if all(
+            match_arn(pattern, world.value(witness, pattern=False), not_resource=True, budget=steps)
+            is Tri.NO
+            for witness in group
+            for pattern in resources
+        ):
+            return Tri.YES, ""
+    if space.unlisted:
+        return Tri.MAYBE, (
+            f"{space.unlisted}, and the NotResource patterns may cover what it is asked for"
+        )
+    return Tri.MAYBE, (
+        f"the NotResource patterns may cover every ARN {world.action} takes (in the "
+        "partition of the deployment, where that is not known, or under one reading of "
+        "the wildcards)"
+    )
 
 
 def _scope_limits(

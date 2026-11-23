@@ -33,9 +33,10 @@ the reason, when:
 - a list or a mapping in it is open (a transform may add to it, the resolution budget
   ran out), or a statement is not known;
 - ``Version`` or ``Effect`` depends on a condition of the template, or a ``Not...``
-  element or a ``Principal`` holds a value that does. The union of the options of a
-  choice is what an Allow may grant and what a Deny may take away; for the excluded
-  values of a ``NotAction`` the union says the opposite, so it is not taken;
+  element holds a value that does. The union of the options of a choice is what an
+  Allow may grant and what a Deny may take away; for the excluded values of a
+  ``NotAction`` the union says the opposite, so it is not taken. A ``Principal`` that
+  a condition chooses, as a whole or in part, is read as that union;
 - AWS would refuse it (``threatcode.iam.parse_policy`` says what that is).
 
 Where a statement holds a value that a condition of the template decides (``Fn::If``),
@@ -257,9 +258,8 @@ def holds_choice(value: ir.Value | None) -> bool:
 def ways_of(value: ir.Value | None) -> list[ir.Value | None] | None:
     """``value`` in each way the conditions of the template in it can fall.
 
-    Each way holds no ``Choice``; the conditions are taken as independent of each
-    other, and a way may repeat another. None when there are more than
-    ``MAX_ALTERNATIVES``.
+    Each way holds no ``Choice``, and a way may repeat another; see ``_ways``. None
+    when there are more than ``MAX_ALTERNATIVES``.
     """
     return _ways(value, MAX_ALTERNATIVES)
 
@@ -267,16 +267,70 @@ def ways_of(value: ir.Value | None) -> list[ir.Value | None] | None:
 def _ways(value: ir.Value | None, cap: int) -> list[ir.Value | None] | None:
     """``value`` in each way the choices in it can fall, each with no choice left.
 
-    The choices are taken as independent of each other. An option that is not set
-    (``AWS::NoValue``) leaves the member of a list, or the key of a mapping, out. None
-    when the ways are more than ``cap``.
+    A way is one assignment of true or false to the named conditions the value uses
+    (``ir.Choice.condition``), and in it every choice on one condition falls the same
+    way: ``Fn::If`` on ``C`` with ``*`` first in one statement and with ``*`` second
+    in another gives two ways, each with ``*`` once, not four with one of them
+    without. A choice without a name falls either way whatever the others do. A named
+    condition is taken to be free: one condition built from others (``Fn::And``,
+    ``Fn::Or``, ``Fn::Not``, ``Condition``) is not evaluated, so two conditions are
+    never taken to depend on each other. That gives a way that cannot be deployed at
+    most, never takes one away: a fact that holds in every way holds in every
+    deployment. An option that is not set (``AWS::NoValue``) leaves the member of a
+    list, or the key of a mapping, out. None when the ways are more than ``cap``;
+    the assignments alone count against it, before any choice without a name.
     """
+    names = _conditions(value)
+    if len(names) > 62 or 2 ** len(names) > cap:
+        return None
+    found: list[ir.Value | None] = []
+    for bits in range(2 ** len(names)):
+        # The first condition is true in the first half of the assignments, and so on
+        assignment = {
+            name: not bits >> (len(names) - 1 - place) & 1 for place, name in enumerate(names)
+        }
+        more = _ways_under(value, assignment, cap - len(found))
+        if more is None:
+            return None
+        found.extend(more)
+    return found if len(found) <= cap else None
+
+
+def _conditions(value: ir.Value | None) -> list[str]:
+    """The named conditions of the choices in ``value``, each once, in order of appearance."""
+    names: dict[str, None] = {}
+    stack: list[ir.Value | None] = [value]
+    # A value can hold one part in many places; each is looked into once
+    seen: set[int] = set()
+    while stack:
+        current = stack.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, ir.Choice):
+            if current.condition:
+                names.setdefault(current.condition)
+            stack.extend(reversed(current.options))
+        elif isinstance(current, ir.ListValue):
+            stack.extend(reversed(current.items))
+        elif isinstance(current, ir.MapValue):
+            stack.extend(child for _, child in reversed(current.entries))
+    return list(names)
+
+
+def _ways_under(
+    value: ir.Value | None, assignment: dict[str, bool], cap: int
+) -> list[ir.Value | None] | None:
+    """``value`` in each way its choices can fall with the named ones as ``assignment`` says."""
     if value is None or isinstance(value, ir.Scalar):
         return [value]
     if isinstance(value, ir.Choice):
+        if value.condition in assignment:
+            taken = value.options[0 if assignment[value.condition] else 1]
+            return _ways_under(taken, assignment, cap)
         found: list[ir.Value | None] = []
         for option in value.options:
-            more = _ways(option, cap - len(found))
+            more = _ways_under(option, assignment, cap - len(found))
             if more is None:
                 return None
             found.extend(more)
@@ -284,7 +338,7 @@ def _ways(value: ir.Value | None, cap: int) -> list[ir.Value | None] | None:
     if isinstance(value, ir.ListValue):
         lists: list[tuple[ir.Value, ...]] = [()]
         for item in value.items:
-            choices = _ways(item, cap)
+            choices = _ways_under(item, assignment, cap)
             if choices is None or len(lists) * len(choices) > cap:
                 return None
             lists = [
@@ -295,7 +349,7 @@ def _ways(value: ir.Value | None, cap: int) -> list[ir.Value | None] | None:
         return [ir.ListValue(items, value.rest) for items in lists]
     maps: list[tuple[tuple[str, ir.Value], ...]] = [()]
     for key, child in value.entries:
-        choices = _ways(child, cap)
+        choices = _ways_under(child, assignment, cap)
         if choices is None or len(maps) * len(choices) > cap:
             return None
         maps = [
@@ -388,10 +442,97 @@ def _document(
     if text is not None and isinstance(found, ir_documents.RenderedDocument):
         # The input holds the text: what AWS is given
         return load_policy(text, source=label)
+    refused = _refused_type(_as_written(reading.node.properties, reading.attribute))
+    if refused:
+        raise _UnreadableError(refused)
     parsed = load_policy(_tree(found.document, reading), source=label)
     if isinstance(parsed, OpaquePolicy):
         return parsed
     return _marked(parsed, reading.marked)
+
+
+# Where ``threatcode.iam.policy`` takes a string and nothing else, and where it also
+# takes an account id written as a number
+_STRINGS_ONLY = ("Action", "NotAction", "Resource", "NotResource")
+_PRINCIPALS = ("Principal", "NotPrincipal")
+
+
+def _as_written(properties: object, attribute: AttributePath) -> object:
+    """The document at ``attribute`` as the input writes it, before references are followed.
+
+    None where a step of the path is not a plain mapping or list (an intrinsic function
+    stands there, or the input holds the document as text).
+    """
+    current = properties
+    for step in attribute:
+        position = step if isinstance(step, int) else int(step) if step.isdigit() else None
+        if isinstance(current, dict) and not _intrinsic(current):
+            current = current.get(step)
+        elif isinstance(current, list) and position is not None and position < len(current):
+            current = current[position]
+        else:
+            return None
+    return current
+
+
+def _intrinsic(node: dict[object, object]) -> bool:
+    """Whether a mapping of a template is a call of an intrinsic function, not a value."""
+    if len(node) != 1:
+        return False
+    (key,) = node
+    return isinstance(key, str) and (key == "Ref" or key.startswith("Fn::"))
+
+
+def _number_or_boolean(value: object) -> str:
+    if isinstance(value, bool):
+        return "a boolean"
+    if isinstance(value, (int, float)):
+        return "a number"
+    return ""
+
+
+def _refused_type(document: object) -> str:
+    """Why AWS refuses the document for the type of a value it writes out; empty if not.
+
+    A resolved document holds every plain value as text, so ``5`` and ``"5"`` read the
+    same once references are followed. ``threatcode.iam.policy`` refuses a number or a
+    boolean where IAM takes a string (recorded: malformed-action-number), and this is
+    the same judgement on the document as the input writes it: a number or a boolean as
+    an ``Action``, ``NotAction``, ``Resource`` or ``NotResource`` value, as a principal
+    other than an account id written as a number, or as a ``Sid``.
+    Only what the input writes out is judged; a value an intrinsic function makes is
+    not, and is read as it is now.
+    """
+    if not isinstance(document, dict) or _intrinsic(document):
+        return ""
+    statements = document.get("Statement")
+    listed = statements if isinstance(statements, list) else [statements]
+    for index, statement in enumerate(listed):
+        if not isinstance(statement, dict) or _intrinsic(statement):
+            continue
+        where = f"statement {index}"
+        for key in _STRINGS_ONLY:
+            raw = statement.get(key)
+            for member in raw if isinstance(raw, list) else [raw]:
+                kind = _number_or_boolean(member)
+                if kind:
+                    return f"{where} {key} holds {kind}, expected a string"
+        for key in _PRINCIPALS:
+            raw = statement.get(key)
+            kind = _number_or_boolean(raw)
+            if kind:
+                return f'{where} {key} is {kind}, expected "*" or a mapping'
+            if not isinstance(raw, dict) or _intrinsic(raw):
+                continue
+            for name, entries in raw.items():
+                for member in entries if isinstance(entries, list) else [entries]:
+                    kind = _number_or_boolean(member)
+                    if kind and not (isinstance(member, int) and not isinstance(member, bool)):
+                        return f"{where} {key}.{name} holds {kind}, expected a string"
+        kind = _number_or_boolean(statement.get("Sid"))
+        if kind:
+            return f"{where} Sid is {kind}, expected a string"
+    return ""
 
 
 _ONE_OF_SEVERAL = "one of the documents a condition chooses between"
@@ -551,6 +692,8 @@ def _values(
 def _principal(value: ir.Value, element: str, index: int, reading: _Reading) -> object:
     if isinstance(value, ir.Scalar):
         return _text_or_value(value, reading, index)
+    if isinstance(value, ir.Choice) and element == "Principal":
+        return _principal_choice(value, index, reading)
     if not isinstance(value, ir.MapValue):
         raise _UnreadableError(f"{element} of statement {index} depends on a condition")
     _closed(value, f"{element} of statement {index}")
@@ -561,8 +704,47 @@ def _principal(value: ir.Value, element: str, index: int, reading: _Reading) -> 
     return tree
 
 
+def _principal_choice(choice: ir.Choice, index: int, reading: _Reading) -> object:
+    """A ``Principal`` a condition chooses as a whole: the union of its options.
+
+    As for a choice inside the element (``{"AWS": {"Fn::If": ...}}``), what any option
+    names may be trusted, or denied, and the statement holds only under the condition
+    (``_Reading.chosen``); the ways list each option as it is. ``"*"`` is everyone,
+    which is ``{"AWS": "*"}``. An option that is not set adds nobody. Text other than
+    ``"*"`` in an option is refused by IAM in that way and cannot be put into one
+    union, so the document is not read; neither is a choice of ``NotPrincipal``, whose
+    union says the opposite.
+    """
+    reading.chosen(index)
+    stack: list[ir.Value | None] = [choice]
+    union: dict[str, list[object]] = {}
+    while stack:
+        current = stack.pop()
+        if current is None:
+            continue
+        if isinstance(current, ir.Choice):
+            stack.extend(reversed(current.options))
+            continue
+        if isinstance(current, ir.Scalar) and current.text == "*":
+            union.setdefault("AWS", []).append("*")
+            continue
+        if not isinstance(current, ir.MapValue):
+            raise _UnreadableError(f"Principal of statement {index} depends on a condition")
+        _closed(current, f"Principal of statement {index}")
+        for kind, child in current.entries:
+            position = ValuePosition.PRINCIPAL if kind == "AWS" else ValuePosition.OTHER
+            union.setdefault(kind, []).extend(_values(child, position, "Principal", index, reading))
+    if not union:
+        raise _UnreadableError(f"Principal of statement {index} is set in no way")
+    return union
+
+
 def _condition(value: ir.Value, index: int, reading: _Reading) -> object:
     """A Condition block; one that holds a choice or an open part is not listed at all."""
+    if isinstance(value, ir.Scalar) and value.text is not None:
+        # Text the input writes out where a mapping belongs: AWS refuses it, and the
+        # parser says so (recorded: malformed-condition-list for a list)
+        return value.text
     if not isinstance(value, ir.MapValue):
         # A parameter, a choice: the statement has conditions that are not known
         return PolicyValue.unresolved()
@@ -570,6 +752,10 @@ def _condition(value: ir.Value, index: int, reading: _Reading) -> object:
         return PolicyValue.unresolved()
     tree: dict[str, object] = {}
     for operator, keys in value.entries:
+        if isinstance(keys, ir.Scalar) and keys.text is not None:
+            # The same for the keys of an operator
+            tree[operator] = keys.text
+            continue
         if not isinstance(keys, ir.MapValue) or keys.rest is not None:
             return PolicyValue.unresolved()
         clauses: dict[str, object] = {}

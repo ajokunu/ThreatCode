@@ -939,8 +939,7 @@ def _sid(raw: object, where: str) -> str | None:
         return raw.text
     if isinstance(raw, str):
         return raw
-    if isinstance(raw, int) and not isinstance(raw, bool):
-        return _integer(raw, f"{where} Sid")
+    # A number is refused too (recorded: nowhere-malformed-sid-number)
     raise PolicyParseError(f"{where} Sid is {_describe(raw)}, expected a string")
 
 

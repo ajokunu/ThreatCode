@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import copy
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -202,6 +205,85 @@ class TestFiles:
         binary.write_bytes(b"\xff\xfe\x00")
         with pytest.raises(SuppliedPolicyError, match="cannot be read"):
             SuppliedPolicies.load({NAME: binary})
+
+    def test_a_file_at_the_cap_is_read_and_one_byte_over_is_refused(self, tmp_path: Path) -> None:
+        text = json.dumps(ALLOW_ALL)
+        at_cap = tmp_path / "at-cap.json"
+        at_cap.write_text(text + " " * (MAX_FILE_BYTES - len(text)), encoding="utf-8")
+        assert at_cap.stat().st_size == MAX_FILE_BYTES
+        # Read in full, and then too long for a policy (``load_policy`` has its own cap)
+        with pytest.raises(SuppliedPolicyError, match="is not a policy document: policy text"):
+            SuppliedPolicies.load({NAME: at_cap})
+        over = tmp_path / "over.json"
+        over.write_text(text + " " * (MAX_FILE_BYTES + 1 - len(text)), encoding="utf-8")
+        with pytest.raises(SuppliedPolicyError, match=f"over {MAX_FILE_BYTES} bytes"):
+            SuppliedPolicies.load({NAME: over})
+
+    def test_a_symlink_to_a_file_is_followed(self, tmp_path: Path) -> None:
+        link = tmp_path / "link.json"
+        link.symlink_to(written(tmp_path / "b.json", ALLOW_ALL))
+        (loaded,) = SuppliedPolicies.load({NAME: link}).entries
+        assert isinstance(loaded.document, Policy)
+
+    @pytest.mark.parametrize("kind", ["fifo", "device", "directory", "symlink-loop", "to-fifo"])
+    def test_what_is_no_regular_file_is_refused_at_once(self, tmp_path: Path, kind: str) -> None:
+        """Without waiting for a writer, and without reading past the cap.
+
+        The size the file system reports for a FIFO or a device is no bound: a FIFO
+        was read 3 MB past the cap, and ``/dev/zero`` never ends.
+        """
+        target = tmp_path / "policy"
+        message = "is not a regular file"
+        if kind in ("fifo", "to-fifo"):
+            os.mkfifo(tmp_path / "fifo")
+            target = tmp_path / "fifo"
+            if kind == "to-fifo":
+                target = tmp_path / "link"
+                target.symlink_to(tmp_path / "fifo")
+        elif kind == "device":
+            target = Path("/dev/zero")
+        elif kind == "directory":
+            target = tmp_path
+        else:
+            (tmp_path / "a").symlink_to(tmp_path / "b")
+            (tmp_path / "b").symlink_to(tmp_path / "a")
+            target, message = tmp_path / "a", "cannot be read"
+
+        # In a child process with a deadline: a reader that blocks or never ends fails
+        # the test, and cannot hang the run or fill the memory of the machine
+        script = (
+            "import sys\n"
+            "from threatcode.iam.supplied import SuppliedPolicies, SuppliedPolicyError\n"
+            "try:\n"
+            "    SuppliedPolicies.load({sys.argv[1]: sys.argv[2]})\n"
+            "except SuppliedPolicyError as error:\n"
+            "    print(error)\n"
+        )
+        try:
+            done = subprocess.run(
+                [sys.executable, "-c", script, NAME, str(target)],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            pytest.fail(f"reading {kind} did not end")
+        assert done.returncode == 0, done.stderr
+        assert message in done.stdout, done.stdout
+
+    def test_the_command_line_refuses_it_as_a_usage_error(self, tmp_path: Path) -> None:
+        from click.testing import CliRunner
+
+        from threatcode.cli import cli
+
+        os.mkfifo(tmp_path / "fifo")
+        template = str(FIXTURE / "template.json")
+        done = CliRunner().invoke(
+            cli, ["scan", template, "--no-llm", "--managed-policy", f"{NAME}={tmp_path / 'fifo'}"]
+        )
+        assert done.exit_code == 2, done.output
+        assert "is not a regular file" in done.output
 
     def test_pairs_split_at_the_last_equals_sign(self, tmp_path: Path) -> None:
         path = written(tmp_path / "b.json", ALLOW_ALL)

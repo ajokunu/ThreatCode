@@ -509,12 +509,24 @@ class Choice:
 
     ``None`` as an option means that the property is not set in that case
     (``AWS::NoValue``). Node attributes inside an option carry conditional certainty.
+
+    ``condition`` names what decides, where one named condition does: then there
+    are exactly two options, the value when the condition is true and the value
+    when it is false, in that order, and every choice with the same name is decided
+    by the same condition, so that it falls the same way in all of them (a
+    CloudFormation ``Fn::If``). Empty, the default, means a choice of its own: it
+    may fall either way, whatever any other choice does.
     """
 
     options: tuple[Value | None, ...]
+    condition: str = ""
+
+    def __post_init__(self) -> None:
+        if self.condition and len(self.options) != 2:
+            raise ValueError("a choice a named condition decides has two options")
 
     def __hash__(self) -> int:
-        return _hash_once(self, (Choice, self.options))
+        return _hash_once(self, (Choice, self.options, self.condition))
 
 
 Value = Scalar | ListValue | MapValue | Choice
