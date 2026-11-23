@@ -899,11 +899,6 @@ EMPTY_INPUTS: list[tuple[str, str, str]] = [
         '{"format_version": "1.2", "planned_values": {"root_module": {}}}',
         "a Terraform plan",
     ),
-    (
-        "template.json",
-        '{"AWSTemplateFormatVersion": "2010-09-09", "Resources": {"Note": "not a resource"}}',
-        "a CloudFormation template",
-    ),
     (".mcp.json", '{"mcpServers": {}}', "an MCP client config"),
     ("requirements.txt", "# nothing pinned yet\n", "a lockfile"),
 ]

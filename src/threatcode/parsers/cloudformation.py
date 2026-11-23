@@ -13,7 +13,13 @@ from threatcode.agentcore.normalize import (  # stream NORMALIZE
     resolved_without_facts,
 )
 from threatcode.exceptions import ParseError
-from threatcode.ir._build import Complete, budget_for, collect_references, whole_unknown
+from threatcode.ir._build import (
+    Complete,
+    Unknowns,
+    budget_for,
+    collect_references,
+    whole_unknown,
+)
 from threatcode.ir.values import Certainty, Gap, GapReason, MapValue, UnknownReason
 from threatcode.parsers.base import BaseParser, ParsedOutput, ParsedResource
 from threatcode.parsers.cloudformation_refs import (
@@ -95,7 +101,21 @@ class CloudFormationParser(BaseParser):
                 # for the resources is in ``transforms``
                 continue
             if not isinstance(definition, dict):
+                # The template states a resource and it cannot be read: it is unknown as
+                # a whole, as one whose Properties are not a mapping is, and not dropped
                 unreadable.append(str(logical_id))
+                resources.append(
+                    ParsedResource(
+                        resource_type="",
+                        address=str(logical_id),
+                        name=str(logical_id),
+                        provider="aws",
+                        source_location=source_path,
+                        resolved=Unknowns(str(logical_id)).whole(
+                            UnknownReason.MALFORMED_INPUT, "the entry of Resources is not a mapping"
+                        ),
+                    )
+                )
                 continue
 
             cfn_type = definition.get("Type", "")

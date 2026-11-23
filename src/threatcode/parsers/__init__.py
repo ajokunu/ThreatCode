@@ -105,6 +105,17 @@ def detect_and_parse(path: str | Path) -> ParsedOutput:
         e.looks_like = _looks_like(path, content)
         raise
 
+    # A template with no resources is a template, not an unknown format and not a parse
+    # failure: there is nothing in it to analyze. No parser claims the shape that
+    # `cdk synth` writes for an empty stack, and the CloudFormation parser refuses
+    # the others for the same reason, so this is decided before the parsers are tried.
+    if path.suffix in _CFN_EXTENSIONS and is_cloudformation_without_resources(parsed_data):
+        raise NoResourcesError(
+            f"{path.name} is a CloudFormation template with no resources, so there is "
+            "nothing to scan. A stack with no resources, such as an empty CDK stack, "
+            "is written as such a file."
+        )
+
     # Check registered parsers in priority order
     failures: list[str] = []
     for entry in _REGISTRY:
@@ -341,6 +352,58 @@ def _detect_cloudformation(path: Path, content: str, data: Any) -> bool:
     ):
         return True
     return _has_cloudformation_resources(data.get("Resources"))
+
+
+# The sections a CloudFormation template can have at its top level
+_CFN_TEMPLATE_SECTIONS: frozenset[str] = frozenset(
+    {
+        "AWSTemplateFormatVersion",
+        "Description",
+        "Metadata",
+        "Parameters",
+        "Rules",
+        "Mappings",
+        "Conditions",
+        "Transform",
+        "Outputs",
+        "Hooks",
+    }
+)
+
+# The file extensions of the CloudFormation parser (see its registration below)
+_CFN_EXTENSIONS: frozenset[str] = frozenset({".json", ".yml", ".yaml"})
+
+
+def is_cloudformation_without_resources(data: Any) -> bool:
+    """True when ``data`` is a CloudFormation template that holds no resources.
+
+    ``cdk synth`` writes one for a stack with no resources: its standard
+    ``BootstrapVersion`` parameter and ``CheckBootstrapVersion`` rule are in every stack,
+    so the file has only ``Parameters``, ``Rules`` and ``Outputs``.
+
+    The top level must be a mapping whose keys are all sections of a template, with no
+    ``Resources`` key or an empty mapping there, and the document must show that it is a
+    template: it has ``AWSTemplateFormatVersion``, or ``Parameters`` with an entry that
+    is a mapping with a ``Type`` given as text. A document with only ``Description`` is
+    not recognized. Neither is one whose ``Resources`` holds anything, even entries that
+    cannot be read: that is a template with resources that were not analyzed, not a
+    template without any.
+    """
+    if not isinstance(data, dict):
+        return False
+    # Resources is the one section that must hold nothing; it is checked on its own
+    if not all(key == "Resources" or key in _CFN_TEMPLATE_SECTIONS for key in data):
+        return False
+    resources = data.get("Resources")
+    if "Resources" in data and not (isinstance(resources, dict) and not resources):
+        return False
+    if "AWSTemplateFormatVersion" in data:
+        return True
+    parameters = data.get("Parameters")
+    return isinstance(parameters, dict) and any(
+        isinstance(entry, dict) and isinstance(entry.get("Type"), str)
+        for entry in parameters.values()
+    )
 
 
 def _text_looks_like_cloudformation(path: Path, content: str) -> bool:

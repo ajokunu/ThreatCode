@@ -8,7 +8,12 @@ from pathlib import Path
 from typing import Any
 
 from threatcode.constants import LOCKFILE_NAMES
-from threatcode.exceptions import MalformedInputError, ThreatCodeError, UnsupportedFormatError
+from threatcode.exceptions import (
+    MalformedInputError,
+    NoResourcesError,
+    ThreatCodeError,
+    UnsupportedFormatError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -278,7 +283,7 @@ def _scan_misconfigs(
 ) -> dict[str, Any]:
     """Scan IaC files for misconfigurations.
 
-    Every file in ``iac_files`` ends up in exactly one of three places:
+    Every file in ``iac_files`` ends up in exactly one of four places:
 
     - analyzed: its resources are counted and its findings listed;
     - failed: listed under ``failed_files`` with the error. This is every file that was
@@ -286,6 +291,11 @@ def _scan_misconfigs(
       file that could not be read at all, and every file that could not be loaded as
       YAML or JSON while its text looks like such an input (see
       ``MalformedInputError.looks_like``);
+    - without resources: a CloudFormation template that holds no resources, such as the
+      file ``cdk synth`` writes for an empty stack. Nothing in it could have been
+      analyzed, so it is not a failure and does not make the scan incomplete; it is
+      listed under ``templates_without_resources`` and counted in
+      ``iac_templates_without_resources``, both written only when there is such a file;
     - passed over: not an input ThreatCode reads. Every ``.json`` and ``.yml`` file in
       the tree is a candidate, and most of them are not IaC.
 
@@ -337,6 +347,7 @@ def _scan_misconfigs(
 
     all_threats: list[dict[str, Any]] = []
     failed_files: list[dict[str, str]] = []
+    templates_without_resources: list[dict[str, str]] = []
     not_evaluable: list[dict[str, Any]] = []
     not_evaluable_count = 0
     blast_radius: list[dict[str, Any]] = []
@@ -380,6 +391,13 @@ def _scan_misconfigs(
             else:
                 # Decided after the loop, once it is known which charts were analyzed
                 unloadable.append((iac_file, _describe_error(e)))
+            continue
+        except NoResourcesError as e:
+            # detect_and_parse raises it for a CloudFormation template with no resources
+            # only; this scan does not call require_resources. The file was read and
+            # holds nothing to analyze, so it is neither failed nor incomplete.
+            logger.debug("%s is a template with no resources: %s", iac_file, e)
+            templates_without_resources.append({"source_file": str(iac_file)})
             continue
         except UnsupportedFormatError as e:
             # Not an input ThreatCode reads. Every .json and .yml file in the tree is a
@@ -427,6 +445,7 @@ def _scan_misconfigs(
         failed_files.append({"source_file": str(iac_file), "error": error})
 
     failed_files.sort(key=lambda failure: failure["source_file"])
+    templates_without_resources.sort(key=lambda template: template["source_file"])
 
     section: dict[str, Any] = {
         "total_threats": len(all_threats),
@@ -435,6 +454,9 @@ def _scan_misconfigs(
         "iac_files_failed": len(failed_files),
         "failed_files": failed_files,
     }
+    if templates_without_resources:
+        section["iac_templates_without_resources"] = len(templates_without_resources)
+        section["templates_without_resources"] = templates_without_resources
     if not_evaluable:
         section["resources_not_evaluable"] = not_evaluable_count
         section["not_evaluable"] = not_evaluable

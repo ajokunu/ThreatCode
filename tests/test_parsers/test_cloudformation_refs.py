@@ -799,7 +799,12 @@ class TestParserEdges:
             }
         }
         parsed = CloudFormationParser().parse(template)
-        assert [resource.address for resource in parsed.resources] == ["Role"]
+        # The entry is a resource the template states and cannot be read: it is unknown
+        # as a whole, like one whose Properties are not a mapping, and not dropped
+        assert [resource.address for resource in parsed.resources] == ["Odd", "Role"]
+        odd = _resource(parsed, "Odd")
+        assert odd.unresolved is not None
+        assert odd.unresolved.reason is UnknownReason.MALFORMED_INPUT
         assert parsed.metadata["resolution_gaps"] == [
             "Resources holds 1 entries that are not a mapping (the first is Odd): they are "
             "not resources that can be read and were not analyzed"

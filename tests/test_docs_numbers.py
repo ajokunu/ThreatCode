@@ -8,7 +8,7 @@ the check unnoticed.
 
 Numbers inside the ``doc-example`` blocks are checked by ``test_docs_examples.py``, which
 runs the commands and compares the output. A number with no single source in the code is
-not checked here: the four keys of the ``misconfig`` section of ``fs`` and ``repo``, and
+not checked here: the seven optional keys of the ``misconfig`` section of ``fs`` and ``repo``, and
 the three fixtures of the plan paragraph (each is a count of a list the page itself
 names).
 """
