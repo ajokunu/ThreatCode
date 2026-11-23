@@ -262,6 +262,13 @@ The kinds are:
 A Deny that cannot be decided makes a definite answer conditional.
 A resource that the template creates only under a `Condition` makes the hops into it conditional.
 
+### Statements with `NotResource`
+
+An Allow with `NotResource` grants its action on every resource except the ones its patterns name.
+When the patterns cover every ARN the action can take, such as `NotResource: "*"`, the statement grants nothing and no path rests on it.
+When they leave an ARN of the action uncovered, the statement is a grant.
+When ThreatCode cannot tell which of the two holds, because a pattern is built from a parameter, the statement may still grant something, and the reach that rests on it is unknown and not definite.
+
 ### Permissions boundaries
 
 A permissions boundary is one more set of statements that every request of its role must pass, and it grants nothing of its own.
@@ -292,6 +299,8 @@ threatcode scan stack.yml --no-llm --managed-policy tc_aclab_permissions_boundar
   An ARN that leaves anything else open, such as a template parameter, matches no key.
 - An AWS managed policy (`iam::aws:policy/`) is never overridden, and a key for a policy the input defines itself is refused: its document is read from the input.
 - `FILE` is read and parsed as a policy document in a template is, as JSON text with duplicate keys refused and the evaluator's size caps; a file that is not a managed policy AWS takes, or that names a principal, is refused.
+- `FILE` must be a regular file.
+  A directory, a pipe or a device is refused with exit code 2.
 - A key that matches nothing, two keys for one policy, and a name that matches the policy in two accounts the input writes out are errors, with exit code 2.
 - It applies wherever a role names the policy: as its permissions boundary and as an attached managed policy (`ManagedPolicyArns`, `managed_policy_arns`, the `policy_arn` of an attachment).
 
@@ -388,6 +397,8 @@ A few of the facts the rules read follow rules that are easy to get wrong, so th
   A CloudFormation policy that holds an `Fn::If` is read once for every way the choices can fall, up to 64 ways.
   A fact about the role is true or false only when every way gives the same answer, and unknown otherwise.
   A grant of `*` that every branch holds is therefore definite, and one that a single branch holds is not.
+  One condition used twice in a document falls the same way in both places.
+  Two statements that swap the branches of one `Fn::If` have a wildcard in each of the two ways the condition can fall.
 - **Open trust.**
   A trust policy is open when an Allow statement without a `Condition` names everyone for one of the three actions that assume a role: `"Principal": "*"`, `{"AWS": "*"}`, or `{"Federated": "*"}` for web identity and SAML.
   `{"Service": "*"}` is not open trust, because IAM accepts no such service principal.
@@ -423,6 +434,7 @@ A reason belongs to one of two classes.
   A customer managed policy behind `boundary_opaque` or `managed_policy_unknown` can be supplied with `--managed-policy` (see [A policy the input only names](#a-policy-the-input-only-names)).
 
 A policy that is present and cannot be read, such as a trust policy that is not valid JSON, lists its role as not evaluated with the reason `policy_unreadable` and makes the scan incomplete.
+So does a document that holds a value of the wrong type where AWS refuses it, such as a number as a `Sid` or as an `Action`, or null as an `Effect`.
 So does a document that holds a parameter, when AWS would refuse it whatever the parameter is.
 A document whose `Version`, an `Effect` or a whole statement is a parameter keeps the reason of its part, such as `policy_opaque`, because the parameter may be what makes it unreadable.
 A path that depends on such a policy is never dropped without a notice.
@@ -494,6 +506,7 @@ The description of the ATT&CK layer and a line above the legend of the diagram s
   It never says "No threats detected." for a filtered or an incomplete report.
   Text that looks like an `@` mention, such as `@octocat`, is put in a code span, so that it does not notify anyone on GitHub or Bitbucket.
   That has not been checked against a live page of either.
+  A hop that passes a Deny that was set aside (see [Known limits](#known-limits)) gets one line below its table that names the policy and the statement and says why.
 - **Bitbucket.**
   The result is `FAILED` for a high or critical finding, and for an incomplete scan run without `--allow-unanalyzed`.
   With the flag, the gap alone does not fail the result, because the flag says the gap is accepted.
@@ -501,6 +514,7 @@ The description of the ATT&CK layer and a line above the legend of the diagram s
 - **SARIF.**
   A path result has `partialFingerprints.primaryLocationLineHash`, derived from the rule, the entry, the target and the capability.
   GitHub code scanning uses that key to match a result from one scan to the next.
+  The hops of a path are a code flow, and the properties of each hop hold what the JSON shows for it, including `set_aside`.
 - **Diagram.**
   The attack-path panel shows one path.
   It takes the highest severity, then the surest certainty, then the one with more hops.
@@ -537,9 +551,22 @@ Some come from static analysis in general, and some from what has not been built
   They are not evaluated, and the bodies of `when` and `unless` clauses are not read at all: a policy whose forbid of everything sits under a clause gives unknown, and not a definite answer either way.
 - `Condition` blocks in policy statements are not evaluated.
   A grant that rests on one is conditional, and the hop says so.
-- One condition is read, because the caller chooses it: a Deny of a resource policy whose only condition is `Bool` or `BoolIfExists` on `aws:SecureTransport` with the value false applies only to requests not sent over TLS, and whoever controls the agent sends them over TLS, as the AWS SDK does, so the hop names that statement under `set_aside` and keeps its certainty.
+- Conditions of the template (`Fn::If`) are correlated inside one policy document and nowhere else.
+  Two policies that use one condition, and a document-level `Fn::If` beside an inner one on the same condition, are treated as independent.
+  Choices inside `Fn::Join`, `Fn::Sub` or nested ifs are not correlated.
+- Not every wrong type in a policy is checked yet.
+  A number as the `Id`, and null as the `Version` or a `Sid`, are still read.
 - A trust policy that cannot be read does not show that the service can run an agent as its role.
   Every path of the agent, every row of its blast radius and every role-level finding of the role is then conditional and names the trust policy.
+
+**What the analysis takes as given**
+
+- The caller sends its requests over TLS.
+  A Deny in a resource policy whose only condition is `Bool` or `BoolIfExists` on `aws:SecureTransport` with the value false, which is what CDK's `enforceSSL` writes, applies only to requests that are not sent over TLS.
+  Whoever controls the agent sends its requests over TLS, as the AWS SDK does, so the statement is set aside and the hop keeps its certainty.
+  The hop names the statement: under `set_aside` in the JSON, in a line below the hop table in Markdown and in the properties of the hop in SARIF.
+  A Deny with a second key or operator, or with the value true, is left as one that may apply.
+  The same Deny in an identity policy is evaluated like any other Deny with a condition.
 
 **What the catalog assumes**
 
@@ -565,7 +592,7 @@ Some come from static analysis in general, and some from what has not been built
   `AGENTCORE_RESOURCE_POLICY_ANY_PRINCIPAL` still reports the open case as a single-resource finding.
 - A resource policy that the input does not hold is not guessed at.
   That covers a policy on a resource outside the input, a policy another stack attaches, and a policy argument that the provider computes and the plan leaves unknown because the configuration does not assign it.
-  The policy of a Lambda function is not read, because it only ever allows.
+- These resource policies are not read: the permissions of a Lambda function (they only ever allow), S3 access points, the ECR registry policy and the replicas of a DynamoDB global table.
 - A resource policy whose text is put together from references (`Fn::Sub`, `Fn::ToJsonString`, a `jsonencode` over a computed value) cannot be read, so the hop it governs is conditional.
 - A Deny that names one role by reference is known not to apply to another role only where both roles state their names.
   Without names the two ARNs are not known to differ, and the other role's path is conditional.
