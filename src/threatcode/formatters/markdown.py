@@ -212,6 +212,7 @@ def _attack_path(threat_id: str, path: AttackPath) -> list[str]:
             ),
         )
     )
+    lines.extend(_set_aside(path))
     assumptions = _assumptions(path)
     if assumptions:
         lines.append("The path holds when all of this is true:")
@@ -220,6 +221,22 @@ def _attack_path(threat_id: str, path: AttackPath) -> list[str]:
             lines.append(f"- {_escape_md(assumption.text)} ({_code(assumption.subject)})")
         lines.append("")
     return lines
+
+
+def _set_aside(path: AttackPath) -> list[str]:
+    """The Deny statements a hop passes because they take nothing away, one line each.
+
+    The text is the one ``DenySetAside`` carries, the one the JSON report shows. A path
+    with no such statement gets no line, so its report does not change.
+    """
+    lines = [
+        f"- Hop {number}: statement {entry.statement_index}"
+        f"{f' {_code(entry.sid)}' if entry.sid else ''} of {_code(entry.policy)} "
+        f"was set aside. {_escape_md(entry.text)}"
+        for number, hop in enumerate(path.hops, start=1)
+        for entry in hop.set_aside
+    ]
+    return [*lines, ""] if lines else []
 
 
 def _assumptions(path: AttackPath) -> list[PathAssumption]:
