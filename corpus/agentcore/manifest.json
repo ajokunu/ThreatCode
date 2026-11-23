@@ -83,7 +83,7 @@
           ],
           "outcome": {
             "state": "skipped",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "reason": "needs live account: provider awscc validates credentials when it starts",
             "notes": [
@@ -94,7 +94,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -120,7 +120,7 @@
           ],
           "outcome": {
             "state": "skipped",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "reason": "needs live account: provider awscc validates credentials when it starts",
             "notes": [
@@ -131,7 +131,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -157,7 +157,7 @@
           ],
           "outcome": {
             "state": "skipped",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "reason": "needs live account: provider awscc validates credentials when it starts",
             "notes": [
@@ -168,7 +168,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -203,7 +203,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/CheckLegislationStack.template.json",
               "synth/cdk.out/MainBackendStack.template.json",
@@ -218,7 +218,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -238,7 +238,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/RFPAnswers-InferenceStack.template.json",
               "synth/cdk.out/RFPAnswers-IngestionStack.template.json"
@@ -251,7 +251,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -288,7 +288,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/ac-oauth-demo.template.json"
             ],
@@ -300,7 +300,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -335,7 +335,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "cdk synth failed: Error: ENOENT: no such file or directory, open './sdlc-config.yaml'",
             "tools": {
@@ -343,7 +343,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -379,7 +379,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AwsGcpAgentsGateway.template.json",
               "synth/cdk.out/AwsGcpAgentsGeminiProxy.template.json",
@@ -395,7 +395,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -430,7 +430,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCore-AcShellDemo-default.template.json"
             ],
@@ -443,7 +443,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -478,7 +478,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AICMSStack.template.json"
             ],
@@ -491,7 +491,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -527,7 +527,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "cdk synth failed: \"CannotFindAsset\" Cannot find asset at /work/src/backend/dist/lambda",
             "notes": [
@@ -538,7 +538,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -573,7 +573,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/DelegationMeshStack.template.json"
             ],
@@ -582,7 +582,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -617,7 +617,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/NetworkFlowInsight.template.json"
             ],
@@ -626,7 +626,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -645,7 +645,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "health/aws-health-notification-agent/aha_eventbridge_lambda/template.yaml"
             ]
@@ -682,7 +682,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "terraform plan failed: Error: Invalid value for variable",
             "notes": [
@@ -693,7 +693,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -727,7 +727,7 @@
           ],
           "outcome": {
             "state": "skipped",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "reason": "needs live account: data sources data.aws_ecr_image.agent[0]",
             "notes": [
@@ -738,7 +738,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -757,7 +757,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/plan.json"
             ],
@@ -769,7 +769,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -788,7 +788,7 @@
           ],
           "outcome": {
             "state": "skipped",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "reason": "needs live account: data sources data.aws_ecr_image.agent[0]",
             "notes": [
@@ -799,7 +799,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -818,7 +818,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/plan.json"
             ],
@@ -830,7 +830,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -865,7 +865,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "cfn/nested/agentcore-gateway.yaml"
             ]
@@ -886,7 +886,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "cfn/nested/agentcore-target.yaml"
             ]
@@ -925,7 +925,7 @@
           ],
           "outcome": {
             "state": "skipped",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "reason": "needs live account: provider awscc validates credentials when it starts",
             "notes": [
@@ -936,7 +936,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -956,7 +956,7 @@
           ],
           "outcome": {
             "state": "skipped",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "reason": "needs live account: data sources data.aws_ecr_repository.finance_lambda",
             "notes": [
@@ -968,7 +968,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -1003,7 +1003,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/ZmeadAgentCoreStack.template.json",
               "synth/cdk.out/ZmeadStack.template.json"
@@ -1017,7 +1017,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -1053,7 +1053,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/CostOptAgentRuntimeStack.template.json",
               "synth/cdk.out/CostOptApprovalStack.template.json",
@@ -1070,7 +1070,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -1105,7 +1105,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCoreStack.template.json",
               "synth/cdk.out/CoreStack.template.json",
@@ -1120,7 +1120,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -1173,7 +1173,7 @@
           "note": "The checkout was narrowed by hand: the app is at the repository root, which also holds 253 MB of test data and the tests, and the app uses neither.",
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/assembly-dev/devsonicintbackendD5925F9E.template.json",
               "synth/cdk.out/assembly-dev/devsonicintbackendagentcoreruntime065884BD.template.json",
@@ -1192,7 +1192,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -1228,7 +1228,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCore-MediaVideoAgent-default.template.json"
             ],
@@ -1242,7 +1242,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -1278,7 +1278,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/FinancialHealthStack.template.json"
             ],
@@ -1291,7 +1291,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -1326,7 +1326,7 @@
           ],
           "outcome": {
             "state": "skipped",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "reason": "needs context lookups: Context lookups have been disabled. Make sure all necessary context is already in 'cdk.context.json' by running 'cdk synth' on a machine with sufficient AWS credentials and committing the result. Missing context keys: 'availability-zones:account=123456789012:region=us-east-1, cc-api-provider:a [...]",
             "tools": {
@@ -1334,7 +1334,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -1354,7 +1354,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "cdk synth failed: Error: Search requires an explicit 12-digit account: -c account=...",
             "tools": {
@@ -1362,7 +1362,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -1396,7 +1396,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "infra/cloudformation/application/eddie-app.yaml"
             ]
@@ -1433,7 +1433,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/StrandsAuthStack.template.json",
               "synth/cdk.out/StrandsBackendStack.template.json",
@@ -1449,7 +1449,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -1485,7 +1485,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/mfg-ukg-Agent.template.json",
               "synth/cdk.out/mfg-ukg-Bedrock.template.json",
@@ -1502,7 +1502,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -1537,7 +1537,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/XrplAgentCorePoc.template.json"
             ],
@@ -1549,7 +1549,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -1583,7 +1583,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "plant-advisor-backend.yaml"
             ]
@@ -1621,7 +1621,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "cdk synth failed: AgentCore CDK synthesis failed: AgentCore Project Config config file not found at: /work/src/external-agents/adcp/agents/governance/reference-governance/agentcore/a [...]",
             "notes": [
@@ -1632,7 +1632,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -1653,7 +1653,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "cdk synth failed: AgentCore CDK synthesis failed: AgentCore Project Config config file not found at: /work/src/external-agents/adcp/agents/seller/reference-seller/agentcore/agentcore.json",
             "notes": [
@@ -1664,7 +1664,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -1699,7 +1699,7 @@
           ],
           "outcome": {
             "state": "skipped",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "reason": "needs live account: provider awscc validates credentials when it starts",
             "notes": [
@@ -1711,7 +1711,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -1747,7 +1747,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "cdk synth failed: Error: Missing required environment variables. Set:",
             "tools": {
@@ -1755,7 +1755,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -1790,7 +1790,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "cdk synth failed: ImportError: cannot import name 'NagSuppressions' from 'cdk_nag' (/work/venv/lib/python3.11/site-packages/cdk_nag/__init__.py)",
             "notes": [
@@ -1801,7 +1801,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -1836,7 +1836,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCoreStack.template.json",
               "synth/cdk.out/DataStack.template.json",
@@ -1851,7 +1851,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -1886,7 +1886,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/assembly-dev/devliveopsbackendC267ECE0.template.json",
               "synth/cdk.out/assembly-dev/devliveopsfrontend20086AAC.template.json",
@@ -1901,7 +1901,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -1936,7 +1936,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "cdk synth failed: Error: memoryKmsKeyArn is required for stage \"prod\" and was not supplied.",
             "tools": {
@@ -1944,7 +1944,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -1979,7 +1979,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "terraform plan failed: Error: Error in function call | Call to function \"filebase64sha256\" failed: open",
             "tools": {
@@ -1987,7 +1987,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -2024,7 +2024,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "cdk synth failed: ERROR: ADMIN_EMAIL environment variable is required. | Error: ADMIN_E [...]",
             "tools": {
@@ -2032,7 +2032,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -2069,7 +2069,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "cdk synth failed: Error: Missing required CDK context 'cognito_user_pool_id'. Pass it via --context cognito_user_pool_id=<value>.",
             "tools": {
@@ -2077,7 +2077,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -2111,7 +2111,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "infrastructure/browser-tool-stack.yaml"
             ]
@@ -2133,7 +2133,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "infrastructure/gateway-stack.yaml"
             ]
@@ -2172,7 +2172,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/BlueprintAnalyzer.template.json",
               "synth/cdk.out/BlueprintAnalyzerBlueprintAnalyzeramplify19C000D0.nested.template.json",
@@ -2187,7 +2187,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -2222,7 +2222,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/CustomerSupportAssistantStack.template.json",
               "synth/cdk.out/FrontendStack-us-east-1.template.json",
@@ -2237,7 +2237,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -2272,7 +2272,7 @@
           ],
           "outcome": {
             "state": "skipped",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "reason": "needs context lookups: Context lookups have been disabled. Make sure all necessary context is already in 'cdk.context.json' by running 'cdk synth' on a machine with sufficient AWS credentials and committing the result. Missing context keys: 'availability-zones:account=123456789012:region=us-east-1'",
             "tools": {
@@ -2280,7 +2280,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -2320,7 +2320,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "cdk synth failed: npm error code ENOTCACHED | npm error request to https://registry.npmjs.org/xml-naming/-/xml-naming-0.1.0.tgz failed: cache mode is 'only-if-cached' but no cached r [...] || with asset bundling off: \"CannotFindAsset\" Cannot find asset at /work/src/source/js-layers/jwt-layer/build/jwt-layer.zip",
             "notes": [
@@ -2331,7 +2331,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -2366,7 +2366,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/VibeCodingWorkshopBookingAgent.template.json",
               "synth/cdk.out/VibeCodingWorkshopMcpServer.template.json",
@@ -2382,7 +2382,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -2416,7 +2416,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "deployment/core-stack.yaml"
             ]
@@ -2453,7 +2453,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "cdk synth failed: RuntimeError: No AWS account configured: set OUTBOUND_IVR_ACCOUNT_ID, or run cdk through a CLI environment (AWS profile/credentials) that popu [...] || with the documentation account: ValueError: Missing required context value 'agentEmail' (the front desk agent user's login identity -- the password is generated into Secrets Ma [...]",
             "notes": [
@@ -2464,7 +2464,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -2499,7 +2499,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCoreInfraStack.template.json",
               "synth/cdk.out/AgentCoreRuntimeStack.template.json"
@@ -2512,7 +2512,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -2547,7 +2547,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/CallCenterTraining-AgentRuntime.template.json",
               "synth/cdk.out/CallCenterTraining-Core.template.json"
@@ -2560,7 +2560,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -2595,7 +2595,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "cdk synth failed: TSError: ⨯ Unable to compile TypeScript: | ../metrics-utils/lib/solutions-metrics.ts(5,44): erro [...]",
             "tools": {
@@ -2603,7 +2603,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -2638,7 +2638,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "cdk synth failed: AgentCore CDK synthesis failed: No AgentCore project found: no agentcore/agentcore.json in /work/src/src/assets/cdk or any parent directory.",
             "notes": [
@@ -2649,7 +2649,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -2686,7 +2686,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "cdk synth failed: AssertionError [ERR_ASSERTION]: Organization must be specified in context as 'org'",
             "tools": {
@@ -2694,7 +2694,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -2729,7 +2729,7 @@
           ],
           "outcome": {
             "state": "skipped",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "reason": "needs context lookups: Context lookups have been disabled. Make sure all necessary context is already in 'cdk.context.json' by running 'cdk synth' on a machine with sufficient AWS credentials and committing the result. Missing context keys: 'vpc-provider:account=123456789012:filter.isDefault=true:region=us-east-1:re [...]",
             "notes": [
@@ -2740,7 +2740,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -2776,7 +2776,7 @@
           "note": "The checkout was widened by hand to the sample's directory: the app packages directories beside it that the unit rules did not find.",
           "outcome": {
             "state": "skipped",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "reason": "needs context lookups: Context lookups have been disabled. Make sure all necessary context is already in 'cdk.context.json' by running 'cdk synth' on a machine with sufficient AWS credentials and committing the result. Missing context keys: 'availability-zones:account=123456789012:region=us-east-1'",
             "tools": {
@@ -2784,7 +2784,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -2804,7 +2804,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "npm run build failed: bin/cdk.ts(2,32): error TS2307: Cannot find module '../lib/cdk-stack' or its corresponding type declarations. | test/cdk.test.ts(3,32): error TS2307: Cannot find module '../lib/cdk-stack' or its corresponding type declarations.",
             "notes": [
@@ -2816,7 +2816,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -2837,7 +2837,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCore-PrivateIdpKeycloakAgent-default.template.json"
             ],
@@ -2851,7 +2851,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -2871,7 +2871,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCoreCICDStack-dev.template.json"
             ],
@@ -2883,7 +2883,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -2903,7 +2903,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "npm run build failed: bin/cdk.ts(2,32): error TS2307: Cannot find module '../lib/cdk-stack' or its corresponding type declarations. | test/cdk.test.ts(3,32): error TS2307: Cannot find module '../lib/cdk-stack' or its corresponding type declarations.",
             "tools": {
@@ -2911,7 +2911,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -2931,18 +2931,18 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "npm run build failed: bin/cdk.ts(2,32): error TS2307: Cannot find module '../lib/cdk-stack' or its corresponding type declarations. | test/cdk.test.ts(3,32): error TS2307: Cannot find module '../lib/cdk-stack' or its corresponding type declarations.",
             "notes": [
-              "the wheels of the Python agent code the app packages were downloaded ahead: 01-features/07-centralize-and-govern-your-ai-infrastructure/01-gateway/gatewaylabproject/app/aws_docs_agent (3.12), 01-features/07-centralize-and-govern-your-ai-infrastructure/01-gateway/gatewaylabproject/app/labelicitation "
+              "the wheels of the Python agent code the app packages were downloaded ahead: 01-features/07-centralize-and-govern-your-ai-infrastructure/01-gateway/gatewaylabproject/app/aws_docs_agent (3.12), 01-features/07-centralize-and-govern-your-ai-infrastructure/01-gateway/gatewaylabproject/app/labelicitation"
             ],
             "tools": {
               "terraform": "Terraform v1.17.2",
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -2963,7 +2963,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCore-bankingassistant-default.template.json"
             ],
@@ -2977,7 +2977,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -2998,7 +2998,7 @@
           "note": "The checkout was widened by hand to the sample's directory: the app packages directories beside it that the unit rules did not find.",
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCorePaymentsBuyerAgentStack.template.json"
             ],
@@ -3007,7 +3007,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -3028,7 +3028,7 @@
           "note": "The checkout was widened by hand to the sample's directory: the app packages directories beside it that the unit rules did not find.",
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCorePaymentsX402SecureDataAgentStack.template.json"
             ],
@@ -3037,7 +3037,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -3059,7 +3059,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/CdkDataAnalystAssistantAgentcoreStrandsStack.template.json"
             ],
@@ -3071,7 +3071,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -3092,7 +3092,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "npm run build failed: bin/cdk.ts(2,52): error TS2307: Cannot find module '../lib/cdk-stack' or its corresponding type declarations.",
             "notes": [
@@ -3103,7 +3103,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -3123,7 +3123,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/SampleClaudeAgentcoreGateway.template.json"
             ],
@@ -3135,7 +3135,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -3156,7 +3156,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCore-ClaimsAgent-default.template.json"
             ],
@@ -3170,7 +3170,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -3191,7 +3191,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCore-ITIncidentAgent-default.template.json"
             ],
@@ -3205,7 +3205,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -3225,7 +3225,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "npm run build failed: bin/cdk.ts(2,32): error TS2307: Cannot find module '../lib/cdk-stack' or its corresponding type declarations.",
             "notes": [
@@ -3237,7 +3237,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -3257,7 +3257,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/BasicAgentDemo.template.json"
             ],
@@ -3266,7 +3266,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -3286,7 +3286,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/WeatherAgentDemo.template.json"
             ],
@@ -3295,7 +3295,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -3315,7 +3315,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/MCPServerDemo.template.json"
             ],
@@ -3324,7 +3324,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -3344,7 +3344,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/MultiAgentDemo.template.json"
             ],
@@ -3353,7 +3353,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -3378,7 +3378,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "npm install failed: npm error code EBADENGINE | npm error engine Unsupported engine | npm error engine Not compatible with your version of node/npm: knowledge-base-rag-agent@1.0.0 | npm error notsup Not compatible with your version of node/npm: knowledge-base-rag-agent@1.0.0 | npm error notsup Required: {\"node\":\">=24.8.0\",\"npm\":\">=10.0.0\"} | npm error notsup Actual: {\"npm\":\"10.9.9\",\"node\":\"v22.23.5\"}",
             "tools": {
@@ -3386,7 +3386,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -3407,7 +3407,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/supportAgentDemo-AgentCoreStack.template.json",
               "synth/cdk.out/supportAgentDemo-DockerImageStack.template.json"
@@ -3417,7 +3417,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -3439,7 +3439,7 @@
           "note": "The checkout was widened by hand to the sample's directory: the app packages directories beside it that the unit rules did not find.",
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentStack-shopping.template.json"
             ],
@@ -3448,7 +3448,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -3469,7 +3469,7 @@
           "note": "The checkout was widened by hand to the sample's directory: the app packages directories beside it that the unit rules did not find.",
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/CartStack-shopping.template.json",
               "synth/cdk.out/ShoppingStack-shopping.template.json"
@@ -3479,7 +3479,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -3501,7 +3501,7 @@
           "note": "The checkout was widened by hand to the sample's directory: the app packages directories beside it that the unit rules did not find.",
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentStack-travel.template.json"
             ],
@@ -3510,7 +3510,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -3531,7 +3531,7 @@
           "note": "The checkout was widened by hand to the sample's directory: the app packages directories beside it that the unit rules did not find.",
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/CartStack-travel.template.json",
               "synth/cdk.out/ItineraryStack-travel.template.json",
@@ -3542,7 +3542,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -3561,7 +3561,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "01-features/01-harness/01-advanced-examples/06-async-step-function/cloudformation.yaml"
             ]
@@ -3582,7 +3582,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "01-features/03-connect-your-agent-to-anything/02-browser/05-domain-filtering/agentcore-browser-firewall.yaml"
             ]
@@ -3604,7 +3604,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "01-features/03-connect-your-agent-to-anything/02-browser/07-public-browser-private-vpc/cfn-browser.yaml"
             ]
@@ -3626,7 +3626,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "01-features/03-connect-your-agent-to-anything/02-browser/08-vpc-browser-from-vpc/cfn-vpc-browser.yaml"
             ]
@@ -3647,7 +3647,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "01-features/03-connect-your-agent-to-anything/02-browser/10-proxy/agentcore-browser-proxy.yaml"
             ]
@@ -3668,7 +3668,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "02-use-cases/01-conversational-agents/A2A-multi-agent-incident-response/cloudformation/host_agent.yaml"
             ]
@@ -3692,7 +3692,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "02-use-cases/01-conversational-agents/A2A-multi-agent-incident-response/cloudformation/monitoring_agent.yaml"
             ]
@@ -3714,7 +3714,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "02-use-cases/01-conversational-agents/A2A-multi-agent-incident-response/cloudformation/web_search_agent.yaml"
             ]
@@ -3735,7 +3735,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "02-use-cases/01-conversational-agents/customer-support-assistant-vpc/cloudformation/agent-server-stack.yaml"
             ]
@@ -3757,7 +3757,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "02-use-cases/01-conversational-agents/customer-support-assistant-vpc/cloudformation/gateway-stack.yaml"
             ]
@@ -3778,7 +3778,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "02-use-cases/01-conversational-agents/customer-support-assistant-vpc/cloudformation/mcp-server-stack.yaml"
             ]
@@ -3799,7 +3799,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "03-integrations/agentic-frameworks/java_adk/cloudformation/github-source.yaml"
             ]
@@ -3820,7 +3820,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "03-integrations/agentic-frameworks/typescript_mastra/cloudformation/github-source.yaml"
             ]
@@ -3841,7 +3841,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "03-integrations/agents-hosted-outside-runtime/agents-on-ecs/agentic-sales-analyst/deployment/ecs/service.yaml"
             ]
@@ -3862,7 +3862,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "04-infrastructure-as-code/cloudformation/basic-runtime/template.yaml"
             ]
@@ -3886,7 +3886,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "04-infrastructure-as-code/cloudformation/end-to-end-weather-agent/end-to-end-weather-agent.yaml"
             ]
@@ -3907,7 +3907,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "04-infrastructure-as-code/cloudformation/mcp-server-agentcore-runtime/mcp-server-template.yaml"
             ]
@@ -3928,7 +3928,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "04-infrastructure-as-code/cloudformation/multi-agent-runtime/template.yaml"
             ]
@@ -3954,7 +3954,7 @@
           ],
           "outcome": {
             "state": "skipped",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "reason": "needs live account: provider aws checks allowed_account_ids against the account of a real caller",
             "notes": [
@@ -3965,7 +3965,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -3986,7 +3986,7 @@
           ],
           "outcome": {
             "state": "skipped",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "reason": "needs live account: provider aws checks allowed_account_ids against the account of a real caller",
             "notes": [
@@ -3997,7 +3997,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -4016,7 +4016,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/plan.json"
             ],
@@ -4029,7 +4029,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -4051,7 +4051,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/plan.json"
             ],
@@ -4064,7 +4064,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -4083,7 +4083,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/plan.json"
             ],
@@ -4096,7 +4096,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -4115,7 +4115,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/plan.json"
             ],
@@ -4128,7 +4128,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -4148,7 +4148,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/plan.json"
             ],
@@ -4160,7 +4160,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -4190,7 +4190,7 @@
           ],
           "outcome": {
             "state": "skipped",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "reason": "needs live account: provider awscc validates credentials when it starts",
             "notes": [
@@ -4202,7 +4202,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -4237,7 +4237,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "cdk synth failed: ValueError: No stage given: deploy with install_cdk.sh, or pass -c stage [...]",
             "tools": {
@@ -4245,7 +4245,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -4281,7 +4281,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "cdk synth failed: ValueError: COGNITO_DOMAIN_PREFIX is not set. Run `eval \"$(./infra/scripts/dev-prep.sh)\"` in this shell first: it reuses the prefix of an existi [...]",
             "notes": [
@@ -4292,7 +4292,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -4328,7 +4328,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCore-InboundAuthCognito.template.json"
             ],
@@ -4341,7 +4341,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -4362,7 +4362,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCore-OutboundAuthGoogleCal.template.json"
             ],
@@ -4375,7 +4375,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -4395,7 +4395,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCore-AsyncAgent.template.json"
             ],
@@ -4408,7 +4408,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -4428,7 +4428,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCore-BidirectionalEcho.template.json"
             ],
@@ -4441,7 +4441,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -4461,7 +4461,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCore-HostingAgentStrands.template.json"
             ],
@@ -4474,7 +4474,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -4494,7 +4494,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCore-HostingAgentVercelAi.template.json"
             ],
@@ -4507,7 +4507,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -4527,7 +4527,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCore-BrowserStrands.template.json"
             ],
@@ -4540,7 +4540,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -4560,7 +4560,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCore-BrowserVercelAi.template.json"
             ],
@@ -4573,7 +4573,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -4593,7 +4593,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCore-CodeInterpreterStrands.template.json"
             ],
@@ -4606,7 +4606,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -4626,7 +4626,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCore-CodeInterpreterVercelAi.template.json"
             ],
@@ -4639,7 +4639,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -4659,7 +4659,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCore-CustomerSupportAgent.template.json"
             ],
@@ -4672,7 +4672,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -4693,7 +4693,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/AgentCore-DataAnalyzer.template.json"
             ],
@@ -4706,7 +4706,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -4741,7 +4741,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/FAST-stack.template.json"
             ],
@@ -4753,7 +4753,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -4775,7 +4775,7 @@
           ],
           "outcome": {
             "state": "skipped",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "reason": "needs live account: module.backend.aws_dynamodb_table.feedback calls DynamoDB DescribeTable while planning",
             "notes": [
@@ -4787,7 +4787,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -4822,7 +4822,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "terraform plan failed: Error: Invalid function argument",
             "notes": [
@@ -4834,7 +4834,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -4869,7 +4869,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/cdk.out/SageMakerWaMcpAgentCoreStack.template.json"
             ],
@@ -4878,7 +4878,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         },
@@ -4897,7 +4897,7 @@
           ],
           "outcome": {
             "state": "as_is",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "AI-ML/bedrock-production-readiness-advisor/deploy/template.yaml"
             ]
@@ -4935,7 +4935,7 @@
           ],
           "outcome": {
             "state": "synthesized",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [
               "synth/plan.json"
             ],
@@ -4948,7 +4948,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
@@ -4983,7 +4983,7 @@
           ],
           "outcome": {
             "state": "failed",
-            "date": "2026-11-22",
+            "date": "2026-11-23",
             "inputs": [],
             "error": "cdk synth failed: ImportError: cannot import name 'NagSuppressions' from 'cdk_nag' (/work/venv/lib/python3.11/site-packages/cdk_nag/__init__.py)",
             "notes": [
@@ -4994,7 +4994,7 @@
               "aws-cdk": "2.1149.0 (build c3b0413)",
               "node": "v22.23.5",
               "python": "Python 3.11.2",
-              "image": "threatcode-corpus-synth:224e7a706579"
+              "image": "threatcode-corpus-synth:4bc18d9c9a4d"
             }
           }
         }
