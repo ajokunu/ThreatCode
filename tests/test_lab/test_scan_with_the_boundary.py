@@ -11,6 +11,9 @@ deploys anything or calls AWS: it scans the files of the kit.
 from __future__ import annotations
 
 import collections
+import json
+import re
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -138,3 +141,67 @@ def test_the_runbook_gives_the_scan_the_boundary_document() -> None:
     assert "32 threats" in runbook and "12 threats" in runbook
     assert "Scan the plan and not `main.tf`" in runbook
     assert Path(BOUNDARY_FILE).is_file()
+
+
+# Every place where the kit writes a scan command, and what a command of it looks like
+_SCAN_COMMAND = re.compile(r"threatcode\s+scan\b[^\n`]*")
+_SCAN_ARGUMENTS = re.compile(r"""["']threatcode["']\s*,\s*["']scan["']""")
+
+
+def _kit_texts() -> list[Path]:
+    return sorted(
+        path
+        for path in LAB_DIR.rglob("*")
+        if path.is_file()
+        and "__pycache__" not in path.parts
+        and path.suffix in {".md", ".py", ".sh", ".txt", ".json", ".yml", ".tf", ""}
+    )
+
+
+def test_every_scan_command_of_the_kit_sends_nothing_to_a_language_model() -> None:
+    # With an API key in the environment a scan without --no-llm hands its input to a
+    # language model; the lab's inputs are its own templates and a scrubbed plan, but
+    # nothing of a run is to leave the machine that way
+    commands = []
+    for path in _kit_texts():
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for found in _SCAN_COMMAND.finditer(text):
+            commands.append((path.name, found.group(0)))
+            assert "--no-llm" in found.group(0).split(), (path, found.group(0))
+        assert not _SCAN_ARGUMENTS.search(text), f"{path} builds a scan command"
+    runbook = [command for name, command in commands if name == "RUNBOOK.md"]
+    assert len(runbook) == 3, runbook
+    for command in runbook:
+        assert OPTION in command, command
+
+
+def test_the_runbook_scan_command_builds_no_language_model_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The command of step 2 as the runbook writes it, with a key in the environment: the
+    # scanner must not so much as build a client
+    from click.testing import CliRunner
+
+    from threatcode import cli
+
+    def no_client(*arguments: Any, **options: Any) -> Any:
+        raise AssertionError("the scan built a language model client")
+
+    monkeypatch.setattr(cli, "_build_llm_client", no_client)
+    runbook = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
+    line = next(
+        line for line in runbook.splitlines() if line.startswith("threatcode scan lab/agentcore/")
+    )
+    arguments = shlex.split(line)[2:]
+    output = tmp_path / "scan.json"
+    arguments[arguments.index("--output") + 1] = str(output)
+    repository = LAB_DIR.parents[1]
+    monkeypatch.chdir(repository)
+    result = CliRunner().invoke(
+        cli.cli,
+        ["scan", *arguments],
+        env={"ANTHROPIC_API_KEY": "not-a-key-of-anybody"},
+        catch_exceptions=False,
+    )
+    assert result.exit_code in (0, 1), result.output
+    assert json.loads(output.read_text(encoding="utf-8"))["threats"]

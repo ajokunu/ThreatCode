@@ -19,7 +19,9 @@ A token is harmless when it is one of these:
   because mixed case is how roles, users and policies are usually named;
 - a compound of such words joined by ``-``, ``_``, ``.`` or ``:``;
 - a number of at most eleven digits, a quantity, a version, a date or a time;
-- a name of the lab (``tc_aclab_<run id>_...``), which the lab chose itself;
+- a name of the lab: the prefix and a run id followed by a name the templates
+  create (``tc_aclab_<run id>_agent_a``) and at most the id a service appends,
+  the stack name, and the session ids the kit makes; the lab chose them itself;
 - an image digest, a stand-in UUID of the scrubber, a placeholder of the
   scrubber, or a documentation account id;
 - a text the operator gave on the command line of this very command.
@@ -46,12 +48,15 @@ are withheld.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Final
+
+from labkit import naming
 
 KIT_DIR: Final = Path(__file__).resolve().parent.parent
 """``lab/agentcore``."""
@@ -199,11 +204,6 @@ _TIMESTAMP = re.compile(
 _COMPACT_STAMP = re.compile(r"[0-9]{8}T[0-9]{6}Z")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _STAND_IN_UUID = re.compile(r"00000000-0000-4000-8000-aaaa[0-9]{8}")
-_LAB_NAME = re.compile(
-    r"tc_aclab_[a-z][a-z0-9]{2,9}_[A-Za-z0-9_-]{0,96}"
-    r"|tc-aclab-[a-z][a-z0-9]{2,9}"
-    r"|tc-lab-[A-Za-z0-9_-]{1,96}"
-)
 _SHAPES: Final = (
     _NUMBER,
     _QUANTITY,
@@ -215,9 +215,80 @@ _SHAPES: Final = (
     _COMPACT_STAMP,
     _DIGEST,
     _STAND_IN_UUID,
-    _LAB_NAME,
 )
 _LONG_DIGIT_RUN = re.compile(r"[0-9]{12,}")
+
+# -- names of the lab ----------------------------------------------------------
+#
+# A name of the lab passes only when it is one the kit itself creates: the run's prefix,
+# then a name the templates write after it, then at most what a service appends to make
+# an id. Those names are read from the templates, not written out a second time here.
+# A template that cannot be read gives fewer names, and so more is withheld.
+
+_RUN_PREFIX = re.compile(rf"{naming.NAME_PREFIX}_{naming.RUN_ID_PATTERN}_(?=.)")
+_TEMPLATE_NAMES: Final = (
+    ("cloudformation/*.yml", re.compile(r"tc_aclab_\$\{RunId\}_([a-z][a-z0-9_]*[a-z0-9])")),
+    ("terraform/*/*.tf", re.compile(r"\$\{local\.prefix\}([a-z][a-z0-9_]*[a-z0-9])")),
+)
+# What a service appends to a name: the id AgentCore, Secrets Manager and ECR add, as the
+# kit has seen it written, and the endpoint a runtime's log group names
+_SERVICE_ID: Final = r"(?:-[A-Za-z0-9]{6,10})?(?:-DEFAULT)?"
+_HEX_SESSION: Final = r"[0-9a-f]{24}"
+
+
+def template_names() -> frozenset[str]:
+    """What the templates write after the prefix and the run id: ``agent_a``, ``shared_role``."""
+    found: set[str] = set()
+    for pattern, name in _TEMPLATE_NAMES:
+        for path in sorted(KIT_DIR.glob(pattern)):
+            try:
+                found.update(name.findall(path.read_text(encoding="utf-8")))
+            except (OSError, UnicodeDecodeError):
+                continue
+    return frozenset(found)
+
+
+def proof_names() -> frozenset[str]:
+    """The names of the proofs, as ``proofs/expected.json`` lists them."""
+    try:
+        table = json.loads((KIT_DIR / "proofs" / "expected.json").read_text(encoding="utf-8"))
+        listed = [proof.get("name") for proof in table.get("proofs", [])]
+    except (OSError, UnicodeDecodeError, ValueError, AttributeError):
+        return frozenset()
+    return frozenset(
+        name
+        for name in listed
+        if isinstance(name, str) and re.fullmatch(r"[a-z]+(?:-[a-z]+)*", name)
+    )
+
+
+@lru_cache(maxsize=1)
+def lab_names() -> re.Pattern[str]:
+    """What a name of the lab may look like.
+
+    Every other text that starts like one, ``tc_aclab_`` or ``tc-lab-``, is judged as text.
+    """
+    sample = naming.Names("abc")
+    # The one name the kit creates outside the templates: the code interpreter the
+    # pass-role proof creates from inside an agent
+    names = {*template_names(), sample.passrole_interpreter[len(sample.prefix) :]}
+    run = naming.RUN_ID_PATTERN
+    alternatives = [rf"{naming.NAME_PREFIX}_{run}_"]
+    if names:
+        names_pattern = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
+        alternatives.append(rf"{naming.NAME_PREFIX}_{run}_(?:{names_pattern}){_SERVICE_ID}")
+    alternatives.append(rf"{naming.STACK_PREFIX}-{run}")
+    # The session ids the kit makes: tc-lab-<uuid> by the proof agent, as the scrubber writes
+    # the uuid, and tc-lab-<proof>-<agent>-<24 hex digits> by the proofs
+    alternatives.append(rf"tc-lab-{_STAND_IN_UUID.pattern}")
+    proofs = proof_names()
+    if proofs:
+        proofs_pattern = "|".join(re.escape(name) for name in sorted(proofs))
+        agents = "|".join(re.escape(agent) for agent in naming.AGENTS)
+        alternatives.append(rf"tc-lab-(?:{proofs_pattern})-(?:{agents})-{_HEX_SESSION}")
+    return re.compile("|".join(f"(?:{alternative})" for alternative in alternatives))
+
+
 # What is cut off both ends of a token before it is judged: "perform:", "--force", "*.tf"
 _EDGES: Final = ".:#~+*-"
 _INNER_SEPARATORS = re.compile(r"[-_+*#~$%]")
@@ -326,8 +397,13 @@ class Allowlist:
         for run in _LONG_DIGIT_RUN.findall(core):
             if run not in DOCUMENTATION_ACCOUNTS:
                 return False
-        if any(shape.fullmatch(core) for shape in _SHAPES):
+        if any(shape.fullmatch(core) for shape in _SHAPES) or lab_names().fullmatch(core):
             return True
+        run_prefix = _RUN_PREFIX.match(core)
+        if run_prefix:
+            # The prefix of a run, then anything but a name the kit creates: what follows is
+            # judged as any other text is, so that only words of the vocabulary pass there
+            return self.safe(core[run_prefix.end() :], field_names)
         for separator in ("@", ":"):
             if separator in core:
                 return all(self.safe(part, field_names) for part in core.split(separator))

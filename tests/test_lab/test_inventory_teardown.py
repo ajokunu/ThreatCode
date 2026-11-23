@@ -19,6 +19,7 @@ from tests.test_lab.conftest import (
     ACK_FLAG,
     BASE_ARGUMENTS,
     LAB_DIR,
+    PROFILE,
     RUN_ID,
     Tools,
     needs_a_launcher,
@@ -584,7 +585,10 @@ def test_a_name_with_the_prefix_that_the_lab_does_not_create_is_left_alone(
     assert _record_state() == "deployed"
     listed = run_script(INVENTORY, *BASE_ARGUMENTS)
     assert listed.returncode == 3
-    assert f"tc_aclab_{RUN_ID}_prod_admin  [not a name the lab creates]" in listed.stdout
+    # A name that only has the run's prefix is not a name of the lab: the scrubber withholds
+    # what follows the prefix when it is not made of the kit's own words
+    assert "iam-role  <withheld>  [not a name the lab creates]" in listed.stdout
+    assert "prod_admin" not in listed.stdout
     assert "no teardown script deletes it" in listed.stdout
 
 
@@ -714,3 +718,113 @@ def test_sessions_are_stopped_however_many_pages_the_listing_takes(tools: Tools)
     teardown.stop_interpreter_sessions(aws, naming.Names(RUN_ID), interpreter_id, lambda _: None)
     assert tools.world["sessions"] == {interpreter_id: []}
     assert tools.operations().count("aws bedrock-agentcore list-code-interpreter-sessions") == 4
+
+
+# -- a code interpreter a lab role created under a name of its own --------------------------
+
+
+def _foreign_interpreter(tools: Tools, name: str, tags: dict[str, str] | None) -> str:
+    """A code interpreter with a name the lab does not use, as code in a lab runtime may make."""
+    world = tools.world
+    interpreter_id = f"{name}-Fgn0000000"
+    item: dict[str, Any] = {
+        "name": name,
+        "codeInterpreterId": interpreter_id,
+        "codeInterpreterArn": (
+            f"arn:aws:bedrock-agentcore:us-west-2:{ACCOUNT}:code-interpreter-custom/{interpreter_id}"
+        ),
+        "status": "READY",
+    }
+    if tags is not None:
+        item["tags"] = tags
+    world["interpreters"].append(item)
+    world["sessions"][interpreter_id] = ["S000000001"]
+    tools.world = world
+    return interpreter_id
+
+
+def _interpreter_ids(tools: Tools) -> set[str]:
+    return {item["codeInterpreterId"] for item in tools.world["interpreters"]}
+
+
+@pytest.mark.parametrize("script", ["panic-teardown.sh", "teardown-cloudformation.sh"])
+def test_a_code_interpreter_with_the_tags_of_the_run_is_found_and_removed_whatever_its_name(
+    script: str, tools: Tools
+) -> None:
+    _deploy_with_stack(tools)
+    foreign = _foreign_interpreter(tools, "scratchpad", fake_tools.lab_tags(RUN_ID))
+    listed = run_script(INVENTORY, *BASE_ARGUMENTS)
+    assert listed.returncode == 3, listed.stdout + listed.stderr
+    assert "found by the tags of the run, under a name the lab does not use" in listed.stdout
+    done = run_script(BIN / script, *BASE_ARGUMENTS, ACK_FLAG)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert foreign not in _interpreter_ids(tools)
+    # Its session was stopped before the delete, which a running session would refuse
+    assert not tools.world["sessions"].get(foreign)
+    assert run_script(INVENTORY, *BASE_ARGUMENTS).returncode == 0
+
+
+@pytest.mark.parametrize(
+    "tags",
+    [None, {}, {"Project": "threatcode-agentcore-lab", "RunId": "zz9"}, {"RunId": RUN_ID}],
+)
+def test_a_code_interpreter_of_another_name_without_the_runs_tags_is_not_touched(
+    tags: dict[str, str] | None, tools: Tools
+) -> None:
+    _deploy_with_stack(tools)
+    foreign = _foreign_interpreter(tools, "someone_elses", tags)
+    done = run_script(BIN / "panic-teardown.sh", *BASE_ARGUMENTS, ACK_FLAG)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert foreign in _interpreter_ids(tools)
+    assert tools.world["sessions"].get(foreign) == ["S000000001"]
+    for call in tools.calls():
+        if call["argv"][1].startswith(("delete-", "stop-")):
+            assert foreign not in " ".join(call["argv"]), call["argv"]
+    listed = run_script(INVENTORY, *BASE_ARGUMENTS)
+    assert listed.returncode == 0, listed.stdout
+    if not (tags or {}).get("Project"):
+        # The operator may read the tags only of what carries the lab's Project tag
+        assert "whose tags the lab identity may not read" in listed.stdout
+
+
+def test_the_tagging_api_finds_such_a_code_interpreter_when_its_tags_cannot_be_read(
+    tools: Tools,
+) -> None:
+    _deploy_with_stack(tools)
+    foreign = _foreign_interpreter(tools, "scratchpad", fake_tools.lab_tags(RUN_ID))
+    tools.change(fail={"bedrock-agentcore-control list-tags-for-resource": "AccessDeniedException"})
+    listed = run_script(INVENTORY, *BASE_ARGUMENTS)
+    assert listed.returncode == 3, listed.stdout + listed.stderr
+    assert "agentcore-code-interpreter" in listed.stdout
+    assert "found by the tags of the run" in listed.stdout
+    # Its tags cannot be read again right before a delete, so it is left alone and reported
+    done = run_script(BIN / "panic-teardown.sh", *BASE_ARGUMENTS, ACK_FLAG)
+    assert done.returncode == 3, done.stdout + done.stderr
+    assert foreign in _interpreter_ids(tools)
+
+
+def test_a_code_interpreter_is_only_ever_deleted_with_the_runs_name_or_its_tags_read_now(
+    tools: Tools,
+) -> None:
+    from labkit import inventory, naming, runner, teardown
+
+    _deploy_with_stack(tools)
+    foreign = _foreign_interpreter(tools, "scratchpad", {"Project": "threatcode-agentcore-lab"})
+    aws = runner.Aws(PROFILE, fake_tools.REGION, allow_changes=True)
+    # Tags of the run claimed by the caller, but not carried by the interpreter itself
+    claimed = inventory.Found(
+        inventory.INTERPRETER,
+        "scratchpad",
+        foreign,
+        f"arn:aws:bedrock-agentcore:us-west-2:{ACCOUNT}:code-interpreter-custom/{foreign}",
+        tags=fake_tools.lab_tags(RUN_ID),
+    )
+    said: list[str] = []
+    problem = teardown.delete_interpreter(aws, naming.Names(RUN_ID), claimed, said.append)
+    assert problem and "nor carries its tags" in problem, problem
+    assert any("NOT deleted" in line for line in said), said
+    with pytest.raises(teardown.NotOfThisRunError):
+        teardown._own_interpreter(aws, naming.Names(RUN_ID), claimed)
+    assert foreign in _interpreter_ids(tools)
+    for call in tools.calls():
+        assert call["argv"][1] != "delete-code-interpreter", call["argv"]

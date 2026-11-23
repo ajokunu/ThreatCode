@@ -31,7 +31,7 @@ Root cannot be limited by any policy, leaves no named owner in CloudTrail, and a
 
 ## What the operator policy allows, and what it does not
 
-It is a single customer managed policy of 22 statements and fits the size limit of a managed policy.
+It is a single customer managed policy of 23 statements and fits the size limit of a managed policy, with little room to spare.
 
 - CloudFormation: create, update and delete the one stack `tc-aclab-<run id>` through change sets, which is how `aws cloudformation deploy` works, and read it and its events.
 - IAM roles: create, change and delete roles named `tc_aclab_*`, with inline policies only, and only while the role carries the permissions boundary `tc_aclab_permissions_boundary`.
@@ -41,6 +41,8 @@ It is a single customer managed policy of 22 statements and fits the size limit 
 - ECR: repositories named `tc_aclab_*`, including pushing the proof agent image.
 - Secrets Manager: secrets named `tc_aclab_*`, without `GetSecretValue`: the identity stores the marker text and never reads a secret back.
 - AgentCore: create runtimes, memories and code interpreters only when the request carries the tag `Project=threatcode-agentcore-lab`, and manage only resources whose ids start with `tc_aclab_`.
+- AgentCore code interpreters of any name: read their tags, list and stop their sessions and delete them, only when they carry the tag `Project=threatcode-agentcore-lab` (statement `TaggedInterpreters`).
+  A lab role may create a code interpreter under any name, so the teardown finds one by its tags and must be able to delete it; by its name alone, without the tag, a lab code interpreter can only be read and tagged.
 - AgentCore data plane: `InvokeAgentRuntime` on the lab runtimes, which is how a proof prompts an agent, and stopping sessions.
 - CloudWatch Logs: delete the log groups AgentCore creates for the lab runtimes.
 - Listing calls that cannot be scoped to a name, for the inventory and for the check that the account holds nothing else.
@@ -58,7 +60,10 @@ The boundary allows what the proofs and a runtime need, and no more:
 - pull images from repositories named `tc_aclab_*`;
 - the memory actions of the toolkit's statement on memories named `tc_aclab_*`, without `DeleteEvent` and `DeleteMemoryRecord`;
 - invoke, and run commands in, runtimes named `tc_aclab_*`;
-- start, use and stop sessions on code interpreters named `tc_aclab_*`, create a code interpreter, and tag one named `tc_aclab_*`, without `DeleteCodeInterpreter`;
+- start, use and stop sessions on code interpreters named `tc_aclab_*`, without `DeleteCodeInterpreter`, and tag one only with the tags of the role's own run, so that no lab role can hide a code interpreter from the teardown of its run;
+- create a code interpreter only when the request carries the tags `Project=threatcode-agentcore-lab` and `RunId` with the run id the role itself is tagged with (`${aws:PrincipalTag/RunId}`).
+  `CreateCodeInterpreter` takes no resource, so the name of a new code interpreter cannot be held to `tc_aclab_*`; the tags can, and the inventory and the teardown of the run find a code interpreter by them whatever its name.
+  The service authorization reference lists `aws:RequestTag/${TagKey}` and `aws:TagKeys` for the action and no resource type: https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonbedrockagentcore.html;
 - pass a role named `tc_aclab_*` to AgentCore;
 - read the value of a secret named `tc_aclab_*`.
 
@@ -79,7 +84,8 @@ The teardown leaves it in place, the inventory mentions it in a note, and it can
 ## What to know before you grant the operator policy
 
 The policy uses `*` for the account and the Region in its ARNs.
-Replace them with the id of the dedicated account and the one Region you use to narrow it further; do the same in the boundary.
+Replace them with the id of the dedicated account and the one Region you use to narrow the boundary further.
+The operator policy is within a few characters of the 6,144 a managed policy may hold, so narrowing its ARNs the same way makes `create-policy` fail on the size limit; to narrow it, split its statements into two managed policies and attach both to the lab identity.
 
 The lab identity can still do, in that account, whatever the boundary allows a lab role to do, by writing a role for itself: use the lab's own resources, and read the lab's marker secrets.
 That is all the lab is, which is the point of the boundary.
@@ -90,6 +96,8 @@ It is also the reason for a dedicated account that holds nothing else: a mistake
 The action list was written from the AWS service reference and the provider documentation, not from a recorded run.
 If a deploy stops with an access denied error that names an action, stop, run `bin/panic-teardown.sh`, and add exactly that action for exactly the lab's resources.
 The statement `CreateTaggedLabAgentCoreResources` requires the request tag on create calls; if AgentCore does not present the tag at create time, that condition is the first thing to relax.
+The same holds for the boundary's statement `CreateCodeInterpretersTaggedForTheRun`, which also compares the request tag `RunId` with the tag of the role; if the pass-role proof ends with a denial that names the boundary, look there first, and do not relax it to a create without tags, because that is the hole it closes.
+The statement `TaggedInterpreters` relies on AgentCore evaluating `aws:ResourceTag/Project` for code interpreters, as the service authorization reference says it does; if the teardown cannot delete the lab's own code interpreter, look there first.
 The condition on the role actions relies on CloudFormation and Terraform sending the boundary with `CreateRole`, which both do when the role names one; whether either of them needs a role action that cannot be held to a boundary was not tried.
 Whether the boundary is wide enough for a runtime to start was not tried either: a proof reports a denial that names the boundary as an error of the lab, not as a result.
 After the first complete run, compare both policies with what CloudTrail recorded for the identity and for the lab roles, and remove what was never used.

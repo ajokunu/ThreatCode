@@ -192,7 +192,7 @@ def test_the_policy_is_a_policy() -> None:
     policy = _policy()
     assert policy["Version"] == "2012-10-17"
     sids = [statement["Sid"] for statement in policy["Statement"]]
-    assert len(sids) == len(set(sids)) == 22
+    assert len(sids) == len(set(sids)) == 23
     for statement in policy["Statement"]:
         assert set(statement) <= {"Sid", "Effect", "Action", "Resource", "Condition"}
         assert statement["Effect"] == "Allow"
@@ -269,11 +269,56 @@ def test_every_action_exists_and_sits_where_it_can_be_scoped() -> None:
     assert scopable == {"ecr:DescribeRepositories"}
 
 
+# A code interpreter that a lab role created carries the lab's tags under whatever name it
+# was given, so the teardown finds and deletes it by its tags: this one statement names
+# every custom code interpreter, and only what carries the lab's tag is reached by it
+ANY_CODE_INTERPRETER = "arn:aws:bedrock-agentcore:*:*:code-interpreter-custom/*"
+BY_TAG_ONLY = {
+    "TaggedInterpreters": (
+        [
+            "bedrock-agentcore:DeleteCodeInterpreter",
+            "bedrock-agentcore:ListCodeInterpreterSessions",
+            "bedrock-agentcore:StopCodeInterpreterSession",
+            "bedrock-agentcore:ListTagsForResource",
+        ],
+        {"StringEquals": {f"aws:ResourceTag/{naming.PROJECT_TAG_KEY}": naming.PROJECT_TAG_VALUE}},
+    ),
+}
+
+
+def test_code_interpreters_of_any_name_are_reached_by_their_tags_only() -> None:
+    by_sid = {statement["Sid"]: statement for statement in _policy()["Statement"]}
+    for sid, (actions, condition) in BY_TAG_ONLY.items():
+        statement = by_sid[sid]
+        assert _actions(statement) == actions, sid
+        assert _resources(statement) == [ANY_CODE_INTERPRETER], sid
+        assert statement.get("Condition") == condition, sid
+        for action in actions:
+            documented = snapshots.iam_action(action)
+            assert documented is not None and "code-interpreter-custom" in (
+                documented.resource_types
+            ), action
+            # Nothing that creates, tags or untags
+            assert ":Create" not in action and ":TagResource" not in action, action
+            assert ":UntagResource" not in action, action
+    resource_type = snapshots.iam_resource_type("bedrock-agentcore", "code-interpreter-custom")
+    assert resource_type is not None
+    assert "aws:ResourceTag/${TagKey}" in resource_type.condition_keys
+    # By name, without a tag, the operator may only read and tag a lab code interpreter
+    assert set(_actions(by_sid["LabInterpreters"])) == {
+        "bedrock-agentcore:GetCodeInterpreter",
+        "bedrock-agentcore:TagResource",
+        "bedrock-agentcore:UntagResource",
+    }
+
+
 def test_what_can_be_scoped_is_scoped_to_the_lab() -> None:
     for statement in _policy()["Statement"]:
         for resource in _resources(statement):
             if resource == "*":
                 continue
+            if statement["Sid"] in BY_TAG_ONLY and resource == ANY_CODE_INTERPRETER:
+                continue  # held to its actions and condition just above
             assert (
                 re.search(r"[:/]tc[_-]aclab[_-]\*", resource)
                 or resource.endswith("workload-identity-directory/default")
@@ -438,7 +483,7 @@ def test_the_boundary_is_a_policy_that_confines_a_role_to_the_lab() -> None:
     boundary = _boundary()
     assert boundary["Version"] == "2012-10-17"
     sids = [statement["Sid"] for statement in boundary["Statement"]]
-    assert len(sids) == len(set(sids)) == 10
+    assert len(sids) == len(set(sids)) == 12
     assert len(re.sub(r"\s", "", BOUNDARY_PATH.read_text(encoding="utf-8"))) <= 6144
     everywhere = set()
     for statement in boundary["Statement"]:
@@ -470,6 +515,52 @@ def test_the_boundary_is_a_policy_that_confines_a_role_to_the_lab() -> None:
     assert _resources(by_sid["ReadLabMarkerSecrets"]) == [
         "arn:aws:secretsmanager:*:*:secret:tc_aclab_*"
     ]
+    # Nothing that creates a resource is allowed where the name of the resource is free,
+    # unless the request carries the tags of the role's own run: a lab role cannot make
+    # what the inventory and the teardown of its run would not find
+    tagged_for_the_run = {
+        "StringEquals": {
+            f"aws:RequestTag/{naming.PROJECT_TAG_KEY}": naming.PROJECT_TAG_VALUE,
+            f"aws:RequestTag/{naming.RUN_TAG_KEY}": f"${{aws:PrincipalTag/{naming.RUN_TAG_KEY}}}",
+        }
+    }
+    creating = [
+        statement
+        for statement in boundary["Statement"]
+        if any(":Create" in action for action in _actions(statement))
+    ]
+    assert creating
+    for statement in creating:
+        if "*" not in _resources(statement):
+            continue  # the ARN holds the name, and the name is the lab's
+        assert _actions(statement) == ["bedrock-agentcore:CreateCodeInterpreter"], statement
+        assert statement["Condition"] == tagged_for_the_run, statement["Sid"]
+        for action in _actions(statement):
+            documented = snapshots.iam_action(action)
+            assert documented is not None
+            assert "aws:RequestTag/${TagKey}" in documented.condition_keys, action
+    assert "Condition" not in by_sid["ListCodeInterpreters"]
+    # Nor can a lab role change the tags of a lab code interpreter to hide it from its run
+    tagging = [
+        statement
+        for statement in boundary["Statement"]
+        if "bedrock-agentcore:TagResource" in _actions(statement)
+    ]
+    assert [statement["Sid"] for statement in tagging] == ["TagLabCodeInterpretersForTheRun"]
+    assert _actions(tagging[0]) == ["bedrock-agentcore:TagResource"]
+    assert tagging[0]["Condition"] == tagged_for_the_run
+    # Every lab role carries the tag the condition reads; test_terraform holds the same for
+    # every resource of the Terraform configurations
+    from tests.test_lab.test_templates import _resources as template_resources
+    from tests.test_lab.test_templates import _roles
+
+    for variant in naming.VARIANTS:
+        resources = template_resources(variant)
+        for role in _roles(resources):
+            tags = {
+                tag["Key"]: tag["Value"] for tag in resources[role]["Properties"].get("Tags", [])
+            }
+            assert tags.get(naming.RUN_TAG_KEY) == {"Ref": "RunId"}, (variant, role)
     text = BOUNDARY_PATH.read_text(encoding="utf-8")
     assert "NotAction" not in text and "NotResource" not in text and '"Deny"' not in text
 
@@ -646,6 +737,31 @@ def test_the_runbook_names_real_scripts_options_and_proofs() -> None:
     } - {"_run"}
 
 
+def test_the_runbook_states_the_residual_risks_and_what_to_do() -> None:
+    """The two risks the review of 2026-11-23 named, each with what the operator does about it."""
+    runbook = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
+    assert "## Residual risks" in runbook
+    section = runbook.split("## Residual risks", 1)[1].split("\n## ", 1)[0]
+    # A lab role that trusts anyone, capped by the boundary
+    for needed in (
+        "`tc_aclab_*` that trusts anyone",
+        "`UpdateAssumeRolePolicy`",
+        "no more than the boundary allows",
+        "trust policy names `bedrock-agentcore.amazonaws.com` and nothing else",
+        "panic teardown at once",
+    ):
+        assert needed in section, needed
+    # A run record that is not protected, whose Region is trusted
+    for needed in (
+        "The run record has no integrity protection.",
+        "every script trusts that Region",
+        "never edit `run.json` by hand",
+        "in every Region you used",
+    ):
+        assert needed in section, needed
+    assert section.count("What to do:") >= 2
+
+
 def test_the_cost_page_shows_the_numbers_the_scripts_print() -> None:
     page = (LAB_DIR / "COSTS.md").read_text(encoding="utf-8")
     runbook = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
@@ -693,22 +809,64 @@ def test_the_agent_image_is_small_arm64_and_not_root() -> None:
         "!agent/proof_agent.py",
         "!agent/lab_whoami.py",
     ]
-    requirements = [
-        line
-        for line in (LAB_DIR / "requirements.txt").read_text(encoding="utf-8").splitlines()
-        if line and not line.startswith("#")
-    ]
+    requirements = _requirements()
     # Exact versions, and the same one for the SDK and for the API models it reads
-    assert len(requirements) == 2
-    pinned = dict(line.split("==") for line in requirements)
-    assert set(pinned) == {"boto3", "botocore"}
+    pinned = {name: version for name, (version, _) in requirements.items()}
     assert pinned["boto3"] == pinned["botocore"]
     assert re.fullmatch(r"1\.[0-9]+\.[0-9]+", pinned["boto3"])
     # InvokeAgentRuntimeCommand came on 2026-03-17; a release from before it lacks the call
     assert tuple(int(part) for part in pinned["boto3"].split(".")) >= (1, 44, 0)
-    for line in requirements:
-        assert not re.search(r"[<>~!*]", line), line
     assert "/app/lab_whoami.py" in fake_whoami_command()
+
+
+# Everything boto3 and botocore 1.44 depend on, for the image's Python, without extras
+IMAGE_PACKAGES = {
+    "boto3",
+    "botocore",
+    "jmespath",
+    "python-dateutil",
+    "s3transfer",
+    "six",
+    "urllib3",
+}
+_REQUIREMENT = re.compile(
+    r"(?P<name>[a-z0-9-]+)==(?P<version>[0-9][0-9a-z.]*)"
+    r"(?P<hashes>(?: --hash=sha256:[0-9a-f]{64})+)"
+)
+
+
+def _requirements() -> dict[str, tuple[str, list[str]]]:
+    """The requirements of the image: each package, its version and its hashes."""
+    text = (LAB_DIR / "requirements.txt").read_text(encoding="utf-8")
+    joined = re.sub(r"\s*\\\n\s*", " ", text)
+    found: dict[str, tuple[str, list[str]]] = {}
+    for line in joined.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        match = _REQUIREMENT.fullmatch(line.strip())
+        assert match, f"not pinned to a version and a hash: {line}"
+        assert match.group("name") not in found, line
+        hashes = re.findall(r"sha256:([0-9a-f]{64})", match.group("hashes"))
+        found[match.group("name")] = (match.group("version"), hashes)
+    return found
+
+
+def test_every_package_of_the_image_is_pinned_by_version_and_hash() -> None:
+    """A dependency resolved at build time could be any release; a hash pins the very file."""
+    requirements = _requirements()
+    assert set(requirements) == IMAGE_PACKAGES
+    for name, (version, hashes) in requirements.items():
+        assert re.fullmatch(r"[0-9]+(?:\.[0-9]+)*(?:\.post[0-9]+)?", version), (name, version)
+        # One wheel per package: every one of them is pure Python, the same on every platform
+        assert len(hashes) == 1, name
+    dockerfile = (LAB_DIR / "agent" / "Dockerfile").read_text(encoding="utf-8")
+    (install,) = [line for line in dockerfile.splitlines() if "pip install" in line]
+    for option in ("--require-hashes", "--only-binary :all:", "-r /app/requirements.txt"):
+        assert option in install, option
+    assert "--no-deps" not in install
+    assert "pip check" in dockerfile
+    text = (LAB_DIR / "requirements.txt").read_text(encoding="utf-8")
+    assert "To regenerate" in text and "https://pypi.org/pypi/<package>/<version>/json" in text
 
 
 def fake_whoami_command() -> str:

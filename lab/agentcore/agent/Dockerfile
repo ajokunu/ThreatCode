@@ -17,8 +17,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+# Every package the image installs is pinned in requirements.txt by version and by the
+# hash of its wheel: pip refuses whatever is not listed there, and builds nothing from source.
 COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt \
+RUN pip install --no-cache-dir --require-hashes --only-binary :all: -r /app/requirements.txt \
+    && pip check \
     && pip freeze > /app/requirements.lock
 
 COPY agent/proof_agent.py agent/lab_whoami.py /app/

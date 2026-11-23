@@ -27,6 +27,7 @@ from tests.test_lab.conftest import (
     needs_a_launcher,
     out_dir,
     run_script,
+    run_script_at_a_terminal,
     write_record,
 )
 
@@ -513,3 +514,68 @@ def test_a_recording_with_a_failed_call_says_so(tools: Tools) -> None:
     assert "PROBLEM: iam get-role: AccessDenied" in done.stdout
     index = _read(out_dir() / RUN_ID / "collector" / "index.json")
     assert "iam get-role: AccessDenied" in index["problems"]
+
+
+@pytest.mark.parametrize("dialect", ["cloudformation", "terraform"])
+def test_resources_of_the_run_id_without_a_record_are_not_adopted(
+    tools: Tools, dialect: str
+) -> None:
+    """A run id whose resources exist, and of which this machine has no record, is refused.
+
+    Adopting them would tag them with a new time to be torn down by and apply the kit's
+    changes to resources nobody here deployed. The deploy says how to recover instead.
+    """
+    tools.deploy("vulnerable", recorded=False)
+    tools.forget()
+    session = Session()
+    deploy_function = (
+        deploy.deploy_cloudformation if dialect == "cloudformation" else deploy.deploy_terraform
+    )
+    with pytest.raises(guard.Refusal) as refused:
+        deploy_function(_settings(), "fixed", "v1", say=session.say, confirm=session.confirm)
+    message = str(refused.value)
+    assert "no run record" in message and "does not touch" in message
+    assert "bin/panic-teardown.sh" in message and "--no-run-record" in message
+    assert "run.json" in message
+    assert "update them in place" not in session.text
+    assert f"tc_aclab_{RUN_ID}_shared_role" in session.text
+    assert session.asked == []
+    assert not CHANGING & set(tools.operations())
+    assert not (out_dir() / RUN_ID / "run.json").exists()
+
+
+def test_resources_of_a_run_recorded_as_torn_down_are_not_adopted(tools: Tools) -> None:
+    from labkit import record
+
+    tools.deploy("vulnerable", recorded=False)
+    write_record(state=record.TORN_DOWN, dialect="cloudformation")
+    before = (out_dir() / RUN_ID / "run.json").read_text(encoding="utf-8")
+    tools.forget()
+    session = Session()
+    with pytest.raises(guard.Refusal, match="its run record says torn-down"):
+        deploy.deploy_cloudformation(
+            _settings(), "vulnerable", "v1", say=session.say, confirm=session.confirm
+        )
+    assert session.asked == []
+    assert not CHANGING & set(tools.operations())
+    assert (out_dir() / RUN_ID / "run.json").read_text(encoding="utf-8") == before
+
+
+def test_the_deploy_script_refuses_an_unrecorded_run_id_with_a_non_zero_exit(
+    tools: Tools,
+) -> None:
+    tools.deploy("vulnerable", recorded=False)
+    tools.forget()
+    done = run_script_at_a_terminal(
+        BIN / "deploy-cloudformation.sh",
+        *BASE_ARGUMENTS,
+        "--stack",
+        "vulnerable",
+        ACK_FLAG,
+        typed=RUN_ID,
+    )
+    assert done.returncode == guard.EXIT_REFUSED, done.stdout + done.stderr
+    shown = done.stdout + done.stderr
+    assert "REFUSED" in shown and "bin/panic-teardown.sh" in shown
+    assert not CHANGING & set(tools.operations())
+    assert not (out_dir() / RUN_ID / "run.json").exists()

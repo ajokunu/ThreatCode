@@ -632,6 +632,24 @@ def _run_id_of(parameters: list[str]) -> str:
     raise FailError("ValidationError", "CreateChangeSet", "no RunId")
 
 
+def _operator_may_touch_interpreter(world: dict[str, Any], key: str, value: str, op: str) -> None:
+    """The statement TaggedInterpreters of the operator policy: the lab's Project tag or nothing.
+
+    The operator may read the tags of a code interpreter, list and stop its sessions and
+    delete it only when it carries the lab's Project tag, whatever its name. One that
+    does not exist is left to the operation, which says it is not there.
+    """
+    for item in world["interpreters"]:
+        if item.get(key) == value:
+            if (item.get("tags") or {}).get("Project") != PROJECT:
+                raise FailError(
+                    "AccessDeniedException",
+                    op,
+                    denial(f"bedrock-agentcore:{op}", item.get("codeInterpreterArn", "")),
+                )
+            return
+
+
 def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  # noqa: C901
     service, operation = arguments[0], arguments[1]
     options, positional = _options(arguments[2:])
@@ -729,12 +747,15 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
             )
         if operation == "delete-code-interpreter":
             interpreter_id = _one(options, "--code-interpreter-id")
+            _operator_may_touch_interpreter(world, "codeInterpreterId", interpreter_id, op)
             if world["sessions"].get(interpreter_id):
                 raise FailError("ConflictException", op, "sessions are running")
             _drop(world, "interpreters", "codeInterpreterId", interpreter_id, op)
             return {"status": "DELETING"}
         if operation == "list-tags-for-resource":
             wanted = _one(options, "--resource-arn")
+            if ":code-interpreter-custom/" in wanted:
+                _operator_may_touch_interpreter(world, "codeInterpreterArn", wanted, op)
             for collection, key in (
                 ("runtimes", "agentRuntimeArn"),
                 ("memories", "arn"),
@@ -752,6 +773,8 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
 
     if service == "bedrock-agentcore":
         interpreter_id = _one(options, "--code-interpreter-identifier")
+        if operation in ("list-code-interpreter-sessions", "stop-code-interpreter-session"):
+            _operator_may_touch_interpreter(world, "codeInterpreterId", interpreter_id, op)
         if operation == "list-code-interpreter-sessions":
             # One page, as the service answers; the CLI does not follow the token
             running = world["sessions"].get(interpreter_id, [])

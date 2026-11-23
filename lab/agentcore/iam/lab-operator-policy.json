@@ -217,18 +217,30 @@
       "Resource": "arn:aws:bedrock-agentcore:*:*:memory/tc_aclab_*"
     },
     {
-      "Sid": "LabCodeInterpreters",
+      "Sid": "LabInterpreters",
       "Effect": "Allow",
       "Action": [
         "bedrock-agentcore:GetCodeInterpreter",
+        "bedrock-agentcore:TagResource",
+        "bedrock-agentcore:UntagResource"
+      ],
+      "Resource": "arn:aws:bedrock-agentcore:*:*:code-interpreter-custom/tc_aclab_*"
+    },
+    {
+      "Sid": "TaggedInterpreters",
+      "Effect": "Allow",
+      "Action": [
         "bedrock-agentcore:DeleteCodeInterpreter",
         "bedrock-agentcore:ListCodeInterpreterSessions",
         "bedrock-agentcore:StopCodeInterpreterSession",
-        "bedrock-agentcore:TagResource",
-        "bedrock-agentcore:UntagResource",
         "bedrock-agentcore:ListTagsForResource"
       ],
-      "Resource": "arn:aws:bedrock-agentcore:*:*:code-interpreter-custom/tc_aclab_*"
+      "Resource": "arn:aws:bedrock-agentcore:*:*:code-interpreter-custom/*",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/Project": "threatcode-agentcore-lab"
+        }
+      }
     },
     {
       "Sid": "WorkloadIdentitiesOfLabRuntimes",

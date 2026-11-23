@@ -75,19 +75,39 @@
         "bedrock-agentcore:StopCodeInterpreterSession",
         "bedrock-agentcore:GetCodeInterpreter",
         "bedrock-agentcore:GetCodeInterpreterSession",
-        "bedrock-agentcore:ListCodeInterpreterSessions",
-        "bedrock-agentcore:TagResource"
+        "bedrock-agentcore:ListCodeInterpreterSessions"
       ],
       "Resource": "arn:aws:bedrock-agentcore:*:*:code-interpreter-custom/tc_aclab_*"
     },
     {
-      "Sid": "CreateAndListCodeInterpreters",
+      "Sid": "TagLabCodeInterpretersForTheRun",
       "Effect": "Allow",
-      "Action": [
-        "bedrock-agentcore:CreateCodeInterpreter",
-        "bedrock-agentcore:ListCodeInterpreters"
-      ],
+      "Action": "bedrock-agentcore:TagResource",
+      "Resource": "arn:aws:bedrock-agentcore:*:*:code-interpreter-custom/tc_aclab_*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/Project": "threatcode-agentcore-lab",
+          "aws:RequestTag/RunId": "${aws:PrincipalTag/RunId}"
+        }
+      }
+    },
+    {
+      "Sid": "ListCodeInterpreters",
+      "Effect": "Allow",
+      "Action": "bedrock-agentcore:ListCodeInterpreters",
       "Resource": "*"
+    },
+    {
+      "Sid": "CreateCodeInterpretersTaggedForTheRun",
+      "Effect": "Allow",
+      "Action": "bedrock-agentcore:CreateCodeInterpreter",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/Project": "threatcode-agentcore-lab",
+          "aws:RequestTag/RunId": "${aws:PrincipalTag/RunId}"
+        }
+      }
     },
     {
       "Sid": "PassLabRolesToAgentCoreOnly",
