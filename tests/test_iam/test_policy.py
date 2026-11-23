@@ -782,7 +782,6 @@ class TestSid:
         ("raw", "expected"),
         [
             pytest.param("ReadOnly", "ReadOnly", id="string"),
-            pytest.param(1, "1", id="integer from YAML"),
             pytest.param(None, None, id="null"),
             pytest.param(known("S"), "S", id="known value"),
             pytest.param(PolicyValue.unresolved(), None, id="unresolved value"),
@@ -791,7 +790,9 @@ class TestSid:
     def test_accepted(self, raw: Any, expected: str | None) -> None:
         assert only_statement(allow("s3:*", Sid=raw)).sid == expected
 
-    @pytest.mark.parametrize("raw", [True, 1.5, ["a"], {"a": 1}])
+    # An integer, as YAML reads an unquoted number, is refused as IAM refuses it
+    # (recorded: nowhere-malformed-sid-number)
+    @pytest.mark.parametrize("raw", [True, 1, 1.5, ["a"], {"a": 1}])
     def test_rejected(self, raw: Any) -> None:
         with pytest.raises(PolicyParseError, match="Sid"):
             parse_policy(document(allow("s3:*", Sid=raw)))
@@ -1245,3 +1246,210 @@ class TestStatementsBuiltByHand:
         )
         made = Statement(effect=Effect.ALLOW, actions=(GET_OBJECT,), resources=(known(text),))
         assert made.resources == (known(text),)
+
+
+# -- Values of the wrong type ------------------------------------------------------------------
+#
+# Every element of a document and of a statement, with each wrong type a JSON or YAML
+# document can hold there: whether the parser refuses the document (as unreadable),
+# and what says so. "recorded: ID" is a case of tests/fixtures/iam_oracle that AWS
+# refused or took. "not recorded" is the parser's choice with nothing recorded behind
+# it; those rows are where a recording could still say otherwise.
+
+_GRANT: dict[str, Any] = {
+    "Effect": "Allow",
+    "Action": "s3:GetObject",
+    "Resource": "arn:aws:s3:::b/*",
+}
+_WRONG: dict[str, Any] = {
+    "number": 7,
+    "float": 1.5,
+    "boolean": True,
+    "null": None,
+    "list": ["x"],
+    "empty list": [],
+    "mapping": {"a": "b"},
+    "empty mapping": {},
+}
+
+
+def _in_document(element: str, value: Any) -> dict[str, Any]:
+    document: dict[str, Any] = {"Version": "2012-10-17", "Statement": [_GRANT]}
+    document[element] = value
+    return document
+
+
+def _in_statement(element: str, value: Any) -> dict[str, Any]:
+    statement = dict(_GRANT)
+    if element in ("NotAction", "NotResource"):
+        statement.pop(element[3:])
+    if element == "Principal AWS":
+        statement["Principal"] = {"AWS": value}
+    elif element.startswith("Condition "):
+        where = element.removeprefix("Condition ")
+        statement["Condition"] = {
+            "operator": {"StringEquals": value},
+            "key": {"StringEquals": {"aws:SourceAccount": value}},
+            "member": {"StringEquals": {"aws:SourceAccount": [value]}},
+        }[where]
+    else:
+        statement[element] = value
+    return {"Version": "2012-10-17", "Statement": [statement]}
+
+
+_R, _OK = True, False
+# element -> (wrong type -> (refused, evidence))
+WRONG_TYPES: dict[str, dict[str, tuple[bool, str]]] = {
+    "Version": {
+        "number": (_R, "recorded: malformed-version-number"),
+        "float": (_R, "not recorded"),
+        "boolean": (_R, "not recorded"),
+        "null": (_OK, "not recorded; read as no Version"),
+        "list": (_R, "not recorded"),
+        "empty list": (_R, "not recorded"),
+        "mapping": (_R, "not recorded"),
+        "empty mapping": (_R, "not recorded"),
+    },
+    "Id": {kind: (_OK, "not recorded; Id is not read") for kind in _WRONG},
+    "Statement": {
+        "number": (_R, "not recorded"),
+        "float": (_R, "not recorded"),
+        "boolean": (_R, "not recorded"),
+        "null": (_R, "recorded: malformed-null-statement"),
+        "list": (_R, "recorded: malformed-statement-string, a string as a statement"),
+        "empty list": (_R, "recorded: malformed-empty-statement-list"),
+        "mapping": (_R, "not recorded; a statement without Effect"),
+        "empty mapping": (_R, "not recorded"),
+    },
+    "Sid": {
+        "number": (_R, "recorded: nowhere-malformed-sid-number"),
+        "float": (_R, "not recorded"),
+        "boolean": (_R, "recorded: nowhere-malformed-sid-boolean"),
+        "null": (_OK, "not recorded; read as no Sid"),
+        "list": (_R, "not recorded"),
+        "empty list": (_R, "not recorded"),
+        "mapping": (_R, "not recorded"),
+        "empty mapping": (_R, "not recorded"),
+    },
+    "Effect": {
+        **{kind: (_R, "not recorded") for kind in _WRONG},
+        "null": (_R, "recorded: malformed-effect-null"),
+    },
+    **{
+        element: {kind: (_R, "not recorded") for kind in _WRONG}
+        for element in ("Principal", "NotPrincipal")
+    },
+    **{
+        element: {
+            "number": (
+                _R,
+                "recorded: malformed-action-number"
+                if "Action" in element
+                else "recorded: nowhere-malformed-resource-number",
+            ),
+            "float": (_R, "not recorded"),
+            "boolean": (
+                _R,
+                "recorded: nowhere-malformed-not-resource-boolean"
+                if element == "NotResource"
+                else "not recorded",
+            ),
+            "null": (_R, "not recorded"),
+            "list": (_OK, "a list of strings is what the element takes"),
+            "empty list": (
+                _R,
+                "recorded: malformed-action-empty-list"
+                if "Action" in element
+                else "recorded: malformed-resource-empty-list",
+            ),
+            "mapping": (_R, "recorded: malformed-resource-object"),
+            "empty mapping": (_R, "not recorded"),
+        }
+        for element in ("Action", "NotAction", "Resource", "NotResource")
+    },
+    "Condition": {
+        "number": (_R, "not recorded"),
+        "float": (_R, "not recorded"),
+        "boolean": (_R, "not recorded"),
+        "null": (_OK, "not recorded; read as no Condition"),
+        "list": (_R, "recorded: malformed-condition-list"),
+        "empty list": (_R, "not recorded"),
+        "mapping": (_R, "recorded: malformed-condition-unknown-operator, a name AWS has not"),
+        "empty mapping": (_OK, "recorded: nowhere-empty-condition-identity, taken by AWS"),
+    },
+    "Condition operator": {
+        "number": (_R, "recorded: nowhere-malformed-condition-operator-number"),
+        "float": (_R, "not recorded"),
+        "boolean": (_R, "not recorded"),
+        "null": (_R, "not recorded"),
+        "list": (_R, "not recorded"),
+        "empty list": (_R, "not recorded"),
+        "mapping": (_OK, "a key and its values"),
+        "empty mapping": (_OK, "not recorded; an operator with no key"),
+    },
+    "Condition key": {
+        "number": (_OK, "a condition value may be a number"),
+        "float": (_OK, "a condition value may be a number"),
+        "boolean": (_OK, "a condition value may be a boolean"),
+        "null": (_R, "not recorded"),
+        "list": (_OK, "a list of values"),
+        "empty list": (_OK, "not recorded; a key with no value"),
+        "mapping": (_R, "not recorded"),
+        "empty mapping": (_R, "not recorded"),
+    },
+    "Condition member": {
+        "number": (_OK, "a condition value may be a number"),
+        "float": (_OK, "a condition value may be a number"),
+        "boolean": (_OK, "a condition value may be a boolean"),
+        "null": (_R, "not recorded"),
+        "list": (_R, "not recorded"),
+        "empty list": (_R, "not recorded"),
+        "mapping": (_R, "not recorded"),
+        "empty mapping": (_R, "not recorded"),
+    },
+    "Principal AWS": {
+        "number": (_OK, "not recorded; an account id written as a number"),
+        "float": (_R, "not recorded"),
+        "boolean": (_R, "not recorded"),
+        "null": (_R, "not recorded"),
+        "list": (_OK, "a list of principals"),
+        "empty list": (_R, "not recorded"),
+        "mapping": (_R, "not recorded"),
+        "empty mapping": (_R, "not recorded"),
+    },
+}
+_DOCUMENT_ELEMENTS = ("Version", "Id", "Statement")
+
+
+@pytest.mark.parametrize(
+    ("element", "kind"),
+    [(element, kind) for element, kinds in WRONG_TYPES.items() for kind in kinds],
+)
+def test_a_value_of_a_wrong_type_is_refused_as_the_table_says(element: str, kind: str) -> None:
+    refused, evidence = WRONG_TYPES[element][kind]
+    assert evidence
+    build = _in_document if element in _DOCUMENT_ELEMENTS else _in_statement
+    loaded = load_policy(json.dumps(build(element, _WRONG[kind])))
+    assert isinstance(loaded, OpaquePolicy) is refused, (element, kind, evidence)
+
+
+def test_the_table_has_every_element_and_every_wrong_type() -> None:
+    elements = {
+        *_DOCUMENT_ELEMENTS,
+        "Sid",
+        "Effect",
+        "Principal",
+        "NotPrincipal",
+        "Action",
+        "NotAction",
+        "Resource",
+        "NotResource",
+        "Condition",
+        "Condition operator",
+        "Condition key",
+        "Condition member",
+        "Principal AWS",
+    }
+    assert set(WRONG_TYPES) == elements
+    for kinds in WRONG_TYPES.values():
+        assert set(kinds) == set(_WRONG)

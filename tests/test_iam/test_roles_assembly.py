@@ -2615,6 +2615,7 @@ class TestWhetherTheInputHoldsAnUnreadableDocument:
             {"Effect": "Allow", "Action": "s3:GetObject", "NotResource": 5},
             allow("s3:GetObject", Sid=True),
             allow("s3:GetObject", Sid=1.5),
+            allow("s3:GetObject", Sid=12),
             allow("s3:GetObject", Condition=5),
             allow("s3:GetObject", Condition="x"),
             allow("s3:GetObject", Condition={"StringEquals": 5}),
@@ -2631,6 +2632,7 @@ class TestWhetherTheInputHoldsAnUnreadableDocument:
             "not-resource-number",
             "sid-boolean",
             "sid-float",
+            "sid-integer",
             "condition-number",
             "condition-text",
             "operator-number",
@@ -2669,12 +2671,11 @@ class TestWhetherTheInputHoldsAnUnreadableDocument:
     @pytest.mark.parametrize(
         "statement",
         [
-            allow("s3:GetObject", Sid=12),
             allow("s3:GetObject", Condition={"NumericLessThan": {"aws:MultiFactorAuthAge": 3600}}),
             allow("s3:GetObject", Condition={"Bool": {"aws:SecureTransport": True}}),
             allow("s3:GetObject", Condition={"StringEquals": {"aws:SourceAccount": [1, 2.5]}}),
         ],
-        ids=["sid-integer", "condition-number", "condition-boolean", "condition-list"],
+        ids=["condition-number", "condition-boolean", "condition-list"],
     )
     def test_a_number_where_iam_takes_one_is_read(self, statement: dict[str, Any]) -> None:
         role = model(template_graph({"Role": cfn_role(Policies=[inline(statement)])}))

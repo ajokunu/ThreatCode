@@ -499,7 +499,7 @@ def _refused_type(document: object) -> str:
     boolean where IAM takes a string (recorded: malformed-action-number), and this is
     the same judgement on the document as the input writes it: a number or a boolean as
     an ``Action``, ``NotAction``, ``Resource`` or ``NotResource`` value, as a principal
-    other than an account id written as a number, or as a ``Sid`` other than an integer.
+    other than an account id written as a number, or as a ``Sid``.
     Only what the input writes out is judged; a value an intrinsic function makes is
     not, and is read as it is now.
     """
@@ -529,9 +529,9 @@ def _refused_type(document: object) -> str:
                     kind = _number_or_boolean(member)
                     if kind and not (isinstance(member, int) and not isinstance(member, bool)):
                         return f"{where} {key}.{name} holds {kind}, expected a string"
-        sid = statement.get("Sid")
-        if isinstance(sid, (bool, float)):
-            return f"{where} Sid is {_number_or_boolean(sid)}, expected a string"
+        kind = _number_or_boolean(statement.get("Sid"))
+        if kind:
+            return f"{where} Sid is {kind}, expected a string"
     return ""
 
 

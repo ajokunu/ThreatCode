@@ -824,7 +824,26 @@ def test_every_refusal_of_the_recording_is_one_the_comparison_knows() -> None:
     assert not unknown, f"decide in REFUSALS what these refusals mean: {unknown}"
     # Every message of the table is one AWS gave: the table names nothing made up
     assert {_ITEM_NUMBER.sub("#", o.error_message) for o in refused} == set(REFUSALS)
-    assert (kinds.count(POLICY_REFUSED), kinds.count(REQUEST_REFUSED)) == (42, 9)
+    # 47: the 42 before, and the five nowhere-malformed-* cases of the nowhere round
+    # (Resource a number, NotResource a boolean, Sid a number, Sid a boolean, the keys
+    # of a condition operator a number), each refused as "Policy input list item #
+    # has invalid content"
+    assert (kinds.count(POLICY_REFUSED), kinds.count(REQUEST_REFUSED)) == (47, 9)
+    newly = sorted(
+        outcome.case_id
+        for outcome in refused
+        if CASES[outcome.case_id] in nowhere_round() + list(CASES.values())[NOWHERE_END:]
+    )
+    assert newly == sorted(
+        f"nowhere-malformed-{slug}"
+        for slug in (
+            "resource-number",
+            "not-resource-boolean",
+            "sid-number",
+            "sid-boolean",
+            "condition-operator-number",
+        )
+    )
     # A request the simulator does not take is under a caveat, or names a principal
     # of a type that only a resource policy of some services takes
     for outcome, kind in zip(refused, kinds):
@@ -1075,9 +1094,8 @@ NOWHERE_PREDICTIONS: dict[str, tuple[int, int, int]] = {
     # Refused by IAM, as malformed-action-number is: unreadable, so unknown
     "nowhere-malformed-resource-number": (0, 2, 0),
     "nowhere-malformed-not-resource-boolean": (0, 2, 0),
-    # The parser takes a Sid written as an integer (threatcode.iam.policy._sid). Nothing
-    # recorded says whether IAM does; a refusal here says the parser is too lenient
-    "nowhere-malformed-sid-number": (2, 0, 0),
+    # Recorded: IAM refuses a Sid written as a number, and so does the parser now
+    "nowhere-malformed-sid-number": (0, 2, 0),
     "nowhere-malformed-sid-boolean": (0, 2, 0),
     "nowhere-malformed-condition-operator-number": (0, 2, 0),
 }
