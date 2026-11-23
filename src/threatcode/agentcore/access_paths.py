@@ -36,7 +36,12 @@ many paths it concerns, with what it leaves open:
   read: the hop is of unknown certainty, it is not followed, and the role is listed
   with the hop it leaves open and with whether everything else the hop needs holds;
 - a role whose hop into a target is conditional on a resource policy that could not
-  be read.
+  be read;
+- a role that an entry runs as, or that it gains by running code in a resource that
+  runs as the role, when the trust policy of the role could not be read: whether the
+  service can use the role at all rests on that policy, so every path that acts with
+  the role and every role-level finding of the role is conditional and names it
+  (``unread_trust``).
 
 Where the input states the document (``RolePolicy.stated``, which the role assembly
 decides) the gap is filed under ``POLICY_UNREADABLE``, which makes the scan
@@ -273,6 +278,37 @@ def _own_part(role: RoleModel, slot: str, policy: RolePolicy) -> _Part:
     return _Part(role.address, filed, detail, replaces)
 
 
+def unread_trust(role: RoleModel) -> PathAssumption | None:
+    """What a resource's running as ``role`` rests on; None where nothing is unread.
+
+    A resource runs as its role only if the trust policy of the role lets the service
+    of the resource assume it. Where that policy could not be read, nothing that rests
+    on the role is definite: the paths of an entry that acts with it, the roles it
+    gains by running code in another resource that runs as it, and the role-level
+    findings of the role. Each is conditional and names the trust policy. A trust
+    policy that can be read is not judged here.
+    """
+    if not isinstance(role.trust.document, OpaquePolicy):
+        return None
+    return PathAssumption(
+        AssumptionKind.LIMITED_BY,
+        role.trust.label,
+        "The trust policy of the role could not be read; it is taken to let the "
+        "service of the resource that runs as the role assume it.",
+    )
+
+
+def _running_as(
+    role: RoleModel, certainty: ReachCertainty, assumptions: tuple[PathAssumption, ...]
+) -> tuple[ReachCertainty, tuple[PathAssumption, ...]]:
+    """A binding of a resource to ``role``, at most conditional where its trust is unread."""
+    unread = unread_trust(role)
+    if unread is None:
+        return certainty, assumptions
+    capped = weakest_certainty((certainty, ReachCertainty.CONDITIONAL))
+    return capped, tuple(dict.fromkeys((*assumptions, unread)))
+
+
 @dataclass
 class _EntryResult:
     """What the walk of one entry found.
@@ -381,8 +417,9 @@ class _Walker:
         itself = self._roles.get(target.address)
         if itself is not None:
             return [(itself, ReachCertainty.DEFINITE, ())]
+        # A resource runs as its role only where the trust policy lets it
         return [
-            (role, binding.certainty, binding.assumptions)
+            (role, *_running_as(role, binding.certainty, binding.assumptions))
             for role, binding in self._roles.roles_of(target.address)
         ]
 
@@ -555,6 +592,7 @@ class _Walker:
             certainty=candidate.hop_certainty,
             evidence=held.evidence,
             assumptions=tuple(dict.fromkeys(assumptions)),
+            set_aside=held.set_aside,
         )
 
     def _walk(self, entry: EntryPoint) -> _EntryResult:
@@ -581,7 +619,7 @@ class _Walker:
 
         tool = self._through_a_tool(entry)
         for role, binding in self._roles.roles_of(entry.address):
-            certainty, assumptions = binding.certainty, binding.assumptions
+            certainty, assumptions = _running_as(role, binding.certainty, binding.assumptions)
             if tool is not None:
                 certainty = ReachCertainty.CONDITIONAL
                 assumptions = (*assumptions, tool)
@@ -631,6 +669,14 @@ class _Walker:
             reach = self._reaches.of(state.role)
             # What the role holds is a lower bound where a policy of it could not be read
             note(state.role, (_IDENTITY, _BOUNDARY), f"what {entry.address} reaches with this role")
+            if unread_trust(state.role) is not None:
+                runs = "runs" if state.source == entry.address else "gains"
+                note(
+                    state.role,
+                    (_TRUST,),
+                    f"whether {entry.address} {runs} this role at all, which is reported "
+                    "as conditional",
+                )
             gaps.extend(reach.gaps)
             self.visits += len(reach.held)
             depth = len(state.prefix)
@@ -945,14 +991,16 @@ def run(
             if is_unscoped_grant_finding(
                 certainty=hold.certainty, scope=GrantScope.UNSCOPED, reached_from_entry=True
             ):
+                # The finding rests on the role's being used, as a path does
+                certainty, assumptions = _running_as(role, hold.certainty, hold.assumptions)
                 unscoped.append(
                     UnscopedGrant(
                         role=address,
                         capability=hold.capability,
-                        certainty=hold.certainty,
+                        certainty=certainty,
                         evidence=hold.evidence,
                         agents=tuple(sorted(agents[address])),
-                        assumptions=hold.assumptions,
+                        assumptions=assumptions,
                     )
                 )
     return AccessAnalysis(

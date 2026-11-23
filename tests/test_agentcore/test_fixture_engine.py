@@ -826,7 +826,7 @@ class TestADirectoryOfFixtures:
         # The anonymous gateway once more, as a plan over the gateway that is deployed
         want["deployed_gateway/plan.deployed.json"] = 1
         assert found == +want
-        assert sum(found.values()) == 135
+        assert sum(found.values()) == 159
 
     def test_what_was_not_evaluated_names_its_file(self, result: dict[str, Any]) -> None:
         entries = result["misconfig"]["not_evaluable"]

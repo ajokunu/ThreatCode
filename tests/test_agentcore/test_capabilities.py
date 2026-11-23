@@ -50,7 +50,7 @@ EXPECTED: dict[str, tuple[str, tuple[Gate, ...], str]] = {
     "browser.drive": ("assume", (HAS_ROLE,), "high"),
     "memory.read": ("access", (ADMITS,), "high"),
     "memory.write": ("influence", (ADMITS,), "high"),
-    "image.pull": ("access", (), "medium"),
+    "image.pull": ("access", (ADMITS,), "medium"),
     "identity.mint_user_token": ("access", (), "high"),
     "vault.read": ("access", (), "high"),
     "gateway.invoke": ("influence", (IAM_AUTH, ADMITS), "medium"),
@@ -62,9 +62,9 @@ EXPECTED: dict[str, tuple[str, tuple[Gate, ...], str]] = {
     "iam.pass_role_create.browser": ("assume", (TRUSTS_SERVICE,), "high"),
     "sts.assume": ("assume", (Gate.TARGET_ROLE_TRUSTS_CALLER,), "high"),
     "lambda.modify": ("assume", (), "high"),
-    "secrets.read": ("access", (), "high"),
-    "data.read": ("access", (), "medium"),
-    "data.write": ("access", (), "medium"),
+    "secrets.read": ("access", (ADMITS,), "high"),
+    "data.read": ("access", (ADMITS,), "medium"),
+    "data.write": ("access", (ADMITS,), "medium"),
     "payments.process": ("access", (), "high"),
 }
 PASS_ROLE_MEMBERS = (
@@ -633,6 +633,11 @@ class TestTheResourcePolicyGate:
             "memory.write",
             "control.tamper",
             "control.self_modify",
+            # A bucket, a secret, a repository and a table carry a resource policy too
+            "image.pull",
+            "secrets.read",
+            "data.read",
+            "data.write",
         }
 
     def test_where_the_policy_is_and_what_it_is_evaluated_with(self) -> None:
@@ -781,9 +786,15 @@ class TestTheResourcePolicyGate:
     def test_a_capability_no_resource_policy_can_decide_does_not_carry_it(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        _replaced(monkeypatch, "secrets.read", gates=(ADMITS,))
+        _replaced(monkeypatch, "lambda.modify", gates=(ADMITS,))
         assert len(capabilities.check_catalog()) == 1
-        for capability_id in ("interpreter.invoke", "browser.drive", *PASS_ROLE_MEMBERS):
+        for capability_id in (
+            "interpreter.invoke",
+            "browser.drive",
+            "lambda.modify",
+            "sts.assume",
+            *PASS_ROLE_MEMBERS,
+        ):
             assert ADMITS not in capabilities.capability(capability_id).gates
 
     def test_a_gate_value_that_is_not_the_stored_one_is_caught(
@@ -805,6 +816,105 @@ class TestTheResourcePolicyGate:
 
 # ---------------------------------------------------------------------------
 # Hop kinds, families and what counts on a target (finding M6)
+class TestTheResourcePoliciesOfOtherServices:
+    """A bucket, a secret, a repository and a table carry a resource policy that can deny."""
+
+    def test_where_each_is_written(self) -> None:
+        found = {
+            policy.service: {
+                (holder.dialect, holder.type_name, holder.document, holder.names_target)
+                for holder in policy.holders
+            }
+            for policy in capabilities.SERVICE_POLICIES
+        }
+        assert found == {
+            "s3": {
+                ("cloudformation", "AWS::S3::BucketPolicy", "PolicyDocument", "Bucket"),
+                ("terraform", "aws_s3_bucket_policy", "policy", "bucket"),
+                ("terraform", "aws_s3_bucket", "policy", ""),
+            },
+            "secretsmanager": {
+                (
+                    "cloudformation",
+                    "AWS::SecretsManager::ResourcePolicy",
+                    "ResourcePolicy",
+                    "SecretId",
+                ),
+                ("terraform", "aws_secretsmanager_secret_policy", "policy", "secret_arn"),
+                ("terraform", "aws_secretsmanager_secret", "policy", ""),
+            },
+            "ecr": {
+                ("cloudformation", "AWS::ECR::Repository", "RepositoryPolicyText", ""),
+                ("terraform", "aws_ecr_repository_policy", "policy", "repository"),
+            },
+            "dynamodb": {
+                ("cloudformation", "AWS::DynamoDB::Table", "ResourcePolicy.PolicyDocument", ""),
+                ("terraform", "aws_dynamodb_resource_policy", "policy", "resource_arn"),
+            },
+        }
+
+    def test_every_target_of_a_service_with_resource_policies_is_covered_but_two(self) -> None:
+        """A Lambda function's policy only allows; a role's trust policy has gates of its own."""
+        covered = {
+            target.resource_type
+            for policy in capabilities.SERVICE_POLICIES
+            for target in policy.targets
+        }
+        covered |= set(RESOURCE_POLICY.resource_types)
+        targets = {target.resource_type for item in CAPABILITIES for target in item.targets}
+        left = {name for name in targets - covered if not name.startswith(f"{AC}:")}
+        assert left == {"lambda:function", "iam:role", "sts:role"}
+
+    def test_the_governed_actions_are_those_the_reference_scopes_to_the_types(self) -> None:
+        by_service = {policy.service: policy for policy in capabilities.SERVICE_POLICIES}
+        assert "s3:GetObject" in by_service["s3"].governed_actions
+        assert "s3:PutObject" in by_service["s3"].governed_actions
+        assert "secretsmanager:GetSecretValue" in by_service["secretsmanager"].governed_actions
+        assert "ecr:BatchGetImage" in by_service["ecr"].governed_actions
+        # Asked for on any resource, so no repository policy decides it
+        assert "ecr:GetAuthorizationToken" not in by_service["ecr"].governed_actions
+        assert "dynamodb:GetItem" in by_service["dynamodb"].governed_actions
+        for policy in capabilities.SERVICE_POLICIES:
+            for action in policy.governed_actions:
+                assert action.startswith(f"{policy.service}:"), action
+
+    def test_a_read_without_the_gate_is_caught(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _replaced(monkeypatch, "data.read", gates=())
+        assert capabilities.check_catalog() == [
+            "data.read: the resource policy gate goes with, and only with, an action a "
+            "resource policy governs on a target that can carry one"
+        ]
+
+    @pytest.mark.parametrize(
+        ("change", "problem"),
+        [
+            ({"resource_types": ("s3:bucket",)}, "resource policy of s3: governs no s3:object"),
+            ({"holders": ()}, "is written nowhere in cloudformation"),
+            ({"service": "kms"}, "s3:bucket is not a resource type of the service"),
+        ],
+    )
+    def test_a_broken_description_is_caught(
+        self, monkeypatch: pytest.MonkeyPatch, change: dict[str, object], problem: str
+    ) -> None:
+        first, *rest = capabilities.SERVICE_POLICIES
+        broken = dataclasses.replace(first, **change)
+        monkeypatch.setattr(capabilities, "SERVICE_POLICIES", (broken, *rest))
+        assert any(problem in found for found in capabilities.check_catalog())
+
+    def test_a_policy_on_the_target_is_a_property_its_type_has(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        *rest, table = capabilities.SERVICE_POLICIES
+        wrong = capabilities.PolicyHolder("cloudformation", "AWS::DynamoDB::Table", "Policy")
+        foreign = capabilities.PolicyHolder("terraform", "aws_ecr_repository", "policy")
+        broken = dataclasses.replace(table, holders=(*table.holders, wrong, foreign))
+        monkeypatch.setattr(capabilities, "SERVICE_POLICIES", (*rest, broken))
+        assert capabilities.check_catalog() == [
+            "resource policy of dynamodb: AWS::DynamoDB::Table has no Policy",
+            "resource policy of dynamodb: aws_ecr_repository declares no target of it",
+        ]
+
+
 # ---------------------------------------------------------------------------
 
 

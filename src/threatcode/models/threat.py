@@ -386,6 +386,37 @@ class GrantEvidence:
 
 
 @dataclass(frozen=True)
+class DenySetAside:
+    """A Deny statement of a resource policy that the analysis set aside for a hop.
+
+    A Deny whose one condition says the request was not sent over TLS applies to no
+    request the caller sends over TLS, and whoever controls the agent sends it so
+    (``threatcode.agentcore.access_iam``). It takes nothing away, and the hop does not
+    rest on an assumption about it: the statement is named here so that a reader sees
+    it was read. ``policy`` is the label of the resource policy, ``statement_index``
+    the position of the statement in it, from 0, ``sid`` its ``Sid`` when it has one,
+    and ``text`` one sentence a report can show.
+    """
+
+    policy: str
+    statement_index: int
+    text: str
+    sid: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.policy or not self.text or self.statement_index < 0:
+            raise ValueError("a Deny set aside names its policy and statement and says why")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "policy": self.policy,
+            "statement_index": self.statement_index,
+            "sid": self.sid,
+            "text": self.text,
+        }
+
+
+@dataclass(frozen=True)
 class OpenAccess:
     """What a hop rests on when it needs no grant: a resource that asks for no credentials.
 
@@ -432,7 +463,9 @@ class PathHop:
 
     ``assumptions`` are those of the hop that are not about one grant: a gate, the
     binding of a resource to its role. A hop that is definite has no assumption, here
-    or on its evidence.
+    or on its evidence. ``set_aside`` names the Deny statements of resource policies
+    that were read and take nothing away from the hop (``DenySetAside``); they are no
+    assumptions.
     """
 
     source: str
@@ -443,6 +476,7 @@ class PathHop:
     evidence: tuple[GrantEvidence, ...]
     assumptions: tuple[PathAssumption, ...] = ()
     open_access: OpenAccess | None = None
+    set_aside: tuple[DenySetAside, ...] = ()
 
     def __post_init__(self) -> None:
         if self.certainty is ReachCertainty.UNKNOWN:
@@ -472,6 +506,9 @@ class PathHop:
         if self.open_access is not None:
             # Only where it is set: a hop that rests on grants serializes as it always did
             data["open_access"] = self.open_access.to_dict()
+        if self.set_aside:
+            # Only where it is set, as above
+            data["set_aside"] = [entry.to_dict() for entry in self.set_aside]
         return data
 
 

@@ -29,6 +29,7 @@ import pytest
 
 from tests.test_agentcore.test_normalize_support import FIXTURES, NAMES
 from threatcode.agentcore import access_adapters, access_paths
+from threatcode.agentcore.access import METADATA_ASSUMPTIONS
 from threatcode.cli import EXIT_INCOMPLETE_SCAN, cli
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.iam import assembly as iam_assembly
@@ -42,7 +43,12 @@ from threatcode.models.report import (
     NotEvaluableReason,
     ThreatReport,
 )
-from threatcode.models.threat import ROLE_NOT_EVALUABLE_RULE_ID, ReachCertainty, Threat
+from threatcode.models.threat import (
+    ROLE_NOT_EVALUABLE_RULE_ID,
+    AssumptionKind,
+    ReachCertainty,
+    Threat,
+)
 from threatcode.parsers import detect_and_parse
 from threatcode.parsers.cloudformation import CloudFormationParser
 from threatcode.parsers.terraform_plan import TerraformPlanParser
@@ -152,6 +158,8 @@ class Case:
     hold: the policy, the entry and the hop. ``silent`` is what it must not say.
     ``lost`` are the findings of the fixture that rest on the policy and are gone,
     ``gained`` the ones that the policy, were it readable, closed or made certain.
+    ``all_conditional`` says that every access finding rests on the policy and stays,
+    no longer definite: the trust policy of the role the agents run as.
     """
 
     name: str
@@ -164,6 +172,7 @@ class Case:
     gained: frozenset[Key] = frozenset()
     silent: tuple[str, ...] = ()
     loses_every_access_finding: bool = False
+    all_conditional: bool = False
 
 
 PIPELINE = "LedgerPipelineRole356E1380"
@@ -191,6 +200,7 @@ OPS = "OpsAgentRuntime344B97ED"
 OPS_ROLE = "OpsAgentRole123AD4A9"
 LEDGER_RUNTIME = "LedgerAgentRuntime7D389B8C"
 RESOURCE_POLICY = "LedgerAgentRuntimePolicy1C6F3A92"
+LEDGER_ROLE = "LedgerAgentRole2038EEEA"
 
 
 # The findings of the fixture permissions_boundary that its boundary lets through for
@@ -299,9 +309,51 @@ CASES = [
         TEMPLATE,
         (prop(SHARED_ROLE, "AssumeRolePolicyDocument"),),
         role=SHARED_ROLE,
-        names=(f"{SHARED_ROLE}#AssumeRolePolicyDocument",),
+        # Whether the service can run the agents as the role at all rests on it: every
+        # path of both agents and every role-level finding of the role is conditional
+        names=(
+            f"{SHARED_ROLE}#AssumeRolePolicyDocument",
+            f"whether {BILLING} runs this role at all",
+            f"whether {SUPPORT} runs this role at all",
+        ),
         # The agents act with the role already: no hop to it is left open
-        silent=("gains this role", "leaves open"),
+        silent=("gains this role",),
+        all_conditional=True,
+    ),
+    Case(
+        "the trust policy of the role an agent runs as and passes roles with",
+        "passrole_privesc",
+        TEMPLATE,
+        (prop(INTAKE_ROLE, "AssumeRolePolicyDocument"),),
+        role=INTAKE_ROLE,
+        names=(f"{INTAKE_ROLE}#AssumeRolePolicyDocument", f"whether {INTAKE} runs this role"),
+        silent=("gains this role",),
+        all_conditional=True,
+    ),
+    Case(
+        "the trust policy of the role an agent runs as, in a plan",
+        "passrole_privesc",
+        PLAN,
+        (planned("aws_iam_role.intake", "assume_role_policy"),),
+        role="aws_iam_role.intake",
+        names=("aws_iam_role.intake#assume_role_policy", f"whether {PLAN_INTAKE} runs this role"),
+        # A plan that creates the stack proves nothing for certain: nothing changes
+        all_conditional=True,
+    ),
+    Case(
+        "the trust policy of the role of a runtime another agent runs commands in",
+        "runtime_exec",
+        TEMPLATE,
+        (prop(LEDGER_ROLE, "AssumeRolePolicyDocument"),),
+        role=LEDGER_ROLE,
+        names=(
+            f"{LEDGER_ROLE}#AssumeRolePolicyDocument",
+            f"whether {LEDGER_RUNTIME} runs this role at all",
+            f"whether {OPS} gains this role at all",
+        ),
+        # What the operations agent reaches with the ledger agent's role rests on it
+        lost=frozenset({("AGENTCORE_PATH_SECRETS_READ", OPS, LEDGER, "definite")}),
+        gained=frozenset({("AGENTCORE_PATH_SECRETS_READ", OPS, LEDGER, "conditional")}),
     ),
     Case(
         "the permissions boundary of the role two agents run as",
@@ -410,10 +462,15 @@ class TestOnePolicyThatCannotBeRead:
         before, after = reports[case.name]
         was, now = keys(before), keys(after)
         lost = access_findings(was) if case.loses_every_access_finding else set(case.lost)
+        gained = set(case.gained)
+        if case.all_conditional:
+            definite = ReachCertainty.DEFINITE.value
+            lost = {entry for entry in access_findings(was) if entry[3] == definite}
+            gained = {(*entry[:3], ReachCertainty.CONDITIONAL.value) for entry in lost}
         gap: Key = (ROLE_NOT_EVALUABLE_RULE_ID, case.role, "", "")
 
         assert lost <= was
-        assert now == (was - lost) | case.gained | {gap}
+        assert now == (was - lost) | gained | {gap}
 
     def test_nothing_became_definite(
         self, case: Case, reports: dict[str, tuple[ThreatReport, ThreatReport]]
@@ -424,6 +481,44 @@ class TestOnePolicyThatCannotBeRead:
         assert {entry for entry in keys(after) if entry[3] == definite} <= keys(before)
         for entry in case.gained:
             assert entry[3] != definite
+
+
+class TestTheTrustPolicyOfTheRoleAnAgentRunsAs:
+    """Whether the service can run a resource as its role rests on the role's trust policy.
+
+    Where that policy cannot be read, what rests on the role is conditional and names
+    it: the hops taken with the role, and the role-level findings of the role.
+    """
+
+    LABEL = f"{INTAKE_ROLE}#AssumeRolePolicyDocument"
+
+    @pytest.fixture(scope="class")
+    @classmethod
+    def after(cls, engine: HybridEngine) -> ThreatReport:
+        edit = prop(INTAKE_ROLE, "AssumeRolePolicyDocument")
+        return scan(engine, changed("passrole_privesc", TEMPLATE, edit), TEMPLATE)
+
+    def test_the_first_hop_of_the_path_names_the_trust_policy(self, after: ThreatReport) -> None:
+        (path,) = [threat.path for threat in after.threats if threat.path is not None]
+        first, *_ = path.hops
+        assert first.source == INTAKE
+        assert first.certainty is ReachCertainty.CONDITIONAL
+        (named,) = [entry for entry in first.assumptions if entry.subject == self.LABEL]
+        assert named.kind is AssumptionKind.LIMITED_BY
+        assert "trust policy" in named.text
+
+    def test_every_role_level_finding_names_the_trust_policy(self, after: ThreatReport) -> None:
+        found = [t for t in after.threats if t.rule_id.startswith("AGENTCORE_UNSCOPED_")]
+        assert len(found) == 2
+        for threat in found:
+            assert threat.metadata["certainty"] == ReachCertainty.CONDITIONAL.value
+            subjects = [entry["subject"] for entry in threat.metadata[METADATA_ASSUMPTIONS]]
+            assert self.LABEL in subjects
+
+    def test_the_blast_radius_has_nothing_definite(self, after: ThreatReport) -> None:
+        (radius,) = after.agent_blast_radius
+        assert radius.reach
+        assert all(row.certainty is not ReachCertainty.DEFINITE for row in radius.reach)
 
 
 EXIT_CASES = [case for case in CASES if case.name in (CASE_IDS[0], CASE_IDS[3], CASE_IDS[-1])]

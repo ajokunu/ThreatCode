@@ -52,6 +52,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
+from typing import Final
 
 from threatcode.agentcore import snapshots, tc_facts
 from threatcode.agentcore.model import (
@@ -204,7 +205,8 @@ class GateBasis(str, Enum):
     TRUST_POLICY = "trust_policy"
     """The trust policy of the target role, asked with ``threatcode.iam.trust``."""
     RESOURCE_POLICY = "resource_policy"
-    """The resource policy attached to the target; ``RESOURCE_POLICY`` says how."""
+    """The resource policy attached to the target; ``RESOURCE_POLICY`` says how, and
+    ``SERVICE_POLICIES`` where the other services write theirs."""
     OWNERSHIP = "ownership"
     """Whether the target is one of the entry's own targets: the entry itself, or a node
     its properties refer to directly that is not itself a runtime, a harness or a
@@ -246,9 +248,11 @@ class ResourcePolicy:
       listed values (``threatcode.iam.match_arn``): closed for such a caller, no effect
       on a caller that matches one for certain, not decided when a match cannot be
       told. The evaluator alone reads any Deny with a condition as "may apply".
-    - Any other Deny that may apply, a document that cannot be read, and a policy
-      resource whose ``attached_by`` is unknown, which may be attached to any target of
-      ``resource_types``: not decided, so the hop is conditional.
+    - Any other Deny that may apply, and a document that cannot be read: not decided,
+      so the hop is conditional, and it names the statement or the policy.
+    - A policy resource whose ``attached_by`` is unknown may be attached to any target
+      of ``resource_types``, and one the input creates only under a condition may be
+      absent: where it would deny the request, that is not decided either.
 
     ``document`` names the property that holds the policy in each dialect.
     ``governed_actions`` are the actions AWS lists as supported in a resource policy.
@@ -318,7 +322,7 @@ RESOURCE_POLICY = ResourcePolicy(
         "aws.resource-policy.caller-pin",
     ),
 )
-"""The one kind of resource policy the catalog knows: that of an AgentCore resource."""
+"""The resource policy of an AgentCore resource; ``SERVICE_POLICIES`` holds the others."""
 
 GATES: Mapping[Gate, GateInfo] = MappingProxyType(
     {
@@ -362,9 +366,10 @@ GATES: Mapping[Gate, GateInfo] = MappingProxyType(
         Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER: GateInfo(
             "The resource policy of the target does not deny the caller. An explicit Deny "
             "there overrides every Allow of the caller's own policies, which is how AWS "
-            "says to keep other principals out of a runtime. A policy that cannot be read "
-            "leaves the hop unproven. A target that carries no resource policy, or is of a "
-            "type that cannot carry one, passes.",
+            "says to keep other principals out of a runtime, and how a bucket, a secret, a "
+            "repository or a table keeps out a role of its own account. A policy that "
+            "cannot be read leaves the hop unproven. A target that carries no resource "
+            "policy in the input, or is of a type that cannot carry one, passes.",
             GateBasis.RESOURCE_POLICY,
             facts=RESOURCE_POLICY.facts,
         ),
@@ -589,6 +594,114 @@ _TABLE = Target(
     cloudformation_type="AWS::DynamoDB::Table",
     terraform_type="aws_dynamodb_table",
 )
+
+# ---------------------------------------------------------------------------
+# The resource policies of the other services
+# ---------------------------------------------------------------------------
+
+DIALECTS: Final = ("cloudformation", "terraform")
+
+
+@dataclass(frozen=True)
+class PolicyHolder:
+    """Where an input writes the resource policy of a target, in one dialect.
+
+    ``type_name`` is the resource type as the dialect writes it and ``document`` the
+    dotted path of the property that holds the document. ``names_target`` is the
+    property that names the target the policy is attached to; empty when the policy is
+    a property of the target itself.
+    """
+
+    dialect: str
+    type_name: str
+    document: str
+    names_target: str = ""
+
+
+@dataclass(frozen=True)
+class ServicePolicy:
+    """The resource policy of a target of another service than AgentCore.
+
+    It is evaluated as ``ResourcePolicy`` says, with the same caller pin: its Deny
+    statements are given to the evaluator with the role's own policies, so that a Deny
+    that applies for certain closes the hop, one that may apply makes it conditional,
+    and a document that cannot be read leaves it conditional and the role not
+    evaluated in full. What such a policy allows on its own is not asked.
+
+    ``resource_types`` are the IAM resource types it governs and ``targets`` the
+    targets of the catalog whose nodes carry it. The actions it governs are every
+    action of ``service`` that the vendored service reference scopes to one of those
+    types (``governed_actions``). ``holders`` say where the input writes it.
+    """
+
+    service: str
+    resource_types: tuple[str, ...]
+    targets: tuple[Target, ...]
+    holders: tuple[PolicyHolder, ...]
+
+    @property
+    def governed_actions(self) -> tuple[str, ...]:
+        names = {name.partition(":")[2] for name in self.resource_types}
+        return tuple(
+            action.qualified_name
+            for action in snapshots.iam_actions(self.service)
+            if names & set(action.resource_types)
+        )
+
+
+SERVICE_POLICIES: tuple[ServicePolicy, ...] = (
+    ServicePolicy(
+        "s3",
+        ("s3:bucket", "s3:object"),
+        (_BUCKET_OBJECTS,),
+        (
+            PolicyHolder("cloudformation", "AWS::S3::BucketPolicy", "PolicyDocument", "Bucket"),
+            PolicyHolder("terraform", "aws_s3_bucket_policy", "policy", "bucket"),
+            # Deprecated by the provider, and still an argument of 6.73.0
+            PolicyHolder("terraform", "aws_s3_bucket", "policy"),
+        ),
+    ),
+    ServicePolicy(
+        "secretsmanager",
+        ("secretsmanager:Secret",),
+        (_SECRET,),
+        (
+            PolicyHolder(
+                "cloudformation",
+                "AWS::SecretsManager::ResourcePolicy",
+                "ResourcePolicy",
+                "SecretId",
+            ),
+            PolicyHolder("terraform", "aws_secretsmanager_secret_policy", "policy", "secret_arn"),
+            PolicyHolder("terraform", "aws_secretsmanager_secret", "policy"),
+        ),
+    ),
+    ServicePolicy(
+        "ecr",
+        ("ecr:repository",),
+        (_REPOSITORY,),
+        (
+            PolicyHolder("cloudformation", "AWS::ECR::Repository", "RepositoryPolicyText"),
+            PolicyHolder("terraform", "aws_ecr_repository_policy", "policy", "repository"),
+        ),
+    ),
+    ServicePolicy(
+        "dynamodb",
+        ("dynamodb:table",),
+        (_TABLE,),
+        (
+            PolicyHolder("cloudformation", "AWS::DynamoDB::Table", "ResourcePolicy.PolicyDocument"),
+            PolicyHolder("terraform", "aws_dynamodb_resource_policy", "policy", "resource_arn"),
+        ),
+    ),
+)
+"""The resource policies of the targets of other services that can deny a caller.
+
+Every target of the catalog whose service has resource policies is here, but two: a
+Lambda function, whose policy only ever allows (``AWS::Lambda::Permission`` and
+``aws_lambda_permission`` add one Allow statement each), and a role, whose trust
+policy the trust gates read.
+"""
 
 # ---------------------------------------------------------------------------
 # Action sets
@@ -932,6 +1045,7 @@ CAPABILITIES: tuple[Capability, ...] = (
             Requirement(("ecr:GetAuthorizationToken",), On.ANY_RESOURCE),
         ),
         targets=(_REPOSITORY,),
+        gates=(Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER,),
         severity=Severity.MEDIUM,
         owasp_agentic=("ASI04", "ASI03"),
         attack=("T1530",),
@@ -1096,6 +1210,7 @@ CAPABILITIES: tuple[Capability, ...] = (
         hop=HopKind.ACCESS,
         needs=(Requirement(("secretsmanager:GetSecretValue",)),),
         targets=(_SECRET,),
+        gates=(Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER,),
         severity=Severity.HIGH,
         owasp_agentic=("ASI03",),
         attack=("T1555.006",),
@@ -1121,6 +1236,7 @@ CAPABILITIES: tuple[Capability, ...] = (
             ),
         ),
         targets=(_BUCKET_OBJECTS, _TABLE),
+        gates=(Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER,),
         severity=Severity.MEDIUM,
         owasp_agentic=("ASI03",),
         attack=("T1530",),
@@ -1147,6 +1263,7 @@ CAPABILITIES: tuple[Capability, ...] = (
             ),
         ),
         targets=(_BUCKET_OBJECTS, _TABLE),
+        gates=(Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER,),
         severity=Severity.MEDIUM,
         owasp_agentic=("ASI03",),
         attack=("T1565.001",),
@@ -1424,19 +1541,63 @@ def _gate_problems() -> list[str]:
         problems.append("resource policy: names no document or no caller pin")
     if any(operator != operator.lower() for operator in policy.caller_pin_operators):
         problems.append("resource policy: caller pin operators are written in lower case")
+    problems.extend(_service_policy_problems())
     return problems
 
 
 def _governed_by_resource_policy(item: Capability) -> bool:
     """Whether a resource policy can decide the capability on one of its targets."""
-    governed = set(RESOURCE_POLICY.governed_actions)
-    for target in item.targets:
-        if target.resource_type not in RESOURCE_POLICY.resource_types:
-            continue
-        for requirement in item.needs:
-            if requirement.on is On.TARGET and governed & set(actions_on(requirement, target)):
-                return True
+    described = [(RESOURCE_POLICY.resource_types, RESOURCE_POLICY.governed_actions)]
+    described.extend((item.resource_types, item.governed_actions) for item in SERVICE_POLICIES)
+    for types, actions in described:
+        governed = set(actions)
+        for target in item.targets:
+            if target.resource_type not in types:
+                continue
+            for requirement in item.needs:
+                if requirement.on is On.TARGET and governed & set(actions_on(requirement, target)):
+                    return True
     return False
+
+
+def _service_policy_problems() -> list[str]:
+    """Problems with ``SERVICE_POLICIES``; an empty list means they fit the catalog and the data."""
+    problems: list[str] = []
+    seen: set[tuple[str, str, str]] = set()
+    for policy in SERVICE_POLICIES:
+        where = f"resource policy of {policy.service}"
+        for name in policy.resource_types:
+            if not name.startswith(f"{policy.service}:") or not _has_resource_type(name):
+                problems.append(f"{where}: {name} is not a resource type of the service")
+        if not policy.governed_actions:
+            problems.append(f"{where}: governs no action")
+        for target in policy.targets:
+            if target.resource_type not in policy.resource_types:
+                problems.append(f"{where}: governs no {target.resource_type}")
+        for dialect in DIALECTS:
+            if not any(holder.dialect == dialect for holder in policy.holders):
+                problems.append(f"{where}: is written nowhere in {dialect}")
+        for holder in policy.holders:
+            key = (holder.dialect, holder.type_name, holder.document)
+            if holder.dialect not in DIALECTS or key in seen:
+                problems.append(f"{where}: {holder} is not one holder of one dialect")
+            seen.add(key)
+            if holder.names_target:
+                continue
+            # A policy written on the target itself is a property of the target's type
+            declared = {
+                target.cloudformation_type
+                if holder.dialect == "cloudformation"
+                else target.terraform_type
+                for target in policy.targets
+            }
+            if holder.type_name not in declared:
+                problems.append(f"{where}: {holder.type_name} declares no target of it")
+            elif holder.dialect == "cloudformation" and not snapshots.has_property(
+                holder.type_name, holder.document
+            ):
+                problems.append(f"{where}: {holder.type_name} has no {holder.document}")
+    return problems
 
 
 def check_catalog() -> list[str]:

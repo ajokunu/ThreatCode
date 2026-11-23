@@ -1193,6 +1193,33 @@ class TestASecretNamedByItsName:
         }
         assert {capability for _, capability, _ in unscoped(report)} == {"secrets.read"}
 
+    @pytest.mark.parametrize(
+        ("suffix", "one"),
+        [
+            ("-??????", True),
+            # Without the hyphen the marks stand for it too, and no secret is named so
+            ("??????", False),
+            # One mark too many or too few, or a star before them, is a glob over others
+            ("-??????x", False),
+            ("-?????", False),
+            ("-*-??????", False),
+        ],
+    )
+    def test_only_a_name_a_hyphen_and_six_marks_is_one_secret_outside(
+        self, engine: HybridEngine, suffix: str, one: bool
+    ) -> None:
+        """The hyphen is checked here, the rest by ``Questions.confined_to``: both matter."""
+        theirs = "arn:aws:secretsmanager:us-east-1:111122223333:secret:theirs" + suffix
+        report = scan(engine, self.reading(theirs))
+
+        if one:
+            outside = f"external:aws_secretsmanager_secret:{theirs}"
+            assert reach(report, "Agent") == {("secrets.read", outside, CONDITIONAL, False)}
+            assert unscoped(report) == set()
+        else:
+            assert reach(report, "Agent") == set()
+            assert unscoped(report) == {("Role", "secrets.read", DEFINITE)}
+
     def test_a_secret_of_another_name_is_not_reached(self, engine: HybridEngine) -> None:
         report = scan(engine, self.reading(sub(SECRETS + "billing/credentials-*")))
 

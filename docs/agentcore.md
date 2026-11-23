@@ -531,6 +531,9 @@ Some come from static analysis in general, and some from what has not been built
   They are not evaluated, and the bodies of `when` and `unless` clauses are not read at all: a policy whose forbid of everything sits under a clause gives unknown, and not a definite answer either way.
 - `Condition` blocks in policy statements are not evaluated.
   A grant that rests on one is conditional, and the hop says so.
+- One condition is read, because the caller chooses it: a Deny of a resource policy whose only condition is `Bool` or `BoolIfExists` on `aws:SecureTransport` with the value false applies only to requests not sent over TLS, and whoever controls the agent sends them over TLS, as the AWS SDK does, so the hop names that statement under `set_aside` and keeps its certainty.
+- A trust policy that cannot be read does not show that the service can run an agent as its role.
+  Every path of the agent, every row of its blast radius and every role-level finding of the role is then conditional and names the trust policy.
 
 **What the catalog assumes**
 
@@ -545,10 +548,21 @@ Some come from static analysis in general, and some from what has not been built
 
 **What is not connected yet**
 
+- The Deny side of a resource policy is read, the Allow side is not.
+  The resource policy that the input attaches to a runtime, a runtime endpoint, a gateway, a memory, an S3 bucket, a Secrets Manager secret, an ECR repository or a DynamoDB table is evaluated with the role's own policies.
+  A Deny that applies for certain removes the path.
+  A Deny that may apply (a `Condition`, a principal or a resource that cannot be matched for certain) makes the path conditional, and the hop names the statement.
+  A policy that the input states and that cannot be read makes the path conditional, and the role that takes it is listed as not evaluated, which ends the scan with exit code 3.
+  A policy whose attachment the input does not settle, or that exists only under a condition, makes a path conditional only where it would deny the request.
 - A resource policy that allows a principal is not followed as a grant.
-  An agent whose role has no statement for an action is not reported as reaching a runtime or a gateway whose resource policy lets it in.
+  An agent whose role has no statement for an action is not reported as reaching a resource whose resource policy lets it in.
   `AGENTCORE_RESOURCE_POLICY_ANY_PRINCIPAL` still reports the open case as a single-resource finding.
+- A resource policy that the input does not hold is not guessed at.
+  That covers a policy on a resource outside the input, a policy another stack attaches, and a policy argument that the provider computes and the plan leaves unknown because the configuration does not assign it.
+  The policy of a Lambda function is not read, because it only ever allows.
 - A resource policy whose text is put together from references (`Fn::Sub`, `Fn::ToJsonString`, a `jsonencode` over a computed value) cannot be read, so the hop it governs is conditional.
+- A Deny that names one role by reference is known not to apply to another role only where both roles state their names.
+  Without names the two ARNs are not known to differ, and the other role's path is conditional.
 - In a Terraform plan, a list of several values that are known only after apply, such as `resources = [a.arn, b.arn]`, cannot be told apart element by element.
   The reach is listed as unknown and no path is reported.
   Three fixtures give no path in their plan for this reason, where the template gives one: `browser_role`, `interpreter_role` and `runtime_exec`.
