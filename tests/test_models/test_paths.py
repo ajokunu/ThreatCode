@@ -754,6 +754,7 @@ class TestReasonClasses:
         NotEvaluableReason.NORMALIZATION_FAILED,
         NotEvaluableReason.EVALUATION_LIMIT,
         NotEvaluableReason.ANALYSIS_ERROR,
+        NotEvaluableReason.POLICY_UNREADABLE,
     }
     OUTSIDE_THE_INPUT = {
         NotEvaluableReason.REWRITTEN_BY_TRANSFORM,

@@ -72,7 +72,7 @@ def _detail(error: BaseException) -> str:
     return text if len(text) <= _DETAIL_LENGTH else text[: _DETAIL_LENGTH - 3] + "..."
 
 
-def _resource_gap(address: str, node: InfraNode) -> list[NotEvaluable]:
+def _resource_gap(address: str, node: InfraNode, graph: InfraGraph) -> list[NotEvaluable]:
     """What says that one resource was not evaluated; empty for one that was."""
     found: list[NotEvaluable] = []
     unreadable = could_not_be_read(node)
@@ -83,6 +83,15 @@ def _resource_gap(address: str, node: InfraNode) -> list[NotEvaluable]:
                 NotEvaluableKind.RESOURCE,
                 NotEvaluableReason.PROPERTIES_UNREADABLE,
                 unreadable.detail or unreadable.reason.explanation,
+            )
+        )
+    for path, held in adapters.misread_references(node, graph):
+        found.append(
+            NotEvaluable(
+                address,
+                NotEvaluableKind.RESOURCE,
+                NotEvaluableReason.PROPERTIES_UNREADABLE,
+                f"{path} holds {held} where it names one resource, so what it names cannot be read",
             )
         )
     problem = adapters.normalization_problem(node)
@@ -102,14 +111,16 @@ def resource_gaps(graph: InfraGraph) -> list[NotEvaluable]:
     """The resources of a graph that were not evaluated, in the order of their addresses.
 
     A resource whose properties could not be read, which is what the engine reports as
-    ``RESOURCE_NOT_EVALUABLE``, and a resource that carries the problem fact of the
-    normalizer. A resource on which the check itself fails was not evaluated either:
+    ``RESOURCE_NOT_EVALUABLE``; a property that names one resource and holds a value of
+    another type, such as a list (``access_adapters.misread_references``); and a
+    resource that carries the problem fact of the normalizer. Each is input that is
+    there and was not analyzed. A resource on which the check itself fails was not evaluated either:
     it is listed with the reason ``PROPERTIES_UNREADABLE`` and the error. Never raises.
     """
     found: list[NotEvaluable] = []
     for address, node in sorted(graph.nodes.items()):
         try:
-            found.extend(_resource_gap(address, node))
+            found.extend(_resource_gap(address, node, graph))
         except Exception as error:
             found.append(
                 NotEvaluable(

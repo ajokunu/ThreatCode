@@ -338,6 +338,11 @@ LADDERS: dict[str, tuple[Any, dict[str, Any], list[Any], dict[str, tuple[object,
                 "arn:aws:secretsmanager:us-east-1:111122223333:secret:theirs-AbCdEf",
                 False,
             ),
+            # The one secret ``theirs``: its name and the six characters AWS adds
+            "one resource outside by its name": (
+                "arn:aws:secretsmanager:us-east-1:111122223333:secret:theirs-??????",
+                False,
+            ),
             "a prefix": (sub(SECRETS + "theirs-*"), True),
             "the kind": (sub(SECRETS + "*"), True),
             "everything": ("*", True),
@@ -410,6 +415,9 @@ class TestFromOneResourceToEverything:
         (target,) = reached
         assert (target == node) is (rung == "one node")
         assert target.startswith(access.EXTERNAL_TARGET_PREFIX) is (rung != "one node")
+        if rung == "one resource outside by its name":
+            # The resource as the grant writes it: its full ARN is not known
+            assert target.endswith(str(LADDERS[capability][3][rung][0]))
         # Someone gave this agent this resource: inventory
         assert not [path for path in paths(alone) if path[2] == capability]
         # The same grant on a role two agents run as: a path for each

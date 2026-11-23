@@ -215,12 +215,13 @@ A resource that the agent reaches only through another resource, or only through
 
 **Confined.**
 A grant is confined to a resource when its pattern can name that resource and nothing else.
-That is a reference to the resource, its ARN written out, or its ARN followed by a path that starts a sub-resource, such as `/*`.
+That is a reference to the resource, its ARN written out, or its ARN followed by a character that starts a sub-resource of its kind and more, such as `/*` after a bucket or a runtime and `:*` after a Lambda function.
 It makes no difference whether the resource is in the input or is a literal ARN of one that is not.
 What follows the ARN of the resource has to be empty or start a sub-resource.
+Nothing lies under a role or a secret, so `${Role.Arn}/*` names every role on a longer path and counts as a wildcard, as the same ARN written out does.
 A prefix such as `arn:aws:s3:::data-bucket-x*` can name `data-bucket-xyz` as well, so it counts as a wildcard and is reported.
-For a secret, the pattern has to be the exact name followed by `-??????`: `secret:name-*` can name other secrets, and `secret:name-??????` cannot.
-A pattern that cannot be resolved to one resource, because it holds a parameter, an import or a value the input does not give, is reported as a conditional finding, and the finding says why.
+For a secret, the pattern has to be the exact name followed by `-??????`: `secret:name-*` can name other secrets, and `secret:name-??????` cannot, whether the secret is in the input or not.
+A pattern that cannot be resolved to one resource, because it holds a parameter, an import or a value the input does not give, is shown in the blast radius as unknown reach and is not a finding.
 
 An unscoped grant also raises one finding on the role, per capability, so that a wildcard is reported once and not once per target.
 A grant confined to one resource raises no such finding.
@@ -252,7 +253,7 @@ The kinds are:
 - `computed_read`: a Terraform plan does not know a value until apply, such as the ARN of a role created in the same plan.
   ThreatCode takes it to be exactly the ARN of the resource it reads, and says so.
 - `recovered_document`: the policy document was rebuilt from an `aws_iam_policy_document` data source in the plan's configuration, and is taken to be assigned unchanged.
-- `reference_value`: a policy writes out an account or a region, and ThreatCode takes it to be the one the template is deployed to.
+- `reference_value`: a policy writes out an account, a region or a partition that the input does not settle, and ThreatCode takes it to be the one the template is deployed to.
 - `conditional_reference`: a reference that holds under a condition or is inferred, such as one branch of `Fn::If`, or the instance of a `for_each` resource with the same key.
 - `gate`: a configuration setting that the input does not show, such as the inbound authentication of a gateway.
 - `open_question`: a point that no source settles, such as whether the service authorizes a scoped grant of an action that lists no resource type.
@@ -298,8 +299,10 @@ Rows that are not findings are the inventory: they show what the agent can touch
 
 A block is bounded.
 A path holds at most four `assume` hops, an entry gets at most 50 path findings, and at most 200 rows are listed for one entry.
-When an entry has more paths than the limit allows, the most severe and then the most certain are kept.
-Past those limits the remaining reach is counted per role and capability under `aggregated`, with the number of targets and the surest certainty among them, and the block is marked `truncated`.
+When an entry has more paths than the limit allows, the paths of the most severe capabilities are kept first, then the surest, then the shortest, and among equal ones the capabilities take turns, so that one path that reads a secret is kept beside many that run a command.
+The paths past the limit stay in the block as reach without a finding.
+Past 200 rows the remaining reach is counted per role and capability under `aggregated`, with the number of targets and the surest certainty among them.
+The block is marked `truncated` when either limit cut something.
 The unscoped grant behind them is still reported once per role and capability, whatever the count.
 The whole walk looks at no more than one million hops over all entries; past that, the entries it did not reach are listed, marked `truncated` and reported as not evaluated.
 
@@ -376,13 +379,15 @@ No severity filter hides it.
 A reason belongs to one of two classes.
 
 - **The input is there and could not be analyzed.**
-  Examples are `properties_unreadable` (a resource whose `Properties` are not a mapping), `resolution_truncated` (modules nested too deep to follow), `normalization_failed`, `evaluation_limit` (the policies of a role are larger than the evaluator can take) and `analysis_error` (the analysis failed on a role).
+  Examples are `properties_unreadable` (a resource whose `Properties` are not a mapping, or whose property that names one resource, such as `RoleArn` or `GatewayIdentifier`, holds a list or another type), `policy_unreadable` (a policy document that the input holds and that cannot be read), `resolution_truncated` (modules nested too deep to follow), `normalization_failed`, `evaluation_limit` (the policies of a role are larger than the evaluator can take) and `analysis_error` (the analysis failed on a role).
   This makes the scan incomplete.
 - **The answer is outside the input.**
   Examples are `role_not_in_input` (a resource runs as a role that the input does not create: a literal ARN, a parameter or an import), `role_reference_unknown` (the attribute that names the role cannot be resolved to one role, which is the case for every agent in a raw `.tf` file), `managed_policy_not_vendored`, `managed_policy_unknown`, `policy_opaque` (an identity policy that is computed when the plan is applied, or built around references), `boundary_opaque`, `attachment_unresolved` and `rewritten_by_transform`.
   These are reported and never make the scan incomplete.
 
-A policy that is present and cannot be read, such as a trust policy that is not valid JSON, lists its role as not evaluated and makes the scan incomplete.
+A policy that is present and cannot be read, such as a trust policy that is not valid JSON, lists its role as not evaluated with the reason `policy_unreadable` and makes the scan incomplete.
+So does a document that holds a parameter, when AWS would refuse it whatever the parameter is.
+A document whose `Version`, an `Effect` or a whole statement is a parameter keeps the reason of its part, such as `policy_opaque`, because the parameter may be what makes it unreadable.
 A path that depends on such a policy is never dropped without a notice.
 
 ### Exit codes
@@ -459,7 +464,7 @@ The other formats carry the same content in their own shape.
 - **Input and output errors.**
   `-o` pointing at a directory is refused.
   Input with a lone surrogate is a parse error.
-  A JSON document nested in the input, such as a policy given as a string, that holds one is unreadable, and its role is listed as not evaluated.
+  A JSON document nested in the input, such as a policy given as a string, that holds one is unreadable, and its role is listed as not evaluated with the reason `policy_unreadable`, which makes the scan incomplete.
 
 ---
 
@@ -482,7 +487,9 @@ Some come from static analysis in general, and some from what has not been built
 - Cross-account evaluation is not modeled.
   Unless two accounts are provably the same, an answer that depends on it is at most conditional.
 - The account and the region are never bound: a literal account or region in a pattern is taken to be the deployment's own, as an assumption, which makes the answer conditional.
-  The partition is bound to the one the literal ARNs of the input name, or to `aws` when they name none, and it is not bound when they name more than one.
+  The partition is bound to the one that the literal ARNs of the input name outside its policy documents, or to `aws` when nothing names any.
+  When only a policy names another partition, or the literal ARNs name more than one, it is not bound, and a pattern that writes one out matches on the assumption that the input is deployed there.
+  A provider region is not read for it.
 - Cedar policies are checked for their mode and for an unconditional permit-all.
   They are not evaluated, and the bodies of `when` and `unless` clauses are not read at all: a policy whose forbid of everything sits under a clause gives unknown, and not a definite answer either way.
 - `Condition` blocks in policy statements are not evaluated.
@@ -518,10 +525,9 @@ Some come from static analysis in general, and some from what has not been built
   The role of every agent is reported as not known.
 - Terraform state is not an input yet.
   Scan the plan JSON.
-- A resource that the input creates under a parent that is already deployed is not followed when a grant names the parent by the text of its ARN.
-  The reach is unknown and no path is reported.
 - A pattern such as `secret:name-*` can name other secrets and is reported as a wildcard.
-  `secret:name-??????` is scoped.
+  `secret:name-??????` is scoped, in the input and outside it.
+- The ARN of a resource under which nothing lies, such as a memory, followed by `/*` is reported as a conditional wildcard, because ThreatCode cannot rule out an id that holds a slash.
 - Two resources in the input are taken to be two resources, unless the input states one ARN for both.
 - Managed policies other than the 37 whose documents are included are not evaluated, and the role they are attached to is listed as not evaluated.
 - Rules match a resource type by prefix, so a rule written for one IAM type can fire on another type that starts with it.

@@ -38,8 +38,8 @@ many paths it concerns, with what it leaves open:
 - a role whose hop into a target is conditional on a resource policy that could not
   be read.
 
-Where the input states the document (``access_adapters.stated_but_unreadable``) the
-gap is filed under ``access_adapters.UNREADABLE_REASON``, which makes the scan
+Where the input states the document (``RolePolicy.stated``, which the role assembly
+decides) the gap is filed under ``POLICY_UNREADABLE``, which makes the scan
 incomplete: the input is there and was not analyzed. Where it does not, the gap keeps
 the reason the role assembly gave it. A target of an open gateway whose gateway the
 input does not settle is listed as reach of unknown certainty.
@@ -79,6 +79,7 @@ from threatcode.agentcore.access import (
 from threatcode.agentcore.access_adapters import NodeArns
 from threatcode.agentcore.access_iam import Questions
 from threatcode.agentcore.access_reach import Held, RoleReaches, UnreadKind
+from threatcode.iam import assembly as iam_assembly
 from threatcode.iam.policy import OpaquePolicy, PolicyValue
 from threatcode.iam.roles import RoleAssembly, RoleModel, RolePolicy, UnresolvedRole
 from threatcode.ir.graph import InfraGraph
@@ -236,35 +237,39 @@ class _Part:
         return NotEvaluable(self.role, NotEvaluableKind.ROLE, self.reason, detail)
 
 
-def _own_part(role: RoleModel, slot: str, policy: RolePolicy, *, stated: bool) -> _Part:
+# The reason the role assembly files the gap of a policy under, by slot, where the input
+# does not hold the document (``threatcode.iam.assembly.why_opaque`` takes it)
+_PART_REASONS: Final = {
+    _IDENTITY: NotEvaluableReason.POLICY_OPAQUE,
+    _BOUNDARY: NotEvaluableReason.BOUNDARY_OPAQUE,
+    _TRUST: NotEvaluableReason.TRUST_POLICY_OPAQUE,
+}
+
+
+def _own_part(role: RoleModel, slot: str, policy: RolePolicy) -> _Part:
     """The gap a policy of ``role`` that could not be read leaves on that role.
 
-    ``stated`` says that the input holds the document, which makes the gap one of
-    input that was not analyzed. Otherwise it keeps the reason and the words the role
-    assembly files it under. The entry of the assembly is written again here as the
-    assembly writes it (``threatcode.iam.assembly``: the label of the policy and the
-    reason of its document), so that it can be taken out for this one; should the two
-    ever differ, both are listed, which says the same thing twice and hides nothing.
+    Where the input holds the document (``RolePolicy.stated``) the gap is one of input
+    that was not analyzed and says what the policy leaves open. Otherwise it keeps the
+    reason and the words the role assembly files it under. The entry of the assembly is
+    written again here as the assembly writes it: the reason is the one
+    ``threatcode.iam.assembly.why_opaque`` gives, the detail the label of the policy
+    and the reason of its document, so that it can be taken out for this one; should
+    the two ever differ, both are listed, which says the same thing twice and hides
+    nothing.
     """
     document = policy.document
     why = document.reason if isinstance(document, OpaquePolicy) else ""
-    over_limit = isinstance(document, OpaquePolicy) and document.over_limit
+    filed = iam_assembly.why_opaque(policy, _PART_REASONS[slot])
     if slot == _BOUNDARY:
-        filed, detail = NotEvaluableReason.BOUNDARY_OPAQUE, why
+        detail = why
         what = f"the permissions boundary of the role is in the input and cannot be read ({why})"
     else:
-        filed = (
-            NotEvaluableReason.TRUST_POLICY_OPAQUE
-            if slot == _TRUST
-            else NotEvaluableReason.POLICY_OPAQUE
-        )
         detail = f"{policy.label}: {why}"
         what = f"the {slot} {policy.label} is in the input and cannot be read ({why})"
-    if over_limit:
-        filed = NotEvaluableReason.EVALUATION_LIMIT
     replaces = NotEvaluable(role.address, NotEvaluableKind.ROLE, filed, detail)
-    if stated:
-        return _Part(role.address, adapters.UNREADABLE_REASON, what, replaces)
+    if policy.stated:
+        return _Part(role.address, filed, what, replaces)
     return _Part(role.address, filed, detail, replaces)
 
 
@@ -392,7 +397,27 @@ class _Walker:
         return found
 
     def _unnamed(self, resource: str) -> list[NotEvaluable]:
-        return [_unresolved_gap(unresolved) for unresolved in self._unresolved.get(resource, ())]
+        """The gaps of a resource whose role the role assembly could not name.
+
+        A role property that holds a value of the wrong type is listed with the resource
+        itself (``access_phase.resource_gaps``), as input that was not analyzed; the
+        entry the assembly files for it, which reads such a value as a name it cannot
+        resolve, is not listed beside it.
+        """
+        unresolved = self._unresolved.get(resource, ())
+        misread = self._misread(resource) if unresolved else frozenset()
+        return [
+            _unresolved_gap(entry)
+            for entry in unresolved
+            if ".".join(str(part) for part in entry.attribute) not in misread
+        ]
+
+    def _misread(self, resource: str) -> frozenset[str]:
+        """The properties of a resource that name one resource and hold another type."""
+        node = self._graph.nodes.get(resource)
+        if node is None:
+            return frozenset()
+        return frozenset(path for path, _ in adapters.misread_references(node, self._graph))
 
     def _gaps_of(self, role: RoleModel) -> tuple[tuple[NotEvaluable, ...], dict[str, _Part]]:
         """The gaps of a role, and its policies that the input states and that could not be read.
@@ -408,8 +433,8 @@ class _Walker:
             slots.append((_TRUST, role.trust))
             parts: dict[str, _Part] = {}
             for slot, policy in slots:
-                if adapters.stated_but_unreadable(policy, self._graph):
-                    parts[f"{slot} {policy.label}"] = _own_part(role, slot, policy, stated=True)
+                if policy.stated:
+                    parts[f"{slot} {policy.label}"] = _own_part(role, slot, policy)
             replaced = {part.replaces for part in parts.values()}
             plain = tuple(gap for gap in role.not_evaluable if gap not in replaced)
             found = (plain, parts)
@@ -420,7 +445,7 @@ class _Walker:
         """The gap the trust policy of a role leaves when it could not be read."""
         _, parts = self._gaps_of(role)
         stated = parts.get(f"{_TRUST} {role.trust.label}")
-        return stated if stated is not None else _own_part(role, _TRUST, role.trust, stated=False)
+        return stated if stated is not None else _own_part(role, _TRUST, role.trust)
 
     def _forwarded(self, entry: EntryPoint) -> list[AttackPath]:
         """The paths an open gateway gives whoever calls it: one to each of its targets.
@@ -561,7 +586,8 @@ class _Walker:
                 certainty = ReachCertainty.CONDITIONAL
                 assumptions = (*assumptions, tool)
             push(_State(role, entry.address, (), certainty, assumptions))
-        if not queue and not gaps:
+        if not queue and not gaps and not self._misread(entry.address):
+            # A role property of the wrong type is listed with the resource already
             gaps.append(
                 NotEvaluable(
                     entry.address,
@@ -645,7 +671,7 @@ class _Walker:
                         reason = why.reason if isinstance(why, OpaquePolicy) else ""
                         policy = _Part(
                             state.role.address,
-                            adapters.UNREADABLE_REASON,
+                            NotEvaluableReason.POLICY_UNREADABLE,
                             f"the {_RESOURCE_POLICY} {part.policy.label} is in the input and "
                             f"cannot be read ({reason})",
                         )
@@ -879,7 +905,13 @@ def run(
         return AccessAnalysis()
     source: NodeArns = arns if arns is not None else adapters.RoleArns(graph.nodes)
     questions = Questions(analysis_premises(graph, arns=source))
-    questions.same_resource(_written_out(graph, source))
+    questions.same_resource(
+        _written_out(graph, source),
+        {
+            address: adapters.continued_by(adapters.kind_of(node) or node.resource_type)
+            for address, node in graph.nodes.items()
+        },
+    )
     questions.no_arn_begins_as(
         address
         for address, node in graph.nodes.items()

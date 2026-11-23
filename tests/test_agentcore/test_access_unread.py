@@ -31,6 +31,7 @@ from tests.test_agentcore.test_normalize_support import FIXTURES, NAMES
 from threatcode.agentcore import access_adapters, access_paths
 from threatcode.cli import EXIT_INCOMPLETE_SCAN, cli
 from threatcode.engine.hybrid import HybridEngine
+from threatcode.iam import assembly as iam_assembly
 from threatcode.iam.policy import OpaquePolicy
 from threatcode.iam.roles import RoleModel, RolePolicy
 from threatcode.ir.graph import InfraGraph
@@ -54,7 +55,7 @@ LONE_SURROGATE = (
     '{"Version": "2012-10-17", "Statement": [{"Sid": "S\\ud800x", "Effect": "Allow", '
     '"Principal": {"Service": "bedrock-agentcore.amazonaws.com"}, "Action": "sts:AssumeRole"}]}'
 )
-UNREADABLE = access_adapters.UNREADABLE_REASON
+UNREADABLE = NotEvaluableReason.POLICY_UNREADABLE
 
 Key = tuple[str, str, str, str]
 Edit = Callable[[dict[str, Any]], None]
@@ -548,9 +549,7 @@ class TestWhatTheInputDoesNotHold:
                 graph = graph_of(load(name, file), file)
                 for role in graph.roles.roles:
                     for policy in role.policies:
-                        assert not access_adapters.stated_but_unreadable(policy, graph), (
-                            policy.label
-                        )
+                        assert not policy.stated, policy.label
 
 
 def assume_variant(statements: list[dict[str, Any]] | None, trust: object) -> dict[str, Any]:
@@ -733,13 +732,45 @@ STATED = {
     "a list where a document belongs": ["a"],
     "a document AWS would refuse": {**READABLE, "Statement": [{"Effect": "Maybe"}]},
     "a choice between a document and text that is none": {"Fn::If": ["Open", READABLE, NOT_JSON]},
+    # AWS refuses what the input states, whatever the parameter turns out to be
+    "a refused document that holds a parameter": {
+        **READABLE,
+        "Statement": [{"Effect": "Maybe", "Sid": {"Ref": "Supplied"}}],
+    },
+    "an element AWS does not have beside a parameter": {
+        **READABLE,
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Principal": {"AWS": {"Ref": "Supplied"}},
+                "Action": "sts:AssumeRole",
+                "Bogus": "x",
+            }
+        ],
+    },
 }
 NOT_STATED = {
     "a parameter": {"Ref": "Supplied"},
     "text built around a reference": {"Fn::Sub": '{"Statement": "${Supplied}"}'},
-    "a refused document that holds a parameter": {
+    # The parser takes no open value as an Effect, a Version or a whole statement: the
+    # refusal may be the parameter's
+    "an Effect that is a parameter": {
         **READABLE,
-        "Statement": [{"Effect": "Maybe", "Sid": {"Ref": "Supplied"}}],
+        "Statement": [{**READABLE["Statement"][0], "Effect": {"Ref": "Supplied"}}],
+    },
+    "an Effect built around a parameter": {
+        **READABLE,
+        "Statement": [
+            {**READABLE["Statement"][0], "Effect": {"Fn::Join": ["", ["Al", {"Ref": "Supplied"}]]}}
+        ],
+    },
+    "a Version that is a parameter": {**READABLE, "Version": {"Ref": "Supplied"}},
+    "a statement that is a parameter": {**READABLE, "Statement": [{"Ref": "Supplied"}]},
+    "a refused document with a condition of the template inside": {
+        **READABLE,
+        "Statement": [
+            {"Effect": "Maybe", "Sid": {"Fn::If": ["Open", "A", "B"]}},
+        ],
     },
     "a choice between text that is none and a parameter": {
         "Fn::If": ["Open", NOT_JSON, {"Ref": "Supplied"}]
@@ -748,7 +779,11 @@ NOT_STATED = {
 
 
 class TestWhetherTheInputStatesTheDocument:
-    """``stated_but_unreadable``: read from the kind of document, never from a reason's words."""
+    """``RolePolicy.stated``: read from the kind and shape of a document, never from words.
+
+    The role assembly decides it (``threatcode.iam.assembly.read_policy``) and files the
+    reason by it (``why_opaque``); the analysis reads the same field.
+    """
 
     @pytest.mark.parametrize("value", STATED.values(), ids=STATED.keys())
     def test_what_the_input_holds_in_full(self, value: object) -> None:
@@ -762,7 +797,10 @@ class TestWhetherTheInputStatesTheDocument:
         )
 
         assert isinstance(policy.document, OpaquePolicy)
-        assert access_adapters.stated_but_unreadable(policy, graph)
+        assert policy.stated
+        role = graph.roles.get(PIPELINE)
+        assert role is not None
+        assert [gap.reason for gap in role.not_evaluable] == [UNREADABLE]
 
     @pytest.mark.parametrize("value", NOT_STATED.values(), ids=NOT_STATED.keys())
     def test_what_is_decided_when_the_input_is_deployed(self, value: object) -> None:
@@ -776,16 +814,30 @@ class TestWhetherTheInputStatesTheDocument:
         )
 
         assert isinstance(policy.document, OpaquePolicy)
-        assert not access_adapters.stated_but_unreadable(policy, graph)
+        assert not policy.stated
+        role = graph.roles.get(PIPELINE)
+        assert role is not None
+        assert [gap.reason for gap in role.not_evaluable] == [
+            NotEvaluableReason.TRUST_POLICY_OPAQUE
+        ]
 
     def test_a_policy_that_was_read_is_not_unreadable(self) -> None:
         policy, graph = trust_of(load("passrole_privesc", TEMPLATE))
 
-        assert not access_adapters.stated_but_unreadable(policy, graph)
+        assert not policy.stated
+        with pytest.raises(ValueError, match="was read"):
+            RolePolicy(
+                policy.label,
+                policy.provenance,
+                policy.document,
+                policy.holder,
+                policy.attribute,
+                stated=True,
+            )
 
     def test_a_policy_made_opaque_for_another_cause_is_not_taken_as_stated(self) -> None:
-        """The attribute is read again: only what reading it gives counts."""
-        policy, graph = trust_of(load("passrole_privesc", TEMPLATE))
+        """Only reading the document marks a policy: one made opaque otherwise is not."""
+        policy, _ = trust_of(load("passrole_privesc", TEMPLATE))
         unread = RolePolicy(
             policy.label,
             policy.provenance.OPAQUE,
@@ -794,7 +846,27 @@ class TestWhetherTheInputStatesTheDocument:
             policy.attribute,
         )
 
-        assert not access_adapters.stated_but_unreadable(unread, graph)
+        assert not unread.stated
+        assert (
+            iam_assembly.why_opaque(unread, NotEvaluableReason.TRUST_POLICY_OPAQUE)
+            is NotEvaluableReason.TRUST_POLICY_OPAQUE
+        )
+
+    def test_a_policy_over_a_limit_keeps_the_reason_of_the_limit(self) -> None:
+        policy, _ = trust_of(load("passrole_privesc", TEMPLATE))
+        over = RolePolicy(
+            policy.label,
+            policy.provenance.OPAQUE,
+            OpaquePolicy("too large", policy.label, over_limit=True),
+            policy.holder,
+            policy.attribute,
+            stated=True,
+        )
+
+        assert (
+            iam_assembly.why_opaque(over, NotEvaluableReason.TRUST_POLICY_OPAQUE)
+            is NotEvaluableReason.EVALUATION_LIMIT
+        )
 
     def test_the_entry_of_the_role_assembly_is_the_one_that_is_replaced(self) -> None:
         """The analysis writes the assembly's entry again to take it out: the two must agree."""
@@ -819,14 +891,191 @@ class TestWhetherTheInputStatesTheDocument:
         assert bounded is not None and bounded.boundary is not None
 
         replaced: list[NotEvaluable | None] = [
-            access_paths._own_part(role, access_paths._TRUST, role.trust, stated=True).replaces,
-            access_paths._own_part(
-                role, access_paths._IDENTITY, role.identity[0], stated=True
-            ).replaces,
+            access_paths._own_part(role, access_paths._TRUST, role.trust).replaces,
+            access_paths._own_part(role, access_paths._IDENTITY, role.identity[0]).replaces,
         ]
         boundary = access_paths._own_part(
-            bounded, access_paths._BOUNDARY, bounded.boundary, stated=True
+            bounded, access_paths._BOUNDARY, bounded.boundary
         ).replaces
 
         assert sorted(replaced, key=repr) == sorted(role.not_evaluable, key=repr)
         assert (boundary,) == bounded.not_evaluable
+
+
+# -- A property that names one resource and holds another type -------------------------------
+
+LEDGER_RUNTIME = "LedgerAgentRuntime7D389B8C"
+PLAN_RUNTIME = "aws_bedrockagentcore_agent_runtime.ledger"
+TOOLS_TARGET = "ToolsGatewayPartnerToolsA2B7624E"
+GETATT_ROLE = {"Fn::GetAtt": ["LedgerAgentRole2038EEEA", "Arn"]}
+GETATT_GATEWAY = {"Fn::GetAtt": ["ToolsGateway8B0F5FDE", "GatewayIdentifier"]}
+LEDGER_ARN = "arn:aws:iam::123456789012:role/ledger"
+
+
+def _known_in_the_plan(address: str, attribute: str, value: object) -> Edit:
+    """Set an attribute of a plan to a value that is known when the plan is made."""
+    set_it = planned(address, attribute, value)
+
+    def edit(data: dict[str, Any]) -> None:
+        set_it(data)
+        for change in data["resource_changes"]:
+            if change["address"] == address:
+                change["change"].get("after_unknown", {}).pop(attribute, None)
+
+    return edit
+
+
+# Where the value goes, what the input holds there instead of one reference, and the
+# word the entry uses for it
+MISREAD = [
+    pytest.param(
+        "runtime_exec",
+        TEMPLATE,
+        prop(LEDGER_RUNTIME, "RoleArn", value=[GETATT_ROLE]),
+        LEDGER_RUNTIME,
+        "RoleArn",
+        "a list",
+        id="role-list-of-one",
+    ),
+    pytest.param(
+        "runtime_exec",
+        TEMPLATE,
+        prop(LEDGER_RUNTIME, "RoleArn", value=[GETATT_ROLE, GETATT_ROLE]),
+        LEDGER_RUNTIME,
+        "RoleArn",
+        "a list",
+        id="role-list-of-two",
+    ),
+    pytest.param(
+        "runtime_exec",
+        TEMPLATE,
+        prop(LEDGER_RUNTIME, "RoleArn", value={"A": "b"}),
+        LEDGER_RUNTIME,
+        "RoleArn",
+        "a mapping",
+        id="role-mapping",
+    ),
+    pytest.param(
+        "runtime_exec",
+        TEMPLATE,
+        prop(LEDGER_RUNTIME, "RoleArn", value=42),
+        LEDGER_RUNTIME,
+        "RoleArn",
+        "a number",
+        id="role-number",
+    ),
+    pytest.param(
+        "runtime_exec",
+        TEMPLATE,
+        prop(LEDGER_RUNTIME, "RoleArn", value=True),
+        LEDGER_RUNTIME,
+        "RoleArn",
+        "a boolean",
+        id="role-boolean",
+    ),
+    pytest.param(
+        "runtime_exec",
+        TEMPLATE,
+        prop(LEDGER_RUNTIME, "RoleArn", value={"Fn::If": ["Open", [GETATT_ROLE], GETATT_ROLE]}),
+        LEDGER_RUNTIME,
+        "RoleArn",
+        "a list",
+        id="role-list-in-one-branch",
+    ),
+    pytest.param(
+        "runtime_exec",
+        PLAN,
+        _known_in_the_plan(PLAN_RUNTIME, "role_arn", [LEDGER_ARN]),
+        PLAN_RUNTIME,
+        "role_arn",
+        "a list",
+        id="plan-role-list",
+    ),
+    pytest.param(
+        "anonymous_gateway",
+        TEMPLATE,
+        prop(TOOLS_TARGET, "GatewayIdentifier", value=[GETATT_GATEWAY]),
+        TOOLS_TARGET,
+        "GatewayIdentifier",
+        "a list",
+        id="gateway-list",
+    ),
+    pytest.param(
+        "anonymous_gateway",
+        TEMPLATE,
+        prop(TOOLS_TARGET, "GatewayIdentifier", value=7),
+        TOOLS_TARGET,
+        "GatewayIdentifier",
+        "a number",
+        id="gateway-number",
+    ),
+]
+
+
+def _with_open_condition(data: dict[str, Any]) -> None:
+    data.setdefault("Conditions", {})["Open"] = {"Fn::Equals": [{"Ref": "AWS::Region"}, "x"]}
+
+
+@pytest.mark.parametrize(("fixture", "file", "edit", "resource", "attribute", "held"), MISREAD)
+class TestAReferenceOfTheWrongType:
+    """A ``RoleArn`` or a ``GatewayIdentifier`` given as a list or another type.
+
+    The input holds the property and it cannot be read as one reference: the resource is
+    listed once, as input that was not analyzed, and the scan is incomplete.
+    """
+
+    def data(self, fixture: str, file: str, edit: Edit) -> dict[str, Any]:
+        edits = (_with_open_condition, edit) if file == TEMPLATE else (edit,)
+        return changed(fixture, file, *edits)
+
+    def test_the_resource_is_listed_as_input_not_analyzed(
+        self,
+        engine: HybridEngine,
+        fixture: str,
+        file: str,
+        edit: Edit,
+        resource: str,
+        attribute: str,
+        held: str,
+    ) -> None:
+        report = scan(engine, self.data(fixture, file, edit), file)
+
+        listed = [entry for entry in report.not_evaluable if entry.address == resource]
+        assert [(entry.kind, entry.reason) for entry in listed] == [
+            (NotEvaluableKind.RESOURCE, NotEvaluableReason.PROPERTIES_UNREADABLE)
+        ]
+        assert listed[0].detail.startswith(f"{attribute} holds {held} where it names one")
+        assert report.incomplete
+
+    def test_the_exit_code(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        fixture: str,
+        file: str,
+        edit: Edit,
+        resource: str,
+        attribute: str,
+        held: str,
+    ) -> None:
+        path = tmp_path / file
+        path.write_text(json.dumps(self.data(fixture, file, edit)), encoding="utf-8")
+
+        code, out, err = run(capsys, "scan", str(path), "--no-llm", "-f", "json")
+        assert code == EXIT_INCOMPLETE_SCAN
+        assert resource in err
+        entries = [
+            entry for entry in json.loads(out)["not_evaluable"] if entry["address"] == resource
+        ]
+        assert [entry["reason_class"] for entry in entries] == ["input_not_analyzed"]
+
+        code, _, _ = run(capsys, "scan", str(path), "--no-llm", "-f", "json", "--allow-unanalyzed")
+        assert code == 1
+
+
+def test_no_fixture_holds_a_reference_of_the_wrong_type() -> None:
+    for name in NAMES:
+        for file in (TEMPLATE, PLAN):
+            graph = graph_of(load(name, file), file)
+            for node in graph.nodes.values():
+                assert access_adapters.misread_references(node, graph) == (), (name, node.id)
