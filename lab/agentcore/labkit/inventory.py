@@ -10,6 +10,13 @@ A lab resource is found in two independent ways:
   carries the project tag and the run id, which catches a resource of a kind
   this module does not list.
 
+Code interpreters are also found by their tags alone. A lab role may create a
+code interpreter under any name, because AgentCore takes no name in the
+permission for it; the permissions boundary makes it carry the tags of the
+role's run instead. So the tags of every custom code interpreter that does not
+have a name the lab creates are read, and one that carries the tags of the run
+is the run's, whatever its name.
+
 A listing that fails is a problem, and an inventory with a problem never
 reports "nothing remains": it could not look.
 
@@ -33,7 +40,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Final
 
 from labkit import naming
@@ -155,8 +162,9 @@ def is_lab_resource(names: naming.Names, item: Found) -> bool:
         memories = tuple(names.memory(agent) for agent in agents)
         return one_of(memories, item.identifier, suffix=True)
     if item.kind == INTERPRETER:
+        # A lab role may name a code interpreter as it likes, but must tag it for its run
         interpreters = (names.interpreter, names.passrole_interpreter)
-        return one_of(interpreters, item.identifier, suffix=True)
+        return one_of(interpreters, item.identifier, suffix=True) or found_by_tags(names, item)
     if item.kind == LOG_GROUP:
         # AgentCore names the log group after the runtime; the group cannot be tagged
         if not item.name.startswith(naming.LOG_GROUP_PREFIX):
@@ -167,6 +175,15 @@ def is_lab_resource(names: naming.Names, item: Found) -> bool:
     return False
 
 
+def found_by_tags(names: naming.Names, item: Found) -> bool:
+    """Whether ``item`` is a code interpreter that carries the tags of the run, read from AgentCore.
+
+    Only a code interpreter is ever the run's by its tags alone: the one kind a lab role can
+    create under a name of its choosing.
+    """
+    return item.kind == INTERPRETER and item.tags is not None and names.carried_by(item.tags)
+
+
 @dataclass
 class Collector:
     """Lists the lab's resources of one run, or of every run when ``names`` is None."""
@@ -175,6 +192,8 @@ class Collector:
     names: naming.Names | None
     expires: set[str] = field(default_factory=set)
     service_linked_role: bool = False
+    unreadable_interpreters: int = 0
+    """Code interpreters without a lab name whose tags the lab identity may not read."""
     _answers: dict[str, Any] = field(default_factory=dict, repr=False)
 
     def _mine(self, name: str) -> bool:
@@ -271,18 +290,50 @@ class Collector:
             if self._mine(_text(item, "id"))
         ]
 
+    def _carries_the_tags(self, tags: dict[str, str]) -> bool:
+        if self.names is None:
+            return tags.get(naming.PROJECT_TAG_KEY) == naming.PROJECT_TAG_VALUE
+        return self.names.carried_by(tags)
+
+    def _interpreter_tags(self, arn: str) -> dict[str, str] | None:
+        """The tags of one code interpreter, or None when the lab identity may not read them.
+
+        The operator policy lets the lab identity read the tags only of a code
+        interpreter that carries the lab's project tag, so a denial says that this
+        one does not. Any other error is raised: the inventory could not look.
+        """
+        try:
+            answer = self.aws.run(
+                "bedrock-agentcore-control", "list-tags-for-resource", "--resource-arn", arn
+            )
+        except CommandFailedError as exc:
+            if exc.denied:
+                self.unreadable_interpreters += 1
+                return None
+            if exc.not_found:
+                return {}
+            raise
+        return tag_map(answer.get("tags") if isinstance(answer, dict) else None)
+
     def interpreters(self) -> list[Found]:
-        return [
-            Found(
+        found = []
+        for item in self._all_interpreters():
+            entry = Found(
                 INTERPRETER,
                 _text(item, "name") or _text(item, "codeInterpreterId"),
                 _text(item, "codeInterpreterId"),
                 _text(item, "codeInterpreterArn"),
                 _text(item, "status"),
             )
-            for item in self._all_interpreters()
-            if self._mine(_text(item, "name")) or self._mine(_text(item, "codeInterpreterId"))
-        ]
+            by_name = self._mine(entry.name) or self._mine(entry.identifier)
+            if by_name and (self.names is None or is_lab_resource(self.names, entry)):
+                found.append(entry)  # a name the lab creates; its tags are read before a delete
+                continue
+            # Any other name: the tags decide, as a lab role may have chosen the name
+            tags = self._interpreter_tags(entry.arn) if entry.arn else None
+            if (tags is not None and self._carries_the_tags(tags)) or by_name:
+                found.append(replace(entry, tags=tags))
+        return found
 
     def workload_identities(self) -> list[Found]:
         answer = self.aws.run("bedrock-agentcore-control", "list-workload-identities")
@@ -406,6 +457,10 @@ class Collector:
                     inventory.found.append(item)
                 elif _bare(item.arn) in known:
                     continue  # already found by name
+                elif (listed := self._listed_interpreter(item)) is not None:
+                    # A code interpreter AgentCore still lists, carrying the run's tags under a
+                    # name the lab does not create
+                    inventory.found.append(listed)
                 elif any(marker in item.arn for marker in _LISTED_BY_NAME):
                     inventory.notes.append(
                         f"the tagging API still lists {item.name}, which the service itself "
@@ -413,6 +468,12 @@ class Collector:
                     )
                 else:
                     inventory.found.append(item)
+        if self.unreadable_interpreters:
+            inventory.notes.append(
+                f"{self.unreadable_interpreters} code interpreter(s) without a lab name whose "
+                "tags the lab identity may not read; iam/lab-operator-policy.json lets it read "
+                "the tags only of what carries the lab's Project tag, so they are not the lab's"
+            )
         if self.service_linked_role:
             inventory.notes.append(
                 f"the service-linked role {naming.SERVICE_LINKED_ROLE} exists. AWS creates it "
@@ -421,6 +482,28 @@ class Collector:
             )
         inventory.expires = sorted(self.expires)
         return inventory
+
+    def _listed_interpreter(self, tagged: Found) -> Found | None:
+        """The code interpreter that ``tagged`` names, if AgentCore lists it, with its tags."""
+        if ":code-interpreter-custom/" not in tagged.arn or tagged.tags is None:
+            return None
+        if not self._carries_the_tags(tagged.tags):
+            return None
+        try:
+            listed = self._all_interpreters()
+        except CommandFailedError:
+            return None  # the listing of interpreters reported its own problem
+        for item in listed:
+            if _bare(_text(item, "codeInterpreterArn")) == _bare(tagged.arn):
+                return Found(
+                    INTERPRETER,
+                    _text(item, "name") or _text(item, "codeInterpreterId"),
+                    _text(item, "codeInterpreterId"),
+                    _text(item, "codeInterpreterArn"),
+                    _text(item, "status"),
+                    tagged.tags,
+                )
+        return None
 
     def others(self) -> dict[str, int]:
         """How many resources that are not the lab's the vulnerable shared role would reach.
@@ -463,6 +546,8 @@ def render(inventory: Inventory, scope: str, names: naming.Names | None = None) 
             if names is not None and item.kind != TAGGED and not is_lab_resource(names, item):
                 details.append("not a name the lab creates")
                 unexpected = True
+            elif names is not None and found_by_tags(names, item):
+                details.append("found by the tags of the run, under a name the lab does not use")
             detail = f"  [{'; '.join(details)}]" if details else ""
             lines.append(f"  {item.kind.ljust(width)}  {item.name}{detail}")
         if unexpected:

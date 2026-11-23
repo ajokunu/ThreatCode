@@ -8,9 +8,10 @@ written unless ``leaks`` finds nothing afterwards.
 
 The first pass removes what is known to identify:
 
-- account ids: the account of the run wherever its digits appear, any other
-  twelve-digit number that stands alone, except the three documentation ids,
-  and any longer run of digits;
+- account ids: the account of the run wherever its digits appear, also in
+  groups however they are cut, any other twelve-digit number that stands
+  alone or is written in groups ("210 987 654 321"), except the three
+  documentation ids, and any longer run of digits;
 - everything of the caller: its ARN, its user id, and its role, session and
   user names wherever they appear;
 - the session name of every assumed role, and every IAM principal that is not
@@ -146,8 +147,13 @@ _PRINCIPAL = re.compile(
     r"(?:user|role|assumed-role|federated-user|group)/(?P<name>[^\s\"',)\]]+)"
 )
 _STANDALONE_ACCOUNT = re.compile(r"(?<![0-9A-Za-z])[0-9]{12}(?![0-9A-Za-z])")
-# An account id as the console writes it. Not part of a longer hyphenated id, such as a UUID.
-_GROUPED_ACCOUNT = re.compile(r"(?<![0-9A-Za-z-])[0-9]{4}([- ])[0-9]{4}\1[0-9]{4}(?![0-9A-Za-z-])")
+# Digits in groups, as a reader may write an account id: "2109-8765-4321", "210 987 654 321",
+# "21098765432 1". Groups joined by one to three of these characters are read as one number;
+# a colon and a slash are not among them, so that a time and a path stay what they are.
+_DIGIT_SEPARATOR: Final = r"[ \t\u00a0._,'-]"
+_DIGIT_CHAIN = re.compile(rf"(?<![0-9])[0-9]+(?:{_DIGIT_SEPARATOR}{{1,3}}[0-9]+)+(?![0-9])")
+_DIGIT_GROUP = re.compile(r"[0-9]+")
+_ACCOUNT_DIGITS: Final = 12
 # Twelve or more digits in a row, wherever they stand: an account id glued to other text
 _LONG_DIGITS = re.compile(r"[0-9]{12,}")
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
@@ -159,6 +165,38 @@ _UUID = re.compile(
 _LONG_VALUE = re.compile(
     r"(?<![A-Za-z0-9+/=])(?<!sha256:)[A-Za-z0-9+/]{40,}={0,2}(?![A-Za-z0-9+/=])"
 )
+
+
+def account_in_groups(account: str) -> re.Pattern[str]:
+    """The digits of ``account``, with up to three characters but letters and digits between two."""
+    return re.compile(r"[^0-9A-Za-z\n]{0,3}".join(re.escape(digit) for digit in account))
+
+
+def grouped_accounts(text: str) -> list[tuple[int, int, str]]:
+    """Where digits in groups add up to twelve: each place, and the twelve digits.
+
+    A chain of groups such as "1 22 333 4444 55555" is looked at group by group, and
+    every run of whole groups that holds exactly twelve digits is one. A UUID is not
+    looked into: its groups are an id, and the scrubber has dealt with it before.
+    """
+    protected = [found.span() for found in _UUID.finditer(text)]
+    places: list[tuple[int, int, str]] = []
+    for chain in _DIGIT_CHAIN.finditer(text):
+        if any(start < chain.end() and chain.start() < end for start, end in protected):
+            continue
+        groups = [
+            (chain.start() + group.start(), chain.start() + group.end(), group.group(0))
+            for group in _DIGIT_GROUP.finditer(chain.group(0))
+        ]
+        for first in range(len(groups)):
+            digits = ""
+            for last in range(first, len(groups)):
+                digits += groups[last][2]
+                if len(digits) >= _ACCOUNT_DIGITS:
+                    if len(digits) == _ACCOUNT_DIGITS:
+                        places.append((groups[first][0], groups[last][1], digits))
+                    break
+    return places
 
 
 def _looks_opaque(value: str) -> bool:
@@ -183,6 +221,7 @@ class Scrubber:
     """Texts the command line of this command holds, such as the run id: kept as they are."""
     _uuids: dict[str, str] = field(default_factory=dict)
     _allowlist: allow.Allowlist = field(init=False, repr=False)
+    _own_in_groups: re.Pattern[str] | None = field(init=False, repr=False, default=None)
 
     def __post_init__(self) -> None:
         if self.mode not in (TRANSCRIPT, FIXTURE):
@@ -196,6 +235,8 @@ class Scrubber:
         identifying = {*self.caller_texts, self.account}
         self.known = tuple(sorted({text for text in self.known if text} - identifying))
         self._allowlist = allow.Allowlist(self.known)
+        if self.account is not None:
+            self._own_in_groups = account_in_groups(self.account)
 
     # -- placeholders ------------------------------------------------------
 
@@ -243,10 +284,13 @@ class Scrubber:
         scrubbed = _PRINCIPAL.sub(self._principal, scrubbed)
         if self.account is not None:
             scrubbed = scrubbed.replace(self.account, self._own_account)
+        if self._own_in_groups is not None:
+            # The account of the run in groups, however they are cut
+            scrubbed = self._own_in_groups.sub(self._own_account, scrubbed)
         # UUIDs before lone twelve-digit numbers: the last group of a UUID can be all digits
         scrubbed = _UUID.sub(self._uuid, scrubbed)
         scrubbed = _STANDALONE_ACCOUNT.sub(self._account, scrubbed)
-        scrubbed = _GROUPED_ACCOUNT.sub(ACCOUNT_PLACEHOLDER, scrubbed)
+        scrubbed = self._grouped(scrubbed)
         scrubbed = _LONG_DIGITS.sub(self._digits, scrubbed)
         scrubbed = _EMAIL.sub(EMAIL_PLACEHOLDER, scrubbed)
         scrubbed = _HOME.sub(lambda m: f"{m.group(1)}<user>", scrubbed)
@@ -255,6 +299,18 @@ class Scrubber:
             part if known else _LONG_VALUE.sub(self._long_value, part)
             for part, known in self._allowlist.segments(scrubbed)
         )
+
+    def _grouped(self, text: str) -> str:
+        """``text`` with every twelve digits in groups replaced, as an account id is."""
+        pieces: list[str] = []
+        position = 0
+        for start, end, digits in grouped_accounts(text):
+            if start < position or digits in DOCUMENTATION_ACCOUNTS:
+                continue
+            pieces.extend((text[position:start], self._other_account))
+            position = end
+        pieces.append(text[position:])
+        return "".join(pieces)
 
     def _account(self, found: re.Match[str]) -> str:
         digits = found.group(0)
@@ -337,6 +393,10 @@ class Scrubber:
         found: list[str] = []
         if self.account is not None and self.account in text:
             found.append("the account id of the run")
+        elif self._own_in_groups is not None and self._own_in_groups.search(text):
+            found.append("the account id of the run, in groups")
+        if any(digits not in DOCUMENTATION_ACCOUNTS for _, _, digits in grouped_accounts(text)):
+            found.append("twelve digits in groups, as an account id may be written")
         for digits in _STANDALONE_ACCOUNT.findall(text):
             if digits not in DOCUMENTATION_ACCOUNTS:
                 found.append("a twelve-digit number that is not a documentation account id")

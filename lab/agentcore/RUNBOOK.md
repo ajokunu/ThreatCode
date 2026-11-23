@@ -15,7 +15,9 @@ Read "Decide before the first run" and "What is not yet known" before the first 
 - A deploy refuses to start unless the permissions boundary `tc_aclab_permissions_boundary` exists in the account and is the one this kit ships.
 - A deploy prints its plan, its estimated cost and the time the run is to be torn down by, and then waits for the run id typed at a terminal; input from a pipe is refused, and the prompt does not show what to type.
 - A deploy writes a run record before it changes anything, and every later script for that run id refuses a Region or an account other than the recorded one.
+- A deploy refuses a run id whose resources already exist unless this machine holds a run record of that run that says it is deployed; it never adopts resources it has no record of.
 - A delete is only ever issued for a resource that has a name the lab creates and carries both tags of the run; a stack is deleted only if it carries the tags too.
+- The one exception is a code interpreter, the one kind a lab role can create under a name of its choosing: the permissions boundary makes it carry both tags of the role's run, the inventory reads the tags of every custom code interpreter, and one that carries both tags of the run is listed and deleted whatever its name, after its tags are read once more right before the delete.
 - Nothing a script or one of its child processes prints reaches the terminal unscrubbed, and nothing is written into the git tree: transcripts, recordings and Terraform state go to `~/threatcode-lab-runs/agentcore/<run id>/`, and a directory inside a git work tree, directly or through a symbolic link, is refused.
 
 ## Decide before the first run
@@ -83,7 +85,7 @@ A prompt names one AWS call from a fixed list of eleven, with parameters that mu
 That is an honest model of an injected agent: what matters is which calls the role permits, not how the injection got in.
 The agent cannot be given code, a command, a payload or another service through the prompt, and its answers never contain a credential, a signed URL or a secret value.
 It is a container and not a zip deployment because the stack under test has one ECR repository per agent, referenced by the runtime, and the image pull proof needs a real image in the other agent's repository.
-Its base image is pinned by digest and `boto3` by version, in `agent/Dockerfile` and `requirements.txt`.
+Its base image is pinned by digest in `agent/Dockerfile`, and every Python package it installs, `boto3` and all it depends on, by version and by the hash of its wheel in `requirements.txt`; the build refuses any other file.
 
 ## What it costs
 
@@ -168,9 +170,10 @@ Put the time it printed into your calendar now.
 
 From the repository root, scan the template the stack was made from and keep the report with the transcripts.
 The scan is given the document of the permissions boundary, which is not in the template, with `--managed-policy`.
+It runs with `--no-llm`, so that it reads the files on this machine and sends nothing to a language model, whatever API key the environment holds.
 
 ```bash
-threatcode scan lab/agentcore/cloudformation/vulnerable.yml --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-vulnerable-cloudformation.json
+threatcode scan lab/agentcore/cloudformation/vulnerable.yml --no-llm --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-vulnerable-cloudformation.json
 ```
 
 The paths the scan reports are the ones the proofs in step 3 must reproduce.
@@ -209,6 +212,10 @@ bin/deploy-cloudformation.sh "${LAB[@]}" --stack fixed $ACK
 The stack is updated in place: the two per-agent roles replace the shared role and nothing else is replaced.
 Scan `cloudformation/fixed.yml` as in step 2, with the same `--managed-policy`; it must report no path.
 
+```bash
+threatcode scan lab/agentcore/cloudformation/fixed.yml --no-llm --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-fixed-cloudformation.json
+```
+
 ### 6. Run the seven proofs again
 
 ```bash
@@ -246,6 +253,12 @@ Look at the bill of the account the next day.
 Repeat steps 0 to 8 with `bin/deploy-terraform.sh` and `bin/teardown-terraform.sh`, with a new run id or the same one after step 8 passed.
 The deploy shows the output of `terraform plan`, scrubbed, before it asks for the confirmation, and writes a scrubbed copy of the plan as JSON to `scan-inputs/terraform-plan.<stack>.json` in the run directory.
 Scan that file in step 2 instead of the template, with the same `--managed-policy`.
+
+```bash
+threatcode scan ~/threatcode-lab-runs/agentcore/r1a/scan-inputs/terraform-plan.vulnerable.json --no-llm --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-vulnerable-terraform.json
+```
+
+For the fixed stack, scan `terraform-plan.fixed.json` the same way.
 Run `bin/record-collector.sh` before the teardown: it also keeps a scrubbed copy of the Terraform state.
 
 ## What to watch during the first run
@@ -323,6 +336,7 @@ bin/panic-teardown.sh "${LAB[@]}" $ACK
 It needs no template and no Terraform state, only the run record.
 It asks CloudFormation to delete the stack if there is one and it carries the tags of the run, deletes every resource that has a name the lab creates and carries the tags of the run, waits, and ends with the inventory.
 What merely has the prefix of the run in its name, or has a lab name without the tags, is listed, marked, and left alone; look at it yourself.
+A code interpreter with any other name that carries both tags of the run is listed as found by the tags of the run and deleted with the rest.
 If a script was interrupted, run the inventory first to see what exists, then the panic teardown.
 If the panic teardown itself cannot finish, the inventory lists what is left by name; delete those in the console and run the inventory again.
 If the run record is lost, pass `--no-run-record` and the Region the run was deployed to; the teardown then never reports a clean run, so check in the console.
@@ -364,9 +378,32 @@ The first run settles them; note the answers.
 - Whether `InvokeAgentRuntimeCommand` starts a session when the session id is new; the drivers assume it does, as `InvokeAgentRuntime` does.
 - Whether a runtime's role needs `logs:PutResourcePolicy`, which the current AWS page lists and the lab roles leave out.
 - Whether CloudFormation deletes a secret at once or schedules it; the teardown force-deletes a scheduled one either way.
+- Whether AgentCore enforces the boundary's request tag condition on `CreateCodeInterpreter`, including `${aws:PrincipalTag/RunId}`, which the pass-role proof meets; a denial there that names the boundary is reported as an error.
+- Whether AgentCore evaluates `aws:ResourceTag/Project` for the operator's statement `TaggedInterpreters`, which reading the tags of a code interpreter and deleting it rely on.
+- Whether the Resource Groups Tagging API lists AgentCore code interpreters; the inventory finds them by their own tags either way, and by the tagging API too where it does.
+- Whether `pip check` and the hashed install run in the base image as written; the build stops on a mismatch, so a mistake shows up before anything is pushed.
 - What `Ref` returns for a runtime and a code interpreter: the stack outputs `AgentARuntimeRef` and `InterpreterRef` record it, and `bin/record-collector.sh` keeps them.
 - The exact names of the log groups and workload identities AgentCore creates, and the form of the ids of runtimes, memories and code interpreters; the scripts expect the name, a hyphen and what the service adds.
 - How long sessions really run and what they cost; compare the bill with `COSTS.md`.
+
+## Residual risks
+
+These remain with the kit as it is; each comes with what to do about it.
+
+- The lab identity can create a role named `tc_aclab_*` that trusts anyone.
+  The operator policy holds every role it creates or changes to the permissions boundary, but not the trust policy: `CreateRole` and `UpdateAssumeRolePolicy` accept any principal.
+  Such a role can do no more than the boundary allows, which is still a lot inside the lab: invoke the lab runtimes and run commands in them, read the lab's marker secrets, create code interpreters tagged for its run, and pass lab roles to AgentCore.
+  What to do: keep the lab identity to yourself, with short-lived credentials, and never let a program you did not read use its profile.
+  During a run, open each `tc_aclab_*` role in the IAM console and check that its trust policy names `bedrock-agentcore.amazonaws.com` and nothing else; if one does not, run the panic teardown at once.
+  After the teardown, the inventory must list no role, and CloudTrail must show no `CreateRole` or `UpdateAssumeRolePolicy` by the lab identity that the deploy did not make.
+- The run record has no integrity protection.
+  `run.json` is a file in your home directory, readable and writable by you only; whoever can write it can change the Region it records, and every script trusts that Region.
+  A teardown started with a hand-edited Region would delete the run's roles, which are global, look for the rest in the wrong Region, find nothing, and call the run gone while its runtimes, memories and code interpreter still exist and cost money.
+  What to do: never edit `run.json` by hand, and note the Region the deploy prints in your calendar entry beside the time the run is to be torn down by.
+  If you doubt a record, look for the run's tags yourself in every Region you used, read-only, for example with `aws resourcegroupstaggingapi get-resources --tag-filters Key=RunId,Values=<run id>` and the console, and check the bill of the next day by Region.
+- A code interpreter that code in a lab runtime creates bills while its sessions run, up to their cap, and the teardown deletes it only if it carries both tags of the run.
+  The boundary admits no code interpreter without them, so one without the tags means that the boundary in the account is not the one this kit ships, or that somebody else made it; the deploy checks the boundary, but only at deploy time.
+- The image of the proof agent installs exactly the packages and files `requirements.txt` names, by hash, on a base image pinned by digest; what the base image itself holds, `pip` included, is pinned by that digest only.
 
 ## Open questions before the first run
 
@@ -379,6 +416,8 @@ Settled since the kit was written: the security review of 2026-11-22 compared th
 
 ## If something goes wrong
 
+- A deploy refuses because the run id already has resources and no record of it: the resources were made by another machine, by a deploy whose record is lost, or by somebody else.
+  Restore `run.json` of the run into its run directory and deploy again, or delete what exists with `bin/panic-teardown.sh`, adding `--no-run-record` when there is no record, and run the inventory; or choose another run id.
 - A deploy fails: it prints the error, scrubbed, and what to run; the stack may be half created and what exists costs money, so run the inventory and then a teardown.
   The run record then says `deploying`, and `bin/overdue.sh` lists the run.
 - A script refuses because of the Region or the account: it names the Region of the run record; start it again with that Region and the profile the run was deployed with.

@@ -482,3 +482,131 @@ def test_free_text_from_outside_is_scrubbed_without_knowing_the_account() -> Non
     for planted in (ACCOUNT, fake_tools.CALLER_ROLE, fake_tools.CALLER_SESSION, KEY_ID, "zx81"):
         assert planted not in text, planted
     assert text.startswith("User: arn:aws:sts::<account>:assumed-role/<non-lab-principal> (key")
+
+
+# -- the probes of the review of 2026-11-23 ---------------------------------------------
+
+# The account of the run and another one, written in groups as a reader may write them
+OWN_IN_GROUPS = (
+    "999 999 999 999",
+    "9999-9999-9999",
+    "9999 9999 9999",
+    "99999999999 9",
+    "9 99999999999",
+    "999.999.999.999",
+    "9,999,999,999,99",
+    "999 - 999 - 999 - 999",
+    "99_9999_9999_99",
+)
+OTHER_IN_GROUPS = ("888 888 888 888", "88888888888 8", "88-8888-888888", "8 8 8 8 8 8 8 8 8 8 8 8")
+
+
+@pytest.mark.parametrize("grouped", OWN_IN_GROUPS)
+def test_the_account_of_the_run_in_groups_is_replaced(grouped: str) -> None:
+    scrubber = scrub.Scrubber(account=ACCOUNT, caller_texts=CALLER.identifying_texts())
+    line = f"the account is {grouped}, see the console"
+    assert scrubber.leaks(line), grouped
+    shown = scrubber.text(line)
+    assert "<account>" in shown, shown
+    assert "99" not in shown, shown
+    assert scrubber.leaks(shown) == []
+    fixture = scrub.Scrubber(account=ACCOUNT, mode=scrub.FIXTURE).text(line)
+    assert "99" not in fixture and "123456789012" in fixture, fixture
+
+
+@pytest.mark.parametrize("grouped", OTHER_IN_GROUPS)
+def test_twelve_digits_in_groups_are_replaced_without_knowing_the_account(grouped: str) -> None:
+    line = f"account {grouped} denied"
+    assert scrub.Scrubber().leaks(line), grouped
+    shown = scrub.free_text(line)
+    assert "88" not in shown and "<account>" in shown, shown
+    assert scrub.Scrubber(account=ACCOUNT).leaks(shown) == []
+    with pytest.raises(scrub.ScrubError, match="twelve digits in groups"):
+        scrub.Scrubber()._checked(line, strangers=False)
+
+
+@pytest.mark.parametrize(
+    "kept",
+    [
+        "to be torn down by 2026-11-23T10:00:00Z",
+        "2026-11-23 10:00:00",
+        "boto3 1.44.9 on python 3.12.16",
+        "about $0.0011 per hour, $0.027 per day",
+        "Plan: 14 to add, 0 to change, 0 to destroy.",
+        "id 00000000-0000-4000-8000-aaaa00000001",
+        "the documentation account 1234 5678 9012",
+        "1 2 3 4 5",
+    ],
+)
+def test_what_merely_holds_digits_in_groups_is_kept(kept: str) -> None:
+    scrubber = scrub.Scrubber(account=ACCOUNT, mode=scrub.FIXTURE, known=("r1a",))
+    assert scrubber.leaks(kept) == []
+    assert scrubber.text(kept) == kept
+
+
+def test_a_lab_name_passes_only_as_a_name_the_kit_creates() -> None:
+    from labkit import allow, naming
+
+    allowlist = allow.Allowlist(("r1a",))
+    names = naming.Names("r1a")
+    # Every name the kit creates, with what a service appends to it
+    for name in sorted(allow.template_names()) + ["passrole_ci"]:
+        for shown in (f"{names.prefix}{name}", f"{names.prefix}{name}-AbC0000000"):
+            assert allowlist.passes(shown), shown
+    assert allowlist.passes(
+        f"/aws/bedrock-agentcore/runtimes/{names.runtime('agent_a')}-RtA0000000-DEFAULT"
+    )
+    assert allowlist.passes(names.stack)
+    assert allowlist.passes("tc-lab-runtime-invoke-agent_b-0123456789abcdef01234567")
+    assert allowlist.passes("tc-lab-00000000-0000-4000-8000-aaaa00000001")
+    assert allowlist.passes("tc-lab-marker")
+    # What only has the shape: any tail after the run's prefix, and after tc-lab-
+    tail = "Zq9" * 32
+    for probe in (
+        f"{names.prefix}{tail}",
+        f"tc_aclab_zzz_{tail}",
+        f"tc-lab-{tail}",
+        f"{names.prefix}agent_a-{tail}",
+        f"{names.prefix}johnsmith",
+        "tc-lab-johnsmith",
+        "tc-lab-runtime-invoke-agent_b-0123456789abcdef0123456789abcdef",
+        "tc-lab-runtime-invoke-someone-0123456789abcdef01234567",
+    ):
+        assert not allowlist.passes(probe), probe
+        assert allowlist.text(probe).count("<withheld>") >= 1, probe
+    # The account of the run cut in two beside a name of the lab is still the account
+    assert "999999" not in scrub.Scrubber(account=ACCOUNT, known=("r1a",)).text(
+        f"{names.prefix}agent_a {ACCOUNT[:6]} {ACCOUNT[6:]}"
+    )
+
+
+def test_the_names_of_the_lab_are_read_from_the_templates() -> None:
+    from labkit import allow, naming
+
+    names = naming.Names("r1a")
+    made = {
+        *(names.runtime(agent) for agent in naming.AGENTS),
+        *(names.repository(agent) for agent in naming.AGENTS),
+        *(names.memory(agent) for agent in naming.AGENTS),
+        names.interpreter,
+        names.interpreter_secret,
+        names.passrole_secret,
+        *names.roles,
+    }
+    assert {f"{names.prefix}{name}" for name in allow.template_names()} == made
+    # Both dialects write the same names
+    per_dialect = [
+        {
+            found
+            for path in allow.KIT_DIR.glob(pattern)
+            for found in written.findall(path.read_text(encoding="utf-8"))
+        }
+        for pattern, written in allow._TEMPLATE_NAMES
+    ]
+    assert per_dialect[0] == per_dialect[1] == set(allow.template_names())
+    assert allow.proof_names() == {
+        proof["name"]
+        for proof in json.loads(
+            (allow.KIT_DIR / "proofs" / "expected.json").read_text(encoding="utf-8")
+        )["proofs"]
+    }

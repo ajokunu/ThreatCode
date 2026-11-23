@@ -82,18 +82,50 @@ def preflight(
     return aws, caller
 
 
-def _describe_existing(existing: inventory.Inventory, say: Say) -> None:
+def _describe_existing(
+    existing: inventory.Inventory,
+    existing_record: record.RunRecord | None,
+    settings: guard.Settings,
+    say: Say,
+) -> None:
+    """Say what of this run exists already, and refuse to touch it without a record of it.
+
+    A deploy updates the resources of a run in place only when this machine holds a
+    record of that run that says it is deployed: ``record.pin`` has then checked that
+    the account and the Region are the recorded ones. Resources with the run's names
+    or tags and no such record were made by another machine, by a deploy whose record
+    is lost, or by somebody else; adopting them would give them a new expiry and the
+    kit's changes, so the deploy refuses and says how to recover.
+    """
     if existing.problems:
         raise guard.Refusal(
             "could not look at what already exists ("
             + "; ".join(existing.problems)
             + "); the lab identity needs the permissions in iam/lab-operator-policy.json"
         )
-    if existing.found:
-        say("")
-        say("This run id already has resources; the deploy will update them in place:")
+    if not existing.found:
+        return
+    say("")
+    if existing_record is None or not existing_record.active:
+        say(f"Run {settings.run_id} already has resources in this account and Region:")
         for item in sorted(existing.found, key=lambda found: (found.kind, found.name)):
             say(f"  {item.kind}  {item.name}")
+        state = (
+            "there is no run record of it on this machine"
+            if existing_record is None
+            else f"its run record says {existing_record.state}"
+        )
+        raise guard.Refusal(
+            f"run {settings.run_id} already has resources, and {state}; the deploy does not "
+            "touch resources it has no record of. To recover, either restore run.json of the "
+            "run into its run directory and deploy again, or delete what exists with "
+            "bin/panic-teardown.sh and the same profile, Region and run id, adding "
+            "--no-run-record when there is no record, then run bin/inventory.sh; or choose "
+            "another run id. Nothing was changed"
+        )
+    say("This run id already has resources; the deploy will update them in place:")
+    for item in sorted(existing.found, key=lambda found: (found.kind, found.name)):
+        say(f"  {item.kind}  {item.name}")
 
 
 _KIND_WORDS: Final = {
@@ -316,7 +348,7 @@ def _prepare(
     require_boundary(aws, caller, say)
     collector = inventory.Collector(aws, settings.names)
     existing = collector.collect()
-    _describe_existing(existing, say)
+    _describe_existing(existing, existing_record, settings, say)
     require_dedicated_account(collector, settings, not_empty, say)
     planned = record.planned(settings, caller, existing_record, dialect, variant, hours)
     if existing_record is not None and existing_record.active:

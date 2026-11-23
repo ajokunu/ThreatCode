@@ -27,6 +27,12 @@ What may be deleted is decided three times over, right before each delete call:
    its own and that cannot be tagged, log groups and workload identities, go by
    their name, which is that of a lab runtime.
 
+One kind is the run's by its tags alone: a code interpreter. A lab role may
+create one under any name, and the permissions boundary makes it carry the tags
+of the role's run, so a code interpreter that carries both tags of this run is
+deleted whatever its name; its tags are read from AgentCore once more right
+before the delete (``_own_interpreter``).
+
 A stack is deleted only if it carries the tags too.
 """
 
@@ -34,6 +40,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from dataclasses import replace
 
 from labkit import guard, inventory, naming, record, runner
 from labkit.runner import Aws, CommandFailedError
@@ -64,6 +71,24 @@ def _own(names: naming.Names, name: str) -> str:
             f"refusing to delete {name!r}: not a resource of run {names.run_id}"
         )
     return name
+
+
+def _own_interpreter(aws: Aws, names: naming.Names, interpreter: inventory.Found) -> None:
+    """Raise unless ``interpreter`` has this run's prefix or, read again now, the run's tags."""
+    if naming.owns(interpreter.identifier, names.run_id):
+        return
+    try:
+        tags = tags_of(aws, replace(interpreter, tags=None))
+    except CommandFailedError as exc:
+        raise NotOfThisRunError(
+            f"refusing to touch code interpreter {interpreter.name!r}: its tags could not be "
+            f"read ({exc.shown_code})"
+        ) from exc
+    if not names.carried_by(tags):
+        raise NotOfThisRunError(
+            f"refusing to touch code interpreter {interpreter.name!r}: it neither has a name of "
+            f"run {names.run_id} nor carries its tags"
+        )
 
 
 def tags_of(aws: Aws, item: inventory.Found) -> dict[str, str]:
@@ -122,6 +147,11 @@ def _delete(
 def stop_interpreter_sessions(aws: Aws, names: naming.Names, interpreter_id: str, say: Say) -> None:
     """Stop every running session of one lab code interpreter. Sessions bill while they run."""
     _own(names, interpreter_id)
+    _stop_sessions(aws, interpreter_id, say)
+
+
+def _stop_sessions(aws: Aws, interpreter_id: str, say: Say) -> None:
+    """Stop the sessions of a code interpreter the caller has found to be the run's."""
     stopped: set[str] = set()
     for _ in range(_MAX_SESSION_ROUNDS):
         try:
@@ -165,12 +195,17 @@ def delete_interpreter(
     aws: Aws, names: naming.Names, interpreter: inventory.Found, say: Say
 ) -> str | None:
     """Stop the sessions of one lab code interpreter and delete it, if it is the run's."""
-    _own(names, interpreter.identifier)
+    try:
+        _own_interpreter(aws, names, interpreter)
+    except NotOfThisRunError as exc:
+        # Only ever for a name the run does not have: its tags decided, and now they do not
+        say(f"  code interpreter {interpreter.name}: NOT deleted, {exc}")
+        return f"code interpreter {interpreter.name} was not deleted: {exc}"
     reason = why_not_deleted(aws, names, interpreter)
     if reason:
         say(f"  code interpreter {interpreter.name}: NOT deleted, {reason}")
         return f"code interpreter {interpreter.name} was not deleted: {reason}"
-    stop_interpreter_sessions(aws, names, interpreter.identifier, say)
+    _stop_sessions(aws, interpreter.identifier, say)
     return _delete(
         aws,
         say,
@@ -350,7 +385,10 @@ def _delete_proof_leftovers(aws: Aws, names: naming.Names, say: Say) -> None:
     for item in interpreters:
         if not inventory.is_lab_resource(names, item):
             continue
-        if item.identifier.startswith(f"{names.passrole_interpreter}-"):
+        if item.identifier.startswith(f"{names.passrole_interpreter}-") or (
+            inventory.found_by_tags(names, item)
+        ):
+            # What a lab role created from inside an agent, under the kit's name or another
             delete_interpreter(aws, names, item, say)
         else:
             stop_interpreter_sessions(aws, names, item.identifier, say)

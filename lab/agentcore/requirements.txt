@@ -4,13 +4,42 @@
 # only, on Python 3.10 or newer, and start the aws, terraform and docker
 # programs. They install nothing.
 #
-# The two lines below are installed into the image of the proof agent
-# (agent/Dockerfile) and nowhere else, at exactly these versions. 1.44.9 is the
-# release the boto3 documentation named on 2026-11-22; it is newer than
-# 2026-03-17, the day InvokeAgentRuntimeCommand was launched, which the runtime
-# command proof needs. botocore is pinned beside boto3 because it holds the API
-# models. What the two pull in beside themselves (jmespath, python-dateutil,
-# s3transfer, six, urllib3) is resolved at build time; the image records every
-# version it resolved in /app/requirements.lock.
-boto3==1.44.9
-botocore==1.44.9
+# The lines below are installed into the image of the proof agent
+# (agent/Dockerfile) and nowhere else, at exactly these versions and only from
+# files with exactly these hashes: the Dockerfile runs pip with --require-hashes
+# and --only-binary :all:, so a package that is not listed here, a version that
+# is not the one listed, a source archive or a file with another hash ends the
+# build. 1.44.9 is the release the boto3 documentation named on 2026-11-22; it is
+# newer than 2026-03-17, the day InvokeAgentRuntimeCommand was launched, which
+# the runtime command proof needs. botocore is pinned beside boto3 because it
+# holds the API models. The other five are everything boto3 and botocore 1.44.9
+# depend on, at the newest release on 2026-11-22 that their version ranges admit
+# (python-dateutil 4 is outside botocore's range "<3.0.0"; 2.9.0.post0 brings six).
+#
+# Every package here publishes one wheel that is pure Python, tagged py3-none-any
+# or py2.py3-none-any, so it is the same file on every platform, linux/arm64
+# included; the hash is the sha256 of that wheel as PyPI lists it.
+#
+# To regenerate, for each package and its new version:
+#   1. read https://pypi.org/pypi/<package>/<version>/json;
+#   2. take "requires_dist" to see what the package needs, and add whatever new
+#      package it names;
+#   3. take, from "urls", the file whose "filename" ends in "-none-any.whl", and
+#      write its "digests" "sha256" after --hash=sha256: below.
+# A package that has no such wheel needs a wheel per platform: take the one tagged
+# for linux and aarch64 (the image is linux/arm64) and say so here.
+# Checked against PyPI's JSON metadata on 2026-11-23.
+boto3==1.44.9 \
+    --hash=sha256:aff889e8ca6f6006f0b5658b712941471d21e4675d6d48421974a20a5a17a918
+botocore==1.44.9 \
+    --hash=sha256:6966752d38514a8e457ea062ea171b2b320c55bad23c8ae4f74f88296e00890d
+jmespath==1.1.0 \
+    --hash=sha256:a5663118de4908c91729bea0acadca56526eb2698e83de10cd116ae0f4e97c64
+python-dateutil==2.9.0.post0 \
+    --hash=sha256:a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427
+s3transfer==0.19.3 \
+    --hash=sha256:24eb7535804306355e31c952a90022bf5b2f9d760f9a11062c7493a217c08553
+six==1.17.0 \
+    --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274
+urllib3==2.8.0 \
+    --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3

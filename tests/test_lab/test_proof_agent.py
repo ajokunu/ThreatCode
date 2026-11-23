@@ -470,3 +470,36 @@ def test_mask_hides_account_ids_and_key_ids() -> None:
     assert ACCOUNT not in masked and "AKIA" not in masked
     assert "sha256:" + "1" * 64 in masked
     assert len(proof_agent.mask("x" * 10_000)) < 2100
+
+
+def test_the_create_request_meets_the_condition_of_the_permissions_boundary() -> None:
+    """The boundary lets a lab role create a code interpreter only with the tags of its run.
+
+    The condition compares each request tag with a fixed value or with the tag of the role
+    making the request (``${aws:PrincipalTag/RunId}``); every lab role is tagged with the
+    run id. A request that missed it would be denied by the boundary, which the proofs
+    report as an error and not as a result.
+    """
+    boundary = fake_tools.shipped_boundary()
+    (statement,) = [
+        statement
+        for statement in boundary["Statement"]
+        if "bedrock-agentcore:CreateCodeInterpreter" in statement["Action"]
+    ]
+    created = proof_agent.plan(VALID["bedrock-agentcore:CreateCodeInterpreter"], ENV)
+    role_tags = fake_tools.lab_tags(RUN)
+    conditions = statement["Condition"]
+    assert set(conditions) == {"StringEquals"}
+    for key, wanted in conditions["StringEquals"].items():
+        assert key.startswith("aws:RequestTag/"), key
+        principal = re.fullmatch(r"\$\{aws:PrincipalTag/([A-Za-z]+)\}", wanted)
+        expected = role_tags[principal.group(1)] if principal else wanted
+        assert created.arguments["tags"].get(key.split("/", 1)[1]) == expected, key
+    # The same request from a role of another run would not meet it
+    other = proof_agent.Environment("zz9", "agent_a", REGION)
+    assert (
+        proof_agent.plan(
+            VALID["bedrock-agentcore:CreateCodeInterpreter"].replace(RUN, "zz9"), other
+        ).arguments["tags"]["RunId"]
+        != role_tags["RunId"]
+    )
