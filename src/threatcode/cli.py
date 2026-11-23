@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 if TYPE_CHECKING:
     from threatcode.config import ThreatCodeConfig
     from threatcode.engine.llm.client import BaseLLMClient
-    from threatcode.formatters.markdown import SeverityFilter
+    from threatcode.formatters.severity_filter import SeverityFilter
     from threatcode.image.scanner import ImageScanResult
     from threatcode.ir.graph import InfraGraph
     from threatcode.models.report import ThreatReport
@@ -26,10 +26,14 @@ if TYPE_CHECKING:
 # The exit code of a scan that left something out: `fs` and `repo` could not analyze an
 # IaC file or a lockfile, or `scan`, `fs` or `repo` could not evaluate a resource or a
 # role that the input holds. Every command exits with 0 when nothing was found and with
-# 1 for findings or an error, and Click exits with 2 for a usage error such as an
-# unknown option, before any command runs. A scan that is neither clean nor complete
-# has a code of its own, so that a pipeline can tell it from all three.
+# 1 for findings or an error, and with 2 for a usage error, such as an unknown option
+# (Click, before any command runs) or an output path that cannot be written. A scan
+# that is neither clean nor complete has a code of its own, so that a pipeline can tell
+# it from all three.
 EXIT_INCOMPLETE_SCAN: Final = 3
+# The code of Click for a usage error, which an output path that cannot be written also
+# ends with
+EXIT_USAGE_ERROR: Final = 2
 
 # Shared by `fs` and `repo`
 _ALLOW_UNANALYZED_HELP = (
@@ -272,7 +276,8 @@ def scan(
         agent_counts = AgentCounts.of(report)
         misconfig_report = report
 
-        from threatcode.formatters.markdown import SeverityFilter
+        from threatcode.formatters.json_out import report_dict
+        from threatcode.formatters.severity_filter import SeverityFilter
 
         severity_filter: SeverityFilter | None = None
         if min_severity != "info":
@@ -317,7 +322,7 @@ def scan(
                 sys.exit(exit_code)
             return
 
-        combined["misconfig"] = report.to_dict()
+        combined["misconfig"] = report_dict(report, severity_filter)
         if report.threats:
             has_issues = True
         click.echo(
@@ -1159,6 +1164,10 @@ def _emit_output(
     the text is made valid Unicode, whatever reached it (``report_text``): a write that
     fails part way leaves no report at all.
 
+    A path that cannot be written ends in one line on stderr and the exit code of a
+    usage error, whatever the reason: a parent that cannot be created or is a file, no
+    permission, a directory, a name that is too long.
+
     Args:
         output: The report as its formatter wrote it.
         output_path: The file to write, or None for standard output.
@@ -1172,11 +1181,21 @@ def _emit_output(
         click.echo(text)
         return
     out = Path(output_path)
-    if out.is_dir():
-        click.echo("Error: output path is a directory, not a file.", err=True)
-        sys.exit(1)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(text, encoding="utf-8")
+    try:
+        # Every call that touches the path is in this block: ``is_dir`` raises as well,
+        # for a name that is too long
+        if out.is_dir():
+            click.echo("Error: output path is a directory, not a file.", err=True)
+            sys.exit(EXIT_USAGE_ERROR)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+    except OSError as e:
+        click.echo(
+            f"Error: cannot write the output file {_printable(output_path)}: "
+            f"{_printable(e.strerror or type(e).__name__)}",
+            err=True,
+        )
+        sys.exit(EXIT_USAGE_ERROR)
     click.echo(f"{written} {_printable(out.name)}")
 
 
@@ -1640,11 +1659,11 @@ def _format_output(
     if fmt == "json":
         from threatcode.formatters.json_out import format_json
 
-        return format_json(report)
+        return format_json(report, severity_filter=severity_filter)
     elif fmt == "sarif":
         from threatcode.formatters.sarif import format_sarif
 
-        return format_sarif(report)
+        return format_sarif(report, severity_filter=severity_filter)
     elif fmt == "markdown":
         from threatcode.formatters.markdown import format_markdown
 
@@ -1652,17 +1671,19 @@ def _format_output(
     elif fmt == "bitbucket":
         from threatcode.formatters.bitbucket import format_bitbucket
 
-        return format_bitbucket(report, allow_unanalyzed=allow_unanalyzed)
+        return format_bitbucket(
+            report, allow_unanalyzed=allow_unanalyzed, severity_filter=severity_filter
+        )
     elif fmt == "matrix":
         from threatcode.formatters.attack_navigator import format_attack_navigator
 
-        return format_attack_navigator(report)
+        return format_attack_navigator(report, severity_filter=severity_filter)
     elif fmt == "diagram":
         from threatcode.formatters.diagram import format_diagram
 
         if graph is None:
             raise click.ClickException("Diagram format requires graph context.")
-        return format_diagram(report, graph)
+        return format_diagram(report, graph, severity_filter=severity_filter)
     else:
         from threatcode.formatters.json_out import format_json
 

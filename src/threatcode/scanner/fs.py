@@ -309,12 +309,21 @@ def _scan_misconfigs(
     taken before ``min_severity`` drops path findings, under ``agent_summary``
     (``threatcode.formatters.coverage.AgentCounts``).
 
-    The keys about what was not evaluated and about agents are written only when they
-    hold something, so a scan of a tree without either has the keys it always had.
+    When ``min_severity`` left at least one finding out, the section has ``filter``
+    (``SeverityFilter.to_dict``, summed over the files), and each row of
+    ``agent_blast_radius`` whose finding was left out has ``left_out_by_filter``.
+
+    The keys about what was not evaluated, about agents and about the filter are written
+    only when they hold something, so a scan of a tree without either has the keys it always had.
     """
     from threatcode.config import load_config
     from threatcode.engine.hybrid import HybridEngine
     from threatcode.formatters.coverage import AgentCounts
+    from threatcode.formatters.severity_filter import (
+        SeverityFilter,
+        left_out_threat_ids,
+        mark_left_out_rows,
+    )
     from threatcode.ir.graph import InfraGraph
     from threatcode.models.threat import Severity
     from threatcode.parsers import detect_and_parse
@@ -333,6 +342,8 @@ def _scan_misconfigs(
     blast_radius: list[dict[str, Any]] = []
     agent_counts: AgentCounts | None = None
     total_resources = 0
+    # What the severity filter left out over all the files; its minimum is the one given
+    severity_filter = SeverityFilter(Severity.INFO, 0)
     # The templates directories of the charts that were rendered and analyzed, or are
     # listed as failed themselves
     covered_template_dirs: set[Path] = set()
@@ -347,10 +358,16 @@ def _scan_misconfigs(
             # Counted before the severity filter drops path findings, as scan counts them
             counts = AgentCounts.of(report)
 
+            left_out_ids: set[str] = set()
             if min_severity != "info":
                 try:
                     threshold = Severity(min_severity)
+                    before = len(report.threats)
                     report.threats = report.filter_by_severity(threshold)
+                    left_out_ids = left_out_threat_ids(report)
+                    severity_filter = SeverityFilter(
+                        threshold, severity_filter.left_out + before - len(report.threats)
+                    )
                 except ValueError:
                     pass
 
@@ -390,8 +407,11 @@ def _scan_misconfigs(
             not_evaluable.append(
                 {**entry.to_dict(), "scan_incomplete": incomplete, "source_file": str(iac_file)}
             )
-        for agent in report.agent_blast_radius:
-            blast_radius.append({**agent.to_dict(), "source_file": str(iac_file)})
+        file_blocks = [
+            {**agent.to_dict(), "source_file": str(iac_file)} for agent in report.agent_blast_radius
+        ]
+        mark_left_out_rows(file_blocks, left_out_ids)
+        blast_radius.extend(file_blocks)
         if counts is not None:
             agent_counts = counts if agent_counts is None else agent_counts.plus(counts)
 
@@ -421,6 +441,9 @@ def _scan_misconfigs(
     if agent_counts is not None:
         section["agent_summary"] = agent_counts.to_dict()
         section["agent_blast_radius"] = blast_radius
+    # Only a filter that left something out is written, as scan does
+    if min_severity != "info" and severity_filter.left_out > 0:
+        section["filter"] = severity_filter.to_dict()
     section["findings"] = all_threats
     return section
 

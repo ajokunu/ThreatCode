@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import socket
 from collections.abc import Callable
 from dataclasses import replace
@@ -894,3 +896,401 @@ class TestManagedPolicyOption:
         done = self.scan("--scanners", "secret", "--managed-policy", LAB_BOUNDARY_KEY)
         assert done.exit_code == 2
         assert "misconfig scanner only" in done.output
+
+
+class TestOutputPath:
+    """An output path that cannot be written ends in one line and exit code 2, never a traceback.
+
+    Every report leaves through ``cli._emit_output``, so each command that takes ``-o``
+    is run against each way a path can be unwritable.
+    """
+
+    DIRECTORY_MESSAGE = "Error: output path is a directory, not a file."
+
+    @staticmethod
+    def _inputs(tmp_path: Path) -> tuple[Path, Path]:
+        """A Terraform file, and a directory that holds it and a requirements file."""
+        tree = tmp_path / "tree"
+        tree.mkdir()
+        (tree / "main.tf").write_text('resource "aws_s3_bucket" "b" { bucket = "b" }\n')
+        (tree / "requirements.txt").write_text("requests==2.0.0\n")
+        return tree / "main.tf", tree
+
+    @staticmethod
+    def _fake_the_network(monkeypatch: pytest.MonkeyPatch) -> None:
+        """Replace the vulnerability database, the clone and the registry with stubs."""
+        from threatcode.engine.vulns.db import VulnDB
+        from threatcode.engine.vulns.scanner import VulnerabilityScanner
+        from threatcode.image import layer, registry
+        from threatcode.image import scanner as image_scanner
+        from threatcode.scanner import repo
+
+        monkeypatch.setattr(VulnDB, "exists", lambda self: True)
+        monkeypatch.setattr(VulnerabilityScanner, "scan_dependencies", lambda *a, **k: [])
+        monkeypatch.setattr(
+            repo,
+            "scan_repository",
+            lambda *a, **k: {"files_scanned": 0, "lockfiles_found": 0, "iac_files_found": 0},
+        )
+
+        class Client:
+            def __init__(self, *args: object, **kwargs: object) -> None:
+                pass
+
+            def __enter__(self) -> Client:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+            def pull_manifest(self, ref: object) -> tuple[dict[str, object], str]:
+                return {"layers": []}, ""
+
+            def pull_config(self, ref: object, manifest: object) -> dict[str, object]:
+                return {}
+
+        class Extracted:
+            def cleanup(self) -> None:
+                return None
+
+        def scan_extracted(self: object, image_ref: str, extracted: object) -> object:
+            return image_scanner.ImageScanResult(image_ref, None, [], [], [], [], [], [])
+
+        monkeypatch.setattr(registry, "RegistryClient", Client)
+        monkeypatch.setattr(layer.LayerExtractor, "extract_from_blobs", lambda *a, **k: Extracted())
+        monkeypatch.setattr(image_scanner.ImageScanner, "__init__", lambda self, **k: None)
+        monkeypatch.setattr(image_scanner.ImageScanner, "scan_extracted", scan_extracted)
+
+    @classmethod
+    def _command_lines(cls, tmp_path: Path) -> dict[str, list[str]]:
+        """The arguments, before ``-o``, that make each command reach ``_emit_output`` offline."""
+        tf_file, tree = cls._inputs(tmp_path)
+        return {
+            "scan": ["scan", str(tf_file), "--no-llm"],
+            "secret": ["secret", str(tree)],
+            "vuln": ["vuln", str(tree / "requirements.txt")],
+            "sbom": ["sbom", str(tree / "requirements.txt")],
+            "license": ["license", str(tree / "requirements.txt")],
+            "fs": ["fs", str(tree), "-s", "secret", "--no-llm"],
+            "repo": ["repo", "https://example.invalid/r.git", "-s", "secret"],
+            "image": ["image", "example.invalid/img:1"],
+        }
+
+    @staticmethod
+    def _commands_with_output() -> set[str]:
+        """The names of the commands of ``cli`` that have a ``--output`` option."""
+        found: set[str] = set()
+        todo: list[tuple[str, click.Command]] = list(cli.commands.items())
+        while todo:
+            name, command = todo.pop()
+            if isinstance(command, click.Group):
+                todo.extend((f"{name} {sub}", c) for sub, c in command.commands.items())
+            elif any("-o" in param.opts for param in command.params):
+                found.add(name)
+        return found
+
+    def test_every_command_with_an_output_option_is_covered(self, tmp_path: Path) -> None:
+        assert set(self._command_lines(tmp_path)) == self._commands_with_output()
+
+    @staticmethod
+    def _unwritable(tmp_path: Path) -> dict[str, Path]:
+        """Each way a path can be unwritable, as the path to give to ``-o``."""
+        a_file = tmp_path / "a_file"
+        a_file.write_text("x")
+        read_only = tmp_path / "read_only"
+        read_only.mkdir()
+        read_only.chmod(0o500)
+        a_directory = tmp_path / "a_directory"
+        a_directory.mkdir()
+        return {
+            "parent_is_a_file": a_file / "out.json",
+            "parent_cannot_be_created": read_only / "missing" / "out.json",
+            "no_permission": read_only / "out.json",
+            "directory": a_directory,
+            "name_too_long": tmp_path / ("n" * 300),
+        }
+
+    @pytest.mark.skipif(
+        hasattr(os, "geteuid") and os.geteuid() == 0, reason="root can write anywhere"
+    )
+    @pytest.mark.parametrize(
+        "command", ["scan", "secret", "vuln", "sbom", "license", "fs", "repo", "image"]
+    )
+    @pytest.mark.parametrize(
+        "way",
+        [
+            "parent_is_a_file",
+            "parent_cannot_be_created",
+            "no_permission",
+            "directory",
+            "name_too_long",
+        ],
+    )
+    def test_ends_in_one_line_and_exit_code_2(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str, way: str
+    ) -> None:
+        self._fake_the_network(monkeypatch)
+        args = self._command_lines(tmp_path)[command]
+        target = self._unwritable(tmp_path)[way]
+        try:
+            result = CliRunner().invoke(cli, [*args, "-o", str(target)])
+        finally:
+            (tmp_path / "read_only").chmod(0o700)
+
+        assert isinstance(result.exception, SystemExit), repr(result.exception)
+        assert result.exit_code == 2, result.stderr
+        assert "Traceback" not in result.stderr
+        errors = [line for line in result.stderr.splitlines() if line.startswith("Error")]
+        assert len(errors) == 1, result.stderr
+        if way == "directory":
+            assert errors == [self.DIRECTORY_MESSAGE]
+        else:
+            assert errors[0].startswith(f"Error: cannot write the output file {target}: ")
+        assert not result.stdout.startswith("Output written")
+
+    def test_the_message_of_a_directory_is_the_one_line_the_user_reads(
+        self, tmp_path: Path
+    ) -> None:
+        tf_file, _ = self._inputs(tmp_path)
+
+        result = CliRunner().invoke(cli, ["scan", str(tf_file), "--no-llm", "-o", str(tmp_path)])
+
+        assert result.exit_code == 2
+        assert self.DIRECTORY_MESSAGE in result.stderr.splitlines()
+        assert "Traceback" not in result.stderr
+
+    def test_a_path_that_can_be_written_is_unchanged(self, tmp_path: Path) -> None:
+        tf_file, _ = self._inputs(tmp_path)
+        out = tmp_path / "new" / "parents" / "report.json"
+
+        result = CliRunner().invoke(cli, ["scan", str(tf_file), "--no-llm", "-o", str(out)])
+
+        assert result.exit_code in (0, 1), result.stderr
+        assert json.loads(out.read_text())["scanned_resources"] == 1
+        assert "Output written to report.json" in result.stdout
+
+    def test_a_path_with_a_line_break_stays_on_one_line(self, tmp_path: Path) -> None:
+        tf_file, _ = self._inputs(tmp_path)
+        a_file = tmp_path / "a_file"
+        a_file.write_text("x")
+
+        result = CliRunner().invoke(
+            cli, ["scan", str(tf_file), "--no-llm", "-o", f"{a_file}/a\nError: forged"]
+        )
+
+        assert result.exit_code == 2
+        assert [ln for ln in result.stderr.splitlines() if ln.startswith("Error")] == [
+            result.stderr.splitlines()[0]
+        ]
+
+
+class TestMinSeverityInEveryFormat:
+    """``--min-severity`` says in JSON, SARIF and Bitbucket that it left findings out."""
+
+    TEMPLATE = FIXTURES_DIR / "agentcore" / "passrole_privesc" / "template.json"
+
+    def _scan(self, output_format: str, *extra: str) -> dict[str, object]:
+        result = CliRunner().invoke(
+            cli, ["scan", str(self.TEMPLATE), "--no-llm", "-f", output_format, *extra]
+        )
+        assert result.exit_code in (0, 1), result.stderr
+        document: dict[str, object] = json.loads(result.stdout)
+        return document
+
+    def _text(self, output_format: str, *extra: str) -> str:
+        result = CliRunner().invoke(
+            cli, ["scan", str(self.TEMPLATE), "--no-llm", "-f", output_format, *extra]
+        )
+        assert result.exit_code in (0, 1), result.stderr
+        return result.stdout
+
+    def test_json_names_the_filter_and_the_row_of_the_finding_it_left_out(self) -> None:
+        document = self._scan("json", "--min-severity", "critical")
+
+        assert document["filter"] == {"min_severity": "critical", "left_out": 8}
+        assert document["threats"] == []
+        flagged = [
+            row
+            for agent in document["agent_blast_radius"]  # type: ignore[attr-defined]
+            for row in agent["reach"]
+            if row.get("left_out_by_filter")
+        ]
+        assert [row["threat_id"] for row in flagged] == ["3d83f19db110"]
+
+    def test_json_says_the_filter_when_the_cited_finding_is_still_shown(self) -> None:
+        document = self._scan("json", "--min-severity", "high")
+
+        assert document["filter"] == {"min_severity": "high", "left_out": 4}
+        assert "left_out_by_filter" not in json.dumps(document)
+
+    def test_sarif_carries_the_filter_in_the_run(self) -> None:
+        document = self._scan("sarif", "--min-severity", "high")
+
+        assert document["runs"][0]["properties"] == {  # type: ignore[index]
+            "min_severity": "high",
+            "left_out": 4,
+        }
+
+    def test_bitbucket_says_how_many_findings_are_not_shown(self) -> None:
+        document = self._scan("bitbucket", "--min-severity", "high")
+
+        assert document["report"]["details"].endswith(  # type: ignore[index]
+            " 4 findings below high are not shown."
+        )
+        assert document["report"]["result"] == "FAILED"  # type: ignore[index]
+
+    @pytest.mark.parametrize("output_format", ["json", "sarif", "bitbucket"])
+    def test_a_scan_without_a_filter_says_nothing_about_one(self, output_format: str) -> None:
+        text = self._text(output_format)
+
+        assert "min_severity" not in text
+        assert "not shown" not in text
+        assert "left_out" not in text
+
+    def test_a_filter_that_leaves_nothing_out_is_the_scan_without_one(self) -> None:
+        # The fixture holds no finding below info, so a filter at info removes none
+        def untimed(text: str) -> str:
+            return re.sub(r'"timestamp": "[^"]*"', '"timestamp": ""', text)
+
+        for output_format in ("json", "sarif", "bitbucket"):
+            assert untimed(self._text(output_format, "--min-severity", "info")) == untimed(
+                self._text(output_format)
+            )
+
+    def test_the_misconfig_section_of_a_combined_scan_says_it_too(self) -> None:
+        document = self._scan("json", "-s", "misconfig,secret", "--min-severity", "critical")
+
+        assert document["misconfig"]["filter"] == {  # type: ignore[index]
+            "min_severity": "critical",
+            "left_out": 8,
+        }
+
+
+class TestEveryOutputSaysWhatTheFilterLeftOut:
+    """Every output of ``scan``, and the JSON of ``fs`` and ``repo``, with three filters.
+
+    A filter that removes findings is said in each; a filter that removes nothing, and
+    no filter, leave every output exactly as it is without the option.
+    """
+
+    CRITICAL_ONLY = "critical"
+    SCAN_FORMATS = ("json", "sarif", "markdown", "bitbucket", "matrix", "diagram")
+
+    @staticmethod
+    def _clean_tree(tmp_path: Path) -> Path:
+        tree = tmp_path / "clean"
+        tree.mkdir()
+        (tree / "main.tf").write_text('resource "aws_route53_zone" "z" {\n  name = "x.test"\n}\n')
+        return tree
+
+    @staticmethod
+    def _untimed(text: str) -> str:
+        return re.sub(r"\d{4}-\d\d-\d\dT[\d:.]+(\+00:00)?", "TIMESTAMP", text)
+
+    def _scan(self, source: Path, output_format: str, *extra: str) -> str:
+        result = CliRunner().invoke(
+            cli, ["scan", str(source), "--no-llm", "-f", output_format, *extra]
+        )
+        assert result.exit_code in (0, 1), result.stderr
+        return self._untimed(result.stdout)
+
+    def _fs(self, source: Path, *extra: str) -> str:
+        result = CliRunner().invoke(cli, ["fs", str(source), "-s", "misconfig", "--no-llm", *extra])
+        assert result.exit_code in (0, 1), result.stderr
+        return result.stdout
+
+    def _repo(self, monkeypatch: pytest.MonkeyPatch, source: Path, *extra: str) -> str:
+        from threatcode.scanner import repo
+        from threatcode.scanner.fs import scan_filesystem
+
+        def fake(url: str, **kwargs: object) -> dict[str, object]:
+            return scan_filesystem(
+                Path(url),
+                scanners=kwargs["scanners"],  # type: ignore[arg-type]
+                min_severity=str(kwargs["min_severity"]),
+                no_llm=True,
+            )
+
+        monkeypatch.setattr(repo, "scan_repository", fake)
+        result = CliRunner().invoke(cli, ["repo", str(source), "-s", "misconfig", *extra])
+        assert result.exit_code in (0, 1), result.stderr
+        return result.stdout
+
+    def _notes(self, output_format: str, text: str) -> list[str]:
+        """What the output says about the filter, as a list of the words it uses."""
+        found: list[str] = []
+        for key in ("min_severity", "left_out_by_filter", "not shown", "severity filter left out"):
+            if key in text:
+                found.append(key)
+        if '"filter"' in text:
+            found.append("filter")
+        return found
+
+    @pytest.mark.parametrize("output_format", SCAN_FORMATS)
+    def test_scan_says_it_when_findings_were_left_out(self, output_format: str) -> None:
+        template = TestMinSeverityInEveryFormat.TEMPLATE
+
+        text = self._scan(template, output_format, "--min-severity", self.CRITICAL_ONLY)
+
+        assert self._notes(output_format, text), output_format
+        if output_format in ("matrix", "bitbucket", "diagram"):
+            assert "8 findings below critical are not shown." in text
+        if output_format == "diagram":
+            from xml.etree import ElementTree
+
+            ElementTree.fromstring(text)
+
+    @pytest.mark.parametrize("output_format", SCAN_FORMATS)
+    def test_scan_says_nothing_without_a_filter(self, output_format: str) -> None:
+        template = TestMinSeverityInEveryFormat.TEMPLATE
+
+        assert self._notes(output_format, self._scan(template, output_format)) == []
+
+    @pytest.mark.parametrize("output_format", SCAN_FORMATS)
+    def test_scan_is_unchanged_by_a_filter_that_removed_nothing(
+        self, tmp_path: Path, output_format: str
+    ) -> None:
+        source = self._clean_tree(tmp_path) / "main.tf"
+
+        filtered = self._scan(source, output_format, "--min-severity", self.CRITICAL_ONLY)
+
+        assert filtered == self._scan(source, output_format)
+        assert self._notes(output_format, filtered) == []
+
+    def test_fs_and_repo_say_it_in_the_misconfig_section(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        tree = TestMinSeverityInEveryFormat.TEMPLATE.parent
+
+        for text in (
+            self._fs(tree, "--severity", self.CRITICAL_ONLY),
+            self._repo(monkeypatch, tree, "--severity", self.CRITICAL_ONLY),
+        ):
+            section = json.loads(text)["misconfig"]
+            assert section["filter"]["min_severity"] == "critical"
+            assert section["filter"]["left_out"] > 0
+            flagged = [
+                row
+                for agent in section["agent_blast_radius"]
+                for row in agent["reach"]
+                if row.get("left_out_by_filter")
+            ]
+            assert flagged
+            shown = {finding["id"] for finding in section["findings"]}
+            for agent in section["agent_blast_radius"]:
+                for row in agent["reach"]:
+                    gone = bool(row["threat_id"]) and row["threat_id"] not in shown
+                    assert row.get("left_out_by_filter") is (True if gone else None)
+
+    def test_fs_and_repo_are_unchanged_without_a_filter_that_removed_something(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        clean = self._clean_tree(tmp_path)
+        tree = TestMinSeverityInEveryFormat.TEMPLATE.parent
+
+        assert self._fs(clean, "--severity", "critical") == self._fs(clean)
+        assert self._repo(monkeypatch, clean, "--severity", "critical") == self._repo(
+            monkeypatch, clean
+        )
+        for text in (self._fs(tree), self._repo(monkeypatch, tree)):
+            assert self._notes("json", text) == []

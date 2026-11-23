@@ -134,6 +134,11 @@ class TestBlastRadius:
         filtered = scan_filesystem(cdk_out, scanners=("misconfig",), min_severity="critical")[
             "misconfig"
         ]
+        # The rows are the same, and the ones whose finding the filter removed say so
+        rows = [row for agent in filtered["agent_blast_radius"] for row in agent["reach"]]
+        assert any(row.get("left_out_by_filter") for row in rows)
+        for row in rows:
+            row.pop("left_out_by_filter", None)
         assert filtered["agent_blast_radius"] == misconfig["agent_blast_radius"]
         assert filtered["agent_summary"] == misconfig["agent_summary"]
 

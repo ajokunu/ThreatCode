@@ -32,6 +32,7 @@ import json
 import re
 from typing import Any
 
+from threatcode.formatters.severity_filter import SeverityFilter, active_filter
 from threatcode.models.report import NotEvaluable, ThreatReport
 from threatcode.models.threat import (
     PATH_RULE_PREFIX,
@@ -53,9 +54,18 @@ def _safe_uri(address: str) -> str:
     return re.sub(r"[^A-Za-z0-9_./:@\-]", "", address)
 
 
-def format_sarif(report: ThreatReport, indent: int = 2) -> str:
-    """Format threat report as SARIF 2.1.0 JSON."""
+def format_sarif(
+    report: ThreatReport, indent: int = 2, *, severity_filter: SeverityFilter | None = None
+) -> str:
+    """Format threat report as SARIF 2.1.0 JSON.
+
+    When a severity filter left at least one finding out, the run's ``properties`` hold
+    ``min_severity`` and ``left_out``; otherwise the run has no ``properties``.
+    """
     sarif = _build_sarif(report)
+    active = active_filter(severity_filter)
+    if active is not None:
+        sarif["runs"][0]["properties"] = active.to_dict()
     return json.dumps(sarif, indent=indent, sort_keys=False)
 
 
