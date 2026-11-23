@@ -159,7 +159,7 @@ NUMBERS: dict[str, tuple[str, Callable[[], int]]] = {
         _exit_code_of_the_example,
     ),
     "exit code of a key that matches nothing": (
-        r"exit code (\d+)\.",
+        r"are errors, with exit code (\d+)\.",
         lambda: click.UsageError.exit_code,
     ),
     "exit code of an incomplete scan": (
