@@ -117,7 +117,7 @@ def rename_value(value: Value | None, names: dict[str, str]) -> Value | None:
             tuple((key, _renamed(child, names)) for key, child in value.entries),
             _renamed_rest(value.rest, names),
         )
-    return Choice(tuple(rename_value(option, names) for option in value.options))
+    return Choice(tuple(rename_value(option, names) for option in value.options), value.condition)
 
 
 def _renamed_rest(rest: Scalar | None, names: dict[str, str]) -> Scalar | None:

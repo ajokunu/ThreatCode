@@ -33318,6 +33318,811 @@
       ],
       "caveat": null,
       "hash": "nigkjjfgmgiakjimdhppghciidpamjahlflkhaejlpfgmhhdihcdnoakgcbdgcjc"
+    },
+    {
+      "id": "nowhere-not-resource-whole-service",
+      "features": [
+        "not-resource",
+        "agentcore"
+      ],
+      "note": "Allow the token actions NotResource arn:aws:bedrock-agentcore:*",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"bedrock-agentcore:GetWorkloadAccessToken\",\"bedrock-agentcore:GetWorkloadAccessTokenForUserId\"],\"NotResource\":\"arn:aws:bedrock-agentcore:*\"}]}"
+      ],
+      "boundary": null,
+      "resource_policy": null,
+      "caller_arn": null,
+      "resource_owner": null,
+      "context": [],
+      "actions": [
+        "bedrock-agentcore:GetWorkloadAccessToken",
+        "bedrock-agentcore:GetWorkloadAccessTokenForUserId"
+      ],
+      "resources": [
+        "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default",
+        "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/agent_a",
+        "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/agent_b"
+      ],
+      "caveat": null,
+      "hash": "njgnckhihcaodmgnagiaabkkcnofgidapaoahjmnfdeogmnjfpcokdmgodhegefo"
+    },
+    {
+      "id": "nowhere-not-resource-every-arn",
+      "features": [
+        "not-resource"
+      ],
+      "note": "Allow NotResource arn:*",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:GetObject\",\"s3:PutObject\"],\"NotResource\":\"arn:*\"}]}"
+      ],
+      "boundary": null,
+      "resource_policy": null,
+      "caller_arn": null,
+      "resource_owner": null,
+      "context": [],
+      "actions": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv",
+        "arn:aws:s3:::oracle-data/tmp/x",
+        "arn:aws:s3:::oracle-logs/reports/q1.csv",
+        "arn:aws:s3:::oracle-data-archive/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/a:b/c"
+      ],
+      "caveat": null,
+      "hash": "jbefelgolddmjcgdmbbohajeopeobnponfhjcjamnbhdncmnlhglhgomonmakonl"
+    },
+    {
+      "id": "nowhere-not-resource-every-bucket-but-one",
+      "features": [
+        "arn-wildcard",
+        "not-resource"
+      ],
+      "note": "Allow NotResource that leaves out every bucket asked about but oracle-data",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:GetObject\",\"s3:PutObject\"],\"NotResource\":[\"arn:aws:s3:::oracle-data-*\",\"arn:aws:s3:::oracle-l*\"]}]}"
+      ],
+      "boundary": null,
+      "resource_policy": null,
+      "caller_arn": null,
+      "resource_owner": null,
+      "context": [],
+      "actions": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv",
+        "arn:aws:s3:::oracle-data/tmp/x",
+        "arn:aws:s3:::oracle-logs/reports/q1.csv",
+        "arn:aws:s3:::oracle-data-archive/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/a:b/c"
+      ],
+      "caveat": null,
+      "hash": "ffioofdllbjahobaklnmpjihhkaajgaeakaeadkapjajmeimbpidpfiobkoballp"
+    },
+    {
+      "id": "nowhere-not-resource-s3-beside-a-plain-allow",
+      "features": [
+        "allow",
+        "not-resource"
+      ],
+      "note": "Allow NotResource arn:aws:s3:::*, and Allow s3:GetObject on oracle-data/*",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:GetObject\",\"s3:PutObject\"],\"NotResource\":\"arn:aws:s3:::*\"},{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::oracle-data/*\"}]}"
+      ],
+      "boundary": null,
+      "resource_policy": null,
+      "caller_arn": null,
+      "resource_owner": null,
+      "context": [],
+      "actions": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv",
+        "arn:aws:s3:::oracle-data/tmp/x",
+        "arn:aws:s3:::oracle-logs/reports/q1.csv",
+        "arn:aws:s3:::oracle-data-archive/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/a:b/c"
+      ],
+      "caveat": null,
+      "hash": "bnhdbhifkjknkeipecofjladklhhhlihmgijnceamehkafnngmhigpmpapanjmjn"
+    },
+    {
+      "id": "nowhere-not-resource-agentcore-beside-a-plain-allow",
+      "features": [
+        "allow",
+        "not-resource",
+        "agentcore"
+      ],
+      "note": "Allow NotResource arn:aws:bedrock-agentcore:*, and Allow one token action on agent_a",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"bedrock-agentcore:GetWorkloadAccessToken\",\"bedrock-agentcore:GetWorkloadAccessTokenForUserId\"],\"NotResource\":\"arn:aws:bedrock-agentcore:*\"},{\"Effect\":\"Allow\",\"Action\":\"bedrock-agentcore:GetWorkloadAccessTokenForUserId\",\"Resource\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/agent_a\"}]}"
+      ],
+      "boundary": null,
+      "resource_policy": null,
+      "caller_arn": null,
+      "resource_owner": null,
+      "context": [],
+      "actions": [
+        "bedrock-agentcore:GetWorkloadAccessToken",
+        "bedrock-agentcore:GetWorkloadAccessTokenForUserId"
+      ],
+      "resources": [
+        "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default",
+        "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/agent_a",
+        "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/agent_b"
+      ],
+      "caveat": null,
+      "hash": "pclelemagbjbggmminfcbikfkpbfppjbgjadecimomjdijnfgecbalkgomcpimdo"
+    },
+    {
+      "id": "nowhere-empty-condition-identity",
+      "features": [
+        "condition"
+      ],
+      "note": "Allow s3:GetObject on oracle-data/* with Condition {}",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::oracle-data/*\",\"Condition\":{}}]}"
+      ],
+      "boundary": null,
+      "resource_policy": null,
+      "caller_arn": null,
+      "resource_owner": null,
+      "context": [],
+      "actions": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv",
+        "arn:aws:s3:::oracle-data/tmp/x",
+        "arn:aws:s3:::oracle-logs/reports/q1.csv",
+        "arn:aws:s3:::oracle-data-archive/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/a:b/c"
+      ],
+      "caveat": null,
+      "hash": "namapjfndbabojabgemjlbjpgdgimmmagcfahgcgagbmmfjiipldnjocbknijceh"
+    },
+    {
+      "id": "nowhere-empty-condition-boundary",
+      "features": [
+        "boundary",
+        "condition"
+      ],
+      "note": "Allow s3:GetObject and PutObject on oracle-data/*, under a boundary that allows s3:GetObject with Condition {}",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:GetObject\",\"s3:PutObject\"],\"Resource\":\"arn:aws:s3:::oracle-data/*\"}]}"
+      ],
+      "boundary": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"*\",\"Condition\":{}}]}",
+      "resource_policy": null,
+      "caller_arn": null,
+      "resource_owner": null,
+      "context": [],
+      "actions": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv",
+        "arn:aws:s3:::oracle-data/tmp/x",
+        "arn:aws:s3:::oracle-logs/reports/q1.csv",
+        "arn:aws:s3:::oracle-data-archive/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/a:b/c"
+      ],
+      "caveat": null,
+      "hash": "faihniiiacoabgfmjfflkibdoceidkmamgnphicomlcfofofeobgjbkmoibgonhl"
+    },
+    {
+      "id": "nowhere-malformed-resource-number",
+      "features": [
+        "malformed"
+      ],
+      "note": "not valid: Resource as a number",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":7}]}"
+      ],
+      "boundary": null,
+      "resource_policy": null,
+      "caller_arn": null,
+      "resource_owner": null,
+      "context": [],
+      "actions": [
+        "s3:GetObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv"
+      ],
+      "caveat": null,
+      "hash": "dfipfekhkfopkpkolhnlmaijnnganndpncklikibgdjbekidgegecdneapgjkngl"
+    },
+    {
+      "id": "nowhere-malformed-not-resource-boolean",
+      "features": [
+        "malformed"
+      ],
+      "note": "not valid: NotResource as a boolean",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"NotResource\":true}]}"
+      ],
+      "boundary": null,
+      "resource_policy": null,
+      "caller_arn": null,
+      "resource_owner": null,
+      "context": [],
+      "actions": [
+        "s3:GetObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv"
+      ],
+      "caveat": null,
+      "hash": "bobcbacjellkogplhakoednebfkoagmgdifohipgglaohgfpmaeilllafnpkelbk"
+    },
+    {
+      "id": "nowhere-malformed-sid-number",
+      "features": [
+        "malformed"
+      ],
+      "note": "not valid: Sid as a number",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":12,\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::oracle-data/*\"}]}"
+      ],
+      "boundary": null,
+      "resource_policy": null,
+      "caller_arn": null,
+      "resource_owner": null,
+      "context": [],
+      "actions": [
+        "s3:GetObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv"
+      ],
+      "caveat": null,
+      "hash": "emfopnlbjeadhfnfihkmeljikbgphnhhahhbkdmfchjlpcmekgfdldciojodgcep"
+    },
+    {
+      "id": "nowhere-malformed-sid-boolean",
+      "features": [
+        "malformed"
+      ],
+      "note": "not valid: Sid as a boolean",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":true,\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::oracle-data/*\"}]}"
+      ],
+      "boundary": null,
+      "resource_policy": null,
+      "caller_arn": null,
+      "resource_owner": null,
+      "context": [],
+      "actions": [
+        "s3:GetObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv"
+      ],
+      "caveat": null,
+      "hash": "ldceaoimimghfmedajoobgiobgcgahnkeegedgkheemoaocbfpklgohkjefhnica"
+    },
+    {
+      "id": "nowhere-malformed-condition-operator-number",
+      "features": [
+        "malformed"
+      ],
+      "note": "not valid: the keys of a condition operator as a number",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::oracle-data/*\",\"Condition\":{\"StringEquals\":5}}]}"
+      ],
+      "boundary": null,
+      "resource_policy": null,
+      "caller_arn": null,
+      "resource_owner": null,
+      "context": [],
+      "actions": [
+        "s3:GetObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv"
+      ],
+      "caveat": null,
+      "hash": "lkfmbhicodmjadggcefaddgilpfinfadapmkflokecgeanpbgkefbjplpbnphfnk"
+    },
+    {
+      "id": "secure-transport-bucket-bool-true",
+      "features": [
+        "deny",
+        "resource-policy",
+        "condition",
+        "context"
+      ],
+      "note": "bucket policy Deny under {\"Bool\":{\"aws:SecureTransport\":\"false\"}}, identity Allow s3:GetObject, aws:SecureTransport true: AWS expected allowed",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::oracle-data/*\"}]}"
+      ],
+      "boundary": null,
+      "resource_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::oracle-data\",\"arn:aws:s3:::oracle-data/*\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"false\"}}}]}",
+      "caller_arn": "arn:aws:iam::123456789012:role/oracle-caller",
+      "resource_owner": "arn:aws:iam::123456789012:root",
+      "context": [
+        {
+          "name": "aws:SecureTransport",
+          "values": [
+            "true"
+          ],
+          "type": "boolean"
+        }
+      ],
+      "actions": [
+        "s3:GetObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv"
+      ],
+      "caveat": null,
+      "hash": "emamhnmmpebijofoicknafliappdpigdpijkmoiheohfacnoccifaoggfahcoiie"
+    },
+    {
+      "id": "secure-transport-bucket-bool-false",
+      "features": [
+        "deny",
+        "resource-policy",
+        "condition",
+        "context"
+      ],
+      "note": "bucket policy Deny under {\"Bool\":{\"aws:SecureTransport\":\"false\"}}, identity Allow s3:GetObject, aws:SecureTransport false: AWS expected denied",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::oracle-data/*\"}]}"
+      ],
+      "boundary": null,
+      "resource_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::oracle-data\",\"arn:aws:s3:::oracle-data/*\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"false\"}}}]}",
+      "caller_arn": "arn:aws:iam::123456789012:role/oracle-caller",
+      "resource_owner": "arn:aws:iam::123456789012:root",
+      "context": [
+        {
+          "name": "aws:SecureTransport",
+          "values": [
+            "false"
+          ],
+          "type": "boolean"
+        }
+      ],
+      "actions": [
+        "s3:GetObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv"
+      ],
+      "caveat": null,
+      "hash": "enhmfmpajebkmfmeekbbjhcoocklkfaeileflabgnghckpjldlbhhhifmgnkofap"
+    },
+    {
+      "id": "secure-transport-bucket-bool-none",
+      "features": [
+        "deny",
+        "resource-policy",
+        "condition"
+      ],
+      "note": "bucket policy Deny under {\"Bool\":{\"aws:SecureTransport\":\"false\"}}, identity Allow s3:GetObject, aws:SecureTransport none: AWS expected allowed",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::oracle-data/*\"}]}"
+      ],
+      "boundary": null,
+      "resource_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::oracle-data\",\"arn:aws:s3:::oracle-data/*\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"false\"}}}]}",
+      "caller_arn": "arn:aws:iam::123456789012:role/oracle-caller",
+      "resource_owner": "arn:aws:iam::123456789012:root",
+      "context": [],
+      "actions": [
+        "s3:GetObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv"
+      ],
+      "caveat": null,
+      "hash": "belkdccaigpcoagjnlmcigfhccalggofaggaiopebidcamnpohkmfhdjjnhchifg"
+    },
+    {
+      "id": "secure-transport-bucket-bool-json-false-true",
+      "features": [
+        "deny",
+        "resource-policy",
+        "condition",
+        "context"
+      ],
+      "note": "bucket policy Deny under {\"Bool\":{\"aws:SecureTransport\":false}}, identity Allow s3:GetObject, aws:SecureTransport true: AWS expected allowed",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::oracle-data/*\"}]}"
+      ],
+      "boundary": null,
+      "resource_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::oracle-data\",\"arn:aws:s3:::oracle-data/*\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":false}}}]}",
+      "caller_arn": "arn:aws:iam::123456789012:role/oracle-caller",
+      "resource_owner": "arn:aws:iam::123456789012:root",
+      "context": [
+        {
+          "name": "aws:SecureTransport",
+          "values": [
+            "true"
+          ],
+          "type": "boolean"
+        }
+      ],
+      "actions": [
+        "s3:GetObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv"
+      ],
+      "caveat": null,
+      "hash": "ankaomgenlcpfefkdimjbopcdkobmbfpfhnnnegaoiomomjdngnodbegljdglcki"
+    },
+    {
+      "id": "secure-transport-bucket-bool-json-false-false",
+      "features": [
+        "deny",
+        "resource-policy",
+        "condition",
+        "context"
+      ],
+      "note": "bucket policy Deny under {\"Bool\":{\"aws:SecureTransport\":false}}, identity Allow s3:GetObject, aws:SecureTransport false: AWS expected denied",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::oracle-data/*\"}]}"
+      ],
+      "boundary": null,
+      "resource_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::oracle-data\",\"arn:aws:s3:::oracle-data/*\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":false}}}]}",
+      "caller_arn": "arn:aws:iam::123456789012:role/oracle-caller",
+      "resource_owner": "arn:aws:iam::123456789012:root",
+      "context": [
+        {
+          "name": "aws:SecureTransport",
+          "values": [
+            "false"
+          ],
+          "type": "boolean"
+        }
+      ],
+      "actions": [
+        "s3:GetObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv"
+      ],
+      "caveat": null,
+      "hash": "comailfamfedhdppjppboficnnebignebbkpnjkpdpgkjpodkeonkeidkhhgodom"
+    },
+    {
+      "id": "secure-transport-bucket-bool-json-false-none",
+      "features": [
+        "deny",
+        "resource-policy",
+        "condition"
+      ],
+      "note": "bucket policy Deny under {\"Bool\":{\"aws:SecureTransport\":false}}, identity Allow s3:GetObject, aws:SecureTransport none: AWS expected allowed",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::oracle-data/*\"}]}"
+      ],
+      "boundary": null,
+      "resource_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::oracle-data\",\"arn:aws:s3:::oracle-data/*\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":false}}}]}",
+      "caller_arn": "arn:aws:iam::123456789012:role/oracle-caller",
+      "resource_owner": "arn:aws:iam::123456789012:root",
+      "context": [],
+      "actions": [
+        "s3:GetObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv"
+      ],
+      "caveat": null,
+      "hash": "lbadabcfahnnjnfomibjjkeikjmfgeaafcaomceagpfccchmemlknpnoiaaopego"
+    },
+    {
+      "id": "secure-transport-bucket-bool-if-exists-true",
+      "features": [
+        "deny",
+        "resource-policy",
+        "condition",
+        "context"
+      ],
+      "note": "bucket policy Deny under {\"BoolIfExists\":{\"aws:SecureTransport\":\"false\"}}, identity Allow s3:GetObject, aws:SecureTransport true: AWS expected allowed",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::oracle-data/*\"}]}"
+      ],
+      "boundary": null,
+      "resource_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::oracle-data\",\"arn:aws:s3:::oracle-data/*\"],\"Condition\":{\"BoolIfExists\":{\"aws:SecureTransport\":\"false\"}}}]}",
+      "caller_arn": "arn:aws:iam::123456789012:role/oracle-caller",
+      "resource_owner": "arn:aws:iam::123456789012:root",
+      "context": [
+        {
+          "name": "aws:SecureTransport",
+          "values": [
+            "true"
+          ],
+          "type": "boolean"
+        }
+      ],
+      "actions": [
+        "s3:GetObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv"
+      ],
+      "caveat": null,
+      "hash": "pkhgjlbahjolhaoiefjelmaphceoikfgoccjdmgopclhomnaihbfnodfgbianbah"
+    },
+    {
+      "id": "secure-transport-bucket-bool-if-exists-false",
+      "features": [
+        "deny",
+        "resource-policy",
+        "condition",
+        "context"
+      ],
+      "note": "bucket policy Deny under {\"BoolIfExists\":{\"aws:SecureTransport\":\"false\"}}, identity Allow s3:GetObject, aws:SecureTransport false: AWS expected denied",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::oracle-data/*\"}]}"
+      ],
+      "boundary": null,
+      "resource_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::oracle-data\",\"arn:aws:s3:::oracle-data/*\"],\"Condition\":{\"BoolIfExists\":{\"aws:SecureTransport\":\"false\"}}}]}",
+      "caller_arn": "arn:aws:iam::123456789012:role/oracle-caller",
+      "resource_owner": "arn:aws:iam::123456789012:root",
+      "context": [
+        {
+          "name": "aws:SecureTransport",
+          "values": [
+            "false"
+          ],
+          "type": "boolean"
+        }
+      ],
+      "actions": [
+        "s3:GetObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv"
+      ],
+      "caveat": null,
+      "hash": "bppdijmdemgiagcbjnldgbjogadlonkfgljpfngemcnlpjknhebogbmhkemlikkm"
+    },
+    {
+      "id": "secure-transport-bucket-bool-if-exists-none",
+      "features": [
+        "deny",
+        "resource-policy",
+        "condition"
+      ],
+      "note": "bucket policy Deny under {\"BoolIfExists\":{\"aws:SecureTransport\":\"false\"}}, identity Allow s3:GetObject, aws:SecureTransport none: AWS expected denied",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::oracle-data/*\"}]}"
+      ],
+      "boundary": null,
+      "resource_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::oracle-data\",\"arn:aws:s3:::oracle-data/*\"],\"Condition\":{\"BoolIfExists\":{\"aws:SecureTransport\":\"false\"}}}]}",
+      "caller_arn": "arn:aws:iam::123456789012:role/oracle-caller",
+      "resource_owner": "arn:aws:iam::123456789012:root",
+      "context": [],
+      "actions": [
+        "s3:GetObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv"
+      ],
+      "caveat": null,
+      "hash": "fhimeakkmghapeoakmnmljijnafpflbbboinafekhlnafgdemjmgemfabfpcagjf"
+    },
+    {
+      "id": "secure-transport-bucket-bool-inverted-true",
+      "features": [
+        "deny",
+        "resource-policy",
+        "condition",
+        "context"
+      ],
+      "note": "bucket policy Deny under {\"Bool\":{\"aws:SecureTransport\":\"true\"}}, identity Allow s3:GetObject, aws:SecureTransport true: AWS expected denied",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::oracle-data/*\"}]}"
+      ],
+      "boundary": null,
+      "resource_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::oracle-data\",\"arn:aws:s3:::oracle-data/*\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"true\"}}}]}",
+      "caller_arn": "arn:aws:iam::123456789012:role/oracle-caller",
+      "resource_owner": "arn:aws:iam::123456789012:root",
+      "context": [
+        {
+          "name": "aws:SecureTransport",
+          "values": [
+            "true"
+          ],
+          "type": "boolean"
+        }
+      ],
+      "actions": [
+        "s3:GetObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv"
+      ],
+      "caveat": null,
+      "hash": "igghcbadglmcljjdlicnkeokjfbmfaheoonbmikiimcgamkgcokkegjejaimedlk"
+    },
+    {
+      "id": "secure-transport-bucket-bool-inverted-false",
+      "features": [
+        "deny",
+        "resource-policy",
+        "condition",
+        "context"
+      ],
+      "note": "bucket policy Deny under {\"Bool\":{\"aws:SecureTransport\":\"true\"}}, identity Allow s3:GetObject, aws:SecureTransport false: AWS expected allowed",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::oracle-data/*\"}]}"
+      ],
+      "boundary": null,
+      "resource_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::oracle-data\",\"arn:aws:s3:::oracle-data/*\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"true\"}}}]}",
+      "caller_arn": "arn:aws:iam::123456789012:role/oracle-caller",
+      "resource_owner": "arn:aws:iam::123456789012:root",
+      "context": [
+        {
+          "name": "aws:SecureTransport",
+          "values": [
+            "false"
+          ],
+          "type": "boolean"
+        }
+      ],
+      "actions": [
+        "s3:GetObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv"
+      ],
+      "caveat": null,
+      "hash": "bgmeodjdepkpakddnaflohbmoajhppmehlggcgmmieefncoamdacgkofemdpfnhi"
+    },
+    {
+      "id": "secure-transport-bucket-bool-inverted-none",
+      "features": [
+        "deny",
+        "resource-policy",
+        "condition"
+      ],
+      "note": "bucket policy Deny under {\"Bool\":{\"aws:SecureTransport\":\"true\"}}, identity Allow s3:GetObject, aws:SecureTransport none: AWS expected allowed",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::oracle-data/*\"}]}"
+      ],
+      "boundary": null,
+      "resource_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::oracle-data\",\"arn:aws:s3:::oracle-data/*\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"true\"}}}]}",
+      "caller_arn": "arn:aws:iam::123456789012:role/oracle-caller",
+      "resource_owner": "arn:aws:iam::123456789012:root",
+      "context": [],
+      "actions": [
+        "s3:GetObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv"
+      ],
+      "caveat": null,
+      "hash": "kckibalnldifekffgfgdoeckegkcimmokcaooddjlpfikohbicknnangbafamedb"
+    },
+    {
+      "id": "secure-transport-identity-bool-true",
+      "features": [
+        "deny",
+        "condition",
+        "context"
+      ],
+      "note": "identity Deny under {\"Bool\":{\"aws:SecureTransport\":\"false\"}} beside Allow s3:GetObject, aws:SecureTransport true: AWS expected allowed",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::oracle-data/*\"},{\"Effect\":\"Deny\",\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::oracle-data\",\"arn:aws:s3:::oracle-data/*\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"false\"}}}]}"
+      ],
+      "boundary": null,
+      "resource_policy": null,
+      "caller_arn": null,
+      "resource_owner": null,
+      "context": [
+        {
+          "name": "aws:SecureTransport",
+          "values": [
+            "true"
+          ],
+          "type": "boolean"
+        }
+      ],
+      "actions": [
+        "s3:GetObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv"
+      ],
+      "caveat": null,
+      "hash": "cocmmiahaifiioaoicfpadfniibbajmlpnlglmcefjecbhejdkimfkfkommkjinc"
+    },
+    {
+      "id": "secure-transport-identity-bool-false",
+      "features": [
+        "deny",
+        "condition",
+        "context"
+      ],
+      "note": "identity Deny under {\"Bool\":{\"aws:SecureTransport\":\"false\"}} beside Allow s3:GetObject, aws:SecureTransport false: AWS expected denied",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::oracle-data/*\"},{\"Effect\":\"Deny\",\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::oracle-data\",\"arn:aws:s3:::oracle-data/*\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"false\"}}}]}"
+      ],
+      "boundary": null,
+      "resource_policy": null,
+      "caller_arn": null,
+      "resource_owner": null,
+      "context": [
+        {
+          "name": "aws:SecureTransport",
+          "values": [
+            "false"
+          ],
+          "type": "boolean"
+        }
+      ],
+      "actions": [
+        "s3:GetObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv"
+      ],
+      "caveat": null,
+      "hash": "eppnihfoaachhdelhoahdiipcjlbkcnlnpmdbhfgbopcjignamlapddgjedmmfac"
+    },
+    {
+      "id": "secure-transport-identity-bool-none",
+      "features": [
+        "deny",
+        "condition"
+      ],
+      "note": "identity Deny under {\"Bool\":{\"aws:SecureTransport\":\"false\"}} beside Allow s3:GetObject, aws:SecureTransport none: AWS expected allowed",
+      "identity": [
+        "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::oracle-data/*\"},{\"Effect\":\"Deny\",\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::oracle-data\",\"arn:aws:s3:::oracle-data/*\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"false\"}}}]}"
+      ],
+      "boundary": null,
+      "resource_policy": null,
+      "caller_arn": null,
+      "resource_owner": null,
+      "context": [],
+      "actions": [
+        "s3:GetObject"
+      ],
+      "resources": [
+        "arn:aws:s3:::oracle-data/reports/q1.csv",
+        "arn:aws:s3:::oracle-data/reports/2026/q2.csv"
+      ],
+      "caveat": null,
+      "hash": "fhigfilkiiikfpaghblaeckibnfamikfgigcdooffjmljcmacnbdkmomoljpejdo"
     }
   ]
 }

@@ -889,3 +889,26 @@ class TestPolicyDocument:
             # The assumed document is not part of the resolved properties
             assert owner.attribute_state("policy") is ValueState.UNKNOWN
             assert owner.attribute_state("policy.Statement.0.Action") is ValueState.UNKNOWN
+
+
+class TestANamedChoice:
+    """``Choice.condition``: the choices one condition decides fall the same way."""
+
+    def test_without_a_name_a_choice_is_one_of_its_own(self) -> None:
+        options = (text_scalar("a"), text_scalar("b"))
+        assert Choice(options).condition == ""
+        assert Choice(options) == Choice(options, "")
+
+    def test_the_name_tells_two_choices_apart(self) -> None:
+        options = (text_scalar("a"), text_scalar("b"))
+        named = {Choice(options), Choice(options, "Prod"), Choice(options, "Large")}
+        assert len(named) == 3
+        assert Choice(options, "Prod") == Choice(options, "Prod")
+        assert hash(Choice(options, "Prod")) == hash(Choice(options, "Prod"))
+        # The order says which option the condition picks when true
+        assert Choice(options, "Prod") != Choice(tuple(reversed(options)), "Prod")
+
+    @pytest.mark.parametrize("count", [1, 3])
+    def test_a_named_choice_has_two_options(self, count: int) -> None:
+        with pytest.raises(ValueError, match="two options"):
+            Choice(tuple(text_scalar(str(n)) for n in range(count)), "Prod")

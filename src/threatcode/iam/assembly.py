@@ -94,7 +94,9 @@ from threatcode.agentcore.normalize import KIND_FACT, TC_KEY, UNKNOWN, FactValue
 from threatcode.iam import documents
 from threatcode.iam.evaluate import (
     AnonymousCaller,
+    Binding,
     Certainty,
+    Premises,
     ServiceCaller,
     TrustDecision,
     grants,
@@ -1638,8 +1640,8 @@ def _all_actions(policies: Sequence[RolePolicy], *, complete: bool, met: _Met) -
 
     True when one of them allows every action in each way the conditions of the
     template can fall, false when none does in any way, and unknown otherwise. The
-    documents are separate policies, so the conditions inside one are independent of
-    those inside another.
+    documents are separate policies, so the conditions inside one are taken to be
+    independent of those inside another, also where one condition is named in both.
     """
     unknown = not complete
     try:
@@ -1937,11 +1939,17 @@ def _unbound(assembly: RoleAssembly, graph: InfraGraph) -> _Unbound:
 
 def role_facts(role: RoleModel, assembly: RoleAssembly, graph: InfraGraph) -> dict[str, FactValue]:
     """The derived facts of a role; see ``threatcode.iam.roles.role_facts``."""
-    return _role_facts(role, assembly, graph, _unbound(assembly, graph), [])
+    unbound = _unbound(assembly, graph)
+    return _role_facts(role, assembly, graph, unbound, [], _partition_of(graph))
 
 
 def _role_facts(
-    role: RoleModel, assembly: RoleAssembly, graph: InfraGraph, unbound: _Unbound, met: _Met
+    role: RoleModel,
+    assembly: RoleAssembly,
+    graph: InfraGraph,
+    unbound: _Unbound,
+    met: _Met,
+    partition: Callable[[], str | None],
 ) -> dict[str, FactValue]:
     facts: dict[str, FactValue] = {OPEN_TRUST_FACT: _open_trust(role, met)}
     bindings = _agentcore_bindings(role, graph)
@@ -1965,7 +1973,7 @@ def _role_facts(
 
     facts["trust_has_source_condition"] = _source_pinned(role, trusted, names_service, met)
     facts["grants_all_agentcore_actions"] = _grants_all_agentcore(role, met)
-    facts["allows_user_id_token"] = _allows_user_id_token(role, met)
+    facts["allows_user_id_token"] = _allows_user_id_token(role, met, partition)
     facts["attaches_full_access_policy"] = _attaches_full_access(role)
 
     # A resource that names this role and no other, however sure the reference is
@@ -2030,9 +2038,33 @@ def _grants_all_agentcore(role: RoleModel, met: _Met) -> FactValue:
     return UNKNOWN if unknown else False
 
 
-def _allows_user_id_token(role: RoleModel, met: _Met) -> FactValue:
+def _partition_of(graph: InfraGraph) -> Callable[[], str | None]:
+    """``deployment_partition`` of ``graph``, worked out when first asked for and once.
+
+    It reads every property of the graph, so a graph whose facts never need it is
+    never read for it.
+    """
+    return functools.cache(lambda: deployment_partition(graph))
+
+
+def _allows_user_id_token(
+    role: RoleModel, met: _Met, partition: Callable[[], str | None]
+) -> FactValue:
+    """``allows_user_id_token``: an identity grant of the action that is definite.
+
+    Where a ``NotResource`` statement may cover every ARN of the action in some
+    partition and not in another (``Grant.scope_doubt``), the question is asked again
+    with the partition the input is deployed to bound (``roles.deployment_partition``,
+    the rule by which the access analysis binds ``PARTITION_REFERENCE``): in it, such a
+    statement is no grant, or a definite one. Only then is the graph read for its
+    partition.
+    """
     try:
         found = grants(role.policy_set(), _USER_ID_TOKEN_ACTION)
+        deployed = partition() if any(grant.scope_doubt for grant in found) else None
+        if deployed is not None:
+            bound = Premises((Binding(PARTITION_REFERENCE, deployed),))
+            found = grants(role.policy_set(), _USER_ID_TOKEN_ACTION, premises=bound)
     except MatchLimitError as limit:
         met.append(str(limit))
         return UNKNOWN
@@ -2109,12 +2141,13 @@ def assemble(graph: InfraGraph) -> Assembled:
 
     facts: dict[str, dict[str, FactValue]] = {}
     unbound = _unbound(assembly, graph)
+    partition = _partition_of(graph)
     # The limits of the evaluator that working out the facts ran into: by role, and by
     # the resource that holds the document a question was about
     limited: dict[str, _Met] = {}
     for model in models:
         met: _Met = []
-        facts[model.address] = _role_facts(model, assembly, graph, unbound, met)
+        facts[model.address] = _role_facts(model, assembly, graph, unbound, met, partition)
         if met:
             limited[model.address] = met
     for node in assembler.nodes:
