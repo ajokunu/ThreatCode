@@ -15,7 +15,7 @@
             "memory.read"
           ]
         ],
-        "certainty": "conditional"
+        "certainty": "definite"
       },
       {
         "rule_id": "AGENTCORE_PATH_MEMORY_WRITE",
@@ -29,7 +29,7 @@
             "memory.write"
           ]
         ],
-        "certainty": "conditional"
+        "certainty": "definite"
       },
       {
         "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
@@ -43,7 +43,7 @@
             "image.pull"
           ]
         ],
-        "certainty": "conditional"
+        "certainty": "definite"
       },
       {
         "rule_id": "AGENTCORE_PATH_MEMORY_READ",
@@ -57,7 +57,7 @@
             "memory.read"
           ]
         ],
-        "certainty": "conditional"
+        "certainty": "definite"
       },
       {
         "rule_id": "AGENTCORE_PATH_MEMORY_WRITE",
@@ -71,7 +71,7 @@
             "memory.write"
           ]
         ],
-        "certainty": "conditional"
+        "certainty": "definite"
       },
       {
         "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
@@ -85,7 +85,7 @@
             "image.pull"
           ]
         ],
-        "certainty": "conditional"
+        "certainty": "definite"
       }
     ],
     "yaml": [
@@ -101,7 +101,7 @@
             "memory.read"
           ]
         ],
-        "certainty": "conditional"
+        "certainty": "definite"
       },
       {
         "rule_id": "AGENTCORE_PATH_MEMORY_WRITE",
@@ -115,7 +115,7 @@
             "memory.write"
           ]
         ],
-        "certainty": "conditional"
+        "certainty": "definite"
       },
       {
         "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
@@ -129,7 +129,7 @@
             "image.pull"
           ]
         ],
-        "certainty": "conditional"
+        "certainty": "definite"
       },
       {
         "rule_id": "AGENTCORE_PATH_MEMORY_READ",
@@ -143,7 +143,7 @@
             "memory.read"
           ]
         ],
-        "certainty": "conditional"
+        "certainty": "definite"
       },
       {
         "rule_id": "AGENTCORE_PATH_MEMORY_WRITE",
@@ -157,7 +157,7 @@
             "memory.write"
           ]
         ],
-        "certainty": "conditional"
+        "certainty": "definite"
       },
       {
         "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
@@ -171,7 +171,7 @@
             "image.pull"
           ]
         ],
-        "certainty": "conditional"
+        "certainty": "definite"
       }
     ],
     "terraform": [

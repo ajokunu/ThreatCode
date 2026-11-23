@@ -98,7 +98,7 @@ def hostile_engine(monkeypatch: pytest.MonkeyPatch) -> None:
     def analyze(self: HybridEngine, graph: InfraGraph, input_file: str = "") -> ThreatReport:
         return hostile_report()
 
-    def from_parsed(cls: type[InfraGraph], parsed: object) -> InfraGraph:
+    def from_parsed(cls: type[InfraGraph], parsed: object, **options: object) -> InfraGraph:
         return hostile_graph()
 
     monkeypatch.setattr(HybridEngine, "analyze", analyze)

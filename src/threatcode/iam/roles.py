@@ -832,6 +832,11 @@ class RolePolicy:
     when ``document`` is an ``OpaquePolicy``. ``holder`` and ``attribute`` say where
     the input states it; both are empty for a managed policy attached by ARN.
 
+    ``supplied_from`` is the file a document came from that the user supplied for a
+    customer managed policy the input names and does not define
+    (``threatcode.iam.supplied``); it is set exactly when ``provenance`` is
+    ``SUPPLIED``, and the evidence of every grant from the policy names it.
+
     ``stated`` says of a policy that could not be read that the input holds its
     document itself, so that it is input which is there and was not analyzed (text
     that is no JSON, a document AWS would refuse). It is never True for a policy that
@@ -877,10 +882,16 @@ class RolePolicy:
     alternatives: tuple[PolicyDocument, ...] = ()
     too_many_ways: bool = False
     stated: bool = False
+    supplied_from: str = ""
 
     def __post_init__(self) -> None:
         if not self.label:
             raise ValueError("a policy of a role needs a label")
+        if (self.provenance is PolicyProvenance.SUPPLIED) is not bool(self.supplied_from):
+            raise ValueError(
+                f"policy {self.label!r}: the file a document was supplied in is named exactly "
+                "when it was supplied"
+            )
         if self.document.source != self.label:
             raise ValueError(
                 f"the document of policy {self.label!r} is labelled {self.document.source!r}; "
@@ -1001,6 +1012,10 @@ class RoleModel:
       all, it is customer managed and not in the input, its ARN is not known text):
       ``OpaquePolicy()``, which adds unknown reach and caps everything else at
       conditional.
+
+    A customer managed policy the input only names and whose document the user supplied
+    (``threatcode.iam.supplied``) is in none of the three: it is in ``identity`` with the
+    provenance ``SUPPLIED``, read like any other.
 
     ``managed_ways`` is for a role whose own list of managed policy ARNs a condition of
     the template decides (``Fn::If`` around a member or the list): the ARNs, as known
@@ -1221,7 +1236,11 @@ def assemble_roles(graph: InfraGraph) -> RoleAssembly:
 
     Rules it follows:
 
-    - A managed policy ARN is looked up with
+    - A managed policy ARN that names no policy of the input, and for which the user
+      supplied a document (``threatcode.iam.supplied``), is that document, with the
+      provenance ``SUPPLIED``, as a permissions boundary and as an attached policy; it
+      adds no ``not_evaluable`` entry.
+    - Any other managed policy ARN is looked up with
       ``threatcode.agentcore.snapshots.managed_policy`` and filed as the ``RoleModel``
       docstring says; every one that is not vendored adds a ``not_evaluable`` entry
       (``MANAGED_POLICY_NOT_VENDORED`` or ``MANAGED_POLICY_UNKNOWN``). An ARN that is
@@ -1262,8 +1281,11 @@ def assemble_roles(graph: InfraGraph) -> RoleAssembly:
     - The result is deterministic: it does not depend on the order of the nodes of the
       graph or on the hash seed.
 
-    It never raises for a graph the parsers can produce, and no limit error of the IAM
-    package (``PolicyLimitError``, ``MatchLimitError``) leaves it: each makes the one
+    It never raises for a graph the parsers can produce, but for one refusal of the
+    documents the user supplied (``graph.supplied_policies``): ``SuppliedPolicyError``
+    when two keys match one ARN or a key names a policy the input defines
+    (``threatcode.iam.supplied``). No limit error of the IAM package
+    (``PolicyLimitError``, ``MatchLimitError``) leaves it: each makes the one
     role it concerns not evaluable, with ``EVALUATION_LIMIT``, and changes nothing
     else. The pass says so for what it meets itself: a policy over a size cap, more
     policies than the evaluator takes (``MAX_POLICIES``), an ARN over the size cap, and

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "fixture": "permissions_boundary",
-  "purpose": "A certainty control on shared_wildcard_role: a permissions boundary that allows images, memory, models and logs caps the shared role. In CloudFormation the two invoke paths and the two interpreter paths are gone and the six memory and image paths are conditional. In Terraform the boundary cannot be pinned, so all ten are conditional.",
+  "purpose": "A certainty control on shared_wildcard_role: a permissions boundary that allows images, memory, models and logs is one more set of statements the shared role's requests must pass. In CloudFormation the boundary is read: the two invoke paths and the two interpreter paths are gone, and the six memory and image paths are definite, because the boundary allows those actions on every resource for certain. In Terraform the boundary cannot be pinned, so all ten are conditional.",
   "mirrors": [
     "research.toolkit.original-statements"
   ],
@@ -263,8 +263,8 @@
       ],
       "certainty": {
         "cloudformation": {
-          "value": "conditional",
-          "why": "the boundary allows the action, and a role under a permissions boundary is capped at conditional (evaluator contract; design 3)"
+          "value": "definite",
+          "why": "the boundary, a policy in the template named by reference, allows the action on every resource with no condition, so it allows the request for certain and takes nothing from the grant (threatcode.iam.evaluate, \"The permissions boundary\", rule 3); the evidence names the statement of the boundary that lets the grant through"
         },
         "terraform": {
           "value": "conditional",
@@ -299,8 +299,8 @@
       ],
       "certainty": {
         "cloudformation": {
-          "value": "conditional",
-          "why": "the boundary allows the action, and a role under a permissions boundary is capped at conditional (evaluator contract; design 3)"
+          "value": "definite",
+          "why": "the boundary, a policy in the template named by reference, allows the action on every resource with no condition, so it allows the request for certain and takes nothing from the grant (threatcode.iam.evaluate, \"The permissions boundary\", rule 3); the evidence names the statement of the boundary that lets the grant through"
         },
         "terraform": {
           "value": "conditional",
@@ -335,8 +335,8 @@
       ],
       "certainty": {
         "cloudformation": {
-          "value": "conditional",
-          "why": "the boundary allows the action, and a role under a permissions boundary is capped at conditional (evaluator contract; design 3)"
+          "value": "definite",
+          "why": "the boundary, a policy in the template named by reference, allows the action on every resource with no condition, so it allows the request for certain and takes nothing from the grant (threatcode.iam.evaluate, \"The permissions boundary\", rule 3); the evidence names the statement of the boundary that lets the grant through"
         },
         "terraform": {
           "value": "conditional",
@@ -459,8 +459,8 @@
       ],
       "certainty": {
         "cloudformation": {
-          "value": "conditional",
-          "why": "the boundary allows the action, and a role under a permissions boundary is capped at conditional (evaluator contract; design 3)"
+          "value": "definite",
+          "why": "the boundary, a policy in the template named by reference, allows the action on every resource with no condition, so it allows the request for certain and takes nothing from the grant (threatcode.iam.evaluate, \"The permissions boundary\", rule 3); the evidence names the statement of the boundary that lets the grant through"
         },
         "terraform": {
           "value": "conditional",
@@ -495,8 +495,8 @@
       ],
       "certainty": {
         "cloudformation": {
-          "value": "conditional",
-          "why": "the boundary allows the action, and a role under a permissions boundary is capped at conditional (evaluator contract; design 3)"
+          "value": "definite",
+          "why": "the boundary, a policy in the template named by reference, allows the action on every resource with no condition, so it allows the request for certain and takes nothing from the grant (threatcode.iam.evaluate, \"The permissions boundary\", rule 3); the evidence names the statement of the boundary that lets the grant through"
         },
         "terraform": {
           "value": "conditional",
@@ -531,8 +531,8 @@
       ],
       "certainty": {
         "cloudformation": {
-          "value": "conditional",
-          "why": "the boundary allows the action, and a role under a permissions boundary is capped at conditional (evaluator contract; design 3)"
+          "value": "definite",
+          "why": "the boundary, a policy in the template named by reference, allows the action on every resource with no condition, so it allows the request for certain and takes nothing from the grant (threatcode.iam.evaluate, \"The permissions boundary\", rule 3); the evidence names the statement of the boundary that lets the grant through"
         },
         "terraform": {
           "value": "conditional",
@@ -596,8 +596,8 @@
   ],
   "must_not_report": [
     {
-      "what": "any path as definite",
-      "why": "the role is under a permissions boundary, which caps every answer at conditional"
+      "what": "any path as definite in Terraform",
+      "why": "the plan names the boundary by the ARN of a policy that exists only after apply, so the boundary cannot be read and caps every answer at conditional"
     },
     {
       "what": "an invoke or interpreter path in CloudFormation",

@@ -112,8 +112,9 @@ those of ``tests/fixtures/iam_oracle``.
      ``NotAction`` element and its ``Resource`` or ``NotResource`` element
      match the request for certain, it has no ``Condition`` and it rests on
      no assumption: what makes an identity Allow ``definite``. The boundary
-     then takes nothing from the answer, and a grant that is ``definite``
-     without it is ``definite`` with it (recorded: boundary-s3-object-wide,
+     then takes nothing from the answer, a grant that is ``definite``
+     without it is ``definite`` with it, and the grant names the first such
+     statement (``Grant.boundary``) (recorded: boundary-s3-object-wide,
      -both-exact, -narrow-action, -narrow-resource, -not-action and
      -not-resource, and the same for DynamoDB tables and IAM roles).
    - An Allow of the boundary that may apply, where none applies for
@@ -469,7 +470,12 @@ class Grant:
     allows (the boundary as a whole, no statement of it), a policy that could
     not be read, or a policy that was not given (an empty policy label in the
     resource or trust slot). A boundary that allows it for certain is not
-    named: it caps nothing. One cap is not named here, because it is no
+    named there: it caps nothing. ``boundary`` names it instead: the Allow
+    statement of the permissions boundary that lets the grant through for
+    certain, the first in the boundary that does, in the world the answer of
+    the grant comes from. It is None when there is no boundary and when the
+    boundary does not let the grant through for certain, which ``limited_by``
+    then says. One cap is not named here, because it is no
     statement and holds for every grant of a decision alike: a resource that
     is not known to be in the account of the role, which
     ``Decision.same_account`` reports.
@@ -489,6 +495,7 @@ class Grant:
     matched: tuple[PolicyValue, ...] = ()
     assumptions: tuple[Assumption, ...] = ()
     assumed: bool = False
+    boundary: StatementRef | None = None
 
     @property
     def wildcard(self) -> bool:
@@ -708,9 +715,10 @@ def grants(
     """List the identity-policy Allow statements that apply to ``action``.
 
     Each grant carries the statement's resource scope, its conditions and a
-    certainty for the scope as a whole. A grant is dropped when an
-    unconditional Deny covers its whole scope or the permissions boundary
-    cannot allow any of it. It is capped at ``conditional`` when a Deny may
+    certainty for the scope as a whole. A grant is dropped when its scope is
+    empty (``NotResource`` with ``*``: every resource but every resource), when
+    an unconditional Deny covers its whole scope, or when the permissions
+    boundary cannot allow any of it. It is capped at ``conditional`` when a Deny may
     apply to part of it, and under a permissions boundary unless one Allow
     statement of the boundary that applies for certain covers the whole
     scope. Pass each pattern of
@@ -1328,8 +1336,10 @@ def _decide(
                 found.append((_key(ref, position), grant))
 
     denied: list[StatementRef] = []
+    # The Allow statement of the boundary that lets every grant of this answer through
+    passed_by: StatementRef | None = None
     if boundary is not None:
-        allowed = _boundary_allows(world, boundary, applies)
+        allowed, passed_by = _boundary_allows(world, boundary, applies)
         if allowed is not Tri.YES:
             # A boundary that is not known to allow the request caps every grant, a
             # resource-policy grant included: one made to the role ARN or to the
@@ -1392,6 +1402,9 @@ def _decide(
         # Every grant is held against every limit
         world.steps.charge(len(found) * len(capping))
         found = _each(found, lambda grant: _capped(grant, capping))
+    if passed_by is not None:
+        opener = passed_by
+        found = _each(found, lambda grant: replace(grant, boundary=opener))
     return found, denied
 
 
@@ -1419,14 +1432,18 @@ def _grants(world: _World, given: _Documents) -> _Found:
                     deniers.append((ref, statement, acted))
     # The boundary's Allow statements that can apply, each with whether it applies
     # for certain, whatever the request context; None when it cannot be read
-    openers: list[tuple[Statement, bool]] | None = None
+    openers: list[tuple[Statement, StatementRef | None]] | None = None
     if boundary is not None and not isinstance(boundary, OpaquePolicy):
         openers = []
-        for statement in world.statements(boundary):
+        for index, statement in enumerate(world.statements(boundary)):
             if statement.effect is Effect.ALLOW:
                 acted = world.acts(statement)
                 if acted is not Tri.NO:
-                    certain = _allow_certainty(acted, statement) is Certainty.DEFINITE
+                    certain = None
+                    if _allow_certainty(acted, statement) is Certainty.DEFINITE:
+                        certain = StatementRef(
+                            PolicySlot.BOUNDARY, boundary.source, index, statement.sid
+                        )
                     openers.append((statement, certain))
 
     found: _Found = []
@@ -1435,9 +1452,14 @@ def _grants(world: _World, given: _Documents) -> _Found:
             certainty = _allow_certainty(world.acts(statement), statement)
             if certainty is None:
                 continue
+            if statement.not_resource and world.scope(statement).everything:
+                # Every resource but every resource is none: the statement allows
+                # nothing (recorded: not-resource-s3-allow-03 is denied on every ARN)
+                continue
             bound: StatementRef | None = None
+            through: StatementRef | None = None
             if boundary is not None:
-                allowed = _boundary_covers(world, openers, statement)
+                allowed, through = _boundary_covers(world, openers, statement)
                 if allowed is Tri.NO:
                     continue
                 if allowed is Tri.MAYBE:
@@ -1451,6 +1473,8 @@ def _grants(world: _World, given: _Documents) -> _Found:
                 limits.append(_RESOURCE_POLICY_NOT_GIVEN)
             world.steps.charge(len(limits))
             grant = _grant(world, ref, statement, certainty)
+            if through is not None:
+                grant = replace(grant, boundary=through)
             found.append((_key(ref, position), _capped(grant, tuple(limits)) if limits else grant))
     return found
 
@@ -1840,7 +1864,9 @@ def _denials(
     return blockers, limits
 
 
-def _boundary_allows(world: _World, boundary: PolicyDocument, applies: _Applies) -> Tri:
+def _boundary_allows(
+    world: _World, boundary: PolicyDocument, applies: _Applies
+) -> tuple[Tri, StatementRef | None]:
     """How surely the permissions boundary allows the request of ``applies``.
 
     ``YES``: one of its Allow statements applies for certain, whatever the
@@ -1850,47 +1876,52 @@ def _boundary_allows(world: _World, boundary: PolicyDocument, applies: _Applies)
     boundary then takes nothing away: the only other thing it can do is deny
     explicitly, and ``_denials`` has looked at its Deny statements already.
     ``NO``: no Allow statement of it can apply. ``MAYBE``: anything else,
-    which a boundary that cannot be read always is.
+    which a boundary that cannot be read always is. With ``YES`` comes the
+    first statement that applies for certain, which ``Grant.boundary`` names;
+    with the other two, None.
     """
     held = world.statements(boundary)
     if isinstance(boundary, OpaquePolicy):
-        return Tri.MAYBE
+        return Tri.MAYBE, None
     allowed = Tri.NO
-    for statement in held:
+    for index, statement in enumerate(held):
         if statement.effect is not Effect.ALLOW:
             continue
         certainty = _allow_certainty(applies(PolicySlot.BOUNDARY, statement), statement)
         if certainty is Certainty.DEFINITE:
-            return Tri.YES
+            return Tri.YES, StatementRef(PolicySlot.BOUNDARY, boundary.source, index, statement.sid)
         if certainty is not None:
             allowed = Tri.MAYBE
-    return allowed
+    return allowed, None
 
 
 def _boundary_covers(
-    world: _World, openers: Sequence[tuple[Statement, bool]] | None, scope: Statement
-) -> Tri:
+    world: _World,
+    openers: Sequence[tuple[Statement, StatementRef | None]] | None,
+    scope: Statement,
+) -> tuple[Tri, StatementRef | None]:
     """How surely the permissions boundary allows everything in the scope of ``scope``.
 
     ``openers`` are the Allow statements of the boundary that can apply to the
-    action, each with whether it applies for certain; None stands for a
-    boundary that cannot be read. ``YES``: one statement that applies for
-    certain provably covers the whole scope. Two statements that cover it
+    action, each with its reference where it applies for certain and None
+    where it does not; None stands for a boundary that cannot be read.
+    ``YES``: one statement that applies for certain provably covers the whole
+    scope, and it comes with the answer; the other two come with None. Two statements that cover it
     between them are not looked for, so they give ``MAYBE``: careful, never
     wrong. ``NO``: no statement shares anything with the scope. Every
     statement that is looked at costs a step, whatever comparing it costs.
     """
     if openers is None:
-        return Tri.MAYBE
+        return Tri.MAYBE, None
     allowed = Tri.NO
     for opener, certain in openers:
         world.steps.charge()
         related = _scope_relation(world, opener, scope)
-        if related is Tri.YES and certain:
-            return Tri.YES
+        if related is Tri.YES and certain is not None:
+            return Tri.YES, certain
         if related is not Tri.NO:
             allowed = Tri.MAYBE
-    return allowed
+    return allowed, None
 
 
 def _allow_certainty(matched: Tri, statement: Statement) -> Certainty | None:

@@ -129,12 +129,27 @@ def _resource_type(nodes: Mapping[str, InfraNode], address: str) -> str:
 
 
 def _cited(evidence: tuple[GrantEvidence, ...]) -> str:
+    """The statements a hop rests on, each with where its document came from.
+
+    A document the user supplied names its file, and a grant that a permissions
+    boundary lets through for certain names the statement of the boundary that does.
+    """
     parts = []
     for entry in evidence:
-        where = f"statement {entry.statement_index} of {entry.policy}"
+        where = f"statement {entry.statement_index} of {entry.policy}{_from(entry.supplied_from)}"
+        boundary = entry.boundary
+        if boundary is not None:
+            where += (
+                f", let through by statement {boundary.statement_index} of the permissions "
+                f"boundary {boundary.policy}{_from(boundary.supplied_from)}"
+            )
         on = f" on {entry.resource}" if entry.resource else ""
         parts.append(f"{entry.action}{on} ({where})")
     return "; ".join(parts)
+
+
+def _from(supplied_from: str) -> str:
+    return f" as supplied in {supplied_from}" if supplied_from else ""
 
 
 def _conditions(assumptions: list[PathAssumption]) -> str:

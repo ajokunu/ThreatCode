@@ -831,3 +831,66 @@ def test_the_help_has_no_em_dash() -> None:
     result = CliRunner().invoke(cli, ["--help"])
     assert "\u2014" not in result.output
     assert result.output.splitlines()[2].strip().startswith("ThreatCode - STRIDE")
+
+
+LAB = Path(__file__).resolve().parents[1] / "lab" / "agentcore"
+LAB_BOUNDARY = LAB / "iam" / "lab-permissions-boundary.json"
+LAB_BOUNDARY_KEY = f"tc_aclab_permissions_boundary={LAB_BOUNDARY}"
+
+
+class TestManagedPolicyOption:
+    """``--managed-policy KEY=FILE``: see ``threatcode.iam.supplied``."""
+
+    def scan(self, *args: str) -> click.testing.Result:
+        template = str(LAB / "cloudformation" / "vulnerable.yml")
+        return CliRunner().invoke(cli, ["scan", template, "--no-llm", *args])
+
+    def test_without_it_the_lab_roles_are_not_evaluated_in_full(self) -> None:
+        # A policy the input only names never makes the scan incomplete: it is reported
+        done = self.scan()
+        assert done.exit_code == 1
+        assert "3 roles not evaluable" in done.output and '"boundary_opaque"' in done.output
+
+    def test_with_it_every_role_is_evaluated_and_the_file_is_named(self) -> None:
+        done = self.scan("--managed-policy", LAB_BOUNDARY_KEY)
+        assert done.exit_code == 1, done.output
+        assert "0 roles not evaluable" in done.output
+        report = json.loads(done.stdout[: done.stdout.rindex("}") + 1])
+        cited = [
+            entry["boundary"]
+            for threat in report["threats"]
+            if threat.get("path")
+            for hop in threat["path"]["hops"]
+            for entry in hop["evidence"]
+            if "boundary" in entry
+        ]
+        assert cited and {entry["supplied_from"] for entry in cited} == {str(LAB_BOUNDARY)}
+
+    @pytest.mark.parametrize(
+        ("value", "message"),
+        [
+            pytest.param(
+                "other_policy=" + str(LAB_BOUNDARY),
+                "no role of the input names",
+                id="matches nothing",
+            ),
+            pytest.param(
+                "arn:aws:iam::aws:policy/ReadOnlyAccess=" + str(LAB_BOUNDARY),
+                "never overridden",
+                id="AWS managed",
+            ),
+            pytest.param(
+                "tc_aclab_permissions_boundary=missing.json", "cannot be read", id="no file"
+            ),
+            pytest.param("tc_aclab_permissions_boundary", "KEY=FILE", id="no file named"),
+        ],
+    )
+    def test_a_mistake_is_a_usage_error(self, value: str, message: str) -> None:
+        done = self.scan("--managed-policy", value)
+        assert done.exit_code == 2
+        assert message in done.output
+
+    def test_it_applies_to_the_misconfig_scanner_only(self) -> None:
+        done = self.scan("--scanners", "secret", "--managed-policy", LAB_BOUNDARY_KEY)
+        assert done.exit_code == 2
+        assert "misconfig scanner only" in done.output

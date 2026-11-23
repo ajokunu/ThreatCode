@@ -430,13 +430,28 @@ class TestTwoNodesAreTwoResources:
         }
 
     def test_a_boundary_scoped_to_one_node_voids_the_grant_on_the_others(self) -> None:
+        # It allows the read of that node for certain, so that read is definite
         analysis = run(
             self.stack(allow(READ, [pattern(AC, "memory/*")]), boundary=[allow(READ, [MEMORY_A])])
         )
 
-        assert paths_of(analysis) == {
-            direct("Agent", "MemoryA", "access", "memory.read", "conditional")
-        }
+        assert paths_of(analysis) == {direct("Agent", "MemoryA", "access", "memory.read")}
+
+    def test_the_boundary_statement_is_cited_where_the_input_wrote_it(self) -> None:
+        # The question about MemoryA is put without the statement that is about MemoryB
+        # alone; the statement that lets the read through is still cited as the second
+        boundary = [
+            allow(READ, [MEMORY_B], Sid="OnlyB"),
+            allow(READ, [MEMORY_A], Sid="OnlyA"),
+        ]
+        analysis = run(self.stack(allow(READ, [pattern(AC, "memory/*")]), boundary=boundary))
+        by_target = {path.target: path for path in analysis.paths}
+        (evidence,) = by_target["MemoryA"].hops[0].evidence
+        assert evidence.boundary is not None
+        assert (evidence.boundary.statement_index, evidence.boundary.sid) == (1, "OnlyA")
+        (evidence,) = by_target["MemoryB"].hops[0].evidence
+        assert evidence.boundary is not None
+        assert (evidence.boundary.statement_index, evidence.boundary.sid) == (0, "OnlyB")
 
     def test_an_exclusion_of_one_node_excludes_nothing_of_the_others(self) -> None:
         excluding = {"Effect": "Allow", "Action": READ, "NotResource": [MEMORY_A]}

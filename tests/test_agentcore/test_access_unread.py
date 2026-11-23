@@ -193,6 +193,34 @@ LEDGER_RUNTIME = "LedgerAgentRuntime7D389B8C"
 RESOURCE_POLICY = "LedgerAgentRuntimePolicy1C6F3A92"
 
 
+# The findings of the fixture permissions_boundary that its boundary lets through for
+# certain: the memory and image paths between the two agents, and the three unscoped
+# grants of the shared role
+BOUNDED_FOR_CERTAIN = frozenset(
+    {
+        *(
+            (rule, BILLING, target, "definite")
+            for rule, target in (
+                ("AGENTCORE_PATH_MEMORY_READ", "SupportAgentMemory5357D50E"),
+                ("AGENTCORE_PATH_MEMORY_WRITE", "SupportAgentMemory5357D50E"),
+                ("AGENTCORE_PATH_IMAGE_PULL", "SupportAgentRepository8AE66C91"),
+            )
+        ),
+        *(
+            (rule, SUPPORT, target, "definite")
+            for rule, target in (
+                ("AGENTCORE_PATH_MEMORY_READ", "BillingAgentMemory6452B1E3"),
+                ("AGENTCORE_PATH_MEMORY_WRITE", "BillingAgentMemory6452B1E3"),
+                ("AGENTCORE_PATH_IMAGE_PULL", "BillingAgentRepositoryFD0FC6CB"),
+            )
+        ),
+        ("AGENTCORE_UNSCOPED_IMAGE_PULL", SHARED_ROLE, "", "definite"),
+        ("AGENTCORE_UNSCOPED_MEMORY_READ", SHARED_ROLE, "", "definite"),
+        ("AGENTCORE_UNSCOPED_MEMORY_WRITE", SHARED_ROLE, "", "definite"),
+    }
+)
+
+
 def _passed_role(name: str, text: str) -> Case:
     return Case(
         name,
@@ -282,7 +310,9 @@ CASES = [
         (prop("AgentBoundary560CA9BF", "PolicyDocument"),),
         role=SHARED_ROLE,
         names=("permissions boundary", "AgentBoundary560CA9BF#PolicyDocument", BILLING, SUPPORT),
-        # What the boundary closed when it could be read holds only if it allows it
+        # What the boundary allowed for certain when it could be read is no longer certain
+        lost=BOUNDED_FOR_CERTAIN,
+        # and what it closed holds only if it allows it
         gained=frozenset(
             {
                 ("AGENTCORE_PATH_RUNTIME_INVOKE", BILLING, SUPPORT, "conditional"),
@@ -291,6 +321,10 @@ CASES = [
                 ("AGENTCORE_PATH_SECRETS_READ", SUPPORT, WAREHOUSE, "conditional"),
                 ("AGENTCORE_UNSCOPED_INTERPRETER_INVOKE", SHARED_ROLE, "", "conditional"),
                 ("AGENTCORE_UNSCOPED_RUNTIME_INVOKE", SHARED_ROLE, "", "conditional"),
+                *(
+                    (rule, entry, target, "conditional")
+                    for rule, entry, target, _ in BOUNDED_FOR_CERTAIN
+                ),
             }
         ),
     ),

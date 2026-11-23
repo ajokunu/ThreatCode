@@ -249,7 +249,7 @@ The kinds are:
 
 - `condition`: a statement has a `Condition` block.
   Conditions are not evaluated, so a grant that rests on one is conditional.
-- `limited_by`: something else may take the grant away or has to agree with it, such as a Deny that may apply, a permissions boundary, or a policy that could not be read.
+- `limited_by`: something else may take the grant away or has to agree with it, such as a Deny that may apply, a permissions boundary that may allow the request but does not allow it for certain, or a policy that could not be read.
 - `computed_read`: a Terraform plan does not know a value until apply, such as the ARN of a role created in the same plan.
   ThreatCode takes it to be exactly the ARN of the resource it reads, and says so.
 - `recovered_document`: the policy document was rebuilt from an `aws_iam_policy_document` data source in the plan's configuration, and is taken to be assigned unchanged.
@@ -259,8 +259,44 @@ The kinds are:
 - `open_question`: a point that no source settles, such as whether the service authorizes a scoped grant of an action that lists no resource type.
 - `gateway_tool`: the role of an open gateway is reached through the tools the gateway offers, so what it reaches is an upper bound.
 
-A Deny that cannot be decided, or a permissions boundary, makes a definite answer conditional.
+A Deny that cannot be decided makes a definite answer conditional.
 A resource that the template creates only under a `Condition` makes the hops into it conditional.
+
+### Permissions boundaries
+
+A permissions boundary is one more set of statements that every request of its role must pass, and it grants nothing of its own.
+ThreatCode evaluates it like an identity policy:
+
+- A boundary with an Allow statement that applies to the request for certain (its action and resource match, it has no `Condition`, and it rests on no assumption) takes nothing away.
+  The answer is what it is without the boundary, and the evidence of the grant names that statement under `boundary`, with the policy, the statement index and the `Sid`.
+- A boundary whose Allow statements only may apply (under a `Condition`, through a policy variable, or on a resource the input does not settle) makes a definite answer conditional, with a `limited_by` assumption that names the boundary.
+- A boundary that cannot allow the request removes the grants of the identity policies.
+- A Deny in the boundary denies like a Deny in any other policy.
+- A boundary that cannot be read makes every answer of its role conditional and removes nothing, and the role is listed as not evaluated with the reason `boundary_opaque`.
+
+A grant of a resource policy to the role or its account is taken to be limited by the boundary as well, as the IAM User Guide says, and is certain only under a boundary that allows the request for certain.
+The rules, with the sentences of the IAM documentation they rest on, are in the module docstring of `threatcode.iam.evaluate`, and recorded answers of the IAM policy simulator check them (`tests/fixtures/iam_oracle`).
+
+### A policy the input only names
+
+A role can name a customer managed policy that the input does not define, such as a permissions boundary that an administrator created beforehand.
+The input then holds the ARN and not the document, and the role is not evaluated in full (`boundary_opaque` or `managed_policy_unknown`).
+`threatcode scan --managed-policy KEY=FILE` gives the scanner the document, and `managed_policies` of `threatcode.scan` and `threatcode.analyze` takes the same keys:
+
+```bash
+threatcode scan stack.yml --no-llm --managed-policy tc_aclab_permissions_boundary=iam/boundary.json
+```
+
+- `KEY` is a full ARN, `arn:PARTITION:iam::ACCOUNT:policy/PATH/NAME`, which matches an ARN of the input that writes out the same partition and account; or a name, `NAME` or `/PATH/NAME`, which matches that path and name in any partition and account, including the `${AWS::Partition}` and `${AWS::AccountId}` of the deployment.
+- The path and the name are compared as text.
+  An ARN that leaves anything else open, such as a template parameter, matches no key.
+- An AWS managed policy (`iam::aws:policy/`) is never overridden, and a key for a policy the input defines itself is refused: its document is read from the input.
+- `FILE` is read and parsed as a policy document in a template is, as JSON text with duplicate keys refused and the evaluator's size caps; a file that is not a managed policy AWS takes, or that names a principal, is refused.
+- A key that matches nothing, two keys for one policy, and a name that matches the policy in two accounts the input writes out are errors, with exit code 2.
+- It applies wherever a role names the policy: as its permissions boundary and as an attached managed policy (`ManagedPolicyArns`, `managed_policy_arns`, the `policy_arn` of an attachment).
+
+A supplied document is your statement of what is deployed, as the input is, so findings that rest on it are as certain as the evaluator makes them.
+Its policy has the provenance `supplied`, and the evidence of every finding that rests on it names the file under `supplied_from`, in the JSON and in the description of the finding.
 
 ### Certainty on a Terraform plan
 
@@ -384,6 +420,7 @@ A reason belongs to one of two classes.
 - **The answer is outside the input.**
   Examples are `role_not_in_input` (a resource runs as a role that the input does not create: a literal ARN, a parameter or an import), `role_reference_unknown` (the attribute that names the role cannot be resolved to one role, which is the case for every agent in a raw `.tf` file), `managed_policy_not_vendored`, `managed_policy_unknown`, `policy_opaque` (an identity policy that is computed when the plan is applied, or built around references), `boundary_opaque`, `attachment_unresolved` and `rewritten_by_transform`.
   These are reported and never make the scan incomplete.
+  A customer managed policy behind `boundary_opaque` or `managed_policy_unknown` can be supplied with `--managed-policy` (see [A policy the input only names](#a-policy-the-input-only-names)).
 
 A policy that is present and cannot be read, such as a trust policy that is not valid JSON, lists its role as not evaluated with the reason `policy_unreadable` and makes the scan incomplete.
 So does a document that holds a parameter, when AWS would refuse it whatever the parameter is.

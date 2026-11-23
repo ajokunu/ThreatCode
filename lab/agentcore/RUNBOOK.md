@@ -37,7 +37,7 @@ These are your decisions; no script makes them for you.
 6. Who types the confirmation.
    The typed run id is the one step that is meant to be done by a person who has read the plan on the screen, not by a program that drives the scripts.
 7. Whether the permissions boundary on the lab roles is acceptable for what you want to show.
-   See "The permissions boundary and the scanner" below: the boundary changes what the scanner reports for the lab templates.
+   See "The permissions boundary and the scanner" below: the scan is given the boundary document, and the section says what it then reports for the lab templates.
 
 ## Prerequisites
 
@@ -167,12 +167,14 @@ Put the time it printed into your calendar now.
 ### 2. Scan what was deployed
 
 From the repository root, scan the template the stack was made from and keep the report with the transcripts.
+The scan is given the document of the permissions boundary, which is not in the template, with `--managed-policy`.
 
 ```bash
-threatcode scan lab/agentcore/cloudformation/vulnerable.yml --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-vulnerable-cloudformation.json
+threatcode scan lab/agentcore/cloudformation/vulnerable.yml --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-vulnerable-cloudformation.json
 ```
 
 The paths the scan reports are the ones the proofs in step 3 must reproduce.
+The deploy checked that the boundary in the account is the one this file holds, so the document the scan is given is the one deployed.
 Read "The permissions boundary and the scanner" first.
 
 ### 3. Run the seven proofs
@@ -205,7 +207,7 @@ bin/deploy-cloudformation.sh "${LAB[@]}" --stack fixed $ACK
 ```
 
 The stack is updated in place: the two per-agent roles replace the shared role and nothing else is replaced.
-Scan `cloudformation/fixed.yml` as in step 2; it must report no path.
+Scan `cloudformation/fixed.yml` as in step 2, with the same `--managed-policy`; it must report no path.
 
 ### 6. Run the seven proofs again
 
@@ -243,7 +245,7 @@ Look at the bill of the account the next day.
 
 Repeat steps 0 to 8 with `bin/deploy-terraform.sh` and `bin/teardown-terraform.sh`, with a new run id or the same one after step 8 passed.
 The deploy shows the output of `terraform plan`, scrubbed, before it asks for the confirmation, and writes a scrubbed copy of the plan as JSON to `scan-inputs/terraform-plan.<stack>.json` in the run directory.
-Scan that file in step 2 instead of the template.
+Scan that file in step 2 instead of the template, with the same `--managed-policy`.
 Run `bin/record-collector.sh` before the teardown: it also keeps a scrubbed copy of the Terraform state.
 
 ## What to watch during the first run
@@ -286,10 +288,28 @@ The boundary allows what the proofs and a runtime need, on resources with the la
 It allows every call a proof makes, on both stacks, so a denial on the fixed stack comes from the fixed role and not from the boundary.
 
 The boundary is not part of the templates: an administrator creates it.
-The scanner therefore cannot read it, and treats what a role allows under a boundary as not certain.
-Measured on the branch this kit was written on: without the boundary the scan of `cloudformation/vulnerable.yml` reports seven threats, with it six, because the finding about workload tokens for any user id on the shared role is no longer certain.
-How the path findings read under a boundary could not be measured there; they were not wired yet.
-Decide whether that is what you want to show, or whether the scanner should be given the boundary document; the lab cannot do without the boundary as long as the lab identity is to stay short of an administrator.
+The templates name it by ARN, in the account they are deployed to, so the scanner cannot read it from them; without its document every lab role is reported as not evaluated in full (`boundary_opaque`), and what a role allows under it is not certain.
+The scan in step 2 therefore gives the scanner the document with `--managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json`.
+The key is the name of the policy, which matches the ARN the templates write with the partition and account of the deployment; the evidence of every finding that rests on the document names the file.
+
+What the scan of the CloudFormation templates then reports, measured with this kit (`tests/test_lab/test_scan_with_the_boundary.py` holds it):
+
+- `cloudformation/vulnerable.yml`: 32 threats, every role evaluated in full, and the 14 attack paths of the seven proofs in both directions, each conditional.
+  Without the document it is 35 threats, the three more being one finding for each role that could not be evaluated in full.
+- `cloudformation/fixed.yml`: 12 threats and no attack path, every role evaluated in full; without the document 14.
+
+The paths stay conditional for reasons that are true of the template, and not because the boundary could not be read.
+The runtimes exist only under the condition `WithRuntimes`, which the deploy sets in its second step, so every hop from a runtime holds under that condition.
+The boundary allows its actions on resources whose names start with `tc_aclab_`.
+The template names the memories, runtimes and code interpreters by references whose ids AWS generates from their names when it creates them, and the repositories and secrets by names built around the parameter `RunId`; the scanner proves neither to match `tc_aclab_*`.
+So the boundary may allow those requests and does not allow them for certain, and the evidence says so ("it may allow it, but does not allow it for certain").
+The partition plays no part: the same scan with `arn:*:` in place of `arn:aws:` in the boundary reports the same.
+The grant that needs no name, `ecr:GetAuthorizationToken` on `*`, is let through for certain, and its evidence names the statement `RegistryToken` of the boundary and the file.
+
+The Terraform plan of step 9 names the boundary by an ARN that Terraform reads at plan time, with the account the scrubber writes in its place; the same key matches it.
+What the scan of that plan reports could not be measured here, because the plan reads the caller identity from AWS: compare its paths with the CloudFormation ones above on the first Terraform run.
+Scan the plan and not `main.tf`: in a `.tf` file every expression is unknown, so the boundary's ARN is too, the key matches nothing, and the scan stops with exit code 2.
+The lab cannot do without the boundary as long as the lab identity is to stay short of an administrator.
 
 ## How to stop at any point
 
@@ -337,6 +357,7 @@ The first run settles them; note the answers.
 - Whether CloudFormation and Terraform create and delete the lab roles with nothing but the role actions the operator policy holds under the boundary condition.
 - Whether the permissions boundary is wide enough for a runtime to start and log; a boundary denial in a proof is reported as an error that names the boundary.
 - Whether AWS words a denial by a permissions boundary so that the proofs recognise it; they look for the words "permissions boundary" in the error text.
+- What the scanner reports for the Terraform plan with the boundary document; the plan reads the caller identity from AWS, so no plan of the lab exists before the first Terraform run.
 - Whether the tag `ExpiresUtc`, set on the stack and through the Terraform provider's default tags, reaches every resource.
 - Whether the AWS CLI inside a code interpreter picks up the interpreter role by itself for STS and Secrets Manager; AWS documents it for S3.
 - Whether a code interpreter in Sandbox mode can reach STS or Secrets Manager; AWS documents S3 only, which is why the lab uses public network mode.

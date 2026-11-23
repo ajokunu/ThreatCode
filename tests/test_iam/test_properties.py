@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+from dataclasses import replace
 from typing import Any, NamedTuple
 
 from hypothesis import given
@@ -172,12 +173,14 @@ def scopes_by_statement(policies: PolicySet) -> dict[tuple[str, Any], Grant]:
     }
 
 
-def excludes_everything(grant: Grant) -> bool:
-    """True for a grant on every resource except every resource: on none."""
-    return grant.not_resource and any(
-        pattern.text is not None and not pattern.text.strip("*")
-        for pattern in grant.resources or ()
-    )
+def without_boundary(grant: Grant) -> Grant:
+    """The grant without the boundary statement it names (``Grant.boundary``)."""
+    return replace(grant, boundary=None)
+
+
+def unbounded(decision: Any) -> Any:
+    """The decision with no grant naming a boundary statement."""
+    return replace(decision, grants=tuple(map(without_boundary, decision.grants)))
 
 
 def scope_holds(grant: Grant, resource: str) -> Tri:
@@ -750,10 +753,22 @@ class TestPermissionsBoundary:
         others = [s for s in world.boundary if s["Effect"] == "Allow"]
         boundary = [*others[:place], allow("*"), *others[place:]]
         bare, opened = World(world.identity, None).policies(), World(world.identity, boundary)
+        # Each grant names a statement of the boundary that lets it through (the first
+        # that does, which may be one before the added one), and nothing else changes
         for action, resource in REQUESTS:
-            assert decide(opened.policies(), action, resource) == decide(bare, action, resource)
+            bounded = decide(opened.policies(), action, resource)
+            assert all(
+                grant.boundary is not None and grant.boundary.policy == "boundary"
+                for grant in bounded.grants
+            )
+            assert unbounded(bounded) == decide(bare, action, resource)
         for action in ACTIONS:
-            assert grants(opened.policies(), action) == grants(bare, action)
+            listed = grants(opened.policies(), action)
+            assert all(
+                grant.boundary is not None and grant.boundary.policy == "boundary"
+                for grant in listed
+            )
+            assert tuple(map(without_boundary, listed)) == grants(bare, action)
 
     @PROPERTY
     @given(BOUNDED_WORLDS)
@@ -810,11 +825,9 @@ class TestPermissionsBoundary:
                 assert after[request] is not None, request
             if after[request] is DEFINITE:
                 assert before[request] is DEFINITE, request
-        # The same over whole scopes: no grant goes, and none becomes certain. A scope
-        # that excludes every resource is empty: a boundary covers all of it and shares
-        # nothing with it, both at once, so whether it is listed says nothing
+        # The same over whole scopes: no grant goes, and none becomes certain
         for key, grant in had.items():
-            assert key in has or excludes_everything(grant), key
+            assert key in has, key
         for key, grant in has.items():
             if grant.certainty is DEFINITE:
                 assert key in had and had[key].certainty is DEFINITE, key
@@ -837,7 +850,8 @@ class TestPermissionsBoundary:
                 assert granted_by_resource_policy(now) == granted_by_resource_policy(was), request
         # And one that allows everything changes nothing
         opened = World(world.identity, [allow("*")]).policies()
-        assert attached_verdicts(opened, attached) == before
+        opened_verdicts = attached_verdicts(opened, attached)
+        assert {request: unbounded(found) for request, found in opened_verdicts.items()} == before
 
     @PROPERTY
     @given(FREE_WORLDS, STATEMENT_LISTS, RESOURCE_POLICIES)

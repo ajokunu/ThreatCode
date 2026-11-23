@@ -48,6 +48,14 @@
   No sample is stored in the repository, and the corpus has not been run yet.
 - **A proof lab kit for the AgentCore paths** (`lab/agentcore`): scripts, two stacks and a runbook that deploy a vulnerable and a fixed stack into an AWS account of your own and check each reported path from inside an agent runtime.
   The kit was written without being run, and no result of it is reported anywhere.
+- **A permissions boundary is evaluated**: the IAM evaluator reads a role's boundary as one more set of statements that every request must pass.
+  A boundary that allows a request for certain no longer caps it at conditional, and the evidence of the grant names the statement of the boundary that lets it through (`boundary` in the JSON, and in the description of the finding); one that only may allow it still caps it, and one that cannot allow it removes the identity grants, as before.
+  On the fixture `permissions_boundary` the six memory and image paths of the CloudFormation forms are now definite.
+  240 boundary cases join the cases for the IAM policy simulator in `tests/fixtures/iam_oracle`.
+- **`threatcode scan --managed-policy KEY=FILE`** (and `managed_policies` of `threatcode.scan` and `threatcode.analyze`): the document of a customer managed policy that the input names by ARN and does not define, such as a permissions boundary an administrator created, so that its role is evaluated in full.
+  `KEY` is a full ARN or a policy name with an optional path; a name matches the ARN a template writes with `${AWS::Partition}` and `${AWS::AccountId}`.
+  The file is parsed as a policy document in the input is, an AWS managed policy is never overridden, a key that matches nothing is an error, and the evidence of every finding that rests on the document names the file.
+  The lab kit's scan step passes the shipped boundary with it.
 
 ### Changed
 - **Breaking: a recognized input without resources is an error**: `threatcode scan`, and `scan()` and `analyze()` in the Python API, reported "Scanned 0 resources, found 0 threats" and exited 0 for a file they recognized but found nothing in, such as a `variables.tf`, a plan that only destroys, or an MCP config with no servers. That reads like a clean result for a file that was never checked, so `threatcode scan` now exits 1 and the Python API raises `NoResourcesError`, which names the file and its format. `NoResourcesError` is a new subclass of `ParseError`, importable from `threatcode` and `threatcode.exceptions`; catch it to keep treating such an input as a pass. `threatcode fs` is unchanged, because files without resources are normal in a directory walk.
@@ -68,6 +76,8 @@
   It now says that no threats at or above the level are shown, and how many findings the filter left out; the summary line says how many attack paths it left out.
 
 ### Fixed
+- **An Allow with `NotResource: "*"` was listed as a grant on every resource**: such a statement allows nothing (the recorded case `not-resource-s3-allow-03` is denied on every ARN), and it made `AGENTCORE_ROLE_USER_ID_TOKEN` fire on a role that cannot mint a token.
+  It is no longer listed.
 - **Text that looks like a mention could notify someone from a Markdown report**: a token such as `@octocat` in a resource name or a rule text is now put in a code span, which stops the mention on GitHub and Bitbucket and keeps the text visible.
   This has not been checked against a live page of either.
 - **Input with a lone surrogate crashed a report**: a `\ud800` escape in a template, or inside a policy given as a JSON string, was copied into the report, where it could crash the write or leave an escape that a strict JSON reader rejects.

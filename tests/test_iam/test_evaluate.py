@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from itertools import permutations, product
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -37,6 +38,7 @@ from threatcode.iam import (
     Binding,
     Caller,
     Certainty,
+    Decision,
     Grant,
     MatchLimitError,
     OpaquePolicy,
@@ -1969,6 +1971,11 @@ def in_boundary(index: int, sid: str | None = None) -> StatementRef:
     return StatementRef(PolicySlot.BOUNDARY, "boundary", index, sid)
 
 
+def unbounded(decision: Decision) -> Decision:
+    """The decision with no grant naming the boundary statement that lets it through."""
+    return replace(decision, grants=tuple(replace(g, boundary=None) for g in decision.grants))
+
+
 class TestPermissionsBoundary:
     """The rules of "The permissions boundary" in ``threatcode.iam.evaluate``, by number."""
 
@@ -2219,12 +2226,17 @@ class TestPermissionsBoundary:
         ):
             without = role(*statements)
             everything = role(*statements, boundary=bounded(allow("*")))
+            # Each grant names the one statement of the boundary, and nothing else changes
             for resource in (OBJECT_A, "arn:aws:s3:::b/x"):
-                assert decide(everything, GET, resource) == decide(without, GET, resource)
-                assert decide(everything, GET, resource, resource_policy=attached) == decide(
-                    without, GET, resource, resource_policy=attached
-                )
-            assert grants(everything, GET) == grants(without, GET)
+                bounded_alone = decide(everything, GET, resource)
+                assert all(grant.boundary == in_boundary(0) for grant in bounded_alone.grants)
+                assert unbounded(bounded_alone) == decide(without, GET, resource)
+                beside = decide(everything, GET, resource, resource_policy=attached)
+                assert all(grant.boundary == in_boundary(0) for grant in beside.grants)
+                assert unbounded(beside) == decide(without, GET, resource, resource_policy=attached)
+            listed = grants(everything, GET)
+            assert all(grant.boundary == in_boundary(0) for grant in listed)
+            assert tuple(replace(grant, boundary=None) for grant in listed) == grants(without, GET)
 
     @pytest.mark.parametrize(
         ("principal", "delegated", "certain"),
@@ -2248,9 +2260,12 @@ class TestPermissionsBoundary:
         assert without.certainty is certain
         (grant,) = without.grants
         assert grant.statement.slot is PolicySlot.RESOURCE and grant.delegated is delegated
-        # A boundary that allows the request for certain: the answer without it
-        assert asked(bounded(allow("s3:*"))) == without
-        assert asked(bounded(allow(GET, OBJECT_A))) == without
+        # A boundary that allows the request for certain: the answer without it, with
+        # the statement of the boundary that lets it through named
+        for opening in (bounded(allow("s3:*")), bounded(allow(GET, OBJECT_A))):
+            opened = asked(opening)
+            assert [grant.boundary for grant in opened.grants] == [in_boundary(0)]
+            assert unbounded(opened) == without
         # One that may allow it, and one that cannot: kept, capped, and never removed
         capped = CONDITIONAL if certain is DEFINITE else certain
         for boundary in (
@@ -2389,6 +2404,91 @@ class TestPermissionsBoundary:
         )
         assert decision.certainty is expected
         assert certainties(decision.launch_grants) == ([] if launch is None else [launch])
+
+
+class TestTheBoundaryStatementThatLetsAGrantThrough:
+    """``Grant.boundary``: the Allow statement of the boundary that lets a grant through."""
+
+    def test_a_decision_names_the_first_statement_that_applies_for_certain(self) -> None:
+        boundary = bounded(
+            allow("s3:*", B, Sid="OtherBucket"),
+            allow(GET, A, Condition=MFA, Sid="UnderMfa"),
+            allow("s3:Get*", A, Sid="Reads"),
+            allow("*", Sid="Everything"),
+        )
+        decision = decide(role(allow(GET), boundary=boundary), GET, OBJECT_A)
+        assert decision.certainty is DEFINITE
+        assert [grant.boundary for grant in decision.grants] == [in_boundary(2, "Reads")]
+        assert [grant.limited_by for grant in decision.grants] == [()]
+
+    @pytest.mark.parametrize(
+        "boundary",
+        [
+            pytest.param(bounded(allow(GET, A, Condition=MFA)), id="only under a condition"),
+            pytest.param(bounded(allow("s3:*", HOME)), id="through a policy variable"),
+            pytest.param(NOT_VENDORED, id="a boundary that cannot be read"),
+        ],
+    )
+    def test_a_boundary_that_only_may_allow_names_no_statement_and_caps(
+        self, boundary: Any
+    ) -> None:
+        decision = decide(role(allow(GET), boundary=boundary), GET, ALICE)
+        assert decision.certainty is CONDITIONAL
+        assert [grant.boundary for grant in decision.grants] == [None]
+        assert [grant.limited_by for grant in decision.grants] == [(WHOLE_BOUNDARY,)]
+
+    def test_without_a_boundary_no_statement_is_named(self) -> None:
+        assert [g.boundary for g in decide(role(allow(GET)), GET, OBJECT_A).grants] == [None]
+        assert [g.boundary for g in grants(role(allow(GET)), GET)] == [None]
+
+    def test_a_resource_policy_grant_names_it_too(self) -> None:
+        attached = policy(resource_statement({"AWS": ROLE_ARN}))
+        subject = role(boundary=bounded(allow("s3:*", Sid="S3")))
+        decision = decide(subject, GET, OBJECT_A, resource_policy=attached)
+        assert decision.certainty is DEFINITE
+        assert [grant.boundary for grant in decision.grants] == [in_boundary(0, "S3")]
+
+    def test_a_scope_names_the_statement_that_covers_all_of_it(self) -> None:
+        boundary = bounded(
+            allow("s3:*", OBJECT_A, Sid="OneObject"),
+            allow(GET, "arn:aws:s3:::*", Sid="AllObjects"),
+        )
+        listed = grants(role(allow(GET, A)), GET)
+        bound = grants(role(allow(GET, A), boundary=boundary), GET)
+        assert [grant.certainty for grant in bound] == [DEFINITE]
+        assert [grant.boundary for grant in bound] == [in_boundary(1, "AllObjects")]
+        # Nothing else about the grant changes
+        assert [replace(grant, boundary=None) for grant in bound] == list(listed)
+
+    def test_a_scope_that_is_only_partly_covered_names_none(self) -> None:
+        bound = grants(role(allow(GET, A), boundary=bounded(allow("s3:*", OBJECT_A))), GET)
+        assert [(grant.certainty, grant.boundary) for grant in bound] == [(CONDITIONAL, None)]
+
+
+class TestAnExclusionOfEveryResource:
+    """``NotResource`` with ``*`` in an Allow: every resource but every resource, so none.
+
+    Recorded: not-resource-s3-allow-03 (``Allow`` of two S3 actions with
+    ``NotResource: "*"``) is denied on every ARN it asks about.
+    """
+
+    @pytest.mark.parametrize("excluded", ["*", ["*"], ["*", A], "**"])
+    def test_it_is_not_listed_as_a_grant(self, excluded: Any) -> None:
+        subject = role(not_resource("Allow", GET, excluded))
+        assert grants(subject, GET) == ()
+        assert not decide(subject, GET, OBJECT_A).may
+
+    def test_an_exclusion_that_may_be_everything_is_still_listed(self) -> None:
+        # A value that is not known may be "*" and may not: the grant stays, with its
+        # scope marked as text that is not known
+        subject = role(not_resource("Allow", GET, PolicyValue.unresolved()))
+        assert [(grant.not_resource, grant.unresolved) for grant in grants(subject, GET)] == [
+            (True, True)
+        ]
+
+    def test_an_exclusion_of_part_is_listed(self) -> None:
+        listed = grants(role(not_resource("Allow", GET, B)), GET)
+        assert [(grant.certainty, grant.not_resource) for grant in listed] == [(DEFINITE, True)]
 
 
 IN_PARTITION = Unresolved("AWS::Partition", colons=0, literal=True)
@@ -4116,3 +4216,31 @@ class TestTheWorkOfOneCallIsBounded:
         # checked when the question is asked, not when a comparison happens to see it
         with pytest.raises(MatchLimitError, match=says):
             ask()
+
+
+class TestAnExclusionOfEveryResourceInAScan:
+    """The fact behind ``AGENTCORE_ROLE_USER_ID_TOKEN`` reads ``grants``: a statement that
+    allows the action on no resource must not make it fire."""
+
+    def scan(self, tmp_path: Any, statement: dict[str, Any]) -> set[str]:
+        import threatcode
+
+        fixture = Path(__file__).resolve().parents[1] / "fixtures" / "agentcore"
+        template = json.loads((fixture / "shared_wildcard_role" / "template.json").read_text())
+        role = template["Resources"]["ReportsInterpreterRole1BD71753"]["Properties"]
+        role["Policies"][0]["PolicyDocument"]["Statement"].append(statement)
+        path = tmp_path / "template.json"
+        path.write_text(json.dumps(template), encoding="utf-8")
+        report = threatcode.scan(path)
+        return {threat["rule_id"] for threat in report["threats"]}
+
+    def test_the_finding_fires_on_a_grant_on_every_resource(self, tmp_path: Any) -> None:
+        token = {"Effect": "Allow", "Action": USER_ID_TOKEN, "Resource": "*"}
+        assert "AGENTCORE_ROLE_USER_ID_TOKEN" in self.scan(tmp_path, token)
+
+    def test_and_not_on_one_on_every_resource_but_every_resource(self, tmp_path: Any) -> None:
+        token = {"Effect": "Allow", "Action": USER_ID_TOKEN, "NotResource": "*"}
+        assert "AGENTCORE_ROLE_USER_ID_TOKEN" not in self.scan(tmp_path, token)
+
+
+USER_ID_TOKEN = "bedrock-agentcore:GetWorkloadAccessTokenForUserId"

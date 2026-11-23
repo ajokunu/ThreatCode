@@ -31,6 +31,7 @@ report = scan(
     min_severity="info",
     config_path=None,
     extra_rule_paths=None,
+    managed_policies=None,
 )
 ```
 
@@ -44,6 +45,7 @@ report = scan(
 | `min_severity` | `str` | `"info"` | Minimum severity: `critical`, `high`, `medium`, `low`, `info` |
 | `config_path` | `str \| Path \| None` | `None` | Path to `.threatcode.yml` config file |
 | `extra_rule_paths` | `list[str \| Path] \| None` | `None` | Additional YAML rule files to load |
+| `managed_policies` | `Mapping[str, str \| PathLike[str]] \| None` | `None` | Documents of customer managed policies the input names by ARN and does not define, by key (a full ARN, or `NAME` or `/PATH/NAME`); see [A policy the input only names](agentcore.md#a-policy-the-input-only-names). A key that matches nothing raises `SuppliedPolicyError`, a `ThreatCodeError` |
 
 **Returns:** `dict[str, Any]` — `ThreatReport.to_dict()`:
 
@@ -124,6 +126,7 @@ result = analyze(
     min_severity="info",
     config_path=None,
     extra_rule_paths=None,
+    managed_policies=None,
 )
 ```
 
