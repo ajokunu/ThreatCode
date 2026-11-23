@@ -91,6 +91,7 @@
   It now says that no threats at or above the level are shown, and how many findings the filter left out; the summary line says how many attack paths it left out.
 
 ### Fixed
+- **A template with no resources, such as the file `cdk synth` writes for an empty stack, was refused as an unsupported format or counted as a failed file**: `threatcode scan` now reports it as a CloudFormation template with no resources, with the error type and exit code 1 of every recognized input without resources, and `threatcode fs` and `threatcode repo` list it under `templates_without_resources` in the `misconfig` section and no longer end with exit code 3 because of it; a template whose `Resources` section holds entries that cannot be read is not this case and is reported as before.
 - **An output path that cannot be written ended in a traceback**: `-o` with a parent that cannot be created or is a file, a directory without permission, or a name that is too long now ends in one line on stderr and exit code 2, in every command that takes `-o`.
   The refusal of `-o` on a directory exits with 2 as well; it exited with 1.
 - **An Allow with `NotResource: "*"` was listed as a grant on every resource**: such a statement allows nothing (the recorded case `not-resource-s3-allow-03` is denied on every ARN), and it made `AGENTCORE_ROLE_USER_ID_TOKEN` fire on a role that cannot mint a token.

@@ -935,6 +935,10 @@ def _echo_scan_summary(result: dict[str, Any], *, allow_unanalyzed: bool) -> Non
         if unanalyzed:
             click.echo(unanalyzed, err=True)
         if scanner == "misconfig":
+            empty_templates = _templates_without_resources_line(result)
+            if empty_templates:
+                click.echo(empty_templates, err=True)
+        if scanner == "misconfig":
             not_evaluated = _not_evaluated_line(
                 _unanalyzed_in_result(result),
                 prefix="[misconfig] ",
@@ -1129,6 +1133,30 @@ def _unanalyzed_files_line(result: dict[str, Any], scanner: str) -> str | None:
     return (
         f"[{scanner}] {len(names)} {noun} could not be analyzed: {listing} "
         "(see failed_files in the output)"
+    )
+
+
+def _templates_without_resources_line(result: dict[str, Any]) -> str | None:
+    """One line naming the CloudFormation templates with no resources, or None.
+
+    The misconfig scanner lists them under ``templates_without_resources``, only when
+    there are some. They are not failed files: nothing in them could have been analyzed,
+    so they do not make the scan incomplete.
+    """
+    section = result.get("misconfig")
+    found = section.get("templates_without_resources") if isinstance(section, dict) else None
+    if not found:
+        return None
+
+    target = str(result.get("target", ""))
+    names = [_display_path(str(entry.get("source_file", "")), target) for entry in found]
+    listing = ", ".join(names[:_MAX_NAMED_UNANALYZED])
+    if len(names) > _MAX_NAMED_UNANALYZED:
+        listing += f" and {len(names) - _MAX_NAMED_UNANALYZED} more"
+    noun = "CloudFormation template" + ("" if len(names) == 1 else "s")
+    return (
+        f"[misconfig] {len(names)} {noun} with no resources, nothing to analyze: {listing} "
+        "(see templates_without_resources in the output)"
     )
 
 

@@ -495,11 +495,12 @@ A row of `agent_blast_radius` whose finding the filter removed keeps its `threat
 The description of the ATT&CK layer and a line above the legend of the diagram say it in the same words, and the `misconfig` section of `fs` and `repo` has the same `filter` object and the same `left_out_by_filter` on its rows.
 
 - **`fs` and `repo`.**
-  The JSON of both commands has four keys in its `misconfig` section: `agent_blast_radius`, `agent_summary`, `not_evaluable` and `resources_not_evaluable`.
+  Besides the keys it always has, the `misconfig` section of both commands can have seven more, each written only when it has content: `agent_blast_radius`, `agent_summary`, `not_evaluable`, `resources_not_evaluable`, `filter`, `iac_templates_without_resources` and `templates_without_resources`.
   `agent_blast_radius` is a list, and each block has a `source_file`.
   `agent_summary` holds `agents`, `attack_paths`, `definite` and `roles_not_evaluable`, summed over the files and counted before a severity filter.
   Each entry of `not_evaluable` has `scan_incomplete` and `source_file`, and `resources_not_evaluable` counts the entries that leave the scan incomplete, so it can be 0.
   A key is written only when it has content, so a tree without agents and without gaps has the keys it always had.
+  A CloudFormation template with no resources, such as the file `cdk synth` writes for an empty stack, is no failed file and does not make the scan incomplete: `iac_templates_without_resources` counts it and `templates_without_resources` lists it, and both keys are written only when there is one.
   Both commands also print the summary line to stderr.
 - **Markdown.**
   A report that a severity filter has emptied says that no threats at or above the level are shown, and how many findings the filter left out.
