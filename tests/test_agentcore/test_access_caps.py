@@ -55,6 +55,23 @@ class TestPathThreatCap:
         assert not radius.truncated
         assert radius.aggregated == ()
 
+    @pytest.mark.parametrize(
+        ("count", "cut"),
+        [
+            (MAX_PATH_THREATS_PER_ENTRY - 1, False),
+            (MAX_PATH_THREATS_PER_ENTRY, False),
+            (MAX_PATH_THREATS_PER_ENTRY + 1, True),
+        ],
+    )
+    def test_the_flag_says_exactly_whether_a_path_was_cut(self, count: int, cut: bool) -> None:
+        """One under the cap, at it, and one over: the listed rows stay far below theirs."""
+        analysis = run(many_memories(count))
+        (radius,) = analysis.blast_radius
+
+        assert len(radius.reach) == count + 1 < MAX_LISTED_REACH_PER_ENTRY
+        assert len(analysis.paths) == min(count, MAX_PATH_THREATS_PER_ENTRY)
+        assert radius.truncated is cut
+
     def test_past_the_cap_the_first_paths_by_order_are_threats(self) -> None:
         analysis = run(many_memories(MAX_PATH_THREATS_PER_ENTRY + 10))
         (radius,) = analysis.blast_radius

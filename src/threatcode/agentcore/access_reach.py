@@ -86,6 +86,7 @@ from threatcode.agentcore.access_iam import (
     GENERATED_SUFFIX_LENGTH,
     PASS_ROLE,
     ROLE_STEP_BUDGET,
+    Admission,
     CallerPin,
     Cited,
     LimitExceeded,
@@ -106,6 +107,7 @@ from threatcode.ir.nodes import InfraNode
 from threatcode.models.report import NotEvaluable, NotEvaluableKind, NotEvaluableReason
 from threatcode.models.threat import (
     AssumptionKind,
+    DenySetAside,
     GrantEvidence,
     PathAssumption,
     ReachCertainty,
@@ -171,6 +173,9 @@ class Held:
     that the trust policy of its target leaves open is of unknown certainty, and
     whoever walks over it lists that role as not evaluated: a hop that cannot be
     decided is neither a path nor absent.
+
+    ``set_aside`` names the Deny statements of the target's resource policies that
+    were read and take nothing away (``access_iam.applies_only_without_tls``).
     """
 
     capability: Capability
@@ -180,6 +185,7 @@ class Held:
     evidence: tuple[GrantEvidence, ...] = ()
     assumptions: tuple[PathAssumption, ...] = ()
     unread: tuple[Unread, ...] = ()
+    set_aside: tuple[DenySetAside, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -220,7 +226,8 @@ class _Answer:
     marks an answer about another resource than the target (the role an update names):
     it says nothing about which targets the capability reaches and has no part in the
     scope of the hop. ``unread`` are the policies the answer depends on that could not
-    be read (``Unread``).
+    be read (``Unread``). ``set_aside`` are the Deny statements of a resource policy
+    that were read and take nothing away (``Held.set_aside``).
     """
 
     action: str
@@ -230,6 +237,7 @@ class _Answer:
     assumptions: tuple[PathAssumption, ...] = ()
     beside: bool = False
     unread: tuple[Unread, ...] = ()
+    set_aside: tuple[DenySetAside, ...] = ()
 
     @property
     def but_for(self) -> ReachCertainty:
@@ -319,7 +327,7 @@ class _Asked:
         self._listed: dict[str, tuple[Cited, ...]] = {}
         self._answers: dict[tuple[str, str, str, bool], _Answer | None] = {}
         self._elsewhere: dict[tuple[str, PolicyValue, bool], _Answer | None] = {}
-        self._admitted: dict[tuple[str, str], Tri] = {}
+        self._admitted: dict[tuple[str, str], Admission] = {}
         # The literal patterns that matched a node: they name that node, not something
         # the input does not create
         self.named: set[str] = set()
@@ -424,7 +432,7 @@ class _Asked:
 
     def admitted(
         self, action: str, target: Target, where: _Where, policies: AttachedPolicies
-    ) -> Tri:
+    ) -> Admission:
         """Whether the resource policies of a node target let the role use ``action`` on it."""
         key = (action, target.address)
         found = self._admitted.get(key)
@@ -440,10 +448,8 @@ class _Asked:
                 node=where.node,
                 parents=where.parents,
                 under=where.under,
+                maybe=[(found.policy, found.why) for found in policies.maybe_on(target.address)],
             )
-            if found is Tri.YES and policies.anywhere:
-                # A policy the input attaches somewhere it does not settle may be here
-                found = Tri.MAYBE
             self._admitted[key] = found
         return found
 
@@ -567,10 +573,6 @@ _GATE_TEXTS: Final[Mapping[Gate, str]] = {
         "Whether the target has an execution role is not known; it is taken to have one."
     ),
 }
-_RESOURCE_POLICY_TEXT: Final = (
-    "A resource policy that is or may be attached to the target may deny the request; it "
-    "is taken not to."
-)
 
 
 class RoleReaches:
@@ -941,11 +943,14 @@ class RoleReaches:
             and target.kind is TargetKind.NODE
         ):
             admitted = asked.admitted(action, target, wheres[0], self._policies)
-            if admitted is Tri.NO:
+            if admitted.answer is Tri.NO:
                 return None
-            if admitted is Tri.MAYBE:
-                gate = PathAssumption(AssumptionKind.GATE, target.address, _RESOURCE_POLICY_TEXT)
-                answers[0] = answers[0].under(gate)
+            if admitted.set_aside:
+                answers[0] = replace(answers[0], set_aside=admitted.set_aside)
+            if admitted.answer is Tri.MAYBE:
+                # The statements, policies and attachments it rests on, each by name
+                for because in admitted.because:
+                    answers[0] = answers[0].under(because)
                 # One the input states and that could not be read is among the reasons
                 unread = tuple(
                     Unread(UnreadKind.RESOURCE_POLICY, policy)
@@ -1051,7 +1056,8 @@ class RoleReaches:
         resting: tuple[PathAssumption, ...] = ()
         if certainty is ReachCertainty.CONDITIONAL:
             resting = tuple(dict.fromkeys(assumptions))
-        return Held(capability, target, certainty, scope, _unique(evidence), resting, unread)
+        aside = tuple(dict.fromkeys(entry for answer in answers for entry in answer.set_aside))
+        return Held(capability, target, certainty, scope, _unique(evidence), resting, unread, aside)
 
     def _trust(self, asked: _Asked, target: Target, service: str) -> _Answer | None:
         """Whether the role that is passed trusts the service; None when it does not."""
@@ -1205,29 +1211,24 @@ class RoleReaches:
     ) -> PolicyValue | None:
         """The one resource the input does not create that ``name-??????`` names; else None.
 
-        ``stem`` is the pattern up to its first wildcard. The pattern is that and the
-        question marks for the characters AWS adds, and nothing else; the stem ends in
-        the hyphen they follow, is the start of the ARN of a resource of the kind
-        (the stem and a sample of those characters is one, as ``external_kind`` reads a
-        literal ARN: ``Questions.names`` does not rule it out), and the
-        pattern is confined to the resource whose ARN is the stem and those characters
-        (``Questions.confined_to``, which reads them from ``suffix_segment``). A
-        pattern that was confined to a node already is about that node. The resource
-        is returned as the pattern writes it, which is its one name.
+        ``stem`` is the pattern as ``_one_outside`` read it, up to its first wildcard.
+        The stem ends in the hyphen that the characters AWS adds follow, is the start
+        of the ARN of a resource of the kind (the stem and a sample of those characters
+        is one, as ``external_kind`` reads a literal ARN: ``Questions.names`` does not
+        rule it out), and the pattern is confined to the resource whose ARN is the stem
+        and those characters (``Questions.confined_to``, which reads them from
+        ``suffix_segment``). That the pattern is the stem and one question mark for
+        each of those characters, and nothing else, is the rule of ``confined_to`` for
+        a secret, and it is not checked twice. A pattern that was confined to a node
+        already is about that node. The resource is returned as the pattern writes it,
+        which is its one name.
         """
         if pattern in asked.confined:
             return None
-        read = asked.questions.read(pattern)
-        if read.segments[: len(stem) - 1] != stem[:-1]:
-            return None
-        last = read.segments[-1]
         head = stem[-1]
-        if not (
-            isinstance(last, Known)
-            and isinstance(head, Known)
-            and head.text.endswith("-")
-            and last.text == head.text + "?" * GENERATED_SUFFIX_LENGTH
-        ):
+        if not (isinstance(head, Known) and head.text.endswith("-")):
+            # Without the hyphen the question marks stand for it as well, and no secret
+            # has a name that is the stem: the pattern is a glob over others
             return None
         sample = PolicyValue.of(*stem, "x" * GENERATED_SUFFIX_LENGTH)
         if self._node_spelled(sample) or (

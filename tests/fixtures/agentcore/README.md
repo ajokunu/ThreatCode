@@ -108,6 +108,7 @@ The number of path findings in CloudFormation, both templates alike, and from th
 | `lambda_target_modify` | 1 | 1 |
 | `passrole_privesc` | 1 | 1 |
 | `permissions_boundary` | 6 | 10 |
+| `resource_policy_deny` | 7 | 10 |
 | `runtime_exec` | 1 | 0 |
 | `scoped_roles` | 0 | 0 |
 | `shared_wildcard_role` | 10 | 10 |
@@ -246,6 +247,17 @@ It must produce one path: the agent runs a command in the harness, takes its rol
 The path is conditional in both dialects: that the command action works against a harness ARN rests on one write-up, which the catalog keeps as an open point.
 It must not produce a path from the harness to its own secret, nor a finding for calling models, nor the path as definite.
 Mirrors fact `research.beyondtrust.existing-resource-permissions` and fact `cfn.harness.shape`.
+
+## `resource_policy_deny`
+
+Two agents whose roles may read any secret, any object, any table and any image, beside resources whose resource policies take some of that away.
+A secret denies everyone, a second secret denies the analyst agent's role by reference, a bucket denies every request from outside one VPC endpoint, a table denies everyone, a repository's policy only allows, and one bucket has no policy.
+In CloudFormation it must produce seven paths: the reporter agent reads the second secret, both agents read the bucket without a policy and pull the images, all definite, and both read the bucket that denies requests from outside the endpoint, conditional on that Deny, whose statement the hop names.
+It must not produce a path to the sealed secret or the table, nor the analyst agent reading the second secret.
+The two roles state their names, which is what shows that a Deny naming one of them is not about the other.
+In Terraform the plan creates the stack, so all ten paths are conditional: there the Deny names the analyst role by its ARN as text in an account the plan does not show, and the table's policy is a `jsonencode` over the table's ARN, which is known only after apply.
+The fixture holds nothing that cannot be read; `tests/test_agentcore/test_access_resource_policies.py` makes the repository's policy unreadable in each form and holds the scan to exit code 3.
+It mirrors no published source; it is a control for the rule that a Deny of a resource policy is read for every kind of target that can carry one.
 
 ## `deployed_stack`
 

@@ -32,6 +32,7 @@ import functools
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Protocol
 
 from threatcode.agentcore import capabilities, model, snapshots, tc_facts
@@ -45,6 +46,7 @@ from threatcode.iam.policy import Known, PolicyValue, Segment, Unresolved
 from threatcode.iam.roles import RoleAssembly, RolePolicy, ValuePosition
 from threatcode.ir import values as ir
 from threatcode.models.threat import AssumptionKind, PathAssumption
+from threatcode.parsers.cloudformation import _cfn_to_terraform_type
 
 if TYPE_CHECKING:
     from threatcode.agentcore.access import Capability, CapabilityCatalog
@@ -71,6 +73,7 @@ __all__ = [
     "AttachedPolicies",
     "EmptyCatalog",
     "ForwardedTo",
+    "MaybeAttached",
     "NodeArns",
     "RoleArns",
     "arn_format_of",
@@ -990,24 +993,29 @@ def open_gateway_targets(graph: InfraGraph, gateway: str) -> tuple[ForwardedTo, 
 # -- Resource policies -------------------------------------------------------------------------
 
 _RUNTIME_ENDPOINT: Final = model.Kind.RUNTIME_ENDPOINT.value
+# The kinds that carry the resource policy of an AgentCore resource; one on an endpoint
+# governs its runtime (fact aws.resource-policy.supported-resources)
+_AGENTCORE_CARRIERS: Final = frozenset({RUNTIME, GATEWAY, model.Kind.MEMORY.value})
 
 
 @dataclass(frozen=True)
 class AttachedPolicies:
-    """The resource policies of a graph, by the node each is attached to.
+    """The resource policies of a graph, by the node each is or may be attached to.
 
-    ``by_target`` holds, by node address, the policies attached to the node: to the
-    node itself, and for a runtime also to one of its endpoints. ``anywhere`` are the
-    policies whose attachment the input does not settle: each may be attached to any
-    resource that can carry one. ``pin_operators`` and ``pin_key`` describe the one
-    Deny with a condition that is read (``access_iam.CallerPin``). ``unreadable`` are
-    the labels of the policies whose document the input states and that could not be
-    read (``RolePolicy.stated``): a hop that is conditional on one of them leaves
-    the role that takes it not evaluated in full.
+    ``by_target`` holds, by node address, the policies attached to the node for
+    certain: to the node itself, and for a runtime also to one of its endpoints.
+    ``maybe`` holds those that may be attached to it and may not: a policy whose
+    attachment the input does not settle may be attached to any node of its service
+    that can carry one, and one that the input creates only under a condition may be
+    absent. ``pin_operators`` and ``pin_key`` describe the one Deny with a condition
+    that is read (``access_iam.CallerPin``). ``unreadable`` are the labels of the
+    policies whose document the input states and that could not be read
+    (``RolePolicy.stated``): a hop that is conditional on one of them leaves the role
+    that takes it not evaluated in full.
     """
 
     by_target: Mapping[str, tuple[RolePolicy, ...]]
-    anywhere: tuple[RolePolicy, ...] = ()
+    maybe: Mapping[str, tuple[MaybeAttached, ...]] = MappingProxyType({})
     pin_operators: tuple[str, ...] = ()
     pin_key: str = ""
     unreadable: frozenset[str] = frozenset()
@@ -1015,53 +1023,256 @@ class AttachedPolicies:
     def of(self, address: str) -> tuple[RolePolicy, ...]:
         return self.by_target.get(address, ())
 
+    def maybe_on(self, address: str) -> tuple[MaybeAttached, ...]:
+        return self.maybe.get(address, ())
+
     def unreadable_on(self, address: str) -> tuple[RolePolicy, ...]:
         """The policies on a node, or maybe on it, that the input states unreadably."""
+        maybe = tuple(found.policy for found in self.maybe_on(address))
         return tuple(
-            policy
-            for policy in (*self.of(address), *self.anywhere)
-            if policy.label in self.unreadable
+            policy for policy in (*self.of(address), *maybe) if policy.label in self.unreadable
         )
 
 
-def resource_policies(graph: InfraGraph) -> AttachedPolicies:
-    """Read every resource policy of a graph, with what it is attached to.
+@dataclass(frozen=True)
+class MaybeAttached:
+    """A resource policy that may be attached to a node, and why it may not be.
 
-    Where a resource policy is, which fact says what it is attached to, which property
-    holds its document and what a caller pin looks like is what the capability catalog
-    says (``capabilities.RESOURCE_POLICY``). The document is read as the role assembly
-    reads every policy document (``threatcode.iam.assembly.read_policy``): one that
-    cannot be read is opaque, never one that says nothing, and says whether the input
-    holds it.
+    ``why`` is what a hop that the policy would take away rests on: that the policy is
+    not attached to the node after all.
+    """
+
+    policy: RolePolicy
+    why: PathAssumption
+
+
+def _unattached(policy: RolePolicy) -> PathAssumption:
+    return PathAssumption(
+        AssumptionKind.LIMITED_BY,
+        policy.label,
+        "The input does not settle what this resource policy is attached to; it would "
+        "deny the request if it is attached to the target.",
+    )
+
+
+def _absent(policy: RolePolicy, holder: InfraNode) -> PathAssumption:
+    condition = f"the condition {holder.condition}" if holder.condition else "a condition"
+    return PathAssumption(
+        AssumptionKind.LIMITED_BY,
+        policy.label,
+        f"{holder.id} is created only when {condition} of the template holds; the resource "
+        "policy would deny the request where it is.",
+    )
+
+
+class _Attachments:
+    """The resource policies of a graph as they are found, for ``AttachedPolicies``."""
+
+    def __init__(self) -> None:
+        self.certain: dict[str, list[RolePolicy]] = {}
+        self.maybe: dict[str, list[MaybeAttached]] = {}
+        self.unreadable: set[str] = set()
+
+    def add(
+        self,
+        policy: RolePolicy,
+        holder: InfraNode,
+        certain: Sequence[str],
+        maybe: Sequence[str],
+    ) -> None:
+        """A policy held by ``holder``, attached to ``certain`` and maybe to ``maybe``."""
+        if policy.stated:
+            self.unreadable.add(policy.label)
+        if holder.existence is not ir.Certainty.DEFINITE:
+            # The policy is there only where a condition of the template holds
+            absent = MaybeAttached(policy, _absent(policy, holder))
+            for address in (*certain, *maybe):
+                self.maybe.setdefault(address, []).append(absent)
+            return
+        for address in certain:
+            self.certain.setdefault(address, []).append(policy)
+        for address in maybe:
+            self.maybe.setdefault(address, []).append(MaybeAttached(policy, _unattached(policy)))
+
+    def result(self) -> AttachedPolicies:
+        pin = capabilities.RESOURCE_POLICY
+        return AttachedPolicies(
+            {key: tuple(found) for key, found in self.certain.items()},
+            MappingProxyType({key: tuple(found) for key, found in self.maybe.items()}),
+            pin.caller_pin_operators,
+            pin.caller_pin_key,
+            frozenset(self.unreadable),
+        )
+
+
+def _agentcore_policies(graph: InfraGraph, found: _Attachments) -> None:
+    """The resource policies of AgentCore resources (``capabilities.RESOURCE_POLICY``).
+
+    What each is attached to is the reference fact ``attached_by``: a policy on an
+    endpoint governs the calls that go to its runtime through it. One whose fact names
+    no node may be attached to every node that can carry one.
     """
     described = capabilities.RESOURCE_POLICY
     dialect = _dialect(graph).value
     paths = [path for written, _, path in described.document if written == dialect]
+    if not paths:
+        return
     nodes = graph.nodes
-    by_target: dict[str, list[RolePolicy]] = {}
-    anywhere: list[RolePolicy] = []
-    unreadable: set[str] = set()
-    for address, node in sorted(nodes.items()):
-        if kind_of(node) != described.kind.value or not paths:
+    carriers = [
+        address for address, node in sorted(nodes.items()) if kind_of(node) in _AGENTCORE_CARRIERS
+    ]
+    for _, node in sorted(nodes.items()):
+        if kind_of(node) != described.kind.value:
             continue
         policy = iam_assembly.read_policy(node, tuple(paths[0].split(".")), graph)
-        if policy.stated:
-            unreadable.add(policy.label)
         attached = facts_of(node).get(described.attached_by)
         target = nodes.get(attached) if isinstance(attached, str) else None
         if target is not None and kind_of(target) == _RUNTIME_ENDPOINT:
-            # A policy on an endpoint governs the calls that go to its runtime through it
             runtime = facts_of(target).get(RUNTIME)
             target = nodes.get(runtime) if isinstance(runtime, str) else None
         if target is None:
-            anywhere.append(policy)
+            found.add(policy, node, (), carriers)
         else:
-            by_target.setdefault(target.id, []).append(policy)
-    attached_to = {key: tuple(found) for key, found in by_target.items()}
-    return AttachedPolicies(
-        attached_to,
-        tuple(anywhere),
-        described.caller_pin_operators,
-        described.caller_pin_key,
-        frozenset(unreadable),
+            found.add(policy, node, (target.id,), ())
+
+
+def _holder_type(holder: capabilities.PolicyHolder) -> str:
+    """The resource type a node that holds a policy of ``holder`` carries."""
+    if holder.dialect == tc_facts.Dialect.CLOUDFORMATION.value:
+        return _cfn_to_terraform_type(holder.type_name)
+    return holder.type_name
+
+
+def _target_type(target: capabilities.Target, dialect: str) -> str:
+    """The resource type a node of a catalog target carries in a dialect."""
+    if dialect == tc_facts.Dialect.CLOUDFORMATION.value:
+        return _cfn_to_terraform_type(target.cloudformation_type)
+    return target.terraform_type
+
+
+def _is_another(node: InfraNode, path: str, candidate: InfraNode, graph: InfraGraph) -> bool:
+    """Whether the property of a policy that names its target names another node for certain.
+
+    A reference to another node of the input is that node. Known text is another
+    resource where the candidate states its name and the text is no ARN and not that
+    name, or states its ARN and the text is not that ARN: a bucket name is unique, and
+    so is the name of a secret, a repository or a table in its account and region.
+    Anything else (a parameter, an import, an ARN where only the name is stated, a
+    candidate whose name AWS makes) may name the candidate.
+    """
+    value = node.attribute(tuple(path.split(".")))
+    if not isinstance(value, ir.Scalar):
+        return False
+    converted = iam_roles.policy_value(value, graph, ValuePosition.OTHER)
+    if len(converted.value.segments) != 1:
+        return False
+    segment = converted.value.segments[0]
+    if isinstance(segment, Known):
+        text = segment.text
+        if not text or "*" in text or "?" in text:
+            return False
+        named: set[str] = set()
+        for name in _name_properties(candidate.resource_type):
+            stated = candidate.attribute((name,))
+            if isinstance(stated, ir.Scalar) and stated.text:
+                named.add(stated.text)
+        if text.startswith("arn:"):
+            row = identity.plan_identity(candidate.resource_type)
+            arns = {
+                found.text
+                for name, canonical in (row.attributes if row is not None else ())
+                if canonical == iam_roles.ARN
+                for found in (candidate.attribute((name,)),)
+                if isinstance(found, ir.Scalar) and found.text
+            }
+            return bool(arns) and text not in arns
+        return bool(named) and text not in named
+    referred = iam_roles.split_node_reference(segment.ref)
+    return referred is not None and referred[0] != candidate.id and referred[0] in graph.nodes
+
+
+def _holds_no_policy(value: ir.Value | None) -> bool:
+    """Whether the policy property of a target shows that the input sets no policy there.
+
+    It is not set, or it is empty text, or the provider computes it in a plan whose
+    configuration does not assign it (``UnknownReason.COMPUTED``): that value is the
+    policy the resource has once it exists, which another resource of the input or
+    something outside it may set, and it is no document of the input. What the
+    configuration assigns and the plan leaves unknown is a document of the input that
+    cannot be read.
+    """
+    if value is None:
+        return True
+    if not isinstance(value, ir.Scalar):
+        return False
+    if value.text == "":
+        return True
+    return bool(value.segments) and all(
+        isinstance(segment, ir.Unknown) and segment.reason is ir.UnknownReason.COMPUTED
+        for segment in value.segments
     )
+
+
+def _service_policies(graph: InfraGraph, found: _Attachments) -> None:
+    """The resource policies of the other services (``capabilities.SERVICE_POLICIES``).
+
+    A policy written on the target itself is attached to it. One written as a resource
+    of its own is attached to the node its ``names_target`` property names, the way a
+    gateway target names its gateway (``_names``); where that property may name
+    several nodes of the service, or none the input settles, it may be attached to
+    each of them. One that names a resource outside the input is outside what a scan
+    sees.
+    """
+    dialect = _dialect(graph).value
+    nodes = graph.nodes
+    for described in capabilities.SERVICE_POLICIES:
+        target_types = {_target_type(target, dialect) for target in described.targets}
+        carriers = [node for _, node in sorted(nodes.items()) if node.resource_type in target_types]
+        if not carriers:
+            continue
+        for holder in described.holders:
+            if holder.dialect != dialect:
+                continue
+            held_by = _holder_type(holder)
+            attribute = tuple(holder.document.split("."))
+            for _, node in sorted(nodes.items()):
+                if node.resource_type != held_by:
+                    continue
+                if not holder.names_target:
+                    if _holds_no_policy(node.attribute(attribute)):
+                        continue
+                    policy = iam_assembly.read_policy(node, attribute, graph)
+                    found.add(policy, node, (node.id,), ())
+                    continue
+                policy = iam_assembly.read_policy(node, attribute, graph)
+                certain: list[str] = []
+                maybe: list[str] = []
+                for carrier in carriers:
+                    if _names(node, (holder.names_target,), carrier, graph) is not None:
+                        certain.append(carrier.id)
+                    elif not _is_another(node, holder.names_target, carrier, graph):
+                        maybe.append(carrier.id)
+                if len(certain) > 1:
+                    # One policy is attached to one resource: the input does not say which
+                    certain, maybe = [], [*certain, *maybe]
+                elif certain:
+                    maybe = []
+                found.add(policy, node, certain, maybe)
+
+
+def resource_policies(graph: InfraGraph) -> AttachedPolicies:
+    """Read every resource policy of a graph, with what it is or may be attached to.
+
+    Where a resource policy is, which fact or property says what it is attached to,
+    which property holds its document and what a caller pin looks like is what the
+    capability catalog says (``capabilities.RESOURCE_POLICY`` for AgentCore resources,
+    ``capabilities.SERVICE_POLICIES`` for the others). The document is read as the role
+    assembly reads every policy document (``threatcode.iam.assembly.read_policy``): one
+    that cannot be read is opaque, never one that says nothing, and says whether the
+    input holds it. A policy on a resource the input does not hold, or one the service
+    attaches by default, is not in the input and is not guessed.
+    """
+    found = _Attachments()
+    _agentcore_policies(graph, found)
+    _service_policies(graph, found)
+    return found.result()

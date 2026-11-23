@@ -791,7 +791,8 @@ class TestTheResourcePolicyOfATarget:
         path = self.invoke(scan(self.stack(self.deny(Condition=named))))
 
         assert path is not None and path.certainty.value == "conditional"
-        assert (AssumptionKind.GATE, "Ledger") in rests_on(path)
+        # The statement it rests on is named, not only the target
+        assert rests_on(path) == {(AssumptionKind.LIMITED_BY, "LedgerPolicy#Policy.Statement.0")}
 
     def test_a_pin_is_not_decided_for_a_role_whose_name_is_generated(self) -> None:
         stack = self.stack(self.deny(Condition=self.PIN))
@@ -807,7 +808,7 @@ class TestTheResourcePolicyOfATarget:
         path = self.invoke(scan(self.stack(self.deny(Condition=condition))))
 
         assert path is not None and path.certainty.value == "conditional"
-        assert (AssumptionKind.GATE, "Ledger") in rests_on(path)
+        assert rests_on(path) == {(AssumptionKind.LIMITED_BY, "LedgerPolicy#Policy.Statement.0")}
 
     def test_a_policy_that_cannot_be_read_may_deny(self) -> None:
         stack = self.stack(self.deny())
@@ -817,7 +818,7 @@ class TestTheResourcePolicyOfATarget:
 
         path = self.invoke(report)
         assert path is not None and path.certainty.value == "conditional"
-        assert (AssumptionKind.GATE, "Ledger") in rests_on(path)
+        assert rests_on(path) == {(AssumptionKind.LIMITED_BY, "LedgerPolicy#Policy")}
 
     def test_a_policy_on_an_endpoint_governs_its_runtime(self) -> None:
         endpoint = {
@@ -839,6 +840,19 @@ class TestTheResourcePolicyOfATarget:
 
         path = self.invoke(report)
         assert path is not None and path.certainty.value == "conditional"
+        assert rests_on(path) == {(AssumptionKind.LIMITED_BY, "LedgerPolicy#Policy")}
+        (texts,) = {entry.text for hop in path.hops for entry in hop.assumptions}
+        assert "does not settle what this resource policy is attached to" in texts
+
+    def test_a_policy_that_allows_attached_to_what_the_input_does_not_settle_changes_nothing(
+        self,
+    ) -> None:
+        allows = {"Effect": "Allow", "Principal": "*", "Action": INVOKE, "Resource": "*"}
+        stack = self.stack(allows, on={"Ref": "SomeArn"})
+
+        path = self.invoke(scan(stack, Parameters={"SomeArn": {"Type": "String"}}))
+
+        assert path is not None and path.certainty.value == "definite"
 
     def test_a_policy_on_another_runtime_is_about_that_runtime(self) -> None:
         attached = {"Fn::GetAtt": ["Caller", "AgentRuntimeArn"]}

@@ -115,12 +115,14 @@ A hop exists when the grants hold and no gate says no:
   per entry (``own_targets``), not from a fact of the target. Another runtime, harness
   or gateway is never the entry's own, so changing one is never self-modification.
 - ``Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER``: the resource policies attached to the
-  target (``access_adapters.resource_policies``) can take away what the role's own
-  policies allow. A Deny that applies for certain closes the hop; one that may apply,
-  a document that cannot be read and a policy whose attachment the input does not
-  settle make it conditional (``access_iam.Questions.admitted``). What a resource
-  policy allows on its own, to a role whose identity policies allow nothing, is not
-  asked.
+  target (``access_adapters.resource_policies``: those of AgentCore resources and of
+  buckets, secrets, repositories and tables) can take away what the role's own
+  policies allow. A Deny that applies for certain closes the hop; one that may apply
+  and a document that cannot be read make it conditional, and so does a policy whose
+  attachment the input does not settle, or that exists only under a condition, where
+  it would deny the request (``access_iam.Questions.admitted``). The hop names each
+  statement or policy it rests on. What a resource policy allows on its own, to a
+  role whose identity policies allow nothing, is not asked.
 
 A target that exists only under a condition of the template is reached conditionally
 (``access_adapters.while_it_exists``), and an entry that exists only under one is a

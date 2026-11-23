@@ -85,6 +85,7 @@ from threatcode.iam.roles import (
 from threatcode.models.threat import (
     AssumptionKind,
     BoundaryEvidence,
+    DenySetAside,
     GrantEvidence,
     PathAssumption,
     PolicyProvenance,
@@ -98,6 +99,8 @@ __all__ = [
     "GENERATED_SUFFIX",
     "GENERATED_SUFFIX_LENGTH",
     "ROLE_STEP_BUDGET",
+    "SECURE_TRANSPORT",
+    "Admission",
     "CallerPin",
     "Cited",
     "LimitExceeded",
@@ -108,6 +111,7 @@ __all__ = [
     "StatedArns",
     "StepBudget",
     "account_of",
+    "applies_only_without_tls",
     "in_own_account",
     "other_account",
     "proposed_assumptions",
@@ -1007,6 +1011,104 @@ def _with_the_suffix(
 
 
 # -- The caller pin of a resource policy -------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Admission:
+    """Whether the resource policies of a target let a role make a request of it.
+
+    ``because`` names what a ``MAYBE`` rests on: each Deny statement that may apply,
+    each document that could not be read, each policy that would deny the request and
+    may not be attached to the target. It is empty for ``YES`` and ``NO``.
+    ``set_aside`` names the Deny statements that apply only to requests not sent over
+    TLS (``applies_only_without_tls``), which take nothing away and are no assumption.
+    """
+
+    answer: iam.Tri
+    because: tuple[PathAssumption, ...] = ()
+    set_aside: tuple[DenySetAside, ...] = ()
+
+
+# The IAM User Guide, "AWS global condition context keys", aws:SecureTransport (read
+# 2026-11-22, docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-keys.html
+# #condition-keys-securetransport): "Use this key to check whether the request was sent
+# using TLS. The request context returns true or false." and "Availability - This key is
+# always included in the request context." Data type Boolean, single-valued.
+# AWS's own answers, recorded in tests/fixtures/iam_oracle (stream IAM-4), for the
+# enforceSSL Deny on a bucket policy beside an identity Allow, with the key true, false
+# and absent: secure-transport-bucket-bool-true, -false, -none (allowed, explicitDeny,
+# allowed); secure-transport-bucket-bool-if-exists-true, -false, -none (allowed,
+# explicitDeny, explicitDeny); secure-transport-bucket-bool-json-false-true, -false,
+# -none (allowed, explicitDeny, allowed); secure-transport-bucket-bool-inverted-true,
+# -false, -none (explicitDeny, allowed, allowed). A request sent over TLS is allowed
+# under Bool and BoolIfExists with the value false, and the inverted Deny applies to it.
+SECURE_TRANSPORT: Final = "aws:securetransport"
+_WITHOUT_TLS: Final = (
+    "This Deny applies only to requests that are not sent over TLS, which the caller "
+    "avoids: whoever controls the agent sends the request over TLS, as the AWS SDK does."
+)
+
+
+def applies_only_without_tls(statement: Statement) -> bool:
+    """Whether a statement is a Deny that applies only to requests not sent over TLS.
+
+    The shape is matched exactly and nothing wider: a Deny whose ``Condition`` holds one
+    operator, ``Bool`` or ``BoolIfExists`` (no set qualifier), with one key,
+    ``aws:SecureTransport`` in any case, and one value, false (the boolean or the text
+    in any case). The key is always in the request context, so ``IfExists`` changes
+    nothing, and the caller chooses whether a request is sent over TLS: whoever controls
+    the agent sends it over TLS, and the Deny applies to no such request. Anything else,
+    the value true included (not every service accepts a request without TLS), is left
+    to the evaluator, which reads a Deny with a condition as one that may apply.
+    """
+    if statement.effect is not iam.Effect.DENY or statement.assumed:
+        return False
+    if statement.condition_unresolved or len(statement.conditions) != 1:
+        return False
+    (clause,) = statement.conditions
+    if clause.qualifier or clause.base_operator != "bool":
+        return False
+    if clause.key.lower() != SECURE_TRANSPORT or len(clause.values) != 1:
+        return False
+    text = clause.values[0].text
+    return text is not None and text.lower() == "false"
+
+
+def _without_tls(policy: str, index: int, statement: Statement) -> DenySetAside:
+    return DenySetAside(policy, index, _WITHOUT_TLS, statement.sid)
+
+
+def _limiting(decision: iam.Decision | None, positions: Sequence[int]) -> tuple[int, ...]:
+    """The statements of a resource policy that limit an answer, by their position.
+
+    ``positions`` gives the position in the document of each statement the evaluator
+    was given, in order: the evaluator numbers what it was given.
+    """
+    found: list[int] = []
+    for grant in decision.grants if decision is not None else ():
+        for ref in grant.limited_by:
+            if ref.slot is iam.PolicySlot.RESOURCE and ref.index is not None:
+                if ref.index < len(positions):
+                    found.append(positions[ref.index])
+    return tuple(dict.fromkeys(found))
+
+
+def _may_deny(policy: str, index: int | None) -> PathAssumption:
+    """A Deny of a resource policy that may apply to the request."""
+    if index is None:
+        text = "A Deny statement of the resource policy may apply to the request."
+    else:
+        text = "This Deny statement of the resource policy may apply to the request."
+    return PathAssumption(AssumptionKind.LIMITED_BY, _statement_label(policy, index), text)
+
+
+def _unreadable(policy: RolePolicy) -> PathAssumption:
+    """A resource policy that could not be read, which may deny the request."""
+    return PathAssumption(
+        AssumptionKind.LIMITED_BY,
+        policy.label,
+        "The resource policy could not be read; it may deny the request.",
+    )
 
 
 @dataclass(frozen=True)
@@ -1921,13 +2023,19 @@ class Questions:
         node: str = "",
         parents: frozenset[str] = frozenset(),
         under: bool = False,
-    ) -> iam.Tri:
+        maybe: Sequence[tuple[RolePolicy, PathAssumption]] = (),
+    ) -> Admission:
         """Whether the resource policies of a resource let the role use ``action`` on it.
 
         ``policies`` are the documents attached to the resource, each given to the
-        evaluator as the policy on the resource. ``YES`` when none of them takes the
-        request away; ``NO`` when one denies it for certain; ``MAYBE`` when that
-        cannot be told: a document that could not be read, a Deny that may apply.
+        evaluator as the policy on the resource; ``maybe`` are those that may be
+        attached to it and may not, each with why it may not
+        (``access_adapters.AttachedPolicies``). ``YES``
+        when none of them takes the request away; ``NO`` when one that is attached
+        denies it for certain; ``MAYBE`` when that cannot be told: a document that
+        could not be read, a Deny that may apply, a policy that would deny it and may
+        not be attached. A ``MAYBE`` names each statement or policy it rests on
+        (``Admission.because``).
 
         The evaluator reads every Deny with a condition as one that may apply, for the
         role the condition lets in and for every other role alike. One such Deny is
@@ -1940,47 +2048,95 @@ class Questions:
         What a resource policy allows on its own is not asked here: the answer is only
         about what it takes away from what the role's own policies allow.
         """
-        if not policies:
-            return iam.Tri.YES
+        if not policies and not maybe:
+            return Admission(iam.Tri.YES)
         asked = self._about(node, parents, under)
         view = self._view(role).view(asked)
         base = self._decision(role, view, action, resource, budget)
         allowed = _RANK[base.certainty] if base is not None else 0
-        answer = iam.Tri.YES
+        because: list[PathAssumption] = []
+        set_aside: list[DenySetAside] = []
         for policy in policies:
-            document = policy.document
-            if not isinstance(document, Policy):
-                answer = iam.Tri.MAYBE
+            found = self._one_policy(role, view, action, resource, policy, pin, budget, allowed)
+            if found.answer is iam.Tri.NO:
+                return found
+            because.extend(found.because)
+            set_aside.extend(found.set_aside)
+        for policy, why in maybe:
+            found = self._one_policy(role, view, action, resource, policy, pin, budget, allowed)
+            set_aside.extend(found.set_aside)
+            if found.answer is iam.Tri.YES:
                 continue
-            kept: list[Statement] = []
-            for statement in document.statements:
-                state = pin.applies_to(statement, role.arn, self._texts, budget)
-                if state is None:
-                    kept.append(statement)
-                    continue
-                if state is iam.Tri.NO:
-                    continue  # the pin lets this role in: it changes nothing for it
-                # Whether the statement covers this action on this resource at all is
-                # asked of the evaluator, of the statement without its condition
-                bare = replace(statement, conditions=(), condition_unresolved=False)
-                only = Policy((bare,), document.version, document.source)
-                covered = self._decision(role, view, action, resource, budget, resource_policy=only)
-                now = _RANK[covered.certainty] if covered is not None else 0
-                if now >= allowed:
-                    continue  # the Deny is about something else
-                if now == 0 and state is iam.Tri.YES:
-                    return iam.Tri.NO
-                answer = iam.Tri.MAYBE
-            rest = Policy(tuple(kept), document.version, document.source) if kept else None
-            if rest is None:
+            # It would or may take the request away, and it may not be attached here
+            because.extend((*found.because, why))
+        aside = tuple(dict.fromkeys(set_aside))
+        if not because:
+            return Admission(iam.Tri.YES, set_aside=aside)
+        return Admission(iam.Tri.MAYBE, tuple(dict.fromkeys(because)), aside)
+
+    def _one_policy(
+        self,
+        role: RoleModel,
+        view: _View,
+        action: str,
+        resource: PolicyValue,
+        policy: RolePolicy,
+        pin: CallerPin,
+        budget: StepBudget,
+        allowed: int,
+    ) -> Admission:
+        """What one resource policy takes away from what the role's own policies allow.
+
+        ``allowed`` is the rank of what they allow (``_RANK``). The statements a
+        ``MAYBE`` rests on are named by the position the document gives them.
+        """
+        document = policy.document
+        if not isinstance(document, Policy):
+            return Admission(iam.Tri.MAYBE, (_unreadable(policy),))
+        because: list[PathAssumption] = []
+        set_aside: list[DenySetAside] = []
+        kept: list[Statement] = []
+        original: list[int] = []
+        for index, statement in enumerate(document.statements):
+            if applies_only_without_tls(statement):
+                # Set aside before the evaluator is asked: it applies to no request
+                # the caller sends, and the hop names it without resting on it
+                set_aside.append(_without_tls(policy.label, index, statement))
                 continue
+            state = pin.applies_to(statement, role.arn, self._texts, budget)
+            if state is None:
+                kept.append(statement)
+                original.append(index)
+                continue
+            if state is iam.Tri.NO:
+                continue  # the pin lets this role in: it changes nothing for it
+            # Whether the statement covers this action on this resource at all is
+            # asked of the evaluator, of the statement without its condition
+            bare = replace(statement, conditions=(), condition_unresolved=False)
+            only = Policy((bare,), document.version, document.source)
+            covered = self._decision(role, view, action, resource, budget, resource_policy=only)
+            now = _RANK[covered.certainty] if covered is not None else 0
+            if now == 0 and allowed and state is iam.Tri.YES:
+                return Admission(iam.Tri.NO)
+            if now < allowed or _limiting(covered, (index,)):
+                because.append(_may_deny(policy.label, index))
+            # Otherwise the Deny is about something else
+        if kept:
+            rest = Policy(tuple(kept), document.version, document.source)
             decided = self._decision(role, view, action, resource, budget, resource_policy=rest)
             now = _RANK[decided.certainty] if decided is not None else 0
             if now == 0 and allowed:
-                return iam.Tri.NO
-            if now < allowed:
-                answer = iam.Tri.MAYBE
-        return answer
+                return Admission(iam.Tri.NO)
+            # A Deny that may apply lowers the answer, or limits one that is conditional
+            # already for another reason: either way it is named
+            named = [_may_deny(policy.label, index) for index in _limiting(decided, original)]
+            if now < allowed and not named:
+                named.append(_may_deny(policy.label, None))
+            because.extend(named)
+        aside = tuple(set_aside)
+        if not because:
+            return Admission(iam.Tri.YES, set_aside=aside)
+        return Admission(iam.Tri.MAYBE, tuple(dict.fromkeys(because)), aside)
 
     def allowed_but_for_trust(
         self,

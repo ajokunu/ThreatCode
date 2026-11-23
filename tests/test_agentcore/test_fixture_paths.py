@@ -80,6 +80,7 @@ PATH_COUNTS: dict[str, tuple[int, int]] = {
     "lambda_target_modify": (1, 1),
     "passrole_privesc": (1, 1),
     "permissions_boundary": (6, 10),
+    "resource_policy_deny": (7, 10),
     "runtime_exec": (1, 0),
     "scoped_roles": (0, 0),
     "shared_wildcard_role": (10, 10),
@@ -206,8 +207,8 @@ def test_the_number_of_paths_is_the_one_written_here(name: str) -> None:
 
 def test_every_fixture_has_a_count() -> None:
     assert sorted(PATH_COUNTS) == sorted(NAMES)
-    assert sum(cloudformation for cloudformation, _ in PATH_COUNTS.values()) == 44
-    assert sum(terraform for _, terraform in PATH_COUNTS.values()) == 46
+    assert sum(cloudformation for cloudformation, _ in PATH_COUNTS.values()) == 51
+    assert sum(terraform for _, terraform in PATH_COUNTS.values()) == 56
 
 
 @pytest.mark.parametrize("name", NAMES)

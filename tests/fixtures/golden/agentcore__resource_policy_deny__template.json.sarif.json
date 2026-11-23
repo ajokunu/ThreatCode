@@ -1,0 +1,2006 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "SM_NO_ROTATION",
+              "name": "SecretsManagerSecretWithoutRotation",
+              "shortDescription": {
+                "text": "Secrets Manager secret without rotation"
+              },
+              "fullDescription": {
+                "text": "The secret does not have automatic rotation configured. Stale secrets increase the window of compromise."
+              },
+              "help": {
+                "text": "Enable automatic rotation with an appropriate Lambda function.",
+                "markdown": "**Mitigation**: Enable automatic rotation with an appropriate Lambda function."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1528"
+                ]
+              }
+            },
+            {
+              "id": "SM_NO_KMS_KEY",
+              "name": "SecretsManagerSecretWithoutCustomKmsKey",
+              "shortDescription": {
+                "text": "Secrets Manager secret without custom KMS key"
+              },
+              "fullDescription": {
+                "text": "The secret uses the default AWS-managed encryption key instead of a customer-managed KMS key for encryption."
+              },
+              "help": {
+                "text": "Specify a customer-managed KMS key for secret encryption.",
+                "markdown": "**Mitigation**: Specify a customer-managed KMS key for secret encryption."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1530"
+                ]
+              }
+            },
+            {
+              "id": "SM_NO_RESOURCE_POLICY",
+              "name": "SecretsManagerSecretWithoutResourcePolicy",
+              "shortDescription": {
+                "text": "Secrets Manager secret without resource policy"
+              },
+              "fullDescription": {
+                "text": "The secret does not have a resource-based policy attached. Without a policy, access is governed only by IAM identity policies."
+              },
+              "help": {
+                "text": "Attach a resource-based policy to restrict secret access.",
+                "markdown": "**Mitigation**: Attach a resource-based policy to restrict secret access."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/rule",
+                  "mitre/T1078"
+                ]
+              }
+            },
+            {
+              "id": "S3_NO_ENCRYPTION",
+              "name": "S3BucketWithoutServerSideEncryption",
+              "shortDescription": {
+                "text": "S3 bucket without server-side encryption"
+              },
+              "fullDescription": {
+                "text": "The S3 bucket does not have server-side encryption configured. Data at rest may be accessible if storage media is compromised."
+              },
+              "help": {
+                "text": "Enable server-side encryption using AES-256 (SSE-S3) or AWS KMS (SSE-KMS) via aws_s3_bucket_server_side_encryption_configuration.",
+                "markdown": "**Mitigation**: Enable server-side encryption using AES-256 (SSE-S3) or AWS KMS (SSE-KMS) via aws_s3_bucket_server_side_encryption_configuration."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1530"
+                ]
+              }
+            },
+            {
+              "id": "S3_NO_VERSIONING",
+              "name": "S3BucketWithoutVersioning",
+              "shortDescription": {
+                "text": "S3 bucket without versioning"
+              },
+              "fullDescription": {
+                "text": "The S3 bucket does not have versioning enabled. Without versioning, deleted or overwritten objects cannot be recovered, and tampering is harder to detect."
+              },
+              "help": {
+                "text": "Enable bucket versioning via aws_s3_bucket_versioning resource to protect against accidental deletion and enable audit trails.",
+                "markdown": "**Mitigation**: Enable bucket versioning via aws_s3_bucket_versioning resource to protect against accidental deletion and enable audit trails."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule",
+                  "mitre/T1485"
+                ]
+              }
+            },
+            {
+              "id": "S3_NO_LOGGING",
+              "name": "S3BucketWithoutAccessLogging",
+              "shortDescription": {
+                "text": "S3 bucket without access logging"
+              },
+              "fullDescription": {
+                "text": "The S3 bucket does not have access logging configured. Without logging, unauthorized access attempts cannot be detected and actions cannot be attributed to specific actors."
+              },
+              "help": {
+                "text": "Enable server access logging via aws_s3_bucket_logging resource, directing logs to a separate dedicated logging bucket.",
+                "markdown": "**Mitigation**: Enable server access logging via aws_s3_bucket_logging resource, directing logs to a separate dedicated logging bucket."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/repudiation",
+                  "source/rule",
+                  "mitre/T1562.008"
+                ]
+              }
+            },
+            {
+              "id": "DYNAMODB_NO_ENCRYPTION",
+              "name": "DynamodbTableWithoutEncryption",
+              "shortDescription": {
+                "text": "DynamoDB table without encryption"
+              },
+              "fullDescription": {
+                "text": "The DynamoDB table does not use KMS encryption."
+              },
+              "help": {
+                "text": "Enable server-side encryption with KMS.",
+                "markdown": "**Mitigation**: Enable server-side encryption with KMS."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1530"
+                ]
+              }
+            },
+            {
+              "id": "DYNAMODB_NO_PITR",
+              "name": "DynamodbWithoutPointInTimeRecovery",
+              "shortDescription": {
+                "text": "DynamoDB without point-in-time recovery"
+              },
+              "fullDescription": {
+                "text": "Point-in-time recovery is not enabled for the DynamoDB table."
+              },
+              "help": {
+                "text": "Enable point-in-time recovery.",
+                "markdown": "**Mitigation**: Enable point-in-time recovery."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/denial_of_service",
+                  "source/rule",
+                  "mitre/T1485"
+                ]
+              }
+            },
+            {
+              "id": "DYNAMODB_NO_AUTOSCALING",
+              "name": "DynamodbWithoutAutoScaling",
+              "shortDescription": {
+                "text": "DynamoDB without auto scaling"
+              },
+              "fullDescription": {
+                "text": "The DynamoDB table does not have auto scaling configured."
+              },
+              "help": {
+                "text": "Configure auto scaling or use PAY_PER_REQUEST billing.",
+                "markdown": "**Mitigation**: Configure auto scaling or use PAY_PER_REQUEST billing."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/denial_of_service",
+                  "source/rule",
+                  "mitre/T1499"
+                ]
+              }
+            },
+            {
+              "id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+              "name": "AgentcoreRuntimeInPublicNetworkMode",
+              "shortDescription": {
+                "text": "AgentCore runtime in PUBLIC network mode"
+              },
+              "fullDescription": {
+                "text": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads."
+              },
+              "help": {
+                "text": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.",
+                "markdown": "**Mitigation**: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1567",
+                  "owasp-agentic-top-10/ASI01"
+                ]
+              }
+            },
+            {
+              "id": "AGENTCORE_PATH_DATA_READ",
+              "name": "AgentAttackPathDataRead",
+              "shortDescription": {
+                "text": "Agent attack path: data read"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (data read). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/path",
+                  "mitre/T1530",
+                  "owasp-agentic-top-10/ASI03"
+                ]
+              }
+            },
+            {
+              "id": "AGENTCORE_PATH_IMAGE_PULL",
+              "name": "AgentAttackPathImagePull",
+              "shortDescription": {
+                "text": "Agent attack path: image pull"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (image pull). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/path",
+                  "mitre/T1530",
+                  "owasp-agentic-top-10/ASI04",
+                  "owasp-agentic-top-10/ASI03"
+                ]
+              }
+            },
+            {
+              "id": "AGENTCORE_PATH_SECRETS_READ",
+              "name": "AgentAttackPathSecretsRead",
+              "shortDescription": {
+                "text": "Agent attack path: secrets read"
+              },
+              "fullDescription": {
+                "text": "An agent that is taken to be prompt-injected, or a gateway that anyone can call, reaches a resource that is not its own and can use it (secrets read). Each result names the agent, the target and the hops between them, with the IAM statement that allows each hop."
+              },
+              "help": {
+                "text": "Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own.",
+                "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/path",
+                  "mitre/T1555.006",
+                  "owasp-agentic-top-10/ASI03"
+                ]
+              }
+            },
+            {
+              "id": "AGENTCORE_UNSCOPED_DATA_READ",
+              "name": "UnscopedGrantOnAnAgentRoleDataRead",
+              "shortDescription": {
+                "text": "Unscoped grant on an agent role: data read"
+              },
+              "fullDescription": {
+                "text": "A role an agent acts with allows a capability (data read) on resources the grant does not name, so the agent reaches every such resource. Each result names the role, the agents that act with it and the statements."
+              },
+              "help": {
+                "text": "Name the resources the role needs in place of a wildcard.",
+                "markdown": "**Mitigation**: Name the resources the role needs in place of a wildcard."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/path",
+                  "mitre/T1530",
+                  "owasp-agentic-top-10/ASI03"
+                ]
+              }
+            },
+            {
+              "id": "AGENTCORE_UNSCOPED_IMAGE_PULL",
+              "name": "UnscopedGrantOnAnAgentRoleImagePull",
+              "shortDescription": {
+                "text": "Unscoped grant on an agent role: image pull"
+              },
+              "fullDescription": {
+                "text": "A role an agent acts with allows a capability (image pull) on resources the grant does not name, so the agent reaches every such resource. Each result names the role, the agents that act with it and the statements."
+              },
+              "help": {
+                "text": "Name the resources the role needs in place of a wildcard.",
+                "markdown": "**Mitigation**: Name the resources the role needs in place of a wildcard."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/path",
+                  "mitre/T1530",
+                  "owasp-agentic-top-10/ASI04",
+                  "owasp-agentic-top-10/ASI03"
+                ]
+              }
+            },
+            {
+              "id": "AGENTCORE_UNSCOPED_SECRETS_READ",
+              "name": "UnscopedGrantOnAnAgentRoleSecretsRead",
+              "shortDescription": {
+                "text": "Unscoped grant on an agent role: secrets read"
+              },
+              "fullDescription": {
+                "text": "A role an agent acts with allows a capability (secrets read) on resources the grant does not name, so the agent reaches every such resource. Each result names the role, the agents that act with it and the statements."
+              },
+              "help": {
+                "text": "Name the resources the role needs in place of a wildcard.",
+                "markdown": "**Mitigation**: Name the resources the role needs in place of a wildcard."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/elevation_of_privilege",
+                  "source/path",
+                  "mitre/T1555.006",
+                  "owasp-agentic-top-10/ASI03"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "SM_NO_ROTATION",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Secrets Manager secret without rotation\n\nThe secret does not have automatic rotation configured. Stale secrets increase the window of compromise.\n\nResource: SealedCredentials9D4A2B71 (aws_secretsmanager_secret)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "SealedCredentials9D4A2B71",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "SealedCredentials9D4A2B71",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_secretsmanager_secret"
+          }
+        },
+        {
+          "ruleId": "SM_NO_KMS_KEY",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Secrets Manager secret without custom KMS key\n\nThe secret uses the default AWS-managed encryption key instead of a customer-managed KMS key for encryption.\n\nResource: SealedCredentials9D4A2B71 (aws_secretsmanager_secret)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "SealedCredentials9D4A2B71",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "SealedCredentials9D4A2B71",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_secretsmanager_secret"
+          }
+        },
+        {
+          "ruleId": "SM_NO_RESOURCE_POLICY",
+          "ruleIndex": 2,
+          "level": "note",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Secrets Manager secret without resource policy\n\nThe secret does not have a resource-based policy attached. Without a policy, access is governed only by IAM identity policies.\n\nResource: SealedCredentials9D4A2B71 (aws_secretsmanager_secret)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "SealedCredentials9D4A2B71",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "SealedCredentials9D4A2B71",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_secretsmanager_secret"
+          }
+        },
+        {
+          "ruleId": "SM_NO_ROTATION",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Secrets Manager secret without rotation\n\nThe secret does not have automatic rotation configured. Stale secrets increase the window of compromise.\n\nResource: PayrollCredentials7B2F4D19 (aws_secretsmanager_secret)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "PayrollCredentials7B2F4D19",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "PayrollCredentials7B2F4D19",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_secretsmanager_secret"
+          }
+        },
+        {
+          "ruleId": "SM_NO_KMS_KEY",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Secrets Manager secret without custom KMS key\n\nThe secret uses the default AWS-managed encryption key instead of a customer-managed KMS key for encryption.\n\nResource: PayrollCredentials7B2F4D19 (aws_secretsmanager_secret)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "PayrollCredentials7B2F4D19",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "PayrollCredentials7B2F4D19",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_secretsmanager_secret"
+          }
+        },
+        {
+          "ruleId": "SM_NO_RESOURCE_POLICY",
+          "ruleIndex": 2,
+          "level": "note",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Secrets Manager secret without resource policy\n\nThe secret does not have a resource-based policy attached. Without a policy, access is governed only by IAM identity policies.\n\nResource: PayrollCredentials7B2F4D19 (aws_secretsmanager_secret)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "PayrollCredentials7B2F4D19",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "PayrollCredentials7B2F4D19",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "elevation_of_privilege",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_secretsmanager_secret"
+          }
+        },
+        {
+          "ruleId": "S3_NO_ENCRYPTION",
+          "ruleIndex": 3,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] S3 bucket without server-side encryption\n\nThe S3 bucket does not have server-side encryption configured. Data at rest may be accessible if storage media is compromised.\n\nResource: ArchiveBucket5C9D1E27 (aws_s3_bucket)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "ArchiveBucket5C9D1E27",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ArchiveBucket5C9D1E27",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket"
+          }
+        },
+        {
+          "ruleId": "S3_NO_VERSIONING",
+          "ruleIndex": 4,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] S3 bucket without versioning\n\nThe S3 bucket does not have versioning enabled. Without versioning, deleted or overwritten objects cannot be recovered, and tampering is harder to detect.\n\nResource: ArchiveBucket5C9D1E27 (aws_s3_bucket)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "ArchiveBucket5C9D1E27",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ArchiveBucket5C9D1E27",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket"
+          }
+        },
+        {
+          "ruleId": "S3_NO_LOGGING",
+          "ruleIndex": 5,
+          "level": "warning",
+          "message": {
+            "text": "[REPUDIATION] S3 bucket without access logging\n\nThe S3 bucket does not have access logging configured. Without logging, unauthorized access attempts cannot be detected and actions cannot be attributed to specific actors.\n\nResource: ArchiveBucket5C9D1E27 (aws_s3_bucket)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "ArchiveBucket5C9D1E27",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ArchiveBucket5C9D1E27",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket"
+          }
+        },
+        {
+          "ruleId": "S3_NO_ENCRYPTION",
+          "ruleIndex": 3,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] S3 bucket without server-side encryption\n\nThe S3 bucket does not have server-side encryption configured. Data at rest may be accessible if storage media is compromised.\n\nResource: ArchiveBucketPolicy0A4F7B62 (aws_s3_bucket_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "ArchiveBucketPolicy0A4F7B62",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ArchiveBucketPolicy0A4F7B62",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket_policy"
+          }
+        },
+        {
+          "ruleId": "S3_NO_VERSIONING",
+          "ruleIndex": 4,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] S3 bucket without versioning\n\nThe S3 bucket does not have versioning enabled. Without versioning, deleted or overwritten objects cannot be recovered, and tampering is harder to detect.\n\nResource: ArchiveBucketPolicy0A4F7B62 (aws_s3_bucket_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "ArchiveBucketPolicy0A4F7B62",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ArchiveBucketPolicy0A4F7B62",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket_policy"
+          }
+        },
+        {
+          "ruleId": "S3_NO_LOGGING",
+          "ruleIndex": 5,
+          "level": "warning",
+          "message": {
+            "text": "[REPUDIATION] S3 bucket without access logging\n\nThe S3 bucket does not have access logging configured. Without logging, unauthorized access attempts cannot be detected and actions cannot be attributed to specific actors.\n\nResource: ArchiveBucketPolicy0A4F7B62 (aws_s3_bucket_policy)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "ArchiveBucketPolicy0A4F7B62",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ArchiveBucketPolicy0A4F7B62",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket_policy"
+          }
+        },
+        {
+          "ruleId": "S3_NO_ENCRYPTION",
+          "ruleIndex": 3,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] S3 bucket without server-side encryption\n\nThe S3 bucket does not have server-side encryption configured. Data at rest may be accessible if storage media is compromised.\n\nResource: ReportsBucketE2B8C4D6 (aws_s3_bucket)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "ReportsBucketE2B8C4D6",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ReportsBucketE2B8C4D6",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket"
+          }
+        },
+        {
+          "ruleId": "S3_NO_VERSIONING",
+          "ruleIndex": 4,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] S3 bucket without versioning\n\nThe S3 bucket does not have versioning enabled. Without versioning, deleted or overwritten objects cannot be recovered, and tampering is harder to detect.\n\nResource: ReportsBucketE2B8C4D6 (aws_s3_bucket)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "ReportsBucketE2B8C4D6",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ReportsBucketE2B8C4D6",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket"
+          }
+        },
+        {
+          "ruleId": "S3_NO_LOGGING",
+          "ruleIndex": 5,
+          "level": "warning",
+          "message": {
+            "text": "[REPUDIATION] S3 bucket without access logging\n\nThe S3 bucket does not have access logging configured. Without logging, unauthorized access attempts cannot be detected and actions cannot be attributed to specific actors.\n\nResource: ReportsBucketE2B8C4D6 (aws_s3_bucket)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "ReportsBucketE2B8C4D6",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ReportsBucketE2B8C4D6",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket"
+          }
+        },
+        {
+          "ruleId": "DYNAMODB_NO_ENCRYPTION",
+          "ruleIndex": 6,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] DynamoDB table without encryption\n\nThe DynamoDB table does not use KMS encryption.\n\nResource: OrdersTable8C3B5F20 (aws_dynamodb_table)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "OrdersTable8C3B5F20",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "OrdersTable8C3B5F20",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_dynamodb_table"
+          }
+        },
+        {
+          "ruleId": "DYNAMODB_NO_PITR",
+          "ruleIndex": 7,
+          "level": "warning",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] DynamoDB without point-in-time recovery\n\nPoint-in-time recovery is not enabled for the DynamoDB table.\n\nResource: OrdersTable8C3B5F20 (aws_dynamodb_table)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "OrdersTable8C3B5F20",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "OrdersTable8C3B5F20",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_dynamodb_table"
+          }
+        },
+        {
+          "ruleId": "DYNAMODB_NO_AUTOSCALING",
+          "ruleIndex": 8,
+          "level": "note",
+          "message": {
+            "text": "[DENIAL_OF_SERVICE] DynamoDB without auto scaling\n\nThe DynamoDB table does not have auto scaling configured.\n\nResource: OrdersTable8C3B5F20 (aws_dynamodb_table)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "OrdersTable8C3B5F20",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "OrdersTable8C3B5F20",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "denial_of_service",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_dynamodb_table"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 9,
+          "level": "note",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] AgentCore runtime in PUBLIC network mode\n\nA hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.\n\nResource: AnalystAgentRuntime2A7C5E91 (aws_bedrockagentcore_agent_runtime)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AnalystAgentRuntime2A7C5E91",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AnalystAgentRuntime2A7C5E91",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 9,
+          "level": "note",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] AgentCore runtime in PUBLIC network mode\n\nA hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.\n\nResource: ReporterAgentRuntime6E3B0D48 (aws_bedrockagentcore_agent_runtime)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "ReporterAgentRuntime6E3B0D48",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ReporterAgentRuntime6E3B0D48",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_DATA_READ",
+          "ruleIndex": 10,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Agent reaches a resource that is not its own (data.read)\n\nAnalystAgentRuntime2A7C5E91 is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on ReportsBucketE2B8C4D6, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. AnalystAgentRuntime2A7C5E91 -> ReportsBucketE2B8C4D6: data.read (access, definite), allowed by s3:GetObject on * (statement 1 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument).\n\nResource: AnalystAgentRuntime2A7C5E91 (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AnalystAgentRuntime2A7C5E91",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AnalystAgentRuntime2A7C5E91",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "entry": "AnalystAgentRuntime2A7C5E91",
+            "target": "ReportsBucketE2B8C4D6",
+            "capability": "data.read",
+            "certainty": "definite"
+          },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "17a3314a77674511:1"
+          },
+          "codeFlows": [
+            {
+              "message": {
+                "text": "AnalystAgentRuntime2A7C5E91 reaches ReportsBucketE2B8C4D6 in 1 hop (data.read, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "fullyQualifiedName": "AnalystAgentRuntime2A7C5E91",
+                            "kind": "resource"
+                          }
+                        ],
+                        "message": {
+                          "text": "Entry: taken to be under the control of an attacker"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "fullyQualifiedName": "ReportsBucketE2B8C4D6",
+                            "kind": "resource"
+                          }
+                        ],
+                        "message": {
+                          "text": "access: data.read on ReportsBucketE2B8C4D6 (definite; allowed by s3:GetObject)"
+                        }
+                      },
+                      "kinds": [
+                        "access"
+                      ],
+                      "executionOrder": 1,
+                      "properties": {
+                        "source": "AnalystAgentRuntime2A7C5E91",
+                        "destination": "ReportsBucketE2B8C4D6",
+                        "kind": "access",
+                        "capability": "data.read",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "AnalystAgentRole4C2E9A17",
+                            "policy": "AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 1,
+                            "sid": "ReadAnyData",
+                            "action": "s3:GetObject",
+                            "resource": "*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_IMAGE_PULL",
+          "ruleIndex": 11,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Agent reaches a resource that is not its own (image.pull)\n\nAnalystAgentRuntime2A7C5E91 is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on SharedImagesRepository4D7E1A93, which is not its own. Pull another agent's container image, with its code and whatever is baked in. Hops: 1. AnalystAgentRuntime2A7C5E91 -> SharedImagesRepository4D7E1A93: image.pull (access, definite), allowed by ecr:BatchGetImage on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument); ecr:GetAuthorizationToken on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument).\n\nResource: AnalystAgentRuntime2A7C5E91 (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AnalystAgentRuntime2A7C5E91",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AnalystAgentRuntime2A7C5E91",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "entry": "AnalystAgentRuntime2A7C5E91",
+            "target": "SharedImagesRepository4D7E1A93",
+            "capability": "image.pull",
+            "certainty": "definite"
+          },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "0309649387397d80:1"
+          },
+          "codeFlows": [
+            {
+              "message": {
+                "text": "AnalystAgentRuntime2A7C5E91 reaches SharedImagesRepository4D7E1A93 in 1 hop (image.pull, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "fullyQualifiedName": "AnalystAgentRuntime2A7C5E91",
+                            "kind": "resource"
+                          }
+                        ],
+                        "message": {
+                          "text": "Entry: taken to be under the control of an attacker"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "fullyQualifiedName": "SharedImagesRepository4D7E1A93",
+                            "kind": "resource"
+                          }
+                        ],
+                        "message": {
+                          "text": "access: image.pull on SharedImagesRepository4D7E1A93 (definite; allowed by ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:GetAuthorizationToken)"
+                        }
+                      },
+                      "kinds": [
+                        "access"
+                      ],
+                      "executionOrder": 1,
+                      "properties": {
+                        "source": "AnalystAgentRuntime2A7C5E91",
+                        "destination": "SharedImagesRepository4D7E1A93",
+                        "kind": "access",
+                        "capability": "image.pull",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "AnalystAgentRole4C2E9A17",
+                            "policy": "AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 2,
+                            "sid": "PullAnyImage",
+                            "action": "ecr:BatchGetImage",
+                            "resource": "*",
+                            "assumptions": []
+                          },
+                          {
+                            "role": "AnalystAgentRole4C2E9A17",
+                            "policy": "AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 2,
+                            "sid": "PullAnyImage",
+                            "action": "ecr:GetDownloadUrlForLayer",
+                            "resource": "*",
+                            "assumptions": []
+                          },
+                          {
+                            "role": "AnalystAgentRole4C2E9A17",
+                            "policy": "AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 2,
+                            "sid": "PullAnyImage",
+                            "action": "ecr:GetAuthorizationToken",
+                            "resource": "*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_DATA_READ",
+          "ruleIndex": 10,
+          "level": "note",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Agent reaches a resource that is not its own (data.read)\n\nAnalystAgentRuntime2A7C5E91 is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on ArchiveBucket5C9D1E27, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. AnalystAgentRuntime2A7C5E91 -> ArchiveBucket5C9D1E27: data.read (access, conditional), allowed by s3:GetObject on * (statement 1 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument). It holds if: This Deny statement of the resource policy may apply to the request.\n\nResource: AnalystAgentRuntime2A7C5E91 (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AnalystAgentRuntime2A7C5E91",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AnalystAgentRuntime2A7C5E91",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "path",
+            "confidence": 0.6,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "entry": "AnalystAgentRuntime2A7C5E91",
+            "target": "ArchiveBucket5C9D1E27",
+            "capability": "data.read",
+            "certainty": "conditional"
+          },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "70fe8d8bec74121b:1"
+          },
+          "codeFlows": [
+            {
+              "message": {
+                "text": "AnalystAgentRuntime2A7C5E91 reaches ArchiveBucket5C9D1E27 in 1 hop (data.read, conditional)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "fullyQualifiedName": "AnalystAgentRuntime2A7C5E91",
+                            "kind": "resource"
+                          }
+                        ],
+                        "message": {
+                          "text": "Entry: taken to be under the control of an attacker"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "fullyQualifiedName": "ArchiveBucket5C9D1E27",
+                            "kind": "resource"
+                          }
+                        ],
+                        "message": {
+                          "text": "access: data.read on ArchiveBucket5C9D1E27 (conditional; allowed by s3:GetObject)"
+                        }
+                      },
+                      "kinds": [
+                        "access"
+                      ],
+                      "executionOrder": 1,
+                      "properties": {
+                        "source": "AnalystAgentRuntime2A7C5E91",
+                        "destination": "ArchiveBucket5C9D1E27",
+                        "kind": "access",
+                        "capability": "data.read",
+                        "certainty": "conditional",
+                        "evidence": [
+                          {
+                            "role": "AnalystAgentRole4C2E9A17",
+                            "policy": "AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 1,
+                            "sid": "ReadAnyData",
+                            "action": "s3:GetObject",
+                            "resource": "*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": [
+                          {
+                            "kind": "limited_by",
+                            "subject": "ArchiveBucketPolicy0A4F7B62#PolicyDocument.Statement.0",
+                            "text": "This Deny statement of the resource policy may apply to the request."
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_SECRETS_READ",
+          "ruleIndex": 12,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Agent reaches a resource that is not its own (secrets.read)\n\nReporterAgentRuntime6E3B0D48 is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on PayrollCredentials7B2F4D19, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. ReporterAgentRuntime6E3B0D48 -> PayrollCredentials7B2F4D19: secrets.read (access, definite), allowed by secretsmanager:GetSecretValue on * (statement 0 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument).\n\nResource: ReporterAgentRuntime6E3B0D48 (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "ReporterAgentRuntime6E3B0D48",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ReporterAgentRuntime6E3B0D48",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "entry": "ReporterAgentRuntime6E3B0D48",
+            "target": "PayrollCredentials7B2F4D19",
+            "capability": "secrets.read",
+            "certainty": "definite"
+          },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "1ab34d79d4174235:1"
+          },
+          "codeFlows": [
+            {
+              "message": {
+                "text": "ReporterAgentRuntime6E3B0D48 reaches PayrollCredentials7B2F4D19 in 1 hop (secrets.read, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "fullyQualifiedName": "ReporterAgentRuntime6E3B0D48",
+                            "kind": "resource"
+                          }
+                        ],
+                        "message": {
+                          "text": "Entry: taken to be under the control of an attacker"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "fullyQualifiedName": "PayrollCredentials7B2F4D19",
+                            "kind": "resource"
+                          }
+                        ],
+                        "message": {
+                          "text": "access: secrets.read on PayrollCredentials7B2F4D19 (definite; allowed by secretsmanager:GetSecretValue)"
+                        }
+                      },
+                      "kinds": [
+                        "access"
+                      ],
+                      "executionOrder": 1,
+                      "properties": {
+                        "source": "ReporterAgentRuntime6E3B0D48",
+                        "destination": "PayrollCredentials7B2F4D19",
+                        "kind": "access",
+                        "capability": "secrets.read",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "ReporterAgentRole8B1D3F60",
+                            "policy": "ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 0,
+                            "sid": "ReadAnySecret",
+                            "action": "secretsmanager:GetSecretValue",
+                            "resource": "*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_DATA_READ",
+          "ruleIndex": 10,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Agent reaches a resource that is not its own (data.read)\n\nReporterAgentRuntime6E3B0D48 is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on ReportsBucketE2B8C4D6, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. ReporterAgentRuntime6E3B0D48 -> ReportsBucketE2B8C4D6: data.read (access, definite), allowed by s3:GetObject on * (statement 1 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument).\n\nResource: ReporterAgentRuntime6E3B0D48 (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "ReporterAgentRuntime6E3B0D48",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ReporterAgentRuntime6E3B0D48",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "entry": "ReporterAgentRuntime6E3B0D48",
+            "target": "ReportsBucketE2B8C4D6",
+            "capability": "data.read",
+            "certainty": "definite"
+          },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "09650d7a347d950c:1"
+          },
+          "codeFlows": [
+            {
+              "message": {
+                "text": "ReporterAgentRuntime6E3B0D48 reaches ReportsBucketE2B8C4D6 in 1 hop (data.read, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "fullyQualifiedName": "ReporterAgentRuntime6E3B0D48",
+                            "kind": "resource"
+                          }
+                        ],
+                        "message": {
+                          "text": "Entry: taken to be under the control of an attacker"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "fullyQualifiedName": "ReportsBucketE2B8C4D6",
+                            "kind": "resource"
+                          }
+                        ],
+                        "message": {
+                          "text": "access: data.read on ReportsBucketE2B8C4D6 (definite; allowed by s3:GetObject)"
+                        }
+                      },
+                      "kinds": [
+                        "access"
+                      ],
+                      "executionOrder": 1,
+                      "properties": {
+                        "source": "ReporterAgentRuntime6E3B0D48",
+                        "destination": "ReportsBucketE2B8C4D6",
+                        "kind": "access",
+                        "capability": "data.read",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "ReporterAgentRole8B1D3F60",
+                            "policy": "ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 1,
+                            "sid": "ReadAnyData",
+                            "action": "s3:GetObject",
+                            "resource": "*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_IMAGE_PULL",
+          "ruleIndex": 11,
+          "level": "warning",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Agent reaches a resource that is not its own (image.pull)\n\nReporterAgentRuntime6E3B0D48 is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on SharedImagesRepository4D7E1A93, which is not its own. Pull another agent's container image, with its code and whatever is baked in. Hops: 1. ReporterAgentRuntime6E3B0D48 -> SharedImagesRepository4D7E1A93: image.pull (access, definite), allowed by ecr:BatchGetImage on * (statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on * (statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument); ecr:GetAuthorizationToken on * (statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument).\n\nResource: ReporterAgentRuntime6E3B0D48 (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "ReporterAgentRuntime6E3B0D48",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ReporterAgentRuntime6E3B0D48",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "information_disclosure",
+            "source": "path",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "entry": "ReporterAgentRuntime6E3B0D48",
+            "target": "SharedImagesRepository4D7E1A93",
+            "capability": "image.pull",
+            "certainty": "definite"
+          },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "8b60cecddb7f3501:1"
+          },
+          "codeFlows": [
+            {
+              "message": {
+                "text": "ReporterAgentRuntime6E3B0D48 reaches SharedImagesRepository4D7E1A93 in 1 hop (image.pull, definite)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "fullyQualifiedName": "ReporterAgentRuntime6E3B0D48",
+                            "kind": "resource"
+                          }
+                        ],
+                        "message": {
+                          "text": "Entry: taken to be under the control of an attacker"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "fullyQualifiedName": "SharedImagesRepository4D7E1A93",
+                            "kind": "resource"
+                          }
+                        ],
+                        "message": {
+                          "text": "access: image.pull on SharedImagesRepository4D7E1A93 (definite; allowed by ecr:BatchGetImage, ecr:GetDownloadUrlForLayer, ecr:GetAuthorizationToken)"
+                        }
+                      },
+                      "kinds": [
+                        "access"
+                      ],
+                      "executionOrder": 1,
+                      "properties": {
+                        "source": "ReporterAgentRuntime6E3B0D48",
+                        "destination": "SharedImagesRepository4D7E1A93",
+                        "kind": "access",
+                        "capability": "image.pull",
+                        "certainty": "definite",
+                        "evidence": [
+                          {
+                            "role": "ReporterAgentRole8B1D3F60",
+                            "policy": "ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 2,
+                            "sid": "PullAnyImage",
+                            "action": "ecr:BatchGetImage",
+                            "resource": "*",
+                            "assumptions": []
+                          },
+                          {
+                            "role": "ReporterAgentRole8B1D3F60",
+                            "policy": "ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 2,
+                            "sid": "PullAnyImage",
+                            "action": "ecr:GetDownloadUrlForLayer",
+                            "resource": "*",
+                            "assumptions": []
+                          },
+                          {
+                            "role": "ReporterAgentRole8B1D3F60",
+                            "policy": "ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 2,
+                            "sid": "PullAnyImage",
+                            "action": "ecr:GetAuthorizationToken",
+                            "resource": "*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_PATH_DATA_READ",
+          "ruleIndex": 10,
+          "level": "note",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] Agent reaches a resource that is not its own (data.read)\n\nReporterAgentRuntime6E3B0D48 is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on ArchiveBucket5C9D1E27, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. ReporterAgentRuntime6E3B0D48 -> ArchiveBucket5C9D1E27: data.read (access, conditional), allowed by s3:GetObject on * (statement 1 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument). It holds if: This Deny statement of the resource policy may apply to the request.\n\nResource: ReporterAgentRuntime6E3B0D48 (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "ReporterAgentRuntime6E3B0D48",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ReporterAgentRuntime6E3B0D48",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "stride_category": "information_disclosure",
+            "source": "path",
+            "confidence": 0.6,
+            "resource_type": "aws_bedrockagentcore_agent_runtime",
+            "entry": "ReporterAgentRuntime6E3B0D48",
+            "target": "ArchiveBucket5C9D1E27",
+            "capability": "data.read",
+            "certainty": "conditional"
+          },
+          "partialFingerprints": {
+            "primaryLocationLineHash": "7f26eb4987b42666:1"
+          },
+          "codeFlows": [
+            {
+              "message": {
+                "text": "ReporterAgentRuntime6E3B0D48 reaches ArchiveBucket5C9D1E27 in 1 hop (data.read, conditional)"
+              },
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "fullyQualifiedName": "ReporterAgentRuntime6E3B0D48",
+                            "kind": "resource"
+                          }
+                        ],
+                        "message": {
+                          "text": "Entry: taken to be under the control of an attacker"
+                        }
+                      },
+                      "executionOrder": 0
+                    },
+                    {
+                      "location": {
+                        "logicalLocations": [
+                          {
+                            "fullyQualifiedName": "ArchiveBucket5C9D1E27",
+                            "kind": "resource"
+                          }
+                        ],
+                        "message": {
+                          "text": "access: data.read on ArchiveBucket5C9D1E27 (conditional; allowed by s3:GetObject)"
+                        }
+                      },
+                      "kinds": [
+                        "access"
+                      ],
+                      "executionOrder": 1,
+                      "properties": {
+                        "source": "ReporterAgentRuntime6E3B0D48",
+                        "destination": "ArchiveBucket5C9D1E27",
+                        "kind": "access",
+                        "capability": "data.read",
+                        "certainty": "conditional",
+                        "evidence": [
+                          {
+                            "role": "ReporterAgentRole8B1D3F60",
+                            "policy": "ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument",
+                            "provenance": "rendered",
+                            "statement_index": 1,
+                            "sid": "ReadAnyData",
+                            "action": "s3:GetObject",
+                            "resource": "*",
+                            "assumptions": []
+                          }
+                        ],
+                        "assumptions": [
+                          {
+                            "kind": "limited_by",
+                            "subject": "ArchiveBucketPolicy0A4F7B62#PolicyDocument.Statement.0",
+                            "text": "This Deny statement of the resource policy may apply to the request."
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_DATA_READ",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Role of an agent holds a grant on a wildcard (data.read)\n\nThe role AnalystAgentRole4C2E9A17 holds data.read through a grant that is not confined to named resources: s3:GetObject on * (statement 1 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument). Read objects of an S3 bucket or items of a DynamoDB table. It is the role of AnalystAgentRuntime2A7C5E91, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.\n\nResource: AnalystAgentRole4C2E9A17 (aws_iam_role)\n\nMitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AnalystAgentRole4C2E9A17",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AnalystAgentRole4C2E9A17",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "path",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_IMAGE_PULL",
+          "ruleIndex": 14,
+          "level": "warning",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Role of an agent holds a grant on a wildcard (image.pull)\n\nThe role AnalystAgentRole4C2E9A17 holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument); ecr:GetAuthorizationToken on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument). Pull another agent's container image, with its code and whatever is baked in. It is the role of AnalystAgentRuntime2A7C5E91, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.\n\nResource: AnalystAgentRole4C2E9A17 (aws_iam_role)\n\nMitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AnalystAgentRole4C2E9A17",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AnalystAgentRole4C2E9A17",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "path",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_SECRETS_READ",
+          "ruleIndex": 15,
+          "level": "error",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Role of an agent holds a grant on a wildcard (secrets.read)\n\nThe role AnalystAgentRole4C2E9A17 holds secrets.read through a grant that is not confined to named resources: secretsmanager:GetSecretValue on * (statement 0 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument). Read the value of a secret in Secrets Manager. It is the role of AnalystAgentRuntime2A7C5E91, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.\n\nResource: AnalystAgentRole4C2E9A17 (aws_iam_role)\n\nMitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AnalystAgentRole4C2E9A17",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "AnalystAgentRole4C2E9A17",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "elevation_of_privilege",
+            "source": "path",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_DATA_READ",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Role of an agent holds a grant on a wildcard (data.read)\n\nThe role ReporterAgentRole8B1D3F60 holds data.read through a grant that is not confined to named resources: s3:GetObject on * (statement 1 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument). Read objects of an S3 bucket or items of a DynamoDB table. It is the role of ReporterAgentRuntime6E3B0D48, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.\n\nResource: ReporterAgentRole8B1D3F60 (aws_iam_role)\n\nMitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "ReporterAgentRole8B1D3F60",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ReporterAgentRole8B1D3F60",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "path",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_IMAGE_PULL",
+          "ruleIndex": 14,
+          "level": "warning",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Role of an agent holds a grant on a wildcard (image.pull)\n\nThe role ReporterAgentRole8B1D3F60 holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * (statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on * (statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument); ecr:GetAuthorizationToken on * (statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument). Pull another agent's container image, with its code and whatever is baked in. It is the role of ReporterAgentRuntime6E3B0D48, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.\n\nResource: ReporterAgentRole8B1D3F60 (aws_iam_role)\n\nMitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "ReporterAgentRole8B1D3F60",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ReporterAgentRole8B1D3F60",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "elevation_of_privilege",
+            "source": "path",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_UNSCOPED_SECRETS_READ",
+          "ruleIndex": 15,
+          "level": "error",
+          "message": {
+            "text": "[ELEVATION_OF_PRIVILEGE] Role of an agent holds a grant on a wildcard (secrets.read)\n\nThe role ReporterAgentRole8B1D3F60 holds secrets.read through a grant that is not confined to named resources: secretsmanager:GetSecretValue on * (statement 0 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument). Read the value of a secret in Secrets Manager. It is the role of ReporterAgentRuntime6E3B0D48, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.\n\nResource: ReporterAgentRole8B1D3F60 (aws_iam_role)\n\nMitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "ReporterAgentRole8B1D3F60",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ReporterAgentRole8B1D3F60",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "elevation_of_privilege",
+            "source": "path",
+            "confidence": 1.0,
+            "resource_type": "aws_iam_role"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

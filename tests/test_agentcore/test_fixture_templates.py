@@ -62,6 +62,7 @@ EXPECTED = (
     "lambda_target_modify",
     "passrole_privesc",
     "permissions_boundary",
+    "resource_policy_deny",
     "runtime_exec",
     "scoped_roles",
     "shared_wildcard_role",
@@ -81,6 +82,8 @@ FREE_FORM = {
     "AWS::IAM::Role": ("AssumeRolePolicyDocument", "Policies.*.PolicyDocument"),
     "AWS::IAM::Policy": ("PolicyDocument",),
     "AWS::IAM::ManagedPolicy": ("PolicyDocument",),
+    "AWS::ECR::Repository": ("RepositoryPolicyText",),
+    "AWS::DynamoDB::Table": ("ResourcePolicy.PolicyDocument",),
 }
 
 # The types for which the fact registry cannot say what Ref returns
