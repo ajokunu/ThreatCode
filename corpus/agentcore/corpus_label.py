@@ -197,10 +197,21 @@ def render_labels(meta: Mapping[str, Any], sample: Sequence[Mapping[str, Any]]) 
     return "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in [meta, *sample])
 
 
+def write_labels(path: Path, text: str) -> None:
+    """Write a labels file, or raise ``CorpusError`` when it cannot be written."""
+    try:
+        data = text.encode("utf-8")
+        path.write_bytes(data)
+    except (OSError, UnicodeEncodeError) as error:
+        raise CorpusError(f"{path} cannot be written: {error}") from error
+
+
 def read_labels(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Read a labels file and check its shape (not yet that every finding is labelled)."""
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
+    except UnicodeDecodeError as error:
+        raise CorpusError(f"{path} is not UTF-8 text: {error}") from error
     except OSError as error:
         raise CorpusError(f"{path} cannot be read: {error}") from error
     records = []
@@ -412,12 +423,25 @@ def estimate(
                 **_interval(true, len(labels), clusters, f"{seed}:{stratum}:conservative"),
             }
             entry["if_cannot_tell_were_true"] = (true + cannot_tell) / len(labels)
-        if labels and len(by_repository) < FEW_REPOSITORIES:
-            count = len(by_repository)
-            entry["warning"] = (
-                f"the findings come from {count} {'repository' if count == 1 else 'repositories'}"
-                ": the interval says little about samples beyond them"
-            )
+        # The precision is computed from the decided findings, so the warning counts the
+        # repositories of those; a stratum with none decided has only the conservative
+        # figure, and the warning counts the repositories of all its labelled findings.
+        decided_repositories = len(
+            {
+                str(record["repository"])
+                for record in records
+                if record["label"] in (LABEL_TRUE, LABEL_FALSE)
+            }
+        )
+        entry["decided_repositories"] = decided_repositories
+        if labels:
+            count = decided_repositories if decided else len(by_repository)
+            if count < FEW_REPOSITORIES:
+                entry["warning"] = (
+                    f"the {'decided ' if decided else ''}findings come from {count} "
+                    f"{'repository' if count == 1 else 'repositories'}"
+                    ": the interval says little about samples beyond them"
+                )
         strata[stratum] = entry
     result: dict[str, Any] = {"seed": meta["seed"], "strata": strata}
     populated = {name: entry for name, entry in strata.items() if entry["population"]}
@@ -478,16 +502,26 @@ def render_estimate(result: Mapping[str, Any]) -> str:
             f"{precision:>25}  {_figure(entry.get('conservative')):>26}"
         )
         if "warning" in entry:
-            notes.append(f"{stratum}: {entry['warning']}")
+            # directly under the line it limits
+            lines.append(f"  warning, {stratum}: {entry['warning']}")
     overall = result.get("all_strata")
     if overall:
         lines.append(
-            "all strata, weighted by population: precision "
+            "all strata, weighted by population, so it stands for no single stratum: precision "
             + _figure(overall["precision"]).strip()
             + f" from {overall['decided']} decided findings, conservative "
             + _figure(overall["conservative"]).strip()
             + f" from {overall['sampled']} labelled"
         )
+        warned = [
+            name
+            for name, entry in result["strata"].items()
+            if entry["population"] and "warning" in entry
+        ]
+        if warned:
+            lines.append(
+                f"  warning: the warning under {', '.join(warned)} above limits this figure too"
+            )
     else:
         lines.append("all strata: " + str(result.get("all_strata_refused", "no figure")))
     lines += [
@@ -528,7 +562,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             cache = common.cache_from(arguments.cache)
             population = findings(load_results(manifest, cache))
             meta, drawn = draw(population, seed=arguments.seed, size=arguments.size)
-            arguments.output.write_text(render_labels(meta, drawn), encoding="utf-8")
+            write_labels(arguments.output, render_labels(meta, drawn))
             for stratum, counts in meta["strata"].items():
                 print(f"{stratum:10} {counts['sampled']:>4} of {counts['population']} findings")
             print(f"{len(drawn)} findings to label in {arguments.output}")

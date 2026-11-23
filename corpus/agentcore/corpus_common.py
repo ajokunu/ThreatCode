@@ -451,9 +451,12 @@ def parse_manifest(data: Any, path: Path = MANIFEST_PATH) -> Manifest:
 def load_manifest(path: Path = MANIFEST_PATH) -> Manifest:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         raise CorpusError(f"{path} cannot be read as JSON: {error}") from error
-    return parse_manifest(data, path)
+    try:
+        return parse_manifest(data, path)
+    except RecursionError as error:
+        raise CorpusError(f"{path.name} is nested too deeply to be checked") from error
 
 
 def render_manifest(data: Mapping[str, Any]) -> str:
