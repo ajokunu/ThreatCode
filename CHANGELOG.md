@@ -56,6 +56,8 @@
   `KEY` is a full ARN or a policy name with an optional path; a name matches the ARN a template writes with `${AWS::Partition}` and `${AWS::AccountId}`.
   The file is parsed as a policy document in the input is, an AWS managed policy is never overridden, a key that matches nothing is an error, and the evidence of every finding that rests on the document names the file.
   The lab kit's scan step passes the shipped boundary with it.
+- **`--min-severity` says in every output that it left findings out**, as Markdown already did: when the filter removed at least one finding, the JSON report has a top-level `filter` object with `min_severity` and `left_out`, SARIF has the same two values in the `properties` of the run, the details of the Bitbucket report, the description of the ATT&CK layer and a line of the diagram say how many findings below the severity are not shown, and the `misconfig` section of `fs` and `repo` has the `filter` object; a row of `agent_blast_radius` whose finding was removed has `left_out_by_filter: true`.
+  A report that no filter changed is written byte for byte as before.
 
 ### Changed
 - **Breaking: a recognized input without resources is an error**: `threatcode scan`, and `scan()` and `analyze()` in the Python API, reported "Scanned 0 resources, found 0 threats" and exited 0 for a file they recognized but found nothing in, such as a `variables.tf`, a plan that only destroys, or an MCP config with no servers. That reads like a clean result for a file that was never checked, so `threatcode scan` now exits 1 and the Python API raises `NoResourcesError`, which names the file and its format. `NoResourcesError` is a new subclass of `ParseError`, importable from `threatcode` and `threatcode.exceptions`; catch it to keep treating such an input as a pass. `threatcode fs` is unchanged, because files without resources are normal in a directory walk.
@@ -76,6 +78,8 @@
   It now says that no threats at or above the level are shown, and how many findings the filter left out; the summary line says how many attack paths it left out.
 
 ### Fixed
+- **An output path that cannot be written ended in a traceback**: `-o` with a parent that cannot be created or is a file, a directory without permission, or a name that is too long now ends in one line on stderr and exit code 2, in every command that takes `-o`.
+  The refusal of `-o` on a directory exits with 2 as well; it exited with 1.
 - **An Allow with `NotResource: "*"` was listed as a grant on every resource**: such a statement allows nothing (the recorded case `not-resource-s3-allow-03` is denied on every ARN), and it made `AGENTCORE_ROLE_USER_ID_TOKEN` fire on a role that cannot mint a token.
   It is no longer listed.
 - **Text that looks like a mention could notify someone from a Markdown report**: a token such as `@octocat` in a resource name or a rule text is now put in a code span, which stops the mention on GitHub and Bitbucket and keeps the text visible.

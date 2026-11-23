@@ -15,6 +15,7 @@ from typing import Any
 
 from threatcode.engine.mitre import TECHNIQUE_DB
 from threatcode.formatters.coverage import gap_label, gap_sentence
+from threatcode.formatters.severity_filter import SeverityFilter, active_filter
 from threatcode.models.report import ThreatReport
 from threatcode.models.threat import Severity
 
@@ -36,9 +37,18 @@ _SEVERITY_COLOR: dict[Severity, str] = {
 }
 
 
-def format_attack_navigator(report: ThreatReport, indent: int = 2) -> str:
-    """Format threat report as an ATT&CK Navigator layer JSON."""
+def format_attack_navigator(
+    report: ThreatReport, indent: int = 2, *, severity_filter: SeverityFilter | None = None
+) -> str:
+    """Format threat report as an ATT&CK Navigator layer JSON.
+
+    When a severity filter left at least one finding out, the description says how many.
+    """
     layer = _build_layer(report)
+    active = active_filter(severity_filter)
+    if active is not None:
+        # After the sentence about the gaps, which is the last of the description
+        layer["description"] = f"{layer['description']} {active.sentence()}"
     return json.dumps(layer, indent=indent, sort_keys=False)
 
 

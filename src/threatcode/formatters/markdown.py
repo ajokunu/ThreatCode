@@ -10,12 +10,12 @@ returned it; a row whose finding a severity filter left out says so, and is not
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
 from typing import Any
 
 from threatcode.formatters._utils import escape_md as _escape_md
 from threatcode.formatters._utils import escape_md_block, md_code_span
 from threatcode.formatters.coverage import gap_sentence
+from threatcode.formatters.severity_filter import SeverityFilter
 from threatcode.models.report import AgentBlastRadius, NotEvaluable, Reach, ThreatReport
 from threatcode.models.threat import (
     AttackPath,
@@ -23,7 +23,6 @@ from threatcode.models.threat import (
     PathAssumption,
     PathHop,
     ReachCertainty,
-    Severity,
     Threat,
     ThreatSource,
 )
@@ -35,18 +34,6 @@ from threatcode.models.threat import (
 _METADATA_AGENTS = "agents"
 _METADATA_EVIDENCE = "evidence"
 _METADATA_REASONS = "reasons"
-
-
-@dataclass(frozen=True)
-class SeverityFilter:
-    """The severity filter a report went through, as the report's text needs to know it.
-
-    ``minimum`` is the lowest severity kept and ``left_out`` how many findings the filter
-    dropped from the report as the engine returned it.
-    """
-
-    minimum: Severity
-    left_out: int
 
 
 def format_markdown(report: ThreatReport, *, severity_filter: SeverityFilter | None = None) -> str:

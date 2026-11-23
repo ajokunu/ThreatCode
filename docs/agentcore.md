@@ -476,6 +476,12 @@ With `--allow-unanalyzed` the second line is not written.
 The JSON of `threatcode scan` has `agent_blast_radius` and `not_evaluable` at the top level, each written only when it has content.
 The other formats carry the same content in their own shape.
 
+When `--min-severity` removed at least one finding, the Markdown, JSON, SARIF and Bitbucket reports say so, and a report that no filter changed says nothing and is written as before.
+The JSON report has a top-level object `filter` with `min_severity` and `left_out`, the number of findings removed.
+SARIF carries the same two values in the `properties` of the run, and the details of the Bitbucket report say how many findings below the severity are not shown.
+A row of `agent_blast_radius` whose finding the filter removed keeps its `threat_id` and has `left_out_by_filter` set to `true`; the key is on no other row.
+The description of the ATT&CK layer and a line above the legend of the diagram say it in the same words, and the `misconfig` section of `fs` and `repo` has the same `filter` object and the same `left_out_by_filter` on its rows.
+
 - **`fs` and `repo`.**
   The JSON of both commands has four keys in its `misconfig` section: `agent_blast_radius`, `agent_summary`, `not_evaluable` and `resources_not_evaluable`.
   `agent_blast_radius` is a list, and each block has a `source_file`.

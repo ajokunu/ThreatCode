@@ -20,6 +20,7 @@ import json
 from typing import Any
 
 from threatcode.formatters.coverage import gap_label, gap_reported, gap_sentence
+from threatcode.formatters.severity_filter import SeverityFilter, active_filter
 from threatcode.models.report import NotEvaluable, ThreatReport
 from threatcode.models.threat import Severity, Threat
 
@@ -31,21 +32,31 @@ _MAX_PATH_LINE = 500
 
 
 def format_bitbucket(
-    report: ThreatReport, indent: int = 2, *, allow_unanalyzed: bool = False
+    report: ThreatReport,
+    indent: int = 2,
+    *,
+    allow_unanalyzed: bool = False,
+    severity_filter: SeverityFilter | None = None,
 ) -> str:
     """Format as Bitbucket Code Insights JSON (report + annotations).
 
     ``allow_unanalyzed`` says that the user accepted an incomplete scan: the gaps are
-    still named, and no longer fail the report by themselves.
+    still named, and no longer fail the report by themselves. When a severity filter
+    left at least one finding out, the details say how many; the result is the one of
+    the findings that are shown, filter or not.
     """
     output = {
-        "report": _build_report(report, allow_unanalyzed=allow_unanalyzed),
+        "report": _build_report(
+            report, allow_unanalyzed=allow_unanalyzed, severity_filter=severity_filter
+        ),
         "annotations": _build_annotations(report),
     }
     return json.dumps(output, indent=indent, sort_keys=False)
 
 
-def _build_report(report: ThreatReport, *, allow_unanalyzed: bool) -> dict[str, Any]:
+def _build_report(
+    report: ThreatReport, *, allow_unanalyzed: bool, severity_filter: SeverityFilter | None
+) -> dict[str, Any]:
     """Build Code Insights report payload."""
     # An incomplete scan does not pass unless the user accepted it: what it did not
     # analyze may hold anything
@@ -53,6 +64,10 @@ def _build_report(report: ThreatReport, *, allow_unanalyzed: bool) -> dict[str, 
         t.severity in (Severity.CRITICAL, Severity.HIGH) for t in report.threats
     )
     details = f"Scanned {report.scanned_resources} resources, found {len(report.threats)} threats."
+    active = active_filter(severity_filter)
+    if active is not None:
+        # Before the list of gaps: a cut of the details drops the end of the list
+        details = f"{details} {active.sentence()}"
     data: list[dict[str, Any]] = [
         {"title": "Total Threats", "type": "NUMBER", "value": len(report.threats)},
         {"title": "Critical", "type": "NUMBER", "value": report.summary.get("critical", 0)},

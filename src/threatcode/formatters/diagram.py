@@ -25,6 +25,7 @@ from threatcode.formatters.diagram_routing import (
     route_edges,
     route_segments,
 )
+from threatcode.formatters.severity_filter import SeverityFilter, active_filter
 from threatcode.ir.edges import EdgeType
 from threatcode.ir.nodes import NodeCategory, TrustZone
 
@@ -51,6 +52,8 @@ THREAT_TABLE_HEADER_H = 28
 # The section that lists what was not evaluated: its rows, and the most it lists before a
 # last row says how many more there are
 NOT_EVALUATED_ROW_H = 20
+# The height of the line that says a severity filter left findings out
+SEVERITY_FILTER_H = 22
 NOT_EVALUATED_MAX_ROWS = 25
 MIN_LANE_H = 90
 MAX_NODES_PER_ROW = 5
@@ -216,9 +219,17 @@ def _fit(text: str, width_px: float, font_size: float) -> str:
 class DiagramRenderer:
     """Renders a threat model data flow diagram as SVG."""
 
-    def __init__(self, report: ThreatReport, graph: InfraGraph) -> None:
+    def __init__(
+        self,
+        report: ThreatReport,
+        graph: InfraGraph,
+        severity_filter: SeverityFilter | None = None,
+    ) -> None:
         self.report = report
         self.graph = graph
+        # Not None only when the filter left at least one finding out
+        self._severity_filter = active_filter(severity_filter)
+        self._severity_filter_y = 0.0
         # Layout state -- populated by _compute_layout
         self._node_positions: dict[str, tuple[float, float]] = {}
         self._zone_lanes: list[tuple[TrustZone, float, float, list[Any]]] = []
@@ -277,6 +288,8 @@ class DiagramRenderer:
         not_evaluated = self._svg_not_evaluated()
         if not_evaluated:
             parts.append(not_evaluated)
+        if self._severity_filter is not None:
+            parts.append(self._svg_severity_filter(self._severity_filter))
         parts.append(self._svg_legend())
         parts.append("</svg>")
         return "\n".join(parts)
@@ -375,6 +388,9 @@ class DiagramRenderer:
         y_cursor += threat_table_h
         self._not_evaluated_y = y_cursor
         y_cursor += not_evaluated_h
+        self._severity_filter_y = y_cursor
+        if self._severity_filter is not None:
+            y_cursor += SEVERITY_FILTER_H
         self._legend_y = y_cursor
         self._canvas_h = y_cursor + self._legend_h + CANVAS_PAD
 
@@ -1449,6 +1465,14 @@ class DiagramRenderer:
         parts.append("</g>")
         return "\n".join(parts)
 
+    def _svg_severity_filter(self, severity_filter: SeverityFilter) -> str:
+        """One line that says how many findings the severity filter left out."""
+        y = self._severity_filter_y
+        return (
+            f'<g class="severity-filter"><text x="16" y="{y + 15:.0f}" fill="#475569" '
+            f'font-size="10">{_esc(severity_filter.sentence())}</text></g>'
+        )
+
     def _svg_legend(self) -> str:
         """Render a 3-column legend with mini SVG shapes, line samples, and severity badges."""
         y = self._legend_y
@@ -1753,6 +1777,12 @@ def _quote(text: str) -> str:
     return f'"{value}"'
 
 
-def format_diagram(report: ThreatReport, graph: InfraGraph) -> str:
-    """Format a threat report + graph as an SVG data flow diagram."""
-    return DiagramRenderer(report, graph).render()
+def format_diagram(
+    report: ThreatReport, graph: InfraGraph, *, severity_filter: SeverityFilter | None = None
+) -> str:
+    """Format a threat report + graph as an SVG data flow diagram.
+
+    When a severity filter left at least one finding out, a line above the legend says
+    how many; a diagram without one is written exactly as before.
+    """
+    return DiagramRenderer(report, graph, severity_filter).render()
