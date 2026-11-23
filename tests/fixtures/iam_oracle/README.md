@@ -13,7 +13,9 @@ Nothing in the test suite talks to AWS.
   A case also carries a note, feature tags, an optional caveat and a hash of what is sent.
 - `recorded.json` holds what AWS answered for each case: a decision (`allowed`, `explicitDeny` or `implicitDeny`) per action and resource, or the error code when AWS refused the request.
   A request that AWS refuses, for example because a policy is malformed, is recorded as such and is not a failure.
-  The file was recorded on 2026-11-20: 829 requests were evaluated and 51 were refused.
+  The first 880 cases were recorded on 2026-11-20: 829 requests were evaluated and 51 were refused.
+  The 240 cases after them were added on 2026-11-22, when the evaluator began to evaluate a permissions boundary; see "The cases for the permissions boundary" below.
+  A case that is in `cases.json` and not in `recorded.json` is never skipped: `check` names it as not recorded and exits with 1, and the tests that need its answer fail until it is recorded.
 
 ## How the cases are generated
 
@@ -26,6 +28,8 @@ Most cases are hand-written tables: Allow and Deny, `NotAction`, `NotResource`, 
 The rest come from a seeded generator that is written out in the module, so the output does not depend on the Python version or on the hash seed.
 The file is byte-identical on every run, and a test compares the committed file with a fresh generation.
 `generate` prints the number of cases for each feature.
+New cases are added after every case that is recorded, so that a recording made before them stays valid: `record` asks only about what is missing.
+One run of `record` starts at most 1000 processes, and the corpus now holds more cases than that, so a recording from nothing takes two runs of the same command.
 
 ## How the answers are recorded
 
@@ -100,7 +104,8 @@ Written again by the changed script, the file is the same byte for byte.
    A caveat is not part of the content hash, so the recording stays valid.
 4. An exactness failure in which the evaluator is deliberately more careful than the simulator goes into the `EXCEPTIONS` table of the test, with a reason that cites the AWS documentation it rests on.
    A row can excuse one thing only: AWS allows a request and the evaluator keeps it possible without calling it `definite`.
-   The table has ten rows, and a row that is not needed fails.
+   The table has 27 rows, and a row that is not needed fails.
+   Eleven of them, whose case ids begin with `bounded-`, were written before their cases were recorded: each predicts that the simulator allows a request the evaluator keeps `conditional` on purpose, and a row that predicts wrongly fails as one that is not needed.
 5. A `definite` answer for a request AWS refused is a failure that no table excuses.
    The cases under a caveat for the whole case are the one place where it is not looked for, because nothing of them is compared.
    Where the refusal is a verdict on a policy, the evaluator has to find that policy unreadable too; the `REFUSALS` table of the test says which of AWS's messages are such a verdict, and a message it does not know fails.
@@ -116,7 +121,7 @@ These cases carry a caveat and are left out of the comparison in part or in whol
 - A key policy or a trust policy passed as the resource policy, and requests across accounts, are recorded and not compared ([Cross-account policy evaluation logic](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic-cross-account.html)).
 - AWS itself notes that the results of the policy simulator can differ from a live environment.
 
-The recording showed four more places, which the test handles without a caveat.
+The recording showed five more places, which the test handles without a caveat.
 
 - `NotResource`: the simulator matches the patterns of this element segment by segment, so a wildcard before the resource part does not match a colon while a colon follows it in the pattern.
   The same pattern in a `Resource` element is a glob over the whole ARN, and the User Guide defines `NotResource` as every resource except those specified ([NotResource](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_notresource.html)).
@@ -131,16 +136,45 @@ The recording showed four more places, which the test handles without a caveat.
 - A key policy whose `Resource` is `*`: the simulator refuses the request, although that is how a key policy is written.
   These five cases are under a caveat for the whole case already, so they are not compared.
   For three of them the evaluator says `definite`, because the key policy names the caller, or names its account beside an identity grant, which is what the KMS guide says allows the request.
+- A resource policy beside a permissions boundary that does not allow the request: the simulator allows what the resource policy grants to the role ARN, to the account and to everyone, and says with its answer that the boundary does not allow it.
+  The User Guide says that a grant to a role ARN is limited by an implicit deny in a permissions boundary, and exempts only a grant made directly to the user or session that makes the request ([Permissions boundaries](https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html), [enforcement code logic](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic_policy-eval-denyallow.html)).
+  The evaluator keeps such a grant possible and never certain, which takes six rows of `EXCEPTIONS` for recorded cases and nine of the rows that predict.
+  Under a boundary that allows the request the guide and the simulator agree, and the evaluator says `definite`.
 
 The last two rows of `EXCEPTIONS` are a limit of the evaluator and not of the simulator.
 Under Version 2012-10-17 AWS reads `${*}` and `${?}` as the literal characters ([Policy variables](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_variables.html)), and the simulator is right to allow the one ARN that ends in the character.
 A pattern of the evaluator cannot spell a wildcard character that stands for itself, so it leaves the variable unresolved and answers `unknown`.
 That loses exactness for such a resource and never soundness or completeness.
 
-Two things the recording cannot settle, because the simulator takes only a user, a group or a role as the caller, and no recorded case asks:
+One thing the recording cannot settle, because the simulator takes only a user, a group or a role as the caller: whether the principal `*` reaches a service that acts on its own.
 
-- whether the principal `*` reaches a service that acts on its own;
-- whether a Deny whose `Resource` pattern has a wildcard followed by a colon matches across a colon, as an Allow does.
+Two things the first recording did not ask, which are the two open points of `threatcode.iam.match`:
+
+- whether a Deny whose `Resource` pattern has a wildcard followed by a colon matches across a colon, as an Allow does;
+- whether a `NotResource` wildcard in the resource part of an ARN matches a colon that another colon follows.
+
+The cases `bounded-dynamodb-boundary-denies-across-a-colon-01` to `-03` ask the first and `bounded-not-resource-lambda-qualifier-allow` and `-deny` ask the second, each inside a permissions boundary and under a caveat on exactness, because the evaluator answers with neither reading.
+Their recorded answers are what the matcher can be settled from.
+
+## The cases for the permissions boundary
+
+The evaluator reads a permissions boundary as one more set of statements that must allow: under a boundary that allows the request for certain its answer is what it is without the boundary, `definite` included.
+The rule and its sources are in the module docstring of `src/threatcode/iam/evaluate.py`, under "The permissions boundary".
+The 240 cases whose ids begin with `bounded-` or `generated-bounded-` put that rule to AWS, on both sides of the decision:
+
+- the boundary and the identity policies both allow, or only one of them does, for every kind of resource;
+- an explicit Deny in the boundary, in the identity policies, or in both;
+- a condition in the boundary, asked without the key, with context that satisfies it and with context that does not;
+- `NotAction` and `NotResource` in the boundary;
+- resource patterns of the boundary whose wildcards have to match a colon;
+- policy variables in the boundary, under both versions of the policy language;
+- a resource policy that names the role, the account or everyone, asked as a role and as a user, beside a boundary that allows the request and beside one that does not;
+- thirty cases from a second seeded generator, each with a boundary.
+
+A case with a boundary is held to exactness like any other, unless the boundary depends on the request context.
+For the 171 plain cases among the 240 the test `TestThePermissionsBoundaryRound` writes down what the evaluator predicts before AWS has answered: 1052 probes are `definite`, so AWS has to allow them, and 1460 are outside MAY, so AWS has to deny them.
+The 44 probes in between are in the eleven cases with a predicting row of `EXCEPTIONS`.
+Of the 65 cases with a boundary in the first recording, 62 are plain: 56 are exact under the rule, and six are the recorded rows about a resource policy.
 
 ## The simulator API as it is relied on
 

@@ -10,6 +10,7 @@ import networkx as nx
 from threatcode.agentcore.normalize import TC_KEY, with_facts, without_facts
 from threatcode.exceptions import ParseError, ThreatCodeError
 from threatcode.iam.roles import RoleAssembly
+from threatcode.iam.supplied import SuppliedPolicies
 from threatcode.ir._build import unreadable_properties
 from threatcode.ir.edges import EdgeType, InfraEdge
 from threatcode.ir.nodes import (
@@ -118,11 +119,24 @@ class InfraGraph:
         # resources whose role is not among them; see threatcode.iam.roles. Filled by
         # from_parsed, and empty for a graph built by hand.
         self.roles: RoleAssembly = RoleAssembly()
+        # Documents the user supplied for managed policies the input only names, which
+        # the role pass reads; see threatcode.iam.supplied
+        self.supplied_policies: SuppliedPolicies = SuppliedPolicies()
 
     @classmethod
-    def from_parsed(cls, parsed: ParsedOutput) -> InfraGraph:
-        """Build graph from parsed IaC output."""
+    def from_parsed(
+        cls, parsed: ParsedOutput, *, managed_policies: SuppliedPolicies | None = None
+    ) -> InfraGraph:
+        """Build graph from parsed IaC output.
+
+        ``managed_policies`` are documents the user supplied for customer managed
+        policies the input names and does not define (``threatcode.iam.supplied``). A
+        key of one that matches no policy the input names raises ``SuppliedPolicyError``,
+        as do the other refusals listed there.
+        """
         graph = cls()
+        if managed_policies is not None:
+            graph.supplied_policies = managed_policies
         graph.metadata = dict(parsed.metadata)
         graph.format_type = parsed.format_type
         graph.gaps = list(parsed.gaps)
@@ -221,6 +235,8 @@ class InfraGraph:
 
         assembled = assemble(self)
         self.roles = assembled.roles
+        # A supplied document that applies to nothing is a mistake, never silence
+        self.supplied_policies.unmatched(assembled.supplied)
         for address, node in self._nodes.items():
             facts = assembled.facts.get(address)
             unresolved = node.unresolved

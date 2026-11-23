@@ -204,6 +204,10 @@ class PolicyProvenance(str, Enum):
     # A policy that exists and cannot be read. It has no statements to cite; what it
     # may allow is unknown reach.
     OPAQUE = "opaque"
+    # A customer managed policy that the input names and does not define, whose document
+    # the user supplied (``threatcode scan --managed-policy``). The user states that it
+    # is the document deployed, as the input states its own: it proves what it says.
+    SUPPLIED = "supplied"
 
     @property
     def certainty_cap(self) -> ReachCertainty:
@@ -220,6 +224,7 @@ _PROVENANCE_CAPS: Final = {
     "vendored": ReachCertainty.DEFINITE,
     "recovered_assumed": ReachCertainty.CONDITIONAL,
     "opaque": ReachCertainty.UNKNOWN,
+    "supplied": ReachCertainty.DEFINITE,
 }
 
 
@@ -273,6 +278,50 @@ class PathAssumption:
         return {"kind": self.kind.value, "subject": self.subject, "text": self.text}
 
 
+def _supplied_check(provenance: PolicyProvenance, supplied_from: str, what: str) -> None:
+    if (provenance is PolicyProvenance.SUPPLIED) is not bool(supplied_from):
+        raise ValueError(f"{what} names the file it was supplied in exactly when it was supplied")
+
+
+@dataclass(frozen=True)
+class BoundaryEvidence:
+    """The statement of a permissions boundary that lets a grant through for certain.
+
+    A role with a permissions boundary is allowed a request only when the boundary
+    allows it as well (``threatcode.iam.evaluate``, "The permissions boundary"). A grant
+    that is definite under a boundary names the Allow statement of the boundary that
+    lets it through, so that the evidence shows the boundary was read. ``policy`` is the
+    label of the boundary as ``threatcode.iam.roles.RolePolicy.label`` gives it,
+    ``provenance`` where its document comes from, ``statement_index`` the position of
+    the statement from 0 and ``sid`` its ``Sid``. ``supplied_from`` is the file the
+    document was supplied in (``PolicyProvenance.SUPPLIED``), and empty otherwise.
+    """
+
+    policy: str
+    provenance: PolicyProvenance
+    statement_index: int
+    sid: str | None = None
+    supplied_from: str = ""
+
+    def __post_init__(self) -> None:
+        if self.provenance is PolicyProvenance.OPAQUE:
+            raise ValueError("an opaque policy has no statement to cite as evidence")
+        if self.statement_index < 0:
+            raise ValueError("a statement index counts from 0")
+        _supplied_check(self.provenance, self.supplied_from, "a boundary statement")
+
+    def to_dict(self) -> dict[str, Any]:
+        found: dict[str, Any] = {
+            "policy": self.policy,
+            "provenance": self.provenance.value,
+            "statement_index": self.statement_index,
+            "sid": self.sid,
+        }
+        if self.supplied_from:
+            found["supplied_from"] = self.supplied_from
+        return found
+
+
 @dataclass(frozen=True)
 class GrantEvidence:
     """One Allow statement a hop rests on: which role, which policy, which statement.
@@ -291,6 +340,13 @@ class GrantEvidence:
     is empty for a statement without a ``Resource`` element, such as a trust
     statement. ``assumptions`` are what this grant needs to hold; a grant that is
     definite has none.
+
+    ``supplied_from`` is the file the document of the policy was supplied in
+    (``PolicyProvenance.SUPPLIED``), and empty for every other provenance.
+    ``boundary`` is the statement of the role's permissions boundary that lets the
+    grant through for certain, and None when the role has no boundary or the boundary
+    does not let it through for certain (an assumption then says so). Both keys are
+    written by ``to_dict`` only when they are set.
     """
 
     role: str
@@ -301,15 +357,18 @@ class GrantEvidence:
     resource: str
     sid: str | None = None
     assumptions: tuple[PathAssumption, ...] = ()
+    supplied_from: str = ""
+    boundary: BoundaryEvidence | None = None
 
     def __post_init__(self) -> None:
         if self.provenance is PolicyProvenance.OPAQUE:
             raise ValueError("an opaque policy has no statement to cite as evidence")
         if self.statement_index < 0:
             raise ValueError("a statement index counts from 0")
+        _supplied_check(self.provenance, self.supplied_from, "a grant")
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        found: dict[str, Any] = {
             "role": self.role,
             "policy": self.policy,
             "provenance": self.provenance.value,
@@ -319,6 +378,11 @@ class GrantEvidence:
             "resource": self.resource,
             "assumptions": [assumption.to_dict() for assumption in self.assumptions],
         }
+        if self.supplied_from:
+            found["supplied_from"] = self.supplied_from
+        if self.boundary is not None:
+            found["boundary"] = self.boundary.to_dict()
+        return found
 
 
 @dataclass(frozen=True)

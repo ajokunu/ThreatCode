@@ -372,35 +372,70 @@ class TestConditionalAllow:
 
 
 class TestPermissionsBoundary:
-    def stack(self) -> Stack:
+    """A boundary is one more set of statements that must allow (``threatcode.iam.evaluate``).
+
+    One that allows a request for certain takes nothing from it, and the evidence names
+    the statement of it that lets the grant through; one that only may allow it caps it
+    at conditional and is named as what the grant is limited by; and one that cannot
+    allow it removes it.
+    """
+
+    def stack(self, **condition: Any) -> Stack:
         boundary = [
-            allow("ecr:*", "*"),
-            allow([*MEMORY_READ, *MEMORY_WRITE], "*"),
+            allow("ecr:*", "*", **condition),
+            allow([*MEMORY_READ, *MEMORY_WRITE], "*", sid="UseMemory", **condition),
             allow("logs:*", "*"),
         ]
         return shared_wildcard_role(boundary=boundary)
 
-    def test_what_the_boundary_allows_is_conditional_and_the_rest_is_gone(self) -> None:
-        analysis = run(self.stack())
-
+    def expected(self, certainty: str) -> set[Any]:
         want = set()
         for agent, other in (("Billing", "Support"), ("Support", "Billing")):
             entry = f"{agent}Runtime"
-            want.add(direct(entry, f"{other}Memory", "access", "memory.read", "conditional"))
-            want.add(direct(entry, f"{other}Memory", "influence", "memory.write", "conditional"))
-            want.add(direct(entry, f"{other}Repo", "access", "image.pull", "conditional"))
-        assert paths_of(analysis) == want
+            want.add(direct(entry, f"{other}Memory", "access", "memory.read", certainty))
+            want.add(direct(entry, f"{other}Memory", "influence", "memory.write", certainty))
+            want.add(direct(entry, f"{other}Repo", "access", "image.pull", certainty))
+        return want
+
+    def test_what_the_boundary_allows_for_certain_is_definite_and_the_rest_is_gone(
+        self,
+    ) -> None:
+        analysis = run(self.stack())
+        assert paths_of(analysis) == self.expected("definite")
+        assert unscoped_of(analysis) == {
+            ("AgentRole", "image.pull", "definite"),
+            ("AgentRole", "memory.read", "definite"),
+            ("AgentRole", "memory.write", "definite"),
+        }
+
+    def test_the_statement_of_the_boundary_that_lets_it_through_is_named(self) -> None:
+        analysis = run(self.stack())
+        path = next(path for path in analysis.paths if path.capability == "memory.read")
+        (evidence,) = path.hops[0].evidence
+        assert evidence.assumptions == ()
+        assert evidence.boundary is not None
+        assert (evidence.boundary.policy, evidence.boundary.statement_index) == (
+            "AgentRole#PermissionsBoundary",
+            1,
+        )
+        assert evidence.boundary.sid == "UseMemory"
+
+    def test_what_the_boundary_only_may_allow_is_conditional(self) -> None:
+        analysis = run(self.stack(Condition={"Bool": {"aws:SecureTransport": "true"}}))
+        assert paths_of(analysis) == self.expected("conditional")
         assert unscoped_of(analysis) == {
             ("AgentRole", "image.pull", "conditional"),
             ("AgentRole", "memory.read", "conditional"),
             ("AgentRole", "memory.write", "conditional"),
         }
 
-    def test_the_boundary_is_named_as_what_the_grant_is_limited_by(self) -> None:
-        analysis = run(self.stack())
+    def test_the_boundary_that_only_may_allow_is_named_as_what_the_grant_is_limited_by(
+        self,
+    ) -> None:
+        analysis = run(self.stack(Condition={"Bool": {"aws:SecureTransport": "true"}}))
         path = next(path for path in analysis.paths if path.capability == "memory.read")
         (evidence,) = path.hops[0].evidence
-
+        assert evidence.boundary is None
         assert [(entry.kind, entry.subject) for entry in evidence.assumptions] == [
             (AssumptionKind.LIMITED_BY, "AgentRole#PermissionsBoundary")
         ]

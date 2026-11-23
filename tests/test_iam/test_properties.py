@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+from dataclasses import replace
 from typing import Any, NamedTuple
 
 from hypothesis import given
@@ -164,6 +165,22 @@ def grants_by_statement(policies: PolicySet) -> dict[tuple[str, Any], Certainty]
         for action in ACTIONS
         for grant in grants(policies, action)
     }
+
+
+def scopes_by_statement(policies: PolicySet) -> dict[tuple[str, Any], Grant]:
+    return {
+        (action, grant.statement): grant for action in ACTIONS for grant in grants(policies, action)
+    }
+
+
+def without_boundary(grant: Grant) -> Grant:
+    """The grant without the boundary statement it names (``Grant.boundary``)."""
+    return replace(grant, boundary=None)
+
+
+def unbounded(decision: Any) -> Any:
+    """The decision with no grant naming a boundary statement."""
+    return replace(decision, grants=tuple(map(without_boundary, decision.grants)))
 
 
 def scope_holds(grant: Grant, resource: str) -> Tri:
@@ -631,9 +648,13 @@ def naive_verdict(world: World, action: str, resource: str) -> Certainty | None:
     best = max((certainty(s) for s in identity_allows), key=RANK.__getitem__)
     capped = bool(denies)
     if world.boundary is not None:
-        if not any(s["Effect"] == "Allow" and s in hits for s in world.boundary):
+        opening = [s for s in world.boundary if s["Effect"] == "Allow" and s in hits]
+        if not opening:
             return None
-        capped = True
+        # The boundary is one more set of statements that must allow: it caps the
+        # answer unless one of its Allow statements applies for certain
+        if not any(certainty(s) is DEFINITE for s in opening):
+            capped = True
     # A cap takes a definite answer to conditional and leaves an unknown one alone
     return CONDITIONAL if capped and best is DEFINITE else best
 
@@ -648,6 +669,205 @@ class TestAgainstNaiveEvaluation:
                 action,
                 resource,
             )
+
+
+# A world that always has a boundary, and one that never has
+BOUNDED_WORLDS = st.builds(
+    World, identity=st.lists(STATEMENT_LISTS, min_size=1, max_size=2), boundary=STATEMENT_LISTS
+)
+FREE_WORLDS = st.builds(
+    World, identity=st.lists(STATEMENT_LISTS, min_size=1, max_size=2), boundary=st.none()
+)
+SESSION_ARN = f"arn:aws:sts::{ACCOUNT}:assumed-role/agent/session"
+PRINCIPALS: list[Any] = [
+    "*",
+    {"AWS": ROLE.arn.text},
+    {"AWS": ACCOUNT},
+    {"AWS": f"arn:aws:iam::{ACCOUNT}:root"},
+    {"AWS": SESSION_ARN},
+    {"AWS": f"arn:aws:iam::{ACCOUNT}:role/other"},
+    {"AWS": "999999999999"},
+    {"Service": "lambda.amazonaws.com"},
+]
+
+
+@st.composite
+def resource_statements(draw: st.DrawFn) -> dict[str, Any]:
+    """A statement of a resource policy: one of ``statements`` with someone it names."""
+    body = dict(draw(statements()))
+    if draw(st.integers(0, 5)) == 0:
+        body["NotPrincipal"] = draw(st.sampled_from(PRINCIPALS[1:]))
+    else:
+        body["Principal"] = draw(st.sampled_from(PRINCIPALS))
+    return body
+
+
+RESOURCE_POLICIES = st.lists(resource_statements(), min_size=1, max_size=3)
+
+
+def attached_verdicts(policies: PolicySet, attached: Policy) -> dict[tuple[str, str], Any]:
+    return {
+        (action, resource): decide(policies, action, resource, resource_policy=attached)
+        for action, resource in REQUESTS
+    }
+
+
+def granted_by_resource_policy(decision: Any) -> set[Any]:
+    return {
+        grant.statement for grant in decision.grants if grant.statement.slot.value == "resource"
+    }
+
+
+class TestPermissionsBoundary:
+    """A boundary is one more set of statements that must allow, and nothing else."""
+
+    @PROPERTY
+    @given(BOUNDED_WORLDS)
+    def test_decisions_under_a_boundary_equal_the_naive_evaluation(self, world: World) -> None:
+        got = verdicts(world.policies())
+        for action, resource in REQUESTS:
+            assert got[(action, resource)] is naive_verdict(world, action, resource), (
+                action,
+                resource,
+            )
+
+    @PROPERTY
+    @given(FREE_WORLDS, STATEMENT_LISTS)
+    def test_adding_a_boundary_never_widens(self, world: World, boundary: Statements) -> None:
+        before, after = world.policies(), World(world.identity, boundary).policies()
+        was, now = verdicts(before), verdicts(after)
+        for request in REQUESTS:
+            assert RANK[now[request]] <= RANK[was[request]], request
+        had, has = grants_by_statement(before), grants_by_statement(after)
+        for key, certainty in has.items():
+            assert key in had, key
+            assert RANK[certainty] <= RANK[had[key]], key
+
+    @PROPERTY
+    @given(BOUNDED_WORLDS, st.integers(0, 4))
+    def test_a_boundary_that_allows_everything_changes_nothing(
+        self, world: World, place: int
+    ) -> None:
+        # Whatever else it allows, and wherever the statement stands among the others
+        assert world.boundary is not None
+        others = [s for s in world.boundary if s["Effect"] == "Allow"]
+        boundary = [*others[:place], allow("*"), *others[place:]]
+        bare, opened = World(world.identity, None).policies(), World(world.identity, boundary)
+        # Each grant names a statement of the boundary that lets it through (the first
+        # that does, which may be one before the added one), and nothing else changes
+        for action, resource in REQUESTS:
+            bounded = decide(opened.policies(), action, resource)
+            assert all(
+                grant.boundary is not None and grant.boundary.policy == "boundary"
+                for grant in bounded.grants
+            )
+            assert unbounded(bounded) == decide(bare, action, resource)
+        for action in ACTIONS:
+            listed = grants(opened.policies(), action)
+            assert all(
+                grant.boundary is not None and grant.boundary.policy == "boundary"
+                for grant in listed
+            )
+            assert tuple(map(without_boundary, listed)) == grants(bare, action)
+
+    @PROPERTY
+    @given(BOUNDED_WORLDS)
+    def test_a_deny_of_a_boundary_that_allows_everything_is_a_deny_like_any_other(
+        self, world: World
+    ) -> None:
+        # The same Deny statements in an identity policy of their own give every answer
+        assert world.boundary is not None
+        denies = [s for s in world.boundary if s["Effect"] == "Deny"]
+        inside = World(world.identity, [allow("*"), *denies]).policies()
+        beside = World([*world.identity, denies], None).policies()
+        assert verdicts(inside) == verdicts(beside)
+        certain, also = grants_by_statement(inside), grants_by_statement(beside)
+        assert certain == also
+
+    @PROPERTY
+    @given(BOUNDED_WORLDS, statements(effect="Deny"))
+    def test_a_deny_added_to_the_boundary_never_widens(
+        self, world: World, extra: dict[str, Any]
+    ) -> None:
+        before, after = world.policies(), world.with_statement(-1, extra).policies()
+        was, now = verdicts(before), verdicts(after)
+        for request in REQUESTS:
+            assert RANK[now[request]] <= RANK[was[request]], request
+        had, has = grants_by_statement(before), grants_by_statement(after)
+        for key, certainty in has.items():
+            assert key in had, key
+            assert RANK[certainty] <= RANK[had[key]], key
+
+    @PROPERTY
+    @given(BOUNDED_WORLDS, st.data())
+    def test_an_unknown_value_in_the_boundary_never_removes_may_and_never_adds_must(
+        self, world: World, data: st.DataObject
+    ) -> None:
+        assert world.boundary is not None
+        slots = [slot for slot in value_slots(world) if any(slot[0] is s for s in world.boundary)]
+        if not slots:
+            return
+        before, had = verdicts(world.policies()), scopes_by_statement(world.policies())
+
+        blurred = copy.deepcopy(world)
+        assert blurred.boundary is not None
+        kept = [
+            slot for slot in value_slots(blurred) if any(slot[0] is s for s in blurred.boundary)
+        ]
+        statement, key, index = kept[data.draw(st.integers(0, len(slots) - 1))]
+        statement[key][index] = PolicyValue.of(
+            Unresolved(colons=data.draw(st.sampled_from([None, 0, 5])))
+        )
+        after, has = verdicts(blurred.policies()), scopes_by_statement(blurred.policies())
+
+        for request in REQUESTS:
+            if before[request] is not None:
+                assert after[request] is not None, request
+            if after[request] is DEFINITE:
+                assert before[request] is DEFINITE, request
+        # The same over whole scopes: no grant goes, and none becomes certain
+        for key, grant in had.items():
+            assert key in has, key
+        for key, grant in has.items():
+            if grant.certainty is DEFINITE:
+                assert key in had and had[key].certainty is DEFINITE, key
+
+    @PROPERTY
+    @given(FREE_WORLDS, STATEMENT_LISTS, RESOURCE_POLICIES)
+    def test_beside_a_resource_policy_a_boundary_never_widens_and_takes_no_grant_of_it(
+        self, world: World, boundary: Statements, attached_statements: Statements
+    ) -> None:
+        attached = policy(*attached_statements, source="attached")
+        before = attached_verdicts(world.policies(), attached)
+        bounded = World(world.identity, boundary)
+        after = attached_verdicts(bounded.policies(), attached)
+        denying = any(s["Effect"] == "Deny" for s in boundary)
+        for request in REQUESTS:
+            was, now = before[request], after[request]
+            assert RANK[now.certainty] <= RANK[was.certainty], request
+            if now.certainty is not None and not denying:
+                # What the resource policy grants is capped at most, never removed
+                assert granted_by_resource_policy(now) == granted_by_resource_policy(was), request
+        # And one that allows everything changes nothing
+        opened = World(world.identity, [allow("*")]).policies()
+        opened_verdicts = attached_verdicts(opened, attached)
+        assert {request: unbounded(found) for request, found in opened_verdicts.items()} == before
+
+    @PROPERTY
+    @given(FREE_WORLDS, STATEMENT_LISTS, RESOURCE_POLICIES)
+    def test_what_a_resource_policy_grants_stays_in_may_under_a_boundary_without_a_deny(
+        self, world: World, boundary: Statements, attached_statements: Statements
+    ) -> None:
+        attached = policy(*attached_statements, source="attached")
+        allowing = [s for s in boundary if s["Effect"] == "Allow"]
+        before = attached_verdicts(world.policies(), attached)
+        after = attached_verdicts(World(world.identity, allowing).policies(), attached)
+        for request in REQUESTS:
+            if granted_by_resource_policy(before[request]):
+                assert after[request].may, request
+                assert granted_by_resource_policy(after[request]) == granted_by_resource_policy(
+                    before[request]
+                ), request
 
 
 class TestTheAccountOfTheResource:

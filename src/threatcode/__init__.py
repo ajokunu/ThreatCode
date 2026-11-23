@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
+from os import PathLike
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -28,6 +30,7 @@ def _run_pipeline(
     min_severity: str = "info",
     config_path: str | Path | None = None,
     extra_rule_paths: list[str | Path] | None = None,
+    managed_policies: Mapping[str, str | PathLike[str]] | None = None,
 ) -> tuple[InfraGraph, ThreatReport]:
     """Shared analysis pipeline for scan() and analyze().
 
@@ -39,6 +42,7 @@ def _run_pipeline(
     """
     from threatcode.config import load_config
     from threatcode.engine.hybrid import HybridEngine
+    from threatcode.iam.supplied import SuppliedPolicies
     from threatcode.ir.graph import InfraGraph
     from threatcode.models.threat import Severity
     from threatcode.parsers import detect_and_parse, require_resources
@@ -47,10 +51,11 @@ def _run_pipeline(
     config = load_config(cfg_path)
     config.no_llm = no_llm
 
+    supplied = SuppliedPolicies.load(managed_policies)
     parsed = detect_and_parse(input_path)
     # A recognized file with nothing in it is an error, not a clean scan
     require_resources(parsed, input_path)
-    graph = InfraGraph.from_parsed(parsed)
+    graph = InfraGraph.from_parsed(parsed, managed_policies=supplied)
 
     extra = [Path(p) for p in (extra_rule_paths or [])]
     engine = HybridEngine(config=config, extra_rule_paths=extra)
@@ -77,6 +82,7 @@ def scan(
     min_severity: str = "info",
     config_path: str | Path | None = None,
     extra_rule_paths: list[str | Path] | None = None,
+    managed_policies: Mapping[str, str | PathLike[str]] | None = None,
 ) -> dict[str, Any]:
     """Public API: scan an IaC file and return a threat report dict.
 
@@ -87,6 +93,11 @@ def scan(
         min_severity: Minimum severity to include (critical, high, medium, low, info).
         config_path: Optional path to .threatcode.yml config file.
         extra_rule_paths: Additional YAML rule files to load.
+        managed_policies: The documents of customer managed policies that the input
+            names by ARN and does not define, by key: a full ARN, or a policy name
+            with an optional path (``NAME`` or ``/PATH/NAME``), mapped to a JSON file.
+            See ``threatcode.iam.supplied`` for how a key is matched and what is
+            refused; the CLI option ``--managed-policy`` is the same.
 
     Returns:
         Threat report as a dictionary.
@@ -95,6 +106,8 @@ def scan(
         NoResourcesError: If the input is recognized but holds no resources, such as
             a ``variables.tf`` or a plan that only destroys. It is a ``ParseError``;
             catch it by name to treat "nothing to analyze" as a pass.
+        SuppliedPolicyError: A supplied managed policy cannot be used as given, see
+            ``threatcode.iam.supplied``; it is a ``ThreatCodeError``.
         ThreatCodeError: On parsing, config, or analysis failures.
         FileNotFoundError: If input_path does not exist.
     """
@@ -104,6 +117,7 @@ def scan(
         min_severity=min_severity,
         config_path=config_path,
         extra_rule_paths=extra_rule_paths,
+        managed_policies=managed_policies,
     )
     return report.to_dict()
 
@@ -115,6 +129,7 @@ def analyze(
     min_severity: str = "info",
     config_path: str | Path | None = None,
     extra_rule_paths: list[str | Path] | None = None,
+    managed_policies: Mapping[str, str | PathLike[str]] | None = None,
 ) -> AnalysisResult:
     """Public API: scan an IaC file and return graph + threat report.
 
@@ -127,6 +142,11 @@ def analyze(
         min_severity: Minimum severity to include (critical, high, medium, low, info).
         config_path: Optional path to .threatcode.yml config file.
         extra_rule_paths: Additional YAML rule files to load.
+        managed_policies: The documents of customer managed policies that the input
+            names by ARN and does not define, by key: a full ARN, or a policy name
+            with an optional path (``NAME`` or ``/PATH/NAME``), mapped to a JSON file.
+            See ``threatcode.iam.supplied`` for how a key is matched and what is
+            refused; the CLI option ``--managed-policy`` is the same.
 
     Returns:
         AnalysisResult with .graph (InfraGraph) and .report (ThreatReport).
@@ -135,6 +155,8 @@ def analyze(
         NoResourcesError: If the input is recognized but holds no resources, such as
             a ``variables.tf`` or a plan that only destroys. It is a ``ParseError``;
             catch it by name to treat "nothing to analyze" as a pass.
+        SuppliedPolicyError: A supplied managed policy cannot be used as given, see
+            ``threatcode.iam.supplied``; it is a ``ThreatCodeError``.
         ThreatCodeError: On parsing, config, or analysis failures.
         FileNotFoundError: If input_path does not exist.
     """
@@ -146,6 +168,7 @@ def analyze(
         min_severity=min_severity,
         config_path=config_path,
         extra_rule_paths=extra_rule_paths,
+        managed_policies=managed_policies,
     )
     return AnalysisResult(graph=graph, report=report)
 

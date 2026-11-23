@@ -135,6 +135,12 @@ from threatcode.iam.roles import (
     policy_value,
     role_policy,
 )
+from threatcode.iam.supplied import (
+    SuppliedPolicies,
+    SuppliedPolicy,
+    SuppliedPolicyError,
+    account_of,
+)
 from threatcode.ir import policy_documents as ir_documents
 from threatcode.ir import values as ir
 from threatcode.models.report import NotEvaluable, NotEvaluableKind, NotEvaluableReason
@@ -261,6 +267,8 @@ class _Shape:
     lambda_role: str
     # Index into EXECUTION_ROLE_PROPERTIES
     execution_role: int
+    # The name of a managed policy resource: a key for one of these is refused
+    managed_name: str = ""
     # The key of the name in each inline block of a role, where the blocks of a role
     # may repeat what a policy resource states: in a plan, the provider reads every
     # inline policy of a role that exists into ``inline_policy`` when the configuration
@@ -295,6 +303,7 @@ _TEMPLATE: Final = _Shape(
     attachments=MappingProxyType({}),
     lambda_role="Role",
     execution_role=0,
+    managed_name="ManagedPolicyName",
 )
 _PLAN: Final = _Shape(
     trust="assume_role_policy",
@@ -321,6 +330,7 @@ _PLAN: Final = _Shape(
     lambda_role="role",
     execution_role=1,
     block_name="name",
+    managed_name="name",
 )
 _SHAPES: Final = {Dialect.TEMPLATE: _TEMPLATE, Dialect.PLAN: _PLAN}
 
@@ -388,7 +398,8 @@ class _Named:
     ``text`` is the value as text, for a report. ``assumptions`` are what a name that
     is ``outside`` rests on (each link carries its own): that a condition of the
     template chooses it. ``why`` says, where it can, why a value that names nothing is
-    not known.
+    not known. ``supplied`` is the document the user supplied for a managed policy the
+    value names and the input does not define (``threatcode.iam.supplied``).
     """
 
     links: tuple[_Link, ...] = ()
@@ -399,6 +410,7 @@ class _Named:
     text: str = ""
     assumptions: tuple[PathAssumption, ...] = ()
     why: str = ""
+    supplied: SuppliedPolicy | None = None
 
 
 def _assume(kind: AssumptionKind, subject: str, text: str) -> PathAssumption:
@@ -456,6 +468,12 @@ class _Assembler:
         ]
         self.managed_addresses = frozenset(node.id for node in managed)
         self.managed_arns = self._index(managed, "arn") if self.dialect is Dialect.PLAN else {}
+        # The documents the user supplied for managed policies the input only names, the
+        # names of those the input defines, and by key the account of each ARN a key
+        # matched as the input writes it (empty for the account of the deployment)
+        self.supplied: SuppliedPolicies = graph.supplied_policies
+        self.defined_policy_names = frozenset(self._index(managed, self.shape.managed_name))
+        self.supplied_matched: dict[str, set[str]] = {}
         # What the pass collects, by role address
         self.identity: dict[str, dict[str, RolePolicy]] = {a: {} for a in self.role_addresses}
         self.gaps: dict[str, dict[NotEvaluable, None]] = {a: {} for a in self.role_addresses}
@@ -559,6 +577,8 @@ class _Assembler:
                 found.append(_Named(text="a mapping where a name is expected"))
                 continue
             named = self._scalar(node, path, member.value, policy=policy, by_arn=by_arn)
+            if policy and not named.links and self.supplied:
+                named = self._with_supplied(member.value, named)
             if not member.definite:
                 named = _weakened(
                     named,
@@ -573,6 +593,44 @@ class _Assembler:
                 named = self._while_it_exists(node, named)
             found.append(named)
         return found
+
+    def _with_supplied(self, value: ir.Scalar, named: _Named) -> _Named:
+        """``named`` with the document the user supplied for it, where a key matches.
+
+        Only for a managed policy ARN that names no policy of the input: one the input
+        defines is read from the input, and a key with the name of such a policy is
+        refused, because it would stand beside the document the input holds.
+        """
+        entry = self.supplied.match(value)
+        if entry is None:
+            return named
+        if entry.key.name in self.defined_policy_names:
+            raise SuppliedPolicyError(
+                f"the key {entry.key.text}: the input defines a managed policy named "
+                f"{entry.key.name}; its document is read from the input"
+            )
+        self.supplied_matched.setdefault(entry.key.text, set()).add(account_of(value))
+        return replace(named, outside=True, supplied=entry, text=named.text or str(value))
+
+    @staticmethod
+    def _supplied_policy(
+        label: str, entry: SuppliedPolicy, holder: str = "", attribute: AttributePath = ()
+    ) -> RolePolicy:
+        """The supplied document as a policy of a role, under ``label``.
+
+        ``holder`` and ``attribute`` say where the role names it, for a boundary; an
+        attached managed policy is labelled by its ARN and has neither, as an AWS
+        managed policy attached by ARN has none.
+        """
+        document = replace(entry.document, source=label)
+        return RolePolicy(
+            label,
+            PolicyProvenance.SUPPLIED,
+            document,
+            holder,
+            attribute,
+            supplied_from=entry.source,
+        )
 
     def _while_it_exists(self, node: InfraNode, named: _Named) -> _Named:
         """What ``node`` says of the roles it names, where ``node`` is not always there.
@@ -1038,6 +1096,11 @@ class _Assembler:
             self.attach(role, self.policy(node, (shape.document,)), resting)
         if named.links:
             return
+        if named.supplied is not None:
+            # A customer managed policy the input only names, with the document supplied
+            resting = tuple(dict.fromkeys((*named.assumptions, *assumptions)))
+            self.attach(role, self._supplied_policy(named.text, named.supplied), resting)
+            return
         if named.outside and named.text.startswith("arn:"):
             resting = tuple(dict.fromkeys((*named.assumptions, *assumptions)))
             self._aws_managed(role, named.text, resting)
@@ -1313,6 +1376,15 @@ class _Assembler:
                 else:
                     document = replace(read.document, source=label)
                     return RolePolicy(label, read.provenance, document, role.id, path)
+        elif len(found) == 1 and found[0].supplied is not None:
+            if not found[0].assumptions:
+                return self._supplied_policy(
+                    label, found[0].supplied, holder=role.id, attribute=path
+                )
+            reason = (
+                f"the permissions boundary {found[0].text} rests on an assumption, so what "
+                "it leaves out is not certain to be denied"
+            )
         elif len(found) == 1 and found[0].outside and found[0].text.startswith("arn:"):
             managed = _managed_lookup(found[0].text)
             if managed.policy is not None:
@@ -2015,6 +2087,9 @@ class Assembled:
 
     roles: RoleAssembly = RoleAssembly()
     facts: Mapping[str, Mapping[str, FactValue]] = field(default_factory=dict)
+    # By the text of each key of a supplied document that matched an ARN of the input,
+    # the accounts of those ARNs as the input writes them (empty for the deployment's)
+    supplied: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
 
 def assemble(graph: InfraGraph) -> Assembled:
@@ -2060,7 +2135,8 @@ def assemble(graph: InfraGraph) -> Assembled:
     if limited:
         models = tuple(_limited(model, limited) for model in models)
         assembly = RoleAssembly(roles=models, unresolved=assembly.unresolved)
-    return Assembled(assembly, facts)
+    matched = {key: frozenset(accounts) for key, accounts in assembler.supplied_matched.items()}
+    return Assembled(assembly, facts, matched)
 
 
 def _limited(role: RoleModel, limited: Mapping[str, _Met]) -> RoleModel:

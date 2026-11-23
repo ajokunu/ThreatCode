@@ -46,6 +46,21 @@ _SCAN_ALLOW_UNANALYZED_HELP = (
     "the exit code is 1 for findings and 0 for none."
 )
 
+_SCAN_MANAGED_POLICY_HELP = (
+    "The document of a customer managed policy that the input names by ARN and does not "
+    "define, as KEY=FILE; repeat for each policy. It applies wherever a role names the "
+    "policy: as its permissions boundary or as an attached managed policy. KEY is a full "
+    "ARN (arn:PARTITION:iam::ACCOUNT:policy/PATH/NAME), which matches an ARN that writes "
+    "out the same partition and account, or NAME or /PATH/NAME, which matches that path "
+    "and name in any partition and account, including ${AWS::Partition} and "
+    "${AWS::AccountId}. An AWS managed policy (iam::aws:policy/) is never overridden. "
+    "FILE is read and parsed as a policy document in the input is; one that is no valid "
+    "managed policy, a key that matches nothing in the input, and a key for a policy the "
+    "input defines are errors (exit code 2). Findings that rest on the document are as "
+    "certain as the evaluator makes them, and their evidence names FILE. The file is what "
+    "follows the last '='."
+)
+
 # Printed at the end of the help of `fs` and `repo`
 _EXIT_CODES_HELP = f"""\b
 Exit codes:
@@ -146,6 +161,13 @@ def cli() -> None:
     default=False,
     help=_SCAN_ALLOW_UNANALYZED_HELP,
 )
+@click.option(
+    "--managed-policy",
+    "managed_policies",
+    multiple=True,
+    metavar="KEY=FILE",
+    help=_SCAN_MANAGED_POLICY_HELP,
+)
 def scan(
     input_file: str,
     output_format: str,
@@ -158,12 +180,14 @@ def scan(
     scanners: str,
     ignore_unfixed: bool,
     allow_unanalyzed: bool,
+    managed_policies: tuple[str, ...],
 ) -> None:
     """Scan an IaC file and generate a STRIDE threat model."""
     import json as json_mod
 
     from threatcode.config import load_config
     from threatcode.engine.hybrid import HybridEngine
+    from threatcode.iam.supplied import SuppliedPolicies, SuppliedPolicyError
     from threatcode.ir.graph import InfraGraph
     from threatcode.models.threat import Severity
     from threatcode.parsers import detect_and_parse, require_resources
@@ -177,6 +201,14 @@ def scan(
                 err=True,
             )
             sys.exit(1)
+
+    hint = "'--managed-policy'"
+    if managed_policies and "misconfig" not in scanner_list:
+        raise click.BadParameter("it applies to the misconfig scanner only", param_hint=hint)
+    try:
+        supplied = SuppliedPolicies.from_pairs(managed_policies)
+    except SuppliedPolicyError as e:
+        raise click.BadParameter(str(e), param_hint=hint) from e
 
     has_issues = False
     combined: dict[str, Any] = {"scanners": scanner_list}
@@ -205,7 +237,9 @@ def scan(
             sys.exit(1)
 
         try:
-            graph = InfraGraph.from_parsed(parsed)
+            graph = InfraGraph.from_parsed(parsed, managed_policies=supplied)
+        except SuppliedPolicyError as e:
+            raise click.BadParameter(str(e), param_hint=hint) from e
         except Exception as e:
             click.echo(
                 f"Error building infrastructure graph: {type(e).__name__}: {e}",

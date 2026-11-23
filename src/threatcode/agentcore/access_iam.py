@@ -84,6 +84,7 @@ from threatcode.iam.roles import (
 )
 from threatcode.models.threat import (
     AssumptionKind,
+    BoundaryEvidence,
     GrantEvidence,
     PathAssumption,
     PolicyProvenance,
@@ -542,7 +543,10 @@ class Cited:
     (``not_resource``) they are the excluded patterns. ``resource_less`` marks a
     statement without a ``Resource`` element, such as one of a trust policy.
     ``assumptions`` say why a conditional answer is not definite; a definite one has
-    none.
+    none. ``supplied_from`` is the file the document of the policy was supplied in,
+    where it was (``RolePolicy.supplied_from``). ``boundary`` is the statement of the
+    permissions boundary of the role that asked that lets the grant through for
+    certain (``threatcode.iam.Grant.boundary``), None where there is none.
     """
 
     role: str
@@ -556,6 +560,8 @@ class Cited:
     not_resource: bool = False
     resource_less: bool = False
     assumptions: tuple[PathAssumption, ...] = ()
+    supplied_from: str = ""
+    boundary: BoundaryEvidence | None = None
 
     @property
     def order(self) -> tuple[str, int]:
@@ -573,6 +579,8 @@ class Cited:
             resource=resource,
             sid=self.sid,
             assumptions=self.assumptions,
+            supplied_from=self.supplied_from,
+            boundary=self.boundary,
         )
 
 
@@ -599,8 +607,13 @@ def _statement_label(policy: str, index: int | None) -> str:
     return policy if index is None else f"{policy}.Statement.{index}"
 
 
-def _limit(ref: iam.StatementRef) -> PathAssumption:
-    """Why a statement or policy that may take a grant away makes it conditional."""
+def _limit(ref: iam.StatementRef, boundary: RolePolicy | None = None) -> PathAssumption:
+    """Why a statement or policy that may take a grant away makes it conditional.
+
+    ``boundary`` is the permissions boundary of the role that asked: a limit that is the
+    boundary as a whole says whether it could not be read, or was read and only may
+    allow the request.
+    """
     if not ref.policy:
         which = "trust policy" if ref.slot is iam.PolicySlot.TRUST else "policy on the resource"
         return PathAssumption(
@@ -610,7 +623,16 @@ def _limit(ref: iam.StatementRef) -> PathAssumption:
         )
     subject = _statement_label(ref.policy, ref.index)
     if ref.slot is iam.PolicySlot.BOUNDARY and ref.index is None:
-        text = "The permissions boundary of the role has to allow the request as well."
+        if boundary is not None and not isinstance(boundary.document, OpaquePolicy):
+            text = (
+                "The permissions boundary of the role has to allow the request as well; it "
+                "may allow it, but does not allow it for certain."
+            )
+        else:
+            text = (
+                "The permissions boundary of the role has to allow the request as well, and "
+                "it could not be read."
+            )
     elif ref.index is None:
         text = "A policy that could not be read may deny the request."
     else:
@@ -630,7 +652,10 @@ def other_account(resource: str) -> PathAssumption:
 
 
 def _assumptions(
-    grant: iam.Grant, policy: RolePolicy, more: tuple[PathAssumption, ...] = ()
+    grant: iam.Grant,
+    policy: RolePolicy,
+    more: tuple[PathAssumption, ...] = (),
+    boundary: RolePolicy | None = None,
 ) -> tuple[PathAssumption, ...]:
     """What a grant that is conditional rests on, each thing once.
 
@@ -652,7 +677,7 @@ def _assumptions(
                 f"The statement has a Condition{named}; conditions are not evaluated.",
             )
         )
-    found.extend(_limit(ref) for ref in grant.limited_by)
+    found.extend(_limit(ref, boundary) for ref in grant.limited_by)
     found.extend(_place_taken(assumed) for assumed in grant.assumptions)
     if grant.delegated:
         found.append(
@@ -1682,7 +1707,14 @@ class Questions:
         patterns: tuple[PolicyValue, ...],
         excluded: bool | None = None,
         more: tuple[PathAssumption, ...] = (),
+        asker: RoleModel | None = None,
     ) -> Cited | None:
+        """The grant as a cited statement of ``holder``; None for a policy without statements.
+
+        ``asker`` is the role that asked, whose permissions boundary the grant names
+        (``Grant.boundary``); it is ``holder`` unless the statement is in the trust
+        policy of another role.
+        """
         index = grant.statement.index
         policy = holder.policy(grant.statement.policy)
         if index is None or policy is None or isinstance(policy.document, OpaquePolicy):
@@ -1691,7 +1723,7 @@ class Questions:
         certainty = weakest_certainty((ReachCertainty(grant.certainty.value), policy.certainty_cap))
         assumptions: tuple[PathAssumption, ...] = ()
         if certainty is ReachCertainty.CONDITIONAL:
-            assumptions = _assumptions(grant, policy, more)
+            assumptions = _assumptions(grant, policy, more, (asker or holder).boundary)
         return Cited(
             role=holder.address,
             policy=policy.label,
@@ -1704,6 +1736,8 @@ class Questions:
             not_resource=grant.not_resource if excluded is None else excluded,
             resource_less=grant.resources is None,
             assumptions=assumptions,
+            supplied_from=policy.supplied_from,
+            boundary=_boundary_evidence(asker or holder, grant.boundary),
         )
 
     # -- the questions ----------------------------------------------------------------------
@@ -1834,7 +1868,7 @@ class Questions:
                 written = view.exclusions.get((grant.statement.policy, grant.statement.index))
                 if written is not None:
                     patterns, excluded = written, True
-            entry = self._cite(holder, grant, action, patterns, excluded, more)
+            entry = self._cite(holder, grant, action, patterns, excluded, more, role)
             if entry is not None:
                 cited.append(entry)
         return tuple(cited)
@@ -2022,4 +2056,19 @@ def _original(grant: iam.Grant, positions: _Positions) -> iam.Grant:
         grant,
         statement=named(grant.statement),
         limited_by=tuple(named(ref) for ref in grant.limited_by),
+        boundary=None if grant.boundary is None else named(grant.boundary),
+    )
+
+
+def _boundary_evidence(role: RoleModel, ref: iam.StatementRef | None) -> BoundaryEvidence | None:
+    """The statement of the permissions boundary of ``role`` that ``ref`` names, as evidence."""
+    boundary = role.boundary
+    if ref is None or ref.index is None or boundary is None or ref.policy != boundary.label:
+        return None
+    return BoundaryEvidence(
+        policy=boundary.label,
+        provenance=boundary.provenance,
+        statement_index=ref.index,
+        sid=ref.sid,
+        supplied_from=boundary.supplied_from,
     )

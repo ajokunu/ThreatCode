@@ -147,9 +147,17 @@ class TestModule:
 
 class TestCorpus:
     def test_the_size_is_within_the_budget_for_simulator_calls(self) -> None:
-        assert 400 <= len(CASES) <= 900
-        # Room for the preflight and for retries under the hard cap
-        assert len(CASES) + 100 <= oracle.MAX_AWS_CALLS
+        assert 400 <= len(CASES) <= 1200
+        # One run of record starts at most MAX_AWS_CALLS processes. With the cases for
+        # the permissions boundary the corpus is larger than that, so a recording from
+        # nothing takes two runs, the second continuing where the first stopped: both
+        # have room for the preflight and for retries under the hard cap
+        assert len(CASES) + 2 * 100 <= 2 * oracle.MAX_AWS_CALLS
+        # What is not recorded yet is asked in one run, with the same room
+        recorded = COMMITTED_CASES.with_name("recorded.json")
+        answered = {outcome.case_id for outcome in oracle.load_recorded(recorded)[0]}
+        pending = [case for case in CASES if case.id not in answered]
+        assert len(pending) + 100 <= oracle.MAX_AWS_CALLS
 
     def test_every_case_is_valid_and_ids_are_unique(self) -> None:
         assert len(BY_ID) == len(CASES) == len(SPECS)

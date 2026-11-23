@@ -34,6 +34,7 @@ from threatcode.models.threat import (
     ROLE_NOT_EVALUABLE_RULE_ID,
     AssumptionKind,
     AttackPath,
+    BoundaryEvidence,
     GrantEvidence,
     HopKind,
     PathAssumption,
@@ -209,6 +210,7 @@ class TestCertainty:
             "vendored": DEFINITE,
             "recovered_assumed": CONDITIONAL,
             "opaque": UNKNOWN,
+            "supplied": DEFINITE,
         }
 
 
@@ -241,6 +243,58 @@ class TestEvidence:
     def test_a_negative_statement_index_is_refused(self) -> None:
         with pytest.raises(ValueError, match="counts from 0"):
             evidence(statement_index=-1)
+
+    def test_the_two_optional_keys_are_written_only_when_set(self) -> None:
+        plain = evidence().to_dict()
+        assert "supplied_from" not in plain and "boundary" not in plain
+
+    def test_a_supplied_policy_names_its_file(self) -> None:
+        made = evidence(
+            policy="arn:aws:iam::123456789012:policy/agent-tools",
+            provenance=PolicyProvenance.SUPPLIED,
+            supplied_from="iam/agent-tools.json",
+        )
+        assert made.to_dict()["provenance"] == "supplied"
+        assert made.to_dict()["supplied_from"] == "iam/agent-tools.json"
+
+    @pytest.mark.parametrize(
+        ("provenance", "supplied_from"),
+        [(PolicyProvenance.SUPPLIED, ""), (PolicyProvenance.RENDERED, "iam/agent-tools.json")],
+    )
+    def test_a_file_is_named_exactly_when_the_policy_was_supplied(
+        self, provenance: PolicyProvenance, supplied_from: str
+    ) -> None:
+        with pytest.raises(ValueError, match="supplied"):
+            evidence(provenance=provenance, supplied_from=supplied_from)
+        with pytest.raises(ValueError, match="supplied"):
+            BoundaryEvidence("SharedRole#PermissionsBoundary", provenance, 0, None, supplied_from)
+
+    def test_the_boundary_statement_that_lets_it_through(self) -> None:
+        boundary = BoundaryEvidence(
+            "SharedRole#PermissionsBoundary",
+            PolicyProvenance.SUPPLIED,
+            2,
+            "UseMemory",
+            "lab/agentcore/iam/lab-permissions-boundary.json",
+        )
+        assert evidence(boundary=boundary).to_dict()["boundary"] == {
+            "policy": "SharedRole#PermissionsBoundary",
+            "provenance": "supplied",
+            "statement_index": 2,
+            "sid": "UseMemory",
+            "supplied_from": "lab/agentcore/iam/lab-permissions-boundary.json",
+        }
+        rendered = BoundaryEvidence("SharedRole#PermissionsBoundary", PolicyProvenance.RENDERED, 0)
+        assert rendered.to_dict() == {
+            "policy": "SharedRole#PermissionsBoundary",
+            "provenance": "rendered",
+            "statement_index": 0,
+            "sid": None,
+        }
+        with pytest.raises(ValueError, match="opaque"):
+            BoundaryEvidence("SharedRole#PermissionsBoundary", PolicyProvenance.OPAQUE, 0)
+        with pytest.raises(ValueError, match="counts from 0"):
+            BoundaryEvidence("SharedRole#PermissionsBoundary", PolicyProvenance.RENDERED, -1)
 
 
 class TestHop:

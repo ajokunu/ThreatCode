@@ -36,7 +36,13 @@ The same command reads `AWS::BedrockAgentCore::*` resources in a CloudFormation 
 threatcode scan template.json --no-llm
 ```
 
-See [Amazon Bedrock AgentCore](agentcore.md) for how to read the paths.
+When a role names a permissions boundary or a managed policy that the input does not define, give the scanner its document, so that the role is evaluated in full:
+
+```bash
+threatcode scan template.json --no-llm --managed-policy my-boundary=iam/my-boundary.json
+```
+
+See [Amazon Bedrock AgentCore](agentcore.md) for how to read the paths and how a key of `--managed-policy` is matched.
 
 ### Kubernetes
 

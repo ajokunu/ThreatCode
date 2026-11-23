@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from itertools import permutations, product
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -36,6 +38,7 @@ from threatcode.iam import (
     Binding,
     Caller,
     Certainty,
+    Decision,
     Grant,
     MatchLimitError,
     OpaquePolicy,
@@ -304,15 +307,82 @@ class TestGrantScopes:
     @pytest.mark.parametrize(
         ("boundary", "expected"),
         [
-            pytest.param(policy(allow("s3:*", "*")), [CONDITIONAL], id="boundary allows: capped"),
+            pytest.param(policy(allow("s3:*", "*")), [DEFINITE], id="allows everything: as it was"),
+            pytest.param(policy(allow("s3:*", A)), [DEFINITE], id="allows the scope: as it was"),
+            pytest.param(
+                policy(allow(GET, "arn:aws:s3:::a*")), [DEFINITE], id="a wider pattern covers it"
+            ),
+            pytest.param(
+                policy(not_resource("Allow", "s3:*", B)),
+                [DEFINITE],
+                id="an exclusion of another bucket covers it",
+            ),
+            pytest.param(
+                policy({"Effect": "Allow", "NotAction": "s3:PutObject", "Resource": "*"}),
+                [DEFINITE],
+                id="NotAction that leaves the action in covers it",
+            ),
+            pytest.param(
+                policy(allow("s3:*", "*", Condition=MFA), allow(GET, A)),
+                [DEFINITE],
+                id="one Allow that is certain is enough beside one that is not",
+            ),
             pytest.param(policy(allow("s3:*", OBJECT_A)), [CONDITIONAL], id="allows part: capped"),
+            pytest.param(
+                policy(not_resource("Allow", "s3:*", OBJECT_A)),
+                [CONDITIONAL],
+                id="an exclusion of part of the scope: capped",
+            ),
+            pytest.param(
+                policy(allow(GET, "arn:aws:s3:::a/?*"), allow(GET, "arn:aws:s3:::a/")),
+                [CONDITIONAL],
+                id="two statements that cover it between them are not looked for: capped",
+            ),
+            pytest.param(
+                policy(allow("s3:*", "*", Condition=MFA)),
+                [CONDITIONAL],
+                id="allows everything under a condition: capped",
+            ),
+            pytest.param(
+                policy(allow("s3:*", PolicyValue.unresolved())),
+                [CONDITIONAL],
+                id="allows a resource that is not known: capped, and not unknown",
+            ),
+            pytest.param(
+                policy(allow(PolicyValue.unresolved(), "*")),
+                [CONDITIONAL],
+                id="allows an action that is not known: capped",
+            ),
             pytest.param(policy(allow("s3:*", B)), [], id="boundary allows elsewhere: void"),
+            pytest.param(
+                policy(not_resource("Allow", "s3:*", A)), [], id="excludes the scope: void"
+            ),
             pytest.param(policy(allow("ec2:*", "*")), [], id="boundary allows other actions: void"),
+            pytest.param(
+                policy({"Effect": "Allow", "NotAction": "s3:Get*", "Resource": "*"}),
+                [],
+                id="NotAction that takes the action out: void",
+            ),
             pytest.param(policy(), [], id="empty boundary: void"),
             pytest.param(
                 policy(allow("s3:*", "*"), deny(GET, A)), [], id="Deny in the boundary: void"
             ),
+            pytest.param(
+                policy(allow("s3:*", "*"), deny(GET, OBJECT_A)),
+                [CONDITIONAL],
+                id="Deny in the boundary on part of the scope: capped",
+            ),
+            pytest.param(
+                policy(deny(GET, A, Condition=MFA)),
+                [],
+                id="a Deny is no Allow: a boundary of a Deny alone allows nothing",
+            ),
             pytest.param(OPAQUE, [CONDITIONAL], id="unreadable boundary: capped"),
+            pytest.param(
+                OpaquePolicy(reason="not vendored", source="boundary", allow_only=True),
+                [CONDITIONAL],
+                id="unreadable boundary that holds no Deny: capped all the same",
+            ),
             pytest.param(
                 policy(allow("s3:*", "*", Principal="*")),
                 [CONDITIONAL],
@@ -323,10 +393,35 @@ class TestGrantScopes:
     def test_boundary_against_scope(self, boundary: Any, expected: list[Certainty]) -> None:
         assert certainties(grants(role(allow(GET, A), boundary=boundary), GET)) == expected
 
-    def test_a_boundary_is_named_as_the_limit(self) -> None:
-        boundary = policy(allow("s3:*"), source="boundary")
-        (grant,) = grants(role(allow(GET, A), boundary=boundary), GET)
-        assert grant.limited_by == (StatementRef(PolicySlot.BOUNDARY, "boundary", None),)
+    def test_a_boundary_is_named_as_the_limit_only_where_it_caps(self) -> None:
+        whole = StatementRef(PolicySlot.BOUNDARY, "boundary", None)
+        partly = policy(allow("s3:*", OBJECT_A), source="boundary")
+        (grant,) = grants(role(allow(GET, A), boundary=partly), GET)
+        assert grant.limited_by == (whole,)
+        # One that allows the whole scope for certain caps nothing and is not named
+        wholly = policy(allow("s3:*"), source="boundary")
+        (grant,) = grants(role(allow(GET, A), boundary=wholly), GET)
+        assert grant.certainty is DEFINITE and grant.limited_by == ()
+        # A Deny of it that may apply is named by its statement, as any Deny is
+        denying = policy(allow("s3:*"), deny(GET, OBJECT_A, Sid="NoX"), source="boundary")
+        (grant,) = grants(role(allow(GET, A), boundary=denying), GET)
+        assert grant.limited_by == (StatementRef(PolicySlot.BOUNDARY, "boundary", 1, "NoX"),)
+
+    def test_a_boundary_statement_that_rests_on_an_assumption_covers_nothing_for_certain(
+        self,
+    ) -> None:
+        sure = policy(allow("s3:*"), source="boundary")
+        supposed = Policy(
+            statements=tuple(replace(statement, assumed=True) for statement in sure.statements),
+            version=sure.version,
+            source=sure.source,
+        )
+        assert certainties(grants(role(allow(GET, A), boundary=sure), GET)) == [DEFINITE]
+        assert certainties(grants(role(allow(GET, A), boundary=supposed), GET)) == [CONDITIONAL]
+        assert decide(role(allow(GET, A), boundary=sure), GET, OBJECT_A).must
+        assert decide(role(allow(GET, A), boundary=supposed), GET, OBJECT_A).certainty is (
+            CONDITIONAL
+        )
 
     def test_an_unreadable_policy_is_an_unknown_grant_and_caps_the_others(self) -> None:
         found = grants(role(allow(GET, A), extra=(OPAQUE,)), GET)
@@ -1860,6 +1955,542 @@ class TestWhereTheColonRuleIsOpen:
         assert certainties(grants(role(allowed, deny(GET, "arn:aws:sq*b/*")), GET)) == [DEFINITE]
 
 
+WHOLE_BOUNDARY = StatementRef(PolicySlot.BOUNDARY, "boundary", None)
+HOME = "arn:aws:s3:::a/${aws:username}/*"
+ALICE = "arn:aws:s3:::a/alice/x"
+SESSION = f"arn:aws:sts::{ACCOUNT}:assumed-role/agent/session"
+NOT_VENDORED = OpaquePolicy(reason="not vendored", source="boundary", allow_only=True)
+
+
+def bounded(*statements: dict[str, Any], **kwargs: Any) -> Policy:
+    """A permissions boundary of the given statements."""
+    return policy(*statements, source="boundary", **kwargs)
+
+
+def in_boundary(index: int, sid: str | None = None) -> StatementRef:
+    return StatementRef(PolicySlot.BOUNDARY, "boundary", index, sid)
+
+
+def unbounded(decision: Decision) -> Decision:
+    """The decision with no grant naming the boundary statement that lets it through."""
+    return replace(decision, grants=tuple(replace(g, boundary=None) for g in decision.grants))
+
+
+class TestPermissionsBoundary:
+    """The rules of "The permissions boundary" in ``threatcode.iam.evaluate``, by number."""
+
+    def test_rule_1_it_grants_nothing(self) -> None:
+        alone = role(boundary=bounded(allow("*")))
+        decision = decide(alone, GET, OBJECT_A)
+        assert not decision.may and decision.grants == () and decision.denied_by == ()
+        assert grants(alone, GET) == ()
+
+    @pytest.mark.parametrize(
+        ("deny_statement", "expected"),
+        [
+            pytest.param(deny(GET), None, id="a Deny that covers the request removes it"),
+            pytest.param(deny("s3:*", A), None, id="by a pattern"),
+            pytest.param(not_resource("Deny", GET, B), None, id="by everything but another bucket"),
+            pytest.param(
+                {"Effect": "Deny", "NotAction": "s3:PutObject", "Resource": "*"},
+                None,
+                id="by every action but another",
+            ),
+            pytest.param(deny(GET, Condition=MFA), CONDITIONAL, id="a Deny under a condition caps"),
+            pytest.param(
+                deny(GET, PolicyValue.unresolved()), CONDITIONAL, id="a Deny that may cover it caps"
+            ),
+            pytest.param(deny(GET, B), DEFINITE, id="a Deny on another bucket does nothing"),
+            pytest.param(deny("s3:Put*"), DEFINITE, id="a Deny of another action does nothing"),
+            pytest.param(
+                not_resource("Deny", GET, A), DEFINITE, id="a Deny that spares the bucket does not"
+            ),
+        ],
+    )
+    def test_rule_2_its_deny_statements_deny_like_any_other(
+        self, deny_statement: dict[str, Any], expected: Certainty | None
+    ) -> None:
+        boundary = bounded(allow("*"), deny_statement)
+        decision = decide(role(allow(GET), boundary=boundary), GET, OBJECT_A)
+        assert decision.certainty is expected
+        # The Deny is named by its statement, and never the boundary as a whole: its
+        # Allow applies for certain
+        if expected is None:
+            assert decision.denied_by == (in_boundary(1),)
+        elif expected is CONDITIONAL:
+            assert [grant.limited_by for grant in decision.grants] == [(in_boundary(1),)]
+        else:
+            assert [grant.limited_by for grant in decision.grants] == [()]
+        # The same Deny in an identity policy gives the same answer
+        beside = role(allow(GET), extra=(policy(deny_statement),))
+        assert decide(beside, GET, OBJECT_A).certainty is expected
+
+    @pytest.mark.parametrize("principal", [ROLE_ARN, ACCOUNT, "*", SESSION])
+    def test_rule_2_a_deny_of_the_boundary_removes_what_a_resource_policy_grants(
+        self, principal: str
+    ) -> None:
+        named = "*" if principal == "*" else {"AWS": principal}
+        attached = policy(resource_statement(named))
+        open_boundary = role(boundary=bounded(allow("*")))
+        assert decide(open_boundary, GET, OBJECT_A, resource_policy=attached).may
+        denying = role(boundary=bounded(allow("*"), deny(GET, Sid="NoGet")))
+        decision = decide(denying, GET, OBJECT_A, resource_policy=attached)
+        assert not decision.may and decision.grants == ()
+        assert decision.denied_by == (in_boundary(1, "NoGet"),)
+
+    @pytest.mark.parametrize(
+        ("identity", "boundary", "resource", "expected", "limits"),
+        [
+            pytest.param(allow(GET), bounded(allow("s3:*")), OBJECT_A, DEFINITE, (), id="wider"),
+            pytest.param(allow(GET, A), bounded(allow(GET, A)), OBJECT_A, DEFINITE, (), id="same"),
+            pytest.param(
+                allow("s3:*"), bounded(allow(GET, OBJECT_A)), OBJECT_A, DEFINITE, (), id="narrower"
+            ),
+            pytest.param(
+                allow(GET),
+                bounded({"Effect": "Allow", "NotAction": "s3:PutObject", "Resource": "*"}),
+                OBJECT_A,
+                DEFINITE,
+                (),
+                id="by NotAction",
+            ),
+            pytest.param(
+                allow(GET),
+                bounded(not_resource("Allow", "s3:*", B)),
+                OBJECT_A,
+                DEFINITE,
+                (),
+                id="by NotResource",
+            ),
+            pytest.param(
+                allow(GET),
+                bounded(allow("s3:*", Condition=MFA), allow(GET, A)),
+                OBJECT_A,
+                DEFINITE,
+                (),
+                id="one certain Allow after one under a condition",
+            ),
+            pytest.param(
+                allow(GET),
+                bounded(allow(GET, A), allow("s3:*", Condition=MFA)),
+                OBJECT_A,
+                DEFINITE,
+                (),
+                id="one certain Allow before one under a condition",
+            ),
+            pytest.param(
+                allow(GET),
+                bounded(allow("s3:*", "*", Condition=MFA)),
+                OBJECT_A,
+                CONDITIONAL,
+                (WHOLE_BOUNDARY,),
+                id="only under a condition",
+            ),
+            pytest.param(
+                allow(GET),
+                bounded(allow("s3:*", PolicyValue.unresolved())),
+                OBJECT_A,
+                CONDITIONAL,
+                (WHOLE_BOUNDARY,),
+                id="on a resource that is not known: conditional, not unknown",
+            ),
+            pytest.param(
+                allow(GET),
+                bounded(allow(PolicyValue.unresolved())),
+                OBJECT_A,
+                CONDITIONAL,
+                (WHOLE_BOUNDARY,),
+                id="for an action that is not known",
+            ),
+            pytest.param(
+                allow(GET),
+                bounded(allow("s3:*", HOME)),
+                ALICE,
+                CONDITIONAL,
+                (WHOLE_BOUNDARY,),
+                id="through a policy variable",
+            ),
+            pytest.param(
+                allow(GET),
+                bounded(allow("s3:*", HOME), version="2008-10-17"),
+                ALICE,
+                None,
+                (),
+                id="the same text under the 2008 rules is no variable and matches nothing",
+            ),
+            pytest.param(
+                allow(GET),
+                bounded(allow("s3:*", HOME), version="2008-10-17"),
+                "arn:aws:s3:::a/${aws:username}/x",
+                DEFINITE,
+                (),
+                id="and matches itself for certain",
+            ),
+            pytest.param(
+                allow("iam:*"),
+                bounded(allow(PASS, "arn:aws:iam:*:role/r")),
+                ROLE_R,
+                DEFINITE,
+                (),
+                id="a wildcard of its Resource crosses a colon as in any Allow",
+            ),
+            pytest.param(
+                allow("iam:*"),
+                bounded(not_resource("Allow", PASS, "arn:aws:iam:*:role/r")),
+                ROLE_R,
+                CONDITIONAL,
+                (WHOLE_BOUNDARY,),
+                id="an exclusion that matches under one reading of the colon rule only",
+            ),
+            pytest.param(
+                allow(GET), bounded(allow("ec2:*")), OBJECT_A, None, (), id="other action"
+            ),
+            pytest.param(allow(GET), bounded(allow("s3:*", B)), OBJECT_A, None, (), id="elsewhere"),
+            pytest.param(allow(GET), bounded(), OBJECT_A, None, (), id="an empty boundary"),
+            pytest.param(
+                allow(GET),
+                bounded(deny(GET, Condition=MFA)),
+                OBJECT_A,
+                None,
+                (),
+                id="a Deny is no Allow: a boundary of a Deny alone allows nothing",
+            ),
+            pytest.param(
+                allow(GET, Condition=MFA),
+                bounded(allow("*")),
+                OBJECT_A,
+                CONDITIONAL,
+                (),
+                id="a conditional grant stays what it is and names no boundary",
+            ),
+            pytest.param(
+                allow(GET, PolicyValue.unresolved()),
+                bounded(allow("*")),
+                OBJECT_A,
+                UNKNOWN,
+                (),
+                id="an unknown grant stays unknown",
+            ),
+            pytest.param(
+                allow(GET, PolicyValue.unresolved()),
+                bounded(allow("s3:*", Condition=MFA)),
+                OBJECT_A,
+                UNKNOWN,
+                (WHOLE_BOUNDARY,),
+                id="a cap leaves an unknown grant unknown",
+            ),
+            pytest.param(
+                allow(GET),
+                OpaquePolicy(reason="cannot be read", source="boundary"),
+                OBJECT_A,
+                CONDITIONAL,
+                (WHOLE_BOUNDARY, WHOLE_BOUNDARY),
+                id="one that cannot be read keeps the cap: it may allow and may deny",
+            ),
+            pytest.param(
+                allow(GET),
+                NOT_VENDORED,
+                OBJECT_A,
+                CONDITIONAL,
+                (WHOLE_BOUNDARY,),
+                id="one that cannot be read and holds no Deny keeps the cap as well",
+            ),
+        ],
+    )
+    def test_rule_3_its_allow_statements_have_to_allow_too(
+        self,
+        identity: dict[str, Any],
+        boundary: Any,
+        resource: str,
+        expected: Certainty | None,
+        limits: tuple[StatementRef, ...],
+    ) -> None:
+        subject = role(identity, boundary=boundary)
+        decision = decide(subject, PASS if resource == ROLE_R else GET, resource)
+        assert decision.certainty is expected
+        if expected is None:
+            # The identity policy allowed it: the boundary is what took it away
+            assert decision.denied_by == (WHOLE_BOUNDARY,)
+        else:
+            assert [grant.limited_by for grant in decision.grants] == [limits]
+            assert decision.denied_by == ()
+
+    def test_rule_3_a_boundary_that_allows_everything_changes_nothing(self) -> None:
+        attached = policy(resource_statement({"AWS": [ROLE_ARN, ACCOUNT]}), deny(GET, B))
+        for statements in (
+            [allow(GET, A)],
+            [allow(GET, Condition=MFA), deny("s3:*", B)],
+            [allow("s3:*", PolicyValue.unresolved())],
+            [not_resource("Allow", "s3:*", B), deny(GET, OBJECT_A, Condition=MFA)],
+            [],
+        ):
+            without = role(*statements)
+            everything = role(*statements, boundary=bounded(allow("*")))
+            # Each grant names the one statement of the boundary, and nothing else changes
+            for resource in (OBJECT_A, "arn:aws:s3:::b/x"):
+                bounded_alone = decide(everything, GET, resource)
+                assert all(grant.boundary == in_boundary(0) for grant in bounded_alone.grants)
+                assert unbounded(bounded_alone) == decide(without, GET, resource)
+                beside = decide(everything, GET, resource, resource_policy=attached)
+                assert all(grant.boundary == in_boundary(0) for grant in beside.grants)
+                assert unbounded(beside) == decide(without, GET, resource, resource_policy=attached)
+            listed = grants(everything, GET)
+            assert all(grant.boundary == in_boundary(0) for grant in listed)
+            assert tuple(replace(grant, boundary=None) for grant in listed) == grants(without, GET)
+
+    @pytest.mark.parametrize(
+        ("principal", "delegated", "certain"),
+        [
+            pytest.param({"AWS": ROLE_ARN}, False, DEFINITE, id="the role by its ARN"),
+            pytest.param({"AWS": ACCOUNT}, True, DEFINITE, id="the account"),
+            pytest.param({"AWS": f"arn:aws:iam::{ACCOUNT}:root"}, True, DEFINITE, id="its root"),
+            pytest.param("*", False, DEFINITE, id="everyone"),
+            pytest.param({"AWS": SESSION}, False, UNKNOWN, id="a session, whose name is not known"),
+        ],
+    )
+    def test_rule_4_a_resource_policy_grant_is_certain_only_under_a_boundary_that_allows(
+        self, principal: Any, delegated: bool, certain: Certainty
+    ) -> None:
+        attached = policy(resource_statement(principal))
+
+        def asked(boundary: Policy | None) -> Any:
+            return decide(role(boundary=boundary), GET, OBJECT_A, resource_policy=attached)
+
+        without = asked(None)
+        assert without.certainty is certain
+        (grant,) = without.grants
+        assert grant.statement.slot is PolicySlot.RESOURCE and grant.delegated is delegated
+        # A boundary that allows the request for certain: the answer without it, with
+        # the statement of the boundary that lets it through named
+        for opening in (bounded(allow("s3:*")), bounded(allow(GET, OBJECT_A))):
+            opened = asked(opening)
+            assert [grant.boundary for grant in opened.grants] == [in_boundary(0)]
+            assert unbounded(opened) == without
+        # One that may allow it, and one that cannot: kept, capped, and never removed
+        capped = CONDITIONAL if certain is DEFINITE else certain
+        for boundary in (
+            bounded(allow("s3:*", Condition=MFA)),
+            bounded(allow("ec2:*")),
+            bounded(allow("s3:*", B)),
+            bounded(),
+        ):
+            decision = asked(boundary)
+            assert decision.certainty is capped
+            assert [g.limited_by for g in decision.grants] == [(WHOLE_BOUNDARY,)]
+            assert decision.denied_by == ()
+
+    def test_rule_4_a_grant_to_another_role_is_none_under_any_boundary(self) -> None:
+        attached = policy(resource_statement({"AWS": f"arn:aws:iam::{ACCOUNT}:role/other"}))
+        for boundary in (None, bounded(allow("*")), bounded(allow("ec2:*"))):
+            assert not decide(role(boundary=boundary), GET, OBJECT_A, resource_policy=attached).may
+
+    def test_rule_4_the_identity_grant_goes_and_the_resource_policy_grant_stays(self) -> None:
+        attached = policy(resource_statement({"AWS": ROLE_ARN}))
+        shut = role(allow(GET), boundary=bounded(allow("ec2:*")))
+        decision = decide(shut, GET, OBJECT_A, resource_policy=attached)
+        assert [grant.statement.slot for grant in decision.grants] == [PolicySlot.RESOURCE]
+        assert decision.certainty is CONDITIONAL and decision.denied_by == ()
+        # Under a boundary that allows, both grants are there and both are certain
+        opened = role(allow(GET), boundary=bounded(allow("s3:*")))
+        decision = decide(opened, GET, OBJECT_A, resource_policy=attached)
+        assert certainties(decision.grants) == [DEFINITE, DEFINITE]
+
+    @pytest.mark.parametrize(
+        ("identity", "trusted", "allowing", "expected"),
+        [
+            pytest.param([], {"AWS": ROLE_ARN}, True, DEFINITE, id="trust names the role, allowed"),
+            pytest.param(
+                [], {"AWS": ROLE_ARN}, False, CONDITIONAL, id="trust names the role, not allowed"
+            ),
+            pytest.param(
+                [allow(ASSUME, TARGET_ROLE)],
+                {"AWS": ACCOUNT},
+                True,
+                DEFINITE,
+                id="trust names the account, identity policy and boundary allow",
+            ),
+            pytest.param(
+                [allow(ASSUME, TARGET_ROLE)],
+                {"AWS": ACCOUNT},
+                False,
+                None,
+                id="trust names the account, the boundary takes the identity grant",
+            ),
+        ],
+    )
+    def test_rule_4_for_an_action_that_the_resource_policy_gates(
+        self, identity: list[dict[str, Any]], trusted: Any, allowing: bool, expected: Any
+    ) -> None:
+        boundary = bounded(allow("sts:*" if allowing else "s3:*"))
+        decision = decide(
+            role(*identity, boundary=boundary),
+            ASSUME,
+            TARGET_ROLE,
+            resource_policy=policy(trusting(trusted)),
+        )
+        assert decision.certainty is expected
+        if expected is None:
+            assert decision.denied_by == (WHOLE_BOUNDARY,)
+
+    def test_rule_5_a_deny_with_not_principal_never_spares_the_caller_for_certain(self) -> None:
+        # The guide: such a Deny always denies a principal that has a boundary
+        listing_the_caller = policy(
+            not_principal("Deny", {"AWS": ROLE_ARN}, Action=GET, Resource=A)
+        )
+        assert listing_the_caller.statements[0].not_principal
+        for boundary in (None, bounded(allow("*")), bounded(allow(GET, A))):
+            decision = decide(
+                role(allow(GET), boundary=boundary),
+                GET,
+                OBJECT_A,
+                resource_policy=listing_the_caller,
+            )
+            assert decision.certainty is CONDITIONAL
+
+    def test_a_binding_can_make_the_boundary_certain_and_an_assumption_cannot(self) -> None:
+        bucket = Unresolved("Bucket", colons=0, literal=True)
+        boundary = bounded(allow("s3:*", PolicyValue.of("arn:aws:s3:::", bucket, "/*")))
+        subject = role(allow(GET), boundary=boundary)
+        plain = decide(subject, GET, OBJECT_A)
+        assert plain.certainty is CONDITIONAL and plain.grants[0].limited_by == (WHOLE_BOUNDARY,)
+        known = Premises(bindings=(Binding("Bucket", "a"),))
+        assert decide(subject, GET, OBJECT_A, premises=known).must
+        other = Premises(bindings=(Binding("Bucket", "b"),))
+        assert not decide(subject, GET, OBJECT_A, premises=other).may
+        supposed = Premises(assumptions=(Assumption("Bucket", "a"),))
+        decision = decide(subject, GET, OBJECT_A, premises=supposed)
+        # The answer was conditional already, so no assumption is looked at or named
+        assert decision == plain and decision.assumptions == ()
+
+    @pytest.mark.parametrize(
+        ("boundary", "expected", "launch"),
+        [
+            pytest.param(bounded(allow("*")), DEFINITE, DEFINITE, id="allows everything"),
+            pytest.param(
+                bounded(allow("iam:PassRole", TARGET_ROLE), allow("bedrock-agentcore:Create*")),
+                DEFINITE,
+                DEFINITE,
+                id="allows each leg with a statement of its own",
+            ),
+            pytest.param(
+                bounded(allow("iam:PassRole"), allow("bedrock-agentcore:*", RUNTIMES)),
+                CONDITIONAL,
+                CONDITIONAL,
+                id="allows the launch on part of what the identity policy allows it on",
+            ),
+            pytest.param(
+                bounded(allow("*", Condition=MFA)), CONDITIONAL, CONDITIONAL, id="under a condition"
+            ),
+            pytest.param(bounded(allow("iam:PassRole")), None, None, id="does not allow a launch"),
+            pytest.param(
+                bounded(allow("bedrock-agentcore:*")), None, DEFINITE, id="does not allow PassRole"
+            ),
+        ],
+    )
+    def test_pass_role_under_a_boundary(
+        self, boundary: Policy, expected: Certainty | None, launch: Certainty | None
+    ) -> None:
+        subject = role(
+            allow("iam:PassRole", TARGET_ROLE),
+            allow("bedrock-agentcore:CreateAgentRuntime"),
+            boundary=boundary,
+        )
+        decision = pass_role(
+            subject,
+            role_arn=TARGET_ROLE,
+            trust_policy=AGENT_TRUST,
+            service=AGENTCORE_SERVICE,
+            launch_actions=LAUNCH,
+        )
+        assert decision.certainty is expected
+        assert certainties(decision.launch_grants) == ([] if launch is None else [launch])
+
+
+class TestTheBoundaryStatementThatLetsAGrantThrough:
+    """``Grant.boundary``: the Allow statement of the boundary that lets a grant through."""
+
+    def test_a_decision_names_the_first_statement_that_applies_for_certain(self) -> None:
+        boundary = bounded(
+            allow("s3:*", B, Sid="OtherBucket"),
+            allow(GET, A, Condition=MFA, Sid="UnderMfa"),
+            allow("s3:Get*", A, Sid="Reads"),
+            allow("*", Sid="Everything"),
+        )
+        decision = decide(role(allow(GET), boundary=boundary), GET, OBJECT_A)
+        assert decision.certainty is DEFINITE
+        assert [grant.boundary for grant in decision.grants] == [in_boundary(2, "Reads")]
+        assert [grant.limited_by for grant in decision.grants] == [()]
+
+    @pytest.mark.parametrize(
+        "boundary",
+        [
+            pytest.param(bounded(allow(GET, A, Condition=MFA)), id="only under a condition"),
+            pytest.param(bounded(allow("s3:*", HOME)), id="through a policy variable"),
+            pytest.param(NOT_VENDORED, id="a boundary that cannot be read"),
+        ],
+    )
+    def test_a_boundary_that_only_may_allow_names_no_statement_and_caps(
+        self, boundary: Any
+    ) -> None:
+        decision = decide(role(allow(GET), boundary=boundary), GET, ALICE)
+        assert decision.certainty is CONDITIONAL
+        assert [grant.boundary for grant in decision.grants] == [None]
+        assert [grant.limited_by for grant in decision.grants] == [(WHOLE_BOUNDARY,)]
+
+    def test_without_a_boundary_no_statement_is_named(self) -> None:
+        assert [g.boundary for g in decide(role(allow(GET)), GET, OBJECT_A).grants] == [None]
+        assert [g.boundary for g in grants(role(allow(GET)), GET)] == [None]
+
+    def test_a_resource_policy_grant_names_it_too(self) -> None:
+        attached = policy(resource_statement({"AWS": ROLE_ARN}))
+        subject = role(boundary=bounded(allow("s3:*", Sid="S3")))
+        decision = decide(subject, GET, OBJECT_A, resource_policy=attached)
+        assert decision.certainty is DEFINITE
+        assert [grant.boundary for grant in decision.grants] == [in_boundary(0, "S3")]
+
+    def test_a_scope_names_the_statement_that_covers_all_of_it(self) -> None:
+        boundary = bounded(
+            allow("s3:*", OBJECT_A, Sid="OneObject"),
+            allow(GET, "arn:aws:s3:::*", Sid="AllObjects"),
+        )
+        listed = grants(role(allow(GET, A)), GET)
+        bound = grants(role(allow(GET, A), boundary=boundary), GET)
+        assert [grant.certainty for grant in bound] == [DEFINITE]
+        assert [grant.boundary for grant in bound] == [in_boundary(1, "AllObjects")]
+        # Nothing else about the grant changes
+        assert [replace(grant, boundary=None) for grant in bound] == list(listed)
+
+    def test_a_scope_that_is_only_partly_covered_names_none(self) -> None:
+        bound = grants(role(allow(GET, A), boundary=bounded(allow("s3:*", OBJECT_A))), GET)
+        assert [(grant.certainty, grant.boundary) for grant in bound] == [(CONDITIONAL, None)]
+
+
+class TestAnExclusionOfEveryResource:
+    """``NotResource`` with ``*`` in an Allow: every resource but every resource, so none.
+
+    Recorded: not-resource-s3-allow-03 (``Allow`` of two S3 actions with
+    ``NotResource: "*"``) is denied on every ARN it asks about.
+    """
+
+    @pytest.mark.parametrize("excluded", ["*", ["*"], ["*", A], "**"])
+    def test_it_is_not_listed_as_a_grant(self, excluded: Any) -> None:
+        subject = role(not_resource("Allow", GET, excluded))
+        assert grants(subject, GET) == ()
+        assert not decide(subject, GET, OBJECT_A).may
+
+    def test_an_exclusion_that_may_be_everything_is_still_listed(self) -> None:
+        # A value that is not known may be "*" and may not: the grant stays, with its
+        # scope marked as text that is not known
+        subject = role(not_resource("Allow", GET, PolicyValue.unresolved()))
+        assert [(grant.not_resource, grant.unresolved) for grant in grants(subject, GET)] == [
+            (True, True)
+        ]
+
+    def test_an_exclusion_of_part_is_listed(self) -> None:
+        listed = grants(role(not_resource("Allow", GET, B)), GET)
+        assert [(grant.certainty, grant.not_resource) for grant in listed] == [(DEFINITE, True)]
+
+
 IN_PARTITION = Unresolved("AWS::Partition", colons=0, literal=True)
 IN_REGION = Unresolved("AWS::Region", colons=0, literal=True)
 IN_ACCOUNT = Unresolved("AWS::AccountId", colons=0, literal=True)
@@ -3130,6 +3761,11 @@ def spent(budget: StepBudget) -> int:
     return QUERY_STEP_BUDGET - budget.remaining
 
 
+def boundary_statements(count: int) -> list[dict[str, Any]]:
+    """So many Allow statements that may apply to any S3 request, and never for certain."""
+    return [allow("s3:*", Condition=MFA) for _ in range(count)]
+
+
 SERVICE = ServiceCaller(AGENTCORE_SERVICE)
 
 
@@ -3317,6 +3953,27 @@ class TestTheWorkOfOneCallIsBounded:
             assert spent(budget) >= 100 * 100
             with deadline(), pytest.raises(MatchLimitError, match="steps"):
                 ask(StepBudget(100 * 100 - 1))
+
+    def test_a_boundary_is_paid_for_by_every_statement_held_against_a_scope(self) -> None:
+        # A scope of everything covers an exclusion at a glance, which costs nothing by
+        # itself: the look at each statement of the boundary is what is paid for
+        scopes = policy(*(not_resource("Allow", GET, B) for _ in range(300)))
+        boundary = policy(*boundary_statements(300), source="boundary")
+        subject = PolicySet(identity=(scopes,), boundary=boundary, caller=ROLE)
+        budget = StepBudget()
+        with deadline():
+            found = grants(subject, GET, budget=budget)
+        assert certainties(found) == [CONDITIONAL] * 300
+        assert spent(budget) >= 300 * 300
+        with deadline(), pytest.raises(MatchLimitError, match="steps"):
+            grants(subject, GET, budget=StepBudget(300 * 300 - 1))
+        # One statement that is certain ends the search for each scope
+        certain = policy(allow("s3:*"), *boundary_statements(299), source="boundary")
+        quick = StepBudget()
+        with deadline():
+            found = grants(PolicySet((scopes,), certain, ROLE), GET, budget=quick)
+        assert certainties(found) == [DEFINITE] * 300
+        assert spent(quick) < 300 * 300 // 10
 
     def test_a_flood_of_limits_is_refused(self) -> None:
         unreadable = tuple(
@@ -3559,3 +4216,31 @@ class TestTheWorkOfOneCallIsBounded:
         # checked when the question is asked, not when a comparison happens to see it
         with pytest.raises(MatchLimitError, match=says):
             ask()
+
+
+class TestAnExclusionOfEveryResourceInAScan:
+    """The fact behind ``AGENTCORE_ROLE_USER_ID_TOKEN`` reads ``grants``: a statement that
+    allows the action on no resource must not make it fire."""
+
+    def scan(self, tmp_path: Any, statement: dict[str, Any]) -> set[str]:
+        import threatcode
+
+        fixture = Path(__file__).resolve().parents[1] / "fixtures" / "agentcore"
+        template = json.loads((fixture / "shared_wildcard_role" / "template.json").read_text())
+        role = template["Resources"]["ReportsInterpreterRole1BD71753"]["Properties"]
+        role["Policies"][0]["PolicyDocument"]["Statement"].append(statement)
+        path = tmp_path / "template.json"
+        path.write_text(json.dumps(template), encoding="utf-8")
+        report = threatcode.scan(path)
+        return {threat["rule_id"] for threat in report["threats"]}
+
+    def test_the_finding_fires_on_a_grant_on_every_resource(self, tmp_path: Any) -> None:
+        token = {"Effect": "Allow", "Action": USER_ID_TOKEN, "Resource": "*"}
+        assert "AGENTCORE_ROLE_USER_ID_TOKEN" in self.scan(tmp_path, token)
+
+    def test_and_not_on_one_on_every_resource_but_every_resource(self, tmp_path: Any) -> None:
+        token = {"Effect": "Allow", "Action": USER_ID_TOKEN, "NotResource": "*"}
+        assert "AGENTCORE_ROLE_USER_ID_TOKEN" not in self.scan(tmp_path, token)
+
+
+USER_ID_TOKEN = "bedrock-agentcore:GetWorkloadAccessTokenForUserId"

@@ -68,7 +68,7 @@ In CloudFormation the policies are written with the pseudo parameters for partit
 In a plan that creates the stack every AgentCore ARN and every role binding is unknown at plan time, so every Terraform path of such a plan is conditional at best.
 A Deny and a permissions boundary cannot be proven from a plan for the same reason, so a path they would close in CloudFormation stays conditional in Terraform.
 Where a plan gives one expression for a list of several values that are known only after apply, which element names which resource cannot be told: the reach is listed as unknown and the path is `absent` in Terraform.
-In CloudFormation a path is conditional when a statement has a Condition, when a boundary limits it, when the policy writes out an account or a Region, or when it rests on a point the catalog says no source settles.
+In CloudFormation a path is conditional when a statement has a Condition, when a permissions boundary may allow it but does not allow it for certain, when the policy writes out an account or a Region, or when it rests on a point the catalog says no source settles.
 The names under `derived_fact` that start with `_tc.` are the ones the design gives; the others are plain statements, and the normalizer may name them as it sees fit.
 An intent covers the AgentCore conditions and paths only, and says nothing about findings of rules that are older than AgentCore support.
 
@@ -178,10 +178,10 @@ Mirrors fact `research.toolkit.original-statements` and fact `iam.agentcore.runt
 ## `permissions_boundary`
 
 The stack of `shared_wildcard_role` with a permissions boundary on the shared role that allows images, memory, models and logs only.
-In CloudFormation it must produce six conditional paths (memory and images), and must not produce the two invoke paths or the two interpreter paths.
-In Terraform the boundary's ARN is unknown at plan time, so the cap cannot be proven: all ten paths are conditional.
+In CloudFormation the boundary is read, and it allows the memory and image actions on every resource with no condition: it must produce six definite paths (memory and images), each naming the statement of the boundary that lets it through, and must not produce the two invoke paths or the two interpreter paths.
+In Terraform the boundary's ARN is unknown at plan time, so the boundary cannot be read and caps every answer: all ten paths are conditional.
 There the role is also reported as not evaluated in full, and the two capabilities the boundary would take away raise their role-level findings.
-It must not report any path as definite.
+It must not report any path as definite in Terraform.
 Mirrors fact `research.toolkit.original-statements`.
 
 ## `computed_policy`

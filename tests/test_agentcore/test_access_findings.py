@@ -1454,7 +1454,11 @@ class TestAConditionalRoleFindingSaysWhy:
                     assert stated_reasons(finding), (name, form, finding.rule_id)
                     assert "It holds if: " in finding.description
                     assert fallback not in finding.description
-        assert seen >= 30
+        # The loop has to see enough of them to mean something. The fixture
+        # permissions_boundary holds none since its boundary is evaluated: the boundary
+        # allows its three unscoped grants for certain, in both template forms, and a
+        # definite finding is checked above for stating no reason
+        assert seen >= 24
 
     def test_the_cases_here_never_fall_back_on_the_reason_for_no_reason(
         self, engine: HybridEngine

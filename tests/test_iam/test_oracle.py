@@ -11,7 +11,10 @@ are checked:
 - soundness: a ``definite`` decision of the evaluator is one AWS allows;
 - completeness: what AWS allows has a certainty, so it is inside MAY;
 - exactness, on the plain subset: where nothing depends on the request
-  context, ``definite`` and "AWS allows" are the same set;
+  context, ``definite`` and "AWS allows" are the same set. A case with a
+  permissions boundary is plain like any other, unless the boundary itself
+  depends on the context: the evaluator reads a boundary as one more set of
+  statements that must allow, and answers ``definite`` under one that does;
 - masking: with any one value of any policy replaced by an unknown one, what
   AWS allows stays inside MAY and nothing AWS denies becomes ``definite``.
 
@@ -27,7 +30,9 @@ answer is not authoritative as a whole is left out by a caveat in the corpus,
 which cites why; see ``scripts/iam_oracle_corpus.py``.
 
 The recording is committed. Without ``recorded.json`` the comparison fails; it
-is never skipped and never a silent pass.
+is never skipped and never a silent pass. The same holds for a case that is in
+``cases.json`` and not in the recording: the tests that need its answer fail
+and name the command that records it.
 """
 
 from __future__ import annotations
@@ -72,6 +77,13 @@ NOT_RECORDED = (
     "`python scripts/record_iam_oracle.py record --profile NAME`."
 )
 
+NOT_ALL_RECORDED = (
+    "cases.json holds cases that recorded.json does not answer: the evaluator has not been "
+    "compared with AWS on them. Record them with "
+    "`python scripts/record_iam_oracle.py record --profile NAME`; the command asks only about "
+    "what is missing."
+)
+
 _GUIDE = "https://docs.aws.amazon.com/IAM/latest/UserGuide"
 _NOT_RESOURCE = (
     "The simulator matches a NotResource pattern segment by segment: a wildcard before the "
@@ -104,17 +116,62 @@ _LITERAL_WILDCARD = (
     "verbatim text in PolicyValue would make it exact."
 )
 
+_NOT_RESOURCE_IN_A_BOUNDARY = (
+    "The boundary allows everything but a NotResource pattern, and the simulator matches such "
+    "a pattern segment by segment: a wildcard before the resource part does not match a colon "
+    "while a colon follows it in the pattern, so this pattern excludes no table and the "
+    "boundary allows every request. The IAM User Guide defines the element as one that "
+    '"explicitly matches every resource except those specified" '
+    f"({_GUIDE}/reference_policies_elements_notresource.html), and in a Resource element the "
+    "same pattern does match the table ({same}). The evaluator takes neither reading as "
+    "proven: the boundary may not allow the request on that table, so the answer is "
+    "conditional. The same pattern in an identity policy: {twin}."
+)
+_BOUNDARIES = f"{_GUIDE}/access_policies_boundaries.html"
+_ENFORCEMENT = f"{_GUIDE}/reference_policies_evaluation-logic_policy-eval-denyallow.html"
+
+
+def _granted_under_a_boundary(whom: str, *, asked_as_a_user: bool = False) -> str:
+    """Why a resource-policy grant is conditional under a boundary that does not allow it."""
+    reason = (
+        f"The simulator allows what a resource policy grants to {whom}, although the "
+        "permissions boundary of the caller does not allow the request, and says so with its "
+        "answer (AllowedByPermissionsBoundary is false). The IAM User Guide: "
+        '"Resource-based policies that grant permissions to an IAM role ARN are limited by an '
+        f'implicit deny in a permissions boundary or session policy." ({_BOUNDARIES}). The '
+        'only grants it exempts are those made "directly to the IAM user or the session '
+        f'principal that is making the request" ({_ENFORCEMENT}). '
+    )
+    if asked_as_a_user:
+        reason += (
+            "The simulator was asked as an IAM user, the evaluator is given a role of the same "
+            "name in its place (see documents), and for a role the guide says the grant is "
+            "limited. "
+        )
+    return reason + (
+        "The evaluator takes neither the guide nor the simulator as proven: the grant is kept "
+        "in MAY and is conditional."
+    )
+
+
 # THE ONE TABLE of cases in which the evaluator differs from AWS on purpose.
 # Case id -> the reason, which cites the AWS documentation it rests on. A case
 # can be listed for one thing only: it is a plain case (no condition, no policy
-# variable, no boundary, no context entry, no caveat), AWS allows a request,
-# and the evaluator keeps that request in MAY and out of `definite`. It is more
-# careful than the simulator, because the simulator is not the last word on
-# that request or because the evaluator cannot express it.
+# variable, no context entry, no caveat), AWS allows a request, and the
+# evaluator keeps that request in MAY and out of `definite`. It is more careful
+# than the simulator, because the simulator is not the last word on that
+# request or because the evaluator cannot express it.
 #
 # A listed case that does not need its row fails, so the table cannot go
 # stale. A `definite` that AWS denies or refuses, and an AWS allow outside MAY,
 # can never be listed.
+#
+# The rows from `resource-policy-s3-role-boundary-shut-caller` on are about a
+# permissions boundary. The first six are recorded. The rows whose id begins
+# with `bounded-` were written before their cases were recorded: each is a
+# prediction that the simulator answers as it did for the recorded six, and for
+# the NotResource patterns of the rows above. A row that predicts wrongly fails
+# as one that is not needed.
 EXCEPTIONS: dict[str, str] = {
     "not-resource-dynamodb-allow-03": _NOT_RESOURCE.format(same="recorded: arn-dynamodb-29"),
     "not-resource-dynamodb-allow-04": _NOT_RESOURCE.format(same="recorded: arn-dynamodb-37"),
@@ -138,6 +195,56 @@ EXCEPTIONS: dict[str, str] = {
     ),
     "variable-star-2012-special": _LITERAL_WILDCARD.format(variable="${*}"),
     "variable-question-2012-special": _LITERAL_WILDCARD.format(variable="${?}"),
+    "resource-policy-s3-role-boundary-shut-caller": _granted_under_a_boundary(
+        "the ARN of the role"
+    ),
+    "resource-policy-s3-role-boundary-shut-account-root": _granted_under_a_boundary(
+        "the account of the role"
+    ),
+    "resource-policy-s3-role-boundary-shut-star": _granted_under_a_boundary("everyone"),
+    "resource-policy-s3-user-boundary-shut-caller": _granted_under_a_boundary(
+        "the ARN of the caller", asked_as_a_user=True
+    ),
+    "resource-policy-s3-user-boundary-shut-account-root": _granted_under_a_boundary(
+        "the account of the caller", asked_as_a_user=True
+    ),
+    "resource-policy-s3-user-boundary-shut-star": _granted_under_a_boundary(
+        "everyone", asked_as_a_user=True
+    ),
+    "bounded-not-resource-dynamodb-03": _NOT_RESOURCE_IN_A_BOUNDARY.format(
+        same="recorded: arn-dynamodb-29", twin="not-resource-dynamodb-allow-03"
+    ),
+    "bounded-not-resource-dynamodb-04": _NOT_RESOURCE_IN_A_BOUNDARY.format(
+        same="recorded: arn-dynamodb-37", twin="not-resource-dynamodb-allow-04"
+    ),
+    "bounded-resource-policy-s3-role-half-caller": _granted_under_a_boundary(
+        "the ARN of the role, for the action the boundary leaves out"
+    ),
+    "bounded-resource-policy-s3-role-elsewhere-caller": _granted_under_a_boundary(
+        "the ARN of the role, on a bucket the boundary leaves out"
+    ),
+    "bounded-resource-policy-s3-role-half-account-root": _granted_under_a_boundary(
+        "the account of the role, for the action the boundary leaves out"
+    ),
+    "bounded-resource-policy-s3-role-identity-under-half-and-account": _granted_under_a_boundary(
+        "the account of the role, for an action the boundary takes from the identity policy"
+    ),
+    "bounded-resource-policy-s3-user-half-caller": _granted_under_a_boundary(
+        "the ARN of the caller, for the action the boundary leaves out", asked_as_a_user=True
+    ),
+    "bounded-resource-policy-s3-user-elsewhere-caller": _granted_under_a_boundary(
+        "the ARN of the caller, on a bucket the boundary leaves out", asked_as_a_user=True
+    ),
+    "bounded-resource-policy-s3-user-identity-under-half-and-account": _granted_under_a_boundary(
+        "the account of the caller, for an action the boundary takes from the identity policy",
+        asked_as_a_user=True,
+    ),
+    "bounded-resource-policy-sqs-elsewhere-caller": _granted_under_a_boundary(
+        "the ARN of the role in a queue policy, under a boundary for another service"
+    ),
+    "bounded-resource-policy-s3-bucket-elsewhere-account-root": _granted_under_a_boundary(
+        "the account of the role in a bucket policy, for an action the boundary leaves out"
+    ),
 }
 
 # What a refusal by AWS says, by its message. A request is refused for one of
@@ -297,11 +404,15 @@ def depends_on_context(text: str) -> bool:
 
 
 def is_plain(case: Any) -> bool:
-    """True when AWS's answer for the case cannot depend on anything but the policies."""
-    policies = [*case.identity, case.resource_policy]
+    """True when AWS's answer for the case cannot depend on anything but the policies.
+
+    A permissions boundary is one of the policies: a case with a boundary is
+    plain unless the boundary, like any other policy of it, depends on the
+    request context.
+    """
+    policies = [*case.identity, case.boundary, case.resource_policy]
     return (
         case.caveat is None
-        and case.boundary is None
         and not case.context
         and not any(text is not None and depends_on_context(text) for text in policies)
     )
@@ -649,13 +760,15 @@ def test_the_recording_covers_the_corpus() -> None:
 
 def test_the_exception_table_names_cases_it_can_apply_to() -> None:
     assert OUTCOMES is not None, NOT_RECORDED
+    # What a row has to be whether or not its case is recorded yet
     for case_id, reason in EXCEPTIONS.items():
         assert case_id in CASES, f"{case_id} is listed in EXCEPTIONS, but is not a case"
-        assert case_id in OUTCOMES, f"{case_id} is listed, but not recorded"
-        assert OUTCOMES[case_id].kind == oracle.EVALUATED, f"{case_id}: AWS refused it"
         assert is_plain(CASES[case_id]), f"{case_id} is not held to exactness, so needs no row"
         assert "docs.aws.amazon.com" in reason, f"{case_id}: the reason cites no AWS document"
         assert "{" not in reason.replace("${*}", "").replace("${?}", ""), reason
+    for case_id in EXCEPTIONS:
+        assert case_id in OUTCOMES, f"{case_id} is listed, but not recorded"
+        assert OUTCOMES[case_id].kind == oracle.EVALUATED, f"{case_id}: AWS refused it"
 
 
 def test_every_refusal_of_the_recording_is_one_the_comparison_knows() -> None:
@@ -725,8 +838,161 @@ def test_hiding_a_value_never_adds_certainty_or_loses_reach(held: str) -> None:
 def test_the_plain_subset_is_most_of_the_corpus() -> None:
     plain = [case for case in CASES.values() if is_plain(case)]
     assert len(plain) > len(CASES) // 3
-    assert not any(case.id.startswith(("condition-", "boundary-")) for case in plain)
+    assert not any(case.id.startswith("condition-") for case in plain)
     assert not any("caveat" in case.features or "context" in case.features for case in plain)
+    # A boundary does not take a case out of exactness; a condition in it does
+    by_id = {case.id for case in plain}
+    assert "boundary-s3-object-wide" in by_id and "boundary-s3-object-deny" in by_id
+    assert "boundary-s3-object-condition-none" not in by_id
+    assert "bounded-condition-beside-a-plain-allow-none" not in by_id
+    bounded = [case for case in CASES.values() if case.boundary is not None]
+    assert sum(1 for case in bounded if is_plain(case)) > len(bounded) // 2
+
+
+# --------------------------------------------------------------------------
+# The cases added when the evaluator began to evaluate a permissions boundary.
+# These tests run with or without the recording of those cases: they say what
+# the corpus asks, and what the evaluator predicts that AWS answers.
+
+# The number of cases of the first recording, made on 2026-11-20
+FIRST_RECORDING = 880
+BOUNDED = ("bounded-", "generated-bounded-")
+
+
+def boundary_round() -> list[Any]:
+    """The cases that were added for the evaluated permissions boundary."""
+    return list(CASES.values())[FIRST_RECORDING:]
+
+
+def _statements(text: str | None) -> list[dict[str, Any]]:
+    if text is None:
+        return []
+    found = json.loads(text)["Statement"]
+    return found if isinstance(found, list) else [found]
+
+
+class TestThePermissionsBoundaryRound:
+    def test_the_cases_come_after_the_first_recording_and_each_has_a_boundary(self) -> None:
+        older, added = list(CASES.values())[:FIRST_RECORDING], boundary_round()
+        assert older[-1].id == "generated-109"
+        assert not any(case.id.startswith(BOUNDED) for case in older)
+        assert len(added) == 240
+        for case in added:
+            assert case.id.startswith(BOUNDED), case.id
+            # Each boundary is one the evaluator reads: none is there to be refused
+            assert case.boundary is not None and parse_policy(case.boundary), case.id
+
+    def test_they_ask_about_no_service_and_no_account_that_the_older_cases_do_not(self) -> None:
+        older, added = list(CASES.values())[:FIRST_RECORDING], boundary_round()
+
+        def services(cases: list[Any]) -> set[str]:
+            return {action.split(":")[0] for case in cases for action in case.actions}
+
+        def accounts(cases: list[Any]) -> set[str]:
+            return set(re.findall(r"[0-9]{12}", "".join(case.payload() for case in cases)))
+
+        assert services(added) <= services(older)
+        assert accounts(added) <= accounts(older) == set(oracle.DOCUMENTATION_ACCOUNT_IDS)
+
+    def test_every_shape_the_rule_names_is_asked(self) -> None:
+        added = boundary_round()
+        ids = {case.id for case in added}
+
+        def count(wanted: Any) -> int:
+            return sum(1 for case in added if wanted(case))
+
+        def boundary_has(key: str, effect: str | None = None) -> Any:
+            return lambda case: any(
+                key in statement and effect in (None, statement["Effect"])
+                for statement in _statements(case.boundary)
+            )
+
+        def identity_has(key: str, effect: str) -> Any:
+            return lambda case: any(
+                key in statement and statement["Effect"] == effect
+                for text in case.identity
+                for statement in _statements(text)
+            )
+
+        # Both sides allow, and only one of them does, for every kind of resource
+        for kind in ("s3-object", "dynamodb", "lambda", "ac-runtime", "sqs", "secrets", "ecr"):
+            assert {f"bounded-{kind}-both-wide", f"bounded-{kind}-crossed"} <= ids
+        # A Deny on either side
+        assert count(boundary_has("Effect", "Deny")) >= 30
+        assert count(identity_has("Effect", "Deny")) >= 15
+        # A condition in the boundary, with context that satisfies it, with context that
+        # does not, and with none, as the older conditional cases are asked
+        conditional = [case for case in added if boundary_has("Condition")(case)]
+        assert len(conditional) >= 40
+        for supplied in ("none", "met", "unmet"):
+            asked = [case for case in conditional if case.id.endswith(f"-allow-{supplied}")]
+            assert len(asked) >= 9 and all(
+                bool(case.context) is (supplied != "none") for case in asked
+            )
+        assert count(boundary_has("Condition", "Deny")) >= 8
+        # NotAction and NotResource in the boundary, in an Allow and in a Deny
+        for element in ("NotAction", "NotResource"):
+            assert count(boundary_has(element, "Allow")) >= 10
+            assert count(boundary_has(element, "Deny")) >= 4
+        # Resource patterns of the boundary whose wildcards have to cross a colon
+        crossing = [case for case in added if case.id.startswith("bounded-arn-")]
+        assert len(crossing) >= 25
+        for pattern in (
+            "arn:aws:dynamodb:us-*:table/orders",
+            "arn:aws:dynamodb:us-east-1?123456789012:table/orders",
+            "arn:aws:dynamodb:us-east-1*123456789012:table/orders",
+            "arn:aws:lambda:us-east-1:123456789012:function?billing",
+            "arn:aws:s3:*",
+        ):
+            assert any(pattern in case.boundary for case in crossing), pattern
+        # Policy variables in the boundary, under both versions of the policy language
+        for version in ("2012-10-17", "2008-10-17"):
+            assert count(
+                lambda case: "${aws:username}" in case.boundary and version in case.boundary
+            )
+        # A resource policy that names the role, the account and everyone, asked as a role
+        # and as a user, beside a boundary that allows the request and one that does not
+        for asked in ("role", "user"):
+            for slug in ("same-caller", "open-account-root", "open-star", "elsewhere-caller"):
+                assert f"bounded-resource-policy-s3-{asked}-{slug}" in ids
+        assert "bounded-resource-policy-s3-role-half-account-root" in ids
+        beside = [case for case in added if case.resource_policy is not None]
+        assert len(beside) >= 35
+        assert {case.caller_arn.split(":")[5].split("/")[0] for case in beside} == {"role", "user"}
+        # And the generator, with a boundary in every case it draws
+        assert count(lambda case: case.id.startswith("generated-bounded-")) == 30
+
+    def test_a_plain_case_is_answered_definite_or_not_at_all(self) -> None:
+        """What the evaluator predicts, written down before AWS has answered.
+
+        On a plain case exactness leaves AWS one answer for each probe: allowed
+        where the evaluator says ``definite``, denied where it has the probe
+        outside MAY. So every plain case of this round is answered without
+        anything in between, or it is listed in ``EXCEPTIONS``, which predicts
+        that AWS allows what the evaluator keeps ``conditional`` on purpose.
+        """
+        plain = [case for case in boundary_round() if is_plain(case)]
+        assert len(plain) == 171
+        definite = outside = 0
+        for case in plain:
+            found = decisions(case, documents(case))
+            between = [_name(probe) for probe, said in found.items() if said.may and not said.must]
+            assert bool(between) is (case.id in EXCEPTIONS), (case.id, between[:3])
+            definite += sum(1 for said in found.values() if said.must)
+            outside += sum(1 for said in found.values() if not said.may)
+        # Both sides of the decision are put to AWS: it has to allow the first number
+        # of probes and deny the second
+        assert (definite, outside) == (1052, 1460)
+
+    def test_a_case_that_is_not_plain_is_never_held_to_more_than_it_can_show(self) -> None:
+        # The rest of the round depends on the request context, or is under a caveat that
+        # says which open point it records: there soundness and completeness are compared
+        rest = [case for case in boundary_round() if not is_plain(case)]
+        assert len(rest) == 69
+        under_caveat = [case for case in rest if case.caveat is not None]
+        assert len(under_caveat) == 11
+        assert all(case.caveat.scope == "exactness" for case in under_caveat)
+        assert not any(case.id in EXCEPTIONS for case in rest)
 
 
 # --------------------------------------------------------------------------
@@ -1029,7 +1295,7 @@ class TestTheMissingRecording:
     def test_the_recording_is_there(self) -> None:
         assert RECORDING_REQUIRED
         assert RECORDED is not None and OUTCOMES is not None, NOT_RECORDED
-        assert len(OUTCOMES) == len(CASES) == 880
+        assert len(OUTCOMES) == len(CASES) == 1120, NOT_ALL_RECORDED
 
     def test_it_is_a_failure_with_the_reason_and_never_a_skip(
         self, monkeypatch: pytest.MonkeyPatch
