@@ -143,6 +143,92 @@ class TestFile:
         assert path.read_text(encoding="utf-8") == "precious\n"
         assert "not overwritten" in capsys.readouterr().err
 
+    @pytest.mark.parametrize("command", ["check", "estimate"])
+    @pytest.mark.parametrize(
+        ("name", "content"),
+        [
+            ("not-utf8", b'{"record": "meta", "x": "\xff\xfe"}\n'),
+            ("utf16-with-bom", '{"record": "meta"}\n'.encode("utf-16")),
+            ("utf16-le-no-bom", '{"record": "meta"}\n'.encode("utf-16-le")),
+            ("utf16-be-no-bom", '{"record": "meta"}\n'.encode("utf-16-be")),
+            ("binary", bytes(range(256))),
+            ("empty", b""),
+            ("directory", None),
+            ("missing", False),
+        ],
+    )
+    def test_a_labels_file_that_cannot_be_read_ends_in_the_tools_own_error(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        command: str,
+        name: str,
+        content: bytes | bool | None,
+    ) -> None:
+        path = tmp_path / name
+        if content is None:
+            path.mkdir()
+        elif content is not False:
+            path.write_bytes(content)
+        assert label.main([command, str(path)]) == 2
+        captured = capsys.readouterr()
+        assert captured.err.startswith("error: ") and captured.out == ""
+
+    @pytest.mark.parametrize("target", ["directory", "missing-parent"])
+    def test_sample_that_cannot_write_its_output_ends_in_the_tools_own_error(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+        target: str,
+    ) -> None:
+        monkeypatch.setattr(label, "load_results", lambda manifest, cache: [])
+        output = tmp_path / "labels.jsonl"
+        if target == "directory":
+            output.mkdir()
+        else:
+            output = tmp_path / "absent" / "labels.jsonl"
+        assert label.main(["sample", "--output", str(output), "--force"]) == 2
+        assert "cannot be written" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("command", ["check", "estimate"])
+    @pytest.mark.parametrize(
+        ("name", "content"),
+        [
+            ("deeply-nested", b"[" * 100_000),
+            ("nested-in-a-manifest", b'{"repositories": ' + b"[" * 900 + b"]" * 900 + b"}"),
+            ("not-utf8", b"\xff\xfe{}"),
+            ("utf16", "{}".encode("utf-16")),
+            ("not-json", b"this is not json"),
+            ("empty", b""),
+            ("list", b"[]"),
+            ("number", b"3"),
+            ("string", b'"manifest"'),
+            ("null", b"null"),
+            ("directory", None),
+            ("missing", False),
+        ],
+    )
+    def test_a_manifest_that_cannot_be_used_ends_in_the_tools_own_error(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        command: str,
+        name: str,
+        content: bytes | bool | None,
+    ) -> None:
+        meta, sample = label.draw([], seed="s", size=5)
+        labels = tmp_path / "labels.jsonl"
+        labels.write_text(label.render_labels(meta, sample), encoding="utf-8")
+        manifest = tmp_path / name
+        if content is None:
+            manifest.mkdir()
+        elif content is not False:
+            manifest.write_bytes(content)
+        arguments = [command, str(labels), "--manifest", str(manifest)]
+        assert label.main([*arguments, "--cache", str(tmp_path / "cache")]) == 2
+        assert capsys.readouterr().err.startswith("error: ")
+
     def test_a_file_of_another_format_is_refused(self, tmp_path: Path) -> None:
         path = tmp_path / "labels.jsonl"
         path.write_text('{"record": "finding"}\n', encoding="utf-8")
@@ -266,7 +352,11 @@ class TestEstimate:
         assert "weighted by population" not in text
         assert "all strata: stratum path has fewer than 20" in text
         # the decided count stands beside every estimate
-        header, path_row, _agentcore_row, iam_row = text.splitlines()[:4]
+        header = text.splitlines()[0]
+        path_row, iam_row = (
+            next(line for line in text.splitlines() if line.startswith(f"{stratum:10}"))
+            for stratum in ("path", "iam")
+        )
         assert "decided" in header
         assert path_row.split()[6:8] == ["49", "1"] and iam_row.split()[6:8] == ["0", "50"]
 
@@ -311,6 +401,116 @@ class TestEstimate:
         meta, sample = label.draw(TestDraw.population, seed="s", size=3)
         with pytest.raises(common.CorpusError, match="cannot be used"):
             label.estimate(meta, sample, TestDraw.population)
+
+
+class TestRender:
+    """What the printed estimate says, and where it says it."""
+
+    @staticmethod
+    def one_repository_population() -> list[dict[str, Any]]:
+        threats = (
+            [threat(n, source="path") for n in range(50)]
+            + [threat(1000 + n, resource_type="aws_bedrockagentcore_gateway") for n in range(50)]
+            + [threat(2000 + n) for n in range(50)]
+        )
+        return label.findings(results(threats))
+
+    def test_a_one_repository_warning_stands_under_its_line_and_under_the_overall_line(
+        self,
+    ) -> None:
+        # the reviewer's case: 20 decided true labels per stratum, all from one repository,
+        # and 30 cannot_tell
+        population = self.one_repository_population()
+        meta, sample = label.draw(population, seed="s", size=50)
+        seen = {name: 0 for name in label.STRATA}
+        values = []
+        for record in sample:
+            seen[record["stratum"]] += 1
+            values.append("true" if seen[record["stratum"]] <= 20 else "cannot_tell")
+        result = label.estimate(meta, labelled(sample, values), population)
+        assert result["all_strata"]["decided"] == 60
+        lines = label.render_estimate(result).splitlines()
+        for stratum in label.STRATA:
+            row = next(i for i, line in enumerate(lines) if line.startswith(f"{stratum:10}"))
+            assert lines[row + 1].startswith(f"  warning, {stratum}: ")
+            assert "from 1 repository" in lines[row + 1]
+        overall = next(i for i, line in enumerate(lines) if line.startswith("all strata, "))
+        assert "precision 1.000" in lines[overall]
+        assert lines[overall + 1].startswith("  warning: ")
+        assert "path, agentcore, iam" in lines[overall + 1]
+        # the warnings are not repeated below the figures
+        assert sum("from 1 repository" in line for line in lines) == 3
+
+    def test_the_warning_counts_the_repositories_of_the_decided_findings(self) -> None:
+        # 20 decided true findings from one repository, and 30 cannot_tell findings from
+        # 30 other repositories: 31 repositories in the stratum, one behind the figure
+        found = []
+        for index in range(31):
+            count = 20 if index == 0 else 1
+            entry = results([threat(index * 1000 + n) for n in range(count)])[0]
+            entry["repository"] = f"awslabs/repo-{index}"
+            found.append(entry)
+        population = label.findings(found)
+        meta, sample = label.draw(population, seed="s", size=50)
+        done = labelled(
+            sample,
+            ["true" if r["repository"] == "awslabs/repo-0" else "cannot_tell" for r in sample],
+        )
+        result = label.estimate(meta, done, population)
+        iam = result["strata"]["iam"]
+        assert (iam["decided"], iam["repositories"], iam["decided_repositories"]) == (20, 31, 1)
+        assert "from 1 repository:" in iam["warning"] and "decided" in iam["warning"]
+        lines = label.render_estimate(result).splitlines()
+        row = next(i for i, line in enumerate(lines) if line.startswith("iam "))
+        assert lines[row + 1].startswith("  warning, iam: the decided findings come from 1 repos")
+        assert lines[row + 2].startswith("all strata, ") and "warning" in lines[row + 3]
+
+    def test_no_warning_stands_under_the_lines_of_a_stratum_from_many_repositories(self) -> None:
+        population = TestClusters.spread(repositories=10, per=5, true_in=10)
+        meta, sample = label.draw(population, seed="s", size=50)
+        done = labelled(sample, ["true"] * len(sample))
+        result = label.estimate(meta, done, population)
+        assert result["strata"]["iam"]["repositories"] == 10
+        assert "warning" not in result["strata"]["iam"]
+        text = label.render_estimate(result)
+        assert "warning" not in text
+        assert "all strata, " in text
+
+    def test_the_overall_figure_says_that_it_stands_for_no_single_stratum(self) -> None:
+        # the reviewer's case: iam at population 20000, all true; path at 30, half wrong
+        threats = [threat(n, source="path") for n in range(30)] + [
+            threat(10_000 + n) for n in range(20_000)
+        ]
+        population = label.findings(results(threats))
+        meta, sample = label.draw(population, seed="s", size=50)
+        seen = 0
+        values = []
+        for record in sample:
+            if record["stratum"] == "path":
+                seen += 1
+                values.append("true" if seen % 2 else "false")
+            else:
+                values.append("true")
+        result = label.estimate(meta, labelled(sample, values), population)
+        # the arithmetic is the population-weighted one, unchanged
+        assert result["all_strata"]["precision"]["value"] == pytest.approx(0.999, abs=5e-4)
+        assert result["strata"]["path"]["precision"]["value"] == pytest.approx(0.5)
+        lines = label.render_estimate(result).splitlines()
+        rows = {
+            stratum: next(i for i, line in enumerate(lines) if line.startswith(f"{stratum:10}"))
+            for stratum in label.STRATA
+        }
+        overall = next(i for i, line in enumerate(lines) if line.startswith("all strata, "))
+        # per-stratum lines first
+        assert max(rows.values()) < overall
+        assert "weighted by population" in lines[overall]
+        assert "stands for no single stratum" in lines[overall]
+
+    def test_the_rubric_says_the_same_and_names_the_path_stratum_figure(self) -> None:
+        rubric = (CORPUS_DIR / "LABELLING.md").read_text(encoding="utf-8")
+        assert "stands for no single stratum" in rubric
+        assert "figure for the `path` stratum is the one to quote" in rubric
+        assert "20000" in rubric and "0.999" in rubric
 
 
 class TestClusters:

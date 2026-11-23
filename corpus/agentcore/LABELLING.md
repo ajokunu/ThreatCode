@@ -139,8 +139,19 @@ For one stratum, let `T` be the number of findings labelled `true`, `F` the numb
     It allows the findings of one repository to be alike, which they often are, because samples copy each other.
   - The interval reported, which runs from the lower of the two lower ends to the higher of the two upper ends.
     The bootstrap collapses to a point when every finding agrees, and the Wilson interval ignores clustering; the reported one is never narrower than either.
-- The number of repositories behind each stratum is reported, and a stratum with fewer than 8 gets a warning that its interval says little about samples beyond them.
+- The number of repositories behind each stratum is reported, and a stratum whose decided findings come from fewer than 8 repositories gets a warning that its interval says little about samples beyond them.
+  The warning counts the repositories of the decided findings, because the precision is computed from those; `cannot_tell` findings from other repositories do not count.
+  A stratum with no decided finding has only the conservative figure, and the warning then counts the repositories of all its labelled findings.
 - When the sample is the whole stratum, `p` is the exact precision on this corpus, and the interval then describes what to expect on other samples like these.
+- Precision is reported per stratum, and the per-stratum lines come first in the printed estimate.
+  The figure for all strata together comes after them, and its line says in plain words that it is weighted by population and stands for no single stratum.
+  It is not the precision of any stratum, and it is not a figure to quote for a claim about one kind of finding.
+  The figure for the `path` stratum is the one to quote for a claim about attack paths.
+  Example: with the `iam` stratum at a population of 20000 and all true, and the `path` stratum at a population of 30 with half of its decided findings wrong, the figure for all strata is 0.999.
+  The `path` stratum's own figure is 0.500, and that is the one that holds for attack paths.
+- A warning that limits what a figure means is printed directly under the line of the figure it limits.
+  A stratum whose decided findings come from fewer than 8 repositories gets its warning directly under its own line.
+  The line for all strata gets a warning directly under it whenever any stratum has one.
 - The figure for all strata together weights each stratum's estimate and each end of its reported interval by the population of the stratum, for both the precision and the conservative estimate.
   That combined interval is wider than a pooled one would be, on purpose.
 - A stratum in which no finding was decided has no precision.
@@ -167,6 +178,7 @@ They do not support these claims.
   The corpus is the AWS-owned organizations on GitHub at one date, with a seeded draw from `aws-samples`; see `README.md`.
   Samples are written to be read, and production code may differ.
 - Precision per rule, or a comparison between rules or with another scanner: the sample is drawn per stratum, not per rule.
+- A claim about one stratum from the figure for all strata: it is weighted by population, so a large stratum that is nearly all true hides a small one that is not.
 - A figure for all strata when one stratum had fewer than 20 decided findings, or a precision without its conservative figure and its number of decided findings next to it.
 
 Findings in one repository are often copies of each other, so a stratum drawn mostly from one repository says mostly something about that repository.

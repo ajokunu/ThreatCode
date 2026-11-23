@@ -17,6 +17,9 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from tests.test_iam.test_roles_alternatives import fact as role_fact
+from tests.test_iam.test_roles_alternatives import trust_of
+from tests.test_iam.test_roles_support import cfn_role
 from threatcode.agentcore import model, normalize, snapshots, tc_facts, validators
 from threatcode.agentcore.model import Kind, TriState
 from threatcode.agentcore.tc_facts import (
@@ -1367,3 +1370,38 @@ class TestCredentialsByShape:
         found = tc_facts.credential_shape(name, value)
         assert found is None or isinstance(found, CredentialShape)
         assert tc_facts.literal_secret_env([(name, value)]) in (TriState.TRUE, TriState.FALSE)
+
+
+class TestOpenTrustText:
+    """The registry text of ``trust_allows_anyone`` says what the code does with NotAction."""
+
+    @pytest.mark.parametrize(
+        ("not_action", "expected"),
+        [
+            ("sts:AssumeRoleWithSAML", True),
+            ("sts:AssumeRole", True),
+            ("s3:*", True),
+            ("sts:*", False),
+            ("*", False),
+            (
+                [
+                    "sts:AssumeRole",
+                    "sts:AssumeRoleWithWebIdentity",
+                    "sts:AssumeRoleWithSAML",
+                ],
+                False,
+            ),
+        ],
+    )
+    def test_an_allow_with_notaction_counts_when_it_leaves_an_assume_action_open(
+        self, not_action: object, expected: bool
+    ) -> None:
+        statement = {"Effect": "Allow", "Principal": "*", "NotAction": not_action}
+        resources = {"Role": cfn_role(AssumeRolePolicyDocument=trust_of(statement))}
+        assert role_fact(resources, "Role", "trust_allows_anyone") is expected
+
+    def test_the_registry_text_names_notaction_and_its_two_outcomes(self) -> None:
+        text = " ".join(tc_facts.fact("trust_allows_anyone").derivations[0].rule.split())
+        assert "An Allow statement written with NotAction counts" in text
+        assert "leaves sts:AssumeRole open" in text
+        assert "NotAction sts:*, lets nobody in" in text

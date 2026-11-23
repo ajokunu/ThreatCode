@@ -1833,9 +1833,13 @@ OTHER_FACTS: tuple[DerivedFact, ...] = (
             "for one of them an Allow statement without a Condition names everyone: the "
             'principal * or {"AWS": "*"} for each of the three, and {"Federated": "*"} for '
             'the two federated actions; {"Service": "*"} lets nobody in, since IAM takes no '
-            "such service principal. false when the trust policy was read and no statement "
-            "lets anyone in by any of the three. Worked out for the trust policy in each way "
-            "the conditions of the template (Fn::If) inside it can fall, up to 64 "
+            "such service principal. An Allow statement written with NotAction counts in the "
+            "same way for each of the three actions that its list does not name or cover "
+            "(NotAction sts:AssumeRoleWithSAML leaves sts:AssumeRole open); one whose list "
+            "covers all three, such as NotAction sts:*, lets nobody in. false when the trust "
+            "policy was read and no statement lets anyone in by any of the three. Worked out "
+            "for the trust policy in each way the conditions of the template (Fn::If) inside "
+            "it can fall, up to 64 "
             "(RolePolicy.alternatives): true or false only when every way gives that "
             "answer; beyond 64 ways it is read as one policy over them, on which a statement "
             "that a condition of the template touches cannot make it true. Written on every "
