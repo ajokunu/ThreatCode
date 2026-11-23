@@ -19,13 +19,34 @@ def threat(number: int, **fields: Any) -> dict[str, Any]:
     return {
         "id": f"finding-{number}",
         "title": f"finding {number}",
-        "rule_id": "RULE",
+        "rule_id": "IAM_WILDCARD_ACTION",
         "source": "rule",
         "severity": "high",
         "resource_type": "aws_iam_role",
         "resource_address": f"aws_iam_role.r{number}",
         **fields,
     }
+
+
+def path_threat(number: int, **fields: Any) -> dict[str, Any]:
+    return threat(
+        number,
+        **{
+            "rule_id": "AGENTCORE_PATH_DATA_READ",
+            "source": "path",
+            "resource_type": "aws_iam_role",
+            **fields,
+        },
+    )
+
+
+def resource_threat(number: int, **fields: Any) -> dict[str, Any]:
+    return threat(
+        number,
+        rule_id="AGENTCORE_GATEWAY_NO_CMK",
+        resource_type="aws_bedrockagentcore_gateway",
+        **fields,
+    )
 
 
 def results(threats: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -50,34 +71,178 @@ def labelled(sample: list[dict[str, Any]], labels: list[str]) -> list[dict[str, 
     ]
 
 
+def real_shaped_results() -> list[dict[str, Any]]:
+    """A scan shaped like the first real run, fields as the scanner wrote them.
+
+    The attack paths, the role-level findings about a wildcard grant and the note that a
+    role could not be evaluated all have ``source`` ``path``; the trust-boundary findings
+    have an empty rule id, ``source`` ``boundary`` and an IAM resource type.
+    """
+    threats = (
+        [
+            path_threat(n, resource_type=("aws_iam_role" if n % 2 else "aws_s3_bucket"))
+            for n in range(50)
+        ]
+        + [
+            threat(
+                1000 + n,
+                rule_id="AGENTCORE_UNSCOPED_DATA_READ",
+                source="path",
+                resource_type="aws_iam_role",
+            )
+            for n in range(415)
+        ]
+        + [
+            threat(
+                2000 + n,
+                rule_id="AGENTCORE_ROLE_NOT_EVALUABLE",
+                source="path",
+                resource_type="aws_iam_role",
+            )
+            for n in range(15)
+        ]
+        + [
+            threat(3000 + n, rule_id="", source="boundary", resource_type="aws_iam_role")
+            for n in range(192)
+        ]
+    )
+    return results(threats)
+
+
 class TestStrata:
+    @pytest.mark.parametrize(
+        ("rule_id", "stratum"),
+        [
+            ("AGENTCORE_PATH_DATA_READ", "path"),
+            ("AGENTCORE_PATH_", "path"),
+            ("AGENTCORE_UNSCOPED_MEMORY_WRITE", "unscoped"),
+            ("AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION", "role"),
+            ("AGENTCORE_ROLE_SHARED", "role"),
+            ("AGENTCORE_ROLE_NOT_EVALUABLE_AGAIN", "role"),
+            ("IAM_WILDCARD_ACTION", "role"),
+            ("IAM_OVERPERMISSIVE_ROLE", "role"),
+            ("AGENTCORE_GATEWAY_NO_CMK", "resource"),
+            ("AGENTCORE_RUNTIME_PUBLIC_NETWORK", "resource"),
+            ("AGENTCORE_SOMETHING_NEW", "resource"),
+        ],
+    )
+    def test_the_family_of_a_rule_id_is_its_stratum(self, rule_id: str, stratum: str) -> None:
+        assert label.classify(rule_id) == (stratum, "")
+
     @pytest.mark.parametrize(
         ("fields", "stratum"),
         [
-            ({"source": "path", "resource_type": "aws_iam_role"}, "path"),
+            # nothing but the rule id counts: not the source, not the resource type
+            ({"source": "rule", "resource_type": "aws_iam_role"}, "path"),
             ({"source": "path", "resource_type": "aws_s3_bucket"}, "path"),
-            ({"resource_type": "aws_bedrockagentcore_gateway"}, "agentcore"),
-            ({"resource_type": "AWS::BedrockAgentCore::Runtime"}, "agentcore"),
-            ({"resource_type": "aws_iam_role_policy"}, "iam"),
-            ({"resource_type": "AWS::IAM::Role"}, "iam"),
-            ({"resource_type": "aws_s3_bucket"}, None),
-            ({"resource_type": "aws_iam"}, None),
+            ({"source": "boundary", "resource_type": "AWS::BedrockAgentCore::Runtime"}, "path"),
+            ({"resource_type": ""}, "path"),
         ],
     )
-    def test_a_finding_falls_in_at_most_one_stratum(
-        self, fields: dict[str, Any], stratum: str | None
+    def test_the_source_and_the_resource_type_do_not_matter(
+        self, fields: dict[str, Any], stratum: str
     ) -> None:
-        assert label.stratum_of(threat(1, **fields)) == stratum
+        assert label.stratum_of(threat(1, rule_id="AGENTCORE_PATH_DATA_READ", **fields)) == stratum
+        # and an AgentCore resource type does not put a finding of another rule in a stratum
+        other = threat(1, rule_id="S3_NO_LOGGING", **fields)
+        assert label.stratum_of(other) is None
+
+    def test_the_note_that_a_role_could_not_be_evaluated_is_outside_every_stratum(self) -> None:
+        assert label.classify("AGENTCORE_ROLE_NOT_EVALUABLE") == (None, "role not evaluable")
+        found = threat(1, rule_id="AGENTCORE_ROLE_NOT_EVALUABLE", source="path")
+        assert label.stratum_of(found) is None
+
+    @pytest.mark.parametrize("rule_id", ["", "   ", None, 7, ["AGENTCORE_PATH_X"]])
+    def test_a_finding_with_no_usable_rule_id_is_outside_every_stratum(self, rule_id: Any) -> None:
+        assert label.classify(rule_id) == (None, "empty rule id")
+        assert label.stratum_of({"resource_type": "aws_iam_role"}) is None
+
+    @pytest.mark.parametrize(
+        "rule_id",
+        [
+            "S3_NO_LOGGING",
+            "IAM_SOMETHING_NEW",
+            "IAM_WILDCARD_ACTION_V2",
+            "agentcore_path_data_read",
+            "BEDROCK_AGENTCORE_THING",
+            "XAGENTCORE_PATH_DATA_READ",
+        ],
+    )
+    def test_an_unknown_rule_id_is_outside_with_its_kind_named(self, rule_id: str) -> None:
+        assert label.classify(rule_id) == (None, "other rule")
+
+    def test_every_outside_kind_says_why_it_is_not_measured(self) -> None:
+        assert set(label.OUTSIDE_WHY) == set(label.OUTSIDE_KINDS)
+        assert all(label.OUTSIDE_WHY[kind] for kind in label.OUTSIDE_KINDS)
 
     def test_only_findings_of_a_stratum_are_listed_and_each_has_a_key(self) -> None:
         found = label.findings(
-            results([threat(1), threat(2, resource_type="aws_s3_bucket"), threat(3)])
+            results(
+                [
+                    threat(1),
+                    threat(2, rule_id="S3_NO_LOGGING"),
+                    threat(3, rule_id="", source="boundary"),
+                    threat(4),
+                ]
+            )
         )
         assert [record["key"] for record in found] == [
             "awslabs/example-samples@0123456789ab:unit-1:synth/plan.json:finding-1",
-            "awslabs/example-samples@0123456789ab:unit-1:synth/plan.json:finding-3",
+            "awslabs/example-samples@0123456789ab:unit-1:synth/plan.json:finding-4",
         ]
-        assert all(record["label"] is None and record["stratum"] == "iam" for record in found)
+        assert all(record["label"] is None and record["stratum"] == "role" for record in found)
+
+    def test_what_is_outside_the_strata_is_counted_by_kind(self) -> None:
+        scan = results(
+            [
+                threat(1),
+                threat(2, rule_id="S3_NO_LOGGING"),
+                threat(3, rule_id="KMS_NO_DELETION_PROTECTION"),
+                threat(4, rule_id=""),
+                threat(5, rule_id="AGENTCORE_ROLE_NOT_EVALUABLE"),
+            ]
+        )
+        assert label.outside_counts(scan) == {
+            "role not evaluable": 1,
+            "empty rule id": 1,
+            "other rule": 2,
+        }
+        assert label.outside_counts([]) == dict.fromkeys(label.OUTSIDE_KINDS, 0)
+
+    def test_the_path_stratum_holds_the_paths_and_nothing_else(self) -> None:
+        # the first real run: 50 paths, 415 unscoped findings and 15 notes that a role
+        # could not be evaluated (all of them with source "path"), and 192 trust-boundary
+        # findings with an empty rule id on IAM resource types
+        population = label.findings(real_shaped_results())
+        meta, sample = label.draw(population, seed="20261122", size=50)
+        assert meta["strata"]["path"] == {"population": 50, "sampled": 50}
+        paths = [record for record in sample if record["stratum"] == "path"]
+        assert {record["rule_id"] for record in paths} == {"AGENTCORE_PATH_DATA_READ"}
+        assert sorted(record["key"] for record in paths) == sorted(
+            record["key"]
+            for record in population
+            if record["rule_id"].startswith("AGENTCORE_PATH_")
+        )
+        assert meta["strata"]["unscoped"] == {"population": 415, "sampled": 50}
+        assert all(
+            record["rule_id"].startswith("AGENTCORE_UNSCOPED_")
+            for record in sample
+            if record["stratum"] == "unscoped"
+        )
+        # nothing else is in a stratum: the notes and the empty rule ids are outside
+        assert len(population) == 50 + 415
+
+    def test_the_findings_outside_the_strata_of_the_real_shaped_scan_are_counted_by_kind(
+        self,
+    ) -> None:
+        scan = real_shaped_results()
+        outside = label.outside_counts(scan)
+        meta, _ = label.draw(label.findings(scan), seed="20261122", size=50, outside=outside)
+        assert meta["outside"] == {
+            "role not evaluable": 15,
+            "empty rule id": 192,
+            "other rule": 0,
+        }
 
 
 class TestDraw:
@@ -85,7 +250,7 @@ class TestDraw:
 
     def test_the_draw_is_the_hash_order_the_rubric_states(self) -> None:
         meta, sample = label.draw(self.population, seed="20261122", size=50)
-        assert meta["strata"]["iam"] == {"population": 200, "sampled": 50}
+        assert meta["strata"]["role"] == {"population": 200, "sampled": 50}
         assert meta["strata"]["path"] == {"population": 0, "sampled": 0}
         expected = sorted(
             (record["key"] for record in self.population),
@@ -107,7 +272,30 @@ class TestDraw:
 
     def test_a_small_stratum_is_taken_whole(self) -> None:
         meta, sample = label.draw(self.population[:7], seed="s", size=50)
-        assert meta["strata"]["iam"] == {"population": 7, "sampled": 7} and len(sample) == 7
+        assert meta["strata"]["role"] == {"population": 7, "sampled": 7} and len(sample) == 7
+
+    def test_a_stratum_of_the_sample_size_is_drawn_whole_and_one_more_is_not(self) -> None:
+        exactly, sample = label.draw(self.population[:50], seed="s", size=50)
+        assert exactly["strata"]["role"] == {"population": 50, "sampled": 50}
+        assert len(sample) == 50
+        one_more, sample = label.draw(self.population[:51], seed="s", size=50)
+        assert one_more["strata"]["role"] == {"population": 51, "sampled": 50}
+        assert len(sample) == 50
+
+    def test_the_draw_is_reproducible_from_the_seed_on_data_shaped_like_the_real_scan(self) -> None:
+        scan = real_shaped_results()
+        population = label.findings(scan)
+        outside = label.outside_counts(scan)
+        first = label.draw(population, seed="20261122", size=50, outside=outside)
+        second = label.draw(list(reversed(population)), seed="20261122", size=50, outside=outside)
+        assert first == second
+        assert first != label.draw(population, seed="another", size=50, outside=outside)
+        unscoped = [record["key"] for record in first[1] if record["stratum"] == "unscoped"]
+        expected = sorted(
+            (record["key"] for record in population if record["stratum"] == "unscoped"),
+            key=lambda key: hashlib.sha256(f"20261122:{key}".encode()).hexdigest(),
+        )[:50]
+        assert unscoped == expected
 
     def test_two_findings_with_one_key_are_an_error(self) -> None:
         with pytest.raises(common.CorpusError, match="same key"):
@@ -279,7 +467,7 @@ class TestEstimate:
         meta, sample = label.draw(TestDraw.population, seed="s", size=25)
         done = labelled(sample, ["true"] * 15 + ["false"] * 5 + ["cannot_tell"] * 5)
         result = label.estimate(meta, done, TestDraw.population)
-        iam = result["strata"]["iam"]
+        iam = result["strata"]["role"]
         assert (iam["true"], iam["false"], iam["cannot_tell"], iam["decided"]) == (15, 5, 5, 20)
         assert iam["precision"]["value"] == pytest.approx(0.75)
         assert iam["precision"]["wilson_95"] == pytest.approx(label.wilson_interval(15, 20))
@@ -299,24 +487,22 @@ class TestEstimate:
         population = label.findings(
             results(
                 [threat(number) for number in range(90)]
-                + [threat(100 + n, resource_type="aws_bedrockagentcore_gateway") for n in range(10)]
+                + [resource_threat(100 + n) for n in range(10)]
             )
         )
         meta, sample = label.draw(population, seed="s", size=20)
-        values = {"agentcore": "true", "iam": "false"}
+        values = {"resource": "true", "role": "false"}
         done = labelled(sample, [values[record["stratum"]] for record in sample])
         result = label.estimate(meta, done, population)
-        assert result["strata"]["agentcore"]["census"] is True
+        assert result["strata"]["resource"]["census"] is True
         assert result["all_strata"]["precision"]["value"] == pytest.approx(0.1)
 
     def test_no_overall_figure_when_a_stratum_has_no_decided_finding(self) -> None:
         # the reviewer's case: 5000 path findings all cannot_tell, 60 iam findings all true
-        threats = [threat(n, source="path") for n in range(5000)] + [
-            threat(10_000 + n) for n in range(60)
-        ]
+        threats = [path_threat(n) for n in range(5000)] + [threat(10_000 + n) for n in range(60)]
         population = label.findings(results(threats))
         meta, sample = label.draw(population, seed="s", size=50)
-        values = {"path": "cannot_tell", "iam": "true"}
+        values = {"path": "cannot_tell", "role": "true"}
         done = labelled(sample, [values[record["stratum"]] for record in sample])
         result = label.estimate(meta, done, population)
         assert "all_strata" not in result
@@ -326,13 +512,11 @@ class TestEstimate:
         assert "no figure for all strata" in text
         # the path stratum still shows its conservative figure: nothing was shown true
         assert result["strata"]["path"]["conservative"]["value"] == 0.0
-        assert result["strata"]["iam"]["precision"]["value"] == 1.0
+        assert result["strata"]["role"]["precision"]["value"] == 1.0
 
     def test_one_decided_label_in_a_stratum_gives_no_overall_figure(self) -> None:
         # the reviewer's case: one path finding decided true and 49 cannot_tell, 60 iam true
-        threats = [threat(n, source="path") for n in range(50)] + [
-            threat(10_000 + n) for n in range(60)
-        ]
+        threats = [path_threat(n) for n in range(50)] + [threat(10_000 + n) for n in range(60)]
         population = label.findings(results(threats))
         meta, sample = label.draw(population, seed="s", size=50)
         paths = [record for record in sample if record["stratum"] == "path"]
@@ -355,7 +539,7 @@ class TestEstimate:
         header = text.splitlines()[0]
         path_row, iam_row = (
             next(line for line in text.splitlines() if line.startswith(f"{stratum:10}"))
-            for stratum in ("path", "iam")
+            for stratum in ("path", "role")
         )
         assert "decided" in header
         assert path_row.split()[6:8] == ["49", "1"] and iam_row.split()[6:8] == ["0", "50"]
@@ -364,9 +548,7 @@ class TestEstimate:
     def test_the_overall_figure_needs_the_minimum_of_decided_labels(
         self, decided: int, given: bool
     ) -> None:
-        threats = [threat(n, source="path") for n in range(50)] + [
-            threat(10_000 + n) for n in range(60)
-        ]
+        threats = [path_threat(n) for n in range(50)] + [threat(10_000 + n) for n in range(60)]
         population = label.findings(results(threats))
         meta, sample = label.draw(population, seed="s", size=50)
         paths = [record["key"] for record in sample if record["stratum"] == "path"]
@@ -374,7 +556,7 @@ class TestEstimate:
         done = labelled(
             sample,
             [
-                "true" if record["stratum"] == "iam" or record["key"] in chosen else "cannot_tell"
+                "true" if record["stratum"] == "role" or record["key"] in chosen else "cannot_tell"
                 for record in sample
             ],
         )
@@ -385,9 +567,7 @@ class TestEstimate:
             assert "from 70 decided findings" in label.render_estimate(result)
 
     def test_a_small_stratum_decided_in_full_allows_the_overall_figure(self) -> None:
-        threats = [threat(n, source="path") for n in range(3)] + [
-            threat(10_000 + n) for n in range(60)
-        ]
+        threats = [path_threat(n) for n in range(3)] + [threat(10_000 + n) for n in range(60)]
         population = label.findings(results(threats))
         meta, sample = label.draw(population, seed="s", size=50)
         done = labelled(sample, ["true"] * len(sample))
@@ -403,14 +583,151 @@ class TestEstimate:
             label.estimate(meta, sample, TestDraw.population)
 
 
+class TestCensus:
+    """A stratum drawn whole has the exact share and no sampling interval."""
+
+    @staticmethod
+    def spread(count: int, repositories: int) -> list[dict[str, Any]]:
+        found = []
+        for index in range(repositories):
+            entry = results(
+                [threat(index * 1000 + n) for n in range(count // repositories)]
+                + ([threat(900_000 + n) for n in range(count % repositories)] if index == 0 else [])
+            )[0]
+            entry["repository"] = f"awslabs/repo-{index}"
+            found.append(entry)
+        return label.findings(found)
+
+    def test_a_stratum_smaller_than_the_sample_gives_the_exact_share_without_a_sampling_interval(
+        self,
+    ) -> None:
+        population = self.spread(30, repositories=10)
+        meta, sample = label.draw(population, seed="s", size=50)
+        assert meta["strata"]["role"] == {"population": 30, "sampled": 30}
+        values = ["true"] * 18 + ["false"] * 6 + ["cannot_tell"] * 6
+        entry = label.estimate(meta, labelled(sample, values), population)["strata"]["role"]
+        assert entry["census"] is True
+        assert (entry["decided"], entry["sampled"], entry["population"]) == (24, 30, 30)
+        assert entry["precision"]["value"] == pytest.approx(18 / 24)
+        assert entry["conservative"]["value"] == pytest.approx(18 / 30)
+        for figure in ("precision", "conservative"):
+            assert "wilson_95" not in entry[figure]
+            assert entry[figure]["interval_95"] == entry[figure]["cluster_bootstrap_95"]
+        # the clustering by repository still applies and is still stated
+        assert entry["repositories"] == 10 and "cluster_bootstrap_95" in entry["precision"]
+
+    def test_a_census_from_one_repository_still_warns_and_says_how_it_is_stated(self) -> None:
+        population = self.spread(30, repositories=1)
+        meta, sample = label.draw(population, seed="s", size=50)
+        result = label.estimate(meta, labelled(sample, ["true"] * 30), population)
+        entry = result["strata"]["role"]
+        assert entry["precision"]["value"] == 1.0
+        assert "from 1 repository:" in entry["warning"]
+        text = label.render_estimate(result)
+        assert "role: all 30 findings were labelled" in text
+        assert "exact share among the decided labels" in text
+        assert "clustering by repository alone, because nothing was sampled" in text
+        assert "warning, role: " in text
+
+    def test_a_stratum_of_exactly_the_sample_size_is_a_census_and_one_more_is_not(self) -> None:
+        for count, census in ((50, True), (51, False)):
+            population = self.spread(count, repositories=10)
+            meta, sample = label.draw(population, seed="s", size=50)
+            done = labelled(sample, ["true"] * 40 + ["false"] * 10)
+            result = label.estimate(meta, done, population)
+            entry = result["strata"]["role"]
+            assert entry["census"] is census
+            assert ("wilson_95" in entry["precision"]) is (not census)
+            assert ("wilson_95" in entry["conservative"]) is (not census)
+            assert entry["precision"]["value"] == pytest.approx(0.8)
+            assert ("all 50 findings were labelled" in label.render_estimate(result)) is census
+
+    def test_the_overall_figure_uses_the_interval_of_a_census_stratum_as_it_is(self) -> None:
+        small = self.spread(20, repositories=5)
+        large = [
+            {**record, "stratum": "resource", "key": record["key"] + "x"}
+            for record in self.spread(80, repositories=8)
+        ]
+        population = small + large
+        meta, sample = label.draw(population, seed="s", size=50)
+        done = labelled(sample, ["true"] * len(sample))
+        result = label.estimate(meta, done, population)
+        census = result["strata"]["role"]["precision"]["interval_95"]
+        sampled = result["strata"]["resource"]["precision"]["interval_95"]
+        assert result["strata"]["role"]["census"] and not result["strata"]["resource"]["census"]
+        combined = result["all_strata"]["precision"]["interval_95"]
+        assert combined[0] == pytest.approx(0.2 * census[0] + 0.8 * sampled[0])
+        assert combined[1] == pytest.approx(0.2 * census[1] + 0.8 * sampled[1])
+
+
+class TestOutside:
+    """What lies outside every stratum is counted, printed and explained."""
+
+    @staticmethod
+    def patch_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(label, "load_results", lambda manifest, cache: real_shaped_results())
+
+    def test_sample_prints_all_for_a_whole_stratum_and_counts_what_is_outside(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        self.patch_scan(monkeypatch)
+        output = tmp_path / "labels.jsonl"
+        assert label.main(["sample", "--output", str(output)]) == 0
+        lines = capsys.readouterr().out.splitlines()
+        assert lines[0] == "path       all 50 findings"
+        assert lines[1] == "unscoped    50 of 415 findings"
+        assert lines[2] == "role         0 of 0 findings"
+        assert lines[3] == "resource     0 of 0 findings"
+        assert lines[4].startswith("100 findings to label in ")
+        assert lines[5] == "outside every stratum, so in no precision figure: 207 findings"
+        assert lines[6].startswith("  15 role not evaluable: ")
+        assert "claims no defect" in lines[6]
+        assert lines[7].startswith("  192 empty rule id: ")
+        assert "older feature" in lines[7] and "does not assess" in lines[7]
+        assert lines[8].startswith("  0 other rule: ")
+        meta, _ = label.read_labels(output)
+        assert meta["outside"] == {"role not evaluable": 15, "empty rule id": 192, "other rule": 0}
+
+    def test_estimate_prints_the_same_counts_and_check_refuses_a_file_that_states_others(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        self.patch_scan(monkeypatch)
+        scan = real_shaped_results()
+        population = label.findings(scan)
+        outside = label.outside_counts(scan)
+        meta, sample = label.draw(population, seed=label.DEFAULT_SEED, size=50, outside=outside)
+        path = tmp_path / "labels.jsonl"
+        path.write_text(
+            label.render_labels(meta, labelled(sample, ["true"] * len(sample))), encoding="utf-8"
+        )
+        assert label.main(["estimate", str(path)]) == 0
+        text = capsys.readouterr().out
+        assert "outside every stratum, so in no precision figure: 207 findings" in text
+        assert "15 role not evaluable" in text and "192 empty rule id" in text
+        assert label.main(["check", str(path)]) == 0
+        capsys.readouterr()
+        wrong = {**meta, "outside": {**outside, "empty rule id": 191}}
+        path.write_text(
+            label.render_labels(wrong, labelled(sample, ["true"] * len(sample))), encoding="utf-8"
+        )
+        assert label.main(["check", str(path)]) == 1
+        assert "counts outside the strata" in capsys.readouterr().out
+
+
 class TestRender:
     """What the printed estimate says, and where it says it."""
 
     @staticmethod
     def one_repository_population() -> list[dict[str, Any]]:
         threats = (
-            [threat(n, source="path") for n in range(50)]
-            + [threat(1000 + n, resource_type="aws_bedrockagentcore_gateway") for n in range(50)]
+            [path_threat(n) for n in range(50)]
+            + [resource_threat(1000 + n) for n in range(50)]
             + [threat(2000 + n) for n in range(50)]
         )
         return label.findings(results(threats))
@@ -430,14 +747,14 @@ class TestRender:
         result = label.estimate(meta, labelled(sample, values), population)
         assert result["all_strata"]["decided"] == 60
         lines = label.render_estimate(result).splitlines()
-        for stratum in label.STRATA:
+        for stratum in ("path", "role", "resource"):
             row = next(i for i, line in enumerate(lines) if line.startswith(f"{stratum:10}"))
             assert lines[row + 1].startswith(f"  warning, {stratum}: ")
             assert "from 1 repository" in lines[row + 1]
         overall = next(i for i, line in enumerate(lines) if line.startswith("all strata, "))
         assert "precision 1.000" in lines[overall]
         assert lines[overall + 1].startswith("  warning: ")
-        assert "path, agentcore, iam" in lines[overall + 1]
+        assert "path, role, resource" in lines[overall + 1]
         # the warnings are not repeated below the figures
         assert sum("from 1 repository" in line for line in lines) == 3
 
@@ -457,30 +774,30 @@ class TestRender:
             ["true" if r["repository"] == "awslabs/repo-0" else "cannot_tell" for r in sample],
         )
         result = label.estimate(meta, done, population)
-        iam = result["strata"]["iam"]
+        iam = result["strata"]["role"]
         assert (iam["decided"], iam["repositories"], iam["decided_repositories"]) == (20, 31, 1)
         assert "from 1 repository:" in iam["warning"] and "decided" in iam["warning"]
         lines = label.render_estimate(result).splitlines()
-        row = next(i for i, line in enumerate(lines) if line.startswith("iam "))
-        assert lines[row + 1].startswith("  warning, iam: the decided findings come from 1 repos")
-        assert lines[row + 2].startswith("all strata, ") and "warning" in lines[row + 3]
+        row = next(i for i, line in enumerate(lines) if line.startswith("role "))
+        assert lines[row + 1].startswith("  warning, role: the decided findings come from 1 repos")
+        # the resource stratum is empty and prints its line after role
+        assert lines[row + 2].startswith("resource ")
+        assert lines[row + 3].startswith("all strata, ") and "warning" in lines[row + 4]
 
     def test_no_warning_stands_under_the_lines_of_a_stratum_from_many_repositories(self) -> None:
         population = TestClusters.spread(repositories=10, per=5, true_in=10)
         meta, sample = label.draw(population, seed="s", size=50)
         done = labelled(sample, ["true"] * len(sample))
         result = label.estimate(meta, done, population)
-        assert result["strata"]["iam"]["repositories"] == 10
-        assert "warning" not in result["strata"]["iam"]
+        assert result["strata"]["role"]["repositories"] == 10
+        assert "warning" not in result["strata"]["role"]
         text = label.render_estimate(result)
         assert "warning" not in text
         assert "all strata, " in text
 
     def test_the_overall_figure_says_that_it_stands_for_no_single_stratum(self) -> None:
         # the reviewer's case: iam at population 20000, all true; path at 30, half wrong
-        threats = [threat(n, source="path") for n in range(30)] + [
-            threat(10_000 + n) for n in range(20_000)
-        ]
+        threats = [path_threat(n) for n in range(30)] + [threat(10_000 + n) for n in range(20_000)]
         population = label.findings(results(threats))
         meta, sample = label.draw(population, seed="s", size=50)
         seen = 0
@@ -511,6 +828,20 @@ class TestRender:
         assert "stands for no single stratum" in rubric
         assert "figure for the `path` stratum is the one to quote" in rubric
         assert "20000" in rubric and "0.999" in rubric
+
+
+class TestLegend:
+    def test_the_legend_says_that_a_stratum_drawn_whole_has_no_wilson_interval(self) -> None:
+        population = TestCensus.spread(30, repositories=3)
+        meta, sample = label.draw(population, seed="s", size=50)
+        result = label.estimate(meta, labelled(sample, ["true"] * 30), population)
+        text = label.render_estimate(result)
+        assert (
+            "a cluster bootstrap over repositories, except for a stratum drawn whole, "
+            "whose interval is the cluster bootstrap alone." in text
+        )
+        rubric = (CORPUS_DIR / "LABELLING.md").read_text(encoding="utf-8")
+        assert "except in a stratum drawn whole" in rubric
 
 
 class TestClusters:
@@ -551,11 +882,11 @@ class TestClusters:
         for record in sample:
             number = int(record["key"].rsplit("finding-", 1)[1]) % 1000
             values.append("true" if number < truth[record["repository"]] else "false")
-        iam = label.estimate(meta, labelled(sample, values), population)["strata"]["iam"]
+        iam = label.estimate(meta, labelled(sample, values), population)["strata"]["role"]
         assert iam["decided"] == 75 and iam["repositories"] == 25
         # the repositories enter in draw order, so the interval is not the one above
         assert iam["precision"]["cluster_bootstrap_95"] == pytest.approx(
-            [2 / 7, 43 / 75], abs=1e-12
+            [23 / 79, 33 / 58], abs=1e-12
         )
         rubric = (CORPUS_DIR / "LABELLING.md").read_text(encoding="utf-8")
         assert "seeded with the string `<seed>:<stratum>:<figure>`" in rubric
@@ -571,26 +902,26 @@ class TestClusters:
         )
 
     def test_clustered_findings_get_a_wider_interval_than_independent_ones(self) -> None:
-        population = self.spread(repositories=10, per=5, true_in=7)
+        # 100 findings, so 50 of them are a sample and the Wilson interval applies
+        population = self.spread(repositories=10, per=10, true_in=7)
         meta, sample = label.draw(population, seed="s", size=50)
-        done = labelled(
-            sample,
-            [
-                "true" if int(record["repository"].rsplit("-", 1)[1]) < 7 else "false"
-                for record in sample
-            ],
-        )
-        iam = label.estimate(meta, done, population)["strata"]["iam"]["precision"]
-        assert iam["value"] == pytest.approx(0.7)
+        values = [
+            "true" if int(record["repository"].rsplit("-", 1)[1]) < 7 else "false"
+            for record in sample
+        ]
+        done = labelled(sample, values)
+        iam = label.estimate(meta, done, population)["strata"]["role"]["precision"]
+        assert iam["value"] == pytest.approx(values.count("true") / 50)
         wilson, bootstrap = iam["wilson_95"], iam["cluster_bootstrap_95"]
         assert bootstrap[1] - bootstrap[0] > wilson[1] - wilson[0]
         assert iam["interval_95"] == [min(wilson[0], bootstrap[0]), max(wilson[1], bootstrap[1])]
 
     def test_when_every_finding_agrees_the_wilson_interval_still_bounds_it(self) -> None:
         population = self.spread(repositories=3, per=20, true_in=3)
+        assert len(population) > 50
         meta, sample = label.draw(population, seed="s", size=50)
         done = labelled(sample, ["true"] * len(sample))
-        iam = label.estimate(meta, done, population)["strata"]["iam"]
+        iam = label.estimate(meta, done, population)["strata"]["role"]
         assert iam["precision"]["cluster_bootstrap_95"] == [1.0, 1.0]
         assert iam["precision"]["interval_95"] == pytest.approx(label.wilson_interval(50, 50))
         assert iam["repositories"] == 3 and "3 repositories" in iam["warning"]
@@ -646,8 +977,39 @@ class TestRubric:
         assert "50 decided" not in self.text
         assert "At most 150 findings are labelled in all." not in self.text
         size = label.DEFAULT_SIZE
-        assert f"three times the size per stratum: {3 * size} at the default size" in self.text
+        assert f"four times the size per stratum: {4 * size} at the default size" in self.text
 
     def test_the_rubric_says_what_the_numbers_support(self) -> None:
         assert "## What the numbers support" in self.text
         assert "documentation account" in self.text
+
+    def test_the_rubric_describes_the_strata_the_script_uses_and_what_is_outside(self) -> None:
+        for prefix in ("AGENTCORE_PATH_", "AGENTCORE_UNSCOPED_", "AGENTCORE_ROLE_"):
+            assert f"`{prefix}`" in self.text
+        for rule in (
+            "AGENTCORE_ROLE_NOT_EVALUABLE",
+            "IAM_WILDCARD_ACTION",
+            "IAM_OVERPERMISSIVE_ROLE",
+        ):
+            assert f"`{rule}`" in self.text
+        for kind in label.OUTSIDE_KINDS:
+            assert f"`{kind}`" in self.text
+        assert "outside every stratum, and so outside every precision figure" in self.text
+        assert 'the output says "all N" for it' in self.text
+        assert "there is no interval from sampling" in self.text
+        assert "What each figure may be quoted for" in self.text
+        # the strata of the first design are gone
+        for old in (
+            "`agentcore`",
+            "`iam`",
+            "three strata",
+            "every finding whose `source` is `path`",
+        ):
+            assert old not in self.text
+
+    def test_the_readme_names_the_four_strata_and_what_lies_outside(self) -> None:
+        readme = (CORPUS_DIR / "README.md").read_text(encoding="utf-8")
+        for name in label.STRATA:
+            assert f"`{name}`" in readme
+        assert "lie outside every stratum, and so outside every precision figure" in readme
+        assert 'marks "all N"' in readme

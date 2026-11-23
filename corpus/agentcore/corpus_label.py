@@ -11,18 +11,24 @@ Usage::
 the sample is drawn and how the estimate is computed. This script is that method as
 code.
 
-``sample`` reads the result files that ``corpus_run.py`` wrote, sorts every finding
-into a stratum (``path``, ``agentcore``, ``iam``; other findings are counted and not
-labelled), and in each stratum takes the first ``--size`` findings in the order of the
-SHA-256 of ``<seed>:<finding key>``. The same scan results, seed and size give the
-same sample on every machine, and a larger size keeps what a smaller one drew.
+``sample`` reads the result files that ``corpus_run.py`` wrote and sorts every finding
+into a stratum by its rule id alone: ``path`` (``AGENTCORE_PATH_*``), ``unscoped``
+(``AGENTCORE_UNSCOPED_*``), ``role`` (the other ``AGENTCORE_ROLE_*`` rules and the two
+``IAM_*`` role rules) and ``resource`` (every other ``AGENTCORE_*`` rule). A finding of
+none of these is outside every stratum: it is counted by kind, printed, and not
+labelled. In each stratum ``sample`` takes the first ``--size`` findings in the order of
+the SHA-256 of ``<seed>:<finding key>``; a stratum with at most ``--size`` findings is
+drawn whole (a census). The same scan results, seed and size give the same sample on
+every machine, and a larger size keeps what a smaller one drew.
 
 ``check`` and ``estimate`` draw the sample again from the scan results and refuse a
 labels file that does not hold exactly that draw. ``estimate`` gives, per stratum, the
 precision ``true / (true + false)`` and the conservative figure ``true / sampled``,
 which counts every ``cannot_tell`` as false, each with a 95% interval that spans the
 Wilson score interval and a cluster bootstrap over repositories, and the number of
-decided findings beside it. A figure for all strata together is given only when every
+decided findings beside it. For a stratum drawn whole the figure is the exact share
+among the decided labels, and its interval is the cluster bootstrap alone, because
+nothing was sampled. A figure for all strata together is given only when every
 stratum with findings has at least ``MIN_DECIDED`` decided ones, or all of them when it
 has fewer.
 
@@ -65,30 +71,68 @@ LABEL_FALSE: Final = "false"
 LABEL_CANNOT_TELL: Final = "cannot_tell"
 LABELS: Final = (LABEL_TRUE, LABEL_FALSE, LABEL_CANNOT_TELL)
 
+# The strata follow the rule families, and the family comes from the rule id alone.
 STRATUM_PATH: Final = "path"
-STRATUM_AGENTCORE: Final = "agentcore"
-STRATUM_IAM: Final = "iam"
-STRATA: Final = (STRATUM_PATH, STRATUM_AGENTCORE, STRATUM_IAM)
+STRATUM_UNSCOPED: Final = "unscoped"
+STRATUM_ROLE: Final = "role"
+STRATUM_RESOURCE: Final = "resource"
+STRATA: Final = (STRATUM_PATH, STRATUM_UNSCOPED, STRATUM_ROLE, STRATUM_RESOURCE)
 
-_IAM_TYPE: Final = re.compile(r"^aws_iam_|^AWS::IAM::")
+# What lies outside every stratum, and so outside every precision figure.
+OUTSIDE_NOT_EVALUABLE: Final = "role not evaluable"
+OUTSIDE_NO_RULE_ID: Final = "empty rule id"
+OUTSIDE_OTHER_RULE: Final = "other rule"
+OUTSIDE_WHY: Final = {
+    OUTSIDE_NOT_EVALUABLE: (
+        "AGENTCORE_ROLE_NOT_EVALUABLE says what the scanner could not evaluate and claims no defect"
+    ),
+    OUTSIDE_NO_RULE_ID: (
+        "findings of an older feature of the scanner (trust boundaries) that this study "
+        "does not assess"
+    ),
+    OUTSIDE_OTHER_RULE: (
+        "a rule that does not belong to this work: an older feature that this study does not assess"
+    ),
+}
+OUTSIDE_KINDS: Final = tuple(OUTSIDE_WHY)
+
+_PREFIX_PATH: Final = "AGENTCORE_PATH_"
+_PREFIX_UNSCOPED: Final = "AGENTCORE_UNSCOPED_"
+_PREFIX_ROLE: Final = "AGENTCORE_ROLE_"
+_PREFIX_AGENTCORE: Final = "AGENTCORE_"
+_RULE_NOT_EVALUABLE: Final = "AGENTCORE_ROLE_NOT_EVALUABLE"
+_IAM_ROLE_RULES: Final = frozenset({"IAM_WILDCARD_ACTION", "IAM_OVERPERMISSIVE_ROLE"})
 _DATE: Final = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
-def stratum_of(threat: Mapping[str, Any]) -> str | None:
-    """The stratum a finding is labelled in, or ``None`` when it is not labelled.
+def classify(rule_id: object) -> tuple[str | None, str]:
+    """Where a finding with this rule id belongs: ``(stratum, "")`` or ``(None, kind)``.
 
-    A path finding is in ``path`` whatever it is about. Any other finding on an
-    AgentCore resource type is in ``agentcore``, and any other finding on an IAM
-    resource type in ``iam``.
+    This is the one place that maps a rule id to a stratum, and it reads nothing but
+    the rule id (a prefix, not a list of rules, so a new AgentCore rule needs no change
+    here). ``kind`` is one of ``OUTSIDE_KINDS`` and says why a finding is in no stratum.
+    A rule id that is not recognised is outside, with its kind named, never in a stratum
+    by default.
     """
-    resource_type = str(threat.get("resource_type", ""))
-    if threat.get("source") == "path":
-        return STRATUM_PATH
-    if "bedrockagentcore" in resource_type.lower():
-        return STRATUM_AGENTCORE
-    if _IAM_TYPE.search(resource_type):
-        return STRATUM_IAM
-    return None
+    text = rule_id if isinstance(rule_id, str) else ""
+    if not text.strip():
+        return None, OUTSIDE_NO_RULE_ID
+    if text == _RULE_NOT_EVALUABLE:
+        return None, OUTSIDE_NOT_EVALUABLE
+    if text.startswith(_PREFIX_PATH):
+        return STRATUM_PATH, ""
+    if text.startswith(_PREFIX_UNSCOPED):
+        return STRATUM_UNSCOPED, ""
+    if text.startswith(_PREFIX_ROLE) or text in _IAM_ROLE_RULES:
+        return STRATUM_ROLE, ""
+    if text.startswith(_PREFIX_AGENTCORE):
+        return STRATUM_RESOURCE, ""
+    return None, OUTSIDE_OTHER_RULE
+
+
+def stratum_of(threat: Mapping[str, Any]) -> str | None:
+    """The stratum a finding is labelled in, or ``None`` when it is outside every stratum."""
+    return classify(threat.get("rule_id"))[0]
 
 
 def finding_key(result: Mapping[str, Any], scanned_input: str, threat: Mapping[str, Any]) -> str:
@@ -137,14 +181,39 @@ def findings(results: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return found
 
 
+def outside_counts(results: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+    """How many findings of the scan results are outside every stratum, by kind."""
+    counts = dict.fromkeys(OUTSIDE_KINDS, 0)
+    for result in results:
+        for entry in result.get("inputs", []):
+            report = entry.get("report")
+            if not isinstance(report, dict):
+                continue
+            for threat in report.get("threats", []):
+                if not isinstance(threat, dict):
+                    continue
+                stratum, kind = classify(threat.get("rule_id"))
+                if stratum is None:
+                    counts[kind] += 1
+    return counts
+
+
 def draw_order(seed: str, key: str) -> str:
     return hashlib.sha256(f"{seed}:{key}".encode()).hexdigest()
 
 
 def draw(
-    population: Sequence[Mapping[str, Any]], *, seed: str, size: int
+    population: Sequence[Mapping[str, Any]],
+    *,
+    seed: str,
+    size: int,
+    outside: Mapping[str, int] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Draw the sample: in every stratum, the first ``size`` findings in draw order.
+
+    A stratum with at most ``size`` findings is drawn whole. ``outside`` is how many
+    findings lie outside every stratum, by kind (see ``outside_counts``); it is recorded
+    in the meta record and plays no part in the draw.
 
     Returns the meta record and the finding records, strata in a fixed order and
     findings in draw order within a stratum.
@@ -172,6 +241,7 @@ def draw(
         "seed": seed,
         "size_per_stratum": size,
         "strata": strata,
+        "outside": dict(outside) if outside is not None else {},
     }
     return meta, sample
 
@@ -269,16 +339,18 @@ def draw_errors(
     meta: Mapping[str, Any],
     sample: Sequence[Mapping[str, Any]],
     population: Sequence[Mapping[str, Any]],
+    outside: Mapping[str, int] | None = None,
 ) -> list[str]:
     """Whether the labelled findings are exactly the draw from ``population``.
 
     The draw is made again from the scan results with the seed and size of the labels
     file. The file must hold the same findings in the same order, with the same
-    fields as the script wrote them; only the labeller's four fields may differ.
+    fields as the script wrote them; only the labeller's four fields may differ. When
+    ``outside`` is given, the file must also state the same counts outside the strata.
     """
     try:
         seed, size = str(meta["seed"]), int(meta["size_per_stratum"])
-        again_meta, again = draw(population, seed=seed, size=size)
+        again_meta, again = draw(population, seed=seed, size=size, outside=outside)
     except (KeyError, TypeError, ValueError, CorpusError) as error:
         return [f"the draw cannot be made again: {error}"]
     errors = []
@@ -286,6 +358,11 @@ def draw_errors(
         errors.append(
             f"the strata of the file {meta.get('strata')} are not those of the draw "
             f"{again_meta['strata']}: the scan results have changed, or the file was edited"
+        )
+    if outside is not None and meta.get("outside") != dict(outside):
+        errors.append(
+            f"the counts outside the strata of the file {meta.get('outside')} are not those "
+            f"of the scan results {dict(outside)}"
         )
     if len(sample) != len(again):
         errors.append(f"the file holds {len(sample)} findings, the draw has {len(again)}")
@@ -354,8 +431,24 @@ def cluster_bootstrap(
     return low, high
 
 
-def _interval(successes: int, trials: int, clusters: Sequence[tuple[int, int]], seed: str) -> Any:
-    """Wilson, cluster bootstrap and the interval reported, which spans both."""
+def _interval(
+    successes: int,
+    trials: int,
+    clusters: Sequence[tuple[int, int]],
+    seed: str,
+    *,
+    census: bool = False,
+) -> Any:
+    """Wilson, cluster bootstrap and the interval reported, which spans both.
+
+    When every finding of the stratum was labelled (``census``) nothing was sampled, so
+    there is no Wilson interval: the share is exact, and the interval reported is the
+    cluster bootstrap over repositories alone.
+    """
+    if census:
+        point = successes / trials
+        low, high = cluster_bootstrap(clusters, seed=seed) or (point, point)
+        return {"cluster_bootstrap_95": [low, high], "interval_95": [low, high]}
     wilson = wilson_interval(successes, trials)
     bootstrap = cluster_bootstrap(clusters, seed=seed) or wilson
     return {
@@ -369,6 +462,7 @@ def estimate(
     meta: Mapping[str, Any],
     sample: Sequence[Mapping[str, Any]],
     population: Sequence[Mapping[str, Any]],
+    outside: Mapping[str, int] | None = None,
 ) -> dict[str, Any]:
     """The precision estimate per stratum and, when every stratum has one, for all
     strata together.
@@ -376,13 +470,16 @@ def estimate(
     For every stratum two figures are given: ``precision`` leaves ``cannot_tell`` out,
     and ``conservative`` counts every ``cannot_tell`` as false, which bounds the
     precision from below. Each has the Wilson interval, the cluster bootstrap interval
-    over repositories, and the interval reported, which spans both.
+    over repositories, and the interval reported, which spans both. A stratum drawn whole
+    (``census``) has the exact share and the cluster bootstrap interval only: nothing was
+    sampled, so there is no sampling interval, and the clustering by repository still
+    applies.
 
     Raises:
         CorpusError: when a finding is not labelled, labelled incompletely, or when the
             labelled findings are not exactly the draw from ``population``.
     """
-    errors = label_errors(meta, sample) + draw_errors(meta, sample, population)
+    errors = label_errors(meta, sample) + draw_errors(meta, sample, population, outside)
     if errors:
         raise CorpusError("the labels cannot be used:\n  " + "\n  ".join(errors[:20]))
     seed = str(meta["seed"])
@@ -406,6 +503,7 @@ def estimate(
             "decided": true + false,
             "census": counts["population"] == len(labels),
         }
+        census = bool(entry["census"])
         decided = true + false
         if decided:
             clusters = [
@@ -414,13 +512,15 @@ def estimate(
             ]
             entry["precision"] = {
                 "value": true / decided,
-                **_interval(true, decided, clusters, f"{seed}:{stratum}:precision"),
+                **_interval(true, decided, clusters, f"{seed}:{stratum}:precision", census=census),
             }
         if labels:
             clusters = [(found.count(LABEL_TRUE), len(found)) for found in by_repository.values()]
             entry["conservative"] = {
                 "value": true / len(labels),
-                **_interval(true, len(labels), clusters, f"{seed}:{stratum}:conservative"),
+                **_interval(
+                    true, len(labels), clusters, f"{seed}:{stratum}:conservative", census=census
+                ),
             }
             entry["if_cannot_tell_were_true"] = (true + cannot_tell) / len(labels)
         # The precision is computed from the decided findings, so the warning counts the
@@ -443,7 +543,11 @@ def estimate(
                     ": the interval says little about samples beyond them"
                 )
         strata[stratum] = entry
-    result: dict[str, Any] = {"seed": meta["seed"], "strata": strata}
+    result: dict[str, Any] = {
+        "seed": meta["seed"],
+        "strata": strata,
+        "outside": dict(meta.get("outside") or {}),
+    }
     populated = {name: entry for name, entry in strata.items() if entry["population"]}
     short = sorted(
         name
@@ -484,6 +588,15 @@ def _figure(found: Mapping[str, Any] | None) -> str:
     return f"{found['value']:>7.3f}  [{low:.3f}, {high:.3f}]"
 
 
+def outside_lines(outside: Mapping[str, int]) -> list[str]:
+    """Say how many findings lie outside every stratum, by kind, and why they are not measured."""
+    if not outside:
+        return []
+    lines = [f"outside every stratum, so in no precision figure: {sum(outside.values())} findings"]
+    lines += [f"  {outside.get(kind, 0)} {kind}: {OUTSIDE_WHY[kind]}" for kind in OUTSIDE_KINDS]
+    return lines
+
+
 def render_estimate(result: Mapping[str, Any]) -> str:
     lines = [
         f"{'stratum':10}{'population':>11}{'sampled':>8}{'repos':>6}{'true':>6}{'false':>6}"
@@ -504,6 +617,12 @@ def render_estimate(result: Mapping[str, Any]) -> str:
         if "warning" in entry:
             # directly under the line it limits
             lines.append(f"  warning, {stratum}: {entry['warning']}")
+        if entry["population"] and entry["census"]:
+            notes.append(
+                f"{stratum}: all {entry['population']} findings were labelled, so the "
+                "precision is the exact share among the decided labels; its interval comes "
+                "from the clustering by repository alone, because nothing was sampled"
+            )
     overall = result.get("all_strata")
     if overall:
         lines.append(
@@ -528,8 +647,10 @@ def render_estimate(result: Mapping[str, Any]) -> str:
         "precision leaves cannot_tell out; conservative counts every cannot_tell as false.",
         f"A figure for all strata needs {MIN_DECIDED} decided findings in every stratum "
         "(all of them in a smaller one).",
-        "Each interval spans the Wilson interval and a cluster bootstrap over repositories.",
+        "Each interval spans the Wilson interval and a cluster bootstrap over repositories, "
+        "except for a stratum drawn whole, whose interval is the cluster bootstrap alone.",
         *notes,
+        *outside_lines(result.get("outside") or {}),
     ]
     return "\n".join(lines)
 
@@ -560,23 +681,33 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise CorpusError(f"{arguments.output} exists: labels are not overwritten")
             manifest = common.load_manifest(arguments.manifest)
             cache = common.cache_from(arguments.cache)
-            population = findings(load_results(manifest, cache))
-            meta, drawn = draw(population, seed=arguments.seed, size=arguments.size)
+            loaded = load_results(manifest, cache)
+            population = findings(loaded)
+            outside = outside_counts(loaded)
+            meta, drawn = draw(
+                population, seed=arguments.seed, size=arguments.size, outside=outside
+            )
             write_labels(arguments.output, render_labels(meta, drawn))
             for stratum, counts in meta["strata"].items():
-                print(f"{stratum:10} {counts['sampled']:>4} of {counts['population']} findings")
+                if counts["population"] and counts["sampled"] == counts["population"]:
+                    print(f"{stratum:10} all {counts['population']} findings")
+                else:
+                    print(f"{stratum:10} {counts['sampled']:>3} of {counts['population']} findings")
             print(f"{len(drawn)} findings to label in {arguments.output}")
+            print("\n".join(outside_lines(outside)))
             return 0
         meta, drawn = read_labels(arguments.labels)
         manifest = common.load_manifest(arguments.manifest)
-        population = findings(load_results(manifest, common.cache_from(arguments.cache)))
+        loaded = load_results(manifest, common.cache_from(arguments.cache))
+        population = findings(loaded)
+        outside = outside_counts(loaded)
         if arguments.command == "check":
-            errors = label_errors(meta, drawn) + draw_errors(meta, drawn, population)
+            errors = label_errors(meta, drawn) + draw_errors(meta, drawn, population, outside)
             for error in errors:
                 print(error)
             print(f"{len(drawn)} findings, {len(errors)} problems")
             return 1 if errors else 0
-        print(render_estimate(estimate(meta, drawn, population)))
+        print(render_estimate(estimate(meta, drawn, population, outside)))
     except CorpusError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
