@@ -77,7 +77,7 @@
         "reach": [
           {
             "capability": "image.pull",
-            "certainty": "conditional",
+            "certainty": "definite",
             "hops": 1,
             "own": true,
             "role": "AgentRoleF4A42D6B",
@@ -86,7 +86,7 @@
           },
           {
             "capability": "image.pull",
-            "certainty": "conditional",
+            "certainty": "definite",
             "hops": 1,
             "own": false,
             "role": "AgentRoleF4A42D6B",
@@ -95,7 +95,7 @@
           },
           {
             "capability": "memory.read",
-            "certainty": "conditional",
+            "certainty": "definite",
             "hops": 1,
             "own": true,
             "role": "AgentRoleF4A42D6B",
@@ -104,7 +104,7 @@
           },
           {
             "capability": "memory.read",
-            "certainty": "conditional",
+            "certainty": "definite",
             "hops": 1,
             "own": false,
             "role": "AgentRoleF4A42D6B",
@@ -113,7 +113,7 @@
           },
           {
             "capability": "memory.write",
-            "certainty": "conditional",
+            "certainty": "definite",
             "hops": 1,
             "own": true,
             "role": "AgentRoleF4A42D6B",
@@ -122,7 +122,7 @@
           },
           {
             "capability": "memory.write",
-            "certainty": "conditional",
+            "certainty": "definite",
             "hops": 1,
             "own": false,
             "role": "AgentRoleF4A42D6B",
@@ -143,7 +143,7 @@
         "reach": [
           {
             "capability": "image.pull",
-            "certainty": "conditional",
+            "certainty": "definite",
             "hops": 1,
             "own": false,
             "role": "AgentRoleF4A42D6B",
@@ -152,7 +152,7 @@
           },
           {
             "capability": "image.pull",
-            "certainty": "conditional",
+            "certainty": "definite",
             "hops": 1,
             "own": true,
             "role": "AgentRoleF4A42D6B",
@@ -161,7 +161,7 @@
           },
           {
             "capability": "memory.read",
-            "certainty": "conditional",
+            "certainty": "definite",
             "hops": 1,
             "own": false,
             "role": "AgentRoleF4A42D6B",
@@ -170,7 +170,7 @@
           },
           {
             "capability": "memory.read",
-            "certainty": "conditional",
+            "certainty": "definite",
             "hops": 1,
             "own": true,
             "role": "AgentRoleF4A42D6B",
@@ -179,7 +179,7 @@
           },
           {
             "capability": "memory.write",
-            "certainty": "conditional",
+            "certainty": "definite",
             "hops": 1,
             "own": false,
             "role": "AgentRoleF4A42D6B",
@@ -188,7 +188,7 @@
           },
           {
             "capability": "memory.write",
-            "certainty": "conditional",
+            "certainty": "definite",
             "hops": 1,
             "own": true,
             "role": "AgentRoleF4A42D6B",
@@ -205,10 +205,10 @@
     "input_file": "tests/fixtures/agentcore/permissions_boundary/template.json",
     "scanned_resources": 12,
     "summary": {
-      "high": 1,
+      "high": 7,
       "info": 2,
-      "low": 6,
-      "medium": 11
+      "low": 3,
+      "medium": 8
     },
     "threats": [
       {
@@ -611,12 +611,12 @@
         "title": "Trust boundary crossing: private -> management"
       },
       {
-        "confidence": 0.6,
-        "description": "BillingAgentRuntimeB8EACD0B is an agent and is taken to be prompt-injected. Whoever controls it can use memory.read on SupportAgentMemory5357D50E, which is not its own. Read the conversations and the extracted records another agent keeps. Hops: 1. BillingAgentRuntimeB8EACD0B -> SupportAgentMemory5357D50E: memory.read (access, conditional), allowed by bedrock-agentcore:GetEvent on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). It holds if: The permissions boundary of the role has to allow the request as well.",
+        "confidence": 1.0,
+        "description": "BillingAgentRuntimeB8EACD0B is an agent and is taken to be prompt-injected. Whoever controls it can use memory.read on SupportAgentMemory5357D50E, which is not its own. Read the conversations and the extracted records another agent keeps. Hops: 1. BillingAgentRuntimeB8EACD0B -> SupportAgentMemory5357D50E: memory.read (access, definite), allowed by bedrock-agentcore:GetEvent on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 1 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary).",
         "id": "7d5a223d2e1c",
         "metadata": {
           "capability": "memory.read",
-          "certainty": "conditional",
+          "certainty": "definite",
           "facts": [
             "iam.agentcore.memory-actions",
             "research.unit42.wildcard-role",
@@ -646,24 +646,24 @@
         ],
         "path": {
           "capability": "memory.read",
-          "certainty": "conditional",
+          "certainty": "definite",
           "entry": "BillingAgentRuntimeB8EACD0B",
           "hops": [
             {
               "assumptions": [],
               "capability": "memory.read",
-              "certainty": "conditional",
+              "certainty": "definite",
               "destination": "SupportAgentMemory5357D50E",
               "evidence": [
                 {
                   "action": "bedrock-agentcore:GetEvent",
-                  "assumptions": [
-                    {
-                      "kind": "limited_by",
-                      "subject": "AgentRoleF4A42D6B#PermissionsBoundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
-                    }
-                  ],
+                  "assumptions": [],
+                  "boundary": {
+                    "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                    "provenance": "rendered",
+                    "sid": "UseMemory",
+                    "statement_index": 1
+                  },
                   "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
                   "provenance": "rendered",
                   "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/*",
@@ -681,21 +681,21 @@
         "resource_address": "BillingAgentRuntimeB8EACD0B",
         "resource_type": "aws_bedrockagentcore_agent_runtime",
         "rule_id": "AGENTCORE_PATH_MEMORY_READ",
-        "severity": "medium",
+        "severity": "high",
         "source": "path",
         "stride_category": "information_disclosure",
         "title": "Agent reaches a resource that is not its own (memory.read)"
       },
       {
-        "confidence": 0.6,
-        "description": "BillingAgentRuntimeB8EACD0B is an agent and is taken to be prompt-injected. Whoever controls it can use memory.write on SupportAgentMemory5357D50E, which is not its own. Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted. Hops: 1. BillingAgentRuntimeB8EACD0B -> SupportAgentMemory5357D50E: memory.write (influence, conditional), allowed by bedrock-agentcore:CreateEvent on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). It holds if: The permissions boundary of the role has to allow the request as well.",
+        "confidence": 1.0,
+        "description": "BillingAgentRuntimeB8EACD0B is an agent and is taken to be prompt-injected. Whoever controls it can use memory.write on SupportAgentMemory5357D50E, which is not its own. Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted. Hops: 1. BillingAgentRuntimeB8EACD0B -> SupportAgentMemory5357D50E: memory.write (influence, definite), allowed by bedrock-agentcore:CreateEvent on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 1 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary).",
         "id": "2d3a4ca49e22",
         "metadata": {
           "capability": "memory.write",
           "caveats": [
             "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records; it is not asked for."
           ],
-          "certainty": "conditional",
+          "certainty": "definite",
           "facts": [
             "iam.agentcore.memory-actions",
             "iam.agentcore.memory-ingestion",
@@ -725,24 +725,24 @@
         ],
         "path": {
           "capability": "memory.write",
-          "certainty": "conditional",
+          "certainty": "definite",
           "entry": "BillingAgentRuntimeB8EACD0B",
           "hops": [
             {
               "assumptions": [],
               "capability": "memory.write",
-              "certainty": "conditional",
+              "certainty": "definite",
               "destination": "SupportAgentMemory5357D50E",
               "evidence": [
                 {
                   "action": "bedrock-agentcore:CreateEvent",
-                  "assumptions": [
-                    {
-                      "kind": "limited_by",
-                      "subject": "AgentRoleF4A42D6B#PermissionsBoundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
-                    }
-                  ],
+                  "assumptions": [],
+                  "boundary": {
+                    "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                    "provenance": "rendered",
+                    "sid": "UseMemory",
+                    "statement_index": 1
+                  },
                   "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
                   "provenance": "rendered",
                   "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/*",
@@ -760,18 +760,18 @@
         "resource_address": "BillingAgentRuntimeB8EACD0B",
         "resource_type": "aws_bedrockagentcore_agent_runtime",
         "rule_id": "AGENTCORE_PATH_MEMORY_WRITE",
-        "severity": "medium",
+        "severity": "high",
         "source": "path",
         "stride_category": "tampering",
         "title": "Agent reaches a resource that is not its own (memory.write)"
       },
       {
-        "confidence": 0.6,
-        "description": "BillingAgentRuntimeB8EACD0B is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on SupportAgentRepository8AE66C91, which is not its own. Pull another agent's container image, with its code and whatever is baked in. Hops: 1. BillingAgentRuntimeB8EACD0B -> SupportAgentRepository8AE66C91: image.pull (access, conditional), allowed by ecr:BatchGetImage on arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); ecr:GetDownloadUrlForLayer on arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); ecr:GetAuthorizationToken on * (statement 1 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). It holds if: The permissions boundary of the role has to allow the request as well.",
+        "confidence": 1.0,
+        "description": "BillingAgentRuntimeB8EACD0B is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on SupportAgentRepository8AE66C91, which is not its own. Pull another agent's container image, with its code and whatever is baked in. Hops: 1. BillingAgentRuntimeB8EACD0B -> SupportAgentRepository8AE66C91: image.pull (access, definite), allowed by ecr:BatchGetImage on arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 0 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary); ecr:GetDownloadUrlForLayer on arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 0 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary); ecr:GetAuthorizationToken on * (statement 1 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 0 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary).",
         "id": "8194e8ed818c",
         "metadata": {
           "capability": "image.pull",
-          "certainty": "conditional",
+          "certainty": "definite",
           "facts": [
             "iam.ecr.pull",
             "aws.execution-role.documented",
@@ -802,24 +802,24 @@
         ],
         "path": {
           "capability": "image.pull",
-          "certainty": "conditional",
+          "certainty": "definite",
           "entry": "BillingAgentRuntimeB8EACD0B",
           "hops": [
             {
               "assumptions": [],
               "capability": "image.pull",
-              "certainty": "conditional",
+              "certainty": "definite",
               "destination": "SupportAgentRepository8AE66C91",
               "evidence": [
                 {
                   "action": "ecr:BatchGetImage",
-                  "assumptions": [
-                    {
-                      "kind": "limited_by",
-                      "subject": "AgentRoleF4A42D6B#PermissionsBoundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
-                    }
-                  ],
+                  "assumptions": [],
+                  "boundary": {
+                    "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                    "provenance": "rendered",
+                    "sid": "PullImages",
+                    "statement_index": 0
+                  },
                   "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
                   "provenance": "rendered",
                   "resource": "arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/*",
@@ -829,13 +829,13 @@
                 },
                 {
                   "action": "ecr:GetDownloadUrlForLayer",
-                  "assumptions": [
-                    {
-                      "kind": "limited_by",
-                      "subject": "AgentRoleF4A42D6B#PermissionsBoundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
-                    }
-                  ],
+                  "assumptions": [],
+                  "boundary": {
+                    "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                    "provenance": "rendered",
+                    "sid": "PullImages",
+                    "statement_index": 0
+                  },
                   "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
                   "provenance": "rendered",
                   "resource": "arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/*",
@@ -845,13 +845,13 @@
                 },
                 {
                   "action": "ecr:GetAuthorizationToken",
-                  "assumptions": [
-                    {
-                      "kind": "limited_by",
-                      "subject": "AgentRoleF4A42D6B#PermissionsBoundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
-                    }
-                  ],
+                  "assumptions": [],
+                  "boundary": {
+                    "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                    "provenance": "rendered",
+                    "sid": "PullImages",
+                    "statement_index": 0
+                  },
                   "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
                   "provenance": "rendered",
                   "resource": "*",
@@ -869,18 +869,18 @@
         "resource_address": "BillingAgentRuntimeB8EACD0B",
         "resource_type": "aws_bedrockagentcore_agent_runtime",
         "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
-        "severity": "low",
+        "severity": "medium",
         "source": "path",
         "stride_category": "information_disclosure",
         "title": "Agent reaches a resource that is not its own (image.pull)"
       },
       {
-        "confidence": 0.6,
-        "description": "SupportAgentRuntime36676EF7 is an agent and is taken to be prompt-injected. Whoever controls it can use memory.read on BillingAgentMemory6452B1E3, which is not its own. Read the conversations and the extracted records another agent keeps. Hops: 1. SupportAgentRuntime36676EF7 -> BillingAgentMemory6452B1E3: memory.read (access, conditional), allowed by bedrock-agentcore:GetEvent on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). It holds if: The permissions boundary of the role has to allow the request as well.",
+        "confidence": 1.0,
+        "description": "SupportAgentRuntime36676EF7 is an agent and is taken to be prompt-injected. Whoever controls it can use memory.read on BillingAgentMemory6452B1E3, which is not its own. Read the conversations and the extracted records another agent keeps. Hops: 1. SupportAgentRuntime36676EF7 -> BillingAgentMemory6452B1E3: memory.read (access, definite), allowed by bedrock-agentcore:GetEvent on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 1 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary).",
         "id": "9201ab1bd66d",
         "metadata": {
           "capability": "memory.read",
-          "certainty": "conditional",
+          "certainty": "definite",
           "facts": [
             "iam.agentcore.memory-actions",
             "research.unit42.wildcard-role",
@@ -910,24 +910,24 @@
         ],
         "path": {
           "capability": "memory.read",
-          "certainty": "conditional",
+          "certainty": "definite",
           "entry": "SupportAgentRuntime36676EF7",
           "hops": [
             {
               "assumptions": [],
               "capability": "memory.read",
-              "certainty": "conditional",
+              "certainty": "definite",
               "destination": "BillingAgentMemory6452B1E3",
               "evidence": [
                 {
                   "action": "bedrock-agentcore:GetEvent",
-                  "assumptions": [
-                    {
-                      "kind": "limited_by",
-                      "subject": "AgentRoleF4A42D6B#PermissionsBoundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
-                    }
-                  ],
+                  "assumptions": [],
+                  "boundary": {
+                    "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                    "provenance": "rendered",
+                    "sid": "UseMemory",
+                    "statement_index": 1
+                  },
                   "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
                   "provenance": "rendered",
                   "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/*",
@@ -945,21 +945,21 @@
         "resource_address": "SupportAgentRuntime36676EF7",
         "resource_type": "aws_bedrockagentcore_agent_runtime",
         "rule_id": "AGENTCORE_PATH_MEMORY_READ",
-        "severity": "medium",
+        "severity": "high",
         "source": "path",
         "stride_category": "information_disclosure",
         "title": "Agent reaches a resource that is not its own (memory.read)"
       },
       {
-        "confidence": 0.6,
-        "description": "SupportAgentRuntime36676EF7 is an agent and is taken to be prompt-injected. Whoever controls it can use memory.write on BillingAgentMemory6452B1E3, which is not its own. Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted. Hops: 1. SupportAgentRuntime36676EF7 -> BillingAgentMemory6452B1E3: memory.write (influence, conditional), allowed by bedrock-agentcore:CreateEvent on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). It holds if: The permissions boundary of the role has to allow the request as well.",
+        "confidence": 1.0,
+        "description": "SupportAgentRuntime36676EF7 is an agent and is taken to be prompt-injected. Whoever controls it can use memory.write on BillingAgentMemory6452B1E3, which is not its own. Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted. Hops: 1. SupportAgentRuntime36676EF7 -> BillingAgentMemory6452B1E3: memory.write (influence, definite), allowed by bedrock-agentcore:CreateEvent on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 1 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary).",
         "id": "39f55f36bb89",
         "metadata": {
           "capability": "memory.write",
           "caveats": [
             "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records; it is not asked for."
           ],
-          "certainty": "conditional",
+          "certainty": "definite",
           "facts": [
             "iam.agentcore.memory-actions",
             "iam.agentcore.memory-ingestion",
@@ -989,24 +989,24 @@
         ],
         "path": {
           "capability": "memory.write",
-          "certainty": "conditional",
+          "certainty": "definite",
           "entry": "SupportAgentRuntime36676EF7",
           "hops": [
             {
               "assumptions": [],
               "capability": "memory.write",
-              "certainty": "conditional",
+              "certainty": "definite",
               "destination": "BillingAgentMemory6452B1E3",
               "evidence": [
                 {
                   "action": "bedrock-agentcore:CreateEvent",
-                  "assumptions": [
-                    {
-                      "kind": "limited_by",
-                      "subject": "AgentRoleF4A42D6B#PermissionsBoundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
-                    }
-                  ],
+                  "assumptions": [],
+                  "boundary": {
+                    "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                    "provenance": "rendered",
+                    "sid": "UseMemory",
+                    "statement_index": 1
+                  },
                   "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
                   "provenance": "rendered",
                   "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/*",
@@ -1024,18 +1024,18 @@
         "resource_address": "SupportAgentRuntime36676EF7",
         "resource_type": "aws_bedrockagentcore_agent_runtime",
         "rule_id": "AGENTCORE_PATH_MEMORY_WRITE",
-        "severity": "medium",
+        "severity": "high",
         "source": "path",
         "stride_category": "tampering",
         "title": "Agent reaches a resource that is not its own (memory.write)"
       },
       {
-        "confidence": 0.6,
-        "description": "SupportAgentRuntime36676EF7 is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on BillingAgentRepositoryFD0FC6CB, which is not its own. Pull another agent's container image, with its code and whatever is baked in. Hops: 1. SupportAgentRuntime36676EF7 -> BillingAgentRepositoryFD0FC6CB: image.pull (access, conditional), allowed by ecr:BatchGetImage on arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); ecr:GetDownloadUrlForLayer on arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); ecr:GetAuthorizationToken on * (statement 1 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). It holds if: The permissions boundary of the role has to allow the request as well.",
+        "confidence": 1.0,
+        "description": "SupportAgentRuntime36676EF7 is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on BillingAgentRepositoryFD0FC6CB, which is not its own. Pull another agent's container image, with its code and whatever is baked in. Hops: 1. SupportAgentRuntime36676EF7 -> BillingAgentRepositoryFD0FC6CB: image.pull (access, definite), allowed by ecr:BatchGetImage on arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 0 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary); ecr:GetDownloadUrlForLayer on arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 0 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary); ecr:GetAuthorizationToken on * (statement 1 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 0 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary).",
         "id": "74e115245d9a",
         "metadata": {
           "capability": "image.pull",
-          "certainty": "conditional",
+          "certainty": "definite",
           "facts": [
             "iam.ecr.pull",
             "aws.execution-role.documented",
@@ -1066,24 +1066,24 @@
         ],
         "path": {
           "capability": "image.pull",
-          "certainty": "conditional",
+          "certainty": "definite",
           "entry": "SupportAgentRuntime36676EF7",
           "hops": [
             {
               "assumptions": [],
               "capability": "image.pull",
-              "certainty": "conditional",
+              "certainty": "definite",
               "destination": "BillingAgentRepositoryFD0FC6CB",
               "evidence": [
                 {
                   "action": "ecr:BatchGetImage",
-                  "assumptions": [
-                    {
-                      "kind": "limited_by",
-                      "subject": "AgentRoleF4A42D6B#PermissionsBoundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
-                    }
-                  ],
+                  "assumptions": [],
+                  "boundary": {
+                    "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                    "provenance": "rendered",
+                    "sid": "PullImages",
+                    "statement_index": 0
+                  },
                   "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
                   "provenance": "rendered",
                   "resource": "arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/*",
@@ -1093,13 +1093,13 @@
                 },
                 {
                   "action": "ecr:GetDownloadUrlForLayer",
-                  "assumptions": [
-                    {
-                      "kind": "limited_by",
-                      "subject": "AgentRoleF4A42D6B#PermissionsBoundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
-                    }
-                  ],
+                  "assumptions": [],
+                  "boundary": {
+                    "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                    "provenance": "rendered",
+                    "sid": "PullImages",
+                    "statement_index": 0
+                  },
                   "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
                   "provenance": "rendered",
                   "resource": "arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/*",
@@ -1109,13 +1109,13 @@
                 },
                 {
                   "action": "ecr:GetAuthorizationToken",
-                  "assumptions": [
-                    {
-                      "kind": "limited_by",
-                      "subject": "AgentRoleF4A42D6B#PermissionsBoundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
-                    }
-                  ],
+                  "assumptions": [],
+                  "boundary": {
+                    "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                    "provenance": "rendered",
+                    "sid": "PullImages",
+                    "statement_index": 0
+                  },
                   "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
                   "provenance": "rendered",
                   "resource": "*",
@@ -1133,14 +1133,14 @@
         "resource_address": "SupportAgentRuntime36676EF7",
         "resource_type": "aws_bedrockagentcore_agent_runtime",
         "rule_id": "AGENTCORE_PATH_IMAGE_PULL",
-        "severity": "low",
+        "severity": "medium",
         "source": "path",
         "stride_category": "information_disclosure",
         "title": "Agent reaches a resource that is not its own (image.pull)"
       },
       {
-        "confidence": 0.6,
-        "description": "The role AgentRoleF4A42D6B holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); ecr:GetDownloadUrlForLayer on arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); ecr:GetAuthorizationToken on * (statement 1 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). Pull another agent's container image, with its code and whatever is baked in. It is the role of BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The permissions boundary of the role has to allow the request as well.",
+        "confidence": 1.0,
+        "description": "The role AgentRoleF4A42D6B holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 0 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary); ecr:GetDownloadUrlForLayer on arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 0 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary); ecr:GetAuthorizationToken on * (statement 1 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 0 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary). Pull another agent's container image, with its code and whatever is baked in. It is the role of BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
         "id": "53870eb777dc",
         "metadata": {
           "agents": [
@@ -1148,17 +1148,17 @@
             "SupportAgentRuntime36676EF7"
           ],
           "capability": "image.pull",
-          "certainty": "conditional",
+          "certainty": "definite",
           "evidence": [
             {
               "action": "ecr:BatchGetImage",
-              "assumptions": [
-                {
-                  "kind": "limited_by",
-                  "subject": "AgentRoleF4A42D6B#PermissionsBoundary",
-                  "text": "The permissions boundary of the role has to allow the request as well."
-                }
-              ],
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "PullImages",
+                "statement_index": 0
+              },
               "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
               "provenance": "rendered",
               "resource": "arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/*",
@@ -1168,13 +1168,13 @@
             },
             {
               "action": "ecr:GetDownloadUrlForLayer",
-              "assumptions": [
-                {
-                  "kind": "limited_by",
-                  "subject": "AgentRoleF4A42D6B#PermissionsBoundary",
-                  "text": "The permissions boundary of the role has to allow the request as well."
-                }
-              ],
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "PullImages",
+                "statement_index": 0
+              },
               "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
               "provenance": "rendered",
               "resource": "arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/*",
@@ -1184,13 +1184,13 @@
             },
             {
               "action": "ecr:GetAuthorizationToken",
-              "assumptions": [
-                {
-                  "kind": "limited_by",
-                  "subject": "AgentRoleF4A42D6B#PermissionsBoundary",
-                  "text": "The permissions boundary of the role has to allow the request as well."
-                }
-              ],
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "PullImages",
+                "statement_index": 0
+              },
               "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
               "provenance": "rendered",
               "resource": "*",
@@ -1230,14 +1230,14 @@
         "resource_address": "AgentRoleF4A42D6B",
         "resource_type": "aws_iam_role",
         "rule_id": "AGENTCORE_UNSCOPED_IMAGE_PULL",
-        "severity": "low",
+        "severity": "medium",
         "source": "path",
         "stride_category": "elevation_of_privilege",
         "title": "Role of an agent holds a grant on a wildcard (image.pull)"
       },
       {
-        "confidence": 0.6,
-        "description": "The role AgentRoleF4A42D6B holds memory.read through a grant that is not confined to named resources: bedrock-agentcore:GetEvent on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). Read the conversations and the extracted records another agent keeps. It is the role of BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The permissions boundary of the role has to allow the request as well.",
+        "confidence": 1.0,
+        "description": "The role AgentRoleF4A42D6B holds memory.read through a grant that is not confined to named resources: bedrock-agentcore:GetEvent on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 1 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary). Read the conversations and the extracted records another agent keeps. It is the role of BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
         "id": "f4783c985b77",
         "metadata": {
           "agents": [
@@ -1245,17 +1245,17 @@
             "SupportAgentRuntime36676EF7"
           ],
           "capability": "memory.read",
-          "certainty": "conditional",
+          "certainty": "definite",
           "evidence": [
             {
               "action": "bedrock-agentcore:GetEvent",
-              "assumptions": [
-                {
-                  "kind": "limited_by",
-                  "subject": "AgentRoleF4A42D6B#PermissionsBoundary",
-                  "text": "The permissions boundary of the role has to allow the request as well."
-                }
-              ],
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "UseMemory",
+                "statement_index": 1
+              },
               "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
               "provenance": "rendered",
               "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/*",
@@ -1294,14 +1294,14 @@
         "resource_address": "AgentRoleF4A42D6B",
         "resource_type": "aws_iam_role",
         "rule_id": "AGENTCORE_UNSCOPED_MEMORY_READ",
-        "severity": "medium",
+        "severity": "high",
         "source": "path",
         "stride_category": "elevation_of_privilege",
         "title": "Role of an agent holds a grant on a wildcard (memory.read)"
       },
       {
-        "confidence": 0.6,
-        "description": "The role AgentRoleF4A42D6B holds memory.write through a grant that is not confined to named resources: bedrock-agentcore:CreateEvent on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted. It is the role of BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The permissions boundary of the role has to allow the request as well.",
+        "confidence": 1.0,
+        "description": "The role AgentRoleF4A42D6B holds memory.write through a grant that is not confined to named resources: bedrock-agentcore:CreateEvent on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 1 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary). Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted. It is the role of BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
         "id": "afd6d6e747a7",
         "metadata": {
           "agents": [
@@ -1312,17 +1312,17 @@
           "caveats": [
             "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records; it is not asked for."
           ],
-          "certainty": "conditional",
+          "certainty": "definite",
           "evidence": [
             {
               "action": "bedrock-agentcore:CreateEvent",
-              "assumptions": [
-                {
-                  "kind": "limited_by",
-                  "subject": "AgentRoleF4A42D6B#PermissionsBoundary",
-                  "text": "The permissions boundary of the role has to allow the request as well."
-                }
-              ],
+              "assumptions": [],
+              "boundary": {
+                "policy": "AgentRoleF4A42D6B#PermissionsBoundary",
+                "provenance": "rendered",
+                "sid": "UseMemory",
+                "statement_index": 1
+              },
               "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
               "provenance": "rendered",
               "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/*",
@@ -1361,7 +1361,7 @@
         "resource_address": "AgentRoleF4A42D6B",
         "resource_type": "aws_iam_role",
         "rule_id": "AGENTCORE_UNSCOPED_MEMORY_WRITE",
-        "severity": "medium",
+        "severity": "high",
         "source": "path",
         "stride_category": "elevation_of_privilege",
         "title": "Role of an agent holds a grant on a wildcard (memory.write)"

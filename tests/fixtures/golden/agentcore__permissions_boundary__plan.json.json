@@ -935,7 +935,7 @@
       },
       {
         "confidence": 0.6,
-        "description": "aws_bedrockagentcore_agent_runtime.billing is an agent and is taken to be prompt-injected. Whoever controls it can use runtime.invoke on aws_bedrockagentcore_agent_runtime.support, which is not its own. Invoke another agent's runtime, which then acts on input the caller chose. Hops: 1. aws_bedrockagentcore_agent_runtime.billing -> aws_bedrockagentcore_agent_runtime.support: runtime.invoke (influence, conditional), allowed by bedrock-agentcore:InvokeAgentRuntime on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/* (statement 2 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
+        "description": "aws_bedrockagentcore_agent_runtime.billing is an agent and is taken to be prompt-injected. Whoever controls it can use runtime.invoke on aws_bedrockagentcore_agent_runtime.support, which is not its own. Invoke another agent's runtime, which then acts on input the caller chose. Hops: 1. aws_bedrockagentcore_agent_runtime.billing -> aws_bedrockagentcore_agent_runtime.support: runtime.invoke (influence, conditional), allowed by bedrock-agentcore:InvokeAgentRuntime on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/* (statement 2 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well, and it could not be read. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
         "id": "8d6058582433",
         "metadata": {
           "capability": "runtime.invoke",
@@ -1003,7 +1003,7 @@
                     {
                       "kind": "limited_by",
                       "subject": "aws_iam_role.agent#permissions_boundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
+                      "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                     },
                     {
                       "kind": "reference_value",
@@ -1040,7 +1040,7 @@
       },
       {
         "confidence": 0.6,
-        "description": "aws_bedrockagentcore_agent_runtime.billing is an agent and is taken to be prompt-injected. Whoever controls it can use memory.read on aws_bedrockagentcore_memory.support, which is not its own. Read the conversations and the extracted records another agent keeps. Hops: 1. aws_bedrockagentcore_agent_runtime.billing -> aws_bedrockagentcore_memory.support: memory.read (access, conditional), allowed by bedrock-agentcore:GetEvent on arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/* (statement 3 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
+        "description": "aws_bedrockagentcore_agent_runtime.billing is an agent and is taken to be prompt-injected. Whoever controls it can use memory.read on aws_bedrockagentcore_memory.support, which is not its own. Read the conversations and the extracted records another agent keeps. Hops: 1. aws_bedrockagentcore_agent_runtime.billing -> aws_bedrockagentcore_memory.support: memory.read (access, conditional), allowed by bedrock-agentcore:GetEvent on arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/* (statement 3 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well, and it could not be read. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
         "id": "da0014aedfd9",
         "metadata": {
           "capability": "memory.read",
@@ -1100,7 +1100,7 @@
                     {
                       "kind": "limited_by",
                       "subject": "aws_iam_role.agent#permissions_boundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
+                      "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                     },
                     {
                       "kind": "reference_value",
@@ -1137,7 +1137,7 @@
       },
       {
         "confidence": 0.6,
-        "description": "aws_bedrockagentcore_agent_runtime.billing is an agent and is taken to be prompt-injected. Whoever controls it can use memory.write on aws_bedrockagentcore_memory.support, which is not its own. Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted. Hops: 1. aws_bedrockagentcore_agent_runtime.billing -> aws_bedrockagentcore_memory.support: memory.write (influence, conditional), allowed by bedrock-agentcore:CreateEvent on arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/* (statement 3 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
+        "description": "aws_bedrockagentcore_agent_runtime.billing is an agent and is taken to be prompt-injected. Whoever controls it can use memory.write on aws_bedrockagentcore_memory.support, which is not its own. Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted. Hops: 1. aws_bedrockagentcore_agent_runtime.billing -> aws_bedrockagentcore_memory.support: memory.write (influence, conditional), allowed by bedrock-agentcore:CreateEvent on arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/* (statement 3 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well, and it could not be read. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
         "id": "fce6d0e70fa3",
         "metadata": {
           "capability": "memory.write",
@@ -1200,7 +1200,7 @@
                     {
                       "kind": "limited_by",
                       "subject": "aws_iam_role.agent#permissions_boundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
+                      "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                     },
                     {
                       "kind": "reference_value",
@@ -1237,7 +1237,7 @@
       },
       {
         "confidence": 0.6,
-        "description": "aws_bedrockagentcore_agent_runtime.billing is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on aws_ecr_repository.support, which is not its own. Pull another agent's container image, with its code and whatever is baked in. Hops: 1. aws_bedrockagentcore_agent_runtime.billing -> aws_ecr_repository.support: image.pull (access, conditional), allowed by ecr:BatchGetImage on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of aws_iam_role_policy.agent#policy); ecr:GetDownloadUrlForLayer on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of aws_iam_role_policy.agent#policy); ecr:GetAuthorizationToken on * (statement 1 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
+        "description": "aws_bedrockagentcore_agent_runtime.billing is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on aws_ecr_repository.support, which is not its own. Pull another agent's container image, with its code and whatever is baked in. Hops: 1. aws_bedrockagentcore_agent_runtime.billing -> aws_ecr_repository.support: image.pull (access, conditional), allowed by ecr:BatchGetImage on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of aws_iam_role_policy.agent#policy); ecr:GetDownloadUrlForLayer on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of aws_iam_role_policy.agent#policy); ecr:GetAuthorizationToken on * (statement 1 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well, and it could not be read. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
         "id": "74a59516b8df",
         "metadata": {
           "capability": "image.pull",
@@ -1298,7 +1298,7 @@
                     {
                       "kind": "limited_by",
                       "subject": "aws_iam_role.agent#permissions_boundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
+                      "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                     },
                     {
                       "kind": "reference_value",
@@ -1329,7 +1329,7 @@
                     {
                       "kind": "limited_by",
                       "subject": "aws_iam_role.agent#permissions_boundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
+                      "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                     },
                     {
                       "kind": "reference_value",
@@ -1360,7 +1360,7 @@
                     {
                       "kind": "limited_by",
                       "subject": "aws_iam_role.agent#permissions_boundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
+                      "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                     }
                   ],
                   "policy": "aws_iam_role_policy.agent#policy",
@@ -1387,7 +1387,7 @@
       },
       {
         "confidence": 0.6,
-        "description": "aws_bedrockagentcore_agent_runtime.billing is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on aws_secretsmanager_secret.warehouse, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. aws_bedrockagentcore_agent_runtime.billing -> aws_bedrockagentcore_code_interpreter.reports: interpreter.invoke (assume, conditional), allowed by bedrock-agentcore:StartCodeInterpreterSession on arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/* (statement 4 of aws_iam_role_policy.agent#policy); bedrock-agentcore:InvokeCodeInterpreter on arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/* (statement 4 of aws_iam_role_policy.agent#policy). 2. aws_bedrockagentcore_code_interpreter.reports -> aws_secretsmanager_secret.warehouse: secrets.read (access, conditional), allowed by secretsmanager:GetSecretValue on <node:aws_secretsmanager_secret.warehouse#arn> (statement 0 of aws_iam_role_policy.reports_interpreter#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out. The value is known only after apply and reads aws_iam_role.reports_interpreter; it is taken to be exactly the ARN of that resource, which a plan cannot show. assumed to be the document of data.aws_iam_policy_document.reports_interpreter, unchanged: the plan records that the attribute reads this data source, not the expression, so a function applied to the document or a different instance of the data source cannot be ruled out The value is known only after apply and reads aws_secretsmanager_secret.warehouse; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.reports_interpreter; it is taken to be exactly the name of that resource, which a plan cannot show.",
+        "description": "aws_bedrockagentcore_agent_runtime.billing is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on aws_secretsmanager_secret.warehouse, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. aws_bedrockagentcore_agent_runtime.billing -> aws_bedrockagentcore_code_interpreter.reports: interpreter.invoke (assume, conditional), allowed by bedrock-agentcore:StartCodeInterpreterSession on arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/* (statement 4 of aws_iam_role_policy.agent#policy); bedrock-agentcore:InvokeCodeInterpreter on arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/* (statement 4 of aws_iam_role_policy.agent#policy). 2. aws_bedrockagentcore_code_interpreter.reports -> aws_secretsmanager_secret.warehouse: secrets.read (access, conditional), allowed by secretsmanager:GetSecretValue on <node:aws_secretsmanager_secret.warehouse#arn> (statement 0 of aws_iam_role_policy.reports_interpreter#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well, and it could not be read. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out. The value is known only after apply and reads aws_iam_role.reports_interpreter; it is taken to be exactly the ARN of that resource, which a plan cannot show. assumed to be the document of data.aws_iam_policy_document.reports_interpreter, unchanged: the plan records that the attribute reads this data source, not the expression, so a function applied to the document or a different instance of the data source cannot be ruled out The value is known only after apply and reads aws_secretsmanager_secret.warehouse; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.reports_interpreter; it is taken to be exactly the name of that resource, which a plan cannot show.",
         "id": "ad9604ee6621",
         "metadata": {
           "capability": "secrets.read",
@@ -1448,7 +1448,7 @@
                     {
                       "kind": "limited_by",
                       "subject": "aws_iam_role.agent#permissions_boundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
+                      "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                     },
                     {
                       "kind": "reference_value",
@@ -1479,7 +1479,7 @@
                     {
                       "kind": "limited_by",
                       "subject": "aws_iam_role.agent#permissions_boundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
+                      "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                     },
                     {
                       "kind": "reference_value",
@@ -1558,7 +1558,7 @@
       },
       {
         "confidence": 0.6,
-        "description": "aws_bedrockagentcore_agent_runtime.support is an agent and is taken to be prompt-injected. Whoever controls it can use runtime.invoke on aws_bedrockagentcore_agent_runtime.billing, which is not its own. Invoke another agent's runtime, which then acts on input the caller chose. Hops: 1. aws_bedrockagentcore_agent_runtime.support -> aws_bedrockagentcore_agent_runtime.billing: runtime.invoke (influence, conditional), allowed by bedrock-agentcore:InvokeAgentRuntime on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/* (statement 2 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
+        "description": "aws_bedrockagentcore_agent_runtime.support is an agent and is taken to be prompt-injected. Whoever controls it can use runtime.invoke on aws_bedrockagentcore_agent_runtime.billing, which is not its own. Invoke another agent's runtime, which then acts on input the caller chose. Hops: 1. aws_bedrockagentcore_agent_runtime.support -> aws_bedrockagentcore_agent_runtime.billing: runtime.invoke (influence, conditional), allowed by bedrock-agentcore:InvokeAgentRuntime on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/* (statement 2 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well, and it could not be read. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
         "id": "6730c635b3cc",
         "metadata": {
           "capability": "runtime.invoke",
@@ -1626,7 +1626,7 @@
                     {
                       "kind": "limited_by",
                       "subject": "aws_iam_role.agent#permissions_boundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
+                      "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                     },
                     {
                       "kind": "reference_value",
@@ -1663,7 +1663,7 @@
       },
       {
         "confidence": 0.6,
-        "description": "aws_bedrockagentcore_agent_runtime.support is an agent and is taken to be prompt-injected. Whoever controls it can use memory.read on aws_bedrockagentcore_memory.billing, which is not its own. Read the conversations and the extracted records another agent keeps. Hops: 1. aws_bedrockagentcore_agent_runtime.support -> aws_bedrockagentcore_memory.billing: memory.read (access, conditional), allowed by bedrock-agentcore:GetEvent on arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/* (statement 3 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
+        "description": "aws_bedrockagentcore_agent_runtime.support is an agent and is taken to be prompt-injected. Whoever controls it can use memory.read on aws_bedrockagentcore_memory.billing, which is not its own. Read the conversations and the extracted records another agent keeps. Hops: 1. aws_bedrockagentcore_agent_runtime.support -> aws_bedrockagentcore_memory.billing: memory.read (access, conditional), allowed by bedrock-agentcore:GetEvent on arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/* (statement 3 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well, and it could not be read. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
         "id": "080d1353b42a",
         "metadata": {
           "capability": "memory.read",
@@ -1723,7 +1723,7 @@
                     {
                       "kind": "limited_by",
                       "subject": "aws_iam_role.agent#permissions_boundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
+                      "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                     },
                     {
                       "kind": "reference_value",
@@ -1760,7 +1760,7 @@
       },
       {
         "confidence": 0.6,
-        "description": "aws_bedrockagentcore_agent_runtime.support is an agent and is taken to be prompt-injected. Whoever controls it can use memory.write on aws_bedrockagentcore_memory.billing, which is not its own. Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted. Hops: 1. aws_bedrockagentcore_agent_runtime.support -> aws_bedrockagentcore_memory.billing: memory.write (influence, conditional), allowed by bedrock-agentcore:CreateEvent on arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/* (statement 3 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
+        "description": "aws_bedrockagentcore_agent_runtime.support is an agent and is taken to be prompt-injected. Whoever controls it can use memory.write on aws_bedrockagentcore_memory.billing, which is not its own. Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted. Hops: 1. aws_bedrockagentcore_agent_runtime.support -> aws_bedrockagentcore_memory.billing: memory.write (influence, conditional), allowed by bedrock-agentcore:CreateEvent on arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/* (statement 3 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well, and it could not be read. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
         "id": "8f329e4eb3c7",
         "metadata": {
           "capability": "memory.write",
@@ -1823,7 +1823,7 @@
                     {
                       "kind": "limited_by",
                       "subject": "aws_iam_role.agent#permissions_boundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
+                      "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                     },
                     {
                       "kind": "reference_value",
@@ -1860,7 +1860,7 @@
       },
       {
         "confidence": 0.6,
-        "description": "aws_bedrockagentcore_agent_runtime.support is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on aws_ecr_repository.billing, which is not its own. Pull another agent's container image, with its code and whatever is baked in. Hops: 1. aws_bedrockagentcore_agent_runtime.support -> aws_ecr_repository.billing: image.pull (access, conditional), allowed by ecr:BatchGetImage on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of aws_iam_role_policy.agent#policy); ecr:GetDownloadUrlForLayer on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of aws_iam_role_policy.agent#policy); ecr:GetAuthorizationToken on * (statement 1 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
+        "description": "aws_bedrockagentcore_agent_runtime.support is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on aws_ecr_repository.billing, which is not its own. Pull another agent's container image, with its code and whatever is baked in. Hops: 1. aws_bedrockagentcore_agent_runtime.support -> aws_ecr_repository.billing: image.pull (access, conditional), allowed by ecr:BatchGetImage on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of aws_iam_role_policy.agent#policy); ecr:GetDownloadUrlForLayer on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of aws_iam_role_policy.agent#policy); ecr:GetAuthorizationToken on * (statement 1 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well, and it could not be read. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.",
         "id": "af6de2189922",
         "metadata": {
           "capability": "image.pull",
@@ -1921,7 +1921,7 @@
                     {
                       "kind": "limited_by",
                       "subject": "aws_iam_role.agent#permissions_boundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
+                      "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                     },
                     {
                       "kind": "reference_value",
@@ -1952,7 +1952,7 @@
                     {
                       "kind": "limited_by",
                       "subject": "aws_iam_role.agent#permissions_boundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
+                      "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                     },
                     {
                       "kind": "reference_value",
@@ -1983,7 +1983,7 @@
                     {
                       "kind": "limited_by",
                       "subject": "aws_iam_role.agent#permissions_boundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
+                      "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                     }
                   ],
                   "policy": "aws_iam_role_policy.agent#policy",
@@ -2010,7 +2010,7 @@
       },
       {
         "confidence": 0.6,
-        "description": "aws_bedrockagentcore_agent_runtime.support is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on aws_secretsmanager_secret.warehouse, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. aws_bedrockagentcore_agent_runtime.support -> aws_bedrockagentcore_code_interpreter.reports: interpreter.invoke (assume, conditional), allowed by bedrock-agentcore:StartCodeInterpreterSession on arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/* (statement 4 of aws_iam_role_policy.agent#policy); bedrock-agentcore:InvokeCodeInterpreter on arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/* (statement 4 of aws_iam_role_policy.agent#policy). 2. aws_bedrockagentcore_code_interpreter.reports -> aws_secretsmanager_secret.warehouse: secrets.read (access, conditional), allowed by secretsmanager:GetSecretValue on <node:aws_secretsmanager_secret.warehouse#arn> (statement 0 of aws_iam_role_policy.reports_interpreter#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out. The value is known only after apply and reads aws_iam_role.reports_interpreter; it is taken to be exactly the ARN of that resource, which a plan cannot show. assumed to be the document of data.aws_iam_policy_document.reports_interpreter, unchanged: the plan records that the attribute reads this data source, not the expression, so a function applied to the document or a different instance of the data source cannot be ruled out The value is known only after apply and reads aws_secretsmanager_secret.warehouse; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.reports_interpreter; it is taken to be exactly the name of that resource, which a plan cannot show.",
+        "description": "aws_bedrockagentcore_agent_runtime.support is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on aws_secretsmanager_secret.warehouse, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. aws_bedrockagentcore_agent_runtime.support -> aws_bedrockagentcore_code_interpreter.reports: interpreter.invoke (assume, conditional), allowed by bedrock-agentcore:StartCodeInterpreterSession on arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/* (statement 4 of aws_iam_role_policy.agent#policy); bedrock-agentcore:InvokeCodeInterpreter on arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/* (statement 4 of aws_iam_role_policy.agent#policy). 2. aws_bedrockagentcore_code_interpreter.reports -> aws_secretsmanager_secret.warehouse: secrets.read (access, conditional), allowed by secretsmanager:GetSecretValue on <node:aws_secretsmanager_secret.warehouse#arn> (statement 0 of aws_iam_role_policy.reports_interpreter#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well, and it could not be read. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out. The value is known only after apply and reads aws_iam_role.reports_interpreter; it is taken to be exactly the ARN of that resource, which a plan cannot show. assumed to be the document of data.aws_iam_policy_document.reports_interpreter, unchanged: the plan records that the attribute reads this data source, not the expression, so a function applied to the document or a different instance of the data source cannot be ruled out The value is known only after apply and reads aws_secretsmanager_secret.warehouse; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.reports_interpreter; it is taken to be exactly the name of that resource, which a plan cannot show.",
         "id": "d21954dd50d9",
         "metadata": {
           "capability": "secrets.read",
@@ -2071,7 +2071,7 @@
                     {
                       "kind": "limited_by",
                       "subject": "aws_iam_role.agent#permissions_boundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
+                      "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                     },
                     {
                       "kind": "reference_value",
@@ -2102,7 +2102,7 @@
                     {
                       "kind": "limited_by",
                       "subject": "aws_iam_role.agent#permissions_boundary",
-                      "text": "The permissions boundary of the role has to allow the request as well."
+                      "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                     },
                     {
                       "kind": "reference_value",
@@ -2181,7 +2181,7 @@
       },
       {
         "confidence": 0.6,
-        "description": "The role aws_iam_role.agent holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of aws_iam_role_policy.agent#policy); ecr:GetDownloadUrlForLayer on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of aws_iam_role_policy.agent#policy); ecr:GetAuthorizationToken on * (statement 1 of aws_iam_role_policy.agent#policy). Pull another agent's container image, with its code and whatever is baked in. It is the role of aws_bedrockagentcore_agent_runtime.billing, aws_bedrockagentcore_agent_runtime.support, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well.",
+        "description": "The role aws_iam_role.agent holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of aws_iam_role_policy.agent#policy); ecr:GetDownloadUrlForLayer on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of aws_iam_role_policy.agent#policy); ecr:GetAuthorizationToken on * (statement 1 of aws_iam_role_policy.agent#policy). Pull another agent's container image, with its code and whatever is baked in. It is the role of aws_bedrockagentcore_agent_runtime.billing, aws_bedrockagentcore_agent_runtime.support, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well, and it could not be read.",
         "id": "9e5b8e36047d",
         "metadata": {
           "agents": [
@@ -2202,7 +2202,7 @@
                 {
                   "kind": "limited_by",
                   "subject": "aws_iam_role.agent#permissions_boundary",
-                  "text": "The permissions boundary of the role has to allow the request as well."
+                  "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                 }
               ],
               "policy": "aws_iam_role_policy.agent#policy",
@@ -2223,7 +2223,7 @@
                 {
                   "kind": "limited_by",
                   "subject": "aws_iam_role.agent#permissions_boundary",
-                  "text": "The permissions boundary of the role has to allow the request as well."
+                  "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                 }
               ],
               "policy": "aws_iam_role_policy.agent#policy",
@@ -2244,7 +2244,7 @@
                 {
                   "kind": "limited_by",
                   "subject": "aws_iam_role.agent#permissions_boundary",
-                  "text": "The permissions boundary of the role has to allow the request as well."
+                  "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                 }
               ],
               "policy": "aws_iam_role_policy.agent#policy",
@@ -2293,7 +2293,7 @@
       },
       {
         "confidence": 0.6,
-        "description": "The role aws_iam_role.agent holds interpreter.invoke through a grant that is not confined to named resources: bedrock-agentcore:StartCodeInterpreterSession on arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/* (statement 4 of aws_iam_role_policy.agent#policy); bedrock-agentcore:InvokeCodeInterpreter on arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/* (statement 4 of aws_iam_role_policy.agent#policy). Start a session on a custom code interpreter and run code in it, which reads the interpreter's execution role's credentials. It is the role of aws_bedrockagentcore_agent_runtime.billing, aws_bedrockagentcore_agent_runtime.support, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well.",
+        "description": "The role aws_iam_role.agent holds interpreter.invoke through a grant that is not confined to named resources: bedrock-agentcore:StartCodeInterpreterSession on arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/* (statement 4 of aws_iam_role_policy.agent#policy); bedrock-agentcore:InvokeCodeInterpreter on arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/* (statement 4 of aws_iam_role_policy.agent#policy). Start a session on a custom code interpreter and run code in it, which reads the interpreter's execution role's credentials. It is the role of aws_bedrockagentcore_agent_runtime.billing, aws_bedrockagentcore_agent_runtime.support, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well, and it could not be read.",
         "id": "ea2c434540ef",
         "metadata": {
           "agents": [
@@ -2314,7 +2314,7 @@
                 {
                   "kind": "limited_by",
                   "subject": "aws_iam_role.agent#permissions_boundary",
-                  "text": "The permissions boundary of the role has to allow the request as well."
+                  "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                 }
               ],
               "policy": "aws_iam_role_policy.agent#policy",
@@ -2335,7 +2335,7 @@
                 {
                   "kind": "limited_by",
                   "subject": "aws_iam_role.agent#permissions_boundary",
-                  "text": "The permissions boundary of the role has to allow the request as well."
+                  "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                 }
               ],
               "policy": "aws_iam_role_policy.agent#policy",
@@ -2389,7 +2389,7 @@
       },
       {
         "confidence": 0.6,
-        "description": "The role aws_iam_role.agent holds memory.read through a grant that is not confined to named resources: bedrock-agentcore:GetEvent on arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/* (statement 3 of aws_iam_role_policy.agent#policy). Read the conversations and the extracted records another agent keeps. It is the role of aws_bedrockagentcore_agent_runtime.billing, aws_bedrockagentcore_agent_runtime.support, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well.",
+        "description": "The role aws_iam_role.agent holds memory.read through a grant that is not confined to named resources: bedrock-agentcore:GetEvent on arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/* (statement 3 of aws_iam_role_policy.agent#policy). Read the conversations and the extracted records another agent keeps. It is the role of aws_bedrockagentcore_agent_runtime.billing, aws_bedrockagentcore_agent_runtime.support, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well, and it could not be read.",
         "id": "f3f1eb596fdd",
         "metadata": {
           "agents": [
@@ -2410,7 +2410,7 @@
                 {
                   "kind": "limited_by",
                   "subject": "aws_iam_role.agent#permissions_boundary",
-                  "text": "The permissions boundary of the role has to allow the request as well."
+                  "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                 }
               ],
               "policy": "aws_iam_role_policy.agent#policy",
@@ -2458,7 +2458,7 @@
       },
       {
         "confidence": 0.6,
-        "description": "The role aws_iam_role.agent holds memory.write through a grant that is not confined to named resources: bedrock-agentcore:CreateEvent on arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/* (statement 3 of aws_iam_role_policy.agent#policy). Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted. It is the role of aws_bedrockagentcore_agent_runtime.billing, aws_bedrockagentcore_agent_runtime.support, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well.",
+        "description": "The role aws_iam_role.agent holds memory.write through a grant that is not confined to named resources: bedrock-agentcore:CreateEvent on arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/* (statement 3 of aws_iam_role_policy.agent#policy). Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted. It is the role of aws_bedrockagentcore_agent_runtime.billing, aws_bedrockagentcore_agent_runtime.support, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well, and it could not be read.",
         "id": "ff71ffdbe208",
         "metadata": {
           "agents": [
@@ -2482,7 +2482,7 @@
                 {
                   "kind": "limited_by",
                   "subject": "aws_iam_role.agent#permissions_boundary",
-                  "text": "The permissions boundary of the role has to allow the request as well."
+                  "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                 }
               ],
               "policy": "aws_iam_role_policy.agent#policy",
@@ -2530,7 +2530,7 @@
       },
       {
         "confidence": 0.6,
-        "description": "The role aws_iam_role.agent holds runtime.invoke through a grant that is not confined to named resources: bedrock-agentcore:InvokeAgentRuntime on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/* (statement 2 of aws_iam_role_policy.agent#policy). Invoke another agent's runtime, which then acts on input the caller chose. It is the role of aws_bedrockagentcore_agent_runtime.billing, aws_bedrockagentcore_agent_runtime.support, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well.",
+        "description": "The role aws_iam_role.agent holds runtime.invoke through a grant that is not confined to named resources: bedrock-agentcore:InvokeAgentRuntime on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/* (statement 2 of aws_iam_role_policy.agent#policy). Invoke another agent's runtime, which then acts on input the caller chose. It is the role of aws_bedrockagentcore_agent_runtime.billing, aws_bedrockagentcore_agent_runtime.support, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The permissions boundary of the role has to allow the request as well, and it could not be read.",
         "id": "c96e779c3843",
         "metadata": {
           "agents": [
@@ -2555,7 +2555,7 @@
                 {
                   "kind": "limited_by",
                   "subject": "aws_iam_role.agent#permissions_boundary",
-                  "text": "The permissions boundary of the role has to allow the request as well."
+                  "text": "The permissions boundary of the role has to allow the request as well, and it could not be read."
                 }
               ],
               "policy": "aws_iam_role_policy.agent#policy",
