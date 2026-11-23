@@ -2633,6 +2633,848 @@ def _generated_cases(corpus: _Corpus) -> None:
         )
 
 
+# --------------------------------------------------------------------------
+# A permissions boundary that is evaluated
+#
+# The evaluator answers ``definite`` under a permissions boundary that allows
+# the request for certain, and no longer caps every answer under a boundary
+# ("The permissions boundary" in ``threatcode.iam.evaluate``). The cases from
+# here on are there so that AWS can contradict that rule, in either direction:
+# each puts a boundary under the identity policies, or beside a resource
+# policy, in one of the shapes the rule names. They are added after every
+# older case, so that a recording made before them stays valid.
+
+BOUNDARIES_GUIDE: Final = (
+    "https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html"
+)
+RESOURCE_ELEMENT: Final = (
+    "https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_resource.html"
+)
+NOT_RESOURCE_ELEMENT: Final = (
+    "https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_notresource.html"
+)
+
+_NOT_PRINCIPAL_UNDER_A_BOUNDARY: Final = Caveat(
+    "exactness",
+    "The IAM User Guide says that a Deny with NotPrincipal in a resource policy always denies "
+    "a principal that has a permissions boundary, whatever the element lists. Without a "
+    "boundary the simulator already differs from the guide on this element, and whether it "
+    "knows this rule is not documented, so the evaluator keeps such a request possible and "
+    "never certain, and only soundness and completeness are compared.",
+    BOUNDARIES_GUIDE,
+)
+_OPEN_NOT_RESOURCE: Final = Caveat(
+    "exactness",
+    "Whether a NotResource wildcard in the resource part of an ARN matches a colon that "
+    "another colon follows is not settled: the simulator matches the patterns of this "
+    "element segment by segment, and the IAM User Guide defines the element as every "
+    "resource except those specified. The evaluator answers with neither reading "
+    "(threatcode.iam.match, the first open point), so only soundness and completeness are "
+    "compared. The answer recorded here is what settles the point.",
+    NOT_RESOURCE_ELEMENT,
+)
+_OPEN_DENY: Final = Caveat(
+    "exactness",
+    "Whether the Resource pattern of a Deny matches a colon with a wildcard that is not a * "
+    "at its very end is not settled: the IAM User Guide says only that a * that ends a "
+    "segment can expand beyond the colon, and no recorded Deny needs another wildcard to. "
+    "The evaluator answers with neither reading (threatcode.iam.match, the second open "
+    "point), so only soundness and completeness are compared. The answer recorded here is "
+    "what settles the point.",
+    RESOURCE_ELEMENT,
+)
+
+# Kinds asked about in every scenario, and kinds asked about in two of them
+_BOUNDED_FULL: Final = (S3_OBJECT, DYNAMODB, LAMBDA, AC_RUNTIME)
+_BOUNDED_BRIEF: Final = (SQS, SECRETS, ECR, IAM_ROLE, AC_MEMORY, KMS_KEY, STS_ROLE)
+
+
+def _bounded_allow_cases(corpus: _Corpus) -> None:
+    """The boundary and the identity policies both allow, or only one of them does."""
+    for kind in _BOUNDED_FULL + _BOUNDED_BRIEF:
+        first, last = kind.actions[0], kind.actions[-1]
+        one, two = kind.resources[0], kind.resources[1]
+        service = f"{kind.service}:*"
+        whole = _policy(_allow(service))
+        scenarios: list[tuple[str, list[str], str, str]] = [
+            ("both-wide", [whole], whole, "both allow the whole service"),
+            (
+                "crossed",
+                [_policy(_allow(first))],
+                _policy(_allow(service, one)),
+                "one action on any ARN under any action on one ARN",
+            ),
+        ]
+        if kind in _BOUNDED_FULL:
+            scenarios += [
+                (
+                    "two-statements",
+                    [whole],
+                    _policy(_allow(first, one), _allow(last, two)),
+                    "the boundary allows one request with each of two statements",
+                ),
+                (
+                    "lists",
+                    [_policy(_allow(service, [one, two]))],
+                    _policy(_allow([first, last], [two, kind.resources[2]])),
+                    "Action and Resource of both as lists that share one ARN",
+                ),
+                (
+                    "disjoint",
+                    [_policy(_allow(first, one))],
+                    _policy(_allow(first, two), _allow(last, one)),
+                    "what the boundary allows is nothing the identity policy allows",
+                ),
+                (
+                    "two-identity-policies",
+                    [_policy(_allow(first, one)), _policy(_allow(last))],
+                    _policy(_allow(service, [one, two])),
+                    "two identity policies under a boundary on two ARNs",
+                ),
+            ]
+        for slug, identity, boundary, note in scenarios:
+            corpus.probe(
+                f"bounded-{kind.name}-{slug}",
+                ("allow",),
+                identity,
+                kind,
+                boundary=boundary,
+                note=f"boundary evaluated: {note}",
+            )
+
+
+def _bounded_deny_cases(corpus: _Corpus) -> None:
+    """An explicit Deny in the boundary, in the identity policies, or in both."""
+    for kind in _BOUNDED_FULL:
+        first, last = kind.actions[0], kind.actions[-1]
+        one, two = kind.resources[0], kind.resources[1]
+        service = f"{kind.service}:*"
+        whole = _policy(_allow(service))
+        # A pattern that ends in its only wildcard: how a Deny reads it is recorded
+        pattern = kind.patterns[1]
+        scenarios: tuple[tuple[str, list[str], str, str], ...] = (
+            (
+                "boundary-denies-one",
+                [whole],
+                _policy(_allow("*"), _deny(first, one)),
+                "the boundary denies one request",
+            ),
+            (
+                "boundary-denies-pattern",
+                [whole],
+                _policy(_allow("*"), _deny(service, pattern)),
+                f"the boundary denies the service on {pattern}",
+            ),
+            (
+                "boundary-denies-not-action",
+                [whole],
+                _policy(_allow("*"), _statement("Deny", not_action=first, resource="*")),
+                "the boundary denies every action but one",
+            ),
+            (
+                "boundary-denies-not-resource",
+                [whole],
+                _policy(_allow("*"), _statement("Deny", action=service, not_resource=one)),
+                "the boundary denies every ARN but one",
+            ),
+            (
+                "identity-denies",
+                [_policy(_allow(service), _deny(first, two))],
+                whole,
+                "the identity policy denies one request under a boundary that allows it",
+            ),
+            (
+                "both-deny",
+                [_policy(_allow(service), _deny(first, one))],
+                _policy(_allow(service), _deny(last, two)),
+                "each side denies another request",
+            ),
+        )
+        for slug, identity, boundary, note in scenarios:
+            corpus.probe(
+                f"bounded-{kind.name}-{slug}",
+                ("allow", "deny"),
+                identity,
+                kind,
+                boundary=boundary,
+                note=f"boundary evaluated: {note}",
+            )
+    corpus.probe(
+        "bounded-s3-object-boundary-denies-everything",
+        ("allow", "deny"),
+        [_policy(_allow("s3:*"))],
+        S3_OBJECT,
+        boundary=_policy(_allow("*"), _deny("*")),
+        note="boundary evaluated: the boundary allows and denies everything",
+    )
+    # The second open point of the matcher, asked inside a boundary: Deny twins of
+    # arn-dynamodb-29, -36 and -37, each of which the Allow form matches
+    crossing = (
+        "arn:aws:dynamodb:us-*:table/orders",
+        "arn:aws:dynamodb:us-east-1?123456789012:table/orders",
+        "arn:aws:dynamodb:us-east-1*123456789012:table/orders",
+    )
+    for number, pattern in enumerate(crossing, 1):
+        corpus.add(
+            f"bounded-dynamodb-boundary-denies-across-a-colon-{number:02d}",
+            ("allow", "deny", "arn-wildcard"),
+            [_policy(_allow("dynamodb:*"))],
+            DYNAMODB.actions,
+            DYNAMODB.resources,
+            note=f"boundary evaluated: the boundary denies on {pattern}",
+            boundary=_policy(_allow("*"), _deny("dynamodb:*", pattern)),
+            caveat=_OPEN_DENY,
+        )
+
+
+# Conditions asked about inside a boundary: one of each operator family, and the
+# forms that hold for a request without the key
+_BOUNDED_CONDITIONS: Final = (
+    "string-equals",
+    "string-like",
+    "numeric-less-than",
+    "date-greater-than",
+    "bool-mfa",
+    "ip-address",
+    "arn-like",
+    "null-true",
+    "for-all-values-string-equals",
+    "string-equals-if-exists",
+)
+_BOUNDED_DENY_CONDITIONS: Final = (
+    "string-equals",
+    "bool-mfa",
+    "for-all-values-string-equals",
+    "string-equals-if-exists",
+)
+
+
+def _bounded_condition_cases(corpus: _Corpus) -> None:
+    """A condition in the boundary, asked with and without context that satisfies it."""
+    get = S3_OBJECT.actions[0]
+    plain = [_policy(_allow(get, _DATA))]
+    by_slug = {condition.slug: condition for condition in _CONDITIONS}
+    for slug in _BOUNDED_CONDITIONS:
+        condition = by_slug[slug]
+        contexts: list[tuple[str, tuple[ContextEntry, ...]]] = [("none", ())]
+        if condition.met:
+            contexts.append(("met", condition.met))
+        if condition.unmet is not None:
+            contexts.append(("unmet", condition.unmet))
+        allowing = _policy(_allow("s3:*", condition=condition.block))
+        for supplied, context in contexts:
+            corpus.add(
+                f"bounded-condition-{slug}-allow-{supplied}",
+                ("condition",),
+                plain,
+                (get,),
+                _CONDITION_RESOURCES,
+                note=(
+                    f"boundary evaluated: its Allow is under {_compact(condition.block)}, "
+                    f"context {supplied}"
+                ),
+                boundary=allowing,
+                context=context,
+            )
+        if slug in _BOUNDED_DENY_CONDITIONS:
+            denying = _policy(_allow("*"), _deny(get, _DATA, condition=condition.block))
+            for supplied, context in contexts[:2]:
+                corpus.add(
+                    f"bounded-condition-{slug}-deny-{supplied}",
+                    ("condition", "deny"),
+                    plain,
+                    (get,),
+                    _CONDITION_RESOURCES,
+                    note=(
+                        f"boundary evaluated: its Deny is under {_compact(condition.block)}, "
+                        f"context {supplied}"
+                    ),
+                    boundary=denying,
+                    context=context,
+                )
+    # A condition on each side, on different keys
+    guarded = [_policy(_allow(get, _DATA, condition=_MFA))]
+    in_region = _policy(_allow("s3:*", condition=_REGION_GUARD))
+    both: tuple[tuple[str, tuple[ContextEntry, ...]], ...] = (
+        ("none", ()),
+        ("identity-met", _MFA_PRESENT),
+        ("boundary-met", _IN_REGION),
+        ("both-met", (*_MFA_PRESENT, *_IN_REGION)),
+    )
+    for supplied, context in both:
+        corpus.add(
+            f"bounded-condition-on-both-sides-{supplied}",
+            ("condition",),
+            guarded,
+            (get,),
+            _CONDITION_RESOURCES,
+            note=f"boundary evaluated: a condition on each side, context {supplied}",
+            boundary=in_region,
+            context=context,
+        )
+    for supplied, context in (("none", ()), ("met", _MFA_PRESENT)):
+        corpus.add(
+            f"bounded-condition-identity-only-{supplied}",
+            ("condition",),
+            guarded,
+            (get,),
+            _CONDITION_RESOURCES,
+            note=(
+                "boundary evaluated: the identity Allow carries the condition, the boundary "
+                f"none, context {supplied}"
+            ),
+            boundary=_policy(_allow("s3:*")),
+            context=context,
+        )
+    # One Allow of the boundary applies whatever the context, beside one that may not
+    for supplied, context in (("none", ()), ("unmet", _OUT_OF_REGION)):
+        corpus.add(
+            f"bounded-condition-beside-a-plain-allow-{supplied}",
+            ("condition",),
+            plain,
+            (get,),
+            _CONDITION_RESOURCES,
+            note=(
+                "boundary evaluated: an Allow under a condition beside one without, "
+                f"context {supplied}"
+            ),
+            boundary=_policy(_allow("s3:*", condition=_REGION_GUARD), _allow(get, _DATA)),
+            context=context,
+        )
+
+
+def _bounded_exclusion_cases(corpus: _Corpus) -> None:
+    """NotAction and NotResource in the boundary."""
+    get, put, delete = S3_OBJECT.actions
+    whole = [_policy(_allow("s3:*"))]
+    resources = (S3_OBJECT.resources[0], S3_OBJECT.resources[3])
+    for number, excluded in enumerate(_NOT_ACTIONS, 1):
+        corpus.add(
+            f"bounded-not-action-s3-{number:02d}",
+            ("not-action",),
+            whole,
+            _S3_ACTION_PROBES,
+            resources,
+            note=f"boundary evaluated: it allows NotAction {_compact(excluded)}",
+            boundary=_policy(_statement("Allow", not_action=excluded, resource="*")),
+        )
+    corpus.probe(
+        "bounded-not-action-s3-scoped",
+        ("not-action",),
+        whole,
+        S3_OBJECT,
+        boundary=_policy(_statement("Allow", not_action=delete, resource=_DATA)),
+        note="boundary evaluated: it allows NotAction on a scoped Resource",
+    )
+    corpus.probe(
+        "bounded-not-action-s3-on-both-sides",
+        ("not-action",),
+        [_policy(_statement("Allow", not_action=delete, resource="*"))],
+        S3_OBJECT,
+        boundary=_policy(_statement("Allow", not_action=put, resource=_DATA)),
+        note="boundary evaluated: NotAction on each side, with different actions",
+    )
+    first = S3_OBJECT.resources[0]
+    scopes: tuple[object, ...] = (
+        _LOGS,
+        _s3("oracle-data/reports/*"),
+        "*",
+        "arn:aws:s3:::*",
+        [_LOGS, _s3("oracle-data-archive/*")],
+        first,
+        "arn:aws:s3:*",
+        _s3("oracle-data/a?b/c"),
+    )
+    for number, scope in enumerate(scopes, 1):
+        corpus.probe(
+            f"bounded-not-resource-s3-{number:02d}",
+            ("not-resource",),
+            whole,
+            S3_OBJECT,
+            boundary=_policy(_statement("Allow", action=[get, put], not_resource=scope)),
+            note=f"boundary evaluated: it allows NotResource {_compact(scope)}",
+        )
+    corpus.probe(
+        "bounded-not-resource-s3-with-not-action",
+        ("not-resource", "not-action"),
+        whole,
+        S3_OBJECT,
+        boundary=_policy(_statement("Allow", not_action=delete, not_resource=_LOGS)),
+        note="boundary evaluated: it allows NotAction NotResource",
+    )
+    corpus.probe(
+        "bounded-not-resource-s3-on-both-sides",
+        ("not-resource",),
+        [_policy(_statement("Allow", action="s3:*", not_resource=_s3("oracle-data/tmp/*")))],
+        S3_OBJECT,
+        boundary=_policy(_statement("Allow", action=[get, put], not_resource=_LOGS)),
+        note="boundary evaluated: NotResource on each side, with different scopes",
+    )
+    # The patterns of not-resource-dynamodb-allow-01 to -04, now in the boundary. In
+    # the last two a wildcard has to match a colon that another colon follows
+    tables: tuple[str, ...] = (
+        "arn:aws:dynamodb:us-east-1:*:table/orders",
+        "arn:aws:dynamodb:*:123456789012:table/*",
+        "arn:aws:dynamodb:us-*:table/orders",
+        "arn:aws:dynamodb:us-east-1*123456789012:table/orders",
+    )
+    for number, scope in enumerate(tables, 1):
+        corpus.probe(
+            f"bounded-not-resource-dynamodb-{number:02d}",
+            ("not-resource", "arn-wildcard"),
+            [_policy(_allow("dynamodb:*"))],
+            DYNAMODB,
+            boundary=_policy(_statement("Allow", action="dynamodb:*", not_resource=scope)),
+            note=f"boundary evaluated: it allows NotResource {_compact(scope)}",
+        )
+    # The first open point of the matcher, asked inside a boundary: a wildcard in
+    # the resource part that a colon follows, probed with one name and with two
+    qualified = f"{_FUNCTION}:*:prod"
+    functions = (
+        f"{_FUNCTION}:billing:prod",
+        f"{_FUNCTION}:billing:v1:prod",
+        f"{_FUNCTION}:billing",
+    )
+    for slug, boundary in (
+        ("allow", _policy(_statement("Allow", action="lambda:*", not_resource=qualified))),
+        (
+            "deny",
+            _policy(_allow("*"), _statement("Deny", action="lambda:*", not_resource=qualified)),
+        ),
+    ):
+        corpus.add(
+            f"bounded-not-resource-lambda-qualifier-{slug}",
+            ("not-resource", "arn-wildcard") + (("deny",) if slug == "deny" else ()),
+            [_policy(_allow("lambda:*"))],
+            LAMBDA.actions[:2],
+            functions,
+            note=f"boundary evaluated: its {slug} has NotResource {qualified}",
+            boundary=boundary,
+            caveat=_OPEN_NOT_RESOURCE,
+        )
+
+
+# Resource patterns of a boundary whose wildcards have to match a colon to
+# match the ARNs asked about, or that are shorter than an ARN
+_BOUNDED_CROSSING: Final = (
+    (
+        DYNAMODB,
+        (
+            "arn:aws:dynamodb:us-*:table/orders",
+            "arn:aws:dynamodb:*:table/orders",
+            "arn:aws:dynamodb:us-east-1*:table/orders",
+            "arn:aws:*:table/orders",
+            "arn:*:table/orders",
+            "arn:aws:dynamodb:*",
+            "arn:aws:dynamodb:us-east-1?123456789012:table/orders",
+            "arn:aws:dynamodb:us-east-1*123456789012:table/orders",
+            "arn:aws:dynamodb:*table/orders",
+            "arn:aws:dynamodb:*/orders",
+        ),
+    ),
+    (
+        LAMBDA,
+        (
+            f"{_FUNCTION}?billing",
+            f"{_FUNCTION}*billing",
+            f"{_FUNCTION}:*:prod",
+            f"{_FUNCTION}:billing?prod",
+            "arn:aws:lambda:*:function:billing",
+            "arn:aws:lambda:us-east-1:*billing",
+        ),
+    ),
+    (
+        S3_OBJECT,
+        (
+            "arn:aws:s3:*",
+            "arn:aws:s3*",
+            "arn:*",
+            "*:oracle-data/reports/q1.csv",
+            "arn:aws:s3:*:*:oracle-data/*",
+            _s3("oracle-data/a?b/c"),
+        ),
+    ),
+    (SQS, ("arn:aws:sqs:*:jobs", "arn:aws:sqs:*jobs")),
+    (IAM_ROLE, ("arn:aws:iam:*:role/agent-a", "arn:aws:iam:*")),
+)
+
+
+def _bounded_wildcard_cases(corpus: _Corpus) -> None:
+    """Resource patterns in the boundary whose wildcards cross colons."""
+    for kind, patterns in _BOUNDED_CROSSING:
+        service = f"{kind.service}:*"
+        for number, pattern in enumerate(patterns, 1):
+            features = ["arn", "arn-wildcard"]
+            if pattern.count(":") < 5:
+                features.append("short-arn")
+            corpus.probe(
+                f"bounded-arn-{kind.name}-{number:02d}",
+                features,
+                [_policy(_allow(service))],
+                kind,
+                boundary=_policy(_allow(service, pattern)),
+                note=f"boundary evaluated: it allows the service on {pattern}",
+            )
+    # A pattern that crosses colons on each side: what both match is one table
+    corpus.probe(
+        "bounded-arn-dynamodb-on-both-sides",
+        ("arn", "arn-wildcard", "short-arn"),
+        [_policy(_allow("dynamodb:*", "arn:aws:dynamodb:us-*:table/orders"))],
+        DYNAMODB,
+        boundary=_policy(_allow("dynamodb:*", "arn:aws:dynamodb:*:123456789012:table/o*")),
+        note="boundary evaluated: a pattern that crosses colons on each side",
+    )
+
+
+def _bounded_variable_cases(corpus: _Corpus) -> None:
+    """Policy variables in the boundary, and the same text under the 2008 rules."""
+    get = ("s3:GetObject",)
+    whole = [_policy(_allow("s3:*"))]
+    home = _s3("oracle-data/home/${aws:username}/*")
+    homes = (
+        _s3("oracle-data/home/oracle-caller/notes.txt"),
+        _s3("oracle-data/home/someone-else/notes.txt"),
+    )
+    as_text = (_s3("oracle-data/home/${aws:username}/notes.txt"),)
+    for label, version in _VERSIONS[:2]:
+        bounded = _policy(_allow(get[0], home), version=version)
+        features = ["policy-variable"] + ([] if version == VERSION_2012 else ["version-2008"])
+        for supplied, context in (("none", ()), ("met", _USER_NAME)):
+            corpus.add(
+                f"bounded-variable-username-{label}-{supplied}",
+                features,
+                whole,
+                get,
+                homes,
+                note=(
+                    "boundary evaluated: ${aws:username} in its Resource, "
+                    f"Version {label}, context {supplied}"
+                ),
+                boundary=bounded,
+                context=context,
+            )
+        corpus.add(
+            f"bounded-variable-username-{label}-as-text",
+            features,
+            whole,
+            get,
+            as_text,
+            note=(
+                "boundary evaluated: ${aws:username} in its Resource, "
+                f"Version {label}, asked about with the variable as text"
+            ),
+            boundary=bounded,
+        )
+    for supplied, context in (("none", ()), ("met", _USER_NAME)):
+        corpus.add(
+            f"bounded-variable-in-the-identity-policy-{supplied}",
+            ("policy-variable",),
+            [_policy(_allow(get[0], home))],
+            get,
+            homes,
+            note=(
+                "boundary evaluated: the variable is in the identity policy, the boundary "
+                f"is plain, context {supplied}"
+            ),
+            boundary=_policy(_allow("s3:*", _DATA)),
+            context=context,
+        )
+    tag = "aws:PrincipalTag/owner"
+    owner = {"StringEquals": {tag: "${aws:username}"}}
+    in_condition: tuple[tuple[str, tuple[ContextEntry, ...]], ...] = (
+        ("none", ()),
+        ("met", (_ctx(tag, "string", "oracle-caller"), *_USER_NAME)),
+        ("unmet", (_ctx(tag, "string", "someone-else"), *_USER_NAME)),
+    )
+    for supplied, context in in_condition:
+        corpus.add(
+            f"bounded-variable-in-a-condition-{supplied}",
+            ("policy-variable", "condition"),
+            [_policy(_allow(get[0], _DATA))],
+            get,
+            _CONDITION_RESOURCES,
+            note=f"boundary evaluated: a variable in a condition value, context {supplied}",
+            boundary=_policy(_allow("s3:*", condition=owner)),
+            context=context,
+        )
+
+
+def _bounded_resource_policy_cases(corpus: _Corpus) -> None:
+    """A resource policy beside a boundary: who is named, and what the boundary allows."""
+    get, put, delete = S3_OBJECT.actions
+    objects = S3_OBJECT.resources[:3]
+    full = _policy(_allow("s3:*"))
+    same = _policy(_allow([get, put], _DATA))
+    half = _policy(_allow(get))
+    elsewhere = _policy(_allow("s3:*", _LOGS))
+    denying = _policy(_allow("*"), _deny(put))
+    under_mfa = _policy(_allow("s3:*", condition=_MFA))
+
+    def grant(effect: str, **who: object) -> dict[str, object]:
+        return _statement(effect, action=[get, put], resource=_DATA, **who)
+
+    def bucket(
+        slug: str,
+        statement: dict[str, object],
+        boundary: str,
+        note: str,
+        *,
+        caller: str,
+        identity: str = _IDLE,
+        features: Sequence[str] = (),
+        context: Sequence[ContextEntry] = (),
+        caveat: Caveat | None = None,
+    ) -> None:
+        corpus.add(
+            f"bounded-resource-policy-s3-{slug}",
+            features,
+            [identity],
+            S3_OBJECT.actions,
+            objects,
+            note=f"boundary evaluated: {note}",
+            boundary=boundary,
+            resource_policy=_policy(statement),
+            caller_arn=caller,
+            resource_owner=OWNER,
+            context=context,
+            caveat=caveat,
+        )
+
+    for asked, caller in _CALLERS:
+        named: dict[str, object] = {"AWS": caller}
+        account: dict[str, object] = {"AWS": OWNER}
+        as_a = f"asked as a {asked}"
+        role_only = asked == "role"
+        table: list[tuple[str, dict[str, object], str, str]] = [
+            ("open-account-root", grant("Allow", principal=account), full, "S3 for the account"),
+            ("open-star", grant("Allow", principal="*"), full, "S3 for everyone"),
+            ("same-caller", grant("Allow", principal=named), same, "the same for the caller"),
+            ("half-caller", grant("Allow", principal=named), half, "one action of the caller's"),
+            (
+                "elsewhere-caller",
+                grant("Allow", principal=named),
+                elsewhere,
+                "S3 on another bucket than the caller's",
+            ),
+            (
+                "denying-caller",
+                grant("Allow", principal=named),
+                denying,
+                "everything, with a Deny on one action of the caller's",
+            ),
+        ]
+        if role_only:
+            table += [
+                (
+                    "open-account-id",
+                    grant("Allow", principal={"AWS": ACCOUNT}),
+                    full,
+                    "S3 for the account, named by its id",
+                ),
+                (
+                    "open-list-with-caller",
+                    grant("Allow", principal={"AWS": [caller, FOREIGN_OWNER]}),
+                    full,
+                    "S3 for a list that holds the caller",
+                ),
+                (
+                    "open-other-role",
+                    grant("Allow", principal={"AWS": BYSTANDER_ROLE}),
+                    full,
+                    "S3 for another role",
+                ),
+                (
+                    "same-account-root",
+                    grant("Allow", principal=account),
+                    same,
+                    "the same for the account",
+                ),
+                (
+                    "half-account-root",
+                    grant("Allow", principal=account),
+                    half,
+                    "one action of the account's",
+                ),
+                (
+                    "denying-account-root",
+                    grant("Allow", principal=account),
+                    denying,
+                    "everything, with a Deny on one action of the account's",
+                ),
+                (
+                    "denying-star",
+                    grant("Allow", principal="*"),
+                    denying,
+                    "everything, with a Deny on one action of everyone's",
+                ),
+            ]
+        for slug, statement, boundary, note in table:
+            bucket(
+                f"{asked}-{slug}",
+                statement,
+                boundary,
+                f"it allows {note}, {as_a}",
+                caller=caller,
+                features=("deny",) if slug.startswith("denying") else (),
+            )
+        bucket(
+            f"{asked}-identity-under-half-and-account",
+            _statement("Allow", principal=account, action=put, resource=_DATA),
+            half,
+            f"the identity policy allows S3, the boundary one action, the account another, {as_a}",
+            caller=caller,
+            identity=full,
+        )
+        bucket(
+            f"{asked}-open-deny-caller",
+            grant("Deny", principal=named),
+            full,
+            f"the resource policy denies what identity policy and boundary allow, {as_a}",
+            caller=caller,
+            identity=full,
+            features=("deny",),
+        )
+        if not role_only:
+            continue
+        for slug, principal in (("caller", named), ("other-role", {"AWS": BYSTANDER_ROLE})):
+            bucket(
+                f"{asked}-open-deny-not-principal-{slug}",
+                grant("Deny", not_principal=principal),
+                full,
+                f"a Deny to everyone but {slug} beside a boundary, {as_a}",
+                caller=caller,
+                identity=full,
+                features=("not-principal", "deny"),
+                caveat=_NOT_PRINCIPAL_UNDER_A_BOUNDARY,
+            )
+        for supplied, context in (("none", ()), ("met", _MFA_PRESENT)):
+            bucket(
+                f"{asked}-open-condition-in-the-resource-policy-{supplied}",
+                grant("Allow", principal=named, condition=_MFA),
+                full,
+                f"S3, the resource policy Allow carries a condition, context {supplied}, {as_a}",
+                caller=caller,
+                features=("condition",),
+                context=context,
+            )
+            bucket(
+                f"{asked}-condition-in-the-boundary-{supplied}",
+                grant("Allow", principal=named),
+                under_mfa,
+                f"S3 under a condition, context {supplied}, {as_a}",
+                caller=caller,
+                features=("condition",),
+                context=context,
+            )
+
+    queue = SQS.resources[:2]
+    queues = f"{_QUEUES}:jobs*"
+    send, receive = SQS.actions[0], SQS.actions[1]
+    queue_policies: tuple[tuple[str, object, str, str], ...] = (
+        ("open-caller", {"AWS": ROLE_CALLER}, _policy(_allow("sqs:*")), "SQS"),
+        ("open-account-root", {"AWS": OWNER}, _policy(_allow("sqs:*")), "SQS"),
+        ("elsewhere-caller", {"AWS": ROLE_CALLER}, _policy(_allow("s3:*")), "another service"),
+        (
+            "denying-caller",
+            {"AWS": ROLE_CALLER},
+            _policy(_allow("*"), _deny(send)),
+            "everything, with a Deny on one action",
+        ),
+    )
+    for slug, trusted, boundary, note in queue_policies:
+        corpus.add(
+            f"bounded-resource-policy-sqs-{slug}",
+            ("deny",) if slug.startswith("denying") else (),
+            [_IDLE],
+            SQS.actions,
+            queue,
+            note=f"boundary evaluated: a queue policy beside a boundary that allows {note}",
+            boundary=boundary,
+            resource_policy=_policy(
+                _statement("Allow", principal=trusted, action=[send, receive], resource=queues)
+            ),
+            caller_arn=ROLE_CALLER,
+            resource_owner=OWNER,
+        )
+    for slug, trusted, boundary in (
+        ("open-caller", {"AWS": ROLE_CALLER}, _policy(_allow("s3:ListBucket"))),
+        ("elsewhere-account-root", {"AWS": OWNER}, _policy(_allow("s3:GetBucketLocation"))),
+    ):
+        corpus.add(
+            f"bounded-resource-policy-s3-bucket-{slug}",
+            (),
+            [_IDLE],
+            S3_BUCKET.actions,
+            S3_BUCKET.resources[:1],
+            note="boundary evaluated: a bucket policy on the bucket itself beside a boundary",
+            boundary=boundary,
+            resource_policy=_policy(
+                _statement(
+                    "Allow",
+                    principal=trusted,
+                    action="s3:ListBucket",
+                    resource=S3_BUCKET.resources[0],
+                )
+            ),
+            caller_arn=ROLE_CALLER,
+            resource_owner=OWNER,
+        )
+
+
+_BOUNDED_SEED: Final = 0xB0DA57
+_BOUNDED_GENERATED: Final = 30
+_BOUNDED_GENERATED_KINDS: Final = (
+    S3_OBJECT,
+    S3_OBJECT,
+    DYNAMODB,
+    DYNAMODB,
+    LAMBDA,
+    SQS,
+    SECRETS,
+    ECR,
+    IAM_ROLE,
+    AC_RUNTIME,
+    AC_MEMORY,
+)
+
+
+def _generated_bounded_cases(corpus: _Corpus) -> None:
+    """Cases drawn from a second seeded generator, each with a boundary.
+
+    The identity policies are drawn as in ``_generated_cases``. The boundary
+    holds one to three statements, the first an Allow and each later one a
+    Deny one time in three.
+    """
+    rng = _Rng(_BOUNDED_SEED)
+    for number in range(_BOUNDED_GENERATED):
+        kind = rng.pick(_BOUNDED_GENERATED_KINDS)
+        features = {"generated"}
+        identity: list[str] = []
+        for policy_number in range(1 + rng.below(2)):
+            statements: list[dict[str, object]] = []
+            for statement_number in range(1 + rng.below(2)):
+                opening = policy_number == 0 and statement_number == 0
+                effect = "Allow" if opening or not rng.chance(25) else "Deny"
+                statement, brought = _generated_statement(rng, kind, effect)
+                statements.append(statement)
+                features |= brought
+            identity.append(_policy(*statements))
+        limits: list[dict[str, object]] = []
+        for statement_number in range(1 + rng.below(3)):
+            effect = "Allow" if statement_number == 0 or not rng.chance(33) else "Deny"
+            statement, brought = _generated_statement(rng, kind, effect)
+            limits.append(statement)
+            features |= brought
+        corpus.probe(
+            f"generated-bounded-{number:03d}",
+            [feature for feature in FEATURES if feature in features],
+            identity,
+            kind,
+            boundary=_policy(*limits),
+            note=f"second seeded generator, a boundary under {kind.name}",
+        )
+
+
 def build_corpus() -> list[CaseSpec]:
     """Every case, in the order ``cases.json`` lists them."""
     corpus = _Corpus()
@@ -2650,4 +3492,13 @@ def build_corpus() -> list[CaseSpec]:
     _agentcore_cases(corpus)
     _beyond_the_simulator_cases(corpus)
     _generated_cases(corpus)
+    # Added after the first recording; nothing above may come after these
+    _bounded_allow_cases(corpus)
+    _bounded_deny_cases(corpus)
+    _bounded_condition_cases(corpus)
+    _bounded_exclusion_cases(corpus)
+    _bounded_wildcard_cases(corpus)
+    _bounded_variable_cases(corpus)
+    _bounded_resource_policy_cases(corpus)
+    _generated_bounded_cases(corpus)
     return corpus.cases

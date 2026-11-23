@@ -37,8 +37,10 @@ The rules that follow from that:
   rule leaves open; where the readings differ it may cover it, which is the
   case when a wildcard of the Deny has to match a colon and is not a ``*`` at
   the end of the pattern (``threatcode.iam.match``, the two open points).
-- A permissions boundary that cannot allow the request voids the identity
-  grants. Where it can, the answer is capped at ``conditional``.
+- A permissions boundary is one more set of statements that must allow. One
+  that allows the request for certain takes nothing from the answer, one that
+  may allow it caps the answer at ``conditional``, and one that cannot allow
+  it voids the identity grants; see "The permissions boundary" below.
 - A policy that could not be read (``OpaquePolicy``), or that has a statement
   its place does not permit, may allow anything and may deny anything: it adds
   ``unknown`` reach and caps everything else at ``conditional``. One that is
@@ -68,6 +70,114 @@ only when the assumptions are true is ``conditional``, never ``definite`` and
 never ``unknown``, and names the assumptions it rests on.
 ``propose_assumptions`` says which assumptions would make a pattern match an
 ARN; it proposes them and takes none.
+
+The permissions boundary. A role may carry one (``PolicySet.boundary``). It
+enters a decision in the ways listed here and in no other. The sources are
+three pages of the IAM User Guide, read 2026-11-22, all under
+docs.aws.amazon.com/IAM/latest/UserGuide/: "Permissions boundaries for IAM
+entities" (access_policies_boundaries.html, B below), "How AWS enforcement
+code logic evaluates requests to allow or deny access"
+(reference_policies_evaluation-logic_policy-eval-denyallow.html, E below) and
+"AWS JSON policy elements: Principal"
+(reference_policies_elements_principal.html, P below). The recorded cases are
+those of ``tests/fixtures/iam_oracle``.
+
+1. It grants nothing. B: "it limits the user's permissions but does not
+   provide permissions on its own." A request that only the boundary allows
+   is outside MAY (recorded: boundary-s3-object-alone).
+2. Its Deny statements deny like those of any other policy, whatever would
+   allow the request: an identity policy, or a resource policy that names the
+   role, a session or the account. E, "Deny evaluation": "The AWS enforcement
+   code evaluates all policies within the account that apply to the request.
+   These include AWS Organizations SCPs and RCPs, resource-based policies,
+   identity-based policies, IAM permissions boundaries, and session policies.
+   In all those policies, the enforcement code looks for a Deny statement
+   that applies to the request." B: "An explicit deny in either of these
+   policies overrides the allow." So a Deny of the boundary is read by the
+   Deny rule above: it removes a request it provably covers, and one with a
+   condition, or one that may cover the request, caps the answer at
+   ``conditional`` (recorded: boundary-s3-object-deny).
+3. Its Allow statements have to allow what the identity policies allow. E,
+   "IAM permissions boundaries": "If the policy that is used to set the
+   permissions boundary does not allow the requested action, then the request
+   is implicitly denied. The enforcement code returns a final decision of
+   Deny. If there is no permissions boundary, or if the permissions boundary
+   allows the requested action, the code evaluation continues." B: "The
+   effective permissions are the intersection of both policy types." The
+   statements of a boundary are read exactly as those of an identity policy,
+   because it is one: B, "You can use an AWS managed policy or a customer
+   managed policy to set the boundary for an IAM entity (user or role)." So:
+
+   - An Allow of the boundary applies for certain when its ``Action`` or
+     ``NotAction`` element and its ``Resource`` or ``NotResource`` element
+     match the request for certain, it has no ``Condition`` and it rests on
+     no assumption: what makes an identity Allow ``definite``. The boundary
+     then takes nothing from the answer, and a grant that is ``definite``
+     without it is ``definite`` with it (recorded: boundary-s3-object-wide,
+     -both-exact, -narrow-action, -narrow-resource, -not-action and
+     -not-resource, and the same for DynamoDB tables and IAM roles).
+   - An Allow of the boundary that may apply, where none applies for
+     certain, caps the answer at ``conditional``. That is one with a
+     ``Condition`` block, whose outcome depends on a request context that is
+     not known here (recorded: boundary-s3-object-condition-none is denied
+     and -met is allowed); one with a policy variable or other unresolved
+     text in a pattern; one whose ``NotResource`` pattern matches under one
+     reading of the colon rule and not under the other; and one that is
+     ``assumed``.
+   - When no Allow of the boundary can apply, the identity grants are void,
+     and the request is outside MAY unless a resource policy allows it
+     (recorded: boundary-s3-object-other-service).
+   - A boundary that could not be read (``OpaquePolicy``) may allow and may
+     deny, so it caps every answer at ``conditional`` and removes nothing.
+
+4. A resource policy beside a boundary. What the guide says depends on whom
+   the resource policy names:
+
+   - The role, by its ARN. B: "Resource-based policies that grant permissions
+     to an IAM role ARN are limited by an implicit deny in a permissions
+     boundary or session policy." P: "When you specify a role principal in a
+     resource-based policy, the effective permissions for the principal are
+     limited by any policy types that limit permissions for the role. This
+     includes session policies and permissions boundaries."
+   - A session of the role, by its ARN. B: "Permissions granted directly to
+     a session are not limited by an implicit deny in an identity-based
+     policy, a permissions boundary, or session policy." The name of a
+     session is chosen at run time, so such a grant is ``unknown`` with and
+     without a boundary (``_aws_principal_match``).
+   - The account. P: "This delegates authority to the account." That is no
+     grant made "directly to the IAM user or the session principal that is
+     making the request" (E), the only grants E exempts from an implicit
+     deny of the boundary.
+   - Everyone. E: "Permissions boundaries and session policies do not limit
+     permissions granted using the aws:PrincipalArn condition key with a
+     wildcard(*) in the Principal element, unless the identity-based
+     policies contain an explicit deny."
+
+   The policy simulator makes none of these distinctions: it allows a grant
+   to the role ARN, to the account and to ``*`` under a boundary that allows
+   nothing of the kind, and says with each answer that the boundary does not
+   allow it (recorded: resource-policy-s3-role-boundary-shut-caller,
+   -account-root and -star). Where the guide and the recording disagree, the
+   evaluator takes neither as proven. Under a boundary that allows the
+   request for certain they agree, and a resource-policy grant is as certain
+   as it is without the boundary (recorded:
+   resource-policy-s3-role-boundary-open-caller). Under any other boundary a
+   resource-policy grant is ``conditional`` at most and is never removed: in
+   MAY, as the simulator and a grant that the boundary does not limit need
+   it, and out of MUST, as the guide needs it for a grant to the role ARN.
+5. A boundary changes one more thing, in a resource policy. B: "The
+   NotPrincipal element with a Deny effect will always deny any IAM
+   principal that has a permissions boundary policy attached, regardless of
+   the values specified in the NotPrincipal element." The evaluator never
+   reads such a Deny as sparing a caller for certain (``_caller_match``), so
+   with or without a boundary no answer is ``definite`` because the caller
+   is listed.
+
+What a boundary does not limit: a grant made directly to a session (4), and
+any other principal. It belongs to one role (B: "The permissions boundary for
+an IAM entity (user or role) sets the maximum permissions that the entity can
+have"), so it says nothing about what another role may do, also when this
+role can assume or pass that role.
 
 ``DECLINED`` lists what is not modeled. Each item can only take access away
 from a role (or, for KMS grants and ACLs, add access that no policy shows), so
@@ -354,12 +464,15 @@ class Grant:
     ``conditions``.
 
     ``delegated`` marks a grant made to the caller's account as a whole.
-    ``limited_by`` names what capped the certainty: Deny statements, the
-    permissions boundary, a policy that could not be read, or a policy that
-    was not given (an empty policy label in the resource or trust slot). One
-    cap is not named here, because it is no statement and holds for every
-    grant of a decision alike: a resource that is not known to be in the
-    account of the role, which ``Decision.same_account`` reports.
+    ``limited_by`` names what capped the certainty: Deny statements, a
+    permissions boundary that does not allow for certain what the grant
+    allows (the boundary as a whole, no statement of it), a policy that could
+    not be read, or a policy that was not given (an empty policy label in the
+    resource or trust slot). A boundary that allows it for certain is not
+    named: it caps nothing. One cap is not named here, because it is no
+    statement and holds for every grant of a decision alike: a resource that
+    is not known to be in the account of the role, which
+    ``Decision.same_account`` reports.
     ``assumptions`` are the assumptions without which the grant would be
     ``unknown``; with them it is ``conditional``. They are the ones this grant
     needs, so two grants of one answer may name different ones.
@@ -597,8 +710,10 @@ def grants(
     Each grant carries the statement's resource scope, its conditions and a
     certainty for the scope as a whole. A grant is dropped when an
     unconditional Deny covers its whole scope or the permissions boundary
-    cannot allow any of it, and is capped at ``conditional`` when a Deny or
-    the boundary may apply to part of it. Pass each pattern of
+    cannot allow any of it. It is capped at ``conditional`` when a Deny may
+    apply to part of it, and under a permissions boundary unless one Allow
+    statement of the boundary that applies for certain covers the whole
+    scope. Pass each pattern of
     ``Grant.resources`` to ``classify_resource`` to tell a grant on one
     resource from a wildcard grant, and to get the text that names that
     resource; ``Grant.wildcard`` is the short form.
@@ -1214,10 +1329,14 @@ def _decide(
 
     denied: list[StatementRef] = []
     if boundary is not None:
-        # The boundary caps every grant, a resource-policy grant included: one made
-        # to the role ARN is limited by it, one made to the session is not
-        limits.insert(0, _whole(PolicySlot.BOUNDARY, boundary))
-        if not _boundary_open(world, boundary, applies):
+        allowed = _boundary_allows(world, boundary, applies)
+        if allowed is not Tri.YES:
+            # A boundary that is not known to allow the request caps every grant, a
+            # resource-policy grant included: one made to the role ARN or to the
+            # account is limited by it, one made to the session is not, and which
+            # of them a request uses is not known here (module docstring, rule 4)
+            limits.insert(0, _whole(PolicySlot.BOUNDARY, boundary))
+        if allowed is Tri.NO:
             if found:
                 denied.append(_whole(PolicySlot.BOUNDARY, boundary))
             found = []
@@ -1298,14 +1417,17 @@ def _grants(world: _World, given: _Documents) -> _Found:
                 if acted is not Tri.NO:
                     ref = StatementRef(slot, document.source, index, statement.sid)
                     deniers.append((ref, statement, acted))
-    # The boundary's Allow statements that can apply; None when it cannot be read
-    openers: list[Statement] | None = None
+    # The boundary's Allow statements that can apply, each with whether it applies
+    # for certain, whatever the request context; None when it cannot be read
+    openers: list[tuple[Statement, bool]] | None = None
     if boundary is not None and not isinstance(boundary, OpaquePolicy):
-        openers = [
-            statement
-            for statement in world.statements(boundary)
-            if statement.effect is Effect.ALLOW and world.acts(statement) is not Tri.NO
-        ]
+        openers = []
+        for statement in world.statements(boundary):
+            if statement.effect is Effect.ALLOW:
+                acted = world.acts(statement)
+                if acted is not Tri.NO:
+                    certain = _allow_certainty(acted, statement) is Certainty.DEFINITE
+                    openers.append((statement, certain))
 
     found: _Found = []
     for position, document in enumerate(identity):
@@ -1313,15 +1435,18 @@ def _grants(world: _World, given: _Documents) -> _Found:
             certainty = _allow_certainty(world.acts(statement), statement)
             if certainty is None:
                 continue
-            if openers is not None and not any(
-                _scope_relation(world, opener, statement) is not Tri.NO for opener in openers
-            ):
-                continue
+            bound: StatementRef | None = None
+            if boundary is not None:
+                allowed = _boundary_covers(world, openers, statement)
+                if allowed is Tri.NO:
+                    continue
+                if allowed is Tri.MAYBE:
+                    bound = _whole(PolicySlot.BOUNDARY, boundary)
             limits = _scope_limits(world, statement, deniers)
             if limits is None:
                 continue
-            if boundary is not None:
-                limits.insert(0, _whole(PolicySlot.BOUNDARY, boundary))
+            if bound is not None:
+                limits.insert(0, bound)
             if gated:
                 limits.append(_RESOURCE_POLICY_NOT_GIVEN)
             world.steps.charge(len(limits))
@@ -1715,15 +1840,57 @@ def _denials(
     return blockers, limits
 
 
-def _boundary_open(world: _World, boundary: PolicyDocument, applies: _Applies) -> bool:
-    """False only when no Allow statement of the boundary can apply."""
+def _boundary_allows(world: _World, boundary: PolicyDocument, applies: _Applies) -> Tri:
+    """How surely the permissions boundary allows the request of ``applies``.
+
+    ``YES``: one of its Allow statements applies for certain, whatever the
+    request context: its Action and Resource elements match for certain, it
+    has no condition and rests on no assumption. That is the test an identity
+    Allow has to pass to be ``definite`` (``_allow_certainty``), and the
+    boundary then takes nothing away: the only other thing it can do is deny
+    explicitly, and ``_denials`` has looked at its Deny statements already.
+    ``NO``: no Allow statement of it can apply. ``MAYBE``: anything else,
+    which a boundary that cannot be read always is.
+    """
     held = world.statements(boundary)
     if isinstance(boundary, OpaquePolicy):
-        return True
-    return any(
-        statement.effect is Effect.ALLOW and applies(PolicySlot.BOUNDARY, statement) is not Tri.NO
-        for statement in held
-    )
+        return Tri.MAYBE
+    allowed = Tri.NO
+    for statement in held:
+        if statement.effect is not Effect.ALLOW:
+            continue
+        certainty = _allow_certainty(applies(PolicySlot.BOUNDARY, statement), statement)
+        if certainty is Certainty.DEFINITE:
+            return Tri.YES
+        if certainty is not None:
+            allowed = Tri.MAYBE
+    return allowed
+
+
+def _boundary_covers(
+    world: _World, openers: Sequence[tuple[Statement, bool]] | None, scope: Statement
+) -> Tri:
+    """How surely the permissions boundary allows everything in the scope of ``scope``.
+
+    ``openers`` are the Allow statements of the boundary that can apply to the
+    action, each with whether it applies for certain; None stands for a
+    boundary that cannot be read. ``YES``: one statement that applies for
+    certain provably covers the whole scope. Two statements that cover it
+    between them are not looked for, so they give ``MAYBE``: careful, never
+    wrong. ``NO``: no statement shares anything with the scope. Every
+    statement that is looked at costs a step, whatever comparing it costs.
+    """
+    if openers is None:
+        return Tri.MAYBE
+    allowed = Tri.NO
+    for opener, certain in openers:
+        world.steps.charge()
+        related = _scope_relation(world, opener, scope)
+        if related is Tri.YES and certain:
+            return Tri.YES
+        if related is not Tri.NO:
+            allowed = Tri.MAYBE
+    return allowed
 
 
 def _allow_certainty(matched: Tri, statement: Statement) -> Certainty | None:
@@ -1816,8 +1983,8 @@ def _scope_relation(world: _World, outer: Statement, inner: Statement) -> Tri:
     nothing. ``MAYBE``: anything else.
 
     One answer costs nothing here: a scope of everything covers an exclusion
-    at a glance. Both callers pay for it another way: the boundary check stops
-    at the first such answer for a statement it has paid for, and a Deny that
+    at a glance. Both callers pay for it another way: the boundary check pays
+    a step for every statement it holds against a scope, and a Deny that
     answers so either ends the search or is charged as a limit of the grant.
     """
     steps = world.steps

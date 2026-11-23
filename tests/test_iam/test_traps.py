@@ -238,9 +238,51 @@ TRAPS = [
             role(allow("s3:*"), boundary=policy(allow("s3:Get*"))),
             "s3:GetObject",
             PUBLIC,
+            DEFINITE,
+            check=lambda d: d.grants[0].limited_by == (),
+        ),
+        id="a permissions boundary that allows the request for certain takes nothing away",
+    ),
+    pytest.param(
+        Trap(
+            role(
+                allow("s3:*"), boundary=policy(allow("s3:Get*", Condition=MFA), source="boundary")
+            ),
+            "s3:GetObject",
+            PUBLIC,
+            CONDITIONAL,
+            check=lambda d: (
+                [(ref.policy, ref.index) for ref in d.grants[0].limited_by] == [("boundary", None)]
+            ),
+        ),
+        id="a permissions boundary that allows only under a condition caps the answer",
+    ),
+    pytest.param(
+        Trap(
+            role(allow("s3:*"), boundary=policy(allow("s3:*", HOME))),
+            "s3:GetObject",
+            "arn:aws:s3:::bucket/alice/x",
             CONDITIONAL,
         ),
-        id="a permissions boundary that allows the action still caps the answer at conditional",
+        id="a policy variable in the permissions boundary caps the answer: not definite, not lost",
+    ),
+    pytest.param(
+        Trap(
+            role(allow("s3:*"), boundary=policy(allow("*"), deny("s3:GetObject", Condition=MFA))),
+            "s3:GetObject",
+            PUBLIC,
+            CONDITIONAL,
+        ),
+        id="a conditional Deny in the permissions boundary caps the answer",
+    ),
+    pytest.param(
+        Trap(
+            role(allow("s3:*"), boundary=load_policy("{not json")),
+            "s3:GetObject",
+            PUBLIC,
+            CONDITIONAL,
+        ),
+        id="a permissions boundary that cannot be read may allow and may deny: conditional",
     ),
     pytest.param(
         Trap(

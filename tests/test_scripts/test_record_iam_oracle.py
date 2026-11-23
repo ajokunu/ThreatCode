@@ -1917,7 +1917,7 @@ class TestCheck:
         )
         committed = COMMITTED_CASES.with_name("recorded.json")
         outcomes, recorded_on = oracle.load_recorded(committed)
-        assert len(outcomes) == len(CORPUS) == 880
+        assert len(outcomes) == len(CORPUS) == 1120
         for outcome in outcomes:
             assert oracle.stored_text_problems(BY_ID[outcome.case_id], outcome) == []
         # The script changed after the recording. Written again by the script as it
