@@ -23,18 +23,42 @@ from tests.test_agentcore.test_access_findings import (
     role,
     template,
 )
-from threatcode.agentcore import access_adapters
+from threatcode.agentcore import access, access_adapters
 from threatcode.engine.hybrid import HybridEngine
+from threatcode.iam.match import Tri
 from threatcode.ir.graph import InfraGraph
 from threatcode.parsers.cloudformation import CloudFormationParser
 
 
-def agents(count: int) -> dict[str, Any]:
+def agents(count: int, *, partly_known: bool = False) -> dict[str, Any]:
     """``count`` runtimes, each with a role, a memory and a repository of its own, which it
-    names by literal values: an environment variable and its container URI."""
+    names by literal values: an environment variable and its container URI.
+
+    With ``partly_known``, each agent also comes with a memory and a repository whose
+    names are partly known (``${AWS::StackName}``), start and end with the known text of
+    the agent's names, and still cannot be them: the text between the unknown parts is
+    not in them. Each is compared with one name, so the agents stay each other's
+    strangers and their memories and repositories their own (``StatedNames``).
+    """
     resources: dict[str, Any] = {}
     for index in range(count):
         name = f"a{index:04d}"
+        if partly_known:
+            resources[f"Spare{index:04d}"] = {
+                "Type": "AWS::BedrockAgentCore::Memory",
+                "Properties": {
+                    "Name": {"Fn::Sub": f"n${{AWS::StackName}}zz${{AWS::StackName}}_{name}"},
+                    "EventExpiryDuration": 30,
+                },
+            }
+            resources[f"Cache{index:04d}"] = {
+                "Type": "AWS::ECR::Repository",
+                "Properties": {
+                    "RepositoryName": {
+                        "Fn::Sub": f"i${{AWS::StackName}}zz${{AWS::StackName}}-{name}"
+                    }
+                },
+            }
         # Scoped to its own memory and repository, so that what each agent reaches does
         # not grow with the input either
         resources[f"Role{index:04d}"] = role(
@@ -129,3 +153,37 @@ class TestOwnTargetsScale:
 
         assert named - smaller <= 20 * 4 * 2
         assert compared <= 40
+
+
+class TestPartlyKnownNamesScale:
+    """Review Q1 of ACCESS-5, finding 1: a name with unknown parts may keep a value from
+    naming a node, so every such name of the kind is a candidate for every value. They
+    are indexed by the known text they start and end with, and only those are compared
+    (``iam.texts_equal``): the comparisons grow with the agents, not with their square.
+    """
+
+    def compared(self, engine: HybridEngine, monkeypatch: pytest.MonkeyPatch, count: int) -> int:
+        calls = {"compared": 0}
+        texts_equal = access.texts_equal
+
+        def counting(*args: Any, **kwargs: Any) -> Tri:
+            calls["compared"] += 1
+            return texts_equal(*args, **kwargs)
+
+        monkeypatch.setattr(access, "texts_equal", counting)
+        data = agents(count, partly_known=True)
+        graph = InfraGraph.from_parsed(CloudFormationParser().parse(data))
+        report = engine.analyze(graph, input_file="template.json")
+        monkeypatch.undo()
+
+        # Each agent's memory and repository are still its own
+        own = [row for radius in report.agent_blast_radius for row in radius.reach if row.own]
+        assert len(own) == 2 * count
+        return calls["compared"]
+
+    def test_each_value_is_compared_with_the_names_that_share_its_ends(
+        self, engine: HybridEngine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # One memory name and one repository name per agent share the ends of its values
+        for count in (2, 8, 40):
+            assert self.compared(engine, monkeypatch, count) == 2 * count, count

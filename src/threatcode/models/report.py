@@ -303,8 +303,10 @@ class GrantSetAside:
 
     The condition of the statement requires ``aws:CalledVia``, ``aws:CalledViaFirst``
     or ``aws:CalledViaLast`` to name a service principal, and AWS sets those keys only
-    when a service makes the call for the role. A call the agent makes with the role's
-    own credentials gets nothing from it, so no reach and no finding rests on it
+    when a service makes the call for the role. A call the agent makes directly gets
+    nothing from it; a service the agent can drive may use it on the agent's behalf,
+    with the agent's credentials, and the scanner lists it and does not follow that
+    route. So no reach and no finding rests on it
     (``threatcode.agentcore.access_iam.allowed_only_through_a_service``). It is named
     here so that a reader sees the grant was read and why it was not counted; it is no
     finding and changes no count.
@@ -313,10 +315,12 @@ class GrantSetAside:
     evidence of a finding names it, ``statement_index`` the position of the statement
     in it, from 0, ``sid`` its ``Sid`` when it has one, ``service`` the service the
     condition names (several joined by " or "), ``capabilities`` the ids of the
-    capabilities of the catalog for which the statement may allow at least one action
-    the capability counts, on its targets or beside them (the ECR token of
-    ``image.pull``), sorted and at least one, and ``text`` one sentence a report can
-    show.
+    capabilities of the catalog for which the statement names at least one action the
+    capability counts, on its targets or beside them (the ECR token of ``image.pull``),
+    sorted and at least one, and ``text`` one sentence a report can show. The
+    capabilities are read from the statement's actions alone: they say which
+    capabilities its actions count for, not that it would have given one, since its
+    resources and the other actions a capability needs are not asked.
     """
 
     role: str

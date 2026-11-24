@@ -309,15 +309,17 @@ from threatcode.agentcore.access_iam import (
     shape_of,
 )
 from threatcode.iam.evaluate import Binding, Premises
-from threatcode.iam.match import Tri
-from threatcode.iam.policy import PolicyValue
+from threatcode.iam.match import MatchLimitError, Tri, texts_equal
+from threatcode.iam.policy import Known, PolicyValue
 from threatcode.iam.roles import (
     PARTITION_REFERENCE,
     RoleAssembly,
     RoleModel,
+    ValuePosition,
     deployment_partition,
+    policy_value,
 )
-from threatcode.ir.values import NodeAttribute
+from threatcode.ir.values import Choice, NodeAttribute, Scalar, Value
 from threatcode.models.report import (
     AgentBlastRadius,
     EntryKind,
@@ -895,16 +897,33 @@ class StatedNames:
     For each name, the nodes of each kind that state it (``access_adapters.stated_name_of``),
     and for each repository name, the repositories that state it
     (``access_adapters.repository_of_node``). A runtime, a harness and a gateway are left
-    out: they are never another entry's own (``NOT_OWNED_KINDS``). Finding what an
-    entry's literal values name is then a lookup, so the cost for each entry does not
-    grow with the size of the input.
+    out: they are never another entry's own (``NOT_OWNED_KINDS``).
+
+    A node of a kind that has a name, whose name the input does not state all of as text
+    (a parameter, ``${AWS::StackName}``, a value known only after apply, an option of
+    ``Fn::If``, or no name at all, which AWS then makes), may have any name its known
+    parts allow. Such a node keeps a value of its kind from naming another node: the
+    value names a node only where no other node of the kind could have that name
+    (``could_be_named``). Whether a name could be a value is ``iam.texts_equal`` of the
+    two, with an unknown part standing for any text; a name with no known part could be
+    anything.
+
+    Finding what an entry's literal values name is then a lookup, so the cost for each
+    entry does not grow with the size of the input: the names with unknown parts are
+    indexed by the known text they start and end with, and only the ones whose known
+    ends the value has are compared with it.
     """
 
-    __slots__ = ("by_name", "repositories")
+    __slots__ = ("_asked", "_open", "_open_kinds", "by_name", "repositories")
 
     def __init__(self, graph: InfraGraph) -> None:
         by_name: dict[str, dict[str, list[str]]] = {}
-        repositories: dict[tuple[str, ...], list[tuple[str, adapters.ImageRepository]]] = {}
+        repositories: dict[tuple[str, ...], list[tuple[str, str, adapters.ImageRepository]]] = {}
+        # For each kind, the names with unknown parts by the known text they start with
+        # and the known text they end with; and the kinds with a name of no known text
+        self._open: dict[str, dict[str, dict[str, list[PolicyValue]]]] = {}
+        self._open_kinds: set[str] = set()
+        self._asked: dict[tuple[str, str], bool] = {}
         for address, node in graph.nodes.items():
             kind = adapters.kind_of(node) or node.resource_type
             if kind in NOT_OWNED_KINDS:
@@ -912,29 +931,98 @@ class StatedNames:
             name = adapters.stated_name_of(node)
             if name:
                 by_name.setdefault(name, {}).setdefault(kind, []).append(address)
+            else:
+                self._add_open(kind, node, graph)
             repository = adapters.repository_of_node(node)
             if repository is not None:
-                repositories.setdefault(repository.repository, []).append((address, repository))
+                repositories.setdefault(repository.repository, []).append(
+                    (address, kind, repository)
+                )
         self.by_name = by_name
         self.repositories = repositories
 
+    def _add_open(self, kind: str, node: InfraNode, graph: InfraGraph) -> None:
+        """Index the name of a node that does not state all of it as text, if its kind has one."""
+        values = adapters.name_values_of(node)
+        if values is None:
+            return
+        forms: list[PolicyValue] = []
+        pending: list[Value | None] = [value for value in values if value is not None]
+        if not pending:
+            # No name is set, and AWS makes one when the resource is created
+            self._open_kinds.add(kind)
+            return
+        while pending:
+            value = pending.pop()
+            if isinstance(value, Choice):
+                pending.extend(value.options)
+                continue
+            if not isinstance(value, Scalar):
+                # No name in one case (``AWS::NoValue``), or a value that is no text
+                self._open_kinds.add(kind)
+                return
+            form = policy_value(value, graph, ValuePosition.OTHER).value
+            segments = form.segments
+            if not segments or not any(isinstance(segment, Known) for segment in segments):
+                self._open_kinds.add(kind)
+                return
+            forms.append(form)
+        by_start = self._open.setdefault(kind, {})
+        for form in forms:
+            first, last = form.segments[0], form.segments[-1]
+            start = first.text if isinstance(first, Known) else ""
+            end = last.text if isinstance(last, Known) and len(form.segments) > 1 else ""
+            by_start.setdefault(start, {}).setdefault(end, []).append(form)
+
+    def could_be_named(self, kind: str, text: str) -> bool:
+        """Whether a node of ``kind`` whose name the input does not state all of may be
+        named ``text``. A comparison past its limit may be a match."""
+        key = (kind, text)
+        found = self._asked.get(key)
+        if found is None:
+            found = kind in self._open_kinds or self._compare(self._open.get(kind, {}), text)
+            self._asked[key] = found
+        return found
+
+    @staticmethod
+    def _compare(by_start: Mapping[str, Mapping[str, list[PolicyValue]]], text: str) -> bool:
+        for cut in range(len(text) + 1):
+            by_end = by_start.get(text[:cut])
+            if by_end is None:
+                continue
+            rest = text[cut:]
+            for back in range(len(rest) + 1):
+                for form in by_end.get(rest[back:], ()):
+                    try:
+                        if texts_equal(form, text) is not Tri.NO:
+                            return True
+                    except MatchLimitError:
+                        return True
+        return False
+
     def named(self, text: str) -> tuple[str, ...]:
         """The nodes a whole value names: of each kind, the one node that states the name,
-        where exactly one does."""
+        where exactly one does and no other node of the kind could have it."""
         return tuple(
             addresses[0]
-            for _, addresses in sorted(self.by_name.get(text, {}).items())
-            if len(addresses) == 1
+            for kind, addresses in sorted(self.by_name.get(text, {}).items())
+            if len(addresses) == 1 and not self.could_be_named(kind, text)
         )
 
     def pulled(self, image: adapters.ImageRepository) -> str | None:
-        """The one repository of the input an image names; None for none or several."""
+        """The one repository of the input an image names; None for none or several, and
+        None where another repository of the input could have its name."""
         found = [
-            address
-            for address, repository in self.repositories.get(image.repository, ())
+            (address, kind, repository)
+            for address, kind, repository in self.repositories.get(image.repository, ())
             if image.is_named_by(repository)
         ]
-        return found[0] if len(found) == 1 else None
+        if len(found) != 1:
+            return None
+        address, kind, repository = found[0]
+        if self.could_be_named(kind, "".join(repository.repository)):
+            return None
+        return address
 
 
 def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = None) -> Ownership:
@@ -1013,13 +1101,18 @@ def own_targets(
     - the value of one of the environment variables the entry passes to its code
       (``access_adapters.configured_texts``) is exactly, as a whole value, the name the
       node's ARN is built from (``access_adapters.stated_name_of``), and no other node
-      of the same kind states that name. An empty value, a number and a word such as
-      ``true`` or ``none`` never name a resource (``access_adapters.can_name_a_resource``);
+      of the same kind could have that name: none states it, and none whose name has a
+      part the input does not state (a parameter, ``${AWS::StackName}``, a value known
+      only after apply, an option of ``Fn::If``) or that states no name, which AWS then
+      makes, could be it (``StatedNames.could_be_named``). An empty value, a number and a
+      word such as ``true`` or ``none`` never name a resource
+      (``access_adapters.can_name_a_resource``);
       a tag, a description, a setting and every other property name nothing;
     - or the node is a repository that the entry's container URI, in the property that
       states its artifact, pulls from (``access_adapters.container_repositories``): the
       repository part of the URI is the node's name, with the same account and Region
-      wherever both state them, and no other repository states that name.
+      wherever both state them, and no other repository could have that name, in the
+      same sense.
 
     Never by a substring or a prefix, and never from a value with a part the input
     does not state (a parameter, an unknown value). A literal that equals a name is
