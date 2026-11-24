@@ -1118,9 +1118,10 @@ class TestMinSeverityInEveryFormat:
         assert [row["threat_id"] for row in flagged] == ["3d83f19db110"]
 
     def test_json_says_the_filter_when_the_cited_finding_is_still_shown(self) -> None:
-        document = self._scan("json", "--min-severity", "high")
+        # The path is conditional, and of medium severity (stream ACCESS-9)
+        document = self._scan("json", "--min-severity", "medium")
 
-        assert document["filter"] == {"min_severity": "high", "left_out": 4}
+        assert document["filter"] == {"min_severity": "medium", "left_out": 2}
         assert "left_out_by_filter" not in json.dumps(document)
 
     def test_sarif_carries_the_filter_in_the_run(self) -> None:
@@ -1128,14 +1129,14 @@ class TestMinSeverityInEveryFormat:
 
         assert document["runs"][0]["properties"] == {  # type: ignore[index]
             "min_severity": "high",
-            "left_out": 4,
+            "left_out": 6,
         }
 
     def test_bitbucket_says_how_many_findings_are_not_shown(self) -> None:
         document = self._scan("bitbucket", "--min-severity", "high")
 
         assert document["report"]["details"].endswith(  # type: ignore[index]
-            " 4 findings below high are not shown."
+            " 6 findings below high are not shown."
         )
         assert document["report"]["result"] == "FAILED"  # type: ignore[index]
 

@@ -463,6 +463,10 @@ def _iam_operation(check: FactCheck) -> str | None:
             f"{service} {name} is authorized by {', '.join(operation.action_names)}, "
             f"not {', '.join(expected)}"
         )
+    if check.has("further"):
+        outside = sorted(set(_strings(check.get("further"))) - set(expected))
+        if outside:
+            return f"{service} {name} is not authorized by {', '.join(outside)}"
     if check.has("passed_to_service"):
         principal = str(check.get("passed_to_service"))
         if principal not in operation.passed_to_services():

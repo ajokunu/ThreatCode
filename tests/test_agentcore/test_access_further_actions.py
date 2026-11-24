@@ -55,10 +55,14 @@ from tests.test_agentcore.test_access_policy_engine import (
     plan_of,
     scan_plan,
 )
+from tests.test_agentcore.test_access_policy_spellings import _plan as edited_plan
 from threatcode.agentcore import access_catalog, capabilities, facts, snapshots
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.models.report import ThreatReport
 from threatcode.models.threat import UNSCOPED_GRANT_RULE_PREFIX, Threat
+
+EXCEPTION = capabilities.FurtherKind.EXCEPTION
+DENY_ONLY = capabilities.FurtherKind.DENY_ONLY
 
 AC = "bedrock-agentcore:"
 UPDATE_TARGET = AC + "UpdateGatewayTarget"
@@ -122,10 +126,10 @@ class TestTheTableAccountsForTheReference:
     ) -> None:
         registry = facts.load_facts()
         exceptions = [item for item in capabilities.FURTHER_ACTIONS if not item.second]
-        assert exceptions
+        assert {item.kind for item in exceptions} == {EXCEPTION, DENY_ONLY}
         for item in exceptions:
-            assert registry.is_verified(item.some_requests), item
-            assert item.some_requests in item.caveat
+            assert registry.is_verified(item.fact), item
+            assert item.fact in item.caveat
             for capability in capabilities.capabilities_naming(item.action):
                 assert item.caveat in capability.caveats, (capability.id, item.further)
 
@@ -302,6 +306,53 @@ def hop_points(hop: Any) -> list[str]:
     return [assumption.subject for assumption in hop.assumptions]
 
 
+def _quoted(fact_id: str) -> list[str]:
+    """The evidence of a fact and of each of its references, in order."""
+    found = facts.load_facts().get(fact_id)
+    assert found is not None and found.verified
+    return [str(found.evidence), *(str(reference.evidence) for reference in found.references)]
+
+
+class TestTheSentencesReviewRAsked:
+    """Review R, findings 3, 4 and 6: what the facts quote, and what their notes say."""
+
+    def test_session_tags_quote_the_general_sentence_and_the_transitive_state(self) -> None:
+        quoted = _quoted("iam.sts.session-tags")
+        assert "you must have the following permissions-only action in your policy" in quoted[0]
+        assert "This action must be allowed before" not in " ".join(quoted)
+        assert any("permissions necessary to pass session tags" in text for text in quoted)
+        assert any("inherits any transitive session tags" in text for text in quoted)
+        (item,) = [
+            entry
+            for entry in capabilities.further_actions(ASSUME)
+            if entry.further == "sts:TagSession"
+        ]
+        assert "already carries transitive session tags" in item.caveat
+
+    def test_source_identity_quotes_how_the_chaining_sentence_ends(self) -> None:
+        quoted = _quoted("iam.sts.source-identity")
+        assert any("Otherwise, the assume role operation will fail." in text for text in quoted)
+        assert any("persists when a role is used to assume another role" in text for text in quoted)
+        found = facts.load_facts().get("iam.sts.source-identity")
+        assert found is not None and "the project's reading" in str(found.note)
+        (item,) = [
+            entry
+            for entry in capabilities.further_actions(ASSUME)
+            if entry.further == "sts:SetSourceIdentity"
+        ]
+        assert "this project's reading" in item.caveat
+
+    def test_the_memory_listings_cite_what_their_responses_hold(self) -> None:
+        found = facts.load_facts().get("iam.agentcore.memory-actions")
+        assert found is not None
+        sources = {
+            str(reference.source).rsplit("/", 1)[-1]: reference for reference in found.references
+        }
+        assert "actorId, createdAt, sessionId" in str(sources["API_ListSessions.html"].evidence)
+        assert "actorId" in str(sources["API_ListActors.html"].evidence)
+        assert "by their API reference pages" in str(found.note)
+
+
 class TestTheFurtherActionsOfAssumeRole:
     def test_a_trust_policy_that_allows_only_assume_role_is_definite(
         self, engine: HybridEngine
@@ -393,9 +444,8 @@ CREATES = (
     "CreateCodeInterpreter",
     "CreateBrowser",
 )
-# What stays a second permission: no sentence read decides it; a CreateHarness of the
-# default kind makes a memory; or (s3:DeleteObjectVersion) an explicit Deny of it fails
-# deletes that do not need it
+# What stays a second permission: no sentence read decides it, or a CreateHarness of the
+# default kind makes a memory
 HARNESS_MEMORY = {
     (AC + "CreateHarness", AC + "CreateMemory"),
     (AC + "CreateHarness", AC + "GetMemory"),
@@ -408,7 +458,11 @@ SECONDS = {
     (AC + "UpdateGateway", AC + "CreateGateway"),
     (AC + "CreateGatewayTarget", SYNC),
     (UPDATE_TARGET, SYNC),
-    ("s3:DeleteObject", "s3:DeleteObjectVersion"),
+}
+# Needed by no request, but an explicit Deny of it still stops the action (review R,
+# finding 2): s3:DeleteObjectVersion beside a delete that names no version
+DENY_ONLIES: dict[tuple[str, str], str] = {
+    ("s3:DeleteObject", "s3:DeleteObjectVersion"): "iam.s3.delete-object-permissions",
 }
 
 
@@ -422,24 +476,27 @@ def marker_problems(item: capabilities.FurtherAction) -> list[str]:
     about something else that a caveat happens to name (``iam.ecr.pull``, the
     project's note in the BeyondTrust fact) has no such check or no such source.
     """
-    found = facts.load_facts().get(item.some_requests)
+    found = facts.load_facts().get(item.fact)
     if found is None or not found.verified:
-        return [f"{item.some_requests} is no verified fact"]
+        return [f"{item.fact} is no verified fact"]
     problems: list[str] = []
     if not str(found.source).startswith("https://docs.aws.amazon.com/"):
-        problems.append(f"{item.some_requests} is not from AWS's documentation")
+        problems.append(f"{item.fact} is not from AWS's documentation")
     if '"' not in str(found.evidence):
-        problems.append(f"{item.some_requests} quotes no sentence")
+        problems.append(f"{item.fact} quotes no sentence")
     service, _, name = item.action.partition(":")
-    marks = [
+    checks = [
         check
         for check in found.checks
         if check.kind == "iam-operation"
         and (check.get("service"), check.get("operation")) == (service, name)
-        and item.further in check.get("actions")
     ]
-    if not marks:
-        problems.append(f"{item.some_requests} has no iam-operation check of {item.action}")
+    if not checks:
+        problems.append(f"{item.fact} has no iam-operation check of {item.action}")
+    elif not any(item.further in (check.get("further") or ()) for check in checks):
+        # Review R, finding 4: the operation lists every further action, so the check
+        # has to name the ones the fact is about
+        problems.append(f"{item.fact} is not about {item.further} of {item.action}")
     return problems
 
 
@@ -452,11 +509,29 @@ class TestWhatTheDocumentationDecides:
 
     def test_each_exception_names_the_fact_of_its_sentences(self) -> None:
         recorded = {
-            (item.action, item.further): item.some_requests
+            (item.action, item.further): item.fact
             for item in capabilities.FURTHER_ACTIONS
-            if not item.second
+            if item.kind is EXCEPTION
         }
         assert recorded == EXCEPTIONS
+
+    def test_each_deny_only_entry_names_the_fact_of_both_halves(self) -> None:
+        recorded = {
+            (item.action, item.further): item.fact
+            for item in capabilities.FURTHER_ACTIONS
+            if item.kind is DENY_ONLY
+        }
+        assert recorded == DENY_ONLIES
+        for (action, further), fact_id in DENY_ONLIES.items():
+            (item,) = [entry for entry in capabilities.denying_actions(action)]
+            assert item.further == further
+            assert "needs s3:DeleteObject alone" in item.caveat
+            assert "explicit Deny of it makes deletes of unversioned objects fail" in item.caveat
+            assert fact_id in item.caveat and fact_id in item.denied.facts
+            assert item.denied in capabilities.ASSUMED
+            for capability in capabilities.capabilities_naming(action):
+                assert item.caveat in capability.caveats, capability.id
+                assert item.denied in capability.assumptions, capability.id
 
     def test_every_exception_rests_on_a_fact_about_when_its_further_action_is_needed(
         self,
@@ -465,6 +540,33 @@ class TestWhatTheDocumentationDecides:
         assert exceptions
         for item in exceptions:
             assert marker_problems(item) == [], item
+
+    @pytest.mark.parametrize(
+        ("further", "fact_id"),
+        [
+            # The reviewer's mutation: the same operation, a fact about another of its
+            # further actions
+            ("sts:SetSourceIdentity", "iam.sts.session-tags"),
+            ("sts:TagSession", "iam.sts.set-context"),
+            ("s3:GetObjectVersion", "iam.s3-object-lambda.access-points"),
+        ],
+    )
+    def test_a_fact_about_another_further_action_of_the_operation_fails_it(
+        self, monkeypatch: pytest.MonkeyPatch, further: str, fact_id: str
+    ) -> None:
+        """Review R, finding 4: the marker names the further actions its fact is about."""
+        (item,) = [
+            entry
+            for entry in capabilities.FURTHER_ACTIONS
+            if entry.further == further and not entry.second
+        ]
+        then = replace(item, fact=fact_id, caveat=f"Not asked for (fact {fact_id}).")
+
+        assert marker_problems(then) == [f"{fact_id} is not about {further} of {item.action}"]
+        changed = tuple(then if entry is item else entry for entry in capabilities.FURTHER_ACTIONS)
+        monkeypatch.setattr(capabilities, "FURTHER_ACTIONS", changed)
+        for problems in (capabilities.further_action_problems(), capabilities.check_catalog()):
+            assert any(f"{fact_id} is not about {further}" in found for found in problems)
 
     @pytest.mark.parametrize(
         ("further", "fact_id"),
@@ -483,7 +585,7 @@ class TestWhatTheDocumentationDecides:
             if entry.further == further
             and entry.action in ("ecr:BatchGetImage", AC + "CreateHarness")
         ]
-        then = replace(item, some_requests=fact_id, caveat=f"Not asked for (fact {fact_id}).")
+        then = replace(item, fact=fact_id, caveat=f"Not asked for (fact {fact_id}).")
 
         assert marker_problems(then)
 
@@ -527,20 +629,12 @@ class TestWhatTheDocumentationDecides:
         ("action", "further", "said", "fact_id"),
         [
             (
-                "s3:DeleteObject",
-                "s3:DeleteObjectVersion",
-                "explicit Deny of it in a bucket policy",
-                "iam.s3.delete-object-permissions",
-            ),
-            *(
-                (
-                    action,
-                    further,
-                    "omits the memory configuration",
-                    "iam.agentcore.harness-managed-memory",
-                )
-                for action, further in sorted(HARNESS_MEMORY)
-            ),
+                action,
+                further,
+                "omits the memory configuration",
+                "iam.agentcore.harness-managed-memory",
+            )
+            for action, further in sorted(HARNESS_MEMORY)
         ],
     )
     def test_a_second_permission_aws_speaks_of_says_what_aws_says(
@@ -582,7 +676,7 @@ class TestWhatTheDocumentationDecides:
     ) -> None:
         for_user = AC + "InvokeAgentRuntimeForUser"
         changed = tuple(
-            replace(item, some_requests=fact_id, caveat=f"Not asked for (fact {fact_id}).")
+            replace(item, fact=fact_id, caveat=f"Not asked for (fact {fact_id}).")
             if item.further == for_user
             else item
             for item in capabilities.FURTHER_ACTIONS
@@ -645,16 +739,6 @@ class TestThroughTheEngine:
         named = [item.caveat for item in capabilities.further_actions(action) if not item.second]
         assert named and set(named) <= set(threat.metadata["caveats"])
 
-    def test_an_s3_delete_alone_still_rests_on_its_second_permission(
-        self, engine: HybridEngine
-    ) -> None:
-        threat = found_paths(scan(engine, data_stack(allow("s3:DeleteObject", S3))))[
-            ("Data", "data.write")
-        ]
-
-        assert threat.metadata["certainty"] == "conditional"
-        assert open_points(threat) == ["call-without-s3-deleteobjectversion"]
-
     def test_a_deny_of_an_exception_in_the_role_changes_nothing(self, engine: HybridEngine) -> None:
         report = scan(engine, data_stack(allow("s3:*", S3), deny("s3:GetObjectVersion", S3)))
 
@@ -681,6 +765,281 @@ class TestThroughTheEngine:
 
         assert threat.metadata["certainty"] == "conditional"
         assert WITHOUT_SYNC in open_points(threat)
+
+
+# -- A delete that names no version (review R, finding 2) ---------------------------------------
+
+DELETE = "s3:DeleteObject"
+DELETE_VERSION = "s3:DeleteObjectVersion"
+NO_DENY = "no-deny-of-s3-deleteobjectversion"
+VERSIONED = "versioned-bucket-s3-deleteobjectversion"
+DATA_OBJECTS = "arn:aws:s3:::agent-data/*"
+DENY_VERSION_TO_EVERYONE: dict[str, Any] = {
+    "Effect": "Deny",
+    "Principal": "*",
+    "Action": DELETE_VERSION,
+    "Resource": DATA_OBJECTS,
+}
+WITHOUT_MFA = {"Bool": {"aws:MultiFactorAuthPresent": "false"}}
+
+
+def with_bucket_policy(data: dict[str, Any], *statements: dict[str, Any]) -> dict[str, Any]:
+    data["Resources"]["DataPolicy"] = {
+        "Type": "AWS::S3::BucketPolicy",
+        "Properties": {
+            "Bucket": {"Ref": "Data"},
+            "PolicyDocument": {"Version": "2012-10-17", "Statement": list(statements)},
+        },
+    }
+    return data
+
+
+def with_boundary(data: dict[str, Any], *statements: dict[str, Any]) -> dict[str, Any]:
+    data["Resources"]["Boundary"] = {
+        "Type": "AWS::IAM::ManagedPolicy",
+        "Properties": {"PolicyDocument": {"Version": "2012-10-17", "Statement": list(statements)}},
+    }
+    data["Resources"]["Role"]["Properties"]["PermissionsBoundary"] = {"Ref": "Boundary"}
+    return data
+
+
+def writes(report: ThreatReport) -> dict[str, Threat]:
+    """The data.write findings: the paths by target, the role-level one under "role"."""
+    found: dict[str, Threat] = {}
+    for threat in report.threats:
+        if threat.metadata.get("capability") != "data.write":
+            continue
+        found[threat.path.target if threat.path is not None else "role"] = threat
+    return found
+
+
+class TestADeleteThatNamesNoVersion:
+    """s3:DeleteObjectVersion is not needed by a delete that names no version, and an
+    explicit Deny of it still stops one (fact iam.s3.delete-object-permissions): only
+    whether such a Deny applies is asked, of the role's policies, its permissions
+    boundary and the bucket policy."""
+
+    def test_the_delete_alone_is_definite(self, engine: HybridEngine) -> None:
+        found = writes(scan(engine, data_stack(allow(DELETE, S3))))
+
+        for key in ("Data", "role"):
+            assert found[key].metadata["certainty"] == "definite", key
+            assert open_points(found[key]) == [], key
+            assert cited(found[key]) == [DELETE], key
+        (entry,) = capabilities.denying_actions(DELETE)
+        assert entry.caveat in found["Data"].metadata["caveats"]
+
+    def test_holding_the_version_action_as_well_changes_nothing(self, engine: HybridEngine) -> None:
+        found = writes(scan(engine, data_stack(allow([DELETE, DELETE_VERSION], S3))))
+
+        assert found["Data"].metadata["certainty"] == "definite"
+        assert cited(found["Data"]) == [DELETE]
+
+    def test_a_bucket_policy_that_denies_it_to_everyone_leaves_no_delete(
+        self, engine: HybridEngine
+    ) -> None:
+        data = with_bucket_policy(data_stack(allow(DELETE, S3)), DENY_VERSION_TO_EVERYONE)
+
+        assert "Data" not in writes(scan(engine, data))
+
+    def test_the_put_still_writes_behind_that_bucket_policy(self, engine: HybridEngine) -> None:
+        data = with_bucket_policy(
+            data_stack(allow([DELETE, "s3:PutObject"], S3)), DENY_VERSION_TO_EVERYONE
+        )
+        threat = writes(scan(engine, data))["Data"]
+
+        assert threat.metadata["certainty"] == "definite"
+        assert cited(threat) == ["s3:PutObject"]
+
+    def test_a_bucket_policy_deny_under_a_condition_is_cited(self, engine: HybridEngine) -> None:
+        data = with_bucket_policy(
+            data_stack(allow(DELETE, S3)), {**DENY_VERSION_TO_EVERYONE, "Condition": WITHOUT_MFA}
+        )
+        threat = writes(scan(engine, data))["Data"]
+
+        assert threat.metadata["certainty"] == "conditional"
+        assert open_points(threat) == ["DataPolicy#PolicyDocument.Statement.0", NO_DENY]
+        assert cited(threat) == [DELETE]
+
+    def test_a_bucket_policy_deny_is_asked_after_a_deny_in_the_role_that_may_apply(
+        self, engine: HybridEngine
+    ) -> None:
+        data = with_bucket_policy(
+            data_stack(allow(DELETE, S3), deny(DELETE_VERSION, S3, Condition=WITHOUT_MFA)),
+            DENY_VERSION_TO_EVERYONE,
+        )
+
+        assert "Data" not in writes(scan(engine, data))
+
+    def test_a_bucket_policy_deny_of_something_else_changes_nothing(
+        self, engine: HybridEngine
+    ) -> None:
+        other = {**DENY_VERSION_TO_EVERYONE, "Action": "s3:DeleteObjectTagging"}
+        threat = writes(scan(engine, with_bucket_policy(data_stack(allow(DELETE, S3)), other)))[
+            "Data"
+        ]
+
+        assert threat.metadata["certainty"] == "definite"
+        assert open_points(threat) == []
+
+    @pytest.mark.parametrize("denied", [DELETE_VERSION, "s3:Delete*Version"])
+    def test_a_deny_in_the_role_leaves_no_delete(self, engine: HybridEngine, denied: Any) -> None:
+        found = writes(scan(engine, data_stack(allow(DELETE, S3), deny(denied, "*"))))
+
+        assert "Data" not in found
+        # A bucket the input does not name may be versioned, where AWS's sentence says
+        # nothing of the Deny
+        assert found["role"].metadata["certainty"] == "conditional"
+        assert open_points(found["role"]) == [
+            "Role#Policies.0.PolicyDocument.Statement.1",
+            VERSIONED,
+            NO_DENY,
+        ]
+
+    def test_a_deny_in_the_role_of_the_delete_itself_leaves_nothing(
+        self, engine: HybridEngine
+    ) -> None:
+        denied = deny(["s3:GetObject", "s3:DeleteObject*"], "*")
+
+        assert writes(scan(engine, data_stack(allow(DELETE, S3), denied))) == {}
+
+    @pytest.mark.parametrize("status", ["Enabled", "Suspended", {"Ref": "Status"}])
+    def test_a_bucket_policy_deny_on_a_bucket_that_may_be_versioned_is_cited(
+        self, engine: HybridEngine, status: object
+    ) -> None:
+        """AWS's sentence is about unversioned objects (review of stream ACCESS-10B)."""
+        data = with_bucket_policy(data_stack(allow(DELETE, S3)), DENY_VERSION_TO_EVERYONE)
+        data["Resources"]["Data"]["Properties"]["VersioningConfiguration"] = {"Status": status}
+        data["Parameters"] = {"Status": {"Type": "String", "Default": "Enabled"}}
+        threat = writes(scan(engine, data))["Data"]
+
+        assert threat.metadata["certainty"] == "conditional"
+        assert open_points(threat) == ["DataPolicy#PolicyDocument.Statement.0", VERSIONED, NO_DENY]
+
+    def test_a_deny_in_the_role_that_spares_the_version_action_changes_nothing(
+        self, engine: HybridEngine
+    ) -> None:
+        spared = {"Effect": "Deny", "NotAction": "s3:DeleteObjectVersion", "Resource": "*"}
+        report = scan(engine, data_stack(allow(DELETE, S3), allow("s3:GetObject", S3), spared))
+
+        assert "Data" not in writes(report)
+        spares_delete = {"Effect": "Deny", "NotAction": "s3:Delete*", "Resource": "*"}
+        found = writes(scan(engine, data_stack(allow(DELETE, S3), spares_delete)))
+        assert found["Data"].metadata["certainty"] == "definite"
+
+    def test_a_deny_in_the_role_under_a_condition_is_cited(self, engine: HybridEngine) -> None:
+        data = data_stack(allow(DELETE, S3), deny(DELETE_VERSION, S3, Condition=WITHOUT_MFA))
+        found = writes(scan(engine, data))
+
+        for key in ("Data", "role"):
+            assert found[key].metadata["certainty"] == "conditional", key
+            assert open_points(found[key]) == [
+                "Role#Policies.0.PolicyDocument.Statement.1",
+                NO_DENY,
+            ], key
+
+    def test_a_deny_on_another_bucket_spares_this_one(self, engine: HybridEngine) -> None:
+        data = data_stack(allow(DELETE, S3), deny(DELETE_VERSION, "arn:aws:s3:::other/*"))
+        found = writes(scan(engine, data))
+
+        assert found["Data"].metadata["certainty"] == "definite"
+        # A bucket the input does not name may be that one
+        assert found["role"].metadata["certainty"] == "conditional"
+        assert "Role#Policies.0.PolicyDocument.Statement.1" in open_points(found["role"])
+
+    def test_a_boundary_that_denies_it_leaves_no_delete(self, engine: HybridEngine) -> None:
+        data = with_boundary(
+            data_stack(allow(DELETE, S3)), allow("s3:*", "*"), deny(DELETE_VERSION, "*")
+        )
+        found = writes(scan(engine, data))
+
+        assert "Data" not in found
+        assert VERSIONED in open_points(found["role"])
+
+    def test_a_boundary_that_allows_only_the_delete_takes_nothing_away(
+        self, engine: HybridEngine
+    ) -> None:
+        """A boundary that does not allow the further action is no Deny of it."""
+        data = with_boundary(data_stack(allow(DELETE, S3)), allow(DELETE, "*"))
+        found = writes(scan(engine, data))
+
+        assert found["Data"].metadata["certainty"] == "definite"
+        assert open_points(found["Data"]) == []
+
+    def test_a_boundary_deny_under_a_condition_is_cited(self, engine: HybridEngine) -> None:
+        data = with_boundary(
+            data_stack(allow(DELETE, S3)),
+            allow("s3:*", "*"),
+            deny(DELETE_VERSION, "*", Condition=WITHOUT_MFA),
+        )
+        threat = writes(scan(engine, data))["Data"]
+
+        assert threat.metadata["certainty"] == "conditional"
+        assert open_points(threat) == ["Role#PermissionsBoundary.Statement.1", NO_DENY]
+
+
+PLAN_ENTRY = "aws_bedrockagentcore_agent_runtime.analyst"
+PLAN_ARCHIVE = "aws_s3_bucket.archive"
+PLAN_REPORTS = "aws_s3_bucket.reports"
+
+
+def plan_writes(engine: HybridEngine, *bucket_statements: dict[str, Any]) -> dict[str, Threat]:
+    """The data.write paths of the analyst of ``resource_policy_deny``, as a plan, once its
+    role may delete any object and the archive bucket's policy holds ``bucket_statements``."""
+    edits: dict[str, dict[str, Any]] = {
+        "aws_iam_role_policy.analyst": {
+            "policy": json.dumps({"Version": "2012-10-17", "Statement": [allow(DELETE, "*")]})
+        },
+        "aws_s3_bucket_policy.archive": {
+            "policy": json.dumps({"Version": "2012-10-17", "Statement": list(bucket_statements)})
+        },
+    }
+    report = scan_plan(engine, edited_plan(edits))
+    return {
+        threat.path.target: threat
+        for threat in report.threats
+        if threat.path is not None
+        and threat.path.entry == PLAN_ENTRY
+        and threat.metadata.get("capability") == "data.write"
+    }
+
+
+class TestADeleteThatNamesNoVersionInAPlan:
+    ARCHIVE_OBJECTS = "arn:aws:s3:::agentcore-fixture-archive/*"
+
+    def test_a_bucket_policy_that_denies_it_to_everyone_is_cited(
+        self, engine: HybridEngine
+    ) -> None:
+        """Not in a plan: the provider reports a bucket's versioning only after apply."""
+        denied = {**DENY_VERSION_TO_EVERYONE, "Resource": self.ARCHIVE_OBJECTS}
+        found = plan_writes(engine, denied)
+
+        points = open_points(found[PLAN_ARCHIVE])
+        assert found[PLAN_ARCHIVE].metadata["certainty"] == "conditional"
+        assert "aws_s3_bucket_policy.archive#policy.Statement.0" in points
+        assert VERSIONED in points and NO_DENY in points
+        assert NO_DENY not in open_points(found[PLAN_REPORTS])
+
+    def test_a_bucket_policy_deny_under_a_condition_is_cited(self, engine: HybridEngine) -> None:
+        denied = {
+            **DENY_VERSION_TO_EVERYONE,
+            "Resource": self.ARCHIVE_OBJECTS,
+            "Condition": WITHOUT_MFA,
+        }
+        threat = plan_writes(engine, denied)[PLAN_ARCHIVE]
+
+        assert threat.metadata["certainty"] == "conditional"
+        points = open_points(threat)
+        assert "aws_s3_bucket_policy.archive#policy.Statement.0" in points
+        assert NO_DENY in points
+
+    def test_a_bucket_policy_that_allows_changes_nothing_of_the_delete(
+        self, engine: HybridEngine
+    ) -> None:
+        allowed = {**DENY_VERSION_TO_EVERYONE, "Effect": "Allow", "Resource": self.ARCHIVE_OBJECTS}
+        threat = plan_writes(engine, allowed)[PLAN_ARCHIVE]
+
+        assert NO_DENY not in open_points(threat)
 
 
 # -- Every second permission is asked, beside the target as on it (stream ACCESS-9) ------------

@@ -1079,7 +1079,8 @@ class Admission:
 
     ``because`` names what a ``MAYBE`` rests on: each Deny statement that may apply,
     each document that could not be read, each policy that would deny the request and
-    may not be attached to the target. It is empty for ``YES`` and ``NO``.
+    may not be attached to the target. For ``NO`` it names, where it can, the Deny
+    that applies; it is empty for ``YES``.
     ``set_aside`` names the Deny statements that apply only to requests not sent over
     TLS (``applies_only_without_tls``), which take nothing away and are no assumption.
     """
@@ -1570,6 +1571,87 @@ _OWN_SLOTS: Final = (iam.PolicySlot.IDENTITY, iam.PolicySlot.BOUNDARY)
 _NO_ASSUMPTIONS: Final[tuple[tuple[iam.Assumption, ...], ...]] = ((),)
 
 
+_PROBE: Final = "threatcode:any-resource"
+"""The label of the policy ``_probing`` adds: never one of the input's."""
+
+
+def _probing(view: _View, action: str) -> _View:
+    """``view`` with ``action`` allowed on every resource, beside the role and in its boundary.
+
+    Asked with it, the evaluator can answer only "allowed for certain", "taken away for
+    certain" or "may be taken away": what decides is a Deny statement, a permissions
+    boundary or a policy that could not be read, never whether a statement of the role
+    allows ``action`` (``Questions.denied``). The statement goes at the end of the
+    boundary, so that the boundary's own statements keep their positions, and a
+    boundary that could not be read is left as it is: it may deny.
+    """
+    allow = Statement(iam.Effect.ALLOW, (PolicyValue.of(action),), resources=(PolicyValue.of("*"),))
+    added = Policy((allow,), "2012-10-17", _PROBE)
+    boundary = view.policies.boundary
+    if isinstance(boundary, Policy):
+        boundary = Policy((*boundary.statements, allow), boundary.version, boundary.source)
+    policies = iam.PolicySet((*view.policies.identity, added), boundary, view.policies.caller)
+    return _View(policies, view.positions, view.exclusions, view.written)
+
+
+def _in_input(ref: iam.StatementRef, positions: _Positions) -> iam.StatementRef:
+    """``ref`` with the position the input gave its statement (``_original``)."""
+    if ref.index is None or ref.slot not in _OWN_SLOTS:
+        return ref
+    table = positions.get(ref.policy)
+    if table is None or ref.index >= len(table):
+        return ref
+    return replace(ref, index=table[ref.index])
+
+
+def _denies_further(
+    ref: iam.StatementRef | None, action: str, role: RoleModel | None = None
+) -> PathAssumption:
+    """A statement or policy of the role that takes ``action`` away for certain."""
+    if ref is None:
+        subject = role.address if role is not None else ""
+        return PathAssumption(
+            AssumptionKind.LIMITED_BY, subject, f"The policies of the role deny {action}."
+        )
+    subject = _statement_label(ref.policy, ref.index)
+    if ref.slot is iam.PolicySlot.BOUNDARY and ref.index is None:
+        text = f"The permissions boundary of the role does not let {action} through."
+    else:
+        text = f"This Deny statement applies to {action}."
+    return PathAssumption(AssumptionKind.LIMITED_BY, subject, text)
+
+
+def _resource_denies(policy: str, index: int | None) -> PathAssumption:
+    """A Deny of a resource policy that takes the request away for certain."""
+    if index is None:
+        text = "A Deny statement of the resource policy applies to the request."
+    else:
+        text = "This Deny statement of the resource policy applies to the request."
+    return PathAssumption(AssumptionKind.LIMITED_BY, _statement_label(policy, index), text)
+
+
+def _denied(decision: iam.Decision | None, positions: Sequence[int]) -> tuple[int, ...]:
+    """The statements of a resource policy that deny a request, by their position."""
+    found: list[int] = []
+    for ref in decision.denied_by if decision is not None else ():
+        if ref.slot is iam.PolicySlot.RESOURCE and ref.index is not None:
+            if ref.index < len(positions):
+                found.append(positions[ref.index])
+    return tuple(dict.fromkeys(found))
+
+
+def _may_deny_further(ref: iam.StatementRef, action: str) -> PathAssumption:
+    """A statement or policy of the role that may take ``action`` away (``Questions.denied``)."""
+    subject = _statement_label(ref.policy, ref.index)
+    if ref.index is not None:
+        text = f"This Deny statement may apply to {action}."
+    elif ref.slot is iam.PolicySlot.BOUNDARY:
+        text = f"The permissions boundary of the role could not be read; it may deny {action}."
+    else:
+        text = f"A policy that could not be read may deny {action}."
+    return PathAssumption(AssumptionKind.LIMITED_BY, subject, text)
+
+
 class Questions:
     """The questions one analysis puts to the evaluator, counted and answered with evidence.
 
@@ -1611,6 +1693,9 @@ class Questions:
         self._shapes: dict[PolicyValue, PatternShape] = {}
         self._confined: dict[tuple[PolicyValue, PolicyValue, frozenset[str], bool], bool] = {}
         self._names: dict[tuple[PolicyValue, PolicyValue, bool], iam.Tri] = {}
+        # By the view of a role and an action, that view with the action allowed on
+        # every resource (``_probing``), kept beside the view it was made from
+        self._probes: dict[tuple[int, str], tuple[_View, _View]] = {}
         self.operations = 0
 
     # -- helpers --------------------------------------------------------------------------
@@ -2281,25 +2366,130 @@ class Questions:
         view = self._view(role).view(asked)
         base = self._decision(role, view, action, resource, budget)
         allowed = _RANK[base.certainty] if base is not None else 0
-        because: list[PathAssumption] = []
+        return self._through(role, view, action, resource, allowed, policies, maybe, pin, budget)
+
+    def _through(
+        self,
+        role: RoleModel,
+        view: _View,
+        action: str,
+        resource: PolicyValue,
+        allowed: int,
+        policies: Sequence[RolePolicy],
+        maybe: Sequence[tuple[RolePolicy, PathAssumption]],
+        pin: CallerPin,
+        budget: StepBudget,
+        because: Sequence[PathAssumption] = (),
+    ) -> Admission:
+        """What the resource policies take away from what the role's policies allow.
+
+        ``allowed`` is the rank of that (``_RANK``); ``because`` is what a ``MAYBE``
+        rests on already. See ``admitted``.
+        """
+        resting: list[PathAssumption] = list(because)
         set_aside: list[DenySetAside] = []
         for policy in policies:
             found = self._one_policy(role, view, action, resource, policy, pin, budget, allowed)
             if found.answer is iam.Tri.NO:
                 return found
-            because.extend(found.because)
+            resting.extend(found.because)
             set_aside.extend(found.set_aside)
         for policy, why in maybe:
             found = self._one_policy(role, view, action, resource, policy, pin, budget, allowed)
             set_aside.extend(found.set_aside)
             if found.answer is iam.Tri.YES:
                 continue
-            # It would or may take the request away, and it may not be attached here
-            because.extend((*found.because, why))
+            # It would or may take the request away, and it may not be attached here: a
+            # Deny that may apply is named, one that would apply for certain is the
+            # policy's, which ``why`` names
+            named = found.because if found.answer is iam.Tri.MAYBE else ()
+            resting.extend((*named, why))
         aside = tuple(dict.fromkeys(set_aside))
-        if not because:
+        if not resting:
             return Admission(iam.Tri.YES, set_aside=aside)
-        return Admission(iam.Tri.MAYBE, tuple(dict.fromkeys(because)), aside)
+        return Admission(iam.Tri.MAYBE, tuple(dict.fromkeys(resting)), aside)
+
+    def denied(
+        self,
+        role: RoleModel,
+        action: str,
+        resource: PolicyValue,
+        budget: StepBudget,
+        *,
+        node: str = "",
+        parents: frozenset[str] = frozenset(),
+        under: bool = False,
+        policies: Sequence[RolePolicy] = (),
+        pin: CallerPin | None = None,
+        maybe: Sequence[tuple[RolePolicy, PathAssumption]] = (),
+    ) -> Admission:
+        """Whether an explicit Deny takes ``action`` on ``resource`` away, allowed or not.
+
+        For a further action the role need not hold whose Deny still stops the action
+        it goes with (``capabilities.FurtherKind.DENY_ONLY``). Nothing that allows
+        ``action`` is asked for: the question is put with ``action`` allowed on every
+        resource beside the role's own policies and in its permissions boundary
+        (``_probing``), so that only a Deny statement, or a policy that could not be
+        read, can take it away. Then the resource policies, ``policies`` and ``maybe``,
+        are asked as ``admitted`` asks them, of what the role's policies leave of that
+        grant. ``YES`` when nothing takes it away, ``NO`` when a Deny applies for
+        certain, ``MAYBE`` when one may, naming each statement or policy it rests on.
+        """
+        view = self._view(role).view(self._about(node, parents, under))
+        probe = self._probe(view, action)
+        decision = self._decision(role, probe, action, resource, budget)
+        if decision is None or decision.certainty is None:
+            refs = decision.denied_by if decision is not None else ()
+            named = tuple(
+                dict.fromkeys(
+                    _denies_further(_in_input(ref, probe.positions), action) for ref in refs
+                )
+            )
+            return Admission(iam.Tri.NO, named or (_denies_further(None, action, role),))
+        because: tuple[PathAssumption, ...] = ()
+        if decision.certainty is not iam.Certainty.DEFINITE:
+            because = self._denies_that_may_apply(role, probe, decision, action)
+        given = pin if pin is not None else CallerPin((), "")
+        allowed = _RANK[decision.certainty]
+        return self._through(
+            role, probe, action, resource, allowed, policies, maybe, given, budget, because
+        )
+
+    def _probe(self, view: _View, action: str) -> _View:
+        """``view`` with ``action`` allowed on every resource; see ``_probing``."""
+        key = (id(view), action)
+        found = self._probes.get(key)
+        if found is None or found[0] is not view:
+            found = (view, _probing(view, action))
+            self._probes[key] = found
+        return found[1]
+
+    def _denies_that_may_apply(
+        self,
+        role: RoleModel,
+        probe: _View,
+        decision: iam.Decision,
+        action: str,
+    ) -> tuple[PathAssumption, ...]:
+        """What keeps the grant of ``_probing`` from being certain, each by name."""
+        found: list[PathAssumption] = []
+        for grant in decision.grants:
+            if grant.statement.policy != _PROBE:
+                continue
+            for ref in grant.limited_by:
+                if not ref.policy:
+                    found.append(_limit(ref))
+                else:
+                    found.append(_may_deny_further(_in_input(ref, probe.positions), action))
+        if not found:
+            found.append(
+                PathAssumption(
+                    AssumptionKind.LIMITED_BY,
+                    role.address,
+                    f"The policies of the role may deny {action}.",
+                )
+            )
+        return tuple(dict.fromkeys(found))
 
     def _one_policy(
         self,
@@ -2344,7 +2534,7 @@ class Questions:
             covered = self._decision(role, view, action, resource, budget, resource_policy=only)
             now = _RANK[covered.certainty] if covered is not None else 0
             if now == 0 and allowed and state is iam.Tri.YES:
-                return Admission(iam.Tri.NO)
+                return Admission(iam.Tri.NO, (_resource_denies(policy.label, index),))
             if now < allowed or _limiting(covered, (index,)):
                 because.append(_may_deny(policy.label, index))
             # Otherwise the Deny is about something else
@@ -2353,7 +2543,12 @@ class Questions:
             decided = self._decision(role, view, action, resource, budget, resource_policy=rest)
             now = _RANK[decided.certainty] if decided is not None else 0
             if now == 0 and allowed:
-                return Admission(iam.Tri.NO)
+                named = [
+                    _resource_denies(policy.label, index) for index in _denied(decided, original)
+                ]
+                return Admission(
+                    iam.Tri.NO, tuple(named) or (_resource_denies(policy.label, None),)
+                )
             # A Deny that may apply lowers the answer, or limits one that is conditional
             # already for another reason: either way it is named
             named = [_may_deny(policy.label, index) for index in _limiting(decided, original)]

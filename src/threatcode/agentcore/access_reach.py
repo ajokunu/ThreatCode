@@ -117,6 +117,7 @@ from threatcode.iam.policy import (
 from threatcode.iam.roles import RoleAssembly, RoleModel, RolePolicy
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode
+from threatcode.ir.values import ValueState
 from threatcode.models.report import (
     GrantSetAside,
     NotEvaluable,
@@ -136,6 +137,7 @@ __all__ = [
     "Held",
     "RoleReach",
     "RoleReaches",
+    "DeniedAnswer",
     "SecondPermission",
     "Unread",
     "UnreadKind",
@@ -145,6 +147,11 @@ __all__ = [
 ]
 
 _DETAIL_LENGTH: Final = 200
+# A bucket, and where its versioning is stated: in CloudFormation and in Terraform, and
+# the separate Terraform resource that may version any bucket
+_BUCKET_TYPE: Final = "aws_s3_bucket"
+_BUCKET_VERSIONING_TYPE: Final = "aws_s3_bucket_versioning"
+_BUCKET_VERSIONING_PATHS: Final = ("VersioningConfiguration", "versioning")
 _WILDCARD_KINDS: Final = (PatternKind.EVERYTHING, PatternKind.GLOB)
 # What can be confined to one node without being a reference to it: text, and a glob
 _CONFINABLE_KINDS: Final = (PatternKind.LITERAL, PatternKind.GLOB)
@@ -308,11 +315,26 @@ class FurtherAnswer:
     answer: _Answer | None
 
 
+@dataclass(frozen=True)
+class DeniedAnswer:
+    """Whether a Deny of a deny-only further action takes the action it goes with away.
+
+    ``denied`` is the catalog's open point for a call where such a Deny may apply
+    (``capabilities.FurtherAction.denied``); ``admission`` is what
+    ``Questions.denied`` answers: ``YES`` where no Deny of it applies, ``NO`` where one
+    applies for certain, ``MAYBE`` naming each Deny that may apply.
+    """
+
+    denied: PathAssumption
+    admission: Admission
+
+
 def second_permission(
     group: ActionGroup | None,
     action: str,
     passed: _Answer | None,
     further: Sequence[FurtherAnswer] = (),
+    denied: Sequence[DeniedAnswer] = (),
 ) -> SecondPermission | None:
     """How an action of a group counts once the permissions it needs beside it are in.
 
@@ -331,6 +353,12 @@ def second_permission(
     allows it on some resources cited beside. An action that needs nothing beside it
     counts as it is.
 
+    Each further action a fact shows to be needed by no request whose explicit Deny
+    still stops the action (``capabilities.FurtherKind.DENY_ONLY``) is one
+    ``DeniedAnswer``: where a Deny of it applies for certain the action gives nothing
+    (None), where one may apply the action counts conditionally, resting on each Deny
+    named and on the catalog's open point, and where none does it changes nothing.
+
     ``passed`` and ``further`` are about the role the target runs as and the target
     for a path finding, and about every role and every resource of the kind for a
     role-level finding, which has no one target (``RoleReaches._pass_any_role``): the
@@ -341,10 +369,16 @@ def second_permission(
     are folded the same way (``RoleReaches._way``).
     """
     needs_role = group is not None and action in group.with_pass_role
-    if not needs_role and not further:
+    if any(item.admission.answer is Tri.NO for item in denied):
+        return None
+    taking = [item for item in denied if item.admission.answer is not Tri.YES]
+    if not needs_role and not further and not taking:
         return _NO_SECOND_PERMISSION
     certainty = ReachCertainty.DEFINITE
     assumptions: list[PathAssumption] = []
+    for item in taking:
+        certainty = ReachCertainty.CONDITIONAL
+        assumptions.extend((*item.admission.because, item.denied))
     beside: list[_Answer] = []
     asked: list[tuple[PathAssumption | None, _Answer | None]] = []
     if needs_role and group is not None:
@@ -439,6 +473,8 @@ class _Asked:
         self._answers: dict[tuple[str, str, str, bool], _Answer | None] = {}
         self._elsewhere: dict[tuple[str, PolicyValue, bool], _Answer | None] = {}
         self._admitted: dict[tuple[str, str], Admission] = {}
+        self._denied: dict[tuple[str, str, str, bool], Admission] = {}
+        self._denied_elsewhere: dict[tuple[str, PolicyValue], Admission] = {}
         # The literal patterns that matched a node: they name that node, not something
         # the input does not create
         self.named: set[str] = set()
@@ -562,6 +598,47 @@ class _Asked:
                 maybe=[(found.policy, found.why) for found in policies.maybe_on(target.address)],
             )
             self._admitted[key] = found
+        return found
+
+    def denied(
+        self, action: str, target: Target, where: _Where, policies: AttachedPolicies | None
+    ) -> Admission:
+        """Whether a Deny takes ``action`` away on one place of ``target`` (``Questions.denied``).
+
+        With ``policies``, the resource policies of the node target are asked as well.
+        """
+        key = (action, target.address, where.key, policies is not None)
+        found = self._denied.get(key)
+        if found is None:
+            attached: tuple[RolePolicy, ...] = ()
+            maybe: list[tuple[RolePolicy, PathAssumption]] = []
+            pin = None
+            if policies is not None:
+                attached = policies.of(target.address)
+                maybe = [(item.policy, item.why) for item in policies.maybe_on(target.address)]
+                pin = CallerPin(policies.pin_operators, policies.pin_key)
+            found = self.questions.denied(
+                self.role,
+                action,
+                where.resource,
+                self.budget,
+                node=where.node,
+                parents=where.parents,
+                under=where.under,
+                policies=attached,
+                pin=pin,
+                maybe=maybe,
+            )
+            self._denied[key] = found
+        return found
+
+    def denied_elsewhere(self, action: str, resource: PolicyValue) -> Admission:
+        """Whether a Deny takes ``action`` away on a resource that is no target."""
+        key = (action, resource)
+        found = self._denied_elsewhere.get(key)
+        if found is None:
+            found = self.questions.denied(self.role, action, resource, self.budget)
+            self._denied_elsewhere[key] = found
         return found
 
     def _best(
@@ -699,6 +776,8 @@ class RoleReaches:
         policies: AttachedPolicies | None = None,
     ) -> None:
         self._nodes: dict[str, InfraNode] = graph.nodes
+        # Whether the input holds a separate bucket versioning resource; worked out once
+        self._versioning_resources: bool | None = None
         self._roles = roles
         self._capabilities = tuple(catalog.capabilities())
         self._arns = arns
@@ -866,7 +945,21 @@ class RoleReaches:
                         )
                         for item in catalog_data.second_permissions(action)
                     ]
-                    folded = second_permission(None, action, None, further)
+                    denied = [
+                        DeniedAnswer(
+                            open_question(item.denied),
+                            self._as_far_as_known(
+                                item,
+                                None,
+                                _taken_together(
+                                    asked.denied_elsewhere(item.further, resource)
+                                    for resource in requirement.resources
+                                ),
+                            ),
+                        )
+                        for item in catalog_data.denying_actions(action)
+                    ]
+                    folded = second_permission(None, action, None, further, denied)
                     if folded is None:
                         continue
                     for assumption in folded.assumptions:
@@ -1142,7 +1235,27 @@ class RoleReaches:
             )
             for item in catalog_data.second_permissions(action)
         ]
-        folded = second_permission(group, action, passed, further)
+        resource_policies = (
+            self._policies
+            if Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER in capability.gates
+            and target.kind is TargetKind.NODE
+            else None
+        )
+        denied = [
+            DeniedAnswer(
+                open_question(item.denied),
+                self._as_far_as_known(
+                    item,
+                    target,
+                    _taken_together(
+                        asked.denied(item.further, target, where, resource_policies)
+                        for where in wheres
+                    ),
+                ),
+            )
+            for item in catalog_data.denying_actions(action)
+        ]
+        folded = second_permission(group, action, passed, further, denied)
         if folded is None:
             return None
         for assumption in folded.assumptions:
@@ -1764,7 +1877,13 @@ class RoleReaches:
                     )
                     for item in catalog_data.second_permissions(action)
                 ]
-                folded = second_permission(group, action, passed, further)
+                denied = [
+                    DeniedAnswer(
+                        open_question(item.denied), self._denied_anywhere(asked, item, forms)
+                    )
+                    for item in catalog_data.denying_actions(action)
+                ]
+                folded = second_permission(group, action, passed, further, denied)
                 if folded is None:
                     continue
                 reasons.extend(folded.assumptions)
@@ -1842,6 +1961,73 @@ class RoleReaches:
             cited_as[0] if cited_as else None,
             assumptions=undecided,
             beside=True,
+        )
+
+    def _as_far_as_known(
+        self, further: catalog_data.FurtherAction, target: Target | None, found: Admission
+    ) -> Admission:
+        """A Deny that applies for certain, as far as the requests it is known to stop go.
+
+        AWS's sentence on a Deny of ``s3:DeleteObjectVersion`` is about unversioned
+        objects (``catalog_data.DenyStops.UNVERSIONED_OBJECTS``): on a bucket the input
+        does not show to be unversioned, and where there is no one bucket, such a Deny
+        makes the delete conditional, naming it and the open point
+        ``FurtherAction.versioned``, and takes nothing away.
+        """
+        if found.answer is not Tri.NO or further.stops is catalog_data.DenyStops.EVERY:
+            return found
+        if target is not None and target.kind is TargetKind.NODE:
+            if self._shows_unversioned(target.address):
+                return found
+        return Admission(Tri.MAYBE, (*found.because, open_question(further.versioned)))
+
+    def _shows_unversioned(self, address: str) -> bool:
+        """Whether the input shows the bucket at ``address`` to have never been versioned.
+
+        Only a bucket whose versioning is absent, which the input positively shows
+        (``ValueState.ABSENT``), in an input with no separate versioning resource that
+        may name it. A Terraform plan reads the bucket's ``versioning`` from the
+        provider, unknown until apply, and a suspended bucket was versioned once.
+        """
+        node = self._nodes.get(address)
+        if node is None or node.resource_type != _BUCKET_TYPE:
+            return False
+        if self._versioning_resources is None:
+            self._versioning_resources = any(
+                other.resource_type == _BUCKET_VERSIONING_TYPE for other in self._nodes.values()
+            )
+        if self._versioning_resources:
+            return False
+        return all(
+            node.attribute_state(path) is ValueState.ABSENT for path in _BUCKET_VERSIONING_PATHS
+        )
+
+    def _denied_anywhere(
+        self, asked: _Asked, further: catalog_data.FurtherAction, forms: Sequence[_Form] | None
+    ) -> Admission:
+        """Whether a Deny of a deny-only further action applies, for a role-level finding.
+
+        Asked on the ARN forms of the kind (``_forms``), as the action itself is. A kind
+        with no ARN form has no resource to ask on: a Deny of the further action, or a
+        permissions boundary, of the role may then apply (``_may_take_away``).
+        """
+        if forms is None:
+            if not _may_take_away(asked.role, further.further):
+                return Admission(Tri.YES)
+            return Admission(
+                Tri.MAYBE,
+                (
+                    PathAssumption(
+                        AssumptionKind.LIMITED_BY,
+                        asked.role.address,
+                        f"The policies of the role may deny {further.further}.",
+                    ),
+                ),
+            )
+        return self._as_far_as_known(
+            further,
+            None,
+            _taken_together(asked.denied_elsewhere(further.further, form.arn) for form in forms),
         )
 
     def _further_anywhere(
@@ -1931,6 +2117,22 @@ _OUTSIDE: Final = "<outside the input>"
 
 
 _ROLE_FORMS: list[tuple[_Form, ...] | None] = []
+
+
+def _taken_together(answers: Iterable[Admission]) -> Admission:
+    """The answers about a Deny on several places, as one: ``NO`` if any is, ``MAYBE`` if any
+    is, with all they rest on, else ``YES``."""
+    because: list[PathAssumption] = []
+    maybe = False
+    for answer in answers:
+        if answer.answer is Tri.NO:
+            return answer
+        if answer.answer is Tri.MAYBE:
+            maybe = True
+            because.extend(answer.because)
+    if not maybe:
+        return Admission(Tri.YES)
+    return Admission(Tri.MAYBE, tuple(dict.fromkeys(because)))
 
 
 def _may_take_away(role: RoleModel, action: str) -> bool:

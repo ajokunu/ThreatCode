@@ -190,18 +190,46 @@ class AskedOn(str, Enum):
     name (``FurtherAction.resource_type``): which one the request names is not known."""
 
 
+class FurtherKind(str, Enum):
+    """How the catalog accounts for a further action of a counted action."""
+
+    SECOND = "second"
+    """A second permission: the role has to hold it as well, handled as ``iam:PassRole``
+    beside an update that names a role (``Requirement.with_pass_role``). No source read
+    shows that some requests do without it."""
+    EXCEPTION = "exception"
+    """Needed by some requests only, by a recorded fact: not asked for, and named in the
+    caveats of the capabilities that count the action."""
+    DENY_ONLY = "deny-only"
+    """Not needed, by a recorded fact, but an explicit Deny of it still makes the counted
+    action fail: only whether a Deny of it applies is asked (``FurtherAction.denied``)."""
+
+
+class DenyStops(str, Enum):
+    """For a deny-only further action: which requests a Deny of it is known to stop."""
+
+    EVERY = "every"
+    """Every request of the counted action it applies to."""
+    UNVERSIONED_OBJECTS = "unversioned-objects"
+    """A delete of an object in a bucket that has never been versioned: AWS's sentence
+    is about unversioned objects. On any other bucket, and on one the input does not
+    show to be unversioned, a Deny that applies makes the action conditional, under
+    ``FurtherAction.versioned``."""
+
+
 @dataclass(frozen=True)
 class FurtherAction:
     """An action the service reference lists for the operation of a counted action.
 
     ``action`` is the counted action, ``further`` the other action the reference lists
-    for the API operation of the same name. Unless ``some_requests`` is set, it is a
-    second permission, handled as ``iam:PassRole`` beside an update that names a role
-    (``Requirement.with_pass_role``): the action counts for certain only where the role
-    holds ``further`` for certain, ``asked_on`` saying where, and otherwise
-    conditionally, under ``without``. ``some_requests`` is the id of the registry fact
-    that shows ``further`` to be needed for some requests only; it is then not asked
-    for, and ``caveat`` is the sentence the finding's caveats carry about it.
+    for the API operation of the same name, and ``kind`` how it is accounted for. A
+    second permission counts for certain only where the role holds ``further`` for
+    certain, ``asked_on`` saying where, and otherwise conditionally, under ``without``.
+    An exception and a deny-only entry rest on the registry fact ``fact``, and
+    ``caveat`` is the sentence the finding's caveats carry about it. A deny-only entry
+    is asked of the counted action's own places: where a Deny of ``further`` applies
+    for certain the action gives nothing, where one may apply it counts conditionally,
+    under ``denied`` and the Deny it names, and where none does it counts as it is.
     """
 
     action: str
@@ -209,18 +237,34 @@ class FurtherAction:
     asked_on: AskedOn = AskedOn.THE_TARGET
     resource_type: str = ""
     """For ``ITS_OWN_TYPE``: the IAM resource type, as ``service:name``."""
-    some_requests: str = ""
+    kind: FurtherKind = FurtherKind.SECOND
+    fact: str = ""
     caveat: str = ""
+    stops: DenyStops = DenyStops.EVERY
+    """For a deny-only entry: which requests a Deny of ``further`` is known to stop."""
 
     @property
     def second(self) -> bool:
         """Whether the role has to hold ``further`` as well: no fact says otherwise."""
-        return not self.some_requests
+        return self.kind is FurtherKind.SECOND
 
     @property
     def without(self) -> Assumed:
         """The open point a call rests on where the role does not hold ``further`` for sure."""
         return _WITHOUT[self.further]
+
+    @property
+    def denied(self) -> Assumed:
+        """For a deny-only entry: the open point a call rests on where a Deny of ``further``
+        may apply."""
+        return _DENIED[self.further]
+
+    @property
+    def versioned(self) -> Assumed:
+        """For a deny-only entry that stops ``UNVERSIONED_OBJECTS``: the open point a call
+        rests on where a Deny of ``further`` applies and the bucket is not shown to be
+        unversioned."""
+        return _VERSIONED[self.further]
 
 
 def _second(
@@ -230,7 +274,21 @@ def _second(
 
 
 def _some(action: str, fact: str, caveat: str, *further: str) -> tuple[FurtherAction, ...]:
-    return tuple(FurtherAction(action, item, some_requests=fact, caveat=caveat) for item in further)
+    return tuple(
+        FurtherAction(action, item, kind=FurtherKind.EXCEPTION, fact=fact, caveat=caveat)
+        for item in further
+    )
+
+
+def _deny_only(
+    action: str, fact: str, caveat: str, *further: str, stops: DenyStops = DenyStops.EVERY
+) -> tuple[FurtherAction, ...]:
+    return tuple(
+        FurtherAction(
+            action, item, kind=FurtherKind.DENY_ONLY, fact=fact, caveat=caveat, stops=stops
+        )
+        for item in further
+    )
 
 
 _OPERATIONS = "iam.agentcore.operation-actions"
@@ -260,8 +318,11 @@ _EXPIRY_CAVEAT = (
 )
 _SESSION_TAGS_CAVEAT = (
     "The service reference also lists sts:TagSession for AssumeRole; it is not asked of "
-    "the trust policy, because only a request that passes session tags needs it (fact "
-    f"{_SESSION_TAGS})."
+    "the trust policy, because only a request that passes session tags needs it. A "
+    "session that already carries transitive session tags passes them on to the role it "
+    "assumes; whether that role's trust policy then has to allow sts:TagSession is not "
+    "said in the pages read, and whether the agent's session carries any is not in the "
+    f"input (fact {_SESSION_TAGS})."
 )
 _SET_CONTEXT_CAVEAT = (
     "The service reference also lists sts:SetContext for AssumeRole; it is not asked of "
@@ -272,8 +333,10 @@ _SOURCE_IDENTITY_CAVEAT = (
     "The service reference also lists sts:SetSourceIdentity for AssumeRole; it is not "
     "asked of the trust policy, because only a request that specifies a source identity "
     "needs it. A session that already carries a source identity passes it on to the role "
-    "it assumes, which then has to allow sts:SetSourceIdentity as well, and whether the "
-    f"agent's session carries one is not in the input (fact {_SOURCE_IDENTITY})."
+    "it assumes, which then has to allow sts:SetSourceIdentity as well; AWS's sentence on "
+    "role chaining does not name that state, and that only such a session needs it is "
+    "this project's reading. Whether the agent's session carries one is not in the input "
+    f"(fact {_SOURCE_IDENTITY})."
 )
 _S3_GET_CAVEAT = (
     "The service reference also lists s3:GetObjectVersion, s3:GetObjectTagging, "
@@ -292,6 +355,14 @@ _S3_DELETE_CAVEAT = (
     "The service reference also lists s3:BypassGovernanceRetention for DeleteObject; it "
     "is not asked for, because only a delete that bypasses governance mode of Object "
     f"Lock needs it (fact {_S3_DELETE})."
+)
+_S3_DELETE_VERSION_CAVEAT = (
+    "The service reference also lists s3:DeleteObjectVersion for DeleteObject; the role "
+    "is not asked to hold it, because a delete that names no version needs "
+    "s3:DeleteObject alone, but a Deny of it is asked of the role's policies, its "
+    "permissions boundary and the bucket policy, because an explicit Deny of it makes "
+    "deletes of unversioned objects fail; on a bucket the input does not show to be "
+    f"unversioned such a Deny makes the delete conditional (fact {_S3_DELETE})."
 )
 _OBJECT_LAMBDA_CAVEAT = (
     "The service reference also lists the s3-object-lambda action of the same name for "
@@ -362,10 +433,15 @@ FURTHER_ACTIONS: tuple[FurtherAction, ...] = (
             type_=f"{_AC}:{type_}",
         )
     ),
-    # Needed only to delete a given version, but an explicit Deny of it in a bucket
-    # policy fails deletes of unversioned objects too, and an exception is never asked
-    # of a policy (fact iam.s3.delete-object-permissions, note)
-    *_second("s3:DeleteObject", "s3:DeleteObjectVersion"),
+    # Not needed by a delete that names no version, but an explicit Deny of it fails
+    # deletes of unversioned objects (fact iam.s3.delete-object-permissions)
+    *_deny_only(
+        "s3:DeleteObject",
+        _S3_DELETE,
+        _S3_DELETE_VERSION_CAVEAT,
+        "s3:DeleteObjectVersion",
+        stops=DenyStops.UNVERSIONED_OBJECTS,
+    ),
     # Needed for some requests only, by a recorded fact (the fact names the operation in
     # an iam-operation check, and its evidence quotes AWS's documentation)
     *_some(
@@ -444,8 +520,9 @@ FURTHER_ACTIONS: tuple[FurtherAction, ...] = (
 )
 """For every action a capability counts, each further action the vendored service
 reference lists for its operation that the capability does not ask for itself
-(``check_catalog`` holds the table to the reference): a second permission, or an
-action a recorded fact shows to be needed for some requests only."""
+(``check_catalog`` holds the table to the reference): a second permission, an action a
+recorded fact shows to be needed for some requests only, or one a recorded fact shows
+to be needed by none whose Deny still stops the action (``FurtherKind``)."""
 
 
 _HARNESS_MEMORY_BECAUSE = (
@@ -455,12 +532,6 @@ _HARNESS_MEMORY_BECAUSE = (
 
 _WITHOUT_BECAUSE: Mapping[str, tuple[str, str]] = MappingProxyType(
     {
-        "s3:DeleteObjectVersion": (
-            "AWS's documentation says only a delete of a given version needs it, but also "
-            "that an explicit Deny of it in a bucket policy makes deletes of unversioned "
-            "objects fail.",
-            _S3_DELETE,
-        ),
         f"{_AC}:CreateMemory": (_HARNESS_MEMORY_BECAUSE, _HARNESS_MEMORY),
         f"{_AC}:GetMemory": (_HARNESS_MEMORY_BECAUSE, _HARNESS_MEMORY),
     }
@@ -494,6 +565,54 @@ _WITHOUT: Mapping[str, Assumed] = MappingProxyType(
         for further in dict.fromkeys(item.further for item in FURTHER_ACTIONS if item.second)
     }
 )
+_DENIED_BECAUSE: Mapping[str, str] = MappingProxyType(
+    {
+        "s3:DeleteObjectVersion": (
+            "AWS's documentation says a delete that names no version needs s3:DeleteObject "
+            "alone, and that an explicit Deny of s3:DeleteObjectVersion in a bucket policy "
+            "makes deletes of unversioned objects fail."
+        ),
+    }
+)
+"""For each deny-only further action: what AWS's documentation says of it."""
+
+
+def _denied(item: FurtherAction) -> Assumed:
+    listed = " and ".join(
+        sorted(
+            dict.fromkeys(
+                entry.action.partition(":")[2]
+                for entry in FURTHER_ACTIONS
+                if entry.kind is FurtherKind.DENY_ONLY and entry.further == item.further
+            )
+        )
+    )
+    return Assumed(
+        f"no-deny-of-{item.further.replace(':', '-').lower()}",
+        f"No explicit Deny of {item.further} applies to the call. The service reference "
+        f"lists {item.further} for the operation {listed} as well. "
+        f"{_DENIED_BECAUSE.get(item.further, '')}".rstrip(),
+        (item.fact,),
+    )
+
+
+_DENIED: Mapping[str, Assumed] = MappingProxyType(
+    {item.further: _denied(item) for item in FURTHER_ACTIONS if item.kind is FurtherKind.DENY_ONLY}
+)
+_VERSIONED: Mapping[str, Assumed] = MappingProxyType(
+    {
+        item.further: Assumed(
+            f"versioned-bucket-{item.further.replace(':', '-').lower()}",
+            f"A Deny of {item.further} that applies does not stop the call. AWS's "
+            f"documentation says that an explicit Deny of {item.further} in a bucket policy "
+            "makes deletes of unversioned objects fail, and the input does not show that "
+            "the bucket has never been versioned.",
+            (item.fact,),
+        )
+        for item in FURTHER_ACTIONS
+        if item.kind is FurtherKind.DENY_ONLY and item.stops is DenyStops.UNVERSIONED_OBJECTS
+    }
+)
 _FURTHER_OF: Mapping[str, tuple[FurtherAction, ...]] = MappingProxyType(
     {
         action.lower(): tuple(item for item in FURTHER_ACTIONS if item.action == action)
@@ -507,6 +626,13 @@ def second_permissions(action: str) -> tuple[FurtherAction, ...]:
     return tuple(item for item in _FURTHER_OF.get(action.lower(), ()) if item.second)
 
 
+def denying_actions(action: str) -> tuple[FurtherAction, ...]:
+    """The deny-only further actions of a counted action, compared as IAM does."""
+    return tuple(
+        item for item in _FURTHER_OF.get(action.lower(), ()) if item.kind is FurtherKind.DENY_ONLY
+    )
+
+
 def further_actions(action: str) -> tuple[FurtherAction, ...]:
     """Every entry of ``FURTHER_ACTIONS`` for a counted action, second or not."""
     return _FURTHER_OF.get(action.lower(), ())
@@ -517,6 +643,8 @@ ASSUMED: tuple[Assumed, ...] = (
     COMMAND_ON_HARNESS_ARN,
     UPDATE_WITHOUT_PASS_ROLE,
     *_WITHOUT.values(),
+    *_DENIED.values(),
+    *_VERSIONED.values(),
 )
 """Every open point the catalog names."""
 
@@ -838,6 +966,10 @@ class Capability:
             found.extend((requirement.unlisted, requirement.without_pass_role))
             for action in requirement.any_of:
                 found.extend(item.without for item in second_permissions(action))
+                for item in denying_actions(action):
+                    found.append(item.denied)
+                    if item.stops is DenyStops.UNVERSIONED_OBJECTS:
+                        found.append(item.versioned)
         return tuple(dict.fromkeys(item for item in found if item is not None))
 
     @property
@@ -1752,7 +1884,7 @@ def citations() -> tuple[Citation, ...]:
     found = [Citation(item.id, item.facts, item.either) for item in CAPABILITIES]
     found.extend(Citation(f"assumption {item.id}", item.facts, item.either) for item in ASSUMED)
     found.extend(
-        Citation(f"further action {item.further} of {item.action}", (item.some_requests,), ())
+        Citation(f"further action {item.further} of {item.action}", (item.fact,), ())
         for item in FURTHER_ACTIONS
         if not item.second
     )
@@ -1998,6 +2130,22 @@ def _operation_actions(action: str) -> tuple[str, ...] | None:
     return operation.action_names if operation is not None else None
 
 
+def _marks(found: facts.Fact, entry: FurtherAction) -> bool:
+    """Whether the fact names ``entry.further`` as what it is about, for the operation.
+
+    The marker is an iam-operation check of the counted action's operation whose
+    ``further`` lists the further action. The operation lists every further action, so
+    the check alone does not show which of them the fact speaks of.
+    """
+    service, _, name = entry.action.partition(":")
+    return any(
+        check.kind == "iam-operation"
+        and (check.get("service"), check.get("operation")) == (service, name)
+        and entry.further in (check.get("further") or ())
+        for check in found.checks
+    )
+
+
 def further_action_problems() -> list[str]:
     """Problems with ``FURTHER_ACTIONS`` against the vendored service reference.
 
@@ -2005,8 +2153,11 @@ def further_action_problems() -> list[str]:
     accounted for: asked for by another requirement of the same capability on its own
     (all requirements have to be met), ``iam:PassRole`` of ``with_pass_role``, or an
     entry of the table. Every entry is one the reference lists, for an action the
-    catalog counts; where it is asked fits the resource types; an exception names its
-    fact in its caveat, and that fact is a verified fact of the registry.
+    catalog counts; where it is asked fits the resource types; an exception or a
+    deny-only entry names its fact in its caveat, that fact is a verified fact of the
+    registry, and an iam-operation check of the fact names the further action among
+    those the fact is about (``further``); a deny-only entry is asked on the action's
+    own places.
     """
     problems: list[str] = []
     registry = facts.load_facts()
@@ -2040,14 +2191,29 @@ def further_action_problems() -> list[str]:
         if operation is None or entry.further not in operation:
             problems.append(f"{where}: the reference does not list it for the operation")
         if not entry.second:
-            if entry.some_requests not in entry.caveat:
-                problems.append(f"{where}: the caveat names no fact {entry.some_requests}")
-            found = registry.get(entry.some_requests)
+            if not entry.fact or not entry.caveat:
+                problems.append(f"{where}: an {entry.kind.value} entry names a fact and a caveat")
+            if entry.fact not in entry.caveat:
+                problems.append(f"{where}: the caveat names no fact {entry.fact}")
+            found = registry.get(entry.fact)
             if found is None:
-                problems.append(f"{where}: the registry has no fact {entry.some_requests}")
+                problems.append(f"{where}: the registry has no fact {entry.fact}")
             elif not found.verified:
-                problems.append(f"{where}: the fact {entry.some_requests} is not verified")
-            continue
+                problems.append(f"{where}: the fact {entry.fact} is not verified")
+            elif not _marks(found, entry):
+                problems.append(f"{where}: the fact {entry.fact} is not about {entry.further}")
+            if entry.kind is FurtherKind.DENY_ONLY and (
+                entry.asked_on is not AskedOn.THE_TARGET or entry.resource_type
+            ):
+                problems.append(f"{where}: a Deny of it is asked on the action's own places")
+            if entry.stops is not DenyStops.EVERY and (
+                entry.kind is not FurtherKind.DENY_ONLY or entry.action != "s3:DeleteObject"
+            ):
+                problems.append(f"{where}: only a deny-only entry of s3:DeleteObject is narrowed")
+            if entry.kind is FurtherKind.EXCEPTION:
+                continue
+        elif entry.fact or entry.caveat or entry.stops is not DenyStops.EVERY:
+            problems.append(f"{where}: a second permission rests on no fact and carries no caveat")
         own = set(_resource_types_of(entry.action) or ())
         types = _resource_types_of(entry.further)
         if entry.asked_on is AskedOn.THE_TARGET and types is not None and not own & set(types):

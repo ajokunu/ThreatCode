@@ -202,12 +202,16 @@ CHECK_KINDS: Mapping[str, tuple[CheckArgument, ...]] = MappingProxyType(
         "iam-no-action": (_ACTION,),
         "iam-resource": (_text("service"), _text("name"), _text("arn")),
         # The API operation is authorized by exactly these actions; with passed_to_service,
-        # its iam:PassRole entry names that service principal
+        # its iam:PassRole entry names that service principal; with further, the fact is
+        # about when those of the actions are needed (capabilities.FURTHER_ACTIONS)
         "iam-operation": (
             _text("service"),
             _text("operation"),
             CheckArgument("actions", "a list of at least one IAM action", _is_filled_text_list),
             CheckArgument("passed_to_service", "a service principal", _is_text, False),
+            CheckArgument(
+                "further", "a list of at least one of the actions", _is_filled_text_list, False
+            ),
         ),
         "managed-policy": (
             _text("name"),

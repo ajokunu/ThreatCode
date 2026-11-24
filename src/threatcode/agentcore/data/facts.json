@@ -1372,7 +1372,19 @@
      "arn": "arn:${Partition}:bedrock-agentcore:${Region}:${Account}:memory/${MemoryId}"
     }
    ],
-   "note": "Which data-plane reads count as reading what a memory holds is the catalog's decision (6B-5): memory.read counts GetEvent, ListEvents, GetMemoryRecord, ListMemoryRecords and RetrieveMemoryRecords. ListSessions and ListActors return the identifiers of sessions and actors, not what was said or stored, and are not counted; GetMemory reads the memory's configuration."
+   "note": "Which data-plane reads count as reading what a memory holds is the catalog's decision (6B-5): memory.read counts GetEvent, ListEvents, GetMemoryRecord, ListMemoryRecords and RetrieveMemoryRecords. ListSessions and ListActors are not counted: by their API reference pages (references), a session summary holds an actor id, a session id and a creation time, and an actor summary an actor id, not what was said or stored. GetMemory reads the memory's configuration.",
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/APIReference/API_ListSessions.html",
+     "evidence": "section Response Elements, sessionSummaries: \"The list of session summaries that match the specified criteria.\"; Response Syntax: actorId, createdAt, sessionId",
+     "checked": "2026-11-24"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/APIReference/API_ListActors.html",
+     "evidence": "section Response Elements, actorSummaries: \"The list of actor summaries.\"; Response Syntax: actorId",
+     "checked": "2026-11-24"
+    }
+   ]
   },
   {
    "id": "iam.agentcore.memory-ingestion",
@@ -1934,6 +1946,9 @@
      "actions": [
       "bedrock-agentcore:InvokeAgentRuntime",
       "bedrock-agentcore:InvokeAgentRuntimeForUser"
+     ],
+     "further": [
+      "bedrock-agentcore:InvokeAgentRuntimeForUser"
      ]
     }
    ],
@@ -1965,6 +1980,9 @@
      "actions": [
       "bedrock-agentcore:BatchCreateMemoryRecords",
       "bedrock-agentcore:UpdateMemoryRecordExpirySpecification"
+     ],
+     "further": [
+      "bedrock-agentcore:UpdateMemoryRecordExpirySpecification"
      ]
     },
     {
@@ -1973,6 +1991,9 @@
      "operation": "BatchUpdateMemoryRecords",
      "actions": [
       "bedrock-agentcore:BatchUpdateMemoryRecords",
+      "bedrock-agentcore:UpdateMemoryRecordExpirySpecification"
+     ],
+     "further": [
       "bedrock-agentcore:UpdateMemoryRecordExpirySpecification"
      ]
     }
@@ -1983,13 +2004,13 @@
    "claim": "sts:TagSession is needed beside sts:AssumeRole when the request passes session tags.",
    "status": "verified",
    "source": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_session-tags.html",
-   "evidence": "section Permissions required to add session tags, AssumeRole example: \"This action must be allowed before the user can pass session tags.\"",
+   "evidence": "session tags permissions section: \"In addition to the action that matches the API operation, you must have the following permissions-only action in your policy: sts:TagSession\"",
    "checked": "2026-11-24",
    "used_by": [
     "design 5: further actions of a counted action (capabilities.FURTHER_ACTIONS)",
     "capability sts.assume: sts:TagSession is not asked of the trust policy"
    ],
-   "note": "The page does not say whether a session that inherits transitive session tags from the calling session needs sts:TagSession in the next role's trust policy.",
+   "note": "A session that carries transitive session tags passes them on to the session of the role it assumes; the pages read do not say whether the trust policy of that role then has to allow sts:TagSession, and whether the agent's session carries any is not in a template or a plan. The caveat names that state.",
    "checks": [
     {
      "kind": "iam-operation",
@@ -2000,6 +2021,9 @@
       "sts:SetContext",
       "sts:SetSourceIdentity",
       "sts:TagSession"
+     ],
+     "further": [
+      "sts:TagSession"
      ]
     }
    ],
@@ -2007,6 +2031,16 @@
     {
      "source": "https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRole.html",
      "evidence": "section Description: \"Attach a policy to the user that allows the user to call AssumeRole (as long as the role's trust policy trusts the account).\"",
+     "checked": "2026-11-24"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRole.html",
+     "evidence": "section Description, Tags: \"An administrator must grant you the permissions necessary to pass session tags.\"",
+     "checked": "2026-11-24"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRole.html",
+     "evidence": "Tags.member.N: \"Additionally, if you used temporary credentials to perform this operation, the new session inherits any transitive session tags from the calling session.\"",
      "checked": "2026-11-24"
     }
    ]
@@ -2032,6 +2066,9 @@
       "sts:SetContext",
       "sts:SetSourceIdentity",
       "sts:TagSession"
+     ],
+     "further": [
+      "sts:SetContext"
      ]
     }
    ],
@@ -2075,6 +2112,12 @@
      "actions": [
       "s3-object-lambda:GetObject",
       "s3:GetObject",
+      "s3:GetObjectLegalHold",
+      "s3:GetObjectRetention",
+      "s3:GetObjectTagging",
+      "s3:GetObjectVersion"
+     ],
+     "further": [
       "s3:GetObjectLegalHold",
       "s3:GetObjectRetention",
       "s3:GetObjectTagging",
@@ -2128,13 +2171,19 @@
       "s3:PutObjectLegalHold",
       "s3:PutObjectRetention",
       "s3:PutObjectTagging"
+     ],
+     "further": [
+      "s3:PutObjectAcl",
+      "s3:PutObjectLegalHold",
+      "s3:PutObjectRetention",
+      "s3:PutObjectTagging"
      ]
     }
    ]
   },
   {
    "id": "iam.s3.delete-object-permissions",
-   "claim": "A DeleteObject request needs s3:BypassGovernanceRetention only to delete an object that governance mode of Object Lock protects; an explicit Deny of s3:DeleteObjectVersion in a bucket policy fails deletes of unversioned objects.",
+   "claim": "A DeleteObject request that names no version needs s3:DeleteObject; it needs s3:BypassGovernanceRetention only to delete an object that governance mode of Object Lock protects, and s3:DeleteObjectVersion only to delete a given version, but an explicit Deny of s3:DeleteObjectVersion in a bucket policy fails deletes of unversioned objects.",
    "status": "verified",
    "source": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html",
    "evidence": "section Object operations and permissions, row DeleteObject, s3:BypassGovernanceRetention: \"Required if you want to delete an object that's protected by governance mode\"",
@@ -2142,7 +2191,9 @@
    "used_by": [
     "design 5: further actions of a counted action (capabilities.FURTHER_ACTIONS)",
     "capability data.delete: s3:BypassGovernanceRetention is not asked for",
-    "the open point call-without-s3-deleteobjectversion"
+    "capability data.write: s3:DeleteObjectVersion is not asked for, a Deny of it is",
+    "the open point no-deny-of-s3-deleteobjectversion",
+    "the open point versioned-bucket-s3-deleteobjectversion"
    ],
    "references": [
     {
@@ -2156,12 +2207,17 @@
      "checked": "2026-11-24"
     },
     {
+     "source": "https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObject.html",
+     "evidence": "section DeleteObject, Permissions, s3:DeleteObjectVersion: \"To delete a specific version of an object from a versioning-enabled bucket, you must have the s3:DeleteObjectVersion permission.\"",
+     "checked": "2026-11-24"
+    },
+    {
      "source": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html",
      "evidence": "section Object operations and permissions, row DeleteObject, s3:DeleteObject: \"Required if you want to remove an object without specifying versionId in the request.\"",
      "checked": "2026-11-24"
     }
    ],
-   "note": "s3:DeleteObjectVersion stays a second permission because of the Deny: an action that is not asked for is not checked against a Deny.",
+   "note": "s3:DeleteObjectVersion is a further action of the third kind (capabilities.FurtherKind.DENY_ONLY): the role is not asked to hold it, and whether an explicit Deny of it applies is asked of the role's policies, its permissions boundary and the bucket policy. AWS's note shows that S3 checks s3:DeleteObjectVersion on a delete that names no version, and such a check is evaluated against every policy that applies to the request; the note names the bucket policy. It speaks of unversioned objects only, so a Deny that applies for certain takes the delete away only on a bucket the input shows to have never been versioned; on any other bucket the delete is conditional, under the open point versioned-bucket-s3-deleteobjectversion.",
    "checks": [
     {
      "kind": "iam-operation",
@@ -2171,6 +2227,10 @@
       "s3-object-lambda:DeleteObject",
       "s3:BypassGovernanceRetention",
       "s3:DeleteObject",
+      "s3:DeleteObjectVersion"
+     ],
+     "further": [
+      "s3:BypassGovernanceRetention",
       "s3:DeleteObjectVersion"
      ]
     }
@@ -2216,6 +2276,9 @@
       "s3:GetObjectRetention",
       "s3:GetObjectTagging",
       "s3:GetObjectVersion"
+     ],
+     "further": [
+      "s3-object-lambda:GetObject"
      ]
     },
     {
@@ -2229,6 +2292,9 @@
       "s3:PutObjectLegalHold",
       "s3:PutObjectRetention",
       "s3:PutObjectTagging"
+     ],
+     "further": [
+      "s3-object-lambda:PutObject"
      ]
     },
     {
@@ -2240,6 +2306,9 @@
       "s3:BypassGovernanceRetention",
       "s3:DeleteObject",
       "s3:DeleteObjectVersion"
+     ],
+     "further": [
+      "s3-object-lambda:DeleteObject"
      ]
     }
    ]
@@ -2285,6 +2354,9 @@
      "actions": [
       "dynamodb:GetItem",
       "dynamodb:ReadDataForReplication"
+     ],
+     "further": [
+      "dynamodb:ReadDataForReplication"
      ]
     },
     {
@@ -2294,6 +2366,9 @@
      "actions": [
       "dynamodb:ReadDataForReplication",
       "dynamodb:Scan"
+     ],
+     "further": [
+      "dynamodb:ReadDataForReplication"
      ]
     },
     {
@@ -2303,6 +2378,9 @@
      "actions": [
       "dynamodb:PutItem",
       "dynamodb:WriteDataForReplication"
+     ],
+     "further": [
+      "dynamodb:WriteDataForReplication"
      ]
     },
     {
@@ -2311,6 +2389,9 @@
      "operation": "DeleteItem",
      "actions": [
       "dynamodb:DeleteItem",
+      "dynamodb:WriteDataForReplication"
+     ],
+     "further": [
       "dynamodb:WriteDataForReplication"
      ]
     }
@@ -2340,11 +2421,16 @@
     },
     {
      "source": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_control-access_monitor.html",
-     "evidence": "same section: \"When you assume a role with another role, called role chaining, permissions for sts:SetSourceIdentity are required in both\" policies",
+     "evidence": "role chaining, same section: \"permissions for sts:SetSourceIdentity are required in both\" policies. \"Otherwise, the assume role operation will fail.\"",
+     "checked": "2026-11-24"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_control-access_monitor.html",
+     "evidence": "introduction: \"The value that is set persists when a role is used to assume another role\"",
      "checked": "2026-11-24"
     }
    ],
-   "note": "Whether the session of an agent's role carries a source identity is not in a template or a plan; where it does, a role it assumes has to allow sts:SetSourceIdentity in its trust policy as well.",
+   "note": "The page says when a chained session carries a source identity: once one is set, its value persists into the sessions of the roles the session assumes. Its sentence on role chaining is not qualified: it does not say that sts:SetSourceIdentity is required only where the chained session carries a source identity. That narrowing is the project's reading, from the sentence's place in the section on the permissions required to set a source identity, and the caveat names the state it rests on. Whether the session of an agent's role carries a source identity is not in a template or a plan.",
    "checks": [
     {
      "kind": "iam-operation",
@@ -2355,6 +2441,9 @@
       "sts:SetContext",
       "sts:SetSourceIdentity",
       "sts:TagSession"
+     ],
+     "further": [
+      "sts:SetSourceIdentity"
      ]
     }
    ]
@@ -2398,6 +2487,10 @@
       "ecr:BatchImportUpstreamImage",
       "ecr:CreateRepository",
       "ecr:TagResource"
+     ],
+     "further": [
+      "ecr:BatchImportUpstreamImage",
+      "ecr:CreateRepository"
      ]
     },
     {
@@ -2407,6 +2500,9 @@
      "actions": [
       "ecr:BatchImportUpstreamImage",
       "ecr:GetDownloadUrlForLayer"
+     ],
+     "further": [
+      "ecr:BatchImportUpstreamImage"
      ]
     },
     {
@@ -2454,6 +2550,9 @@
       "ecr:BatchGetImage",
       "ecr:BatchImportUpstreamImage",
       "ecr:CreateRepository",
+      "ecr:TagResource"
+     ],
+     "further": [
       "ecr:TagResource"
      ]
     },

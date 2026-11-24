@@ -1150,15 +1150,24 @@ class TestWhatCountsOnATarget:
             for p in capabilities.check_catalog()
         )
 
-    def test_the_open_points_are_three_and_one_per_second_permission(self) -> None:
+    def test_the_open_points_are_three_and_one_per_second_permission_and_deny_only(
+        self,
+    ) -> None:
         seconds = dict.fromkeys(
             item.further for item in capabilities.FURTHER_ACTIONS if item.second
+        )
+        denied = dict.fromkeys(
+            item.further
+            for item in capabilities.FURTHER_ACTIONS
+            if item.kind is capabilities.FurtherKind.DENY_ONLY
         )
         assert [item.id for item in ASSUMED] == [
             "unlisted-action-scoped-grant",
             "command-on-harness-arn",
             "update-without-pass-role",
             *(f"call-without-{further.replace(':', '-').lower()}" for further in seconds),
+            *(f"no-deny-of-{further.replace(':', '-').lower()}" for further in denied),
+            "versioned-bucket-s3-deleteobjectversion",
         ]
         for item in ASSUMED:
             assert item.text.endswith(".") and item.facts
