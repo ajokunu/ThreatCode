@@ -574,8 +574,6 @@
             "The action set is the one the BeyondTrust write-up found necessary. AWS's service reference agrees on iam:PassRole and the create action and lists fewer of the others, so a role may succeed with less than the catalog asks for. The condition key iam:PassedToService is not evaluated.",
             "The create action lists no resource type in the service reference. Allowed on * it is certain; allowed on a resource that covers the ARNs of what it creates, as BedrockAgentCoreFullAccess allows it, it is conditional (SCOPED_GRANT_OF_UNLISTED_ACTION).",
             "The last step is the command action, as the write-up lists it. Invoking the new runtime would run the caller's own image as the role too; the write-up's table does not list that, so InvokeAgentRuntime is not counted in its place.",
-            "The service reference also lists PassCapacityProvider for CreateAgentRuntime and CreateMemory and GetMemory for CreateHarness; they are not asked for, because they apply to some requests only (fact research.beyondtrust.new-resource-permissions).",
-            "The service reference also lists bedrock-agentcore:TagResource for the create operations; it is not asked for, because it applies when the request passes tags (fact iam.agentcore.operation-actions).",
             "The command is asked for on the runtime the new harness runs on, which the caller finds with GetAgentRuntime."
           ],
           "certainty": "conditional",

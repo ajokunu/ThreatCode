@@ -277,16 +277,31 @@ class TestActionSets:
         assert "aws.runtime.endpoint-authorization" in item.facts
 
     def test_memory_reads_and_writes_are_the_actions_the_registry_names(self) -> None:
-        claim = facts.fact("iam.agentcore.memory-actions").claim
-        reads = re.findall(r"[A-Z][A-Za-z]+", claim.split("written with")[0])
-        reads = [name for name in reads if name != "Memory"]
-        # The two list actions return identifiers, not content, and are not counted
+        """Read from the fact's checks, which the validators hold to the service reference.
+
+        The data-plane actions the fact checks as no writes are the reads; the two list
+        actions among them return identifiers, not content, and are not counted (review
+        Q2, finding 3: the claim once said that they read memory content).
+        """
+        fact = facts.fact("iam.agentcore.memory-actions")
+        annotated = {
+            str(check.get("action")).split(":", 1)[1]: tuple(check.get("annotations") or ())
+            for check in fact.checks
+            if check.kind == "iam-action"
+        }
+        reads = [
+            name
+            for name, marks in annotated.items()
+            if "IsDataPlane" in marks and "IsWrite" not in marks
+        ]
         listed = ("ListSessions", "ListActors")
         assert set(listed) <= set(reads)
+        assert "content" not in fact.claim
         counted = [name for name in reads if name not in listed]
-        assert list(_names(capabilities.capability("memory.read").needs[0])) == counted
+        assert sorted(_names(capabilities.capability("memory.read").needs[0])) == sorted(counted)
         writes = set(_names(capabilities.capability("memory.write").needs[0]))
         assert {"CreateEvent", "DeleteEvent", "IngestData"} <= writes
+        assert {name for name, marks in annotated.items() if "IsWrite" in marks} <= writes
         assert not writes & set(reads)
         for name in writes:
             entry = snapshots.iam_action(f"{AC}:{name}")

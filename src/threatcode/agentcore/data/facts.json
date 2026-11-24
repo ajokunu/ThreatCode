@@ -1213,10 +1213,10 @@
   },
   {
    "id": "iam.agentcore.memory-actions",
-   "claim": "Memory content is read with GetEvent, ListEvents, ListSessions, ListActors, GetMemoryRecord, ListMemoryRecords and RetrieveMemoryRecords and written with CreateEvent, DeleteEvent and the memory record batch actions, all on the memory resource type.",
+   "claim": "GetEvent, ListEvents, ListSessions, ListActors, GetMemoryRecord, ListMemoryRecords, RetrieveMemoryRecords, GetMemory, CreateEvent, DeleteEvent, DeleteMemoryRecord and the three memory record batch actions each apply to the memory resource type alone; AWS marks all but GetMemory as data-plane actions, and CreateEvent, DeleteEvent, DeleteMemoryRecord and the batch actions as writes.",
    "status": "verified",
    "source": "https://servicereference.us-east-1.amazonaws.com/v1/bedrock-agentcore/bedrock-agentcore.json",
-   "evidence": "Actions[ListEvents].Resources and the same field of the other twelve actions; Resources[memory].ARNFormats",
+   "evidence": "Actions[ListEvents].Resources and Annotations, and the same fields of the other thirteen actions; Resources[memory].ARNFormats",
    "checked": "2026-11-20",
    "used_by": [
     "design 5: capabilities memory.read and memory.write"
@@ -1227,6 +1227,9 @@
      "action": "bedrock-agentcore:GetEvent",
      "resources": [
       "memory"
+     ],
+     "annotations": [
+      "IsDataPlane"
      ]
     },
     {
@@ -1234,6 +1237,9 @@
      "action": "bedrock-agentcore:ListEvents",
      "resources": [
       "memory"
+     ],
+     "annotations": [
+      "IsDataPlane"
      ]
     },
     {
@@ -1241,6 +1247,9 @@
      "action": "bedrock-agentcore:ListSessions",
      "resources": [
       "memory"
+     ],
+     "annotations": [
+      "IsDataPlane"
      ]
     },
     {
@@ -1248,6 +1257,9 @@
      "action": "bedrock-agentcore:ListActors",
      "resources": [
       "memory"
+     ],
+     "annotations": [
+      "IsDataPlane"
      ]
     },
     {
@@ -1255,6 +1267,9 @@
      "action": "bedrock-agentcore:GetMemoryRecord",
      "resources": [
       "memory"
+     ],
+     "annotations": [
+      "IsDataPlane"
      ]
     },
     {
@@ -1262,6 +1277,9 @@
      "action": "bedrock-agentcore:ListMemoryRecords",
      "resources": [
       "memory"
+     ],
+     "annotations": [
+      "IsDataPlane"
      ]
     },
     {
@@ -1269,6 +1287,9 @@
      "action": "bedrock-agentcore:RetrieveMemoryRecords",
      "resources": [
       "memory"
+     ],
+     "annotations": [
+      "IsDataPlane"
      ]
     },
     {
@@ -1283,6 +1304,10 @@
      "action": "bedrock-agentcore:CreateEvent",
      "resources": [
       "memory"
+     ],
+     "annotations": [
+      "IsDataPlane",
+      "IsWrite"
      ]
     },
     {
@@ -1290,6 +1315,10 @@
      "action": "bedrock-agentcore:DeleteEvent",
      "resources": [
       "memory"
+     ],
+     "annotations": [
+      "IsDataPlane",
+      "IsWrite"
      ]
     },
     {
@@ -1297,6 +1326,10 @@
      "action": "bedrock-agentcore:DeleteMemoryRecord",
      "resources": [
       "memory"
+     ],
+     "annotations": [
+      "IsDataPlane",
+      "IsWrite"
      ]
     },
     {
@@ -1304,6 +1337,10 @@
      "action": "bedrock-agentcore:BatchCreateMemoryRecords",
      "resources": [
       "memory"
+     ],
+     "annotations": [
+      "IsDataPlane",
+      "IsWrite"
      ]
     },
     {
@@ -1311,6 +1348,10 @@
      "action": "bedrock-agentcore:BatchUpdateMemoryRecords",
      "resources": [
       "memory"
+     ],
+     "annotations": [
+      "IsDataPlane",
+      "IsWrite"
      ]
     },
     {
@@ -1318,6 +1359,10 @@
      "action": "bedrock-agentcore:BatchDeleteMemoryRecords",
      "resources": [
       "memory"
+     ],
+     "annotations": [
+      "IsDataPlane",
+      "IsWrite"
      ]
     },
     {
@@ -1326,7 +1371,8 @@
      "name": "memory",
      "arn": "arn:${Partition}:bedrock-agentcore:${Region}:${Account}:memory/${MemoryId}"
     }
-   ]
+   ],
+   "note": "Which data-plane reads count as reading what a memory holds is the catalog's decision (6B-5): memory.read counts GetEvent, ListEvents, GetMemoryRecord, ListMemoryRecords and RetrieveMemoryRecords. ListSessions and ListActors return the identifiers of sessions and actors, not what was said or stored, and are not counted; GetMemory reads the memory's configuration."
   },
   {
    "id": "iam.agentcore.memory-ingestion",
@@ -1346,7 +1392,7 @@
     "design 5: capability memory.write lists these next to the actions of iam.agentcore.memory-actions",
     "step 8: capability catalog"
    ],
-   "note": "Content ingested this way cannot be read back with GetEvent, ListEvents or ListSessions; it shows up as long-term memory records. BatchCreateMemoryRecords and BatchUpdateMemoryRecords are also authorized by UpdateMemoryRecordExpirySpecification.",
+   "note": "Content ingested this way is stored as no short-term event, so GetEvent and ListEvents do not return it; it shows up as long-term memory records. BatchCreateMemoryRecords and BatchUpdateMemoryRecords are also authorized by UpdateMemoryRecordExpirySpecification.",
    "checks": [
     {
      "kind": "iam-action",
@@ -1751,7 +1797,7 @@
     "design 5: capabilities iam.pass_role_create, interpreter.invoke and runtime.invoke",
     "step 8: capability catalog"
    ],
-   "note": "AWS lists every action a call can need; iam:PassRole applies when the request passes a role and TagResource when it passes tags. No operation stands behind InvokeAgentRuntimeCommandShell or the browser stream actions, so the reference says nothing about what else they need.",
+   "note": "AWS lists every action a call can need; iam:PassRole applies when the request passes a role; no source read says whether a create that passes no tags needs TagResource. No operation stands behind InvokeAgentRuntimeCommandShell or the browser stream actions, so the reference says nothing about what else they need.",
    "checks": [
     {
      "kind": "iam-operation",
@@ -1879,6 +1925,24 @@
    "used_by": [
     "design 5: further actions of a counted action (capabilities.FURTHER_ACTIONS)",
     "capability runtime.invoke: InvokeAgentRuntimeForUser is not asked for"
+   ],
+   "checks": [
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "InvokeAgentRuntime",
+     "actions": [
+      "bedrock-agentcore:InvokeAgentRuntime",
+      "bedrock-agentcore:InvokeAgentRuntimeForUser"
+     ]
+    }
+   ],
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/APIReference/API_InvokeAgentRuntime.html",
+     "evidence": "section InvokeAgentRuntime: \"To use this operation, you must have the bedrock-agentcore:InvokeAgentRuntime permission.\"",
+     "checked": "2026-11-24"
+    }
    ]
   },
   {
@@ -1892,7 +1956,27 @@
     "design 5: further actions of a counted action (capabilities.FURTHER_ACTIONS)",
     "memory record writes: UpdateMemoryRecordExpirySpecification is not asked for"
    ],
-   "note": "The same section says that a time-to-live is a deferred deletion by the service, so a principal that holds the further action with a record write can have records deleted."
+   "note": "The same section says that a time-to-live is a deferred deletion by the service, so a principal that holds the further action with a record write can have records deleted.",
+   "checks": [
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "BatchCreateMemoryRecords",
+     "actions": [
+      "bedrock-agentcore:BatchCreateMemoryRecords",
+      "bedrock-agentcore:UpdateMemoryRecordExpirySpecification"
+     ]
+    },
+    {
+     "kind": "iam-operation",
+     "service": "bedrock-agentcore",
+     "operation": "BatchUpdateMemoryRecords",
+     "actions": [
+      "bedrock-agentcore:BatchUpdateMemoryRecords",
+      "bedrock-agentcore:UpdateMemoryRecordExpirySpecification"
+     ]
+    }
+   ]
   },
   {
    "id": "iam.sts.session-tags",
@@ -1905,7 +1989,27 @@
     "design 5: further actions of a counted action (capabilities.FURTHER_ACTIONS)",
     "capability sts.assume: sts:TagSession is not asked of the trust policy"
    ],
-   "note": "The page does not say whether a session that inherits transitive session tags from the calling session needs sts:TagSession in the next role's trust policy."
+   "note": "The page does not say whether a session that inherits transitive session tags from the calling session needs sts:TagSession in the next role's trust policy.",
+   "checks": [
+    {
+     "kind": "iam-operation",
+     "service": "sts",
+     "operation": "AssumeRole",
+     "actions": [
+      "sts:AssumeRole",
+      "sts:SetContext",
+      "sts:SetSourceIdentity",
+      "sts:TagSession"
+     ]
+    }
+   ],
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRole.html",
+     "evidence": "section Description: \"Attach a policy to the user that allows the user to call AssumeRole (as long as the role's trust policy trusts the account).\"",
+     "checked": "2026-11-24"
+    }
+   ]
   },
   {
    "id": "iam.sts.set-context",
@@ -1917,6 +2021,26 @@
    "used_by": [
     "design 5: further actions of a counted action (capabilities.FURTHER_ACTIONS)",
     "capability sts.assume: sts:SetContext is not asked of the trust policy"
+   ],
+   "checks": [
+    {
+     "kind": "iam-operation",
+     "service": "sts",
+     "operation": "AssumeRole",
+     "actions": [
+      "sts:AssumeRole",
+      "sts:SetContext",
+      "sts:SetSourceIdentity",
+      "sts:TagSession"
+     ]
+    }
+   ],
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRole.html",
+     "evidence": "section Description: \"Attach a policy to the user that allows the user to call AssumeRole (as long as the role's trust policy trusts the account).\"",
+     "checked": "2026-11-24"
+    }
    ]
   },
   {
@@ -1942,27 +2066,71 @@
      "evidence": "section GetObject, Permissions: \"only the s3:GetObject permission is required. The s3:GetObjectVersion permission is not required in this scenario.\"",
      "checked": "2026-11-24"
     }
+   ],
+   "checks": [
+    {
+     "kind": "iam-operation",
+     "service": "s3",
+     "operation": "GetObject",
+     "actions": [
+      "s3-object-lambda:GetObject",
+      "s3:GetObject",
+      "s3:GetObjectLegalHold",
+      "s3:GetObjectRetention",
+      "s3:GetObjectTagging",
+      "s3:GetObjectVersion"
+     ]
+    }
    ]
   },
   {
    "id": "iam.s3.put-object-permissions",
-   "claim": "A PutObject request needs s3:PutObject; s3:PutObjectAcl and s3:PutObjectTagging are needed only when the request sets the object's ACL or its tags.",
+   "claim": "A PutObject request needs s3:PutObject; s3:PutObjectAcl, s3:PutObjectTagging, s3:PutObjectRetention and s3:PutObjectLegalHold are needed only when the request sets the object's ACL, its tags, an Object Lock retention configuration or an Object Lock legal hold.",
    "status": "verified",
    "source": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html",
-   "evidence": "section Object operations and permissions, row PutObject: s3:PutObjectAcl and s3:PutObjectTagging are \"(Conditionally required)\", each \"when you make a PutObject request\"",
+   "evidence": "section Object operations and permissions, row PutObject: \"(Required) s3:PutObject\", \"Required to put an object.\"",
    "checked": "2026-11-24",
    "used_by": [
     "design 5: further actions of a counted action (capabilities.FURTHER_ACTIONS)",
-    "capability data.write: s3:PutObjectAcl and s3:PutObjectTagging are not asked for"
+    "capability data.write: s3:PutObjectAcl, s3:PutObjectTagging, s3:PutObjectRetention and s3:PutObjectLegalHold are not asked for"
    ],
    "references": [
+    {
+     "source": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html",
+     "evidence": "same row: s3:PutObjectAcl and s3:PutObjectTagging are \"(Conditionally required)\", each \"when you make a PutObject request\"",
+     "checked": "2026-11-24"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html",
+     "evidence": "same row, s3:PutObjectRetention: \"Required if you want to set an Object Lock retention configuration on an object.\"",
+     "checked": "2026-11-24"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html",
+     "evidence": "same row, s3:PutObjectLegalHold: \"Required if you want to apply an Object Lock legal hold configuration to a specified object.\"",
+     "checked": "2026-11-24"
+    },
     {
      "source": "https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html",
      "evidence": "section PutObject, Permissions: \"The following permissions are required in your policies when your PutObject request includes specific headers.\"",
      "checked": "2026-11-24"
     }
    ],
-   "note": "The row names neither s3:PutObjectLegalHold nor s3:PutObjectRetention, which the service reference also lists for PutObject; they stay second permissions."
+   "checks": [
+    {
+     "kind": "iam-operation",
+     "service": "s3",
+     "operation": "PutObject",
+     "actions": [
+      "s3-object-lambda:PutObject",
+      "s3:PutObject",
+      "s3:PutObjectAcl",
+      "s3:PutObjectLegalHold",
+      "s3:PutObjectRetention",
+      "s3:PutObjectTagging"
+     ]
+    }
+   ]
   },
   {
    "id": "iam.s3.delete-object-permissions",
@@ -1986,9 +2154,27 @@
      "source": "https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObject.html",
      "evidence": "section DeleteObject, Permissions, Note on s3:DeleteObjectVersion: \"explicitly denied in your bucket policy, attempts to delete any unversioned objects result in a 403 Access Denied error\"",
      "checked": "2026-11-24"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html",
+     "evidence": "section Object operations and permissions, row DeleteObject, s3:DeleteObject: \"Required if you want to remove an object without specifying versionId in the request.\"",
+     "checked": "2026-11-24"
     }
    ],
-   "note": "s3:DeleteObjectVersion stays a second permission because of the Deny: an action that is not asked for is not checked against a Deny."
+   "note": "s3:DeleteObjectVersion stays a second permission because of the Deny: an action that is not asked for is not checked against a Deny.",
+   "checks": [
+    {
+     "kind": "iam-operation",
+     "service": "s3",
+     "operation": "DeleteObject",
+     "actions": [
+      "s3-object-lambda:DeleteObject",
+      "s3:BypassGovernanceRetention",
+      "s3:DeleteObject",
+      "s3:DeleteObjectVersion"
+     ]
+    }
+   ]
   },
   {
    "id": "iam.s3-object-lambda.access-points",
@@ -2011,28 +2197,291 @@
      "source": "https://docs.aws.amazon.com/service-authorization/latest/reference/list_s3-object-lambda.html",
      "evidence": "Actions table, rows GetObject, PutObject and DeleteObject: required resource type objectlambdaaccesspoint",
      "checked": "2026-11-24"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html",
+     "evidence": "section Object operations and permissions, rows GetObject, PutObject and DeleteObject: each requires the s3 action of the operation, and no s3-object-lambda action",
+     "checked": "2026-11-24"
+    }
+   ],
+   "checks": [
+    {
+     "kind": "iam-operation",
+     "service": "s3",
+     "operation": "GetObject",
+     "actions": [
+      "s3-object-lambda:GetObject",
+      "s3:GetObject",
+      "s3:GetObjectLegalHold",
+      "s3:GetObjectRetention",
+      "s3:GetObjectTagging",
+      "s3:GetObjectVersion"
+     ]
+    },
+    {
+     "kind": "iam-operation",
+     "service": "s3",
+     "operation": "PutObject",
+     "actions": [
+      "s3-object-lambda:PutObject",
+      "s3:PutObject",
+      "s3:PutObjectAcl",
+      "s3:PutObjectLegalHold",
+      "s3:PutObjectRetention",
+      "s3:PutObjectTagging"
+     ]
+    },
+    {
+     "kind": "iam-operation",
+     "service": "s3",
+     "operation": "DeleteObject",
+     "actions": [
+      "s3-object-lambda:DeleteObject",
+      "s3:BypassGovernanceRetention",
+      "s3:DeleteObject",
+      "s3:DeleteObjectVersion"
+     ]
     }
    ]
   },
   {
    "id": "iam.dynamodb.replication-permissions",
-   "claim": "dynamodb:ReadDataForReplication and dynamodb:WriteDataForReplication are the permissions that the replicas of a multi-account global table grant DynamoDB's replication service principal for cross-account replication.",
+   "claim": "A GetItem or Scan request of a table needs the action of the same name and a PutItem or DeleteItem request likewise; dynamodb:ReadDataForReplication and dynamodb:WriteDataForReplication are the permissions DynamoDB's replication service principal needs for cross-account replication of a multi-account global table.",
    "status": "verified",
    "source": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/globaltables_MA_security.html",
    "evidence": "section Service principal authorization for replication: \"The following service principal permissions are essential for cross-account replication\"",
    "checked": "2026-11-24",
    "used_by": [
     "design 5: further actions of a counted action (capabilities.FURTHER_ACTIONS)",
-    "the open points call-without-dynamodb-readdataforreplication and -writedataforreplication"
+    "capabilities data.read and data.write: the DynamoDB replication actions are not asked for"
    ],
    "references": [
+    {
+     "source": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/globaltables_MA_security.html",
+     "evidence": "same section: \"dynamodb:ReadDataForReplication grants the ability to read data for replication purposes.\"",
+     "checked": "2026-11-24"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/read-only-permissions-on-table-items.html",
+     "evidence": "\"The following permissions policy grants permissions for the GetItem, BatchGetItem, Scan, Query, and ConditionCheckItem DynamoDB actions only\"",
+     "checked": "2026-11-24"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/iam-policy-example-data-crud.html",
+     "evidence": "\"Use this policy if you need to allow your application to create, read, update, and delete data\"; it allows PutItem and DeleteItem, no replication action",
+     "checked": "2026-11-24"
+    },
     {
      "source": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/V2globaltables_MA_HowItWorks.html",
      "evidence": "section How DynamoDB global tables work: \"Customers must provide replication permissions to the DynamoDB global tables service principal in their resource policies.\"",
      "checked": "2026-11-24"
     }
    ],
-   "note": "The pages say who needs these actions, the replication service principal; they do not say whether a role's own GetItem, Scan, PutItem or DeleteItem does, so both stay second permissions."
+   "checks": [
+    {
+     "kind": "iam-operation",
+     "service": "dynamodb",
+     "operation": "GetItem",
+     "actions": [
+      "dynamodb:GetItem",
+      "dynamodb:ReadDataForReplication"
+     ]
+    },
+    {
+     "kind": "iam-operation",
+     "service": "dynamodb",
+     "operation": "Scan",
+     "actions": [
+      "dynamodb:ReadDataForReplication",
+      "dynamodb:Scan"
+     ]
+    },
+    {
+     "kind": "iam-operation",
+     "service": "dynamodb",
+     "operation": "PutItem",
+     "actions": [
+      "dynamodb:PutItem",
+      "dynamodb:WriteDataForReplication"
+     ]
+    },
+    {
+     "kind": "iam-operation",
+     "service": "dynamodb",
+     "operation": "DeleteItem",
+     "actions": [
+      "dynamodb:DeleteItem",
+      "dynamodb:WriteDataForReplication"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "iam.sts.source-identity",
+   "claim": "An AssumeRole request needs sts:AssumeRole; sts:SetSourceIdentity is needed when the request specifies a source identity, and a source identity set when a session began persists into every role that session assumes.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_control-access_monitor.html",
+   "evidence": "section Permissions required to set source identity: \"To specify a source identity, principals (IAM users and roles) must have permissions to sts:SetSourceIdentity.\"",
+   "checked": "2026-11-24",
+   "used_by": [
+    "design 5: further actions of a counted action (capabilities.FURTHER_ACTIONS)",
+    "capability sts.assume: sts:SetSourceIdentity is not asked of the trust policy"
+   ],
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRole.html",
+     "evidence": "section Description: \"Attach a policy to the user that allows the user to call AssumeRole (as long as the role's trust policy trusts the account).\"",
+     "checked": "2026-11-24"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRole.html",
+     "evidence": "section Request Parameters, SourceIdentity: \"The source identity value persists across chained role sessions.\"",
+     "checked": "2026-11-24"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp_control-access_monitor.html",
+     "evidence": "same section: \"When you assume a role with another role, called role chaining, permissions for sts:SetSourceIdentity are required in both\" policies",
+     "checked": "2026-11-24"
+    }
+   ],
+   "note": "Whether the session of an agent's role carries a source identity is not in a template or a plan; where it does, a role it assumes has to allow sts:SetSourceIdentity in its trust policy as well.",
+   "checks": [
+    {
+     "kind": "iam-operation",
+     "service": "sts",
+     "operation": "AssumeRole",
+     "actions": [
+      "sts:AssumeRole",
+      "sts:SetContext",
+      "sts:SetSourceIdentity",
+      "sts:TagSession"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "iam.ecr.pull-through-cache",
+   "claim": "An image pull needs ecr:GetAuthorizationToken, ecr:BatchGetImage and ecr:GetDownloadUrlForLayer; ecr:BatchImportUpstreamImage is needed to import an image from an upstream registry through a pull through cache rule, and ecr:CreateRepository only when the repository for the cached images does not exist yet.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/AmazonECR/latest/userguide/pull-through-cache-iam.html",
+   "evidence": "section IAM permissions required to sync an upstream registry: \"the following additional permissions are needed to use pull through cache rules effectively\"",
+   "checked": "2026-11-24",
+   "used_by": [
+    "design 5: further actions of a counted action (capabilities.FURTHER_ACTIONS)",
+    "capability image.pull: ecr:BatchImportUpstreamImage and ecr:CreateRepository are not asked for"
+   ],
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/AmazonECR/latest/userguide/security-iam-awsmanpol.html",
+     "evidence": "section AmazonEC2ContainerRegistryReadOnly: \"It also includes the ability to pull images from Amazon ECR with the Docker CLI.\"",
+     "checked": "2026-11-24"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/AmazonECR/latest/userguide/pull-through-cache-iam.html",
+     "evidence": "same section, ecr:BatchImportUpstreamImage: \"Grants permission to retrieve the external image and import it to your private registry.\"",
+     "checked": "2026-11-24"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/AmazonECR/latest/userguide/pull-through-cache-iam.html",
+     "evidence": "Important: \"The ecr-CreateRepository permission is only required if the repository storing the cached images doesn't already exist.\"",
+     "checked": "2026-11-24"
+    }
+   ],
+   "note": "The managed policy AmazonEC2ContainerRegistryReadOnly, as vendored, allows ecr:BatchGetImage and ecr:GetDownloadUrlForLayer and neither ecr:BatchImportUpstreamImage nor ecr:CreateRepository nor ecr:TagResource.",
+   "checks": [
+    {
+     "kind": "iam-operation",
+     "service": "ecr",
+     "operation": "BatchGetImage",
+     "actions": [
+      "ecr:BatchGetImage",
+      "ecr:BatchImportUpstreamImage",
+      "ecr:CreateRepository",
+      "ecr:TagResource"
+     ]
+    },
+    {
+     "kind": "iam-operation",
+     "service": "ecr",
+     "operation": "GetDownloadUrlForLayer",
+     "actions": [
+      "ecr:BatchImportUpstreamImage",
+      "ecr:GetDownloadUrlForLayer"
+     ]
+    },
+    {
+     "kind": "managed-policy",
+     "name": "AmazonEC2ContainerRegistryReadOnly",
+     "has_deny": false
+    }
+   ]
+  },
+  {
+   "id": "iam.ecr.creation-template-tags",
+   "claim": "AWS's pull-only managed policy grants permission to pull images, pull through cache imports included, and does not allow ecr:TagResource; the tags of a repository that Amazon ECR creates through a repository creation template are applied with the repository creation role that Amazon ECR assumes.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/AmazonECR/latest/userguide/security-iam-awsmanpol.html",
+   "evidence": "section AmazonEC2ContainerRegistryPullOnly: \"This policy grants permission to pull container images from Amazon ECR.\"",
+   "checked": "2026-11-24",
+   "used_by": [
+    "design 5: further actions of a counted action (capabilities.FURTHER_ACTIONS)",
+    "capability image.pull: ecr:TagResource is not asked for"
+   ],
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/AmazonECR/latest/userguide/security-iam-awsmanpol.html",
+     "evidence": "same section: \"If the registry is enabled for pull-through cache, it will also allow pulls to import an image from an upstream registry.\"",
+     "checked": "2026-11-24"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/AmazonECR/latest/userguide/repository-creation-templates.html",
+     "evidence": "section Repository creation role: \"an IAM role ARN that will be assumed by Amazon ECR when creating and configuring repositories\"",
+     "checked": "2026-11-24"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/AmazonECR/latest/userguide/repository-creation-templates.html",
+     "evidence": "same section: \"This role must be provided when using repository tags and/or KMS in the template\"",
+     "checked": "2026-11-24"
+    }
+   ],
+   "note": "The managed policy AmazonEC2ContainerRegistryPullOnly, as vendored, allows ecr:BatchGetImage, ecr:GetDownloadUrlForLayer and ecr:BatchImportUpstreamImage and neither ecr:TagResource nor ecr:CreateRepository. No page read says in one sentence which pulls need ecr:TagResource; this is the weakest of the exceptions.",
+   "checks": [
+    {
+     "kind": "iam-operation",
+     "service": "ecr",
+     "operation": "BatchGetImage",
+     "actions": [
+      "ecr:BatchGetImage",
+      "ecr:BatchImportUpstreamImage",
+      "ecr:CreateRepository",
+      "ecr:TagResource"
+     ]
+    },
+    {
+     "kind": "managed-policy",
+     "name": "AmazonEC2ContainerRegistryPullOnly",
+     "has_deny": false
+    }
+   ]
+  },
+  {
+   "id": "iam.agentcore.harness-managed-memory",
+   "claim": "A CreateHarness request that omits the memory configuration makes the service provision a managed memory for the harness.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/harness-memory.html",
+   "evidence": "section Managed memory: \"When you create a harness directly with the service API and omit the memory configuration, the service provisions managed memory.\"",
+   "checked": "2026-11-24",
+   "used_by": [
+    "the open points call-without-bedrock-agentcore-creatememory and -getmemory"
+   ],
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/bedrock-agentcore-control/latest/APIReference/API_CreateHarness.html",
+     "evidence": "section Request Body, memory: \"The AgentCore Memory configuration for persisting conversation context across sessions.\"",
+     "checked": "2026-11-24"
+    }
+   ],
+   "note": "So a CreateHarness request of the default kind involves a memory, and CreateMemory and GetMemory stay second permissions."
   },
   {
    "id": "iam.ecr.pull",
@@ -3490,7 +3939,7 @@
      "checked": "2026-11-21"
     }
    ],
-   "note": "AWS's service reference agrees on iam:PassRole and the create action for all four, and on CreateAgentRuntimeEndpoint for a runtime. It does not list CreateWorkloadIdentity or GetAgentRuntime, which the write-up found necessary, and it lists CreateMemory and GetMemory for CreateHarness, PassCapacityProvider for a runtime and TagResource for all, which apply to some requests only.",
+   "note": "AWS's service reference agrees on iam:PassRole and the create action for all four, and on CreateAgentRuntimeEndpoint for a runtime. It does not list CreateWorkloadIdentity or GetAgentRuntime, which the write-up found necessary, and it lists CreateMemory and GetMemory for CreateHarness, PassCapacityProvider for a runtime and TagResource for all; no source read shows that only some requests need them, so they are second permissions (capabilities.FURTHER_ACTIONS).",
    "checks": [
     {
      "kind": "iam-action",

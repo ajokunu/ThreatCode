@@ -294,7 +294,7 @@ The path holds when all of this is true:
 **Severity:** Low | **Resource:** `aws_bedrockagentcore_agent_runtime.analyst` | **Source:** path
 **MITRE ATT&CK:** T1530
 
-aws_bedrockagentcore_agent_runtime.analyst is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_dynamodb_table.orders, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.analyst -\> aws_dynamodb_table.orders: data.read \(access, conditional\), allowed by dynamodb:GetItem on * \(statement 1 of aws_iam_role_policy.analyst#policy\). It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show. The call is accepted without dynamodb:ReadDataForReplication. The service reference lists dynamodb:ReadDataForReplication for the operation GetItem and Scan as well. AWS's documentation names it as a permission of DynamoDB's replication service principal for a multi-account global table, and no source read says whether a role's own call needs it. The resource policy could not be read; it may deny the request. The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.
+aws_bedrockagentcore_agent_runtime.analyst is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_dynamodb_table.orders, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.analyst -\> aws_dynamodb_table.orders: data.read \(access, conditional\), allowed by dynamodb:GetItem on * \(statement 1 of aws_iam_role_policy.analyst#policy\). It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show. The resource policy could not be read; it may deny the request. The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.
 
 **Attack path** `2254632c9167` (conditional, 1 hop): `aws_bedrockagentcore_agent_runtime.analyst` -> `aws_dynamodb_table.orders`
 
@@ -305,7 +305,6 @@ aws_bedrockagentcore_agent_runtime.analyst is an agent and is taken to be prompt
 The path holds when all of this is true:
 
 - The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show. (`node:aws_iam_role.analyst#arn`)
-- The call is accepted without dynamodb:ReadDataForReplication. The service reference lists dynamodb:ReadDataForReplication for the operation GetItem and Scan as well. AWS's documentation names it as a permission of DynamoDB's replication service principal for a multi-account global table, and no source read says whether a role's own call needs it. (`call-without-dynamodb-readdataforreplication`)
 - The resource policy could not be read; it may deny the request. (`aws_dynamodb_resource_policy.orders#policy`)
 - The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show. (`node:aws_iam_role.analyst#name`)
 
@@ -377,7 +376,7 @@ The path holds when all of this is true:
 **Severity:** Low | **Resource:** `aws_bedrockagentcore_agent_runtime.reporter` | **Source:** path
 **MITRE ATT&CK:** T1530
 
-aws_bedrockagentcore_agent_runtime.reporter is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_dynamodb_table.orders, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.reporter -\> aws_dynamodb_table.orders: data.read \(access, conditional\), allowed by dynamodb:GetItem on * \(statement 1 of aws_iam_role_policy.reporter#policy\). It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show. The call is accepted without dynamodb:ReadDataForReplication. The service reference lists dynamodb:ReadDataForReplication for the operation GetItem and Scan as well. AWS's documentation names it as a permission of DynamoDB's replication service principal for a multi-account global table, and no source read says whether a role's own call needs it. The resource policy could not be read; it may deny the request. The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.
+aws_bedrockagentcore_agent_runtime.reporter is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_dynamodb_table.orders, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.reporter -\> aws_dynamodb_table.orders: data.read \(access, conditional\), allowed by dynamodb:GetItem on * \(statement 1 of aws_iam_role_policy.reporter#policy\). It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show. The resource policy could not be read; it may deny the request. The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.
 
 **Attack path** `46cd5f9f3879` (conditional, 1 hop): `aws_bedrockagentcore_agent_runtime.reporter` -> `aws_dynamodb_table.orders`
 
@@ -388,7 +387,6 @@ aws_bedrockagentcore_agent_runtime.reporter is an agent and is taken to be promp
 The path holds when all of this is true:
 
 - The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show. (`node:aws_iam_role.reporter#arn`)
-- The call is accepted without dynamodb:ReadDataForReplication. The service reference lists dynamodb:ReadDataForReplication for the operation GetItem and Scan as well. AWS's documentation names it as a permission of DynamoDB's replication service principal for a multi-account global table, and no source read says whether a role's own call needs it. (`call-without-dynamodb-readdataforreplication`)
 - The resource policy could not be read; it may deny the request. (`aws_dynamodb_resource_policy.orders#policy`)
 - The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show. (`node:aws_iam_role.reporter#name`)
 

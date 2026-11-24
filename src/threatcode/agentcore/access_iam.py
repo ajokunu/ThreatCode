@@ -1252,8 +1252,8 @@ class AllowSetAside:
     def text(self) -> str:
         said = (
             f"Statement {self.statement_index} of {self.policy} allows its actions only when "
-            f"{self.service} makes the call; a call made with the role's own credentials "
-            "does not meet its condition."
+            f"{self.service} makes the call; a call the agent makes directly does not meet "
+            "its condition."
         )
         if not self.assumptions:
             return said

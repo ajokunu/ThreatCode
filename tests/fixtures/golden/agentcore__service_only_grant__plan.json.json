@@ -64,7 +64,7 @@
             "service": "bedrock-agentcore.amazonaws.com",
             "sid": "ReadThroughAgentCore",
             "statement_index": 0,
-            "text": "Statement 0 of aws_iam_role_policy.courier#policy allows its actions only when bedrock-agentcore.amazonaws.com makes the call; a call made with the role's own credentials does not meet its condition. The policy is taken to be attached to the role: The value is known only after apply and reads aws_iam_role.courier; it is taken to be exactly the name of that resource, which a plan cannot show."
+            "text": "Statement 0 of aws_iam_role_policy.courier#policy allows its actions only when bedrock-agentcore.amazonaws.com makes the call; a call the agent makes directly does not meet its condition. The policy is taken to be attached to the role: The value is known only after apply and reads aws_iam_role.courier; it is taken to be exactly the name of that resource, which a plan cannot show."
           }
         ],
         "truncated": false

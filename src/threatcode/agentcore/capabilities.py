@@ -233,33 +233,20 @@ def _some(action: str, fact: str, caveat: str, *further: str) -> tuple[FurtherAc
     return tuple(FurtherAction(action, item, some_requests=fact, caveat=caveat) for item in further)
 
 
-_AC_TAGS = (
-    "The service reference also lists bedrock-agentcore:TagResource for the create "
-    "operations; it is not asked for, because it applies when the request passes tags "
-    "(fact iam.agentcore.operation-actions)."
-)
-_CREATE_EXTRAS = (
-    "The service reference also lists PassCapacityProvider for CreateAgentRuntime and "
-    "CreateMemory and GetMemory for CreateHarness; they are not asked for, because they "
-    "apply to some requests only (fact research.beyondtrust.new-resource-permissions)."
-)
-_ECR_EXTRAS = (
-    "The service reference also lists ecr:BatchImportUpstreamImage, ecr:CreateRepository "
-    "and ecr:TagResource for BatchGetImage, and ecr:BatchImportUpstreamImage for "
-    "GetDownloadUrlForLayer; they are not asked for, because an image is pulled with the "
-    "two actions after ecr:GetAuthorizationToken (fact iam.ecr.pull)."
-)
-_BEYONDTRUST = "research.beyondtrust.new-resource-permissions"
 _OPERATIONS = "iam.agentcore.operation-actions"
 _FOR_USER = "iam.agentcore.invoke-for-user"
 _EXPIRY = "iam.agentcore.record-expiry"
+_HARNESS_MEMORY = "iam.agentcore.harness-managed-memory"
 _SESSION_TAGS = "iam.sts.session-tags"
 _SET_CONTEXT = "iam.sts.set-context"
+_SOURCE_IDENTITY = "iam.sts.source-identity"
 _S3_GET = "iam.s3.get-object-permissions"
 _S3_PUT = "iam.s3.put-object-permissions"
 _S3_DELETE = "iam.s3.delete-object-permissions"
 _OBJECT_LAMBDA = "iam.s3-object-lambda.access-points"
 _REPLICATION = "iam.dynamodb.replication-permissions"
+_ECR_CACHE = "iam.ecr.pull-through-cache"
+_ECR_TAGS = "iam.ecr.creation-template-tags"
 
 _FOR_USER_CAVEAT = (
     f"The service reference also lists {_AC}:InvokeAgentRuntimeForUser for "
@@ -281,6 +268,13 @@ _SET_CONTEXT_CAVEAT = (
     "the trust policy, because only a request that sets context keys from a context "
     f"assertion needs it (fact {_SET_CONTEXT})."
 )
+_SOURCE_IDENTITY_CAVEAT = (
+    "The service reference also lists sts:SetSourceIdentity for AssumeRole; it is not "
+    "asked of the trust policy, because only a request that specifies a source identity "
+    "needs it. A session that already carries a source identity passes it on to the role "
+    "it assumes, which then has to allow sts:SetSourceIdentity as well, and whether the "
+    f"agent's session carries one is not in the input (fact {_SOURCE_IDENTITY})."
+)
 _S3_GET_CAVEAT = (
     "The service reference also lists s3:GetObjectVersion, s3:GetObjectTagging, "
     "s3:GetObjectLegalHold and s3:GetObjectRetention for GetObject; they are not asked "
@@ -289,9 +283,10 @@ _S3_GET_CAVEAT = (
     f"{_S3_GET})."
 )
 _S3_PUT_CAVEAT = (
-    "The service reference also lists s3:PutObjectAcl and s3:PutObjectTagging for "
-    "PutObject; they are not asked for, because only a request that sets the object's "
-    f"ACL or tags needs them (fact {_S3_PUT})."
+    "The service reference also lists s3:PutObjectAcl, s3:PutObjectTagging, "
+    "s3:PutObjectRetention and s3:PutObjectLegalHold for PutObject; they are not asked "
+    "for, because only a request that sets the object's ACL, its tags, an Object Lock "
+    f"retention configuration or an Object Lock legal hold needs them (fact {_S3_PUT})."
 )
 _S3_DELETE_CAVEAT = (
     "The service reference also lists s3:BypassGovernanceRetention for DeleteObject; it "
@@ -303,32 +298,76 @@ _OBJECT_LAMBDA_CAVEAT = (
     "GetObject, PutObject and DeleteObject; it is not asked for, because only a request "
     f"through an Object Lambda Access Point needs it (fact {_OBJECT_LAMBDA})."
 )
+_REPLICATION_CAVEAT = (
+    "The service reference also lists dynamodb:ReadDataForReplication for GetItem and "
+    "Scan and dynamodb:WriteDataForReplication for PutItem and DeleteItem; they are not "
+    "asked for, because AWS's example policies for reading and writing items allow "
+    "neither and AWS names them as the permissions of DynamoDB's replication service "
+    f"principal for a multi-account global table (fact {_REPLICATION})."
+)
+_ECR_CACHE_CAVEAT = (
+    "The service reference also lists ecr:BatchImportUpstreamImage for BatchGetImage and "
+    "GetDownloadUrlForLayer, and ecr:CreateRepository for BatchGetImage; they are not "
+    "asked for, because only a pull through a pull through cache rule needs them, and "
+    "ecr:CreateRepository only while the repository for the cached images does not exist "
+    f"(fact {_ECR_CACHE})."
+)
+_ECR_TAGS_CAVEAT = (
+    "The service reference also lists ecr:TagResource for BatchGetImage; it is not asked "
+    "for, because AWS's pull-only managed policy does not allow it and the tags of a "
+    "repository that a pull through cache creates are applied with the repository "
+    f"creation role Amazon ECR assumes (fact {_ECR_TAGS})."
+)
+
+# The resource type each create operation makes: what its TagResource is asked on
+_CREATED_TYPES = (
+    ("CreateAgentRuntime", "runtime"),
+    ("CreateAgentRuntimeEndpoint", "runtime-endpoint"),
+    ("CreateWorkloadIdentity", "workload-identity"),
+    ("CreateHarness", "harness"),
+    ("CreateCodeInterpreter", "code-interpreter-custom"),
+    ("CreateBrowser", "browser-custom"),
+)
 
 FURTHER_ACTIONS: tuple[FurtherAction, ...] = (
     # Second permissions: no sentence of AWS's documentation read shows that only some
     # requests need them (docs/agentcore.md, "Known limits")
-    *_second(
-        f"{_AC}:UpdateAgentRuntime",
-        f"{_AC}:PassCapacityProvider",
-        on=AskedOn.ITS_OWN_TYPE,
-        type_=f"{_AC}:capacity-provider",
+    *(
+        item
+        for written in ("UpdateAgentRuntime", "CreateAgentRuntime")
+        for item in _second(
+            f"{_AC}:{written}",
+            f"{_AC}:PassCapacityProvider",
+            on=AskedOn.ITS_OWN_TYPE,
+            type_=f"{_AC}:capacity-provider",
+        )
     ),
     *_second(f"{_AC}:UpdateGateway", f"{_AC}:CreateGateway", on=AskedOn.ANY_RESOURCE),
     *_second(f"{_AC}:CreateGatewayTarget", f"{_AC}:SynchronizeGatewayTargets"),
     *_second(f"{_AC}:UpdateGatewayTarget", f"{_AC}:SynchronizeGatewayTargets"),
-    *_second("sts:AssumeRole", "sts:SetSourceIdentity"),
-    *_second("s3:PutObject", "s3:PutObjectLegalHold", "s3:PutObjectRetention"),
+    # A request that omits the memory configuration provisions a managed memory (fact
+    # iam.agentcore.harness-managed-memory)
+    *_second(f"{_AC}:CreateHarness", f"{_AC}:CreateMemory", on=AskedOn.ANY_RESOURCE),
+    *_second(
+        f"{_AC}:CreateHarness", f"{_AC}:GetMemory", on=AskedOn.ITS_OWN_TYPE, type_=f"{_AC}:memory"
+    ),
+    # The create operations: no page read says which of their requests need TagResource
+    *(
+        item
+        for created, type_ in _CREATED_TYPES
+        for item in _second(
+            f"{_AC}:{created}",
+            f"{_AC}:TagResource",
+            on=AskedOn.ITS_OWN_TYPE,
+            type_=f"{_AC}:{type_}",
+        )
+    ),
     # Needed only to delete a given version, but an explicit Deny of it in a bucket
     # policy fails deletes of unversioned objects too, and an exception is never asked
     # of a policy (fact iam.s3.delete-object-permissions, note)
     *_second("s3:DeleteObject", "s3:DeleteObjectVersion"),
-    # AWS says who needs them, DynamoDB's replication service principal, and not whether
-    # a role's own call does
-    *_second("dynamodb:GetItem", "dynamodb:ReadDataForReplication"),
-    *_second("dynamodb:Scan", "dynamodb:ReadDataForReplication"),
-    *_second("dynamodb:PutItem", "dynamodb:WriteDataForReplication"),
-    *_second("dynamodb:DeleteItem", "dynamodb:WriteDataForReplication"),
-    # Needed for some requests only, by a recorded fact
+    # Needed for some requests only, by a recorded fact (the fact names the operation in
+    # an iam-operation check, and its evidence quotes AWS's documentation)
     *_some(
         f"{_AC}:InvokeAgentRuntime", _FOR_USER, _FOR_USER_CAVEAT, f"{_AC}:InvokeAgentRuntimeForUser"
     ),
@@ -344,6 +383,7 @@ FURTHER_ACTIONS: tuple[FurtherAction, ...] = (
     ),
     *_some("sts:AssumeRole", _SESSION_TAGS, _SESSION_TAGS_CAVEAT, "sts:TagSession"),
     *_some("sts:AssumeRole", _SET_CONTEXT, _SET_CONTEXT_CAVEAT, "sts:SetContext"),
+    *_some("sts:AssumeRole", _SOURCE_IDENTITY, _SOURCE_IDENTITY_CAVEAT, "sts:SetSourceIdentity"),
     *_some(
         "s3:GetObject",
         _S3_GET,
@@ -353,7 +393,15 @@ FURTHER_ACTIONS: tuple[FurtherAction, ...] = (
         "s3:GetObjectTagging",
         "s3:GetObjectVersion",
     ),
-    *_some("s3:PutObject", _S3_PUT, _S3_PUT_CAVEAT, "s3:PutObjectAcl", "s3:PutObjectTagging"),
+    *_some(
+        "s3:PutObject",
+        _S3_PUT,
+        _S3_PUT_CAVEAT,
+        "s3:PutObjectAcl",
+        "s3:PutObjectLegalHold",
+        "s3:PutObjectRetention",
+        "s3:PutObjectTagging",
+    ),
     *_some("s3:DeleteObject", _S3_DELETE, _S3_DELETE_CAVEAT, "s3:BypassGovernanceRetention"),
     *(
         item
@@ -362,38 +410,36 @@ FURTHER_ACTIONS: tuple[FurtherAction, ...] = (
             f"s3:{name}", _OBJECT_LAMBDA, _OBJECT_LAMBDA_CAVEAT, f"s3-object-lambda:{name}"
         )
     ),
-    *_some(
-        f"{_AC}:CreateAgentRuntime", _BEYONDTRUST, _CREATE_EXTRAS, f"{_AC}:PassCapacityProvider"
-    ),
-    *_some(
-        f"{_AC}:CreateHarness",
-        _BEYONDTRUST,
-        _CREATE_EXTRAS,
-        f"{_AC}:CreateMemory",
-        f"{_AC}:GetMemory",
+    *(
+        item
+        for read in ("GetItem", "Scan")
+        for item in _some(
+            f"dynamodb:{read}",
+            _REPLICATION,
+            _REPLICATION_CAVEAT,
+            "dynamodb:ReadDataForReplication",
+        )
     ),
     *(
         item
-        for created in (
-            "CreateAgentRuntime",
-            "CreateAgentRuntimeEndpoint",
-            "CreateWorkloadIdentity",
-            "CreateHarness",
-            "CreateCodeInterpreter",
-            "CreateBrowser",
+        for written in ("PutItem", "DeleteItem")
+        for item in _some(
+            f"dynamodb:{written}",
+            _REPLICATION,
+            _REPLICATION_CAVEAT,
+            "dynamodb:WriteDataForReplication",
         )
-        for item in _some(f"{_AC}:{created}", _OPERATIONS, _AC_TAGS, f"{_AC}:TagResource")
     ),
     *_some(
         "ecr:BatchGetImage",
-        "iam.ecr.pull",
-        _ECR_EXTRAS,
+        _ECR_CACHE,
+        _ECR_CACHE_CAVEAT,
         "ecr:BatchImportUpstreamImage",
         "ecr:CreateRepository",
-        "ecr:TagResource",
     ),
+    *_some("ecr:BatchGetImage", _ECR_TAGS, _ECR_TAGS_CAVEAT, "ecr:TagResource"),
     *_some(
-        "ecr:GetDownloadUrlForLayer", "iam.ecr.pull", _ECR_EXTRAS, "ecr:BatchImportUpstreamImage"
+        "ecr:GetDownloadUrlForLayer", _ECR_CACHE, _ECR_CACHE_CAVEAT, "ecr:BatchImportUpstreamImage"
     ),
 )
 """For every action a capability counts, each further action the vendored service
@@ -401,6 +447,11 @@ reference lists for its operation that the capability does not ask for itself
 (``check_catalog`` holds the table to the reference): a second permission, or an
 action a recorded fact shows to be needed for some requests only."""
 
+
+_HARNESS_MEMORY_BECAUSE = (
+    "AWS's documentation says that a CreateHarness request that omits the memory "
+    "configuration makes the service provision a managed memory."
+)
 
 _WITHOUT_BECAUSE: Mapping[str, tuple[str, str]] = MappingProxyType(
     {
@@ -410,18 +461,8 @@ _WITHOUT_BECAUSE: Mapping[str, tuple[str, str]] = MappingProxyType(
             "objects fail.",
             _S3_DELETE,
         ),
-        "dynamodb:ReadDataForReplication": (
-            "AWS's documentation names it as a permission of DynamoDB's replication service "
-            "principal for a multi-account global table, and no source read says whether a "
-            "role's own call needs it.",
-            _REPLICATION,
-        ),
-        "dynamodb:WriteDataForReplication": (
-            "AWS's documentation names it as a permission of DynamoDB's replication service "
-            "principal for a multi-account global table, and no source read says whether a "
-            "role's own call needs it.",
-            _REPLICATION,
-        ),
+        f"{_AC}:CreateMemory": (_HARNESS_MEMORY_BECAUSE, _HARNESS_MEMORY),
+        f"{_AC}:GetMemory": (_HARNESS_MEMORY_BECAUSE, _HARNESS_MEMORY),
     }
 )
 """For a second permission that AWS's documentation does speak of: why it is asked for

@@ -1194,7 +1194,8 @@
         "metadata": {
           "capability": "image.pull",
           "caveats": [
-            "The service reference also lists ecr:BatchImportUpstreamImage, ecr:CreateRepository and ecr:TagResource for BatchGetImage, and ecr:BatchImportUpstreamImage for GetDownloadUrlForLayer; they are not asked for, because an image is pulled with the two actions after ecr:GetAuthorizationToken (fact iam.ecr.pull)."
+            "The service reference also lists ecr:BatchImportUpstreamImage for BatchGetImage and GetDownloadUrlForLayer, and ecr:CreateRepository for BatchGetImage; they are not asked for, because only a pull through a pull through cache rule needs them, and ecr:CreateRepository only while the repository for the cached images does not exist (fact iam.ecr.pull-through-cache).",
+            "The service reference also lists ecr:TagResource for BatchGetImage; it is not asked for, because AWS's pull-only managed policy does not allow it and the tags of a repository that a pull through cache creates are applied with the repository creation role Amazon ECR assumes (fact iam.ecr.creation-template-tags)."
           ],
           "certainty": "conditional",
           "facts": [
@@ -1784,7 +1785,8 @@
         "metadata": {
           "capability": "image.pull",
           "caveats": [
-            "The service reference also lists ecr:BatchImportUpstreamImage, ecr:CreateRepository and ecr:TagResource for BatchGetImage, and ecr:BatchImportUpstreamImage for GetDownloadUrlForLayer; they are not asked for, because an image is pulled with the two actions after ecr:GetAuthorizationToken (fact iam.ecr.pull)."
+            "The service reference also lists ecr:BatchImportUpstreamImage for BatchGetImage and GetDownloadUrlForLayer, and ecr:CreateRepository for BatchGetImage; they are not asked for, because only a pull through a pull through cache rule needs them, and ecr:CreateRepository only while the repository for the cached images does not exist (fact iam.ecr.pull-through-cache).",
+            "The service reference also lists ecr:TagResource for BatchGetImage; it is not asked for, because AWS's pull-only managed policy does not allow it and the tags of a repository that a pull through cache creates are applied with the repository creation role Amazon ECR assumes (fact iam.ecr.creation-template-tags)."
           ],
           "certainty": "conditional",
           "facts": [
@@ -2087,7 +2089,8 @@
           ],
           "capability": "image.pull",
           "caveats": [
-            "The service reference also lists ecr:BatchImportUpstreamImage, ecr:CreateRepository and ecr:TagResource for BatchGetImage, and ecr:BatchImportUpstreamImage for GetDownloadUrlForLayer; they are not asked for, because an image is pulled with the two actions after ecr:GetAuthorizationToken (fact iam.ecr.pull)."
+            "The service reference also lists ecr:BatchImportUpstreamImage for BatchGetImage and GetDownloadUrlForLayer, and ecr:CreateRepository for BatchGetImage; they are not asked for, because only a pull through a pull through cache rule needs them, and ecr:CreateRepository only while the repository for the cached images does not exist (fact iam.ecr.pull-through-cache).",
+            "The service reference also lists ecr:TagResource for BatchGetImage; it is not asked for, because AWS's pull-only managed policy does not allow it and the tags of a repository that a pull through cache creates are applied with the repository creation role Amazon ECR assumes (fact iam.ecr.creation-template-tags)."
           ],
           "certainty": "conditional",
           "evidence": [

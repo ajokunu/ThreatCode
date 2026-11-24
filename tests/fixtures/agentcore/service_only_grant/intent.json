@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "fixture": "service_only_grant",
-  "purpose": "One agent with its own role, whose only grant for reading data is s3:GetObject on every resource under a condition that aws:CalledViaLast equals bedrock-agentcore.amazonaws.com. AWS sets that key only when a service makes the call for the role, so a call the agent makes with the role's own credentials gets nothing from the statement. A correct analysis reports no path and no role-level finding for it, and lists the statement under set_aside in the agent's blast radius with the capability data.read it would have given.",
+  "purpose": "One agent with its own role, whose only grant for reading data is s3:GetObject on every resource under a condition that aws:CalledViaLast equals bedrock-agentcore.amazonaws.com. AWS sets that key only when a service makes the call, so a call the agent makes directly gets nothing from the statement; a service the agent can drive may still use it on the agent's behalf. A correct analysis reports no path and no role-level finding for it, and lists the statement under set_aside in the agent's blast radius with the capability data.read it would have given.",
   "mirrors": [
     "aws.iam.called-via-absent-on-direct-calls"
   ],
@@ -51,7 +51,7 @@
   "must_not_report": [
     {
       "what": "a path from the agent to the reports bucket",
-      "why": "the only statement that allows s3:GetObject requires aws:CalledViaLast to equal bedrock-agentcore.amazonaws.com, and that key is absent when the agent calls S3 with the role's own credentials, so the statement allows the agent nothing",
+      "why": "the only statement that allows s3:GetObject requires aws:CalledViaLast to equal bedrock-agentcore.amazonaws.com, and that key is absent when the agent calls S3 directly, so the statement allows a call the agent makes itself nothing",
       "entry": "courier_runtime",
       "target": "reports_bucket",
       "capability": "data.read",

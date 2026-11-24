@@ -275,7 +275,8 @@ It mirrors no published source; it is a control for the rule that a Deny of a re
 
 One agent with its own role, whose only grant for reading data is `s3:GetObject` on every resource under `StringEquals` on `aws:CalledViaLast` with the value `bedrock-agentcore.amazonaws.com`.
 A bucket that is not the agent's own stands beside it.
-AWS sets that key only when a service makes the call for the role, so a call the agent makes with the role's own credentials gets nothing from the statement.
+AWS sets that key only when a service makes the call, so a call the agent makes directly gets nothing from the statement.
+A call the service makes on the agent's behalf uses the role's credentials too and does meet it, so an agent that can drive that service may reach what the statement allows through what the service does for it.
 It must produce the condition that the runtime is public.
 It must not produce a path, a role-level finding for the grant on `*`, or an assumption that names the condition.
 The agent's blast-radius block lists the statement under `set_aside`, with the capability `data.read` it would have given; `tests/test_agentcore/test_access_service_only_output.py` holds that in every form.

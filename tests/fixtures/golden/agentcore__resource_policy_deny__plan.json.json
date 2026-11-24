@@ -1074,14 +1074,15 @@
       },
       {
         "confidence": 0.6,
-        "description": "aws_bedrockagentcore_agent_runtime.analyst is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_dynamodb_table.orders, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.analyst -> aws_dynamodb_table.orders: data.read (access, conditional), allowed by dynamodb:GetItem on * (statement 1 of aws_iam_role_policy.analyst#policy). It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show. The call is accepted without dynamodb:ReadDataForReplication. The service reference lists dynamodb:ReadDataForReplication for the operation GetItem and Scan as well. AWS's documentation names it as a permission of DynamoDB's replication service principal for a multi-account global table, and no source read says whether a role's own call needs it. The resource policy could not be read; it may deny the request. The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.",
+        "description": "aws_bedrockagentcore_agent_runtime.analyst is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_dynamodb_table.orders, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.analyst -> aws_dynamodb_table.orders: data.read (access, conditional), allowed by dynamodb:GetItem on * (statement 1 of aws_iam_role_policy.analyst#policy). It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show. The resource policy could not be read; it may deny the request. The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.",
         "id": "2254632c9167",
         "metadata": {
           "capability": "data.read",
           "caveats": [
             "For S3 the action is asked for on the objects of the bucket, not on the bucket ARN; data encrypted with a customer managed key also needs kms:Decrypt.",
             "The service reference also lists s3:GetObjectVersion, s3:GetObjectTagging, s3:GetObjectLegalHold and s3:GetObjectRetention for GetObject; they are not asked for, because a read of the current version needs s3:GetObject alone and they are needed only to read a given version, the tag-set or the Object Lock status (fact iam.s3.get-object-permissions).",
-            "The service reference also lists the s3-object-lambda action of the same name for GetObject, PutObject and DeleteObject; it is not asked for, because only a request through an Object Lambda Access Point needs it (fact iam.s3-object-lambda.access-points)."
+            "The service reference also lists the s3-object-lambda action of the same name for GetObject, PutObject and DeleteObject; it is not asked for, because only a request through an Object Lambda Access Point needs it (fact iam.s3-object-lambda.access-points).",
+            "The service reference also lists dynamodb:ReadDataForReplication for GetItem and Scan and dynamodb:WriteDataForReplication for PutItem and DeleteItem; they are not asked for, because AWS's example policies for reading and writing items allow neither and AWS names them as the permissions of DynamoDB's replication service principal for a multi-account global table (fact iam.dynamodb.replication-permissions)."
           ],
           "certainty": "conditional",
           "facts": [
@@ -1119,11 +1120,6 @@
                   "kind": "computed_read",
                   "subject": "node:aws_iam_role.analyst#arn",
                   "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show."
-                },
-                {
-                  "kind": "open_question",
-                  "subject": "call-without-dynamodb-readdataforreplication",
-                  "text": "The call is accepted without dynamodb:ReadDataForReplication. The service reference lists dynamodb:ReadDataForReplication for the operation GetItem and Scan as well. AWS's documentation names it as a permission of DynamoDB's replication service principal for a multi-account global table, and no source read says whether a role's own call needs it."
                 },
                 {
                   "kind": "limited_by",
@@ -1173,7 +1169,8 @@
         "metadata": {
           "capability": "image.pull",
           "caveats": [
-            "The service reference also lists ecr:BatchImportUpstreamImage, ecr:CreateRepository and ecr:TagResource for BatchGetImage, and ecr:BatchImportUpstreamImage for GetDownloadUrlForLayer; they are not asked for, because an image is pulled with the two actions after ecr:GetAuthorizationToken (fact iam.ecr.pull)."
+            "The service reference also lists ecr:BatchImportUpstreamImage for BatchGetImage and GetDownloadUrlForLayer, and ecr:CreateRepository for BatchGetImage; they are not asked for, because only a pull through a pull through cache rule needs them, and ecr:CreateRepository only while the repository for the cached images does not exist (fact iam.ecr.pull-through-cache).",
+            "The service reference also lists ecr:TagResource for BatchGetImage; it is not asked for, because AWS's pull-only managed policy does not allow it and the tags of a repository that a pull through cache creates are applied with the repository creation role Amazon ECR assumes (fact iam.ecr.creation-template-tags)."
           ],
           "certainty": "conditional",
           "facts": [
@@ -1293,7 +1290,8 @@
           "caveats": [
             "For S3 the action is asked for on the objects of the bucket, not on the bucket ARN; data encrypted with a customer managed key also needs kms:Decrypt.",
             "The service reference also lists s3:GetObjectVersion, s3:GetObjectTagging, s3:GetObjectLegalHold and s3:GetObjectRetention for GetObject; they are not asked for, because a read of the current version needs s3:GetObject alone and they are needed only to read a given version, the tag-set or the Object Lock status (fact iam.s3.get-object-permissions).",
-            "The service reference also lists the s3-object-lambda action of the same name for GetObject, PutObject and DeleteObject; it is not asked for, because only a request through an Object Lambda Access Point needs it (fact iam.s3-object-lambda.access-points)."
+            "The service reference also lists the s3-object-lambda action of the same name for GetObject, PutObject and DeleteObject; it is not asked for, because only a request through an Object Lambda Access Point needs it (fact iam.s3-object-lambda.access-points).",
+            "The service reference also lists dynamodb:ReadDataForReplication for GetItem and Scan and dynamodb:WriteDataForReplication for PutItem and DeleteItem; they are not asked for, because AWS's example policies for reading and writing items allow neither and AWS names them as the permissions of DynamoDB's replication service principal for a multi-account global table (fact iam.dynamodb.replication-permissions)."
           ],
           "certainty": "conditional",
           "facts": [
@@ -1382,7 +1380,8 @@
           "caveats": [
             "For S3 the action is asked for on the objects of the bucket, not on the bucket ARN; data encrypted with a customer managed key also needs kms:Decrypt.",
             "The service reference also lists s3:GetObjectVersion, s3:GetObjectTagging, s3:GetObjectLegalHold and s3:GetObjectRetention for GetObject; they are not asked for, because a read of the current version needs s3:GetObject alone and they are needed only to read a given version, the tag-set or the Object Lock status (fact iam.s3.get-object-permissions).",
-            "The service reference also lists the s3-object-lambda action of the same name for GetObject, PutObject and DeleteObject; it is not asked for, because only a request through an Object Lambda Access Point needs it (fact iam.s3-object-lambda.access-points)."
+            "The service reference also lists the s3-object-lambda action of the same name for GetObject, PutObject and DeleteObject; it is not asked for, because only a request through an Object Lambda Access Point needs it (fact iam.s3-object-lambda.access-points).",
+            "The service reference also lists dynamodb:ReadDataForReplication for GetItem and Scan and dynamodb:WriteDataForReplication for PutItem and DeleteItem; they are not asked for, because AWS's example policies for reading and writing items allow neither and AWS names them as the permissions of DynamoDB's replication service principal for a multi-account global table (fact iam.dynamodb.replication-permissions)."
           ],
           "certainty": "conditional",
           "facts": [
@@ -1547,14 +1546,15 @@
       },
       {
         "confidence": 0.6,
-        "description": "aws_bedrockagentcore_agent_runtime.reporter is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_dynamodb_table.orders, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.reporter -> aws_dynamodb_table.orders: data.read (access, conditional), allowed by dynamodb:GetItem on * (statement 1 of aws_iam_role_policy.reporter#policy). It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show. The call is accepted without dynamodb:ReadDataForReplication. The service reference lists dynamodb:ReadDataForReplication for the operation GetItem and Scan as well. AWS's documentation names it as a permission of DynamoDB's replication service principal for a multi-account global table, and no source read says whether a role's own call needs it. The resource policy could not be read; it may deny the request. The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.",
+        "description": "aws_bedrockagentcore_agent_runtime.reporter is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_dynamodb_table.orders, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.reporter -> aws_dynamodb_table.orders: data.read (access, conditional), allowed by dynamodb:GetItem on * (statement 1 of aws_iam_role_policy.reporter#policy). It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show. The resource policy could not be read; it may deny the request. The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.",
         "id": "46cd5f9f3879",
         "metadata": {
           "capability": "data.read",
           "caveats": [
             "For S3 the action is asked for on the objects of the bucket, not on the bucket ARN; data encrypted with a customer managed key also needs kms:Decrypt.",
             "The service reference also lists s3:GetObjectVersion, s3:GetObjectTagging, s3:GetObjectLegalHold and s3:GetObjectRetention for GetObject; they are not asked for, because a read of the current version needs s3:GetObject alone and they are needed only to read a given version, the tag-set or the Object Lock status (fact iam.s3.get-object-permissions).",
-            "The service reference also lists the s3-object-lambda action of the same name for GetObject, PutObject and DeleteObject; it is not asked for, because only a request through an Object Lambda Access Point needs it (fact iam.s3-object-lambda.access-points)."
+            "The service reference also lists the s3-object-lambda action of the same name for GetObject, PutObject and DeleteObject; it is not asked for, because only a request through an Object Lambda Access Point needs it (fact iam.s3-object-lambda.access-points).",
+            "The service reference also lists dynamodb:ReadDataForReplication for GetItem and Scan and dynamodb:WriteDataForReplication for PutItem and DeleteItem; they are not asked for, because AWS's example policies for reading and writing items allow neither and AWS names them as the permissions of DynamoDB's replication service principal for a multi-account global table (fact iam.dynamodb.replication-permissions)."
           ],
           "certainty": "conditional",
           "facts": [
@@ -1592,11 +1592,6 @@
                   "kind": "computed_read",
                   "subject": "node:aws_iam_role.reporter#arn",
                   "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show."
-                },
-                {
-                  "kind": "open_question",
-                  "subject": "call-without-dynamodb-readdataforreplication",
-                  "text": "The call is accepted without dynamodb:ReadDataForReplication. The service reference lists dynamodb:ReadDataForReplication for the operation GetItem and Scan as well. AWS's documentation names it as a permission of DynamoDB's replication service principal for a multi-account global table, and no source read says whether a role's own call needs it."
                 },
                 {
                   "kind": "limited_by",
@@ -1646,7 +1641,8 @@
         "metadata": {
           "capability": "image.pull",
           "caveats": [
-            "The service reference also lists ecr:BatchImportUpstreamImage, ecr:CreateRepository and ecr:TagResource for BatchGetImage, and ecr:BatchImportUpstreamImage for GetDownloadUrlForLayer; they are not asked for, because an image is pulled with the two actions after ecr:GetAuthorizationToken (fact iam.ecr.pull)."
+            "The service reference also lists ecr:BatchImportUpstreamImage for BatchGetImage and GetDownloadUrlForLayer, and ecr:CreateRepository for BatchGetImage; they are not asked for, because only a pull through a pull through cache rule needs them, and ecr:CreateRepository only while the repository for the cached images does not exist (fact iam.ecr.pull-through-cache).",
+            "The service reference also lists ecr:TagResource for BatchGetImage; it is not asked for, because AWS's pull-only managed policy does not allow it and the tags of a repository that a pull through cache creates are applied with the repository creation role Amazon ECR assumes (fact iam.ecr.creation-template-tags)."
           ],
           "certainty": "conditional",
           "facts": [
@@ -1766,7 +1762,8 @@
           "caveats": [
             "For S3 the action is asked for on the objects of the bucket, not on the bucket ARN; data encrypted with a customer managed key also needs kms:Decrypt.",
             "The service reference also lists s3:GetObjectVersion, s3:GetObjectTagging, s3:GetObjectLegalHold and s3:GetObjectRetention for GetObject; they are not asked for, because a read of the current version needs s3:GetObject alone and they are needed only to read a given version, the tag-set or the Object Lock status (fact iam.s3.get-object-permissions).",
-            "The service reference also lists the s3-object-lambda action of the same name for GetObject, PutObject and DeleteObject; it is not asked for, because only a request through an Object Lambda Access Point needs it (fact iam.s3-object-lambda.access-points)."
+            "The service reference also lists the s3-object-lambda action of the same name for GetObject, PutObject and DeleteObject; it is not asked for, because only a request through an Object Lambda Access Point needs it (fact iam.s3-object-lambda.access-points).",
+            "The service reference also lists dynamodb:ReadDataForReplication for GetItem and Scan and dynamodb:WriteDataForReplication for PutItem and DeleteItem; they are not asked for, because AWS's example policies for reading and writing items allow neither and AWS names them as the permissions of DynamoDB's replication service principal for a multi-account global table (fact iam.dynamodb.replication-permissions)."
           ],
           "certainty": "conditional",
           "facts": [
@@ -1855,7 +1852,8 @@
           "caveats": [
             "For S3 the action is asked for on the objects of the bucket, not on the bucket ARN; data encrypted with a customer managed key also needs kms:Decrypt.",
             "The service reference also lists s3:GetObjectVersion, s3:GetObjectTagging, s3:GetObjectLegalHold and s3:GetObjectRetention for GetObject; they are not asked for, because a read of the current version needs s3:GetObject alone and they are needed only to read a given version, the tag-set or the Object Lock status (fact iam.s3.get-object-permissions).",
-            "The service reference also lists the s3-object-lambda action of the same name for GetObject, PutObject and DeleteObject; it is not asked for, because only a request through an Object Lambda Access Point needs it (fact iam.s3-object-lambda.access-points)."
+            "The service reference also lists the s3-object-lambda action of the same name for GetObject, PutObject and DeleteObject; it is not asked for, because only a request through an Object Lambda Access Point needs it (fact iam.s3-object-lambda.access-points).",
+            "The service reference also lists dynamodb:ReadDataForReplication for GetItem and Scan and dynamodb:WriteDataForReplication for PutItem and DeleteItem; they are not asked for, because AWS's example policies for reading and writing items allow neither and AWS names them as the permissions of DynamoDB's replication service principal for a multi-account global table (fact iam.dynamodb.replication-permissions)."
           ],
           "certainty": "conditional",
           "facts": [
@@ -2025,7 +2023,8 @@
           "caveats": [
             "For S3 the action is asked for on the objects of the bucket, not on the bucket ARN; data encrypted with a customer managed key also needs kms:Decrypt.",
             "The service reference also lists s3:GetObjectVersion, s3:GetObjectTagging, s3:GetObjectLegalHold and s3:GetObjectRetention for GetObject; they are not asked for, because a read of the current version needs s3:GetObject alone and they are needed only to read a given version, the tag-set or the Object Lock status (fact iam.s3.get-object-permissions).",
-            "The service reference also lists the s3-object-lambda action of the same name for GetObject, PutObject and DeleteObject; it is not asked for, because only a request through an Object Lambda Access Point needs it (fact iam.s3-object-lambda.access-points)."
+            "The service reference also lists the s3-object-lambda action of the same name for GetObject, PutObject and DeleteObject; it is not asked for, because only a request through an Object Lambda Access Point needs it (fact iam.s3-object-lambda.access-points).",
+            "The service reference also lists dynamodb:ReadDataForReplication for GetItem and Scan and dynamodb:WriteDataForReplication for PutItem and DeleteItem; they are not asked for, because AWS's example policies for reading and writing items allow neither and AWS names them as the permissions of DynamoDB's replication service principal for a multi-account global table (fact iam.dynamodb.replication-permissions)."
           ],
           "certainty": "conditional",
           "evidence": [
@@ -2088,7 +2087,8 @@
           ],
           "capability": "image.pull",
           "caveats": [
-            "The service reference also lists ecr:BatchImportUpstreamImage, ecr:CreateRepository and ecr:TagResource for BatchGetImage, and ecr:BatchImportUpstreamImage for GetDownloadUrlForLayer; they are not asked for, because an image is pulled with the two actions after ecr:GetAuthorizationToken (fact iam.ecr.pull)."
+            "The service reference also lists ecr:BatchImportUpstreamImage for BatchGetImage and GetDownloadUrlForLayer, and ecr:CreateRepository for BatchGetImage; they are not asked for, because only a pull through a pull through cache rule needs them, and ecr:CreateRepository only while the repository for the cached images does not exist (fact iam.ecr.pull-through-cache).",
+            "The service reference also lists ecr:TagResource for BatchGetImage; it is not asked for, because AWS's pull-only managed policy does not allow it and the tags of a repository that a pull through cache creates are applied with the repository creation role Amazon ECR assumes (fact iam.ecr.creation-template-tags)."
           ],
           "certainty": "conditional",
           "evidence": [
@@ -2253,7 +2253,8 @@
           "caveats": [
             "For S3 the action is asked for on the objects of the bucket, not on the bucket ARN; data encrypted with a customer managed key also needs kms:Decrypt.",
             "The service reference also lists s3:GetObjectVersion, s3:GetObjectTagging, s3:GetObjectLegalHold and s3:GetObjectRetention for GetObject; they are not asked for, because a read of the current version needs s3:GetObject alone and they are needed only to read a given version, the tag-set or the Object Lock status (fact iam.s3.get-object-permissions).",
-            "The service reference also lists the s3-object-lambda action of the same name for GetObject, PutObject and DeleteObject; it is not asked for, because only a request through an Object Lambda Access Point needs it (fact iam.s3-object-lambda.access-points)."
+            "The service reference also lists the s3-object-lambda action of the same name for GetObject, PutObject and DeleteObject; it is not asked for, because only a request through an Object Lambda Access Point needs it (fact iam.s3-object-lambda.access-points).",
+            "The service reference also lists dynamodb:ReadDataForReplication for GetItem and Scan and dynamodb:WriteDataForReplication for PutItem and DeleteItem; they are not asked for, because AWS's example policies for reading and writing items allow neither and AWS names them as the permissions of DynamoDB's replication service principal for a multi-account global table (fact iam.dynamodb.replication-permissions)."
           ],
           "certainty": "conditional",
           "evidence": [
@@ -2316,7 +2317,8 @@
           ],
           "capability": "image.pull",
           "caveats": [
-            "The service reference also lists ecr:BatchImportUpstreamImage, ecr:CreateRepository and ecr:TagResource for BatchGetImage, and ecr:BatchImportUpstreamImage for GetDownloadUrlForLayer; they are not asked for, because an image is pulled with the two actions after ecr:GetAuthorizationToken (fact iam.ecr.pull)."
+            "The service reference also lists ecr:BatchImportUpstreamImage for BatchGetImage and GetDownloadUrlForLayer, and ecr:CreateRepository for BatchGetImage; they are not asked for, because only a pull through a pull through cache rule needs them, and ecr:CreateRepository only while the repository for the cached images does not exist (fact iam.ecr.pull-through-cache).",
+            "The service reference also lists ecr:TagResource for BatchGetImage; it is not asked for, because AWS's pull-only managed policy does not allow it and the tags of a repository that a pull through cache creates are applied with the repository creation role Amazon ECR assumes (fact iam.ecr.creation-template-tags)."
           ],
           "certainty": "conditional",
           "evidence": [

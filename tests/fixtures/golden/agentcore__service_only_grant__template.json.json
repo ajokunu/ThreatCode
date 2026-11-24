@@ -44,7 +44,7 @@
             "service": "bedrock-agentcore.amazonaws.com",
             "sid": "ReadThroughAgentCore",
             "statement_index": 0,
-            "text": "Statement 0 of CourierAgentRole4D2C8E61#Policies.0.PolicyDocument allows its actions only when bedrock-agentcore.amazonaws.com makes the call; a call made with the role's own credentials does not meet its condition."
+            "text": "Statement 0 of CourierAgentRole4D2C8E61#Policies.0.PolicyDocument allows its actions only when bedrock-agentcore.amazonaws.com makes the call; a call the agent makes directly does not meet its condition."
           }
         ],
         "truncated": false
