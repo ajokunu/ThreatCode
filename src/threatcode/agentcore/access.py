@@ -310,7 +310,7 @@ from threatcode.agentcore.access_iam import (
 )
 from threatcode.iam.evaluate import Binding, Premises
 from threatcode.iam.match import MatchLimitError, Tri, texts_equal
-from threatcode.iam.policy import Known, PolicyValue
+from threatcode.iam.policy import MAX_PATTERN_LENGTH, Known, PolicyValue
 from threatcode.iam.roles import (
     PARTITION_REFERENCE,
     RoleAssembly,
@@ -368,6 +368,7 @@ __all__ = [
     "EntryPoint",
     "Gate",
     "GrantScope",
+    "OpenNames",
     "Ownership",
     "Place",
     "Relation",
@@ -891,6 +892,104 @@ class Ownership:
         return _CONTAINER_URI if self.owns(target) else ()
 
 
+class OpenNames:
+    """The names of one kind that the input does not state all of as text.
+
+    A name is a ``PolicyValue`` with unknown parts (a parameter, ``${AWS::StackName}``, a
+    value known only after apply), or no name at all (``add_anything``), which could be
+    any name. ``could_be(text)`` says whether one of them could be ``text``: whether
+    ``iam.texts_equal`` of a name and the text is not ``Tri.NO``, with a comparison past
+    its limit counted as a match.
+
+    The index only narrows which names are compared; ``texts_equal`` decides. A name
+    whose known text cannot all occur in a value cannot be that value: in literal text
+    every known character stands for itself, so each known segment of a name is a run
+    of the value's characters, the first one at its start and the last one at its end.
+    Each name is therefore filed under its longest known segment (the first of the
+    longest), and for a value only the names filed under a piece of text the value holds
+    are looked at, and of those only the ones whose known start and end the value has.
+    Finding the candidates slides a window of each length that a filed piece has over
+    the value: its cost grows with the length of the value and the number of distinct
+    lengths up to that length, never with the number of names whose pieces the value
+    does not hold.
+
+    The answers are those of comparing the value with every name (``every_name``),
+    with one difference that only makes an answer more exact: where ``texts_equal``
+    would run out of steps on a name whose filed piece the value does not hold, the
+    absent piece already proves that the name is not the value, so no match is
+    assumed. Over the length cap the comparison cannot be made at all and is a match,
+    as it is for every name: a name over the cap could be any name, and a value over
+    the cap could be any name of a kind that has one.
+    """
+
+    __slots__ = ("_anything", "_by_piece", "_forms")
+
+    def __init__(self) -> None:
+        # By the length of the filed piece, by the piece: the known start and end of each
+        # name and the name
+        self._by_piece: dict[int, dict[str, list[tuple[str, str, PolicyValue]]]] = {}
+        self._forms: list[PolicyValue] = []
+        self._anything = False
+
+    def add_anything(self) -> None:
+        """A name that could be any name: none is set, or it has no known text."""
+        self._anything = True
+
+    def add(self, form: PolicyValue) -> None:
+        """A name with unknown parts and some known text; one without is ``add_anything``."""
+        segments = form.segments
+        pieces = [segment.text for segment in segments if isinstance(segment, Known)]
+        if not pieces:
+            raise ValueError("a name with no known text could be any name: add_anything")
+        self._forms.append(form)
+        if form.size > MAX_PATTERN_LENGTH:
+            # Never compared: past the cap every comparison is a match
+            self._anything = True
+            return
+        first, last = segments[0], segments[-1]
+        start = first.text if isinstance(first, Known) else ""
+        end = last.text if isinstance(last, Known) and len(segments) > 1 else ""
+        piece = max(pieces, key=len)
+        self._by_piece.setdefault(len(piece), {}).setdefault(piece, []).append((start, end, form))
+
+    @property
+    def every_name(self) -> tuple[PolicyValue, ...]:
+        """Every name ``add`` was given, in that order; what ``candidates`` narrows."""
+        return tuple(self._forms)
+
+    def candidates(self, text: str) -> list[PolicyValue]:
+        """The names that could be ``text`` by their known start, end and filed piece."""
+        found: list[PolicyValue] = []
+        size = len(text)
+        for length in sorted(self._by_piece):
+            if length > size:
+                break
+            filed = self._by_piece[length]
+            # Each distinct piece once, in the order the value holds them
+            for piece in dict.fromkeys(text[at : at + length] for at in range(size - length + 1)):
+                for start, end, form in filed.get(piece, ()):
+                    if text.startswith(start) and text.endswith(end):
+                        found.append(form)
+        return found
+
+    def could_be(self, text: str) -> bool:
+        """Whether one of the names could be ``text``."""
+        if self._anything:
+            return True
+        if not self._forms:
+            return False
+        if len(text) > MAX_PATTERN_LENGTH:
+            # Every comparison of the text would be past the cap
+            return True
+        for form in self.candidates(text):
+            try:
+                if texts_equal(form, text) is not Tri.NO:
+                    return True
+            except MatchLimitError:
+                return True
+        return False
+
+
 class StatedNames:
     """The names the nodes of a graph state, read once per analysis.
 
@@ -909,20 +1008,18 @@ class StatedNames:
     anything.
 
     Finding what an entry's literal values name is then a lookup, so the cost for each
-    entry does not grow with the size of the input: the names with unknown parts are
-    indexed by the known text they start and end with, and only the ones whose known
-    ends the value has are compared with it.
+    entry does not grow with the size of the input: the names with unknown parts of
+    each kind are indexed by a known piece of each (``OpenNames``), and a value is
+    compared only with the names whose piece it holds.
     """
 
-    __slots__ = ("_asked", "_open", "_open_kinds", "by_name", "repositories")
+    __slots__ = ("_asked", "_open", "by_name", "repositories")
 
     def __init__(self, graph: InfraGraph) -> None:
         by_name: dict[str, dict[str, list[str]]] = {}
         repositories: dict[tuple[str, ...], list[tuple[str, str, adapters.ImageRepository]]] = {}
-        # For each kind, the names with unknown parts by the known text they start with
-        # and the known text they end with; and the kinds with a name of no known text
-        self._open: dict[str, dict[str, dict[str, list[PolicyValue]]]] = {}
-        self._open_kinds: set[str] = set()
+        # For each kind, the names that the input does not state all of as text
+        self._open: dict[str, OpenNames] = {}
         self._asked: dict[tuple[str, str], bool] = {}
         for address, node in graph.nodes.items():
             kind = adapters.kind_of(node) or node.resource_type
@@ -946,11 +1043,12 @@ class StatedNames:
         values = adapters.name_values_of(node)
         if values is None:
             return
+        names = self._open.setdefault(kind, OpenNames())
         forms: list[PolicyValue] = []
         pending: list[Value | None] = [value for value in values if value is not None]
         if not pending:
             # No name is set, and AWS makes one when the resource is created
-            self._open_kinds.add(kind)
+            names.add_anything()
             return
         while pending:
             value = pending.pop()
@@ -959,20 +1057,16 @@ class StatedNames:
                 continue
             if not isinstance(value, Scalar):
                 # No name in one case (``AWS::NoValue``), or a value that is no text
-                self._open_kinds.add(kind)
+                names.add_anything()
                 return
             form = policy_value(value, graph, ValuePosition.OTHER).value
             segments = form.segments
             if not segments or not any(isinstance(segment, Known) for segment in segments):
-                self._open_kinds.add(kind)
+                names.add_anything()
                 return
             forms.append(form)
-        by_start = self._open.setdefault(kind, {})
         for form in forms:
-            first, last = form.segments[0], form.segments[-1]
-            start = first.text if isinstance(first, Known) else ""
-            end = last.text if isinstance(last, Known) and len(form.segments) > 1 else ""
-            by_start.setdefault(start, {}).setdefault(end, []).append(form)
+            names.add(form)
 
     def could_be_named(self, kind: str, text: str) -> bool:
         """Whether a node of ``kind`` whose name the input does not state all of may be
@@ -980,25 +1074,10 @@ class StatedNames:
         key = (kind, text)
         found = self._asked.get(key)
         if found is None:
-            found = kind in self._open_kinds or self._compare(self._open.get(kind, {}), text)
+            names = self._open.get(kind)
+            found = names is not None and names.could_be(text)
             self._asked[key] = found
         return found
-
-    @staticmethod
-    def _compare(by_start: Mapping[str, Mapping[str, list[PolicyValue]]], text: str) -> bool:
-        for cut in range(len(text) + 1):
-            by_end = by_start.get(text[:cut])
-            if by_end is None:
-                continue
-            rest = text[cut:]
-            for back in range(len(rest) + 1):
-                for form in by_end.get(rest[back:], ()):
-                    try:
-                        if texts_equal(form, text) is not Tri.NO:
-                            return True
-                    except MatchLimitError:
-                        return True
-        return False
 
     def named(self, text: str) -> tuple[str, ...]:
         """The nodes a whole value names: of each kind, the one node that states the name,
