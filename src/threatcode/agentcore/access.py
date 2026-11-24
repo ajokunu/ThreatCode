@@ -335,6 +335,7 @@ __all__ = [
     "MAX_PATH_THREATS_PER_ENTRY",
     "MAX_REACH_VISITS",
     "METADATA_AGENTS",
+    "METADATA_AGENTS_THROUGH_A_HOP",
     "METADATA_ASSUMPTIONS",
     "METADATA_CAPABILITY",
     "METADATA_CERTAINTY",
@@ -413,9 +414,13 @@ METADATA_CLASS: Final = "path_class"
 METADATA_CAPABILITY: Final = "capability"
 METADATA_CERTAINTY: Final = "certainty"
 # PathClass.UNSCOPED_GRANT: the grants as GrantEvidence.to_dict(), and the addresses
-# of the entries that act with the role
+# of every entry that acts with the role: those that run as it and those that reach it
+# only through a hop
 METADATA_EVIDENCE: Final = "evidence"
 METADATA_AGENTS: Final = "agents"
+# PathClass.UNSCOPED_GRANT, only where an entry reaches the role only through a hop: one
+# ActsThrough.to_dict() per such entry, saying which hop and through which resource
+METADATA_AGENTS_THROUGH_A_HOP: Final = "agents_through_a_hop"
 # PathClass.UNSCOPED_GRANT, only where the finding rests on something its statements do
 # not say of themselves: those assumptions as PathAssumption.to_dict(). Among them is
 # every open point about what the finding is: an open point of the capability catalog,
@@ -1004,12 +1009,32 @@ def is_unscoped_grant_finding(
 
 
 @dataclass(frozen=True)
+class ActsThrough:
+    """An entry that does not run as a role and acts with it through a hop.
+
+    ``agent`` is the entry, ``capability`` the capability of the hop that gains the
+    role, and ``through`` the resource the hop gains it at: the runtime the entry runs a
+    command in, the code interpreter it starts, the role it assumes. Where the role is
+    gained after several hops, it is the last of them.
+    """
+
+    agent: str
+    capability: str
+    through: str
+
+    def to_dict(self) -> dict[str, str]:
+        return {"agent": self.agent, "capability": self.capability, "through": self.through}
+
+
+@dataclass(frozen=True)
 class UnscopedGrant:
     """A role holds a capability on a scope that is not confined to named resources.
 
     ``role`` is the address of the role, ``evidence`` the grants (one per action the
     capability needs), ``certainty`` that of the weakest, and ``agents`` the addresses
-    of the entries that act with the role, sorted.
+    of the entries that act with the role, sorted: those that run as it and those that
+    reach it only through a hop. ``through`` says, for each of the latter, by which hop
+    (``ActsThrough``), sorted; an entry of ``agents`` that is not in it runs as the role.
 
     A conditional finding says what it rests on, as a path does. What a statement
     rests on (a Condition, a Deny that may apply) is on its evidence entry.
@@ -1027,10 +1052,21 @@ class UnscopedGrant:
     evidence: tuple[GrantEvidence, ...]
     agents: tuple[str, ...]
     assumptions: tuple[PathAssumption, ...] = ()
+    through: tuple[ActsThrough, ...] = ()
+
+    @property
+    def running_as(self) -> tuple[str, ...]:
+        """The entries that run as the role: ``agents`` without those of ``through``."""
+        reaching = {entry.agent for entry in self.through}
+        return tuple(agent for agent in self.agents if agent not in reaching)
 
     def __post_init__(self) -> None:
         if self.certainty is ReachCertainty.UNKNOWN:
             raise ValueError("a grant of unknown certainty is not a finding")
+        if not {entry.agent for entry in self.through} <= set(self.agents):
+            raise ValueError("an entry that acts with the role through a hop is one of agents")
+        if len({entry.agent for entry in self.through}) != len(self.through):
+            raise ValueError("an entry acts with the role through one hop")
         if not self.evidence:
             raise ValueError("an unscoped grant needs the statement it is in as evidence")
         if not self.agents:
@@ -1052,6 +1088,8 @@ class UnscopedGrant:
         }
         if self.assumptions:
             found[METADATA_ASSUMPTIONS] = [entry.to_dict() for entry in self.assumptions]
+        if self.through:
+            found[METADATA_AGENTS_THROUGH_A_HOP] = [entry.to_dict() for entry in self.through]
         return found
 
 

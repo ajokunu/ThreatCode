@@ -65,6 +65,7 @@ from threatcode.agentcore.access import (
     MAX_REACH_VISITS,
     OPEN_GATEWAY_CAPABILITY,
     AccessAnalysis,
+    ActsThrough,
     Capability,
     CapabilityCatalog,
     EntryPoint,
@@ -322,6 +323,9 @@ class _EntryResult:
     radius: AgentBlastRadius
     paths: list[AttackPath] = field(default_factory=list)
     roles: list[str] = field(default_factory=list)
+    # The roles the entry acts with only through a hop: the capability of the last hop
+    # and the resource it gains the role at
+    gained: dict[str, tuple[str, str]] = field(default_factory=dict)
     gaps: list[NotEvaluable] = field(default_factory=list)
     unread: dict[_Part, list[str]] = field(default_factory=dict)
 
@@ -891,7 +895,12 @@ class _Walker:
             truncated=truncated,
             not_evaluable=entry_gaps,
         )
-        return _EntryResult(radius, paths, list(settled), gaps, unread)
+        through = {
+            address: (state.prefix[-1].capability, state.source)
+            for address, state in settled.items()
+            if state.prefix
+        }
+        return _EntryResult(radius, paths, list(settled), through, gaps, unread)
 
     def _is_finding(self, candidate: _Candidate, ordered: Sequence[_Candidate]) -> bool:
         """Whether a candidate is a path threat; ``ordered`` are those of the same goal."""
@@ -972,6 +981,7 @@ def run(
     gaps: list[NotEvaluable] = []
     unread: dict[_Part, list[str]] = {}
     agents: dict[str, list[str]] = {}
+    through: dict[str, list[ActsThrough]] = {}
     for entry in entries:
         result = walker.walk(entry)
         paths.extend(result.paths)
@@ -981,6 +991,9 @@ def run(
             unread.setdefault(part, []).extend(left_open)
         for address in result.roles:
             agents.setdefault(address, []).append(entry.address)
+            hop = result.gained.get(address)
+            if hop is not None:
+                through.setdefault(address, []).append(ActsThrough(entry.address, *hop))
 
     unscoped: list[UnscopedGrant] = []
     for address in sorted(agents):
@@ -1001,6 +1014,9 @@ def run(
                         evidence=hold.evidence,
                         agents=tuple(sorted(agents[address])),
                         assumptions=assumptions,
+                        through=tuple(
+                            sorted(through.get(address, ()), key=lambda found: found.agent)
+                        ),
                     )
                 )
     return AccessAnalysis(

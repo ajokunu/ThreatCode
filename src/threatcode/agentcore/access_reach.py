@@ -118,10 +118,12 @@ __all__ = [
     "Held",
     "RoleReach",
     "RoleReaches",
+    "SecondPermission",
     "Unread",
     "UnreadKind",
     "WildcardHold",
     "external_kind",
+    "second_permission",
 ]
 
 _DETAIL_LENGTH: Final = 200
@@ -250,6 +252,58 @@ class _Answer:
         certainty = weakest_certainty((self.certainty, ReachCertainty.CONDITIONAL))
         resting = tuple(dict.fromkeys((*self.assumptions, assumption)))
         return replace(self, certainty=certainty, assumptions=resting)
+
+
+@dataclass(frozen=True)
+class SecondPermission:
+    """What an action needs beside its target, folded into how surely it counts.
+
+    ``certainty`` caps the action; ``assumptions`` are what it rests on beyond the
+    answer about the second permission; ``beside`` is that answer, to cite beside the
+    grant and to count with its own certainty and open points. ``second_permission``
+    is the one place that works it out, for path findings and role-level findings alike.
+    """
+
+    certainty: ReachCertainty = ReachCertainty.DEFINITE
+    assumptions: tuple[PathAssumption, ...] = ()
+    beside: _Answer | None = None
+
+    @property
+    def needed(self) -> bool:
+        """Whether the action needs a second permission at all."""
+        return self is not _NO_SECOND_PERMISSION
+
+
+_NO_SECOND_PERMISSION: Final = SecondPermission()
+
+
+def second_permission(
+    group: ActionGroup, action: str, passed: _Answer | None
+) -> SecondPermission | None:
+    """How an action of a group counts once the permission it needs beside it is in.
+
+    An update that always names a role (``ActionGroup.with_pass_role``) counts as the
+    evaluator says of it only with ``iam:PassRole`` for certain on the role it names
+    (``passed``). Otherwise it counts under the catalog's open point
+    (``ActionGroup.without_pass_role``), conditional at most; where iam:PassRole is
+    allowed only conditionally, that answer is cited beside the grant and what it rests
+    on is added. None when the catalog lets such an update count only with the
+    permission and it is not there for certain. An action that needs nothing beside it
+    counts as it is.
+
+    ``passed`` is the answer about the role the target runs as for a path finding, and
+    about every role for a role-level finding, which has no one target
+    (``RoleReaches._pass_any_role``): the same answer in gives the same fold out.
+    """
+    if action not in group.with_pass_role:
+        return _NO_SECOND_PERMISSION
+    if passed is not None and passed.certainty is ReachCertainty.DEFINITE:
+        return SecondPermission(beside=passed)
+    if group.without_pass_role is None:
+        return None
+    if passed is None or passed.certainty is ReachCertainty.UNKNOWN:
+        passed = None
+    return SecondPermission(ReachCertainty.CONDITIONAL, (group.without_pass_role,), passed)
 
 
 @dataclass(frozen=True)
@@ -930,14 +984,14 @@ class RoleReaches:
             answers.append(answer)
         if not answers:
             return None
-        if action in group.with_pass_role:
-            passed = self._pass_role(asked, target)
-            if passed is not None and passed.certainty is not ReachCertainty.UNKNOWN:
-                answers.append(passed)
-            elif group.without_pass_role is None:
-                return None
-            else:
-                answers[0] = answers[0].under(group.without_pass_role)
+        passed = self._pass_role(asked, target) if action in group.with_pass_role else None
+        folded = second_permission(group, action, passed)
+        if folded is None:
+            return None
+        for assumption in folded.assumptions:
+            answers[0] = answers[0].under(assumption)
+        if folded.beside is not None:
+            answers.append(folded.beside)
         if (
             Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER in capability.gates
             and target.kind is TargetKind.NODE
@@ -1248,18 +1302,25 @@ class RoleReaches:
     ) -> WildcardHold | None:
         """The capability held through wildcard grants on every action it needs, if it is.
 
-        For one of its kinds: the surest. A group of actions is held by a wildcard when
+        For one of its kinds: the surest, and of equally sure ones the first whose cited
+        actions need no permission beside them. A group of actions is held by a wildcard when
         statements that are not confined to named resources allow one of its actions in
         every place the capability asks on, on resources of that kind (``_unscoped``).
         """
         if side.certainty is ReachCertainty.UNKNOWN:
             return None
-        best: WildcardHold | None = None
+        best: tuple[tuple[int, bool], WildcardHold] | None = None
         for kind in kinds:
             found = self._wildcard_on(asked, capability, kind, side)
-            if found is not None and (best is None or found.certainty.rank > best.certainty.rank):
-                best = found
-        return best
+            if found is None:
+                continue
+            hold, seconded = found
+            # The surest; of equally sure ones, one whose cited action needs nothing
+            # beside it, then the first kind
+            rank = (hold.certainty.rank, not seconded)
+            if best is None or rank > best[0]:
+                best = (rank, hold)
+        return best[1] if best is not None else None
 
     def _forms(self, capability: Capability, kind: str) -> tuple[_Form, ...] | None:
         """The ARN of a resource of a kind the input does not name, in each place asked on.
@@ -1412,22 +1473,33 @@ class RoleReaches:
 
     def _wildcard_on(
         self, asked: _Asked, capability: Capability, kind: str, side: _Side
-    ) -> WildcardHold | None:
+    ) -> tuple[WildcardHold, bool] | None:
         """The wildcard hold of a capability on one kind, with everything it rests on.
 
         What makes the hold conditional beyond its statements is named, each by the
         assumption the catalog words for it: a scoped grant of an action without a
-        resource type, an update that names a role without a wildcard to pass it, a
-        kind of target no source settles, and what the capability needs beside its
-        target. A conditional hold that names nothing cannot leave here.
+        resource type, an update that names a role without iam:PassRole for certain on
+        every role (``second_permission``, with the iam:PassRole statement cited beside
+        the grant where there is one), a kind of target no source settles, and what the
+        capability needs beside its target. A conditional hold that names nothing cannot
+        leave here. The second element says whether an action it cites needs a
+        permission beside it.
         """
         forms = self._forms(capability, kind)
         certainties: list[ReachCertainty] = [side.certainty]
         evidence: list[GrantEvidence | None] = []
         resting: list[PathAssumption] = list(side.assumptions)
+        # Whether an action the hold cites needs a permission beside it
+        seconded = False
         for group in capability.needs(kind):
             chosen: (
-                tuple[ReachCertainty, tuple[GrantEvidence, ...], tuple[PathAssumption, ...]] | None
+                tuple[
+                    tuple[int, bool],
+                    ReachCertainty,
+                    tuple[GrantEvidence, ...],
+                    tuple[PathAssumption, ...],
+                ]
+                | None
             ) = None
             for action in asked.allows(group):
                 found = self._unscoped(asked, action, forms)
@@ -1440,23 +1512,31 @@ class RoleReaches:
                 ):
                     # A scoped grant of an action without a resource type
                     reasons.append(group.unlisted)
-                if (
-                    action in group.with_pass_role
-                    and self._unscoped(asked, PASS_ROLE, _role_forms()) is None
-                ):
-                    # An update that names a role, without a wildcard to pass it
-                    if group.without_pass_role is None:
-                        continue
-                    reasons.append(group.without_pass_role)
+                # An update that names a role: on whichever role, since the finding has
+                # no one target, folded in as for a path (``second_permission``)
+                passed = self._pass_any_role(asked) if action in group.with_pass_role else None
+                folded = second_permission(group, action, passed)
+                if folded is None:
+                    continue
+                reasons.extend(folded.assumptions)
+                certainty = weakest_certainty((certainty, folded.certainty))
+                if folded.beside is not None:
+                    cited_as = _unique((*cited_as, folded.beside.evidence))
+                    reasons.extend(folded.beside.assumptions)
+                    certainty = weakest_certainty((certainty, folded.beside.certainty))
                 if reasons:
                     certainty = weakest_certainty((certainty, ReachCertainty.CONDITIONAL))
-                if chosen is None or certainty.rank > chosen[0].rank:
-                    chosen = (certainty, cited_as, tuple(reasons))
+                # The surest action; of equally sure ones, one that needs nothing beside
+                # it, then the first in the catalog's order
+                rank = (certainty.rank, not folded.needed)
+                if chosen is None or rank > chosen[0]:
+                    chosen = (rank, certainty, cited_as, tuple(reasons))
             if chosen is None:
                 return None
-            certainties.append(chosen[0])
-            evidence.extend(chosen[1])
-            resting.extend(chosen[2])
+            seconded = seconded or not chosen[0][1]
+            certainties.append(chosen[1])
+            evidence.extend(chosen[2])
+            resting.extend(chosen[3])
         open_point = capability.assumed(kind)
         if open_point is not None:
             certainties.append(ReachCertainty.CONDITIONAL)
@@ -1466,10 +1546,44 @@ class RoleReaches:
         certainty = _weakest(certainties)
         cited = _unique((*evidence, *side.evidence))
         if certainty is not ReachCertainty.CONDITIONAL:
-            return WildcardHold(capability.id, certainty, cited)
+            return WildcardHold(capability.id, certainty, cited), seconded
         if not resting and not any(entry.assumptions for entry in cited):
             resting.append(_NOT_FOR_CERTAIN)
-        return WildcardHold(capability.id, certainty, cited, tuple(dict.fromkeys(resting)))
+        hold = WildcardHold(capability.id, certainty, cited, tuple(dict.fromkeys(resting)))
+        return hold, seconded
+
+    def _pass_any_role(self, asked: _Asked) -> _Answer | None:
+        """``iam:PassRole`` for a role-level finding, which has no one target: on any role.
+
+        The role an update names is the role of the target it changes, and a role-level
+        finding has no one target, so the permission counts for certain only where it
+        holds for certain on every role: the evaluator's answer for the ARN of a role
+        the input does not name (``_role_forms``) is definite, which a pattern that
+        covers every role with no condition and nothing unresolved gives. Where it is
+        not, the statement through which the role holds the permission on roles it does
+        not name (``_unscoped``) is the answer, conditional at most and with what it
+        rests on; a pattern on some names only (``role/*BedrockAgentCore*``) does not
+        show that the target's role is among them. None when no statement allows it on
+        a role the input does not name.
+        """
+        forms = _role_forms()
+        if forms is None:
+            return None
+        every = asked.elsewhere(PASS_ROLE, forms[0].arn)
+        if every is not None and every.certainty is ReachCertainty.DEFINITE:
+            return replace(every, beside=True)
+        found = self._unscoped(asked, PASS_ROLE, forms)
+        if found is None:
+            return None
+        certainty, cited_as, _, undecided = found
+        return _Answer(
+            PASS_ROLE,
+            weakest_certainty((certainty, ReachCertainty.CONDITIONAL)),
+            GrantScope.UNSCOPED,
+            cited_as[0] if cited_as else None,
+            assumptions=undecided,
+            beside=True,
+        )
 
 
 # What a conditional hold rests on when nothing else names it. Every way a hold becomes

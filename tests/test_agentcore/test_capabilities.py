@@ -55,7 +55,7 @@ EXPECTED: dict[str, tuple[str, tuple[Gate, ...], str]] = {
     "vault.read": ("access", (), "high"),
     "gateway.invoke": ("influence", (IAM_AUTH, ADMITS), "medium"),
     "control.tamper": ("influence", (Gate.TARGET_IS_NOT_OWN, ADMITS), "high"),
-    "control.self_modify": ("influence", (Gate.TARGET_IS_OWN, ADMITS), "medium"),
+    "control.self_modify": ("influence", (Gate.TARGET_IS_OWN,), "medium"),
     "iam.pass_role_create.runtime": ("assume", (TRUSTS_SERVICE,), "high"),
     "iam.pass_role_create.harness": ("assume", (TRUSTS_SERVICE,), "high"),
     "iam.pass_role_create.code_interpreter": ("assume", (TRUSTS_SERVICE,), "high"),
@@ -314,7 +314,29 @@ class TestActionSets:
             assert any("UpdateHarness and UpdateMemory are not counted" in c for c in item.caveats)
         tamper = capabilities.capability("control.tamper")
         own = capabilities.capability("control.self_modify")
-        assert tamper.needs == own.needs and tamper.targets == own.targets
+        (tamper_need,) = tamper.needs
+        (own_need,) = own.needs
+        assert own_need.with_pass_role == tamper_need.with_pass_role
+        assert own_need.without_pass_role is tamper_need.without_pass_role
+
+    def test_deleting_a_memory_tampers_but_is_no_self_modification(self) -> None:
+        # deleting the agent's own memory removes no control around the agent, which is
+        # what control.self_modify says it does; on another agent's memory it is tamper
+        tamper = capabilities.capability("control.tamper")
+        own = capabilities.capability("control.self_modify")
+        (tamper_need,) = tamper.needs
+        (own_need,) = own.needs
+        assert f"{AC}:DeleteMemory" in tamper_need.any_of
+        assert "delete a memory" in tamper.summary
+        assert f"{AC}:DeleteMemory" not in own_need.any_of
+        assert "memory" not in own.summary
+        assert set(tamper_need.any_of) - set(own_need.any_of) == {f"{AC}:DeleteMemory"}
+        assert any("DeleteMemory is not counted here" in c for c in own.caveats)
+        # no other action it counts applies to a memory, so a memory is no target of it
+        assert [t.kind for t in tamper.targets if t not in own.targets] == [Kind.MEMORY]
+        for action in own_need.any_of:
+            entry = snapshots.iam_action(action) or pytest.fail(action)
+            assert "memory" not in entry.resource_types, action
 
     def test_the_vault_actions_each_fit_their_own_provider(self) -> None:
         item = capabilities.capability("vault.read")
@@ -632,7 +654,7 @@ class TestTheResourcePolicyGate:
             "memory.read",
             "memory.write",
             "control.tamper",
-            "control.self_modify",
+            # control.self_modify counts no action a resource policy governs
             # A bucket, a secret, a repository and a table carry a resource policy too
             "image.pull",
             "secrets.read",

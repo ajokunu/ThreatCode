@@ -84,10 +84,13 @@ __all__ = [
     "default_catalog",
     "facts_of",
     "graph_roles",
+    "identifier_admits_slash",
+    "identifier_pattern",
     "kind_of",
     "misread_references",
     "normalization_problem",
     "open_gateway_targets",
+    "pattern_admits",
     "resource_policies",
     "spelled",
     "stated_identity",
@@ -333,7 +336,7 @@ def _resource_types_by_kind() -> Mapping[str, str]:
 
 @functools.cache
 def continued_by(kind: str) -> frozenset[str]:
-    """The characters that start the ARN of what lies under a resource of a kind.
+    """The characters after which the ARN of a resource of a kind goes on inside it.
 
     Read from the ARN formats of the vendored service reference: a resource type of
     the same service whose format is the format of the kind and more lies under it,
@@ -343,6 +346,11 @@ def continued_by(kind: str) -> frozenset[str]:
     nothing under a secret, a role or a repository, so nothing continues them, and
     ``<role>/more`` is another role. Empty for a kind the identity table does not
     know: nothing is then known to lie under it.
+
+    ``/`` also continues a kind whose identifier cannot hold one
+    (``identifier_admits_slash`` is False): the ARN of such a resource followed by
+    ``/`` and more names no other resource of the kind, so ``<memory>/*`` names that
+    memory and what may lie under it, and nothing else.
     """
     resource = _resource_types_by_kind().get(kind, "")
     service = resource.partition(":")[0]
@@ -351,7 +359,163 @@ def continued_by(kind: str) -> frozenset[str]:
         others = snapshots.iam_resource_types(service)
     except (LookupError, snapshots.SnapshotError):
         return frozenset()
-    return starts_under(own, [other for listed in others for other in listed.arn_formats])
+    found = starts_under(own, [other for listed in others for other in listed.arn_formats])
+    if identifier_admits_slash(kind) is False:
+        found |= {"/"}
+    return found
+
+
+_LAST_VARIABLE: Final = re.compile(r"\$\{(\w+)\}$")
+
+
+@functools.cache
+def identifier_pattern(kind: str) -> str | None:
+    """The pattern the vendored CloudFormation schema gives the identifier of a kind.
+
+    The identifier is the variable that ends the ARN format of the kind's resource type
+    in the service reference (``${MemoryId}`` for a memory). It is the property of the
+    type's schema with that name or, where the schema has none (``${GatewayId}``), the
+    attribute the identity table names as the type's id or name (``GatewayIdentifier``).
+    None when the format does not end in a variable, no vendored schema declares the
+    type, or the schema gives that property no pattern.
+    """
+    resource = _resource_types_by_kind().get(kind, "")
+    try:
+        found = _LAST_VARIABLE.search(arn_format_of(resource))
+    except (LookupError, snapshots.SnapshotError):
+        return None
+    if found is None:
+        return None
+    variable = found.group(1)
+    for row in identity.IDENTITIES:
+        if row.iam_resource != resource or not snapshots.has_resource_type(row.cloudformation):
+            continue
+        wanted = identity.NAME if variable.endswith("Name") else identity.ID
+        candidates = (
+            variable,
+            *(name for name, canonical in row.getatt if canonical == wanted),
+        )
+        for name in candidates:
+            try:
+                info = snapshots.property_info(row.cloudformation, name)
+            except snapshots.SnapshotError:
+                continue
+            if info is not None:
+                return info.pattern
+    return None
+
+
+def identifier_admits_slash(kind: str) -> bool | None:
+    """Whether the identifier of a kind, by its vendored schema, may hold a ``/``.
+
+    False only when the schema gives the identifier a pattern (``identifier_pattern``)
+    that ``pattern_admits`` proves cannot match text with a slash in it. None when the
+    schema gives no pattern: nothing is known. True otherwise.
+    """
+    pattern = identifier_pattern(kind)
+    if pattern is None:
+        return None
+    return pattern_admits(pattern, "/")
+
+
+# What a pattern may hold outside a bracket and be read: literal letters, digits, "-" and
+# "_", groups, alternatives and quantifiers. Anything else is taken to admit any character
+_PLAIN: Final = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
+_STRUCTURE: Final = frozenset("()|?*+{},")
+_ESCAPED: Final = frozenset(".-_")
+
+
+def pattern_admits(pattern: str, char: str) -> bool:
+    """Whether text that a schema ``pattern`` accepts may hold ``char``; True unless proven not.
+
+    A JSON schema pattern is not anchored, so only a pattern that starts with ``^`` and
+    ends with ``$``, with no alternative outside a group, says what the whole value is
+    made of. Inside it, the reading is deliberately small: literal letters, digits,
+    ``-`` and ``_``, the escapes ``\\.``, ``\\-`` and ``\\_``, groups, ``(?:``,
+    alternatives, quantifiers, and bracket expressions that are not negated, made of
+    such characters and ranges. A pattern with anything else (``.``, a class escape, a
+    look-around, a negated bracket) is taken to admit every character.
+    """
+    if len(pattern) < 2 or pattern[0] != "^" or pattern[-1] != "$" or pattern[-2] == "\\":
+        return True
+    body = pattern[1:-1]
+    depth = 0
+    index = 0
+    while index < len(body):
+        current = body[index]
+        if current == "\\":
+            if index + 1 >= len(body) or body[index + 1] not in _ESCAPED:
+                return True
+            if body[index + 1] == char:
+                return True
+            index += 2
+        elif current == "[":
+            closed = _bracket_admits(body, index + 1, char)
+            if closed is None:
+                return True
+            admits, index = closed
+            if admits:
+                return True
+        elif current == "(":
+            if body.startswith("(?", index):
+                if not body.startswith("(?:", index):
+                    return True
+                index += 2
+            depth += 1
+            index += 1
+        elif current == ")":
+            depth -= 1
+            if depth < 0:
+                return True
+            index += 1
+        elif current == "|" and depth == 0:
+            return True
+        elif current in _PLAIN:
+            if current == char:
+                return True
+            index += 1
+        elif current in _STRUCTURE:
+            index += 1
+        else:
+            return True
+    return depth != 0
+
+
+def _bracket_admits(body: str, index: int, char: str) -> tuple[bool, int] | None:
+    """Whether the bracket expression that starts at ``index`` admits ``char``.
+
+    The answer and the index after the closing bracket; None for a bracket that is
+    negated, empty, unclosed or holds what ``pattern_admits`` does not read.
+    """
+    if index >= len(body) or body[index] in "^]":
+        return None
+    admits = False
+    while index < len(body) and body[index] != "]":
+        first, index = _bracket_atom(body, index)
+        if first is None:
+            return None
+        if body.startswith("-", index) and index + 1 < len(body) and body[index + 1] != "]":
+            last, index = _bracket_atom(body, index + 1)
+            if last is None or last < first:
+                return None
+            admits = admits or first <= char <= last
+        else:
+            admits = admits or first == char
+    if index >= len(body):
+        return None
+    return admits, index + 1
+
+
+def _bracket_atom(body: str, index: int) -> tuple[str | None, int]:
+    """One character of a bracket expression and the index after it; None if not read."""
+    current = body[index]
+    if current == "\\":
+        if index + 1 < len(body) and body[index + 1] in _ESCAPED:
+            return body[index + 1], index + 2
+        return None, index + 1
+    if current in _PLAIN:
+        return current, index + 1
+    return None, index + 1
 
 
 def starts_under(own: str, formats: Sequence[str]) -> frozenset[str]:

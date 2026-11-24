@@ -49,9 +49,11 @@ from threatcode.agentcore import (
     access_catalog,
     access_paths,
     access_reach,
+    snapshots,
 )
 from threatcode.agentcore.access_iam import GENERATED_SUFFIX_LENGTH, Questions, StepBudget
 from threatcode.engine.hybrid import HybridEngine
+from threatcode.iam import identity
 from threatcode.iam.policy import Known, PolicyValue
 from threatcode.iam.roles import PARTITION_REFERENCE
 from threatcode.ir.graph import InfraGraph
@@ -116,7 +118,9 @@ class TestWhatLiesUnderAResource:
             ("aws_secretsmanager_secret", set()),
             ("aws_iam_role", set()),
             ("aws_ecr_repository", set()),
-            ("memory", set()),
+            # A memory id holds no slash, so <memory>/more is no other memory
+            ("memory", {"/"}),
+            ("gateway", {"/"}),
             # A kind nobody knows continues with nothing
             ("aws_no_such_thing", set()),
         ],
@@ -165,6 +169,129 @@ class TestWhatLiesUnderAResource:
         assert not confined(followed(arn, "?"))
         assert not confined(followed(arn, "-*"))
         assert not confined(followed(arn, "x"))
+
+
+# The kinds whose identifier the vendored CloudFormation schema writes with a pattern that
+# holds no slash: after the ARN of one of them, "/" starts nothing that is another
+# resource of the kind. Derived in access_adapters.identifier_admits_slash; listed here so
+# that a schema that comes to admit a slash fails this test
+SLASH_FREE = {
+    "memory": "MemoryId",
+    "gateway": "GatewayIdentifier",
+    "browser": "BrowserId",
+    "code_interpreter": "CodeInterpreterId",
+    "policy": "PolicyId",
+    "policy_engine": "PolicyEngineId",
+    "harness": "HarnessId",
+    "api_key_credential_provider": "Name",
+    "oauth2_credential_provider": "Name",
+    "aws_bedrockagentcore_payment_credential_provider": "Name",
+    "aws_bedrockagentcore_payment_manager": "PaymentManagerId",
+}
+
+
+class TestAnIdentifierWithoutASlash:
+    """Item 4 of the labelling study: ``<memory>/*`` is that memory, not every memory."""
+
+    def test_the_kinds_are_derived_from_the_vendored_schemas(self) -> None:
+        derived = {
+            kind for kind, _ in KINDS if access_adapters.identifier_admits_slash(kind) is False
+        }
+        assert derived == set(SLASH_FREE)
+
+    @pytest.mark.parametrize(("kind", "attribute"), sorted(SLASH_FREE.items()))
+    def test_no_schema_lets_the_identifier_of_a_listed_kind_hold_a_slash(
+        self, kind: str, attribute: str
+    ) -> None:
+        resource = access_adapters._resource_types_by_kind()[kind]
+        (row,) = [
+            r
+            for r in identity.IDENTITIES
+            if r.iam_resource == resource and snapshots.has_resource_type(r.cloudformation)
+        ]
+        info = snapshots.property_info(row.cloudformation, attribute)
+        assert info is not None and info.pattern is not None
+        assert access_adapters.identifier_pattern(kind) == info.pattern
+        # The schema's own pattern, read by the regular expression engine: anchored, and it
+        # matches no value with a slash in it that it would match without one
+        assert info.pattern.startswith("^") and info.pattern.endswith("$")
+        assert not access_adapters.pattern_admits(info.pattern, "/")
+        assert "/" in access_adapters.continued_by(kind)
+
+    @pytest.mark.parametrize(
+        "kind",
+        [
+            # A role ARN holds its path, a repository name may hold a slash
+            "aws_iam_role",
+            "aws_ecr_repository",
+            # No pattern in the schemas: unknown, so it stays as it is
+            "aws_secretsmanager_secret",
+            "aws_dynamodb_table",
+            "aws_lambda_function",
+            "workload_identity",
+            # A pattern that is not anchored says nothing about the whole value
+            "runtime",
+        ],
+    )
+    def test_a_kind_whose_identifier_may_hold_a_slash_is_not_listed(self, kind: str) -> None:
+        assert access_adapters.identifier_admits_slash(kind) is not False
+
+    @pytest.mark.parametrize(
+        ("pattern", "admits"),
+        [
+            ("^[a-zA-Z][a-zA-Z0-9-_]{0,99}-[a-zA-Z0-9]{10}$", False),
+            ("^(aws\\.browser\\.v1|[a-z]{1,4})$", False),
+            ("^[a-zA-Z0-9\\-_]+$", False),
+            ("^[-a]$", False),
+            # Not anchored at both ends, or an alternative outside a group
+            ("[a-z]+", True),
+            ("^[a-z]+", True),
+            ("[a-z]+$", True),
+            ("^a|b$", True),
+            ("^a\\$", True),
+            # A slash, in a range or as text, and what cannot be read
+            ("^[a-z/]+$", True),
+            ("^[.-0]$", True),
+            ("^a\\/b$", True),
+            ("^.$", True),
+            ("^[^a]$", True),
+            ("^\\S+$", True),
+            ("^(?=x)a$", True),
+            ("^(a$", True),
+            ("^a)$", True),
+            ("^[a-z$", True),
+            ("^[]$", True),
+        ],
+    )
+    def test_what_a_pattern_is_proven_not_to_hold(self, pattern: str, admits: bool) -> None:
+        assert access_adapters.pattern_admits(pattern, "/") is admits
+
+    def test_the_arn_of_a_memory_and_a_slash_is_that_memory_in_the_engine(
+        self, engine: HybridEngine
+    ) -> None:
+        mine = sub("${Notes.MemoryArn}/*")
+        data = template(
+            Role=role(allow(["bedrock-agentcore:GetEvent"], [get_att("Notes", "MemoryArn"), mine])),
+            Notes=memory(),
+            Agent=runtime("Role", MEMORY_ID=get_att("Notes", "MemoryId")),
+        )
+        report = scan(engine, data)
+
+        assert unscoped(report) == set()
+        assert paths(report) == set()
+        assert ("memory.read", "Notes", DEFINITE, True) in reach(report, "Agent")
+
+    def test_a_star_after_the_arn_of_a_memory_is_still_a_wildcard(
+        self, engine: HybridEngine
+    ) -> None:
+        data = template(
+            Role=role(allow(["bedrock-agentcore:GetEvent"], [sub("${Notes.MemoryArn}*")])),
+            Notes=memory(),
+            Agent=runtime("Role"),
+        )
+        report = scan(engine, data)
+
+        assert {(r, c) for r, c, _ in unscoped(report)} == {("Role", "memory.read")}
 
 
 S3 = "s3:GetObject"

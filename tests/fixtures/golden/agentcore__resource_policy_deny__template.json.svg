@@ -308,7 +308,7 @@ Mitigation: Grant the role of the agent only the resources the agent needs, name
 <text x="734" y="898" fill="#7c3aed" font-size="8" class="threat-mitre">T1555.006: Credentials from Password ...</text>
 <text x="938" y="898" fill="#64748b" font-size="9">Elevation of Privilege</text>
 <text x="1070" y="898" fill="#94a3b8" font-size="9">path</text>
-<title>Role of an agent holds a grant on a wildcard (secrets.read): The role AnalystAgentRole4C2E9A17 holds secrets.read through a grant that is not confined to named resources: secretsmanager:GetSecretValue on * (statement 0 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument). Read the value of a secret in Secrets Manager. It is the role of AnalystAgentRuntime2A7C5E91, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
+<title>Role of an agent holds a grant on a wildcard (secrets.read): The role AnalystAgentRole4C2E9A17 holds secrets.read through a grant that is not confined to named resources: secretsmanager:GetSecretValue on * (statement 0 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument). Read the value of a secret in Secrets Manager. AnalystAgentRuntime2A7C5E91 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
 Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
 </g>
 <g class="threat-row"><rect x="16" y="904" width="1104" height="20" fill="#f8fafc"/>
@@ -320,7 +320,7 @@ Mitigation: Replace the wildcard by the ARNs of the resources the role needs, ea
 <text x="734" y="918" fill="#7c3aed" font-size="8" class="threat-mitre">T1555.006: Credentials from Password ...</text>
 <text x="938" y="918" fill="#64748b" font-size="9">Elevation of Privilege</text>
 <text x="1070" y="918" fill="#94a3b8" font-size="9">path</text>
-<title>Role of an agent holds a grant on a wildcard (secrets.read): The role ReporterAgentRole8B1D3F60 holds secrets.read through a grant that is not confined to named resources: secretsmanager:GetSecretValue on * (statement 0 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument). Read the value of a secret in Secrets Manager. It is the role of ReporterAgentRuntime6E3B0D48, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
+<title>Role of an agent holds a grant on a wildcard (secrets.read): The role ReporterAgentRole8B1D3F60 holds secrets.read through a grant that is not confined to named resources: secretsmanager:GetSecretValue on * (statement 0 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument). Read the value of a secret in Secrets Manager. ReporterAgentRuntime6E3B0D48 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
 Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
 </g>
 <g class="threat-row"><rect x="16" y="924" width="1104" height="20" fill="#ffffff"/>
@@ -520,7 +520,7 @@ Mitigation: Grant the role of the agent only the resources the agent needs, name
 <text x="734" y="1218" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
 <text x="938" y="1218" fill="#64748b" font-size="9">Elevation of Privilege</text>
 <text x="1070" y="1218" fill="#94a3b8" font-size="9">path</text>
-<title>Role of an agent holds a grant on a wildcard (data.read): The role AnalystAgentRole4C2E9A17 holds data.read through a grant that is not confined to named resources: s3:GetObject on * (statement 1 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument). Read objects of an S3 bucket or items of a DynamoDB table. It is the role of AnalystAgentRuntime2A7C5E91, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
+<title>Role of an agent holds a grant on a wildcard (data.read): The role AnalystAgentRole4C2E9A17 holds data.read through a grant that is not confined to named resources: s3:GetObject on * (statement 1 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument). Read objects of an S3 bucket or items of a DynamoDB table. AnalystAgentRuntime2A7C5E91 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
 Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
 </g>
 <g class="threat-row"><rect x="16" y="1224" width="1104" height="20" fill="#f8fafc"/>
@@ -532,7 +532,7 @@ Mitigation: Replace the wildcard by the ARNs of the resources the role needs, ea
 <text x="734" y="1238" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
 <text x="938" y="1238" fill="#64748b" font-size="9">Elevation of Privilege</text>
 <text x="1070" y="1238" fill="#94a3b8" font-size="9">path</text>
-<title>Role of an agent holds a grant on a wildcard (image.pull): The role AnalystAgentRole4C2E9A17 holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument); ecr:GetAuthorizationToken on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument). Pull another agent&#x27;s container image, with its code and whatever is baked in. It is the role of AnalystAgentRuntime2A7C5E91, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
+<title>Role of an agent holds a grant on a wildcard (image.pull): The role AnalystAgentRole4C2E9A17 holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument); ecr:GetAuthorizationToken on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument). Pull another agent&#x27;s container image, with its code and whatever is baked in. AnalystAgentRuntime2A7C5E91 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
 Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
 </g>
 <g class="threat-row"><rect x="16" y="1244" width="1104" height="20" fill="#ffffff"/>
@@ -544,7 +544,7 @@ Mitigation: Replace the wildcard by the ARNs of the resources the role needs, ea
 <text x="734" y="1258" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
 <text x="938" y="1258" fill="#64748b" font-size="9">Elevation of Privilege</text>
 <text x="1070" y="1258" fill="#94a3b8" font-size="9">path</text>
-<title>Role of an agent holds a grant on a wildcard (data.read): The role ReporterAgentRole8B1D3F60 holds data.read through a grant that is not confined to named resources: s3:GetObject on * (statement 1 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument). Read objects of an S3 bucket or items of a DynamoDB table. It is the role of ReporterAgentRuntime6E3B0D48, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
+<title>Role of an agent holds a grant on a wildcard (data.read): The role ReporterAgentRole8B1D3F60 holds data.read through a grant that is not confined to named resources: s3:GetObject on * (statement 1 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument). Read objects of an S3 bucket or items of a DynamoDB table. ReporterAgentRuntime6E3B0D48 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
 Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
 </g>
 <g class="threat-row"><rect x="16" y="1264" width="1104" height="20" fill="#f8fafc"/>
@@ -556,7 +556,7 @@ Mitigation: Replace the wildcard by the ARNs of the resources the role needs, ea
 <text x="734" y="1278" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
 <text x="938" y="1278" fill="#64748b" font-size="9">Elevation of Privilege</text>
 <text x="1070" y="1278" fill="#94a3b8" font-size="9">path</text>
-<title>Role of an agent holds a grant on a wildcard (image.pull): The role ReporterAgentRole8B1D3F60 holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * (statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on * (statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument); ecr:GetAuthorizationToken on * (statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument). Pull another agent&#x27;s container image, with its code and whatever is baked in. It is the role of ReporterAgentRuntime6E3B0D48, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
+<title>Role of an agent holds a grant on a wildcard (image.pull): The role ReporterAgentRole8B1D3F60 holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * (statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on * (statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument); ecr:GetAuthorizationToken on * (statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument). Pull another agent&#x27;s container image, with its code and whatever is baked in. ReporterAgentRuntime6E3B0D48 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
 Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
 </g>
 <g class="threat-row"><rect x="16" y="1284" width="1104" height="20" fill="#ffffff"/>

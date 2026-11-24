@@ -373,12 +373,16 @@ class TestAFailureIsAGap:
         stack.role(
             "Role",
             [
-                allow(MEMORY_READ, [pattern(AC, "memory/*")]),
+                # Globs with no "/" in them, here and below: memory/* would make the
+                # analysis spell every node while it reads the glob (a "/" after a memory
+                # starts what lies inside it), and so reach the broken node before
+                # memory.read is done
+                allow(MEMORY_READ, [pattern(AC, "*")]),
                 allow("secretsmanager:GetSecretValue", "*"),
             ],
         )
         stack.runtime("Agent", "Role")
-        stack.role("OtherRole", [allow(MEMORY_READ, [pattern(AC, "memory/*")])])
+        stack.role("OtherRole", [allow(MEMORY_READ, [pattern(AC, "*")])])
         stack.runtime("Other", "OtherRole")
         return stack
 

@@ -116,8 +116,12 @@ class TestRun:
         assert summary["totals"]["findings"] > 0
         assert all(isinstance(rule, str) and rule for rule in findings)
         assert all(severity in run.SEVERITIES for row in findings.values() for severity in row)
-        # today's scanner reports no path finding; the table is there and empty
-        assert summary["paths_by_class_and_certainty"] == {}
+        # these inputs hold no AgentCore resource: every table is there and empty
+        assert summary["access_findings_by_kind_class_and_certainty"] == {
+            run.ATTACK_PATHS: {},
+            run.ROLE_FINDINGS: {},
+            run.ROLES_NOT_EVALUATED: {},
+        }
         assert summary["scanner"].startswith("threatcode")
 
         for unit in units:
@@ -133,7 +137,9 @@ class TestRun:
             "## Units",
             "## Units that could not be evaluated, by cause",
             "## Findings by rule and severity",
-            "## Path findings by class and certainty",
+            "## Attack paths by class and certainty",
+            "## Role-level findings by class and certainty",
+            "## Roles not evaluated, by class and certainty",
         ):
             assert heading in text
 
@@ -250,23 +256,56 @@ class TestSummaryOfFutureReports:
             "agent_blast_radius": [{"entry": "a"}, {"entry": "b"}],
         }
         summary = run.summarize([result(threats, **report)], scanner="threatcode, version 9")
-        assert summary["paths_by_class_and_certainty"] == {
-            "AGENTCORE_PATH_MEMORY_READ": {"definite": 1, "conditional": 1},
-            "AGENTCORE_UNSCOPED_RUNTIME_INVOKE": {"definite": 1},
-            "AGENTCORE_ROLE_NOT_EVALUABLE": {run.NOT_STATED: 1},
+        # the three kinds of the access analysis, each counted and named on its own
+        assert summary["access_findings_by_kind_class_and_certainty"] == {
+            run.ATTACK_PATHS: {"AGENTCORE_PATH_MEMORY_READ": {"definite": 1, "conditional": 1}},
+            run.ROLE_FINDINGS: {"AGENTCORE_UNSCOPED_RUNTIME_INVOKE": {"definite": 1}},
+            run.ROLES_NOT_EVALUATED: {"AGENTCORE_ROLE_NOT_EVALUABLE": {run.NOT_STATED: 1}},
         }
         assert summary["findings_by_rule_and_severity"]["AGENTCORE_GATEWAY_NO_AUTH"] == {
             "critical": 1
         }
         assert summary["findings_by_rule_and_severity"]["(boundary)"] == {"low": 1}
         totals = summary["totals"]
-        assert (totals["findings"], totals["path_findings"]) == (6, 4)
+        assert totals["findings"] == 6
+        assert (
+            totals[run.ATTACK_PATHS],
+            totals[run.ROLE_FINDINGS],
+            totals[run.ROLES_NOT_EVALUATED],
+        ) == (2, 1, 1)
+        assert "path_findings" not in totals
         assert totals["findings_on_agentcore_resources"] == 3
         assert totals["agents_with_blast_radius"] == 2
         assert summary["not_evaluable_by_kind_and_reason"] == {"role": {"policy_opaque": 1}}
         text = run.render_summary(summary)
-        assert "| AGENTCORE_PATH_MEMORY_READ | 1 | 1 | 0 | 2 |" in text
-        assert "| class | conditional | definite | not stated | all |" in text
+        assert "| AGENTCORE_PATH_MEMORY_READ | 1 | 1 | 2 |" in text
+        assert "| class | conditional | definite | all |" in text
+        assert "| AGENTCORE_UNSCOPED_RUNTIME_INVOKE | 1 | 1 |" in text
+        assert "| AGENTCORE_ROLE_NOT_EVALUABLE | 1 | 1 |" in text
+        attack = text.index("## Attack paths by class and certainty")
+        role = text.index("## Role-level findings by class and certainty")
+        unevaluated = text.index("## Roles not evaluated, by class and certainty")
+        assert attack < role < unevaluated
+        assert text.index("| AGENTCORE_PATH_MEMORY_READ |", attack) < role
+        assert role < text.index("| AGENTCORE_UNSCOPED_RUNTIME_INVOKE |", role) < unevaluated
+        assert "| AGENTCORE_ROLE_NOT_EVALUABLE |" in text[unevaluated:]
+
+    def test_the_kind_is_the_rule_family_that_corpus_label_reads(self) -> None:
+        label = load_corpus_script("corpus_label")
+        assert run.corpus_label is label
+        for rule in (
+            "AGENTCORE_PATH_RUNTIME_EXEC",
+            "AGENTCORE_UNSCOPED_DATA_READ",
+            "AGENTCORE_ROLE_NOT_EVALUABLE",
+            "AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION",
+            "AGENTCORE_GATEWAY_NO_AUTH",
+            "IAM_WILDCARD_ACTION",
+            "",
+        ):
+            expected = run.ACCESS_KINDS.get(label.classify(rule))
+            assert run.access_kind({"rule_id": rule}) == expected
+        # a finding of another family is no finding of the access analysis
+        assert run.access_kind({"rule_id": "AGENTCORE_ROLE_TRUST_NO_SOURCE_CONDITION"}) is None
 
     def test_a_partly_scanned_unit_is_its_own_status(self) -> None:
         partly = result([])

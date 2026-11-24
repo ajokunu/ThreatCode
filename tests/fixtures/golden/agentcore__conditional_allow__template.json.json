@@ -1520,7 +1520,7 @@
       },
       {
         "confidence": 1.0,
-        "description": "The role AgentRoleF4A42D6B holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); ecr:GetDownloadUrlForLayer on arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); ecr:GetAuthorizationToken on * (statement 1 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). Pull another agent's container image, with its code and whatever is baked in. It is the role of BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
+        "description": "The role AgentRoleF4A42D6B holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); ecr:GetDownloadUrlForLayer on arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); ecr:GetAuthorizationToken on * (statement 1 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). Pull another agent's container image, with its code and whatever is baked in. BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7 run as this role, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
         "id": "53870eb777dc",
         "metadata": {
           "agents": [
@@ -1599,7 +1599,7 @@
       },
       {
         "confidence": 1.0,
-        "description": "The role AgentRoleF4A42D6B holds interpreter.invoke through a grant that is not confined to named resources: bedrock-agentcore:StartCodeInterpreterSession on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/* (statement 4 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); bedrock-agentcore:InvokeCodeInterpreter on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/* (statement 4 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). Start a session on a custom code interpreter and run code in it, which reads the interpreter's execution role's credentials. It is the role of BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
+        "description": "The role AgentRoleF4A42D6B holds interpreter.invoke through a grant that is not confined to named resources: bedrock-agentcore:StartCodeInterpreterSession on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/* (statement 4 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); bedrock-agentcore:InvokeCodeInterpreter on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/* (statement 4 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). Start a session on a custom code interpreter and run code in it, which reads the interpreter's execution role's credentials. BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7 run as this role, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
         "id": "2bdb7ad7ddd2",
         "metadata": {
           "agents": [
@@ -1673,7 +1673,7 @@
       },
       {
         "confidence": 1.0,
-        "description": "The role AgentRoleF4A42D6B holds memory.read through a grant that is not confined to named resources: bedrock-agentcore:GetEvent on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). Read the conversations and the extracted records another agent keeps. It is the role of BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
+        "description": "The role AgentRoleF4A42D6B holds memory.read through a grant that is not confined to named resources: bedrock-agentcore:GetEvent on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). Read the conversations and the extracted records another agent keeps. BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7 run as this role, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
         "id": "f4783c985b77",
         "metadata": {
           "agents": [
@@ -1731,7 +1731,7 @@
       },
       {
         "confidence": 1.0,
-        "description": "The role AgentRoleF4A42D6B holds memory.write through a grant that is not confined to named resources: bedrock-agentcore:CreateEvent on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted. It is the role of BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
+        "description": "The role AgentRoleF4A42D6B holds memory.write through a grant that is not confined to named resources: bedrock-agentcore:CreateEvent on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted. BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7 run as this role, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
         "id": "afd6d6e747a7",
         "metadata": {
           "agents": [
@@ -1792,7 +1792,7 @@
       },
       {
         "confidence": 0.6,
-        "description": "The role AgentRoleF4A42D6B holds runtime.invoke through a grant that is not confined to named resources: bedrock-agentcore:InvokeAgentRuntime on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/* (statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). Invoke another agent's runtime, which then acts on input the caller chose. It is the role of BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The statement has a Condition on aws:ResourceTag/environment; conditions are not evaluated.",
+        "description": "The role AgentRoleF4A42D6B holds runtime.invoke through a grant that is not confined to named resources: bedrock-agentcore:InvokeAgentRuntime on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/* (statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). Invoke another agent's runtime, which then acts on input the caller chose. BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7 run as this role, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The statement has a Condition on aws:ResourceTag/environment; conditions are not evaluated.",
         "id": "2785d7900c3b",
         "metadata": {
           "agents": [

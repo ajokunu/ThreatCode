@@ -31,7 +31,7 @@ Point-in-time recovery is not enabled for the DynamoDB table.
 **Severity:** Medium | **Resource:** `aws_iam_role.analyst` | **Source:** path
 **MITRE ATT&CK:** T1555.006
 
-The role aws_iam_role.analyst holds secrets.read through a grant that is not confined to named resources: secretsmanager:GetSecretValue on * \(statement 0 of aws_iam_role_policy.analyst#policy\). Read the value of a secret in Secrets Manager. It is the role of aws_bedrockagentcore_agent_runtime.analyst, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.
+The role aws_iam_role.analyst holds secrets.read through a grant that is not confined to named resources: secretsmanager:GetSecretValue on * \(statement 0 of aws_iam_role_policy.analyst#policy\). Read the value of a secret in Secrets Manager. aws_bedrockagentcore_agent_runtime.analyst runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.
 
 **Agents that act with this role:** `aws_bedrockagentcore_agent_runtime.analyst`
 
@@ -46,7 +46,7 @@ The role aws_iam_role.analyst holds secrets.read through a grant that is not con
 **Severity:** Medium | **Resource:** `aws_iam_role.reporter` | **Source:** path
 **MITRE ATT&CK:** T1555.006
 
-The role aws_iam_role.reporter holds secrets.read through a grant that is not confined to named resources: secretsmanager:GetSecretValue on * \(statement 0 of aws_iam_role_policy.reporter#policy\). Read the value of a secret in Secrets Manager. It is the role of aws_bedrockagentcore_agent_runtime.reporter, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.
+The role aws_iam_role.reporter holds secrets.read through a grant that is not confined to named resources: secretsmanager:GetSecretValue on * \(statement 0 of aws_iam_role_policy.reporter#policy\). Read the value of a secret in Secrets Manager. aws_bedrockagentcore_agent_runtime.reporter runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.
 
 **Agents that act with this role:** `aws_bedrockagentcore_agent_runtime.reporter`
 
@@ -79,7 +79,7 @@ The secret does not have a resource-based policy attached. Without a policy, acc
 **Severity:** Low | **Resource:** `aws_iam_role.analyst` | **Source:** path
 **MITRE ATT&CK:** T1530
 
-The role aws_iam_role.analyst holds data.read through a grant that is not confined to named resources: s3:GetObject on * \(statement 1 of aws_iam_role_policy.analyst#policy\). Read objects of an S3 bucket or items of a DynamoDB table. It is the role of aws_bedrockagentcore_agent_runtime.analyst, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.
+The role aws_iam_role.analyst holds data.read through a grant that is not confined to named resources: s3:GetObject on * \(statement 1 of aws_iam_role_policy.analyst#policy\). Read objects of an S3 bucket or items of a DynamoDB table. aws_bedrockagentcore_agent_runtime.analyst runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.
 
 **Agents that act with this role:** `aws_bedrockagentcore_agent_runtime.analyst`
 
@@ -94,7 +94,7 @@ The role aws_iam_role.analyst holds data.read through a grant that is not confin
 **Severity:** Low | **Resource:** `aws_iam_role.analyst` | **Source:** path
 **MITRE ATT&CK:** T1530
 
-The role aws_iam_role.analyst holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * \(statement 2 of aws_iam_role_policy.analyst#policy\); ecr:GetDownloadUrlForLayer on * \(statement 2 of aws_iam_role_policy.analyst#policy\); ecr:GetAuthorizationToken on * \(statement 2 of aws_iam_role_policy.analyst#policy\). Pull another agent's container image, with its code and whatever is baked in. It is the role of aws_bedrockagentcore_agent_runtime.analyst, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.
+The role aws_iam_role.analyst holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * \(statement 2 of aws_iam_role_policy.analyst#policy\); ecr:GetDownloadUrlForLayer on * \(statement 2 of aws_iam_role_policy.analyst#policy\); ecr:GetAuthorizationToken on * \(statement 2 of aws_iam_role_policy.analyst#policy\). Pull another agent's container image, with its code and whatever is baked in. aws_bedrockagentcore_agent_runtime.analyst runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.
 
 **Agents that act with this role:** `aws_bedrockagentcore_agent_runtime.analyst`
 
@@ -111,7 +111,7 @@ The role aws_iam_role.analyst holds image.pull through a grant that is not confi
 **Severity:** Low | **Resource:** `aws_iam_role.reporter` | **Source:** path
 **MITRE ATT&CK:** T1530
 
-The role aws_iam_role.reporter holds data.read through a grant that is not confined to named resources: s3:GetObject on * \(statement 1 of aws_iam_role_policy.reporter#policy\). Read objects of an S3 bucket or items of a DynamoDB table. It is the role of aws_bedrockagentcore_agent_runtime.reporter, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.
+The role aws_iam_role.reporter holds data.read through a grant that is not confined to named resources: s3:GetObject on * \(statement 1 of aws_iam_role_policy.reporter#policy\). Read objects of an S3 bucket or items of a DynamoDB table. aws_bedrockagentcore_agent_runtime.reporter runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.
 
 **Agents that act with this role:** `aws_bedrockagentcore_agent_runtime.reporter`
 
@@ -126,7 +126,7 @@ The role aws_iam_role.reporter holds data.read through a grant that is not confi
 **Severity:** Low | **Resource:** `aws_iam_role.reporter` | **Source:** path
 **MITRE ATT&CK:** T1530
 
-The role aws_iam_role.reporter holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * \(statement 2 of aws_iam_role_policy.reporter#policy\); ecr:GetDownloadUrlForLayer on * \(statement 2 of aws_iam_role_policy.reporter#policy\); ecr:GetAuthorizationToken on * \(statement 2 of aws_iam_role_policy.reporter#policy\). Pull another agent's container image, with its code and whatever is baked in. It is the role of aws_bedrockagentcore_agent_runtime.reporter, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.
+The role aws_iam_role.reporter holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * \(statement 2 of aws_iam_role_policy.reporter#policy\); ecr:GetDownloadUrlForLayer on * \(statement 2 of aws_iam_role_policy.reporter#policy\); ecr:GetAuthorizationToken on * \(statement 2 of aws_iam_role_policy.reporter#policy\). Pull another agent's container image, with its code and whatever is baked in. aws_bedrockagentcore_agent_runtime.reporter runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.
 
 **Agents that act with this role:** `aws_bedrockagentcore_agent_runtime.reporter`
 

@@ -219,14 +219,23 @@ That is a reference to the resource, its ARN written out, or its ARN followed by
 It makes no difference whether the resource is in the input or is a literal ARN of one that is not.
 What follows the ARN of the resource has to be empty or start a sub-resource.
 Nothing lies under a role or a secret, so `${Role.Arn}/*` names every role on a longer path and counts as a wildcard, as the same ARN written out does.
+Where the vendored CloudFormation schema gives the identifier of a kind a pattern that cannot hold a `/`, as it does for a memory, a gateway, a policy engine, a policy, a code interpreter, a browser, a harness, a payment manager and a credential provider, the ARN followed by `/` and anything names that one resource, so `${Memory.Arn}/*` is confined to the memory.
+A kind whose identifier has no such pattern in the schemas, such as a table or a secret, keeps the rule above.
 A prefix such as `arn:aws:s3:::data-bucket-x*` can name `data-bucket-xyz` as well, so it counts as a wildcard and is reported.
 For a secret, the pattern has to be the exact name followed by `-??????`: `secret:name-*` can name other secrets, and `secret:name-??????` cannot, whether the secret is in the input or not.
 A pattern that cannot be resolved to one resource, because it holds a parameter, an import or a value the input does not give, is shown in the blast radius as unknown reach and is not a finding.
 
 An unscoped grant also raises one finding on the role, per capability, so that a wildcard is reported once and not once per target.
+Its description names the agents that run as the role, and apart from them those that act as it through a hop, with the capability of the hop and the resource it goes through, such as a command in the runtime that runs as the role.
+`metadata.agents` lists every agent that acts with the role, both kinds, and `metadata.agents_through_a_hop` holds the second kind with their hops, where there is one.
 A grant confined to one resource raises no such finding.
 A pattern that can name no resource of the kind the capability is about raises nothing: a wildcard on gateways is no grant on a memory.
 Those findings have the rule ids `AGENTCORE_UNSCOPED_<CAPABILITY>`, and path findings `AGENTCORE_PATH_<CAPABILITY>`.
+An update that always names a role, `UpdateAgentRuntime` or `UpdateGateway`, counts for certain only with `iam:PassRole` on the role it names.
+On a path, that is the role the target runs as.
+A finding on the role has no one target, so there the update counts for certain only when the role holds `iam:PassRole` for certain on every role.
+Otherwise the update is conditional, the finding names the open point, and it cites the `iam:PassRole` statement beside the grant where one allows it on some roles.
+A finding on the role cites the surest action that holds the capability; of equally sure ones, first one that needs no second permission, then the first in the catalog.
 There is one path finding for each entry, target and capability.
 
 Two resources in the input are taken to be two resources, unless the input states one ARN for both.
@@ -591,6 +600,7 @@ Some come from static analysis in general, and some from what has not been built
 - A resource policy that allows a principal is not followed as a grant.
   An agent whose role has no statement for an action is not reported as reaching a resource whose resource policy lets it in.
   `AGENTCORE_RESOURCE_POLICY_ANY_PRINCIPAL` still reports the open case as a single-resource finding.
+- A role that may create a role and then pass it is not followed: an update counts with `iam:PassRole` that the role holds, never with one it could give itself by creating a role first.
 - A resource policy that the input does not hold is not guessed at.
   That covers a policy on a resource outside the input, a policy another stack attaches, and a policy argument that the provider computes and the plan leaves unknown because the configuration does not assign it.
 - These resource policies are not read: the permissions of a Lambda function (they only ever allow), S3 access points, the ECR registry policy and the replicas of a DynamoDB global table.
@@ -612,7 +622,7 @@ Some come from static analysis in general, and some from what has not been built
   Scan the plan JSON.
 - A pattern such as `secret:name-*` can name other secrets and is reported as a wildcard.
   `secret:name-??????` is scoped, in the input and outside it.
-- The ARN of a resource under which nothing lies, such as a memory, followed by `/*` is reported as a conditional wildcard, because ThreatCode cannot rule out an id that holds a slash.
+- The ARN of a resource followed by `/*` is reported as a wildcard when the vendored CloudFormation schema gives the identifier of its kind no pattern that rules out a slash, because ThreatCode cannot rule out an id that holds one.
 - Two resources in the input are taken to be two resources, unless the input states one ARN for both.
 - Managed policies other than the 37 whose documents are included are not evaluated, and the role they are attached to is listed as not evaluated.
 - Rules match a resource type by prefix, so a rule written for one IAM type can fire on another type that starts with it.

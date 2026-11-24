@@ -750,6 +750,11 @@ _TAMPER_TARGETS = (
     _POLICY,
     _MEMORY,
 )
+_SELF_MODIFY = tuple(action for action in _TAMPER if action != f"{_AC}:DeleteMemory")
+"""What ``control.self_modify`` counts: every tamper action but DeleteMemory, which
+removes a memory and changes no control around the agent."""
+_SELF_MODIFY_TARGETS = tuple(target for target in _TAMPER_TARGETS if target is not _MEMORY)
+"""Without DeleteMemory no action of ``_SELF_MODIFY`` applies to a memory."""
 _TAMPER_FACTS = (
     "iam.agentcore.control-plane",
     "iam.agentcore.operation-actions",
@@ -846,7 +851,14 @@ _NEW_RUNTIME_STEPS = (
 
 
 def _control(
-    capability_id: str, summary: str, gate: Gate, severity: Severity, owasp: tuple[str, ...]
+    capability_id: str,
+    summary: str,
+    actions: tuple[str, ...],
+    targets: tuple[Target, ...],
+    gates: tuple[Gate, ...],
+    severity: Severity,
+    owasp: tuple[str, ...],
+    caveats: tuple[str, ...] = (),
 ) -> Capability:
     return Capability(
         id=capability_id,
@@ -854,18 +866,18 @@ def _control(
         hop=HopKind.INFLUENCE,
         needs=(
             Requirement(
-                _TAMPER,
+                actions,
                 with_pass_role=_TAMPER_WITH_ROLE,
                 without_pass_role=UPDATE_WITHOUT_PASS_ROLE,
             ),
         ),
-        targets=_TAMPER_TARGETS,
-        gates=(gate, Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER),
+        targets=targets,
+        gates=gates,
         severity=severity,
         owasp_agentic=owasp,
         attack=("T1098", "T1548"),
         facts=_TAMPER_FACTS,
-        caveats=_TAMPER_CAVEATS,
+        caveats=(*_TAMPER_CAVEATS, *caveats),
     )
 
 
@@ -1118,7 +1130,9 @@ CAPABILITIES: tuple[Capability, ...] = (
         "control.tamper",
         "Change another agent's runtime, a gateway and its targets, a resource policy, or "
         "the policies and the engine that authorize tool calls, or delete a memory.",
-        Gate.TARGET_IS_NOT_OWN,
+        _TAMPER,
+        _TAMPER_TARGETS,
+        (Gate.TARGET_IS_NOT_OWN, Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER),
         Severity.HIGH,
         ("ASI03", "ASI10"),
     ),
@@ -1126,9 +1140,18 @@ CAPABILITIES: tuple[Capability, ...] = (
         "control.self_modify",
         "Change the agent's own runtime, gateway, resource policy or policies, which lets a "
         "hijacked agent keep its foothold and remove the controls around it.",
-        Gate.TARGET_IS_OWN,
+        _SELF_MODIFY,
+        _SELF_MODIFY_TARGETS,
+        (Gate.TARGET_IS_OWN,),
         Severity.MEDIUM,
         ("ASI10",),
+        (
+            "DeleteMemory is not counted here: deleting the agent's own memory removes no "
+            "control around the agent, and no other action counted here applies to a "
+            "memory. It is counted under control.tamper on a memory that is not the "
+            "agent's own. No action counted here is one a resource policy governs, so the "
+            "resource policy gate does not apply.",
+        ),
     ),
     _pass_role(
         "runtime",

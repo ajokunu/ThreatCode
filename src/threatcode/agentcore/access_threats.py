@@ -223,6 +223,20 @@ def _path_threat(
     )
 
 
+def _who_acts(grant: UnscopedGrant) -> str:
+    """Which agents run as the role, and which act as it through a hop, and how."""
+    running = grant.running_as
+    parts: list[str] = []
+    if running:
+        verb = "runs" if len(running) == 1 else "run"
+        parts.append(f"{', '.join(running)} {verb} as this role")
+    else:
+        parts.append("No agent runs as this role")
+    for entry in grant.through:
+        parts.append(f"{entry.agent} can act as it through {entry.capability} on {entry.through}")
+    return "; ".join(parts)
+
+
 def _unscoped_threat(
     grant: UnscopedGrant, capability: Capability | None, nodes: Mapping[str, InfraNode]
 ) -> Threat:
@@ -233,10 +247,10 @@ def _unscoped_threat(
     assumptions.extend(assumption for entry in grant.evidence for assumption in entry.assumptions)
     description = (
         f"The role {grant.role} holds {grant.capability} through a grant that is not "
-        f"confined to named resources: {_cited(grant.evidence)}.{_summary(metadata)} It is "
-        f"the role of {', '.join(grant.agents)}, so an attacker who controls one of them "
-        "can use the grant on every resource the pattern covers, in this input and outside "
-        f"it.{_conditions(assumptions)}"
+        f"confined to named resources: {_cited(grant.evidence)}.{_summary(metadata)} "
+        f"{_who_acts(grant)}, so an attacker who controls "
+        f"{'it' if len(grant.agents) == 1 else 'one of them'} can use the grant on every "
+        f"resource the pattern covers, in this input and outside it.{_conditions(assumptions)}"
     )
     techniques, tactics = _mitre(metadata)
     metadata.update(grant.to_metadata())
