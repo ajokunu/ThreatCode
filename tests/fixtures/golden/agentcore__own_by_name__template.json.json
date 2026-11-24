@@ -187,6 +187,9 @@
             "ConciergeAgentRuntime7E1F3A95"
           ],
           "capability": "image.pull",
+          "caveats": [
+            "The service reference also lists ecr:BatchImportUpstreamImage, ecr:CreateRepository and ecr:TagResource for BatchGetImage, and ecr:BatchImportUpstreamImage for GetDownloadUrlForLayer; they are not asked for, because an image is pulled with the two actions after ecr:GetAuthorizationToken (fact iam.ecr.pull)."
+          ],
           "certainty": "definite",
           "evidence": [
             {
@@ -265,6 +268,9 @@
             "ConciergeAgentRuntime7E1F3A95"
           ],
           "capability": "memory.read",
+          "caveats": [
+            "ListSessions and ListActors are not counted: they return the identifiers of sessions and actors, not what was said or stored, so a role that holds only them raises no finding."
+          ],
           "certainty": "definite",
           "evidence": [
             {

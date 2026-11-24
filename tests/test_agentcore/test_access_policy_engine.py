@@ -13,6 +13,8 @@ and the assumption names the engine and says that its policies are not evaluated
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -30,7 +32,10 @@ from tests.test_agentcore.test_access_findings import (
     template,
 )
 from threatcode.engine.hybrid import HybridEngine
+from threatcode.ir.graph import InfraGraph
+from threatcode.models.report import ThreatReport
 from threatcode.models.threat import AssumptionKind, Threat
+from threatcode.parsers.terraform_plan import TerraformPlanParser
 
 PERMIT_ALL = "permit(principal, action, resource);"
 FORBID_WHEN = 'forbid(principal, action, resource) when { context.input.text like "*drop*" };'
@@ -104,7 +109,7 @@ def enforcing(mode: str = "ENFORCE") -> dict[str, Any]:
 
 
 def invokes(engine: HybridEngine, data: dict[str, Any]) -> dict[tuple[str, str], Threat]:
-    report = scan(engine, data)
+    report = scan_plan(engine, data) if "planned_values" in data else scan(engine, data)
     found = {}
     for threat in report.threats:
         if threat.path is not None and threat.path.capability == "gateway.invoke":
@@ -208,3 +213,236 @@ class TestTheCallThroughTheEngine:
 
         assert threat.path is not None
         assert threat.path.certainty.value == "conditional"
+
+
+# -- The policy's own enforcement mode (review P2, finding 1) ----------------------------------
+#
+# A policy of an engine has its own enforcement mode beside the engine's mode on the
+# gateway. A permit of everything that is only logged permits nothing, so the call
+# through an engine that enforces rests on its other policies; a mode the input does not
+# settle may be that one. Only a permit of everything whose own mode is ``ACTIVE`` lets a
+# hop through the engine be definite.
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "agentcore"
+TF_GATEWAY = "aws_bedrockagentcore_gateway.tools"
+TF_TARGET = "aws_bedrockagentcore_gateway_target.partner_tools"
+TF_ENGINE = "aws_bedrockagentcore_policy_engine.tools"
+TF_POLICY = "aws_bedrockagentcore_policy.allow_order_lookup"
+TF_RUNTIME = "aws_bedrockagentcore_agent_runtime.coordinator"
+TF_HARNESS = "aws_bedrockagentcore_harness.research"
+
+
+def scan_plan(engine: HybridEngine, plan: dict[str, Any]) -> ThreatReport:
+    graph = InfraGraph.from_parsed(TerraformPlanParser().parse(plan))
+    return engine.analyze(graph, input_file="plan.json")
+
+
+def with_harness(data: dict[str, Any]) -> dict[str, Any]:
+    """The stack with a harness beside the runtime, running as a role with the same grant."""
+    data["Resources"]["HarnessRole"] = role(
+        allow("bedrock-agentcore:InvokeGateway", sub(STACK + "gateway/*"))
+    )
+    data["Resources"]["Harness"] = {
+        "Type": "AWS::BedrockAgentCore::Harness",
+        "Properties": {
+            "HarnessName": "research_harness",
+            "ExecutionRoleArn": get_att("HarnessRole", "Arn"),
+            "Model": {"BedrockModelConfig": {"ModelId": "anthropic.claude-sonnet-4-20250514"}},
+        },
+    }
+    return data
+
+
+def policy_mode(authorizer: str, mode: object) -> dict[str, Any]:
+    """A permit of everything in an engine that enforces, its own mode given (None: unset)."""
+    data = with_harness(stack(authorizer, enforcing(), PERMIT_ALL))
+    if mode is not None:
+        data["Resources"]["Policy0"]["Properties"]["EnforcementMode"] = mode
+    if isinstance(mode, dict):
+        data["Parameters"] = {"Mode": {"Type": "String", "AllowedValues": ["ACTIVE", "LOG_ONLY"]}}
+    return data
+
+
+def _resources(plan: dict[str, Any], part: str) -> list[dict[str, Any]]:
+    if part == "resource_changes":
+        found: list[dict[str, Any]] = plan[part]
+        return found
+    if part == "prior_state":
+        found = plan[part]["values"]["root_module"]["resources"]
+        return found
+    found = plan[part]["root_module"]["resources"]
+    return found
+
+
+def _at(plan: dict[str, Any], part: str, address: str) -> dict[str, Any]:
+    (found,) = [r for r in _resources(plan, part) if r["address"] == address]
+    return found
+
+
+def plan_of(
+    authorizer: str,
+    gateway_mode: str = "ENFORCE",
+    actions: tuple[str, ...] = ("bedrock-agentcore:InvokeGateway",),
+) -> dict[str, Any]:
+    """The plan of ``hardened_gateway`` and ``harness`` together, edited as a plan would read.
+
+    The gateway takes ``authorizer`` and its engine is in ``gateway_mode``; the engine's
+    one policy is a permit of everything, known at plan time; the runtime and the
+    harness of ``harness`` both run as roles that may perform ``actions`` on everything,
+    by default invoke every gateway.
+    Terraform's ``aws_bedrockagentcore_policy`` has no enforcement mode argument, so
+    the policy's own mode is never known in a plan.
+    """
+    plan: dict[str, Any] = json.loads((FIXTURES / "hardened_gateway" / "plan.json").read_text())
+    agents: dict[str, Any] = json.loads((FIXTURES / "harness" / "plan.json").read_text())
+    for values in (
+        _at(plan, "planned_values", TF_GATEWAY)["values"],
+        _at(plan, "resource_changes", TF_GATEWAY)["change"]["after"],
+    ):
+        values["authorizer_type"] = authorizer
+        values["authorizer_configuration"] = []
+        values["policy_engine_configuration"][0]["mode"] = gateway_mode
+    expressions = _at(plan, "configuration", TF_GATEWAY)["expressions"]
+    expressions["authorizer_type"] = {"constant_value": authorizer}
+    expressions.pop("authorizer_configuration")
+    expressions["policy_engine_configuration"][0]["mode"] = {"constant_value": gateway_mode}
+    _at(plan, "planned_values", TF_POLICY)["values"]["definition"][0]["cedar"][0]["statement"] = (
+        PERMIT_ALL
+    )
+    change = _at(plan, "resource_changes", TF_POLICY)["change"]
+    change["after"]["definition"][0]["cedar"][0]["statement"] = PERMIT_ALL
+    change["after_unknown"]["definition"] = [{"cedar": [{}]}]
+    _at(plan, "configuration", TF_POLICY)["expressions"]["definition"] = [
+        {"cedar": [{"statement": {"constant_value": PERMIT_ALL}}]}
+    ]
+    statement = {
+        "actions": list(actions),
+        "condition": [],
+        "effect": None,
+        "not_actions": None,
+        "not_principals": [],
+        "not_resources": None,
+        "principals": [],
+        "resources": ["*"],
+        "sid": "InvokeGateways",
+    }
+    known = {
+        "actions": [False for _ in actions],
+        "condition": [],
+        "not_principals": [],
+        "principals": [],
+        "resources": [False],
+    }
+    for name in ("coordinator", "research_harness"):
+        document = f"data.aws_iam_policy_document.{name}"
+        _at(agents, "planned_values", document)["values"]["statement"] = [statement]
+        change = _at(agents, "resource_changes", document)["change"]
+        change["after"]["statement"] = [statement]
+        change["after_unknown"]["statement"] = [known]
+        change["after_sensitive"]["statement"] = [known]
+        _at(agents, "configuration", document)["expressions"]["statement"] = [
+            {
+                "actions": {"constant_value": statement["actions"]},
+                "resources": {"constant_value": ["*"]},
+                "sid": {"constant_value": "InvokeGateways"},
+            }
+        ]
+    for part in ("planned_values", "resource_changes", "configuration", "prior_state"):
+        have = {r["address"] for r in _resources(plan, part)}
+        _resources(plan, part).extend(
+            r for r in _resources(agents, part) if r["address"] not in have
+        )
+    plan["relevant_attributes"] = [*plan["relevant_attributes"], *agents["relevant_attributes"]]
+    return plan
+
+
+# (the policy's own mode, the certainty of the hop, whether the engine is named)
+MODES: dict[str, tuple[object, str, bool]] = {
+    "active": ("ACTIVE", "definite", False),
+    "not set, which is active": (None, "definite", False),
+    "only logged": ("LOG_ONLY", "conditional", True),
+    "from a parameter": (ref("Mode"), "conditional", True),
+}
+# The hop through the gateway: the anonymous gateway forwards, the agents invoke it
+HOPS = {"NONE": [OPEN], "AWS_IAM": [CALLED, ("Harness", "Gateway")]}
+
+
+class TestThePolicysOwnMode:
+    @pytest.mark.parametrize("authorizer", sorted(HOPS))
+    @pytest.mark.parametrize("case", sorted(MODES))
+    def test_a_permit_of_everything_counts_only_when_it_is_enforced(
+        self, engine: HybridEngine, case: str, authorizer: str
+    ) -> None:
+        mode, certainty, named = MODES[case]
+        found = invokes(engine, policy_mode(authorizer, mode))
+
+        for hop in HOPS[authorizer]:
+            threat = found[hop]
+            assert threat.path is not None
+            assert threat.path.certainty.value == certainty, (case, hop)
+            assert engine_points(threat) == ([("limited_by", "Engine")] if named else [])
+
+    def test_a_logged_permit_beside_an_active_one_still_leaves_the_hop_conditional(
+        self, engine: HybridEngine
+    ) -> None:
+        """Every policy of the engine must be an enforced permit of everything."""
+        data = stack("NONE", enforcing(), PERMIT_ALL, PERMIT_ALL)
+        data["Resources"]["Policy1"]["Properties"]["EnforcementMode"] = "LOG_ONLY"
+
+        threat = invokes(engine, data)[OPEN]
+
+        assert threat.path is not None
+        assert threat.path.certainty.value == "conditional"
+        assert engine_points(threat) == [("limited_by", "Engine")]
+
+    def test_a_permit_whose_engine_is_not_known_proves_nothing_of_an_empty_engine(
+        self, engine: HybridEngine
+    ) -> None:
+        """The engine of the input holds no policy; a stray enforced permit may be elsewhere."""
+        data = stack("NONE", enforcing())
+        data["Resources"]["Engine"] = {
+            "Type": "AWS::BedrockAgentCore::PolicyEngine",
+            "Properties": {"Name": "tools_engine"},
+        }
+        data["Parameters"] = {"EngineId": {"Type": "String"}}
+        stray = policy("stray", PERMIT_ALL)
+        stray["Properties"]["PolicyEngineId"] = ref("EngineId")
+        stray["Properties"]["EnforcementMode"] = "ACTIVE"
+        data["Resources"]["Stray"] = stray
+
+        threat = invokes(engine, data)[OPEN]
+
+        assert threat.path is not None
+        assert threat.path.certainty.value == "conditional"
+        assert engine_points(threat) == [("limited_by", "Engine")]
+
+
+class TestThePolicysModeInAPlan:
+    """A plan never states a policy's own mode, so the engine is always an assumption."""
+
+    @pytest.mark.parametrize(
+        ("authorizer", "hops"),
+        [
+            ("NONE", [(TF_GATEWAY, TF_TARGET)]),
+            ("AWS_IAM", [(TF_RUNTIME, TF_GATEWAY), (TF_HARNESS, TF_GATEWAY)]),
+        ],
+    )
+    def test_a_permit_of_everything_whose_mode_is_unknown_names_the_engine(
+        self, engine: HybridEngine, authorizer: str, hops: list[tuple[str, str]]
+    ) -> None:
+        found = invokes(engine, plan_of(authorizer))
+
+        for hop in hops:
+            threat = found[hop]
+            assert threat.path is not None
+            assert threat.path.certainty.value == "conditional"
+            assert engine_points(threat) == [("limited_by", TF_ENGINE)], hop
+
+    def test_the_control_an_engine_that_only_logs_names_no_engine(
+        self, engine: HybridEngine
+    ) -> None:
+        """The plan is read: with the gateway's engine only logging, nothing is assumed of it."""
+        found = invokes(engine, plan_of("AWS_IAM", gateway_mode="LOG_ONLY"))
+
+        for hop in [(TF_RUNTIME, TF_GATEWAY), (TF_HARNESS, TF_GATEWAY)]:
+            assert engine_points(found[hop]) == []

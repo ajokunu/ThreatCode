@@ -110,13 +110,14 @@ The secret does not have a resource-based policy attached. Without a policy, acc
 **Severity:** Low | **Resource:** `AgentRoleF4A42D6B` | **Source:** path
 **MITRE ATT&CK:** T1078.004
 
-The role AgentRoleF4A42D6B holds runtime.invoke through a grant that is not confined to named resources: bedrock-agentcore:InvokeAgentRuntime on arn:\<pseudo:AWS::Partition\>:bedrock-agentcore:\<pseudo:AWS::Region\>:\<pseudo:AWS::AccountId\>:runtime/* \(statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument\). Invoke another agent's runtime, which then acts on input the caller chose. BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7 run as this role, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The statement has a Condition on aws:ResourceTag/environment; conditions are not evaluated.
+The role AgentRoleF4A42D6B holds runtime.invoke through a grant that is not confined to named resources: bedrock-agentcore:InvokeAgentRuntime on arn:\<pseudo:AWS::Partition\>:bedrock-agentcore:\<pseudo:AWS::Region\>:\<pseudo:AWS::AccountId\>:runtime/* \(statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument\); bedrock-agentcore:InvokeAgentRuntimeForUser on arn:\<pseudo:AWS::Partition\>:bedrock-agentcore:\<pseudo:AWS::Region\>:\<pseudo:AWS::AccountId\>:runtime/* \(statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument\). Invoke another agent's runtime, which then acts on input the caller chose. BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7 run as this role, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The call is accepted without bedrock-agentcore:InvokeAgentRuntimeForUser. The service reference lists bedrock-agentcore:InvokeAgentRuntimeForUser for the operation InvokeAgentRuntime as well, and no source read says which requests need it. The statement has a Condition on aws:ResourceTag/environment; conditions are not evaluated.
 
 **Agents that act with this role:** `BillingAgentRuntimeB8EACD0B`, `SupportAgentRuntime36676EF7`
 
 | Action | Resource | Role | Policy | Statement |
 | --- | --- | --- | --- | --- |
 | `bedrock-agentcore:InvokeAgentRuntime` | `arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/*` | `AgentRoleF4A42D6B` | `AgentRoleDefaultPolicy1027F5D2#PolicyDocument` | 2 `BedrockAgentCoreRuntime` |
+| `bedrock-agentcore:InvokeAgentRuntimeForUser` | `arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/*` | `AgentRoleF4A42D6B` | `AgentRoleDefaultPolicy1027F5D2#PolicyDocument` | 2 `BedrockAgentCoreRuntime` |
 
 > **Mitigation:** Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.
 
@@ -323,16 +324,17 @@ Data flows from SupportAgentRuntime36676EF7 \(private zone\) to AgentRoleDefault
 **Severity:** Low | **Resource:** `BillingAgentRuntimeB8EACD0B` | **Source:** path
 **MITRE ATT&CK:** T1078.004
 
-BillingAgentRuntimeB8EACD0B is an agent and is taken to be prompt-injected. Whoever controls it can use runtime.invoke on SupportAgentRuntime36676EF7, which is not its own. Invoke another agent's runtime, which then acts on input the caller chose. Hops: 1. BillingAgentRuntimeB8EACD0B -\> SupportAgentRuntime36676EF7: runtime.invoke \(influence, conditional\), allowed by bedrock-agentcore:InvokeAgentRuntime on arn:\<pseudo:AWS::Partition\>:bedrock-agentcore:\<pseudo:AWS::Region\>:\<pseudo:AWS::AccountId\>:runtime/* \(statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument\). It holds if: The statement has a Condition on aws:ResourceTag/environment; conditions are not evaluated.
+BillingAgentRuntimeB8EACD0B is an agent and is taken to be prompt-injected. Whoever controls it can use runtime.invoke on SupportAgentRuntime36676EF7, which is not its own. Invoke another agent's runtime, which then acts on input the caller chose. Hops: 1. BillingAgentRuntimeB8EACD0B -\> SupportAgentRuntime36676EF7: runtime.invoke \(influence, conditional\), allowed by bedrock-agentcore:InvokeAgentRuntime on arn:\<pseudo:AWS::Partition\>:bedrock-agentcore:\<pseudo:AWS::Region\>:\<pseudo:AWS::AccountId\>:runtime/* \(statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument\); bedrock-agentcore:InvokeAgentRuntimeForUser on arn:\<pseudo:AWS::Partition\>:bedrock-agentcore:\<pseudo:AWS::Region\>:\<pseudo:AWS::AccountId\>:runtime/* \(statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument\). It holds if: The call is accepted without bedrock-agentcore:InvokeAgentRuntimeForUser. The service reference lists bedrock-agentcore:InvokeAgentRuntimeForUser for the operation InvokeAgentRuntime as well, and no source read says which requests need it. The statement has a Condition on aws:ResourceTag/environment; conditions are not evaluated.
 
 **Attack path** `58e284f6fef4` (conditional, 1 hop): `BillingAgentRuntimeB8EACD0B` -> `SupportAgentRuntime36676EF7`
 
 | Hop | From | To | Kind | Capability | Certainty | Allowed by |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | `BillingAgentRuntimeB8EACD0B` | `SupportAgentRuntime36676EF7` | influence | `runtime.invoke` | conditional | `bedrock-agentcore:InvokeAgentRuntime` on `arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/*`, statement 2 `BedrockAgentCoreRuntime` of `AgentRoleDefaultPolicy1027F5D2#PolicyDocument` |
+| 1 | `BillingAgentRuntimeB8EACD0B` | `SupportAgentRuntime36676EF7` | influence | `runtime.invoke` | conditional | `bedrock-agentcore:InvokeAgentRuntime` on `arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/*`, statement 2 `BedrockAgentCoreRuntime` of `AgentRoleDefaultPolicy1027F5D2#PolicyDocument`; `bedrock-agentcore:InvokeAgentRuntimeForUser` on `arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/*`, statement 2 `BedrockAgentCoreRuntime` of `AgentRoleDefaultPolicy1027F5D2#PolicyDocument` |
 
 The path holds when all of this is true:
 
+- The call is accepted without bedrock-agentcore:InvokeAgentRuntimeForUser. The service reference lists bedrock-agentcore:InvokeAgentRuntimeForUser for the operation InvokeAgentRuntime as well, and no source read says which requests need it. (`call-without-bedrock-agentcore-invokeagentruntimeforuser`)
 - The statement has a Condition on aws:ResourceTag/environment; conditions are not evaluated. (`AgentRoleDefaultPolicy1027F5D2#PolicyDocument.Statement.2`)
 
 > **Mitigation:** Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.
@@ -342,16 +344,17 @@ The path holds when all of this is true:
 **Severity:** Low | **Resource:** `SupportAgentRuntime36676EF7` | **Source:** path
 **MITRE ATT&CK:** T1078.004
 
-SupportAgentRuntime36676EF7 is an agent and is taken to be prompt-injected. Whoever controls it can use runtime.invoke on BillingAgentRuntimeB8EACD0B, which is not its own. Invoke another agent's runtime, which then acts on input the caller chose. Hops: 1. SupportAgentRuntime36676EF7 -\> BillingAgentRuntimeB8EACD0B: runtime.invoke \(influence, conditional\), allowed by bedrock-agentcore:InvokeAgentRuntime on arn:\<pseudo:AWS::Partition\>:bedrock-agentcore:\<pseudo:AWS::Region\>:\<pseudo:AWS::AccountId\>:runtime/* \(statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument\). It holds if: The statement has a Condition on aws:ResourceTag/environment; conditions are not evaluated.
+SupportAgentRuntime36676EF7 is an agent and is taken to be prompt-injected. Whoever controls it can use runtime.invoke on BillingAgentRuntimeB8EACD0B, which is not its own. Invoke another agent's runtime, which then acts on input the caller chose. Hops: 1. SupportAgentRuntime36676EF7 -\> BillingAgentRuntimeB8EACD0B: runtime.invoke \(influence, conditional\), allowed by bedrock-agentcore:InvokeAgentRuntime on arn:\<pseudo:AWS::Partition\>:bedrock-agentcore:\<pseudo:AWS::Region\>:\<pseudo:AWS::AccountId\>:runtime/* \(statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument\); bedrock-agentcore:InvokeAgentRuntimeForUser on arn:\<pseudo:AWS::Partition\>:bedrock-agentcore:\<pseudo:AWS::Region\>:\<pseudo:AWS::AccountId\>:runtime/* \(statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument\). It holds if: The call is accepted without bedrock-agentcore:InvokeAgentRuntimeForUser. The service reference lists bedrock-agentcore:InvokeAgentRuntimeForUser for the operation InvokeAgentRuntime as well, and no source read says which requests need it. The statement has a Condition on aws:ResourceTag/environment; conditions are not evaluated.
 
 **Attack path** `4e5a2a285275` (conditional, 1 hop): `SupportAgentRuntime36676EF7` -> `BillingAgentRuntimeB8EACD0B`
 
 | Hop | From | To | Kind | Capability | Certainty | Allowed by |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | `SupportAgentRuntime36676EF7` | `BillingAgentRuntimeB8EACD0B` | influence | `runtime.invoke` | conditional | `bedrock-agentcore:InvokeAgentRuntime` on `arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/*`, statement 2 `BedrockAgentCoreRuntime` of `AgentRoleDefaultPolicy1027F5D2#PolicyDocument` |
+| 1 | `SupportAgentRuntime36676EF7` | `BillingAgentRuntimeB8EACD0B` | influence | `runtime.invoke` | conditional | `bedrock-agentcore:InvokeAgentRuntime` on `arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/*`, statement 2 `BedrockAgentCoreRuntime` of `AgentRoleDefaultPolicy1027F5D2#PolicyDocument`; `bedrock-agentcore:InvokeAgentRuntimeForUser` on `arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/*`, statement 2 `BedrockAgentCoreRuntime` of `AgentRoleDefaultPolicy1027F5D2#PolicyDocument` |
 
 The path holds when all of this is true:
 
+- The call is accepted without bedrock-agentcore:InvokeAgentRuntimeForUser. The service reference lists bedrock-agentcore:InvokeAgentRuntimeForUser for the operation InvokeAgentRuntime as well, and no source read says which requests need it. (`call-without-bedrock-agentcore-invokeagentruntimeforuser`)
 - The statement has a Condition on aws:ResourceTag/environment; conditions are not evaluated. (`AgentRoleDefaultPolicy1027F5D2#PolicyDocument.Statement.2`)
 
 > **Mitigation:** Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.

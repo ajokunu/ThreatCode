@@ -191,6 +191,9 @@
         "id": "c5e8cc51dcdf",
         "metadata": {
           "capability": "image.pull",
+          "caveats": [
+            "The service reference also lists ecr:BatchImportUpstreamImage, ecr:CreateRepository and ecr:TagResource for BatchGetImage, and ecr:BatchImportUpstreamImage for GetDownloadUrlForLayer; they are not asked for, because an image is pulled with the two actions after ecr:GetAuthorizationToken (fact iam.ecr.pull)."
+          ],
           "certainty": "conditional",
           "facts": [
             "iam.ecr.pull",
@@ -409,6 +412,9 @@
             "aws_bedrockagentcore_agent_runtime.support"
           ],
           "capability": "image.pull",
+          "caveats": [
+            "The service reference also lists ecr:BatchImportUpstreamImage, ecr:CreateRepository and ecr:TagResource for BatchGetImage, and ecr:BatchImportUpstreamImage for GetDownloadUrlForLayer; they are not asked for, because an image is pulled with the two actions after ecr:GetAuthorizationToken (fact iam.ecr.pull)."
+          ],
           "certainty": "conditional",
           "evidence": [
             {

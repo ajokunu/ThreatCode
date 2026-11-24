@@ -50,19 +50,22 @@
         "aggregated": [],
         "kind": "runtime",
         "not_evaluable": [],
-        "reach": [
-          {
-            "capability": "data.read",
-            "certainty": "conditional",
-            "hops": 1,
-            "own": false,
-            "role": "aws_iam_role.courier",
-            "target": "aws_s3_bucket.reports",
-            "threat_id": "eca0d61c8bca"
-          }
-        ],
+        "reach": [],
         "roles": [
           "aws_iam_role.courier"
+        ],
+        "set_aside": [
+          {
+            "capabilities": [
+              "data.read"
+            ],
+            "policy": "aws_iam_role_policy.courier#policy",
+            "role": "aws_iam_role.courier",
+            "service": "bedrock-agentcore.amazonaws.com",
+            "sid": "ReadThroughAgentCore",
+            "statement_index": 0,
+            "text": "Statement 0 of aws_iam_role_policy.courier#policy allows its actions only when bedrock-agentcore.amazonaws.com makes the call; a call made with the role's own credentials does not meet its condition. The policy is taken to be attached to the role: The value is known only after apply and reads aws_iam_role.courier; it is taken to be exactly the name of that resource, which a plan cannot show."
+          }
         ],
         "truncated": false
       }
@@ -72,7 +75,6 @@
     "summary": {
       "high": 1,
       "info": 1,
-      "low": 2,
       "medium": 4
     },
     "threats": [
@@ -251,163 +253,8 @@
         "source": "boundary",
         "stride_category": "tampering",
         "title": "Trust boundary crossing: private -> management"
-      },
-      {
-        "confidence": 0.6,
-        "description": "aws_bedrockagentcore_agent_runtime.courier is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_s3_bucket.reports, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.courier -> aws_s3_bucket.reports: data.read (access, conditional), allowed by s3:GetObject on * (statement 0 of aws_iam_role_policy.courier#policy). It holds if: The value is known only after apply and reads aws_iam_role.courier; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.courier; it is taken to be exactly the name of that resource, which a plan cannot show. The statement has a Condition on aws:CalledViaLast; conditions are not evaluated.",
-        "id": "eca0d61c8bca",
-        "metadata": {
-          "capability": "data.read",
-          "caveats": [
-            "For S3 the action is asked for on the objects of the bucket, not on the bucket ARN; data encrypted with a customer managed key also needs kms:Decrypt."
-          ],
-          "certainty": "conditional",
-          "facts": [
-            "iam.escalation-actions"
-          ],
-          "mitre": {
-            "techniques": [
-              "T1530"
-            ]
-          },
-          "owasp": {
-            "agentic_top_10": [
-              "ASI03"
-            ]
-          },
-          "path_class": "path",
-          "provenance": "docs-derived",
-          "summary": "Read objects of an S3 bucket or items of a DynamoDB table."
-        },
-        "mitigation": "Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.",
-        "mitre_tactics": [
-          "TA0009"
-        ],
-        "mitre_techniques": [
-          "T1530"
-        ],
-        "path": {
-          "capability": "data.read",
-          "certainty": "conditional",
-          "entry": "aws_bedrockagentcore_agent_runtime.courier",
-          "hops": [
-            {
-              "assumptions": [
-                {
-                  "kind": "computed_read",
-                  "subject": "node:aws_iam_role.courier#arn",
-                  "text": "The value is known only after apply and reads aws_iam_role.courier; it is taken to be exactly the ARN of that resource, which a plan cannot show."
-                }
-              ],
-              "capability": "data.read",
-              "certainty": "conditional",
-              "destination": "aws_s3_bucket.reports",
-              "evidence": [
-                {
-                  "action": "s3:GetObject",
-                  "assumptions": [
-                    {
-                      "kind": "computed_read",
-                      "subject": "node:aws_iam_role.courier#name",
-                      "text": "The value is known only after apply and reads aws_iam_role.courier; it is taken to be exactly the name of that resource, which a plan cannot show."
-                    },
-                    {
-                      "kind": "condition",
-                      "subject": "aws_iam_role_policy.courier#policy.Statement.0",
-                      "text": "The statement has a Condition on aws:CalledViaLast; conditions are not evaluated."
-                    }
-                  ],
-                  "policy": "aws_iam_role_policy.courier#policy",
-                  "provenance": "rendered",
-                  "resource": "*",
-                  "role": "aws_iam_role.courier",
-                  "sid": "ReadThroughAgentCore",
-                  "statement_index": 0
-                }
-              ],
-              "kind": "access",
-              "source": "aws_bedrockagentcore_agent_runtime.courier"
-            }
-          ],
-          "target": "aws_s3_bucket.reports"
-        },
-        "resource_address": "aws_bedrockagentcore_agent_runtime.courier",
-        "resource_type": "aws_bedrockagentcore_agent_runtime",
-        "rule_id": "AGENTCORE_PATH_DATA_READ",
-        "severity": "low",
-        "source": "path",
-        "stride_category": "information_disclosure",
-        "title": "Agent reaches a resource that is not its own (data.read)"
-      },
-      {
-        "confidence": 0.6,
-        "description": "The role aws_iam_role.courier holds data.read through a grant that is not confined to named resources: s3:GetObject on * (statement 0 of aws_iam_role_policy.courier#policy). Read objects of an S3 bucket or items of a DynamoDB table. aws_bedrockagentcore_agent_runtime.courier runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.courier; it is taken to be exactly the name of that resource, which a plan cannot show. The statement has a Condition on aws:CalledViaLast; conditions are not evaluated.",
-        "id": "750688b80859",
-        "metadata": {
-          "agents": [
-            "aws_bedrockagentcore_agent_runtime.courier"
-          ],
-          "capability": "data.read",
-          "caveats": [
-            "For S3 the action is asked for on the objects of the bucket, not on the bucket ARN; data encrypted with a customer managed key also needs kms:Decrypt."
-          ],
-          "certainty": "conditional",
-          "evidence": [
-            {
-              "action": "s3:GetObject",
-              "assumptions": [
-                {
-                  "kind": "computed_read",
-                  "subject": "node:aws_iam_role.courier#name",
-                  "text": "The value is known only after apply and reads aws_iam_role.courier; it is taken to be exactly the name of that resource, which a plan cannot show."
-                },
-                {
-                  "kind": "condition",
-                  "subject": "aws_iam_role_policy.courier#policy.Statement.0",
-                  "text": "The statement has a Condition on aws:CalledViaLast; conditions are not evaluated."
-                }
-              ],
-              "policy": "aws_iam_role_policy.courier#policy",
-              "provenance": "rendered",
-              "resource": "*",
-              "role": "aws_iam_role.courier",
-              "sid": "ReadThroughAgentCore",
-              "statement_index": 0
-            }
-          ],
-          "facts": [
-            "iam.escalation-actions"
-          ],
-          "mitre": {
-            "techniques": [
-              "T1530"
-            ]
-          },
-          "owasp": {
-            "agentic_top_10": [
-              "ASI03"
-            ]
-          },
-          "path_class": "unscoped_grant",
-          "provenance": "docs-derived",
-          "summary": "Read objects of an S3 bucket or items of a DynamoDB table."
-        },
-        "mitigation": "Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.",
-        "mitre_tactics": [
-          "TA0009"
-        ],
-        "mitre_techniques": [
-          "T1530"
-        ],
-        "resource_address": "aws_iam_role.courier",
-        "resource_type": "aws_iam_role",
-        "rule_id": "AGENTCORE_UNSCOPED_DATA_READ",
-        "severity": "low",
-        "source": "path",
-        "stride_category": "elevation_of_privilege",
-        "title": "Role of an agent holds a grant on a wildcard (data.read)"
       }
     ],
-    "total_threats": 8
+    "total_threats": 6
   }
 }

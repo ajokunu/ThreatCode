@@ -9,8 +9,8 @@
 | Severity | Count |
 |----------|-------|
 | :orange_circle: High | 8 |
-| :yellow_circle: Medium | 18 |
-| :blue_circle: Low | 5 |
+| :yellow_circle: Medium | 14 |
+| :blue_circle: Low | 9 |
 | :white_circle: Info | 2 |
 
 ## Denial Of Service
@@ -65,21 +65,6 @@ The role ReporterAgentRole8B1D3F60 holds secrets.read through a grant that is no
 
 > **Mitigation:** Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.
 
-### :yellow_circle: Role of an agent holds a grant on a wildcard \(data.read\)
-
-**Severity:** Medium | **Resource:** `AnalystAgentRole4C2E9A17` | **Source:** path
-**MITRE ATT&CK:** T1530
-
-The role AnalystAgentRole4C2E9A17 holds data.read through a grant that is not confined to named resources: s3:GetObject on * \(statement 1 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument\). Read objects of an S3 bucket or items of a DynamoDB table. AnalystAgentRuntime2A7C5E91 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
-
-**Agents that act with this role:** `AnalystAgentRuntime2A7C5E91`
-
-| Action | Resource | Role | Policy | Statement |
-| --- | --- | --- | --- | --- |
-| `s3:GetObject` | `*` | `AnalystAgentRole4C2E9A17` | `AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument` | 1 `ReadAnyData` |
-
-> **Mitigation:** Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.
-
 ### :yellow_circle: Role of an agent holds a grant on a wildcard \(image.pull\)
 
 **Severity:** Medium | **Resource:** `AnalystAgentRole4C2E9A17` | **Source:** path
@@ -94,21 +79,6 @@ The role AnalystAgentRole4C2E9A17 holds image.pull through a grant that is not c
 | `ecr:BatchGetImage` | `*` | `AnalystAgentRole4C2E9A17` | `AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument` | 2 `PullAnyImage` |
 | `ecr:GetDownloadUrlForLayer` | `*` | `AnalystAgentRole4C2E9A17` | `AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument` | 2 `PullAnyImage` |
 | `ecr:GetAuthorizationToken` | `*` | `AnalystAgentRole4C2E9A17` | `AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument` | 2 `PullAnyImage` |
-
-> **Mitigation:** Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.
-
-### :yellow_circle: Role of an agent holds a grant on a wildcard \(data.read\)
-
-**Severity:** Medium | **Resource:** `ReporterAgentRole8B1D3F60` | **Source:** path
-**MITRE ATT&CK:** T1530
-
-The role ReporterAgentRole8B1D3F60 holds data.read through a grant that is not confined to named resources: s3:GetObject on * \(statement 1 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument\). Read objects of an S3 bucket or items of a DynamoDB table. ReporterAgentRuntime6E3B0D48 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
-
-**Agents that act with this role:** `ReporterAgentRuntime6E3B0D48`
-
-| Action | Resource | Role | Policy | Statement |
-| --- | --- | --- | --- | --- |
-| `s3:GetObject` | `*` | `ReporterAgentRole8B1D3F60` | `ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument` | 1 `ReadAnyData` |
 
 > **Mitigation:** Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.
 
@@ -146,6 +116,36 @@ The secret does not have a resource-based policy attached. Without a policy, acc
 The secret does not have a resource-based policy attached. Without a policy, access is governed only by IAM identity policies.
 
 > **Mitigation:** Attach a resource-based policy to restrict secret access.
+
+### :blue_circle: Role of an agent holds a grant on a wildcard \(data.read\)
+
+**Severity:** Low | **Resource:** `AnalystAgentRole4C2E9A17` | **Source:** path
+**MITRE ATT&CK:** T1530
+
+The role AnalystAgentRole4C2E9A17 holds data.read through a grant that is not confined to named resources: s3:GetObject on * \(statement 1 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument\). Read objects of an S3 bucket or items of a DynamoDB table. AnalystAgentRuntime2A7C5E91 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it.
+
+**Agents that act with this role:** `AnalystAgentRuntime2A7C5E91`
+
+| Action | Resource | Role | Policy | Statement |
+| --- | --- | --- | --- | --- |
+| `s3:GetObject` | `*` | `AnalystAgentRole4C2E9A17` | `AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument` | 1 `ReadAnyData` |
+
+> **Mitigation:** Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.
+
+### :blue_circle: Role of an agent holds a grant on a wildcard \(data.read\)
+
+**Severity:** Low | **Resource:** `ReporterAgentRole8B1D3F60` | **Source:** path
+**MITRE ATT&CK:** T1530
+
+The role ReporterAgentRole8B1D3F60 holds data.read through a grant that is not confined to named resources: s3:GetObject on * \(statement 1 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument\). Read objects of an S3 bucket or items of a DynamoDB table. ReporterAgentRuntime6E3B0D48 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it.
+
+**Agents that act with this role:** `ReporterAgentRuntime6E3B0D48`
+
+| Action | Resource | Role | Policy | Statement |
+| --- | --- | --- | --- | --- |
+| `s3:GetObject` | `*` | `ReporterAgentRole8B1D3F60` | `ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument` | 1 `ReadAnyData` |
+
+> **Mitigation:** Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.
 
 ## Information Disclosure
 
@@ -236,21 +236,6 @@ The DynamoDB table does not use KMS encryption.
 
 > **Mitigation:** Enable server-side encryption with KMS.
 
-### :yellow_circle: Agent reaches a resource that is not its own \(data.read\)
-
-**Severity:** Medium | **Resource:** `AnalystAgentRuntime2A7C5E91` | **Source:** path
-**MITRE ATT&CK:** T1530
-
-AnalystAgentRuntime2A7C5E91 is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on ReportsBucketE2B8C4D6, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. AnalystAgentRuntime2A7C5E91 -\> ReportsBucketE2B8C4D6: data.read \(access, definite\), allowed by s3:GetObject on * \(statement 1 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument\).
-
-**Attack path** `501a9056d10e` (definite, 1 hop): `AnalystAgentRuntime2A7C5E91` -> `ReportsBucketE2B8C4D6`
-
-| Hop | From | To | Kind | Capability | Certainty | Allowed by |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | `AnalystAgentRuntime2A7C5E91` | `ReportsBucketE2B8C4D6` | access | `data.read` | definite | `s3:GetObject` on `*`, statement 1 `ReadAnyData` of `AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument` |
-
-> **Mitigation:** Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.
-
 ### :yellow_circle: Agent reaches a resource that is not its own \(image.pull\)
 
 **Severity:** Medium | **Resource:** `AnalystAgentRuntime2A7C5E91` | **Source:** path
@@ -263,21 +248,6 @@ AnalystAgentRuntime2A7C5E91 is an agent and is taken to be prompt-injected. Whoe
 | Hop | From | To | Kind | Capability | Certainty | Allowed by |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `AnalystAgentRuntime2A7C5E91` | `SharedImagesRepository4D7E1A93` | access | `image.pull` | definite | `ecr:BatchGetImage` on `*`, statement 2 `PullAnyImage` of `AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument`; `ecr:GetDownloadUrlForLayer` on `*`, statement 2 `PullAnyImage` of `AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument`; `ecr:GetAuthorizationToken` on `*`, statement 2 `PullAnyImage` of `AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument` |
-
-> **Mitigation:** Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.
-
-### :yellow_circle: Agent reaches a resource that is not its own \(data.read\)
-
-**Severity:** Medium | **Resource:** `ReporterAgentRuntime6E3B0D48` | **Source:** path
-**MITRE ATT&CK:** T1530
-
-ReporterAgentRuntime6E3B0D48 is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on ReportsBucketE2B8C4D6, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. ReporterAgentRuntime6E3B0D48 -\> ReportsBucketE2B8C4D6: data.read \(access, definite\), allowed by s3:GetObject on * \(statement 1 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument\).
-
-**Attack path** `e8deb88f8b9d` (definite, 1 hop): `ReporterAgentRuntime6E3B0D48` -> `ReportsBucketE2B8C4D6`
-
-| Hop | From | To | Kind | Capability | Certainty | Allowed by |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | `ReporterAgentRuntime6E3B0D48` | `ReportsBucketE2B8C4D6` | access | `data.read` | definite | `s3:GetObject` on `*`, statement 1 `ReadAnyData` of `ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument` |
 
 > **Mitigation:** Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.
 
@@ -301,7 +271,7 @@ ReporterAgentRuntime6E3B0D48 is an agent and is taken to be prompt-injected. Who
 **Severity:** Low | **Resource:** `AnalystAgentRuntime2A7C5E91` | **Source:** path
 **MITRE ATT&CK:** T1530
 
-AnalystAgentRuntime2A7C5E91 is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on ArchiveBucket5C9D1E27, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. AnalystAgentRuntime2A7C5E91 -\> ArchiveBucket5C9D1E27: data.read \(access, conditional\), allowed by s3:GetObject on * \(statement 1 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument\). It holds if: This Deny statement of the resource policy may apply to the request.
+AnalystAgentRuntime2A7C5E91 is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on ArchiveBucket5C9D1E27, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. AnalystAgentRuntime2A7C5E91 -\> ArchiveBucket5C9D1E27: data.read \(access, conditional\), allowed by s3:GetObject on * \(statement 1 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument\). It holds if: The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it. This Deny statement of the resource policy may apply to the request.
 
 **Attack path** `272a2f5b9eef` (conditional, 1 hop): `AnalystAgentRuntime2A7C5E91` -> `ArchiveBucket5C9D1E27`
 
@@ -311,7 +281,35 @@ AnalystAgentRuntime2A7C5E91 is an agent and is taken to be prompt-injected. Whoe
 
 The path holds when all of this is true:
 
+- The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it. (`call-without-s3-object-lambda-getobject`)
+- The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it. (`call-without-s3-getobjectlegalhold`)
+- The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it. (`call-without-s3-getobjectretention`)
+- The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it. (`call-without-s3-getobjecttagging`)
+- The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it. (`call-without-s3-getobjectversion`)
 - This Deny statement of the resource policy may apply to the request. (`ArchiveBucketPolicy0A4F7B62#PolicyDocument.Statement.0`)
+
+> **Mitigation:** Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.
+
+### :blue_circle: Agent reaches a resource that is not its own \(data.read\)
+
+**Severity:** Low | **Resource:** `AnalystAgentRuntime2A7C5E91` | **Source:** path
+**MITRE ATT&CK:** T1530
+
+AnalystAgentRuntime2A7C5E91 is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on ReportsBucketE2B8C4D6, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. AnalystAgentRuntime2A7C5E91 -\> ReportsBucketE2B8C4D6: data.read \(access, conditional\), allowed by s3:GetObject on * \(statement 1 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument\). It holds if: The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it.
+
+**Attack path** `501a9056d10e` (conditional, 1 hop): `AnalystAgentRuntime2A7C5E91` -> `ReportsBucketE2B8C4D6`
+
+| Hop | From | To | Kind | Capability | Certainty | Allowed by |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `AnalystAgentRuntime2A7C5E91` | `ReportsBucketE2B8C4D6` | access | `data.read` | conditional | `s3:GetObject` on `*`, statement 1 `ReadAnyData` of `AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument` |
+
+The path holds when all of this is true:
+
+- The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it. (`call-without-s3-object-lambda-getobject`)
+- The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it. (`call-without-s3-getobjectlegalhold`)
+- The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it. (`call-without-s3-getobjectretention`)
+- The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it. (`call-without-s3-getobjecttagging`)
+- The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it. (`call-without-s3-getobjectversion`)
 
 > **Mitigation:** Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.
 
@@ -320,7 +318,7 @@ The path holds when all of this is true:
 **Severity:** Low | **Resource:** `ReporterAgentRuntime6E3B0D48` | **Source:** path
 **MITRE ATT&CK:** T1530
 
-ReporterAgentRuntime6E3B0D48 is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on ArchiveBucket5C9D1E27, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. ReporterAgentRuntime6E3B0D48 -\> ArchiveBucket5C9D1E27: data.read \(access, conditional\), allowed by s3:GetObject on * \(statement 1 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument\). It holds if: This Deny statement of the resource policy may apply to the request.
+ReporterAgentRuntime6E3B0D48 is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on ArchiveBucket5C9D1E27, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. ReporterAgentRuntime6E3B0D48 -\> ArchiveBucket5C9D1E27: data.read \(access, conditional\), allowed by s3:GetObject on * \(statement 1 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument\). It holds if: The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it. This Deny statement of the resource policy may apply to the request.
 
 **Attack path** `9b79db9b17db` (conditional, 1 hop): `ReporterAgentRuntime6E3B0D48` -> `ArchiveBucket5C9D1E27`
 
@@ -330,7 +328,35 @@ ReporterAgentRuntime6E3B0D48 is an agent and is taken to be prompt-injected. Who
 
 The path holds when all of this is true:
 
+- The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it. (`call-without-s3-object-lambda-getobject`)
+- The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it. (`call-without-s3-getobjectlegalhold`)
+- The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it. (`call-without-s3-getobjectretention`)
+- The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it. (`call-without-s3-getobjecttagging`)
+- The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it. (`call-without-s3-getobjectversion`)
 - This Deny statement of the resource policy may apply to the request. (`ArchiveBucketPolicy0A4F7B62#PolicyDocument.Statement.0`)
+
+> **Mitigation:** Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.
+
+### :blue_circle: Agent reaches a resource that is not its own \(data.read\)
+
+**Severity:** Low | **Resource:** `ReporterAgentRuntime6E3B0D48` | **Source:** path
+**MITRE ATT&CK:** T1530
+
+ReporterAgentRuntime6E3B0D48 is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on ReportsBucketE2B8C4D6, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. ReporterAgentRuntime6E3B0D48 -\> ReportsBucketE2B8C4D6: data.read \(access, conditional\), allowed by s3:GetObject on * \(statement 1 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument\). It holds if: The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it.
+
+**Attack path** `e8deb88f8b9d` (conditional, 1 hop): `ReporterAgentRuntime6E3B0D48` -> `ReportsBucketE2B8C4D6`
+
+| Hop | From | To | Kind | Capability | Certainty | Allowed by |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `ReporterAgentRuntime6E3B0D48` | `ReportsBucketE2B8C4D6` | access | `data.read` | conditional | `s3:GetObject` on `*`, statement 1 `ReadAnyData` of `ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument` |
+
+The path holds when all of this is true:
+
+- The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it. (`call-without-s3-object-lambda-getobject`)
+- The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it. (`call-without-s3-getobjectlegalhold`)
+- The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it. (`call-without-s3-getobjectretention`)
+- The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it. (`call-without-s3-getobjecttagging`)
+- The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it. (`call-without-s3-getobjectversion`)
 
 > **Mitigation:** Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.
 
@@ -421,7 +447,7 @@ What each agent can reach if it is prompt-injected, or called by anyone when it 
 | Capability | Target | Certainty | Role | Hops | Finding |
 | --- | --- | --- | --- | --- | --- |
 | `data.read` | `ArchiveBucket5C9D1E27` | conditional | `AnalystAgentRole4C2E9A17` | 1 | `272a2f5b9eef` |
-| `data.read` | `ReportsBucketE2B8C4D6` | definite | `AnalystAgentRole4C2E9A17` | 1 | `501a9056d10e` |
+| `data.read` | `ReportsBucketE2B8C4D6` | conditional | `AnalystAgentRole4C2E9A17` | 1 | `501a9056d10e` |
 | `image.pull` | `SharedImagesRepository4D7E1A93` | definite | `AnalystAgentRole4C2E9A17` | 1 | `19b6fd3634f8` |
 
 ### `ReporterAgentRuntime6E3B0D48` (runtime)
@@ -431,6 +457,6 @@ What each agent can reach if it is prompt-injected, or called by anyone when it 
 | Capability | Target | Certainty | Role | Hops | Finding |
 | --- | --- | --- | --- | --- | --- |
 | `data.read` | `ArchiveBucket5C9D1E27` | conditional | `ReporterAgentRole8B1D3F60` | 1 | `9b79db9b17db` |
-| `data.read` | `ReportsBucketE2B8C4D6` | definite | `ReporterAgentRole8B1D3F60` | 1 | `e8deb88f8b9d` |
+| `data.read` | `ReportsBucketE2B8C4D6` | conditional | `ReporterAgentRole8B1D3F60` | 1 | `e8deb88f8b9d` |
 | `image.pull` | `SharedImagesRepository4D7E1A93` | definite | `ReporterAgentRole8B1D3F60` | 1 | `bb5a61d9c65e` |
 | `secrets.read` | `PayrollCredentials7B2F4D19` | definite | `ReporterAgentRole8B1D3F60` | 1 | `7d2c08f2904b` |

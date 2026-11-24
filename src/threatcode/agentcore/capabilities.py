@@ -49,7 +49,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from types import MappingProxyType
 from typing import Final
@@ -173,10 +173,212 @@ UPDATE_WITHOUT_PASS_ROLE = Assumed(
 )
 """See ``Requirement.without_pass_role``."""
 
+
+class AskedOn(str, Enum):
+    """Where a second permission is asked for, beside the action that needs it."""
+
+    THE_TARGET = "the-target"
+    """On the places the action is asked on: the further action applies to a resource
+    type the action applies to as well, or its service is not vendored, so nothing says
+    that it applies elsewhere."""
+    ANY_RESOURCE = "any-resource"
+    """On ``*``: the service reference lists no resource type for the further action, so
+    by IAM's rule (fact ``iam.actions.no-resource-type``) only a statement on ``*``
+    grants it."""
+    ITS_OWN_TYPE = "its-own-type"
+    """On a resource of the further action's own resource type that the input does not
+    name (``FurtherAction.resource_type``): which one the request names is not known."""
+
+
+@dataclass(frozen=True)
+class FurtherAction:
+    """An action the service reference lists for the operation of a counted action.
+
+    ``action`` is the counted action, ``further`` the other action the reference lists
+    for the API operation of the same name. Unless ``some_requests`` is set, it is a
+    second permission, handled as ``iam:PassRole`` beside an update that names a role
+    (``Requirement.with_pass_role``): the action counts for certain only where the role
+    holds ``further`` for certain, ``asked_on`` saying where, and otherwise
+    conditionally, under ``without``. ``some_requests`` is the id of the registry fact
+    that shows ``further`` to be needed for some requests only; it is then not asked
+    for, and ``caveat`` is the sentence the finding's caveats carry about it.
+    """
+
+    action: str
+    further: str
+    asked_on: AskedOn = AskedOn.THE_TARGET
+    resource_type: str = ""
+    """For ``ITS_OWN_TYPE``: the IAM resource type, as ``service:name``."""
+    some_requests: str = ""
+    caveat: str = ""
+
+    @property
+    def second(self) -> bool:
+        """Whether the role has to hold ``further`` as well: no fact says otherwise."""
+        return not self.some_requests
+
+    @property
+    def without(self) -> Assumed:
+        """The open point a call rests on where the role does not hold ``further`` for sure."""
+        return _WITHOUT[self.further]
+
+
+def _second(
+    action: str, *further: str, on: AskedOn = AskedOn.THE_TARGET, type_: str = ""
+) -> tuple[FurtherAction, ...]:
+    return tuple(FurtherAction(action, item, on, type_) for item in further)
+
+
+def _some(action: str, fact: str, caveat: str, *further: str) -> tuple[FurtherAction, ...]:
+    return tuple(FurtherAction(action, item, some_requests=fact, caveat=caveat) for item in further)
+
+
+_AC_TAGS = (
+    "The service reference also lists bedrock-agentcore:TagResource for the create "
+    "operations; it is not asked for, because it applies when the request passes tags "
+    "(fact iam.agentcore.operation-actions)."
+)
+_CREATE_EXTRAS = (
+    "The service reference also lists PassCapacityProvider for CreateAgentRuntime and "
+    "CreateMemory and GetMemory for CreateHarness; they are not asked for, because they "
+    "apply to some requests only (fact research.beyondtrust.new-resource-permissions)."
+)
+_ECR_EXTRAS = (
+    "The service reference also lists ecr:BatchImportUpstreamImage, ecr:CreateRepository "
+    "and ecr:TagResource for BatchGetImage, and ecr:BatchImportUpstreamImage for "
+    "GetDownloadUrlForLayer; they are not asked for, because an image is pulled with the "
+    "two actions after ecr:GetAuthorizationToken (fact iam.ecr.pull)."
+)
+_BEYONDTRUST = "research.beyondtrust.new-resource-permissions"
+_OPERATIONS = "iam.agentcore.operation-actions"
+
+FURTHER_ACTIONS: tuple[FurtherAction, ...] = (
+    # Second permissions: no recorded fact says which requests need them
+    *_second(f"{_AC}:InvokeAgentRuntime", f"{_AC}:InvokeAgentRuntimeForUser"),
+    *_second(f"{_AC}:BatchCreateMemoryRecords", f"{_AC}:UpdateMemoryRecordExpirySpecification"),
+    *_second(f"{_AC}:BatchUpdateMemoryRecords", f"{_AC}:UpdateMemoryRecordExpirySpecification"),
+    *_second(
+        f"{_AC}:UpdateAgentRuntime",
+        f"{_AC}:PassCapacityProvider",
+        on=AskedOn.ITS_OWN_TYPE,
+        type_=f"{_AC}:capacity-provider",
+    ),
+    *_second(f"{_AC}:UpdateGateway", f"{_AC}:CreateGateway", on=AskedOn.ANY_RESOURCE),
+    *_second(f"{_AC}:CreateGatewayTarget", f"{_AC}:SynchronizeGatewayTargets"),
+    *_second(f"{_AC}:UpdateGatewayTarget", f"{_AC}:SynchronizeGatewayTargets"),
+    *_second("sts:AssumeRole", "sts:SetContext", "sts:SetSourceIdentity", "sts:TagSession"),
+    *_second(
+        "s3:GetObject",
+        "s3-object-lambda:GetObject",
+        "s3:GetObjectLegalHold",
+        "s3:GetObjectRetention",
+        "s3:GetObjectTagging",
+        "s3:GetObjectVersion",
+    ),
+    *_second(
+        "s3:PutObject",
+        "s3-object-lambda:PutObject",
+        "s3:PutObjectAcl",
+        "s3:PutObjectLegalHold",
+        "s3:PutObjectRetention",
+        "s3:PutObjectTagging",
+    ),
+    *_second(
+        "s3:DeleteObject",
+        "s3-object-lambda:DeleteObject",
+        "s3:BypassGovernanceRetention",
+        "s3:DeleteObjectVersion",
+    ),
+    *_second("dynamodb:GetItem", "dynamodb:ReadDataForReplication"),
+    *_second("dynamodb:Scan", "dynamodb:ReadDataForReplication"),
+    *_second("dynamodb:PutItem", "dynamodb:WriteDataForReplication"),
+    *_second("dynamodb:DeleteItem", "dynamodb:WriteDataForReplication"),
+    # Needed for some requests only, by a recorded fact
+    *_some(
+        f"{_AC}:CreateAgentRuntime", _BEYONDTRUST, _CREATE_EXTRAS, f"{_AC}:PassCapacityProvider"
+    ),
+    *_some(
+        f"{_AC}:CreateHarness",
+        _BEYONDTRUST,
+        _CREATE_EXTRAS,
+        f"{_AC}:CreateMemory",
+        f"{_AC}:GetMemory",
+    ),
+    *(
+        item
+        for created in (
+            "CreateAgentRuntime",
+            "CreateAgentRuntimeEndpoint",
+            "CreateWorkloadIdentity",
+            "CreateHarness",
+            "CreateCodeInterpreter",
+            "CreateBrowser",
+        )
+        for item in _some(f"{_AC}:{created}", _OPERATIONS, _AC_TAGS, f"{_AC}:TagResource")
+    ),
+    *_some(
+        "ecr:BatchGetImage",
+        "iam.ecr.pull",
+        _ECR_EXTRAS,
+        "ecr:BatchImportUpstreamImage",
+        "ecr:CreateRepository",
+        "ecr:TagResource",
+    ),
+    *_some(
+        "ecr:GetDownloadUrlForLayer", "iam.ecr.pull", _ECR_EXTRAS, "ecr:BatchImportUpstreamImage"
+    ),
+)
+"""For every action a capability counts, each further action the vendored service
+reference lists for its operation that the capability does not ask for itself
+(``check_catalog`` holds the table to the reference): a second permission, or an
+action a recorded fact shows to be needed for some requests only."""
+
+
+def _without(further: str, actions: tuple[str, ...]) -> Assumed:
+    listed = " and ".join(sorted(dict.fromkeys(name.partition(":")[2] for name in actions)))
+    return Assumed(
+        f"call-without-{further.replace(':', '-').lower()}",
+        f"The call is accepted without {further}. The service reference lists {further} "
+        f"for the operation {listed} as well, and no source read says which requests "
+        "need it.",
+        (_OPERATIONS,),
+    )
+
+
+_WITHOUT: Mapping[str, Assumed] = MappingProxyType(
+    {
+        further: _without(
+            further,
+            tuple(
+                item.action for item in FURTHER_ACTIONS if item.second and item.further == further
+            ),
+        )
+        for further in dict.fromkeys(item.further for item in FURTHER_ACTIONS if item.second)
+    }
+)
+_FURTHER_OF: Mapping[str, tuple[FurtherAction, ...]] = MappingProxyType(
+    {
+        action.lower(): tuple(item for item in FURTHER_ACTIONS if item.action == action)
+        for action in dict.fromkeys(item.action for item in FURTHER_ACTIONS)
+    }
+)
+
+
+def second_permissions(action: str) -> tuple[FurtherAction, ...]:
+    """The second permissions of a counted action, compared as IAM does; empty for none."""
+    return tuple(item for item in _FURTHER_OF.get(action.lower(), ()) if item.second)
+
+
+def further_actions(action: str) -> tuple[FurtherAction, ...]:
+    """Every entry of ``FURTHER_ACTIONS`` for a counted action, second or not."""
+    return _FURTHER_OF.get(action.lower(), ())
+
+
 ASSUMED: tuple[Assumed, ...] = (
     SCOPED_GRANT_OF_UNLISTED_ACTION,
     COMMAND_ON_HARNESS_ARN,
     UPDATE_WITHOUT_PASS_ROLE,
+    *_WITHOUT.values(),
 )
 """Every open point the catalog names."""
 
@@ -496,6 +698,8 @@ class Capability:
         found = [target.assumed for target in self.targets]
         for requirement in self.needs:
             found.extend((requirement.unlisted, requirement.without_pass_role))
+            for action in requirement.any_of:
+                found.extend(item.without for item in second_permissions(action))
         return tuple(dict.fromkeys(item for item in found if item is not None))
 
     @property
@@ -714,8 +918,6 @@ _CALLER_IDENTITY = (f"{_AC}:workload-identity", f"{_AC}:workload-identity-direct
 _MEMORY_READ = _ac(
     "GetEvent",
     "ListEvents",
-    "ListSessions",
-    "ListActors",
     "GetMemoryRecord",
     "ListMemoryRecords",
     "RetrieveMemoryRecords",
@@ -776,8 +978,6 @@ _TAMPER_CAVEATS = (
     "on a policy, with its engine.",
     "UpdateHarness and UpdateMemory are not counted: the service reference lists further "
     "actions for their operations and no source read says which a plain request needs.",
-    "CreateGatewayTarget and UpdateGatewayTarget are counted alone, although the service "
-    "reference also lists SynchronizeGatewayTargets for their operations.",
 )
 _PASS_ROLE_FACTS = (
     "research.beyondtrust.new-resource-permissions",
@@ -903,10 +1103,12 @@ CAPABILITIES: tuple[Capability, ...] = (
             "research.mitigant.four-statements",
         ),
         caveats=(
-            "InvokeAgentRuntimeForUser is needed in addition only when the caller passes a "
-            "user id, and InvokeAgentRuntimeWithWebSocketStream is a second way in whose "
-            "requirements the service reference does not publish. Neither is counted, so a "
-            "role that holds only one of them is not reported.",
+            "InvokeAgentRuntimeWithWebSocketStream is a second way in whose requirements "
+            "the service reference does not publish. It is not counted, so a role that "
+            "holds only it is not reported.",
+            "The service reference lists InvokeAgentRuntimeForUser for the operation as "
+            "well, and no source read says which requests need it, so InvokeAgentRuntime "
+            "alone is conditional.",
             "Invoking a harness (InvokeHarness together with InvokeAgentRuntime) is not in "
             "the catalog: the runtime a harness runs on is not named in a template.",
         ),
@@ -1022,6 +1224,11 @@ CAPABILITIES: tuple[Capability, ...] = (
             "research.unit42.wildcard-role",
             "research.mitigant.four-statements",
         ),
+        caveats=(
+            "ListSessions and ListActors are not counted: they return the identifiers of "
+            "sessions and actors, not what was said or stored, so a role that holds only "
+            "them raises no finding.",
+        ),
     ),
     Capability(
         id="memory.write",
@@ -1044,7 +1251,8 @@ CAPABILITIES: tuple[Capability, ...] = (
         ),
         caveats=(
             "The service reference also lists UpdateMemoryRecordExpirySpecification for the "
-            "two batch operations that create and update records; it is not asked for.",
+            "two batch operations that create and update records, and no source read says "
+            "which requests need it, so either batch operation alone is conditional.",
         ),
     ),
     Capability(
@@ -1311,6 +1519,22 @@ CAPABILITIES: tuple[Capability, ...] = (
 )
 """Every capability, in the order the analysis reports them."""
 
+
+def _with_exceptions(item: Capability) -> Capability:
+    """The capability with one caveat for each further action it does not ask for."""
+    named = [
+        further.caveat
+        for requirement in item.needs
+        for action in requirement.any_of
+        for further in further_actions(action)
+        if not further.second
+    ]
+    added = tuple(caveat for caveat in dict.fromkeys(named) if caveat not in item.caveats)
+    return replace(item, caveats=(*item.caveats, *added)) if added else item
+
+
+CAPABILITIES = tuple(_with_exceptions(item) for item in CAPABILITIES)
+
 _BY_ID: Mapping[str, Capability] = MappingProxyType({item.id: item for item in CAPABILITIES})
 
 
@@ -1397,6 +1621,11 @@ def citations() -> tuple[Citation, ...]:
     """
     found = [Citation(item.id, item.facts, item.either) for item in CAPABILITIES]
     found.extend(Citation(f"assumption {item.id}", item.facts, item.either) for item in ASSUMED)
+    found.extend(
+        Citation(f"further action {item.further} of {item.action}", (item.some_requests,), ())
+        for item in FURTHER_ACTIONS
+        if not item.second
+    )
     found.extend(
         Citation(f"gate {gate.value}", info.facts, ()) for gate, info in GATES.items() if info.facts
     )
@@ -1623,6 +1852,86 @@ def _service_policy_problems() -> list[str]:
     return problems
 
 
+def _resource_types_of(action: str) -> tuple[str, ...] | None:
+    """The resource types of an action, by name; None when its service is not vendored."""
+    try:
+        entry = snapshots.iam_action(action)
+    except snapshots.UnknownServiceError:
+        return None
+    return entry.resource_types if entry is not None else ()
+
+
+def _operation_actions(action: str) -> tuple[str, ...] | None:
+    """The actions the reference lists for the operation of an action's name; None for none."""
+    service, _, name = action.partition(":")
+    operation = snapshots.iam_operation(service, name)
+    return operation.action_names if operation is not None else None
+
+
+def further_action_problems() -> list[str]:
+    """Problems with ``FURTHER_ACTIONS`` against the vendored service reference.
+
+    Every further action the reference lists for the operation of a counted action is
+    accounted for: asked for by another requirement of the same capability on its own
+    (all requirements have to be met), ``iam:PassRole`` of ``with_pass_role``, or an
+    entry of the table. Every entry is one the reference lists, for an action the
+    catalog counts; where it is asked fits the resource types; an exception names its
+    fact in its caveat.
+    """
+    problems: list[str] = []
+    counted: set[str] = set()
+    for item in CAPABILITIES:
+        for index, requirement in enumerate(item.needs):
+            alone = {
+                other.any_of[0].lower()
+                for position, other in enumerate(item.needs)
+                if position != index and len(other.any_of) == 1
+            }
+            for action in requirement.any_of:
+                counted.add(action.lower())
+                listed = _operation_actions(action) or ()
+                table = {entry.further.lower() for entry in further_actions(action)}
+                for further in listed:
+                    low = further.lower()
+                    if low == action.lower() or low in alone or low in table:
+                        continue
+                    if further == PASS_ROLE and action in requirement.with_pass_role:
+                        continue
+                    problems.append(
+                        f"{item.id}: the reference lists {further} for {action}, and the "
+                        "catalog neither asks for it nor records why not"
+                    )
+    for entry in FURTHER_ACTIONS:
+        where = f"further action {entry.further} of {entry.action}"
+        if entry.action.lower() not in counted:
+            problems.append(f"{where}: no capability counts {entry.action}")
+        operation = _operation_actions(entry.action)
+        if operation is None or entry.further not in operation:
+            problems.append(f"{where}: the reference does not list it for the operation")
+        if not entry.second:
+            if entry.some_requests not in entry.caveat:
+                problems.append(f"{where}: the caveat names no fact {entry.some_requests}")
+            continue
+        own = set(_resource_types_of(entry.action) or ())
+        types = _resource_types_of(entry.further)
+        if entry.asked_on is AskedOn.THE_TARGET and types is not None and not own & set(types):
+            problems.append(f"{where}: applies to no resource type of {entry.action}")
+        if entry.asked_on is AskedOn.ANY_RESOURCE and types != ():
+            problems.append(f"{where}: is asked on * but takes a resource type")
+        if entry.asked_on is AskedOn.ITS_OWN_TYPE:
+            service, _, name = entry.resource_type.partition(":")
+            if (
+                types is None
+                or name not in types
+                or service != entry.further.partition(":")[0]
+                or snapshots.iam_resource_type(service, name) is None
+            ):
+                problems.append(f"{where}: {entry.resource_type} is not a type it applies to")
+        elif entry.resource_type:
+            problems.append(f"{where}: a resource type goes with ITS_OWN_TYPE only")
+    return problems
+
+
 def check_catalog() -> list[str]:
     """Problems with the catalog; an empty list means it agrees with the vendored data.
 
@@ -1638,7 +1947,7 @@ def check_catalog() -> list[str]:
     against the derived-fact table. Citations are checked by
     ``validators.check_citations`` with ``citations``.
     """
-    problems: list[str] = _gate_problems()
+    problems: list[str] = [*_gate_problems(), *further_action_problems()]
     ids = [item.id for item in CAPABILITIES]
     for duplicate in sorted({i for i in ids if ids.count(i) > 1}):
         problems.append(f"the capability {duplicate} is in the catalog twice")

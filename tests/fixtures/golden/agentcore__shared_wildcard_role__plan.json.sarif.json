@@ -1203,7 +1203,7 @@
           "ruleIndex": 15,
           "level": "note",
           "message": {
-            "text": "[TAMPERING] Agent reaches a resource that is not its own (runtime.invoke)\n\naws_bedrockagentcore_agent_runtime.billing is an agent and is taken to be prompt-injected. Whoever controls it can use runtime.invoke on aws_bedrockagentcore_agent_runtime.support, which is not its own. Invoke another agent's runtime, which then acts on input the caller chose. Hops: 1. aws_bedrockagentcore_agent_runtime.billing -> aws_bedrockagentcore_agent_runtime.support: runtime.invoke (influence, conditional), allowed by bedrock-agentcore:InvokeAgentRuntime on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/* (statement 2 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.\n\nResource: aws_bedrockagentcore_agent_runtime.billing (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
+            "text": "[TAMPERING] Agent reaches a resource that is not its own (runtime.invoke)\n\naws_bedrockagentcore_agent_runtime.billing is an agent and is taken to be prompt-injected. Whoever controls it can use runtime.invoke on aws_bedrockagentcore_agent_runtime.support, which is not its own. Invoke another agent's runtime, which then acts on input the caller chose. Hops: 1. aws_bedrockagentcore_agent_runtime.billing -> aws_bedrockagentcore_agent_runtime.support: runtime.invoke (influence, conditional), allowed by bedrock-agentcore:InvokeAgentRuntime on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/* (statement 2 of aws_iam_role_policy.agent#policy); bedrock-agentcore:InvokeAgentRuntimeForUser on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/* (statement 2 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The call is accepted without bedrock-agentcore:InvokeAgentRuntimeForUser. The service reference lists bedrock-agentcore:InvokeAgentRuntimeForUser for the operation InvokeAgentRuntime as well, and no source read says which requests need it. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.\n\nResource: aws_bedrockagentcore_agent_runtime.billing (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
           },
           "locations": [
             {
@@ -1266,7 +1266,7 @@
                           }
                         ],
                         "message": {
-                          "text": "influence: runtime.invoke on aws_bedrockagentcore_agent_runtime.support (conditional; allowed by bedrock-agentcore:InvokeAgentRuntime)"
+                          "text": "influence: runtime.invoke on aws_bedrockagentcore_agent_runtime.support (conditional; allowed by bedrock-agentcore:InvokeAgentRuntime, bedrock-agentcore:InvokeAgentRuntimeForUser)"
                         }
                       },
                       "kinds": [
@@ -1305,6 +1305,32 @@
                                 "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
                               }
                             ]
+                          },
+                          {
+                            "role": "aws_iam_role.agent",
+                            "policy": "aws_iam_role_policy.agent#policy",
+                            "provenance": "rendered",
+                            "statement_index": 2,
+                            "sid": "BedrockAgentCoreRuntime",
+                            "action": "bedrock-agentcore:InvokeAgentRuntimeForUser",
+                            "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/*",
+                            "assumptions": [
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_iam_role.agent#name",
+                                "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                              },
+                              {
+                                "kind": "reference_value",
+                                "subject": "pseudo:AWS::Region",
+                                "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                              },
+                              {
+                                "kind": "reference_value",
+                                "subject": "pseudo:AWS::AccountId",
+                                "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                              }
+                            ]
                           }
                         ],
                         "assumptions": [
@@ -1312,6 +1338,11 @@
                             "kind": "computed_read",
                             "subject": "node:aws_iam_role.agent#arn",
                             "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-bedrock-agentcore-invokeagentruntimeforuser",
+                            "text": "The call is accepted without bedrock-agentcore:InvokeAgentRuntimeForUser. The service reference lists bedrock-agentcore:InvokeAgentRuntimeForUser for the operation InvokeAgentRuntime as well, and no source read says which requests need it."
                           }
                         ]
                       }
@@ -1950,7 +1981,7 @@
           "ruleIndex": 15,
           "level": "note",
           "message": {
-            "text": "[TAMPERING] Agent reaches a resource that is not its own (runtime.invoke)\n\naws_bedrockagentcore_agent_runtime.support is an agent and is taken to be prompt-injected. Whoever controls it can use runtime.invoke on aws_bedrockagentcore_agent_runtime.billing, which is not its own. Invoke another agent's runtime, which then acts on input the caller chose. Hops: 1. aws_bedrockagentcore_agent_runtime.support -> aws_bedrockagentcore_agent_runtime.billing: runtime.invoke (influence, conditional), allowed by bedrock-agentcore:InvokeAgentRuntime on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/* (statement 2 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.\n\nResource: aws_bedrockagentcore_agent_runtime.support (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
+            "text": "[TAMPERING] Agent reaches a resource that is not its own (runtime.invoke)\n\naws_bedrockagentcore_agent_runtime.support is an agent and is taken to be prompt-injected. Whoever controls it can use runtime.invoke on aws_bedrockagentcore_agent_runtime.billing, which is not its own. Invoke another agent's runtime, which then acts on input the caller chose. Hops: 1. aws_bedrockagentcore_agent_runtime.support -> aws_bedrockagentcore_agent_runtime.billing: runtime.invoke (influence, conditional), allowed by bedrock-agentcore:InvokeAgentRuntime on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/* (statement 2 of aws_iam_role_policy.agent#policy); bedrock-agentcore:InvokeAgentRuntimeForUser on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/* (statement 2 of aws_iam_role_policy.agent#policy). It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show. The call is accepted without bedrock-agentcore:InvokeAgentRuntimeForUser. The service reference lists bedrock-agentcore:InvokeAgentRuntimeForUser for the operation InvokeAgentRuntime as well, and no source read says which requests need it. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.\n\nResource: aws_bedrockagentcore_agent_runtime.support (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
           },
           "locations": [
             {
@@ -2013,7 +2044,7 @@
                           }
                         ],
                         "message": {
-                          "text": "influence: runtime.invoke on aws_bedrockagentcore_agent_runtime.billing (conditional; allowed by bedrock-agentcore:InvokeAgentRuntime)"
+                          "text": "influence: runtime.invoke on aws_bedrockagentcore_agent_runtime.billing (conditional; allowed by bedrock-agentcore:InvokeAgentRuntime, bedrock-agentcore:InvokeAgentRuntimeForUser)"
                         }
                       },
                       "kinds": [
@@ -2052,6 +2083,32 @@
                                 "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
                               }
                             ]
+                          },
+                          {
+                            "role": "aws_iam_role.agent",
+                            "policy": "aws_iam_role_policy.agent#policy",
+                            "provenance": "rendered",
+                            "statement_index": 2,
+                            "sid": "BedrockAgentCoreRuntime",
+                            "action": "bedrock-agentcore:InvokeAgentRuntimeForUser",
+                            "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/*",
+                            "assumptions": [
+                              {
+                                "kind": "computed_read",
+                                "subject": "node:aws_iam_role.agent#name",
+                                "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show."
+                              },
+                              {
+                                "kind": "reference_value",
+                                "subject": "pseudo:AWS::Region",
+                                "text": "The region the input is deployed to is taken to be us-east-1, which the policy writes out."
+                              },
+                              {
+                                "kind": "reference_value",
+                                "subject": "pseudo:AWS::AccountId",
+                                "text": "The account the input is deployed to is taken to be 123456789012, which the policy writes out."
+                              }
+                            ]
                           }
                         ],
                         "assumptions": [
@@ -2059,6 +2116,11 @@
                             "kind": "computed_read",
                             "subject": "node:aws_iam_role.agent#arn",
                             "text": "The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-bedrock-agentcore-invokeagentruntimeforuser",
+                            "text": "The call is accepted without bedrock-agentcore:InvokeAgentRuntimeForUser. The service reference lists bedrock-agentcore:InvokeAgentRuntimeForUser for the operation InvokeAgentRuntime as well, and no source read says which requests need it."
                           }
                         ]
                       }
@@ -2821,7 +2883,7 @@
           "ruleIndex": 24,
           "level": "note",
           "message": {
-            "text": "[ELEVATION_OF_PRIVILEGE] Role of an agent holds a grant on a wildcard (runtime.invoke)\n\nThe role aws_iam_role.agent holds runtime.invoke through a grant that is not confined to named resources: bedrock-agentcore:InvokeAgentRuntime on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/* (statement 2 of aws_iam_role_policy.agent#policy). Invoke another agent's runtime, which then acts on input the caller chose. aws_bedrockagentcore_agent_runtime.billing, aws_bedrockagentcore_agent_runtime.support run as this role, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show.\n\nResource: aws_iam_role.agent (aws_iam_role)\n\nMitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+            "text": "[ELEVATION_OF_PRIVILEGE] Role of an agent holds a grant on a wildcard (runtime.invoke)\n\nThe role aws_iam_role.agent holds runtime.invoke through a grant that is not confined to named resources: bedrock-agentcore:InvokeAgentRuntime on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/* (statement 2 of aws_iam_role_policy.agent#policy); bedrock-agentcore:InvokeAgentRuntimeForUser on arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/* (statement 2 of aws_iam_role_policy.agent#policy). Invoke another agent's runtime, which then acts on input the caller chose. aws_bedrockagentcore_agent_runtime.billing, aws_bedrockagentcore_agent_runtime.support run as this role, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The call is accepted without bedrock-agentcore:InvokeAgentRuntimeForUser. The service reference lists bedrock-agentcore:InvokeAgentRuntimeForUser for the operation InvokeAgentRuntime as well, and no source read says which requests need it. The value is known only after apply and reads aws_iam_role.agent; it is taken to be exactly the name of that resource, which a plan cannot show.\n\nResource: aws_iam_role.agent (aws_iam_role)\n\nMitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
           },
           "locations": [
             {

@@ -73,6 +73,7 @@ from threatcode.agentcore.access import (
     GrantScope,
     Target,
     TargetKind,
+    ThroughHop,
     UnscopedGrant,
     analysis_premises,
     entry_points,
@@ -136,6 +137,8 @@ class _State:
     prefix: tuple[PathHop, ...] = ()
     certainty: ReachCertainty = ReachCertainty.DEFINITE
     assumptions: tuple[PathAssumption, ...] = ()
+    # The hops of ``prefix`` as the role-level finding names them: each with what it uses
+    chain: tuple[ThroughHop, ...] = ()
 
     @property
     def path_certainty(self) -> ReachCertainty:
@@ -323,9 +326,8 @@ class _EntryResult:
     radius: AgentBlastRadius
     paths: list[AttackPath] = field(default_factory=list)
     roles: list[str] = field(default_factory=list)
-    # The roles the entry acts with only through a hop: the capability of the last hop
-    # and the resource it gains the role at
-    gained: dict[str, tuple[str, str]] = field(default_factory=dict)
+    # The roles the entry acts with only through hops: the hops, in order
+    gained: dict[str, tuple[ThroughHop, ...]] = field(default_factory=dict)
     gaps: list[NotEvaluable] = field(default_factory=list)
     unread: dict[_Part, list[str]] = field(default_factory=dict)
 
@@ -770,7 +772,15 @@ class _Walker:
                 prefix = (*state.prefix, self._hop(entry, candidate))
                 for role, certainty, assumptions in gained:
                     if role.address not in settled:
-                        push(_State(role, target, prefix, certainty, assumptions))
+                        # A hop that gains the role itself is made by the role it starts
+                        # from; one that gains it at a resource uses that resource
+                        used = (
+                            ThroughHop(held.capability.id, by=state.role.address)
+                            if target == role.address
+                            else ThroughHop(held.capability.id, on=target)
+                        )
+                        chain = (*state.chain, used)
+                        push(_State(role, target, prefix, certainty, assumptions, chain))
 
         for open_role, how in blocked:
             # A role the entry acts with already is not one it has yet to gain
@@ -910,11 +920,7 @@ class _Walker:
                 aside for state in settled.values() for aside in self._reaches.set_aside(state.role)
             ),
         )
-        through = {
-            address: (state.prefix[-1].capability, state.source)
-            for address, state in settled.items()
-            if state.prefix
-        }
+        through = {address: state.chain for address, state in settled.items() if state.prefix}
         return _EntryResult(radius, paths, list(settled), through, gaps, unread)
 
     def _is_finding(self, candidate: _Candidate, ordered: Sequence[_Candidate]) -> bool:
@@ -1008,7 +1014,7 @@ def run(
             agents.setdefault(address, []).append(entry.address)
             hop = result.gained.get(address)
             if hop is not None:
-                through.setdefault(address, []).append(ActsThrough(entry.address, *hop))
+                through.setdefault(address, []).append(ActsThrough(entry.address, hop))
 
     unscoped: list[UnscopedGrant] = []
     for address in sorted(agents):

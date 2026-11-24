@@ -616,6 +616,9 @@
         "id": "7d5a223d2e1c",
         "metadata": {
           "capability": "memory.read",
+          "caveats": [
+            "ListSessions and ListActors are not counted: they return the identifiers of sessions and actors, not what was said or stored, so a role that holds only them raises no finding."
+          ],
           "certainty": "definite",
           "facts": [
             "iam.agentcore.memory-actions",
@@ -693,7 +696,7 @@
         "metadata": {
           "capability": "memory.write",
           "caveats": [
-            "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records; it is not asked for."
+            "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records, and no source read says which requests need it, so either batch operation alone is conditional."
           ],
           "certainty": "definite",
           "facts": [
@@ -771,6 +774,9 @@
         "id": "8194e8ed818c",
         "metadata": {
           "capability": "image.pull",
+          "caveats": [
+            "The service reference also lists ecr:BatchImportUpstreamImage, ecr:CreateRepository and ecr:TagResource for BatchGetImage, and ecr:BatchImportUpstreamImage for GetDownloadUrlForLayer; they are not asked for, because an image is pulled with the two actions after ecr:GetAuthorizationToken (fact iam.ecr.pull)."
+          ],
           "certainty": "definite",
           "facts": [
             "iam.ecr.pull",
@@ -880,6 +886,9 @@
         "id": "9201ab1bd66d",
         "metadata": {
           "capability": "memory.read",
+          "caveats": [
+            "ListSessions and ListActors are not counted: they return the identifiers of sessions and actors, not what was said or stored, so a role that holds only them raises no finding."
+          ],
           "certainty": "definite",
           "facts": [
             "iam.agentcore.memory-actions",
@@ -957,7 +966,7 @@
         "metadata": {
           "capability": "memory.write",
           "caveats": [
-            "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records; it is not asked for."
+            "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records, and no source read says which requests need it, so either batch operation alone is conditional."
           ],
           "certainty": "definite",
           "facts": [
@@ -1035,6 +1044,9 @@
         "id": "74e115245d9a",
         "metadata": {
           "capability": "image.pull",
+          "caveats": [
+            "The service reference also lists ecr:BatchImportUpstreamImage, ecr:CreateRepository and ecr:TagResource for BatchGetImage, and ecr:BatchImportUpstreamImage for GetDownloadUrlForLayer; they are not asked for, because an image is pulled with the two actions after ecr:GetAuthorizationToken (fact iam.ecr.pull)."
+          ],
           "certainty": "definite",
           "facts": [
             "iam.ecr.pull",
@@ -1148,6 +1160,9 @@
             "SupportAgentRuntime36676EF7"
           ],
           "capability": "image.pull",
+          "caveats": [
+            "The service reference also lists ecr:BatchImportUpstreamImage, ecr:CreateRepository and ecr:TagResource for BatchGetImage, and ecr:BatchImportUpstreamImage for GetDownloadUrlForLayer; they are not asked for, because an image is pulled with the two actions after ecr:GetAuthorizationToken (fact iam.ecr.pull)."
+          ],
           "certainty": "definite",
           "evidence": [
             {
@@ -1245,6 +1260,9 @@
             "SupportAgentRuntime36676EF7"
           ],
           "capability": "memory.read",
+          "caveats": [
+            "ListSessions and ListActors are not counted: they return the identifiers of sessions and actors, not what was said or stored, so a role that holds only them raises no finding."
+          ],
           "certainty": "definite",
           "evidence": [
             {
@@ -1310,7 +1328,7 @@
           ],
           "capability": "memory.write",
           "caveats": [
-            "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records; it is not asked for."
+            "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records, and no source read says which requests need it, so either batch operation alone is conditional."
           ],
           "certainty": "definite",
           "evidence": [

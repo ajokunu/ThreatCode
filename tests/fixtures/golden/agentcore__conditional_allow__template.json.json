@@ -686,6 +686,9 @@
         "id": "7d5a223d2e1c",
         "metadata": {
           "capability": "memory.read",
+          "caveats": [
+            "ListSessions and ListActors are not counted: they return the identifiers of sessions and actors, not what was said or stored, so a role that holds only them raises no finding."
+          ],
           "certainty": "definite",
           "facts": [
             "iam.agentcore.memory-actions",
@@ -757,7 +760,7 @@
         "metadata": {
           "capability": "memory.write",
           "caveats": [
-            "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records; it is not asked for."
+            "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records, and no source read says which requests need it, so either batch operation alone is conditional."
           ],
           "certainty": "definite",
           "facts": [
@@ -829,6 +832,9 @@
         "id": "8194e8ed818c",
         "metadata": {
           "capability": "image.pull",
+          "caveats": [
+            "The service reference also lists ecr:BatchImportUpstreamImage, ecr:CreateRepository and ecr:TagResource for BatchGetImage, and ecr:BatchImportUpstreamImage for GetDownloadUrlForLayer; they are not asked for, because an image is pulled with the two actions after ecr:GetAuthorizationToken (fact iam.ecr.pull)."
+          ],
           "certainty": "definite",
           "facts": [
             "iam.ecr.pull",
@@ -1017,12 +1023,13 @@
       },
       {
         "confidence": 0.6,
-        "description": "BillingAgentRuntimeB8EACD0B is an agent and is taken to be prompt-injected. Whoever controls it can use runtime.invoke on SupportAgentRuntime36676EF7, which is not its own. Invoke another agent's runtime, which then acts on input the caller chose. Hops: 1. BillingAgentRuntimeB8EACD0B -> SupportAgentRuntime36676EF7: runtime.invoke (influence, conditional), allowed by bedrock-agentcore:InvokeAgentRuntime on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/* (statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). It holds if: The statement has a Condition on aws:ResourceTag/environment; conditions are not evaluated.",
+        "description": "BillingAgentRuntimeB8EACD0B is an agent and is taken to be prompt-injected. Whoever controls it can use runtime.invoke on SupportAgentRuntime36676EF7, which is not its own. Invoke another agent's runtime, which then acts on input the caller chose. Hops: 1. BillingAgentRuntimeB8EACD0B -> SupportAgentRuntime36676EF7: runtime.invoke (influence, conditional), allowed by bedrock-agentcore:InvokeAgentRuntime on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/* (statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); bedrock-agentcore:InvokeAgentRuntimeForUser on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/* (statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). It holds if: The call is accepted without bedrock-agentcore:InvokeAgentRuntimeForUser. The service reference lists bedrock-agentcore:InvokeAgentRuntimeForUser for the operation InvokeAgentRuntime as well, and no source read says which requests need it. The statement has a Condition on aws:ResourceTag/environment; conditions are not evaluated.",
         "id": "58e284f6fef4",
         "metadata": {
           "capability": "runtime.invoke",
           "caveats": [
-            "InvokeAgentRuntimeForUser is needed in addition only when the caller passes a user id, and InvokeAgentRuntimeWithWebSocketStream is a second way in whose requirements the service reference does not publish. Neither is counted, so a role that holds only one of them is not reported.",
+            "InvokeAgentRuntimeWithWebSocketStream is a second way in whose requirements the service reference does not publish. It is not counted, so a role that holds only it is not reported.",
+            "The service reference lists InvokeAgentRuntimeForUser for the operation as well, and no source read says which requests need it, so InvokeAgentRuntime alone is conditional.",
             "Invoking a harness (InvokeHarness together with InvokeAgentRuntime) is not in the catalog: the runtime a harness runs on is not named in a template."
           ],
           "certainty": "conditional",
@@ -1063,13 +1070,35 @@
           "entry": "BillingAgentRuntimeB8EACD0B",
           "hops": [
             {
-              "assumptions": [],
+              "assumptions": [
+                {
+                  "kind": "open_question",
+                  "subject": "call-without-bedrock-agentcore-invokeagentruntimeforuser",
+                  "text": "The call is accepted without bedrock-agentcore:InvokeAgentRuntimeForUser. The service reference lists bedrock-agentcore:InvokeAgentRuntimeForUser for the operation InvokeAgentRuntime as well, and no source read says which requests need it."
+                }
+              ],
               "capability": "runtime.invoke",
               "certainty": "conditional",
               "destination": "SupportAgentRuntime36676EF7",
               "evidence": [
                 {
                   "action": "bedrock-agentcore:InvokeAgentRuntime",
+                  "assumptions": [
+                    {
+                      "kind": "condition",
+                      "subject": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument.Statement.2",
+                      "text": "The statement has a Condition on aws:ResourceTag/environment; conditions are not evaluated."
+                    }
+                  ],
+                  "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
+                  "provenance": "rendered",
+                  "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/*",
+                  "role": "AgentRoleF4A42D6B",
+                  "sid": "BedrockAgentCoreRuntime",
+                  "statement_index": 2
+                },
+                {
+                  "action": "bedrock-agentcore:InvokeAgentRuntimeForUser",
                   "assumptions": [
                     {
                       "kind": "condition",
@@ -1105,6 +1134,9 @@
         "id": "9201ab1bd66d",
         "metadata": {
           "capability": "memory.read",
+          "caveats": [
+            "ListSessions and ListActors are not counted: they return the identifiers of sessions and actors, not what was said or stored, so a role that holds only them raises no finding."
+          ],
           "certainty": "definite",
           "facts": [
             "iam.agentcore.memory-actions",
@@ -1176,7 +1208,7 @@
         "metadata": {
           "capability": "memory.write",
           "caveats": [
-            "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records; it is not asked for."
+            "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records, and no source read says which requests need it, so either batch operation alone is conditional."
           ],
           "certainty": "definite",
           "facts": [
@@ -1248,6 +1280,9 @@
         "id": "74e115245d9a",
         "metadata": {
           "capability": "image.pull",
+          "caveats": [
+            "The service reference also lists ecr:BatchImportUpstreamImage, ecr:CreateRepository and ecr:TagResource for BatchGetImage, and ecr:BatchImportUpstreamImage for GetDownloadUrlForLayer; they are not asked for, because an image is pulled with the two actions after ecr:GetAuthorizationToken (fact iam.ecr.pull)."
+          ],
           "certainty": "definite",
           "facts": [
             "iam.ecr.pull",
@@ -1436,12 +1471,13 @@
       },
       {
         "confidence": 0.6,
-        "description": "SupportAgentRuntime36676EF7 is an agent and is taken to be prompt-injected. Whoever controls it can use runtime.invoke on BillingAgentRuntimeB8EACD0B, which is not its own. Invoke another agent's runtime, which then acts on input the caller chose. Hops: 1. SupportAgentRuntime36676EF7 -> BillingAgentRuntimeB8EACD0B: runtime.invoke (influence, conditional), allowed by bedrock-agentcore:InvokeAgentRuntime on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/* (statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). It holds if: The statement has a Condition on aws:ResourceTag/environment; conditions are not evaluated.",
+        "description": "SupportAgentRuntime36676EF7 is an agent and is taken to be prompt-injected. Whoever controls it can use runtime.invoke on BillingAgentRuntimeB8EACD0B, which is not its own. Invoke another agent's runtime, which then acts on input the caller chose. Hops: 1. SupportAgentRuntime36676EF7 -> BillingAgentRuntimeB8EACD0B: runtime.invoke (influence, conditional), allowed by bedrock-agentcore:InvokeAgentRuntime on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/* (statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); bedrock-agentcore:InvokeAgentRuntimeForUser on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/* (statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). It holds if: The call is accepted without bedrock-agentcore:InvokeAgentRuntimeForUser. The service reference lists bedrock-agentcore:InvokeAgentRuntimeForUser for the operation InvokeAgentRuntime as well, and no source read says which requests need it. The statement has a Condition on aws:ResourceTag/environment; conditions are not evaluated.",
         "id": "4e5a2a285275",
         "metadata": {
           "capability": "runtime.invoke",
           "caveats": [
-            "InvokeAgentRuntimeForUser is needed in addition only when the caller passes a user id, and InvokeAgentRuntimeWithWebSocketStream is a second way in whose requirements the service reference does not publish. Neither is counted, so a role that holds only one of them is not reported.",
+            "InvokeAgentRuntimeWithWebSocketStream is a second way in whose requirements the service reference does not publish. It is not counted, so a role that holds only it is not reported.",
+            "The service reference lists InvokeAgentRuntimeForUser for the operation as well, and no source read says which requests need it, so InvokeAgentRuntime alone is conditional.",
             "Invoking a harness (InvokeHarness together with InvokeAgentRuntime) is not in the catalog: the runtime a harness runs on is not named in a template."
           ],
           "certainty": "conditional",
@@ -1482,13 +1518,35 @@
           "entry": "SupportAgentRuntime36676EF7",
           "hops": [
             {
-              "assumptions": [],
+              "assumptions": [
+                {
+                  "kind": "open_question",
+                  "subject": "call-without-bedrock-agentcore-invokeagentruntimeforuser",
+                  "text": "The call is accepted without bedrock-agentcore:InvokeAgentRuntimeForUser. The service reference lists bedrock-agentcore:InvokeAgentRuntimeForUser for the operation InvokeAgentRuntime as well, and no source read says which requests need it."
+                }
+              ],
               "capability": "runtime.invoke",
               "certainty": "conditional",
               "destination": "BillingAgentRuntimeB8EACD0B",
               "evidence": [
                 {
                   "action": "bedrock-agentcore:InvokeAgentRuntime",
+                  "assumptions": [
+                    {
+                      "kind": "condition",
+                      "subject": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument.Statement.2",
+                      "text": "The statement has a Condition on aws:ResourceTag/environment; conditions are not evaluated."
+                    }
+                  ],
+                  "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
+                  "provenance": "rendered",
+                  "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/*",
+                  "role": "AgentRoleF4A42D6B",
+                  "sid": "BedrockAgentCoreRuntime",
+                  "statement_index": 2
+                },
+                {
+                  "action": "bedrock-agentcore:InvokeAgentRuntimeForUser",
                   "assumptions": [
                     {
                       "kind": "condition",
@@ -1528,6 +1586,9 @@
             "SupportAgentRuntime36676EF7"
           ],
           "capability": "image.pull",
+          "caveats": [
+            "The service reference also lists ecr:BatchImportUpstreamImage, ecr:CreateRepository and ecr:TagResource for BatchGetImage, and ecr:BatchImportUpstreamImage for GetDownloadUrlForLayer; they are not asked for, because an image is pulled with the two actions after ecr:GetAuthorizationToken (fact iam.ecr.pull)."
+          ],
           "certainty": "definite",
           "evidence": [
             {
@@ -1681,6 +1742,9 @@
             "SupportAgentRuntime36676EF7"
           ],
           "capability": "memory.read",
+          "caveats": [
+            "ListSessions and ListActors are not counted: they return the identifiers of sessions and actors, not what was said or stored, so a role that holds only them raises no finding."
+          ],
           "certainty": "definite",
           "evidence": [
             {
@@ -1740,7 +1804,7 @@
           ],
           "capability": "memory.write",
           "caveats": [
-            "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records; it is not asked for."
+            "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records, and no source read says which requests need it, so either batch operation alone is conditional."
           ],
           "certainty": "definite",
           "evidence": [
@@ -1792,22 +1856,46 @@
       },
       {
         "confidence": 0.6,
-        "description": "The role AgentRoleF4A42D6B holds runtime.invoke through a grant that is not confined to named resources: bedrock-agentcore:InvokeAgentRuntime on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/* (statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). Invoke another agent's runtime, which then acts on input the caller chose. BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7 run as this role, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The statement has a Condition on aws:ResourceTag/environment; conditions are not evaluated.",
+        "description": "The role AgentRoleF4A42D6B holds runtime.invoke through a grant that is not confined to named resources: bedrock-agentcore:InvokeAgentRuntime on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/* (statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument); bedrock-agentcore:InvokeAgentRuntimeForUser on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/* (statement 2 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument). Invoke another agent's runtime, which then acts on input the caller chose. BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7 run as this role, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The call is accepted without bedrock-agentcore:InvokeAgentRuntimeForUser. The service reference lists bedrock-agentcore:InvokeAgentRuntimeForUser for the operation InvokeAgentRuntime as well, and no source read says which requests need it. The statement has a Condition on aws:ResourceTag/environment; conditions are not evaluated.",
         "id": "2785d7900c3b",
         "metadata": {
           "agents": [
             "BillingAgentRuntimeB8EACD0B",
             "SupportAgentRuntime36676EF7"
           ],
+          "assumptions": [
+            {
+              "kind": "open_question",
+              "subject": "call-without-bedrock-agentcore-invokeagentruntimeforuser",
+              "text": "The call is accepted without bedrock-agentcore:InvokeAgentRuntimeForUser. The service reference lists bedrock-agentcore:InvokeAgentRuntimeForUser for the operation InvokeAgentRuntime as well, and no source read says which requests need it."
+            }
+          ],
           "capability": "runtime.invoke",
           "caveats": [
-            "InvokeAgentRuntimeForUser is needed in addition only when the caller passes a user id, and InvokeAgentRuntimeWithWebSocketStream is a second way in whose requirements the service reference does not publish. Neither is counted, so a role that holds only one of them is not reported.",
+            "InvokeAgentRuntimeWithWebSocketStream is a second way in whose requirements the service reference does not publish. It is not counted, so a role that holds only it is not reported.",
+            "The service reference lists InvokeAgentRuntimeForUser for the operation as well, and no source read says which requests need it, so InvokeAgentRuntime alone is conditional.",
             "Invoking a harness (InvokeHarness together with InvokeAgentRuntime) is not in the catalog: the runtime a harness runs on is not named in a template."
           ],
           "certainty": "conditional",
           "evidence": [
             {
               "action": "bedrock-agentcore:InvokeAgentRuntime",
+              "assumptions": [
+                {
+                  "kind": "condition",
+                  "subject": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument.Statement.2",
+                  "text": "The statement has a Condition on aws:ResourceTag/environment; conditions are not evaluated."
+                }
+              ],
+              "policy": "AgentRoleDefaultPolicy1027F5D2#PolicyDocument",
+              "provenance": "rendered",
+              "resource": "arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:runtime/*",
+              "role": "AgentRoleF4A42D6B",
+              "sid": "BedrockAgentCoreRuntime",
+              "statement_index": 2
+            },
+            {
+              "action": "bedrock-agentcore:InvokeAgentRuntimeForUser",
               "assumptions": [
                 {
                   "kind": "condition",

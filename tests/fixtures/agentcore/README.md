@@ -279,7 +279,7 @@ AWS sets that key only when a service makes the call for the role, so a call the
 It must produce the condition that the runtime is public.
 It must not produce a path, a role-level finding for the grant on `*`, or an assumption that names the condition.
 The agent's blast-radius block lists the statement under `set_aside`, with the capability `data.read` it would have given; `tests/test_agentcore/test_access_service_only_output.py` holds that in every form.
-In the Terraform plan the statement is not set aside yet, because the policy is attached to the role by a reference the plan computes, and the analysis does not set aside a statement that holds under an assumption: the plan form reports a conditional path and a role-level finding, its recording holds them, and the tests that compare it with the intent are strict expected failures until that is fixed.
+In the Terraform plan the policy is attached to the role by a reference the plan computes, so the statement holds only if the policy is attached; that doubt is about its attachment and not about what it says, so the statement is set aside there as well, and its entry under `set_aside` says that the policy is taken to be attached.
 Mirrors fact `aws.iam.called-via-absent-on-direct-calls`.
 
 ## `deployed_stack`

@@ -225,22 +225,24 @@ That is a reference to the resource, its ARN written out, or its ARN followed by
 It makes no difference whether the resource is in the input or is a literal ARN of one that is not.
 What follows the ARN of the resource has to be empty or start a sub-resource.
 Nothing lies under a role or a secret, so `${Role.Arn}/*` names every role on a longer path and counts as a wildcard, as the same ARN written out does.
-Where the vendored CloudFormation schema gives the identifier of a kind a pattern that cannot hold a `/`, as it does for a memory, a gateway, a policy engine, a policy, a code interpreter, a browser, a harness, a payment manager and a credential provider, the ARN followed by `/` and anything names that one resource, so `${Memory.Arn}/*` is confined to the memory.
+Where the vendored CloudFormation schema gives the identifier of a kind a pattern that cannot hold a `/`, as it does for a memory, a gateway, a policy engine, a policy, a code interpreter, a browser, a harness, a payment manager and a credential provider, the ARN followed by `/` and anything can name nothing but what lies under that one resource.
+In IAM such a pattern does not match the resource itself, so `${Memory.Arn}/*` gives no reach on the memory and none on any other resource either, and the scanner reports no reach for it.
 A kind whose identifier has no such pattern in the schemas, such as a table or a secret, keeps the rule above.
 A prefix such as `arn:aws:s3:::data-bucket-x*` can name `data-bucket-xyz` as well, so it counts as a wildcard and is reported.
 For a secret, the pattern has to be the exact name followed by `-??????`: `secret:name-*` can name other secrets, and `secret:name-??????` cannot, whether the secret is in the input or not.
 A pattern that cannot be resolved to one resource, because it holds a parameter, an import or a value the input does not give, is shown in the blast radius as unknown reach and is not a finding.
 
 An unscoped grant also raises one finding on the role, per capability, so that a wildcard is reported once and not once per target.
-Its description names the agents that run as the role, and apart from them those that act as it through a hop, with the capability of the hop and the resource it goes through, such as a command in the runtime that runs as the role.
-`metadata.agents` lists every agent that acts with the role, both kinds, and `metadata.agents_through_a_hop` holds the second kind with their hops, where there is one.
+Its description names the agents that run as the role, and apart from them those that act as it through hops, with every hop in order, each with its capability and what it uses: the runtime a command runs in or the code interpreter it starts (`on`), or for `sts.assume` the role that assumes (`by`).
+`metadata.agents` lists every agent that acts with the role, both kinds, and `metadata.agents_through_a_hop` holds the second kind, one entry per agent with its ordered `hops`, where there is one.
 A grant confined to one resource raises no such finding.
 A pattern that can name no resource of the kind the capability is about raises nothing: a wildcard on gateways is no grant on a memory.
 Those findings have the rule ids `AGENTCORE_UNSCOPED_<CAPABILITY>`, and path findings `AGENTCORE_PATH_<CAPABILITY>`.
 An update that always names a role, `UpdateAgentRuntime` or `UpdateGateway`, counts for certain only with `iam:PassRole` on the role it names.
 On a path, that is the role the target runs as.
-A finding on the role has no one target, so there the update counts for certain only when the role holds `iam:PassRole` for certain on every role.
-Otherwise the update is conditional, the finding names the open point, and it cites the `iam:PassRole` statement beside the grant where one allows it on some roles.
+A finding on the role has no one target, so there the update counts for certain only when the role holds `iam:PassRole` for certain on every role: on each role of the input and on any role it does not name.
+A Deny statement or a permissions boundary that takes `iam:PassRole` from one role of the input, or may take it, is enough to make it uncertain.
+Otherwise the update is conditional, the finding names the open point, and it cites the `iam:PassRole` statement beside the grant where one allows it on some roles, with each Deny that takes it from a role of the input named as a reason.
 A finding on the role cites the surest action that holds the capability; of equally sure ones, first one that needs no second permission, then the first in the catalog.
 There is one path finding for each entry, target and capability.
 
@@ -278,8 +280,9 @@ A Deny that cannot be decided makes a definite answer conditional.
 A resource that the template creates only under a `Condition` makes the hops into it conditional.
 
 One condition is not read as an assumption: an Allow whose condition requires `aws:CalledVia`, `aws:CalledViaFirst` or `aws:CalledViaLast` to name a service principal, with a positive string operator.
-AWS sets these keys only when a service makes the call for the role, so a call the agent makes with the role's own credentials never meets the condition and gets nothing from the statement.
-No reach, no finding and no assumption rests on such a statement, and another statement that gives the same reach is cited instead.
+AWS sets these keys only when a service makes the call, so a call the agent makes directly never meets the condition and gets nothing from the statement.
+A call that the named service makes on the agent's behalf uses the agent's credentials too and does meet it, so an agent that can drive that service may reach what the statement allows through what the service does for it.
+The scanner does not follow that route: no reach, no finding and no assumption rests on such a statement, and another statement that gives the same reach is cited instead.
 The agent's blast-radius block lists it under `set_aside`, with the capabilities it would have given, so that a reader sees it was read and why it was not counted.
 
 ### Statements with `NotResource`
@@ -576,13 +579,16 @@ Some come from static analysis in general, and some from what has not been built
   A provider region is not read for it.
 - Cedar policies are checked for their mode and for an unconditional permit-all.
   They are not evaluated, and the bodies of `when` and `unless` clauses are not read at all: a policy whose forbid of everything sits under a clause gives unknown, and not a definite answer either way.
-  A call through a gateway, from an anonymous gateway to its targets or through `bedrock-agentcore:InvokeGateway`, is therefore definite only when the gateway has no policy engine, the engine is in `LOG_ONLY` mode, or the engine and all its policies are in the input and every one of them permits everything.
-  In every other case, among them an engine outside the input and an engine with no policy in the input, the hop is conditional and names the engine.
+  A call through a gateway, from an anonymous gateway to its targets or through `bedrock-agentcore:InvokeGateway`, is therefore definite only when the gateway has no policy engine, the engine is in `LOG_ONLY` mode, or the engine and all its policies are in the input and every one of them permits everything and is itself enforced.
+  A policy is enforced when its own `EnforcementMode` is `ACTIVE` or not set; a permit of everything in `LOG_ONLY` permits nothing.
+  In every other case, among them an engine outside the input, an engine with no policy in the input and a policy whose mode is given by a parameter, the hop is conditional and names the engine.
+  The Terraform provider has no argument for a policy's mode, so in a plan a hop through an engine that enforces is always conditional.
 - `Condition` blocks in policy statements are not evaluated.
   A grant that rests on one is conditional, and the hop says so.
-  One shape is read: an Allow whose condition requires `aws:CalledVia`, `aws:CalledViaFirst` or `aws:CalledViaLast` with `StringEquals`, `StringLike` or `StringEqualsIgnoreCase`, plain or `ForAnyValue:`, allows nothing the agent calls with its own credentials, because AWS sets these keys only when a service makes the call.
+  One shape is read: an Allow whose condition requires `aws:CalledVia`, `aws:CalledViaFirst` or `aws:CalledViaLast` with `StringEquals`, `StringLike` or `StringEqualsIgnoreCase`, plain or `ForAnyValue:`, gives a call the agent makes directly nothing, because AWS sets these keys only when a service makes the call.
   Such a statement is set aside for the agent's own reach, and another statement that gives the same reach is cited instead.
-  The scanner does not follow what a service does on the role's behalf, so a grant that works only through a service is listed in the blast-radius block and not counted.
+  A call the named service makes on the agent's behalf uses the agent's credentials and meets the condition, so an agent that can drive the service may reach what the statement allows that way.
+  The scanner does not follow that route: a grant that works only through a service is listed in the blast-radius block and not counted.
 - Conditions of the template (`Fn::If`) are correlated inside one policy document and nowhere else.
   Two policies that use one condition, and a document-level `Fn::If` beside an inner one on the same condition, are treated as independent.
   Choices inside `Fn::Join`, `Fn::Sub` or nested ifs are not correlated.
@@ -608,6 +614,12 @@ Some come from static analysis in general, and some from what has not been built
   Each capability lists its own caveats in `metadata.caveats` of the finding.
 - An action that lists no resource type in the AWS service reference applies, by AWS's own rule, to `*` only.
   AWS's own policies scope such actions anyway, so a scoped grant of one is reported as conditional under an `open_question` assumption.
+- For some operations the AWS service reference lists further actions beside the one the catalog counts, and does not say which requests need them.
+  Each is a second permission, handled as `iam:PassRole` is: the counted action is certain only where the role also holds the further action for certain, and otherwise the hop is conditional and names it as an `open_question` (`call-without-...`).
+  Among them are `SynchronizeGatewayTargets` for the two gateway target operations, `CreateGateway` for `UpdateGateway`, `PassCapacityProvider` for `UpdateAgentRuntime`, `InvokeAgentRuntimeForUser` for `InvokeAgentRuntime`, the session actions of `sts:AssumeRole`, which the trust policy has to allow as well, the object version, tag, retention and Object Lambda actions of S3, and the replication actions of DynamoDB.
+  So a role that holds `s3:GetObject` or even `s3:*`, but not the Object Lambda action, reads a bucket conditionally.
+  A further action that a recorded fact shows to be needed by some requests only, such as `TagResource` for a request that passes tags, is not asked for, and the capability's caveats say so.
+- `ListSessions` and `ListActors` are not counted for reading a memory: they return the identifiers of sessions and actors, not what was said or stored.
 - The role of an open gateway is evaluated as an upper bound, because the caller acts through the tools the gateway offers.
 - A gateway whose inbound authentication cannot be determined is taken as open, and its paths are conditional.
 
