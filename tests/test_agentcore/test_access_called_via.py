@@ -30,7 +30,7 @@ from tests.test_agentcore.test_access_findings import (
     scan,
     template,
 )
-from threatcode.agentcore import access, capabilities, facts
+from threatcode.agentcore import access, facts
 from threatcode.agentcore.access_iam import AllowSetAside, allowed_only_through_a_service
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.iam.policy import parse_policy
@@ -40,9 +40,6 @@ GET = "s3:GetObject"
 EVERY_BUCKET = "arn:aws:s3:::*"
 SERVICE = "bedrock-agentcore.amazonaws.com"
 KEYS = ("aws:CalledVia", "aws:CalledViaFirst", "aws:CalledViaLast")
-# What the service reference lists for GetObject beside it, granted where a test needs a
-# definite read (``capabilities.FURTHER_ACTIONS``)
-FURTHER = allow([item.further for item in capabilities.second_permissions(GET)], "*")
 
 
 @pytest.fixture(scope="module")
@@ -160,7 +157,6 @@ class TestAnotherStatement:
                 allow(GET, EVERY_BUCKET, Condition=through("StringEquals")),
                 allow("s3:ListBucket", EVERY_BUCKET),
                 allow(GET, EVERY_BUCKET),
-                FURTHER,
             ),
         )
 
@@ -175,7 +171,6 @@ class TestAnotherStatement:
             stack(
                 allow(GET, EVERY_BUCKET, Condition=through("StringEquals")),
                 allow(GET, {"Fn::Sub": "${Data.Arn}/*"}),
-                FURTHER,
             ),
         )
 

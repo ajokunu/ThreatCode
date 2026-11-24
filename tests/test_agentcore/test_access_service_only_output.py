@@ -29,7 +29,7 @@ from tests.test_agentcore.test_access_findings import (
     scan,
     template,
 )
-from threatcode.agentcore import access, capabilities
+from threatcode.agentcore import access
 from threatcode.agentcore.access_iam import Questions
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.models.report import AgentBlastRadius, GrantSetAside, ThreatReport
@@ -187,9 +187,8 @@ class TestWhatIsListed:
     def test_a_second_statement_is_cited_and_the_first_still_listed(
         self, engine: HybridEngine
     ) -> None:
-        # With what the reference lists beside the read (``capabilities.FURTHER_ACTIONS``)
-        further = [item.further for item in capabilities.second_permissions(GET)]
-        report = scan(engine, stack(through(GET), allow(GET, "*"), allow(further, "*")))
+        # s3:GetObject alone reads an object (fact iam.s3.get-object-permissions)
+        report = scan(engine, stack(through(GET), allow(GET, "*")))
 
         (finding,) = [t for t in data_read(report) if t.rule_id.startswith("AGENTCORE_UNSCOPED")]
         assert finding.metadata["certainty"] == "definite"
