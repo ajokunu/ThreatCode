@@ -255,7 +255,7 @@ A Deny statement or a permissions boundary that takes `iam:PassRole` from one ro
 Otherwise the update is conditional, the finding names the open point, and it cites the `iam:PassRole` statement beside the grant where one allows it on some roles, with each Deny that takes it from a role of the input named as a reason.
 A further action that the AWS service reference lists beside a counted action is a second permission in the same way, unless AWS's documentation shows that only some requests need it.
 That holds for an action asked beside the target as well: a create action counts for certain only where the role also holds each of its second permissions for certain.
-Such a further action is not asked for and appears only in the capability's caveats, with the fact that records the sentence (see [Known limits](#known-limits)).
+A further action that AWS's documentation shows only some requests need is not asked for and appears only in the capability's caveats, with the fact that records the sentence (see [Known limits](#known-limits)).
 A further action that AWS's documentation shows no request of the kind counted needs, but whose explicit Deny still makes the request fail, is not asked for either; only whether a Deny of it applies is asked, of the role's policies, its permissions boundary and the target's resource policy.
 Where such a Deny applies for certain the action gives nothing, where one may apply the hop is conditional and names that Deny and the open point (`no-deny-of-...`), and where none does the action counts as it is.
 A finding on the role cites the surest action that holds the capability; of equally sure ones, first one that needs no second permission, then the first in the catalog.
@@ -380,12 +380,14 @@ The fixture `deployed_stack` is a plan of this kind, and its path is definite in
 
 `agent_blast_radius` in the JSON, and "Agent blast radius" in the Markdown, hold one block per entry.
 A block has the entry and its kind, the roles it can act with, and a row of reach per capability and target: the certainty, the role that holds the grant, the number of hops, whether the target is the agent's own, and the id of the path finding if there is one.
+A row whose target is the agent's own only because a literal value names it has the key `own_named_by`, which lists the environment variable by its name or says that the container URI named it, and the Markdown report says the same beside "own resource"; the key is written only then.
 Rows that are not findings are the inventory: they show what the agent can touch, so that a person can see the scope of each agent in one place.
 
 A block also has `set_aside` when a role it acts with holds an Allow that only a service can use (see [Certainty](#certainty)).
 Each item names the role, the policy by the label the evidence of a finding uses, the position of the statement, its `Sid`, the service, and the capabilities for which the statement allows at least one action the capability counts, on its target or beside it, such as the ECR token for `image.pull`.
 An action that may match, because part of it is unknown, counts; a statement that allows no counted action is not listed.
 The items are in the order of the roles, then by policy label and position, and the Markdown report shows them as a short list below the reach.
+A policy that the plan attaches by a reference it computes at apply is listed as well, and its item says that the policy is taken to be attached to the role.
 The key is written only when the list is not empty, so every other block has the keys it always had, and the list is no finding: it changes no count, no summary line and no exit code.
 
 A block is bounded.
@@ -619,7 +621,7 @@ Some come from static analysis in general, and some from what has not been built
 - The caller sends its requests over TLS.
   A Deny in a resource policy whose only condition is `Bool` or `BoolIfExists` on `aws:SecureTransport` with the value false, which is what CDK's `enforceSSL` writes, applies only to requests that are not sent over TLS.
   Whoever controls the agent sends its requests over TLS, as the AWS SDK does, so the statement is set aside and the hop keeps its certainty.
-  The hop names the statement: under `set_aside` in the JSON, in a line below the hop table in Markdown and in the properties of the hop in SARIF.
+  The hop names the statement: under `set_aside` of the hop in the JSON, in a line below the hop table in Markdown and in the properties of the hop in SARIF.
   A Deny with a second key or operator, or with the value true, is left as one that may apply.
   The same Deny in an identity policy is evaluated like any other Deny with a condition.
 
@@ -654,7 +656,7 @@ Some come from static analysis in general, and some from what has not been built
   Its actions table has no column of dependent actions, and its operations table maps each operation to the actions that authorize it, the same list as the service reference the catalog reads, so it settles none of the second permissions.
   The second permissions of the create operations (`TagResource`, `PassCapacityProvider` beside `CreateAgentRuntime`, `CreateMemory` and `GetMemory` beside `CreateHarness`) are asked of a create as of any other action.
   So a role that holds `CreateCodeInterpreter` and not `TagResource` has a conditional create finding that names `call-without-bedrock-agentcore-tagresource`.
-  Whether a create without tags is accepted without `TagResource` is not settled by any page of AWS's documentation read, and is for a live test to settle.
+  Whether a create without tags is accepted without `TagResource` is not settled by any page of AWS's documentation read, and is for a live test to settle; the example `passrole_privesc` reports its one path as conditional for this reason.
 - `ListSessions` and `ListActors` are not counted for reading a memory: by their API reference pages, they return the identifiers of sessions and actors and the time a session was created, not what was said or stored.
 - The role of an open gateway is evaluated as an upper bound, because the caller acts through the tools the gateway offers.
 - A gateway whose inbound authentication cannot be determined is taken as open, and its paths are conditional.
@@ -678,6 +680,8 @@ Some come from static analysis in general, and some from what has not been built
 - A value of an environment variable that equals a resource's name is read as naming that resource, even when the input means something else by it.
   A stage called `prod` beside a memory called `prod` makes the memory the agent's own, and no path to it is reported.
   The blast radius says why it took the target as the agent's own (`own_named_by`), so such a case can be told apart.
+- A resource of the same kind whose name is unknown, or that has no name, keeps a literal value from naming any resource of that kind, because it could have the same name.
+  The target is then not taken as the agent's own, and a grant that is not confined to it is reported.
 - A role that may create a role and then pass it is not followed: an update counts with `iam:PassRole` that the role holds, never with one it could give itself by creating a role first.
 - A resource policy that the input does not hold is not guessed at.
   That covers a policy on a resource outside the input, a policy another stack attaches, and a policy argument that the provider computes and the plan leaves unknown because the configuration does not assign it.
