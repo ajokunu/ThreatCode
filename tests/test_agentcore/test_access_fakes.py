@@ -374,15 +374,25 @@ class Stack:
     def engine(self, address: str) -> str:
         return self._add("policy_engine", address, facts={"kind": "policy_engine"})
 
-    def policy(self, address: str, engine: str, *, permits_everything: object = None) -> str:
+    def policy(
+        self,
+        address: str,
+        engine: str,
+        *,
+        permits_everything: object = None,
+        enforcement_mode: str | None = None,
+    ) -> str:
         """A policy of a policy engine: its ARN lies under the ARN of the engine.
 
-        ``permits_everything`` is the fact of that name; None leaves it out.
+        ``permits_everything`` and ``enforcement_mode`` are the facts of those names;
+        None leaves one out.
         """
         self._engines[address] = engine
         facts: dict[str, object] = {"kind": "policy", "policy_engine": engine}
         if permits_everything is not None:
             facts["permits_everything"] = permits_everything
+        if enforcement_mode is not None:
+            facts["enforcement_mode"] = enforcement_mode
         return self._add("policy", address, facts=facts, refers_to=[engine])
 
     def repository(self, address: str) -> str:

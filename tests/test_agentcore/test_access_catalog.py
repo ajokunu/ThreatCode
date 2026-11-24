@@ -680,7 +680,12 @@ class TestAnActionWithoutAResourceType:
 
 
 class TestAnUpdateThatNamesARole:
-    """UpdateGateway always carries a role: certain only with iam:PassRole on that role."""
+    """UpdateGateway always carries a role: certain only with iam:PassRole on that role.
+
+    The role also holds CreateGateway on ``*``, which the service reference lists for
+    the operation as well (``capabilities.FURTHER_ACTIONS``), so that iam:PassRole is
+    what these tests vary.
+    """
 
     def stack(self, *more: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -694,7 +699,11 @@ class TestAnUpdateThatNamesARole:
                     "RoleArn": {"Fn::GetAtt": ["GatewayRole", "Arn"]},
                 },
             },
-            "AgentRole": role(allow(f"{AC}:UpdateGateway", sub("gateway/*")), *more),
+            "AgentRole": role(
+                allow(f"{AC}:UpdateGateway", sub("gateway/*")),
+                allow(f"{AC}:CreateGateway", "*"),
+                *more,
+            ),
             "Agent": runtime("AgentRole"),
         }
 
@@ -704,7 +713,10 @@ class TestAnUpdateThatNamesARole:
         path = found[("Agent", "Tools", "control.tamper")]
         assert path.certainty.value == "conditional"
         assert rests_on(path) == {(AssumptionKind.OPEN_QUESTION, "update-without-pass-role")}
-        assert [grant.action for grant in path.hops[0].evidence] == [f"{AC}:UpdateGateway"]
+        assert [grant.action for grant in path.hops[0].evidence] == [
+            f"{AC}:UpdateGateway",
+            f"{AC}:CreateGateway",
+        ]
 
     def test_with_it_the_path_is_definite_and_cites_both_grants(self) -> None:
         passes = allow("iam:PassRole", {"Fn::GetAtt": ["GatewayRole", "Arn"]})
@@ -716,18 +728,26 @@ class TestAnUpdateThatNamesARole:
         assert [grant.action for grant in path.hops[0].evidence] == [
             f"{AC}:UpdateGateway",
             "iam:PassRole",
+            f"{AC}:CreateGateway",
         ]
 
     def test_an_action_that_names_no_role_needs_no_such_permission(self) -> None:
-        stack = self.stack(allow(f"{AC}:CreateGatewayTarget", sub("gateway/*")))
+        sync = f"{AC}:SynchronizeGatewayTargets"
+        stack = self.stack(allow([f"{AC}:CreateGatewayTarget", sync], sub("gateway/*")))
 
         path = paths(scan(stack))[("Agent", "Tools", "control.tamper")]
 
         assert path.certainty.value == "definite"
-        assert [grant.action for grant in path.hops[0].evidence] == [f"{AC}:CreateGatewayTarget"]
+        assert [grant.action for grant in path.hops[0].evidence] == [
+            f"{AC}:CreateGatewayTarget",
+            sync,
+        ]
 
 
 INVOKE = f"{AC}:InvokeAgentRuntime"
+# The other permission the service reference lists for the operation, granted beside it
+# so that what these tests vary is the resource policy
+FOR_USER = f"{AC}:InvokeAgentRuntimeForUser"
 
 
 class TestTheResourcePolicyOfATarget:
@@ -737,7 +757,7 @@ class TestTheResourcePolicyOfATarget:
 
     def stack(self, *statements: dict[str, Any], on: Any = None, **more: Any) -> dict[str, Any]:
         resources: dict[str, Any] = {
-            "CallerRole": role(allow(INVOKE, sub("runtime/*")), RoleName="caller"),
+            "CallerRole": role(allow([INVOKE, FOR_USER], sub("runtime/*")), RoleName="caller"),
             "Caller": runtime("CallerRole"),
             "LedgerRole": role(RoleName="ledger"),
             "Ledger": runtime("LedgerRole"),
@@ -772,6 +792,19 @@ class TestTheResourcePolicyOfATarget:
         path = self.invoke(scan(self.stack(other)))
 
         assert path is not None and path.certainty.value == "definite"
+
+    def test_a_deny_of_the_further_action_leaves_the_invoke_conditional(self) -> None:
+        """The resource policy has to admit the second permission as well."""
+        further = {**self.deny(), "Action": FOR_USER}
+
+        path = self.invoke(scan(self.stack(further)))
+
+        assert path is not None and path.certainty.value == "conditional"
+        assert (
+            AssumptionKind.OPEN_QUESTION,
+            "call-without-bedrock-agentcore-invokeagentruntimeforuser",
+        ) in rests_on(path)
+        assert [grant.action for grant in path.hops[0].evidence] == [INVOKE]
 
     def test_a_pin_that_lets_another_role_in_closes_the_gate_for_this_one(self) -> None:
         """The form AWS documents: everyone is denied whose ARN is not the one listed."""
@@ -818,7 +851,14 @@ class TestTheResourcePolicyOfATarget:
 
         path = self.invoke(report)
         assert path is not None and path.certainty.value == "conditional"
-        assert rests_on(path) == {(AssumptionKind.LIMITED_BY, "LedgerPolicy#Policy")}
+        # It may deny the second permission as well, which then is not certain either
+        assert rests_on(path) == {
+            (AssumptionKind.LIMITED_BY, "LedgerPolicy#Policy"),
+            (
+                AssumptionKind.OPEN_QUESTION,
+                "call-without-bedrock-agentcore-invokeagentruntimeforuser",
+            ),
+        }
 
     def test_a_policy_on_an_endpoint_governs_its_runtime(self) -> None:
         endpoint = {
@@ -840,6 +880,7 @@ class TestTheResourcePolicyOfATarget:
 
         path = self.invoke(report)
         assert path is not None and path.certainty.value == "conditional"
+        # Its Deny is of InvokeAgentRuntime alone, so it leaves the second permission
         assert rests_on(path) == {(AssumptionKind.LIMITED_BY, "LedgerPolicy#Policy")}
         (texts,) = {entry.text for hop in path.hops for entry in hop.assumptions}
         assert "does not settle what this resource policy is attached to" in texts

@@ -24,6 +24,9 @@ from tests.test_agentcore.test_access_findings import (
     DEFINITE,
     STACK,
     allow,
+    deny,
+    get_att,
+    ref,
     role,
     runtime,
     scan,
@@ -48,6 +51,7 @@ from threatcode.models.threat import (
 AC = "bedrock-agentcore:"
 UPDATE = AC + "UpdateAgentRuntime"
 PASS = "iam:PassRole"
+CAPACITY = AC + "PassCapacityProvider"
 FULL_ACCESS = "arn:aws:iam::aws:policy/BedrockAgentCoreFullAccess"
 RUNTIMES = sub(STACK + "runtime/*")
 CONTROL = ("control.tamper", "control.self_modify")
@@ -78,9 +82,14 @@ def engine() -> HybridEngine:
 
 
 def two_agents(*statements: dict[str, Any], **properties: Any) -> dict[str, Any]:
-    """Agent runs as Role, which holds ``statements``; Other runs as a role of its own."""
+    """Agent runs as Role, which holds ``statements``; Other runs as a role of its own.
+
+    The role also holds ``PassCapacityProvider`` on every resource, last: the other
+    permission the service reference lists for ``UpdateAgentRuntime``, so that what
+    these tests vary is iam:PassRole alone.
+    """
     return template(
-        Role=role(*statements, **properties),
+        Role=role(*statements, allow(CAPACITY, "*"), **properties),
         Agent=runtime("Role"),
         OtherRole=role(),
         Other=runtime("OtherRole"),
@@ -128,7 +137,7 @@ class TestTheRoleLevelFinding:
         assert actions[0] == UPDATE
         if certainty == DEFINITE:
             # The statement that passes the role is cited beside the grant
-            assert actions == [UPDATE, PASS]
+            assert actions == [UPDATE, PASS, CAPACITY]
             assert "assumptions" not in finding.metadata
             assert "It holds if" not in finding.description
             return
@@ -137,7 +146,7 @@ class TestTheRoleLevelFinding:
         assert f"It holds if: {UPDATE_WITHOUT_PASS_ROLE.text}" in finding.description
         # The statement that allows iam:PassRole on some roles is cited, with its own
         # open points (its condition); none is cited where no statement allows it
-        assert actions == ([UPDATE, PASS] if passing else [UPDATE])
+        assert actions == ([UPDATE, PASS, CAPACITY] if passing else [UPDATE, CAPACITY])
         if "Condition" in (passing[0] if passing else {}):
             assert len(statement_points(finding)) == 1
         else:
@@ -172,18 +181,50 @@ class TestTheRoleLevelFinding:
         self, engine: HybridEngine
     ) -> None:
         gateways = sub(STACK + "gateway/*")
+        sync = AC + "SynchronizeGatewayTargets"
         grants = [
-            allow([AC + "UpdateGateway", AC + "UpdateGatewayTarget"], gateways),
-            allow([AC + "CreateGatewayTarget"], gateways),
-            allow(PASS, "*"),
+            allow([AC + "UpdateGateway", AC + "UpdateGatewayTarget", sync], gateways),
+            allow([AC + "CreateGatewayTarget", AC + "PutResourcePolicy"], gateways),
+            allow([PASS, AC + "CreateGateway"], "*"),
         ]
         first = role_level(scan(engine, two_agents(*grants)))["control.tamper"]
         again = role_level(scan(engine, two_agents(*reversed(grants))))["control.tamper"]
 
-        # All three are definite; CreateGatewayTarget comes before UpdateGatewayTarget in
-        # the catalog, and UpdateGateway needs iam:PassRole beside it
-        assert [action for action, _ in cited(first)] == [AC + "CreateGatewayTarget"]
+        # All four are definite; PutResourcePolicy alone needs nothing beside it: the
+        # service reference lists SynchronizeGatewayTargets for both target operations,
+        # and iam:PassRole and CreateGateway for UpdateGateway
+        assert first.metadata["certainty"] == DEFINITE
+        assert [action for action, _ in cited(first)] == [AC + "PutResourcePolicy"]
         assert cited(again) == cited(first)
+        # Without it all three need something beside them: the first of the catalog
+        grants[1] = allow([AC + "CreateGatewayTarget"], gateways)
+        second = role_level(scan(engine, two_agents(*grants)))["control.tamper"]
+        assert second.metadata["certainty"] == DEFINITE
+        assert [action for action, _ in cited(second)] == [
+            AC + "UpdateGateway",
+            PASS,
+            AC + "CreateGateway",
+        ]
+
+    def test_of_two_kinds_held_as_surely_the_one_whose_action_needs_nothing_beside(
+        self, engine: HybridEngine
+    ) -> None:
+        """Review P1, finding 4: the tie-break between kinds was not held by any test.
+
+        UpdateAgentRuntime on every runtime with iam:PassRole and PassCapacityProvider on
+        everything is as sure as UpdatePolicyEngine on every policy engine; the finding
+        cites the one that needs no permission beside it, in either order of statements.
+        """
+        grants = [
+            allow(UPDATE, RUNTIMES),
+            allow(PASS, "*"),
+            allow(AC + "UpdatePolicyEngine", sub(STACK + "policy-engine/*")),
+        ]
+        for order in (grants, list(reversed(grants))):
+            finding = role_level(scan(engine, two_agents(*order)))["control.tamper"]
+
+            assert finding.metadata["certainty"] == DEFINITE
+            assert [action for action, _ in cited(finding)] == [AC + "UpdatePolicyEngine"]
 
     def test_of_two_updates_that_both_need_it_the_first_of_the_catalog(
         self, engine: HybridEngine
@@ -192,7 +233,99 @@ class TestTheRoleLevelFinding:
         finding = role_level(scan(engine, two_agents(grants)))["control.tamper"]
 
         assert finding.metadata["certainty"] == CONDITIONAL
-        assert [action for action, _ in cited(finding)] == [UPDATE]
+        assert [action for action, _ in cited(finding)] == [UPDATE, CAPACITY]
+
+
+DENY_PASS_OTHER = deny(PASS, get_att("OtherRole", "Arn"))
+DENY_PASS_PATTERN = deny(PASS, sub("arn:${AWS::Partition}:iam::${AWS::AccountId}:role/prod-*"))
+# The Deny statements above, as the role's policy holds them after the two Allows
+DENY_SUBJECT = "Role#Policies.0.PolicyDocument.Statement.2"
+
+
+class TestADenyOnSomeRole:
+    """iam:PassRole is certain on every role only where no Deny takes it from any of them.
+
+    Review P1, finding 1: with ``iam:PassRole`` allowed on ``*`` and denied on a role of
+    the input, the role-level finding was definite and cited the update with the
+    PassRole statement, while the path to the agent that runs as that role was
+    conditional: only a role the input does not name was asked about.
+    """
+
+    @pytest.mark.parametrize("capability", CONTROL)
+    def test_a_deny_on_a_role_of_the_input_leaves_the_role_level_finding_conditional(
+        self, engine: HybridEngine, capability: str
+    ) -> None:
+        report = scan(
+            engine, two_agents(allow(UPDATE, RUNTIMES), allow(PASS, "*"), DENY_PASS_OTHER)
+        )
+        finding = role_level(report)[capability]
+
+        assert finding.metadata["certainty"] == CONDITIONAL
+        # The grant, the PassRole statement beside it, and the Deny named as a reason
+        assert [action for action, _ in cited(finding)] == [UPDATE, PASS, CAPACITY]
+        assert open_points(finding) == [OPEN_POINT, DENY_SUBJECT]
+        assert "A Deny statement takes iam:PassRole on" in finding.description
+
+    def test_a_deny_on_a_role_of_the_input_matches_the_path_to_its_agent(
+        self, engine: HybridEngine
+    ) -> None:
+        report = scan(
+            engine, two_agents(allow(UPDATE, RUNTIMES), allow(PASS, "*"), DENY_PASS_OTHER)
+        )
+
+        path = path_hop(report)
+        assert path.metadata["certainty"] == CONDITIONAL
+        assert role_level(report)["control.tamper"].metadata["certainty"] == CONDITIONAL
+        assert path.path is not None
+        assert [a.subject for hop in path.path.hops for a in hop.assumptions] == [OPEN_POINT]
+
+    def test_a_deny_on_the_role_that_asks_alone_still_counts(self, engine: HybridEngine) -> None:
+        """The Deny is asked about each role: on Role it is not on OtherRole."""
+        report = scan(
+            engine,
+            two_agents(
+                allow(UPDATE, RUNTIMES), allow(PASS, "*"), deny(PASS, get_att("Role", "Arn"))
+            ),
+        )
+        finding = role_level(report)["control.tamper"]
+
+        assert finding.metadata["certainty"] == CONDITIONAL
+        assert open_points(finding) == [OPEN_POINT, DENY_SUBJECT]
+        # The path to Other, whose role the Deny does not name, stays definite
+        assert path_hop(report).metadata["certainty"] == DEFINITE
+
+    def test_a_deny_in_the_permissions_boundary_counts_as_well(self, engine: HybridEngine) -> None:
+        data = two_agents(
+            allow(UPDATE, RUNTIMES), allow(PASS, "*"), PermissionsBoundary=ref("Edge")
+        )
+        data["Resources"]["Edge"] = {
+            "Type": "AWS::IAM::ManagedPolicy",
+            "Properties": {
+                "PolicyDocument": {
+                    "Version": "2012-10-17",
+                    "Statement": [allow("*", "*"), DENY_PASS_OTHER],
+                }
+            },
+        }
+        finding = role_level(scan(engine, data))["control.tamper"]
+
+        assert finding.metadata["certainty"] == CONDITIONAL
+        assert open_points(finding) == [OPEN_POINT, "Role#PermissionsBoundary.Statement.1"]
+
+    def test_a_deny_elsewhere_leaves_it_definite(self, engine: HybridEngine) -> None:
+        """The control: a Deny of another action changes nothing."""
+        report = scan(
+            engine,
+            two_agents(
+                allow(UPDATE, RUNTIMES),
+                allow(PASS, "*"),
+                deny("iam:CreateRole", get_att("OtherRole", "Arn")),
+            ),
+        )
+        finding = role_level(report)["control.tamper"]
+
+        assert finding.metadata["certainty"] == DEFINITE
+        assert "assumptions" not in finding.metadata
 
 
 # -- One answer for a path and for a role -------------------------------------------------------
@@ -234,13 +367,13 @@ class TestAPathAndARoleAgree:
         assert fold(group, AC + "PutResourcePolicy", None) == access_reach.SecondPermission()
         assert not fold(group, AC + "PutResourcePolicy", passed(ReachCertainty.DEFINITE)).needed
         definite = fold(group, UPDATE, passed(ReachCertainty.DEFINITE))
-        assert definite == access_reach.SecondPermission(beside=passed(ReachCertainty.DEFINITE))
+        assert definite == access_reach.SecondPermission(beside=(passed(ReachCertainty.DEFINITE),))
         assert definite.needed
         conditional = fold(group, UPDATE, passed(ReachCertainty.CONDITIONAL))
         assert conditional is not None
         assert conditional.certainty is ReachCertainty.CONDITIONAL
         assert conditional.assumptions == (group.without_pass_role,)
-        assert conditional.beside == passed(ReachCertainty.CONDITIONAL)
+        assert conditional.beside == (passed(ReachCertainty.CONDITIONAL),)
         for absent in (None, passed(ReachCertainty.UNKNOWN)):
             folded = fold(group, UPDATE, absent)
             assert folded == access_reach.SecondPermission(
@@ -267,11 +400,31 @@ class TestAPathAndARoleAgree:
         assert [a.subject for a in hop.assumptions] == open_points(finding)
         assert [a.subject for e in hop.evidence for a in e.assumptions] == statement_points(finding)
 
+    def test_a_deny_on_a_name_pattern_gives_the_same_answer_on_the_path_and_the_role(
+        self, engine: HybridEngine
+    ) -> None:
+        """Whether the generated name of OtherRole begins with prod- cannot be told."""
+        report = scan(
+            engine, two_agents(allow(UPDATE, RUNTIMES), allow(PASS, "*"), DENY_PASS_PATTERN)
+        )
+        finding = role_level(report)["control.tamper"]
+        path = path_hop(report)
+        (hop,) = path.path.hops if path.path is not None else pytest.fail("no path")
+
+        assert path.metadata["certainty"] == finding.metadata["certainty"] == CONDITIONAL
+        assert [(e.action, e.resource) for e in hop.evidence] == cited(finding)
+        assert [a.subject for a in hop.assumptions] == open_points(finding) == [OPEN_POINT]
+        assert (
+            [a.subject for e in hop.evidence for a in e.assumptions]
+            == statement_points(finding)
+            == [DENY_SUBJECT]
+        )
+
     def test_a_name_pattern_differs_by_design(self, engine: HybridEngine) -> None:
         """A path knows the role its target runs as; a role-level finding does not."""
         named = allow(PASS, "arn:aws:iam::*:role/*BedrockAgentCore*")
         data = template(
-            Role=role(allow(UPDATE, RUNTIMES), named),
+            Role=role(allow(UPDATE, RUNTIMES), named, allow(CAPACITY, "*")),
             Agent=runtime("Role"),
             OtherRole=role(RoleName="OtherBedrockAgentCoreRole"),
             Other=runtime("OtherRole"),

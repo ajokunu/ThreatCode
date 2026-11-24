@@ -29,7 +29,7 @@ from tests.test_agentcore.test_access_findings import (
     scan,
     template,
 )
-from threatcode.agentcore import access
+from threatcode.agentcore import access, capabilities
 from threatcode.agentcore.access_iam import Questions
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.models.report import AgentBlastRadius, GrantSetAside, ThreatReport
@@ -38,10 +38,6 @@ GET = "s3:GetObject"
 SERVICE = "bedrock-agentcore.amazonaws.com"
 THROUGH = {"StringEquals": {"aws:CalledViaLast": SERVICE}}
 FIXTURE = "service_only_grant"
-TERRAFORM_DEFECT = (
-    "access_iam.allowed_only_through_a_service refuses a statement marked Statement.assumed, "
-    "and the plan marks the statements of a policy attached by a computed reference so"
-)
 
 
 @pytest.fixture(scope="module")
@@ -92,8 +88,7 @@ def counted(report: ThreatReport) -> tuple[Any, ...]:
 
 
 def _forms() -> list[Any]:
-    marks = {"terraform": [pytest.mark.xfail(strict=True, reason=TERRAFORM_DEFECT)]}
-    return [pytest.param(form, marks=marks.get(form, []), id=form) for form in support.FORMS]
+    return [pytest.param(form, id=form) for form in support.FORMS]
 
 
 class TestTheFixture:
@@ -192,11 +187,14 @@ class TestWhatIsListed:
     def test_a_second_statement_is_cited_and_the_first_still_listed(
         self, engine: HybridEngine
     ) -> None:
-        report = scan(engine, stack(through(GET), allow(GET, "*")))
+        # With what the reference lists beside the read (``capabilities.FURTHER_ACTIONS``)
+        further = [item.further for item in capabilities.second_permissions(GET)]
+        report = scan(engine, stack(through(GET), allow(GET, "*"), allow(further, "*")))
 
         (finding,) = [t for t in data_read(report) if t.rule_id.startswith("AGENTCORE_UNSCOPED")]
         assert finding.metadata["certainty"] == "definite"
-        assert [entry["statement_index"] for entry in finding.metadata["evidence"]] == [1]
+        evidence = finding.metadata["evidence"]
+        assert [entry["statement_index"] for entry in evidence if entry["action"] == GET] == [1]
         assert [(index, given) for _, _, index, given in listed(block(report))] == [
             (0, ("data.read",))
         ]

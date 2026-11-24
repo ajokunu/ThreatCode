@@ -69,6 +69,7 @@ __all__ = [
     "NAMED_ID_PROPERTIES",
     "NO_INBOUND_AUTH",
     "OPTIONAL_ROLE_KINDS",
+    "ENFORCEMENT_MODE_FACT",
     "PERMITS_EVERYTHING_FACT",
     "POLICY_ENGINE_FACT",
     "POLICY_ENGINE_MODE_FACT",
@@ -102,6 +103,7 @@ __all__ = [
     "misread_references",
     "normalization_problem",
     "open_gateway_targets",
+    "PolicyEngines",
     "policy_engine_assumption",
     "repository_of_arn",
     "repository_of_node",
@@ -1754,6 +1756,7 @@ def container_repositories(node: InfraNode, graph: InfraGraph) -> tuple[ImageRep
 POLICY_ENGINE_MODE_FACT: Final = "policy_engine_mode"
 POLICY_ENGINE_FACT: Final = "policy_engine"
 PERMITS_EVERYTHING_FACT: Final = "permits_everything"
+ENFORCEMENT_MODE_FACT: Final = "enforcement_mode"
 
 
 # Where a gateway names its policy engine, in a template and in a plan
@@ -1774,57 +1777,108 @@ def _engine_arn(gateway: InfraNode) -> str:
     return ""
 
 
+@dataclass(frozen=True)
+class PolicyEngines:
+    """The policies of the input by the engine they are in, read once per analysis.
+
+    For each policy only one answer is kept: whether it is a readable permit of
+    everything that is enforced, that is ``permits_everything`` is true and the
+    policy's own ``enforcement_mode`` is ``active``. A permit of everything that is
+    only logged permits nothing, and a mode the input does not settle (a parameter, or
+    any Terraform policy, whose provider has no such argument) may be that one.
+    ``by_engine`` holds the answers of the policies the input places in an engine of
+    the input. ``unsettled`` is whether the input holds a policy whose engine it does
+    not settle as one of its nodes: that policy may be in any engine, so no engine's
+    policies are then known, whatever the policy says.
+    """
+
+    by_engine: Mapping[str, tuple[bool, ...]]
+    unsettled: bool
+
+    @classmethod
+    def of(cls, nodes: Mapping[str, InfraNode]) -> PolicyEngines:
+        """Read every policy of the input once."""
+        by_engine: dict[str, list[bool]] = {}
+        unsettled = False
+        for node in nodes.values():
+            if kind_of(node) != model.Kind.POLICY.value:
+                continue
+            facts = facts_of(node)
+            answer = (
+                facts.get(PERMITS_EVERYTHING_FACT) is True
+                and facts.get(ENFORCEMENT_MODE_FACT) == model.EnforcementMode.ACTIVE.value
+            )
+            holder = facts.get(POLICY_ENGINE_FACT)
+            if isinstance(holder, str) and holder in nodes:
+                by_engine.setdefault(holder, []).append(answer)
+            else:
+                # A policy whose engine the input does not settle may be in any one
+                unsettled = True
+        return cls(
+            MappingProxyType({engine: tuple(found) for engine, found in by_engine.items()}),
+            unsettled,
+        )
+
+    def assumption(
+        self, gateway: InfraNode, nodes: Mapping[str, InfraNode]
+    ) -> PathAssumption | None:
+        """What a call through a gateway rests on because of its policy engine; None for nothing.
+
+        ThreatCode does not evaluate Cedar, so a call through a gateway whose policy
+        engine may stop it is conditional. It is not when the gateway has no policy
+        engine (``policy_engine_mode`` is ``none``), when the engine only logs
+        (``log_only``), or when the engine is a node of the input, at least one policy
+        of the input is in it, every policy of the input that is in it or may be in it
+        is a readable permit of everything that is enforced (``permits_everything`` is
+        true and its own ``enforcement_mode`` is ``active``), and no policy of the input
+        may be in it without the input saying so. In every other case, among them an
+        engine outside the input, an engine with no policy in the input, a permit of
+        everything that is only logged or whose mode is not known, and a mode of the
+        gateway the input does not settle, the call holds only if the engine's policies
+        let it through, which is the assumption.
+        """
+        facts = facts_of(gateway)
+        mode = facts.get(POLICY_ENGINE_MODE_FACT)
+        if mode in (model.PolicyEngineMode.NONE.value, model.PolicyEngineMode.LOG_ONLY.value):
+            return None
+        engine = facts.get(POLICY_ENGINE_FACT)
+        named = engine if isinstance(engine, str) and engine in nodes else None
+        if mode != model.PolicyEngineMode.ENFORCE.value:
+            text = (
+                f"Whether {gateway.id} has a policy engine that enforces its decisions is not "
+                "known; this holds if no policy of an engine stops the call, and Cedar "
+                "policies are not evaluated."
+            )
+            return PathAssumption(AssumptionKind.LIMITED_BY, named or gateway.id, text)
+        if named is None:
+            arn = _engine_arn(gateway)
+            which = f"The policy engine {arn}" if arn else "The policy engine"
+            text = (
+                f"{which} of {gateway.id} enforces its decisions and is not one the input "
+                "holds, so its Cedar policies are not evaluated; this holds if they let the "
+                "call through."
+            )
+            return PathAssumption(AssumptionKind.LIMITED_BY, arn or gateway.id, text)
+        answers = self.by_engine.get(named, ())
+        if answers and all(answers) and not self.unsettled:
+            return None
+        text = (
+            f"The policy engine {named} of {gateway.id} enforces its decisions, and its Cedar "
+            "policies are not evaluated; this holds if they let the call through."
+        )
+        return PathAssumption(AssumptionKind.LIMITED_BY, named, text)
+
+
 def policy_engine_assumption(
-    gateway: InfraNode, nodes: Mapping[str, InfraNode]
+    gateway: InfraNode,
+    nodes: Mapping[str, InfraNode],
+    engines: PolicyEngines | None = None,
 ) -> PathAssumption | None:
     """What a call through a gateway rests on because of its policy engine; None for nothing.
 
-    ThreatCode does not evaluate Cedar, so a call through a gateway whose policy engine
-    may stop it is conditional. It is not when the gateway has no policy engine
-    (``policy_engine_mode`` is ``none``), when the engine only logs (``log_only``), or
-    when the engine is a node of the input, at least one policy of the input is in it,
-    every policy of the input that is in it or may be in it permits everything
-    (``permits_everything`` is true), and no policy of the input may be in it without
-    the input saying so. In every other case, among them an engine outside the input,
-    an engine with no policy in the input and a mode the input does not settle, the
-    call holds only if the engine's policies let it through, which is the assumption.
+    The rule is ``PolicyEngines.assumption``. ``engines`` is the index of the policies
+    of ``nodes``; a caller that asks about many gateways builds it once with
+    ``PolicyEngines.of`` and passes it, and without it the policies are read again.
     """
-    facts = facts_of(gateway)
-    mode = facts.get(POLICY_ENGINE_MODE_FACT)
-    if mode in (model.PolicyEngineMode.NONE.value, model.PolicyEngineMode.LOG_ONLY.value):
-        return None
-    engine = facts.get(POLICY_ENGINE_FACT)
-    named = engine if isinstance(engine, str) and engine in nodes else None
-    if mode != model.PolicyEngineMode.ENFORCE.value:
-        text = (
-            f"Whether {gateway.id} has a policy engine that enforces its decisions is not "
-            "known; this holds if no policy of an engine stops the call, and Cedar "
-            "policies are not evaluated."
-        )
-        return PathAssumption(AssumptionKind.LIMITED_BY, named or gateway.id, text)
-    if named is None:
-        arn = _engine_arn(gateway)
-        which = f"The policy engine {arn}" if arn else "The policy engine"
-        text = (
-            f"{which} of {gateway.id} enforces its decisions and is not one the input "
-            "holds, so its Cedar policies are not evaluated; this holds if they let the "
-            "call through."
-        )
-        return PathAssumption(AssumptionKind.LIMITED_BY, arn or gateway.id, text)
-    policies: list[object] = []
-    for node in nodes.values():
-        if kind_of(node) != model.Kind.POLICY.value:
-            continue
-        holder = facts_of(node).get(POLICY_ENGINE_FACT)
-        if holder == named:
-            policies.append(facts_of(node).get(PERMITS_EVERYTHING_FACT))
-        elif not isinstance(holder, str) or holder not in nodes:
-            # A policy whose engine the input does not settle may be in this one
-            policies.append(None)
-    if policies and all(answer is True for answer in policies):
-        return None
-    text = (
-        f"The policy engine {named} of {gateway.id} enforces its decisions, and its Cedar "
-        "policies are not evaluated; this holds if they let the call through."
-    )
-    return PathAssumption(AssumptionKind.LIMITED_BY, named, text)
+    index = engines if engines is not None else PolicyEngines.of(nodes)
+    return index.assumption(gateway, nodes)

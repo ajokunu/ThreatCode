@@ -13,6 +13,7 @@ condition.
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 import pytest
@@ -29,7 +30,7 @@ from tests.test_agentcore.test_access_findings import (
     scan,
     template,
 )
-from threatcode.agentcore import access, facts
+from threatcode.agentcore import access, capabilities, facts
 from threatcode.agentcore.access_iam import AllowSetAside, allowed_only_through_a_service
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.iam.policy import parse_policy
@@ -39,6 +40,9 @@ GET = "s3:GetObject"
 EVERY_BUCKET = "arn:aws:s3:::*"
 SERVICE = "bedrock-agentcore.amazonaws.com"
 KEYS = ("aws:CalledVia", "aws:CalledViaFirst", "aws:CalledViaLast")
+# What the service reference lists for GetObject beside it, granted where a test needs a
+# definite read (``capabilities.FURTHER_ACTIONS``)
+FURTHER = allow([item.further for item in capabilities.second_permissions(GET)], "*")
 
 
 @pytest.fixture(scope="module")
@@ -156,12 +160,14 @@ class TestAnotherStatement:
                 allow(GET, EVERY_BUCKET, Condition=through("StringEquals")),
                 allow("s3:ListBucket", EVERY_BUCKET),
                 allow(GET, EVERY_BUCKET),
+                FURTHER,
             ),
         )
 
         (finding,) = [t for t in data_read(report) if t.rule_id.startswith("AGENTCORE_UNSCOPED")]
         assert finding.metadata["certainty"] == "definite"
-        assert [entry["statement_index"] for entry in finding.metadata["evidence"]] == [2]
+        evidence = finding.metadata["evidence"]
+        assert [entry["statement_index"] for entry in evidence if entry["action"] == GET] == [2]
 
     def test_a_scoped_grant_after_it_names_its_own_position(self, engine: HybridEngine) -> None:
         report = scan(
@@ -169,6 +175,7 @@ class TestAnotherStatement:
             stack(
                 allow(GET, EVERY_BUCKET, Condition=through("StringEquals")),
                 allow(GET, {"Fn::Sub": "${Data.Arn}/*"}),
+                FURTHER,
             ),
         )
 
@@ -262,6 +269,18 @@ class TestTheReading:
         assert (
             allowed_only_through_a_service(self.statement(through("StringEquals"), "Deny")) is None
         )
+
+    def test_a_condition_the_input_does_not_state_in_full_is_not_read(self) -> None:
+        """Part of the block may be what the reader cannot list: only a stated one is read.
+
+        Review P2 found the guard alive under no test: on the inputs it tried, the reach
+        was already unknown. The reading is held to its shape directly here.
+        """
+        stated = self.statement(through("StringEquals"))
+        assert allowed_only_through_a_service(stated) == SERVICE
+
+        unstated = dataclasses.replace(stated, condition_unresolved=True)
+        assert allowed_only_through_a_service(unstated) is None
 
     def test_the_fact_is_recorded_and_verified(self) -> None:
         registry = facts.load_facts()

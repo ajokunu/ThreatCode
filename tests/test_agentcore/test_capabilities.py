@@ -125,7 +125,13 @@ class TestTheCatalogIsSound:
             f"assumption {item.id}" for item in ASSUMED
         ]
         gates_with_facts = [gate for gate, info in GATES.items() if info.facts]
-        assert len(names) == len(CAPABILITIES) + len(ASSUMED) + len(gates_with_facts)
+        exceptions = [item for item in capabilities.FURTHER_ACTIONS if not item.second]
+        assert [n for n in names if n.startswith("further action ")] == [
+            f"further action {item.further} of {item.action}" for item in exceptions
+        ]
+        assert len(names) == (
+            len(CAPABILITIES) + len(ASSUMED) + len(gates_with_facts) + len(exceptions)
+        )
         assert len(gates_with_facts) == 5
 
     def test_the_capabilities_their_hops_gates_and_severities(self) -> None:
@@ -274,7 +280,11 @@ class TestActionSets:
         claim = facts.fact("iam.agentcore.memory-actions").claim
         reads = re.findall(r"[A-Z][A-Za-z]+", claim.split("written with")[0])
         reads = [name for name in reads if name != "Memory"]
-        assert list(_names(capabilities.capability("memory.read").needs[0])) == reads
+        # The two list actions return identifiers, not content, and are not counted
+        listed = ("ListSessions", "ListActors")
+        assert set(listed) <= set(reads)
+        counted = [name for name in reads if name not in listed]
+        assert list(_names(capabilities.capability("memory.read").needs[0])) == counted
         writes = set(_names(capabilities.capability("memory.write").needs[0]))
         assert {"CreateEvent", "DeleteEvent", "IngestData"} <= writes
         assert not writes & set(reads)
@@ -1125,11 +1135,15 @@ class TestWhatCountsOnATarget:
             for p in capabilities.check_catalog()
         )
 
-    def test_the_open_points_are_three_and_each_cites_what_is_known(self) -> None:
+    def test_the_open_points_are_three_and_one_per_second_permission(self) -> None:
+        seconds = dict.fromkeys(
+            item.further for item in capabilities.FURTHER_ACTIONS if item.second
+        )
         assert [item.id for item in ASSUMED] == [
             "unlisted-action-scoped-grant",
             "command-on-harness-arn",
             "update-without-pass-role",
+            *(f"call-without-{further.replace(':', '-').lower()}" for further in seconds),
         ]
         for item in ASSUMED:
             assert item.text.endswith(".") and item.facts

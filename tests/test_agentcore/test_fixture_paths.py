@@ -65,13 +65,7 @@ CASE_IDS = [f"{name}-{form}" for name, form in CASES]
 # A form whose scan is known to break its intent, with the defect. Each is a strict
 # xfail on the tests the defect breaks, so the day the defect is fixed the test passes,
 # the xfail fails, and the entry has to go. The intent stays what is right.
-KNOWN_DEFECTS: dict[tuple[str, str], str] = {
-    ("service_only_grant", "terraform"): (
-        "access_iam.allowed_only_through_a_service refuses a statement marked "
-        "Statement.assumed, and a plan that creates the role marks every statement of a "
-        "policy attached by a computed reference so; the set-aside never applies there"
-    ),
-}
+KNOWN_DEFECTS: dict[tuple[str, str], str] = {}
 
 
 def _marked(name: str, form: str) -> Any:

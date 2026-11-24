@@ -132,6 +132,11 @@ ROLE_STEP_BUDGET: Final = 5_000_000
 
 # The action a trust policy has to allow for a role to be assumed
 ASSUME_ROLE: Final = "sts:AssumeRole"
+# The actions a request to assume a role may need beside sts:AssumeRole, which the trust
+# policy of that role has to allow as well (``capabilities.FURTHER_ACTIONS``)
+_WITH_THE_TRUST_POLICY: Final = frozenset(
+    {"sts:assumerole", "sts:tagsession", "sts:setsourceidentity", "sts:setcontext"}
+)
 
 # The action that hands a role to a service, or to a resource that runs as it
 PASS_ROLE: Final = "iam:PassRole"
@@ -853,6 +858,12 @@ class _RoleView:
         stated: StatedArns = _NOTHING_STATED,
     ) -> None:
         given = role.policy_set()
+        # The policies whose statements are marked only for their attachment, by label
+        attached_only = {
+            policy.label: policy.assumptions
+            for policy in role.identity
+            if policy_doubts_only_its_attachment(policy)
+        }
         # The Allow statements that allow no call the role makes itself are set aside
         # (``allowed_only_through_a_service``); ``base`` maps each policy that lost one
         # to the positions its statements had in the input
@@ -862,14 +873,22 @@ class _RoleView:
         for document in given.identity:
             if isinstance(document, Policy):
                 kept: list[tuple[int, Statement]] = []
+                resting = attached_only.get(document.source)
                 for index, statement in enumerate(document.statements):
-                    service = allowed_only_through_a_service(statement)
+                    service = allowed_only_through_a_service(
+                        statement, attached_only=resting is not None
+                    )
                     if service is None:
                         kept.append((index, statement))
                     else:
                         aside.append(
                             AllowSetAside(
-                                role.address, document.source, index, service, statement.sid
+                                role.address,
+                                document.source,
+                                index,
+                                service,
+                                statement.sid,
+                                resting if statement.assumed and resting else (),
                             )
                         )
                 if len(kept) != len(document.statements):
@@ -1128,7 +1147,9 @@ _SERVICE_PRINCIPAL: Final = re.compile(
 )
 
 
-def allowed_only_through_a_service(statement: Statement) -> str | None:
+def allowed_only_through_a_service(
+    statement: Statement, *, attached_only: bool = False
+) -> str | None:
     """The service a statement allows a call through, where it allows no direct call.
 
     The shape is matched exactly and nothing wider: an Allow, not assumed, whose
@@ -1144,8 +1165,16 @@ def allowed_only_through_a_service(statement: Statement) -> str | None:
     None for everything else, which the evaluator reads as a condition: an
     ``IfExists`` operator, a negated operator, ``Null``, ``ForAllValues:``, a value
     that is not known text, a Deny.
+
+    A statement marked ``assumed`` is read only with ``attached_only``: the caller has
+    found that the one doubt about it is whether its policy is attached to the role or
+    there at all (``policy_doubts_only_its_attachment``), and that the statement states
+    its actions and resources as known text. Attached, it allows only what a service
+    does; not attached, nothing. Any other mark stays a condition.
     """
-    if statement.effect is not iam.Effect.ALLOW or statement.assumed:
+    if statement.effect is not iam.Effect.ALLOW:
+        return None
+    if statement.assumed and not (attached_only and _stated_in_full(statement)):
         return None
     if statement.condition_unresolved:
         return None
@@ -1163,6 +1192,43 @@ def allowed_only_through_a_service(statement: Statement) -> str | None:
     return None
 
 
+# The kinds of what a policy as a whole rests on that can be about its attachment to a
+# role or its presence, and never about what it says once the document is read as text
+# and no condition of the template decides anything in it: a binding known only after
+# apply (``COMPUTED_READ``), a reference that holds under a condition or is one of
+# several (``CONDITIONAL_REFERENCE``), a role named by text taken to be the one of the
+# input (``REFERENCE_VALUE``). ``RECOVERED_DOCUMENT`` is about what it says.
+_ABOUT_ATTACHMENT: Final = frozenset(
+    {
+        AssumptionKind.COMPUTED_READ,
+        AssumptionKind.CONDITIONAL_REFERENCE,
+        AssumptionKind.REFERENCE_VALUE,
+    }
+)
+
+
+def policy_doubts_only_its_attachment(policy: RolePolicy) -> bool:
+    """Whether every mark on the statements of ``policy`` is about its attachment.
+
+    True when the policy rests on something (``RolePolicy.assumptions``), every such
+    thing is of a kind that can be about the attachment or the presence of the policy
+    (``_ABOUT_ATTACHMENT``), and no condition of the template decides anything inside
+    the document (no ``alternatives``, not ``too_many_ways``): a mark that a condition
+    puts on a value of a statement is about what the statement says, and so is a
+    rebuilt document. A computed read inside a statement leaves an unresolved value
+    there, which ``_stated_in_full`` refuses on its own.
+    """
+    if not policy.assumptions or policy.alternatives or policy.too_many_ways:
+        return False
+    return all(assumption.kind in _ABOUT_ATTACHMENT for assumption in policy.assumptions)
+
+
+def _stated_in_full(statement: Statement) -> bool:
+    """Whether the actions and resources of ``statement`` are all known text."""
+    values = (*statement.actions, *(statement.resources or ()))
+    return all(value.text is not None for value in values)
+
+
 @dataclass(frozen=True)
 class AllowSetAside:
     """An Allow statement of a role that allows a call only when a service makes it.
@@ -1178,14 +1244,21 @@ class AllowSetAside:
     statement_index: int
     service: str
     sid: str | None = None
+    assumptions: tuple[PathAssumption, ...] = ()
+    """What the attachment of the policy to the role rests on, where it is not certain
+    (``policy_doubts_only_its_attachment``); empty for a policy attached for certain."""
 
     @property
     def text(self) -> str:
-        return (
+        said = (
             f"Statement {self.statement_index} of {self.policy} allows its actions only when "
             f"{self.service} makes the call; a call made with the role's own credentials "
             "does not meet its condition."
         )
+        if not self.assumptions:
+            return said
+        taken = " ".join(assumption.text for assumption in self.assumptions)
+        return f"{said} The policy is taken to be attached to the role: {taken}"
 
 
 def _without_tls(policy: str, index: int, statement: Statement) -> DenySetAside:
@@ -2050,7 +2123,7 @@ class Questions:
         asked = self._about(node, parents, under)
         view = self._view(role).view(asked)
         trust: PolicyDocument | None = None
-        if assumed_role is not None and action.lower() == ASSUME_ROLE.lower():
+        if assumed_role is not None and action.lower() in _WITH_THE_TRUST_POLICY:
             trust = assumed_role.trust.document
         best = self._decision(
             role,
@@ -2095,6 +2168,39 @@ class Questions:
             if entry is not None:
                 cited.append(entry)
         return tuple(cited)
+
+    def denied_by(
+        self,
+        role: RoleModel,
+        action: str,
+        resource: PolicyValue,
+        budget: StepBudget,
+        *,
+        node: str = "",
+        parents: frozenset[str] = frozenset(),
+    ) -> tuple[PathAssumption, ...]:
+        """What takes ``action`` on ``resource`` away from the role, each as an assumption.
+
+        For a request that ``decide`` answers None for although a statement would allow
+        it: each Deny statement that removes it, or the permissions boundary that cannot
+        allow it (``iam.Decision.denied_by``), by its label. Empty when nothing of the
+        kind is named, as for a request that no statement allows at all.
+        """
+        view = self._view(role).view(self._about(node, parents, False))
+        best = self._decision(role, view, action, resource, budget)
+        if best is None:
+            return ()
+        found: list[PathAssumption] = []
+        for ref in best.denied_by:
+            subject = _statement_label(ref.policy, ref.index)
+            if ref.slot is iam.PolicySlot.BOUNDARY and ref.index is None:
+                text = (
+                    f"The permissions boundary of the role does not allow {action} on {resource}."
+                )
+            else:
+                text = f"A Deny statement takes {action} on {resource} away."
+            found.append(PathAssumption(AssumptionKind.LIMITED_BY, subject, text))
+        return tuple(dict.fromkeys(found))
 
     def _not_stated(
         self, role: RoleModel, action: str, node: str, budget: StepBudget

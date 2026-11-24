@@ -1343,7 +1343,7 @@
           "ruleIndex": 13,
           "level": "note",
           "message": {
-            "text": "[INFORMATION_DISCLOSURE] Agent reaches a resource that is not its own (data.read)\n\naws_bedrockagentcore_agent_runtime.analyst is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_dynamodb_table.orders, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.analyst -> aws_dynamodb_table.orders: data.read (access, conditional), allowed by dynamodb:GetItem on * (statement 1 of aws_iam_role_policy.analyst#policy). It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show. The resource policy could not be read; it may deny the request. The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.\n\nResource: aws_bedrockagentcore_agent_runtime.analyst (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
+            "text": "[INFORMATION_DISCLOSURE] Agent reaches a resource that is not its own (data.read)\n\naws_bedrockagentcore_agent_runtime.analyst is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_dynamodb_table.orders, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.analyst -> aws_dynamodb_table.orders: data.read (access, conditional), allowed by dynamodb:GetItem on * (statement 1 of aws_iam_role_policy.analyst#policy). It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show. The call is accepted without dynamodb:ReadDataForReplication. The service reference lists dynamodb:ReadDataForReplication for the operation GetItem and Scan as well, and no source read says which requests need it. The resource policy could not be read; it may deny the request. The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.\n\nResource: aws_bedrockagentcore_agent_runtime.analyst (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
           },
           "locations": [
             {
@@ -1442,6 +1442,11 @@
                             "kind": "computed_read",
                             "subject": "node:aws_iam_role.analyst#arn",
                             "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-dynamodb-readdataforreplication",
+                            "text": "The call is accepted without dynamodb:ReadDataForReplication. The service reference lists dynamodb:ReadDataForReplication for the operation GetItem and Scan as well, and no source read says which requests need it."
                           },
                           {
                             "kind": "limited_by",
@@ -1608,7 +1613,7 @@
           "ruleIndex": 13,
           "level": "note",
           "message": {
-            "text": "[INFORMATION_DISCLOSURE] Agent reaches a resource that is not its own (data.read)\n\naws_bedrockagentcore_agent_runtime.analyst is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_s3_bucket.archive, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.analyst -> aws_s3_bucket.archive: data.read (access, conditional), allowed by s3:GetObject on * (statement 1 of aws_iam_role_policy.analyst#policy). It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show. This Deny statement of the resource policy may apply to the request. The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.\n\nResource: aws_bedrockagentcore_agent_runtime.analyst (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
+            "text": "[INFORMATION_DISCLOSURE] Agent reaches a resource that is not its own (data.read)\n\naws_bedrockagentcore_agent_runtime.analyst is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_s3_bucket.archive, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.analyst -> aws_s3_bucket.archive: data.read (access, conditional), allowed by s3:GetObject on * (statement 1 of aws_iam_role_policy.analyst#policy). It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show. The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it. This Deny statement of the resource policy may apply to the request. The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.\n\nResource: aws_bedrockagentcore_agent_runtime.analyst (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
           },
           "locations": [
             {
@@ -1709,6 +1714,31 @@
                             "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show."
                           },
                           {
+                            "kind": "open_question",
+                            "subject": "call-without-s3-object-lambda-getobject",
+                            "text": "The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-s3-getobjectlegalhold",
+                            "text": "The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-s3-getobjectretention",
+                            "text": "The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-s3-getobjecttagging",
+                            "text": "The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-s3-getobjectversion",
+                            "text": "The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it."
+                          },
+                          {
                             "kind": "limited_by",
                             "subject": "aws_s3_bucket_policy.archive#policy.Statement.0",
                             "text": "This Deny statement of the resource policy may apply to the request."
@@ -1727,7 +1757,7 @@
           "ruleIndex": 13,
           "level": "note",
           "message": {
-            "text": "[INFORMATION_DISCLOSURE] Agent reaches a resource that is not its own (data.read)\n\naws_bedrockagentcore_agent_runtime.analyst is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_s3_bucket.reports, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.analyst -> aws_s3_bucket.reports: data.read (access, conditional), allowed by s3:GetObject on * (statement 1 of aws_iam_role_policy.analyst#policy). It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.\n\nResource: aws_bedrockagentcore_agent_runtime.analyst (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
+            "text": "[INFORMATION_DISCLOSURE] Agent reaches a resource that is not its own (data.read)\n\naws_bedrockagentcore_agent_runtime.analyst is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_s3_bucket.reports, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.analyst -> aws_s3_bucket.reports: data.read (access, conditional), allowed by s3:GetObject on * (statement 1 of aws_iam_role_policy.analyst#policy). It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show. The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it. The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.\n\nResource: aws_bedrockagentcore_agent_runtime.analyst (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
           },
           "locations": [
             {
@@ -1826,6 +1856,31 @@
                             "kind": "computed_read",
                             "subject": "node:aws_iam_role.analyst#arn",
                             "text": "The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-s3-object-lambda-getobject",
+                            "text": "The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-s3-getobjectlegalhold",
+                            "text": "The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-s3-getobjectretention",
+                            "text": "The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-s3-getobjecttagging",
+                            "text": "The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-s3-getobjectversion",
+                            "text": "The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it."
                           }
                         ]
                       }
@@ -1960,7 +2015,7 @@
           "ruleIndex": 13,
           "level": "note",
           "message": {
-            "text": "[INFORMATION_DISCLOSURE] Agent reaches a resource that is not its own (data.read)\n\naws_bedrockagentcore_agent_runtime.reporter is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_dynamodb_table.orders, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.reporter -> aws_dynamodb_table.orders: data.read (access, conditional), allowed by dynamodb:GetItem on * (statement 1 of aws_iam_role_policy.reporter#policy). It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show. The resource policy could not be read; it may deny the request. The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.\n\nResource: aws_bedrockagentcore_agent_runtime.reporter (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
+            "text": "[INFORMATION_DISCLOSURE] Agent reaches a resource that is not its own (data.read)\n\naws_bedrockagentcore_agent_runtime.reporter is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_dynamodb_table.orders, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.reporter -> aws_dynamodb_table.orders: data.read (access, conditional), allowed by dynamodb:GetItem on * (statement 1 of aws_iam_role_policy.reporter#policy). It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show. The call is accepted without dynamodb:ReadDataForReplication. The service reference lists dynamodb:ReadDataForReplication for the operation GetItem and Scan as well, and no source read says which requests need it. The resource policy could not be read; it may deny the request. The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.\n\nResource: aws_bedrockagentcore_agent_runtime.reporter (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
           },
           "locations": [
             {
@@ -2059,6 +2114,11 @@
                             "kind": "computed_read",
                             "subject": "node:aws_iam_role.reporter#arn",
                             "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-dynamodb-readdataforreplication",
+                            "text": "The call is accepted without dynamodb:ReadDataForReplication. The service reference lists dynamodb:ReadDataForReplication for the operation GetItem and Scan as well, and no source read says which requests need it."
                           },
                           {
                             "kind": "limited_by",
@@ -2225,7 +2285,7 @@
           "ruleIndex": 13,
           "level": "note",
           "message": {
-            "text": "[INFORMATION_DISCLOSURE] Agent reaches a resource that is not its own (data.read)\n\naws_bedrockagentcore_agent_runtime.reporter is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_s3_bucket.archive, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.reporter -> aws_s3_bucket.archive: data.read (access, conditional), allowed by s3:GetObject on * (statement 1 of aws_iam_role_policy.reporter#policy). It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show. This Deny statement of the resource policy may apply to the request. The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.\n\nResource: aws_bedrockagentcore_agent_runtime.reporter (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
+            "text": "[INFORMATION_DISCLOSURE] Agent reaches a resource that is not its own (data.read)\n\naws_bedrockagentcore_agent_runtime.reporter is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_s3_bucket.archive, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.reporter -> aws_s3_bucket.archive: data.read (access, conditional), allowed by s3:GetObject on * (statement 1 of aws_iam_role_policy.reporter#policy). It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show. The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it. This Deny statement of the resource policy may apply to the request. The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.\n\nResource: aws_bedrockagentcore_agent_runtime.reporter (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
           },
           "locations": [
             {
@@ -2326,6 +2386,31 @@
                             "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show."
                           },
                           {
+                            "kind": "open_question",
+                            "subject": "call-without-s3-object-lambda-getobject",
+                            "text": "The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-s3-getobjectlegalhold",
+                            "text": "The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-s3-getobjectretention",
+                            "text": "The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-s3-getobjecttagging",
+                            "text": "The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-s3-getobjectversion",
+                            "text": "The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it."
+                          },
+                          {
                             "kind": "limited_by",
                             "subject": "aws_s3_bucket_policy.archive#policy.Statement.0",
                             "text": "This Deny statement of the resource policy may apply to the request."
@@ -2344,7 +2429,7 @@
           "ruleIndex": 13,
           "level": "note",
           "message": {
-            "text": "[INFORMATION_DISCLOSURE] Agent reaches a resource that is not its own (data.read)\n\naws_bedrockagentcore_agent_runtime.reporter is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_s3_bucket.reports, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.reporter -> aws_s3_bucket.reports: data.read (access, conditional), allowed by s3:GetObject on * (statement 1 of aws_iam_role_policy.reporter#policy). It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.\n\nResource: aws_bedrockagentcore_agent_runtime.reporter (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
+            "text": "[INFORMATION_DISCLOSURE] Agent reaches a resource that is not its own (data.read)\n\naws_bedrockagentcore_agent_runtime.reporter is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_s3_bucket.reports, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.reporter -> aws_s3_bucket.reports: data.read (access, conditional), allowed by s3:GetObject on * (statement 1 of aws_iam_role_policy.reporter#policy). It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show. The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it. The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.\n\nResource: aws_bedrockagentcore_agent_runtime.reporter (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
           },
           "locations": [
             {
@@ -2443,6 +2528,31 @@
                             "kind": "computed_read",
                             "subject": "node:aws_iam_role.reporter#arn",
                             "text": "The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-s3-object-lambda-getobject",
+                            "text": "The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-s3-getobjectlegalhold",
+                            "text": "The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-s3-getobjectretention",
+                            "text": "The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-s3-getobjecttagging",
+                            "text": "The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it."
+                          },
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-s3-getobjectversion",
+                            "text": "The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it."
                           }
                         ]
                       }
@@ -2572,7 +2682,7 @@
           "ruleIndex": 16,
           "level": "note",
           "message": {
-            "text": "[ELEVATION_OF_PRIVILEGE] Role of an agent holds a grant on a wildcard (data.read)\n\nThe role aws_iam_role.analyst holds data.read through a grant that is not confined to named resources: s3:GetObject on * (statement 1 of aws_iam_role_policy.analyst#policy). Read objects of an S3 bucket or items of a DynamoDB table. aws_bedrockagentcore_agent_runtime.analyst runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.\n\nResource: aws_iam_role.analyst (aws_iam_role)\n\nMitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+            "text": "[ELEVATION_OF_PRIVILEGE] Role of an agent holds a grant on a wildcard (data.read)\n\nThe role aws_iam_role.analyst holds data.read through a grant that is not confined to named resources: s3:GetObject on * (statement 1 of aws_iam_role_policy.analyst#policy). Read objects of an S3 bucket or items of a DynamoDB table. aws_bedrockagentcore_agent_runtime.analyst runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it. The value is known only after apply and reads aws_iam_role.analyst; it is taken to be exactly the name of that resource, which a plan cannot show.\n\nResource: aws_iam_role.analyst (aws_iam_role)\n\nMitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
           },
           "locations": [
             {
@@ -2665,7 +2775,7 @@
           "ruleIndex": 16,
           "level": "note",
           "message": {
-            "text": "[ELEVATION_OF_PRIVILEGE] Role of an agent holds a grant on a wildcard (data.read)\n\nThe role aws_iam_role.reporter holds data.read through a grant that is not confined to named resources: s3:GetObject on * (statement 1 of aws_iam_role_policy.reporter#policy). Read objects of an S3 bucket or items of a DynamoDB table. aws_bedrockagentcore_agent_runtime.reporter runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.\n\nResource: aws_iam_role.reporter (aws_iam_role)\n\nMitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+            "text": "[ELEVATION_OF_PRIVILEGE] Role of an agent holds a grant on a wildcard (data.read)\n\nThe role aws_iam_role.reporter holds data.read through a grant that is not confined to named resources: s3:GetObject on * (statement 1 of aws_iam_role_policy.reporter#policy). Read objects of an S3 bucket or items of a DynamoDB table. aws_bedrockagentcore_agent_runtime.reporter runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it. The value is known only after apply and reads aws_iam_role.reporter; it is taken to be exactly the name of that resource, which a plan cannot show.\n\nResource: aws_iam_role.reporter (aws_iam_role)\n\nMitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
           },
           "locations": [
             {

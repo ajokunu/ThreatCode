@@ -224,7 +224,11 @@ def _path_threat(
 
 
 def _who_acts(grant: UnscopedGrant) -> str:
-    """Which agents run as the role, and which act as it through a hop, and how."""
+    """Which agents run as the role, and which act as it through hops, each hop in order.
+
+    A hop is named by its capability and by what it uses: the resource whose role it
+    gains (``on``), or the role that makes it where it gains a role itself (``by``).
+    """
     running = grant.running_as
     parts: list[str] = []
     if running:
@@ -233,7 +237,11 @@ def _who_acts(grant: UnscopedGrant) -> str:
     else:
         parts.append("No agent runs as this role")
     for entry in grant.through:
-        parts.append(f"{entry.agent} can act as it through {entry.capability} on {entry.through}")
+        hops = ", then ".join(
+            f"{hop.capability} on {hop.on}" if hop.on else f"{hop.capability} by {hop.by}"
+            for hop in entry.hops
+        )
+        parts.append(f"{entry.agent} can act as it through {hops}")
     return "; ".join(parts)
 
 

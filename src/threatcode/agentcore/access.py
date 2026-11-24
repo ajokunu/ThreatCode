@@ -434,8 +434,8 @@ METADATA_CERTAINTY: Final = "certainty"
 # only through a hop
 METADATA_EVIDENCE: Final = "evidence"
 METADATA_AGENTS: Final = "agents"
-# PathClass.UNSCOPED_GRANT, only where an entry reaches the role only through a hop: one
-# ActsThrough.to_dict() per such entry, saying which hop and through which resource
+# PathClass.UNSCOPED_GRANT, only where an entry reaches the role only through hops: one
+# ActsThrough.to_dict() per such entry, with its hops in order and what each uses
 METADATA_AGENTS_THROUGH_A_HOP: Final = "agents_through_a_hop"
 # PathClass.UNSCOPED_GRANT, only where the finding rests on something its statements do
 # not say of themselves: those assumptions as PathAssumption.to_dict(). Among them is
@@ -1179,21 +1179,45 @@ def is_unscoped_grant_finding(
 
 
 @dataclass(frozen=True)
-class ActsThrough:
-    """An entry that does not run as a role and acts with it through a hop.
+class ThroughHop:
+    """One hop by which an entry gains a role, with what the hop uses.
 
-    ``agent`` is the entry, ``capability`` the capability of the hop that gains the
-    role, and ``through`` the resource the hop gains it at: the runtime the entry runs a
-    command in, the code interpreter it starts, the role it assumes. Where the role is
-    gained after several hops, it is the last of them.
+    ``on`` is the resource whose role the hop gains: the runtime the entry runs a
+    command in, the code interpreter it starts. ``by`` is the role that makes the hop
+    where the hop gains a role itself, as ``sts.assume`` does: the role that assumes.
+    Exactly one of the two is set.
+    """
+
+    capability: str
+    on: str = ""
+    by: str = ""
+
+    def __post_init__(self) -> None:
+        if bool(self.on) == bool(self.by):
+            raise ValueError("a hop uses a resource or a role, one of the two")
+
+    def to_dict(self) -> dict[str, str]:
+        used = {"on": self.on} if self.on else {"by": self.by}
+        return {"capability": self.capability, **used}
+
+
+@dataclass(frozen=True)
+class ActsThrough:
+    """An entry that does not run as a role and acts with it through hops.
+
+    ``agent`` is the entry, and ``hops`` the hops that gain it the role, in order, from
+    the entry to the role (``ThroughHop``).
     """
 
     agent: str
-    capability: str
-    through: str
+    hops: tuple[ThroughHop, ...]
 
-    def to_dict(self) -> dict[str, str]:
-        return {"agent": self.agent, "capability": self.capability, "through": self.through}
+    def __post_init__(self) -> None:
+        if not self.hops:
+            raise ValueError("an entry acts with a role through at least one hop")
+
+    def to_dict(self) -> dict[str, object]:
+        return {"agent": self.agent, "hops": [hop.to_dict() for hop in self.hops]}
 
 
 @dataclass(frozen=True)

@@ -28,7 +28,7 @@ from typing import Any
 import pytest
 
 from tests.test_agentcore.test_normalize_support import FIXTURES, NAMES
-from threatcode.agentcore import access_adapters, access_paths
+from threatcode.agentcore import access_adapters, access_paths, capabilities
 from threatcode.agentcore.access import METADATA_ASSUMPTIONS
 from threatcode.cli import EXIT_INCOMPLETE_SCAN, cli
 from threatcode.engine.hybrid import HybridEngine
@@ -736,7 +736,11 @@ class TestAssumingARoleWhoseTrustPolicyCannotBeRead:
     def test_a_trust_policy_that_names_the_agents_role_is_a_path(
         self, engine: HybridEngine
     ) -> None:
-        report = scan(engine, assume_variant(None, NAMED_TRUST), TEMPLATE)
+        # The trust policy allows what the reference lists beside AssumeRole as well
+        further = [item.further for item in capabilities.second_permissions("sts:AssumeRole")]
+        statement = {**NAMED_TRUST["Statement"][0], "Action": ["sts:AssumeRole", *further]}
+        trust = {**NAMED_TRUST, "Statement": [statement]}
+        report = scan(engine, assume_variant(None, trust), TEMPLATE)
 
         assert SECRET_PATH in keys(report)
         assert not report.not_evaluable
