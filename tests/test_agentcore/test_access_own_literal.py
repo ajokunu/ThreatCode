@@ -535,6 +535,9 @@ class TestTheReasonIsShown:
             **agent("runtime", allow("sts:AssumeRole", "*"), environment={"TARGET_ROLE": "admin"}),
         )
         data["Parameters"] = {"Trust": {"Type": "String"}}
+        # The agent's own role states its name: a role whose name AWS makes could be
+        # named "admin" too (test_access_own_unknown_names)
+        data["Resources"]["Role"]["Properties"]["RoleName"] = "agent-role"
         row = rows(scan(engine, data), "sts.assume")["Admin"]
 
         assert (row.certainty, row.own) == (ReachCertainty.UNKNOWN, True)

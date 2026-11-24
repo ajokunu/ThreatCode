@@ -1009,14 +1009,16 @@ class RoleReaches:
         if capability.id == OPEN_GATEWAY_CAPABILITY and target.kind is TargetKind.NODE:
             # A call through a gateway also passes its policy engine, whose Cedar
             # policies are not evaluated
-            engine = self._engine_assumption(target.address)
+            engine = self.engine_assumption(target.address)
             if engine is not None:
                 certainty = ReachCertainty.CONDITIONAL
                 assumptions.append(engine)
         return certainty, tuple(assumptions)
 
-    def _engine_assumption(self, gateway: str) -> PathAssumption | None:
-        """``policy_engine_assumption`` for one gateway, the policies indexed once."""
+    def engine_assumption(self, gateway: str) -> PathAssumption | None:
+        """``policy_engine_assumption`` for one gateway of the graph, the policies indexed
+        once per analysis and the answer kept per gateway. The hop that invokes a gateway
+        and the hop an open gateway forwards both ask here."""
         if gateway not in self._engine_of:
             if self._engines is None:
                 self._engines = PolicyEngines.of(self._nodes)

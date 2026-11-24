@@ -82,6 +82,6 @@ What each agent can reach if it is prompt-injected, or called by anyone when it 
 
 Nothing this agent can reach is listed.
 
-**Not counted.** These statements allow a call only when the named service makes it, so a call the agent makes with the role's own credentials gets nothing from them:
+**Not counted.** These statements allow a call only when the named service makes it. A call the agent makes directly gets nothing from them; a service the agent can drive may use them on the agent's behalf, and the scanner lists them and does not follow that route. Each names actions that count for the capabilities shown:
 
-- Role `aws_iam_role.courier`, statement 0 `ReadThroughAgentCore` of `aws_iam_role_policy.courier#policy`: only through `bedrock-agentcore.amazonaws.com`; it would have given `data.read`.
+- Role `aws_iam_role.courier`, statement 0 `ReadThroughAgentCore` of `aws_iam_role_policy.courier#policy`: only through `bedrock-agentcore.amazonaws.com`; it names actions that count for `data.read`.

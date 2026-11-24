@@ -112,6 +112,7 @@ __all__ = [
     "resource_policies",
     "spelled",
     "stated_identity",
+    "name_values_of",
     "stated_name_of",
     "suffix_added",
     "suffix_segment",
@@ -1475,20 +1476,32 @@ NAMED_ID_PROPERTIES: Final[Mapping[str, tuple[str, str]]] = MappingProxyType(
 )
 
 
-def stated_name_of(node: InfraNode) -> str | None:
-    """The name the ARN of a node is built from, where the input states all of it as text.
+def name_values_of(node: InfraNode) -> tuple[ir.Value | None, ...] | None:
+    """The values of the properties that state the name the ARN of a node is built from.
 
     The name property of the identity table (``_name_properties``: ``RepositoryName``,
     ``BucketName``, ``FunctionName``) or, for an AgentCore kind whose id AWS makes from
-    the name, the property ``NAMED_ID_PROPERTIES`` gives. None for a name that is not
-    stated, or not all of it as text.
+    the name, the property ``NAMED_ID_PROPERTIES`` gives, in that order, each as the
+    input holds it: None for one that is not set, a value with unknown parts for one
+    the input does not state all of. None, instead of a tuple, for a node of a kind
+    that has no such property.
     """
     names = list(_name_properties(node.resource_type))
     kind = kind_of(node)
     if kind is not None:
         names.extend(NAMED_ID_PROPERTIES.get(kind, ()))
-    for name in dict.fromkeys(names):
-        value = node.attribute((name,))
+    if not names:
+        return None
+    return tuple(node.attribute((name,)) for name in dict.fromkeys(names))
+
+
+def stated_name_of(node: InfraNode) -> str | None:
+    """The name the ARN of a node is built from, where the input states all of it as text.
+
+    The first of ``name_values_of`` that is text. None for a name that is not stated,
+    or not all of it as text.
+    """
+    for value in name_values_of(node) or ():
         text = value.text if isinstance(value, ir.Scalar) else None
         if text:
             return text

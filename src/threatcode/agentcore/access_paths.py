@@ -502,7 +502,8 @@ class _Walker:
         requests without credentials. It is as sure as the entry and as the target's
         belonging to the gateway, and conditional where the target is created under a
         condition or the gateway's policy engine may stop the call
-        (``access_adapters.policy_engine_assumption``).
+        (``access_adapters.policy_engine_assumption``, through the index of policy engines
+        the analysis shares: ``RoleReaches.engine_assumption``).
         """
         capability = self._open_gateway
         if capability is None or entry.kind is not EntryKind.GATEWAY:
@@ -518,11 +519,7 @@ class _Walker:
         )
         paths: list[AttackPath] = []
         gateway = self._graph.get_node(entry.address)
-        engine = (
-            adapters.policy_engine_assumption(gateway, self._graph.nodes)
-            if gateway is not None
-            else None
-        )
+        engine = self._reaches.engine_assumption(entry.address) if gateway is not None else None
         for forwarded in adapters.open_gateway_targets(self._graph, entry.address):
             if forwarded.undecided:
                 continue

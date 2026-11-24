@@ -407,16 +407,17 @@ def _grants_set_aside(agent: AgentBlastRadius) -> list[str]:
         return []
     lines = [
         "**Not counted.** These statements allow a call only when the named service makes "
-        "it, so a call the agent makes with the role's own credentials gets nothing from "
-        "them:",
+        "it. A call the agent makes directly gets nothing from them; a service the agent "
+        "can drive may use them on the agent's behalf, and the scanner lists them and does "
+        "not follow that route. Each names actions that count for the capabilities shown:",
         "",
     ]
     for entry in agent.set_aside:
         sid = f" {_code(entry.sid)}" if entry.sid else ""
         lines.append(
             f"- Role {_code(entry.role)}, statement {entry.statement_index}{sid} of "
-            f"{_code(entry.policy)}: only through {_code(entry.service)}; it would have "
-            f"given {', '.join(map(_code, entry.capabilities))}."
+            f"{_code(entry.policy)}: only through {_code(entry.service)}; it names actions "
+            f"that count for {', '.join(map(_code, entry.capabilities))}."
         )
     lines.append("")
     return lines

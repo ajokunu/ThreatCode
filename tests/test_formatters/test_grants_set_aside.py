@@ -98,10 +98,27 @@ class TestMarkdown:
         assert lines[start + 2 : start + 4] == [
             "- Role `Role`, statement 0 `ReadThroughAgentCore` of "
             "`Role#Policies.0.PolicyDocument`: only through "
-            "`bedrock-agentcore.amazonaws.com`; it would have given `data.read`.",
+            "`bedrock-agentcore.amazonaws.com`; it names actions that count for `data.read`.",
             "- Role `Role`, statement 2 of `Role#Policies.0.PolicyDocument`: only through "
-            "`bedrock-agentcore.amazonaws.com`; it would have given `data.read`, `data.write`.",
+            "`bedrock-agentcore.amazonaws.com`; it names actions that count for "
+            "`data.read`, `data.write`.",
         ]
+
+    def test_the_heading_says_what_a_service_may_do_and_what_the_list_means(self) -> None:
+        """Review Q1, findings 2 and 3: a call a service makes for the agent uses the
+        agent's credentials too, and the capabilities are read from the actions alone."""
+        lines = _section(format_markdown(_report(_grant())))
+
+        (heading,) = [line for line in lines if line.startswith(HEADING)]
+        assert heading == (
+            "**Not counted.** These statements allow a call only when the named service "
+            "makes it. A call the agent makes directly gets nothing from them; a service "
+            "the agent can drive may use them on the agent's behalf, and the scanner lists "
+            "them and does not follow that route. Each names actions that count for the "
+            "capabilities shown:"
+        )
+        assert "own credentials" not in "\n".join(lines)
+        assert "would have given" not in "\n".join(lines)
 
     def test_the_list_follows_the_reach_and_precedes_what_was_not_evaluated(self) -> None:
         lines = _section(format_markdown(_report(_grant(), gap=True)))
@@ -120,8 +137,8 @@ class TestMarkdown:
         (line,) = [entry for entry in lines if entry.startswith("- Role ")]
         assert line == (
             f"- Role {md_code_span(HOSTILE_ROLE)}, statement 0 {md_code_span(HOSTILE_SID)} of "
-            f"{md_code_span(HOSTILE_POLICY)}: only through {md_code_span(SERVICE)}; it would "
-            "have given `data.read`."
+            f"{md_code_span(HOSTILE_POLICY)}: only through {md_code_span(SERVICE)}; it names "
+            "actions that count for `data.read`."
         )
         # No line of the section was forged by a name
         assert not any(entry.startswith("#") and "Forged" in entry for entry in lines)

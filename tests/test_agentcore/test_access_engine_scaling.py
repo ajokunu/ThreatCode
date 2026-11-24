@@ -48,6 +48,28 @@ def gateways_behind_engines(count: int, *, permits: bool = True) -> Stack:
     return stack
 
 
+def with_open_gateways(stack: Stack, count: int, *, permits: bool = True) -> Stack:
+    """Add ``count`` gateways without inbound auth, each behind an engine of its own that
+    enforces, with one policy in it and one target to forward to (review P2, finding 4:
+    the hop an open gateway forwards asks about its engine too)."""
+    for index in range(count):
+        engine = stack.engine(f"OpenEngine{index:04d}")
+        stack.policy(
+            f"OpenPolicy{index:04d}",
+            engine,
+            permits_everything=permits,
+            enforcement_mode="active",
+        )
+        gateway = stack.gateway(
+            f"Open{index:04d}",
+            inbound_auth="none",
+            policy_engine_mode="enforce",
+            engine=engine,
+        )
+        stack.gateway_target(f"OpenTarget{index:04d}", gateway)
+    return stack
+
+
 class _Reads:
     """Counts the reads of a policy's facts by the access adapters and builds of the index."""
 
@@ -102,6 +124,37 @@ class TestThePoliciesAreReadOnce:
 
         assert per_policy[5] == per_policy[20] == per_policy[40]
         assert len(per_policy[5]) == 1
+
+    # Each open gateway also lists its targets by reading every node
+    # (``access_adapters.open_gateway_targets``), policies among them, so for these the
+    # test counts builds of the index, not reads of the policies' facts.
+
+    def test_open_gateways_share_the_index_with_the_gateways_agents_invoke(
+        self, reads: _Reads
+    ) -> None:
+        for count in (5, 20, 40):
+            reads.builds = 0
+            analysis = run(with_open_gateways(gateways_behind_engines(count), count))
+
+            forwarded = {
+                (path.entry, path.target, path.certainty.value)
+                for path in analysis.paths
+                if path.entry.startswith("Open") and path.capability == "gateway.invoke"
+            }
+            assert forwarded == {
+                (f"Open{index:04d}", f"OpenTarget{index:04d}", "definite") for index in range(count)
+            }
+            # One index for the hop that invokes a gateway and the hop an open one forwards
+            assert reads.builds == 1, count
+
+    def test_an_open_gateway_alone_builds_the_index_once(self, reads: _Reads) -> None:
+        for count in (5, 40):
+            reads.builds = 0
+            analysis = run(with_open_gateways(Stack(), count, permits=False))
+
+            assert {path.certainty.value for path in analysis.paths} == {"conditional"}
+            assert len(analysis.paths) == count
+            assert reads.builds == 1, count
 
     def test_the_answer_is_the_same_as_without_the_index(self) -> None:
         stack = gateways_behind_engines(3, permits=False)

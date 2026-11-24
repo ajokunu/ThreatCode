@@ -214,14 +214,17 @@ Another runtime, harness or gateway is never its own, even when the agent's prop
 A resource that the agent reaches only through another resource, or only through a role, is not its own.
 A resource that is not an agent is also its own when the agent's own configuration names it by a literal value, in one of two properties only, each read at its exact path.
 The first is the map of environment variables the agent passes to its code (`EnvironmentVariables`, `environment_variables`).
-A value of that map that the input states in full, as a whole value, names a resource when it is exactly the name the resource's ARN is built from and no other resource of that kind states the same name.
+A value of that map that the input states in full, as a whole value, names a resource when it is exactly the name the resource's ARN is built from and no other resource of that kind could have the same name.
+Another resource could have it when it states that name, when its name has a part the input does not state (a parameter, `${AWS::StackName}`, a value known only after apply, an option of `Fn::If`) whose known parts match the value with any text in the unknown parts, or when it states no name at all, because AWS then makes one.
+A name whose known parts cannot match the value, such as one with another literal prefix or suffix, does not stand in the way.
 A value that is empty, a number, or one of the words `true`, `false`, `yes`, `no`, `on`, `off`, `null` and `none` in any letter case never names a resource.
 The second is the container URI in the property that states the agent's artifact (`AgentRuntimeArtifact` of a runtime, `EnvironmentArtifact` of a harness, and their Terraform blocks).
-It names the repository it pulls from: the repository part of `<account>.dkr.ecr.<region>.<suffix>/<repository>`, with a tag or a digest after it, is exactly the repository's name, with the same account and Region wherever both sides state them.
+It names the repository it pulls from: the repository part of `<account>.dkr.ecr.<region>.<suffix>/<repository>`, with a tag or a digest after it, is exactly the repository's name, with the same account and Region wherever both sides state them, and no other repository could have that name in the sense above.
 That repository may be a resource of the input or one that a grant names by a literal ARN, such as the CDK assets repository.
 A pseudo parameter equals only the same pseudo parameter.
 No other property counts, whatever its name: not a tag or an environment variable called `ContainerUri`, not a description, a setting, an enum value, the Region of a plan, a policy document or the agent's own name.
-Never by a substring or a prefix, never from a parameter or a value with a part the input does not state, and never when two or more resources state the name.
+Never by a substring or a prefix, never from a parameter or a value with a part the input does not state, and never when another resource of the kind states the name or could have it.
+This holds for every kind: no recorded fact says that two resources of a kind cannot share a name, so a second bucket whose name is a parameter keeps a value from naming the first.
 The row of the blast radius says which literal made a target the agent's own: `own_named_by` in the JSON lists the environment variable by its name or the container URI, and the Markdown report says it beside "own resource".
 A target the agent's properties refer to has no such key, whatever else names it.
 
@@ -291,7 +294,9 @@ One condition is not read as an assumption: an Allow whose condition requires `a
 AWS sets these keys only when a service makes the call, so a call the agent makes directly never meets the condition and gets nothing from the statement.
 A call that the named service makes on the agent's behalf uses the agent's credentials too and does meet it, so an agent that can drive that service may reach what the statement allows through what the service does for it.
 The scanner does not follow that route: no reach, no finding and no assumption rests on such a statement, and another statement that gives the same reach is cited instead.
-The agent's blast-radius block lists it under `set_aside`, with the capabilities it would have given, so that a reader sees it was read and why it was not counted.
+The agent's blast-radius block lists it under `set_aside`, with the capabilities its actions count for, so that a reader sees it was read and why it was not counted.
+That list is read from the statement's actions alone: it says the statement names actions that count for these capabilities, not that it would have given them, since its resources and the other actions a capability needs are not asked.
+A statement with only `ecr:GetAuthorizationToken` is listed for `image.pull`, and `s3:GetObject` on a table's ARN for `data.read`.
 
 ### Statements with `NotResource`
 
