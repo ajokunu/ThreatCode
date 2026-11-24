@@ -90,6 +90,36 @@ def agents(count: int, *, partly_known: bool = False) -> dict[str, Any]:
     return template(**resources)
 
 
+def shared_ends(count: int, *, sharing: bool = False) -> dict[str, Any]:
+    """``agents(count)``, and beside each agent a memory and a repository whose names have
+    nothing known at either end: ``${AWS::StackName}-m0001-${Env}``, the common shape
+    review R of ACCESS-8 measured (finding 1). Every such name was compared with every
+    value: 640 thousand comparisons at 800 agents.
+
+    With ``sharing``, the known piece of each name is one the agent's value holds, and
+    the name still cannot be the value: a second known piece (``-q-``) is not in it. So
+    each value is compared with exactly one name of each kind.
+    """
+    data = agents(count)
+    data.setdefault("Parameters", {})["Env"] = {"Type": "String"}
+    for index in range(count):
+        name = f"a{index:04d}"
+        middle = f"_{name}${{AWS::StackName}}-q-" if sharing else f"-m{index:04d}-"
+        spare = f"-{name}${{AWS::StackName}}-q-" if sharing else f"-r{index:04d}-"
+        data["Resources"][f"Spare{index:04d}"] = {
+            "Type": "AWS::BedrockAgentCore::Memory",
+            "Properties": {
+                "Name": {"Fn::Sub": f"${{AWS::StackName}}{middle}${{Env}}"},
+                "EventExpiryDuration": 30,
+            },
+        }
+        data["Resources"][f"Cache{index:04d}"] = {
+            "Type": "AWS::ECR::Repository",
+            "Properties": {"RepositoryName": {"Fn::Sub": f"${{AWS::StackName}}{spare}${{Env}}"}},
+        }
+    return data
+
+
 @pytest.fixture(scope="module")
 def engine() -> HybridEngine:
     return HybridEngine()
@@ -157,12 +187,19 @@ class TestOwnTargetsScale:
 
 class TestPartlyKnownNamesScale:
     """Review Q1 of ACCESS-5, finding 1: a name with unknown parts may keep a value from
-    naming a node, so every such name of the kind is a candidate for every value. They
-    are indexed by the known text they start and end with, and only those are compared
-    (``iam.texts_equal``): the comparisons grow with the agents, not with their square.
+    naming a node, so every such name of the kind is a candidate for every value. Each
+    is filed under a known piece of it (``access.OpenNames``), and a value is compared
+    (``iam.texts_equal``) only with the names whose piece, known start and known end it
+    holds: the comparisons grow with the agents, not with their square.
     """
 
-    def compared(self, engine: HybridEngine, monkeypatch: pytest.MonkeyPatch, count: int) -> int:
+    def compared(
+        self,
+        engine: HybridEngine,
+        monkeypatch: pytest.MonkeyPatch,
+        count: int,
+        data: dict[str, Any] | None = None,
+    ) -> int:
         calls = {"compared": 0}
         texts_equal = access.texts_equal
 
@@ -171,7 +208,8 @@ class TestPartlyKnownNamesScale:
             return texts_equal(*args, **kwargs)
 
         monkeypatch.setattr(access, "texts_equal", counting)
-        data = agents(count, partly_known=True)
+        if data is None:
+            data = agents(count, partly_known=True)
         graph = InfraGraph.from_parsed(CloudFormationParser().parse(data))
         report = engine.analyze(graph, input_file="template.json")
         monkeypatch.undo()
@@ -187,3 +225,43 @@ class TestPartlyKnownNamesScale:
         # One memory name and one repository name per agent share the ends of its values
         for count in (2, 8, 40):
             assert self.compared(engine, monkeypatch, count) == 2 * count, count
+
+    @pytest.mark.parametrize(("sharing", "per_agent"), [(False, 0), (True, 2)])
+    def test_names_with_nothing_known_at_either_end_are_not_all_compared(
+        self,
+        engine: HybridEngine,
+        monkeypatch: pytest.MonkeyPatch,
+        sharing: bool,
+        per_agent: int,
+    ) -> None:
+        # Through the engine, with each agent's memory and repository still its own
+        for count in (2, 8, 40):
+            data = shared_ends(count, sharing=sharing)
+            assert self.compared(engine, monkeypatch, count, data) == per_agent * count, count
+
+    @pytest.mark.parametrize(("sharing", "per_agent"), [(False, 0), (True, 2)])
+    def test_the_comparisons_at_100_200_400_and_800_names(
+        self, monkeypatch: pytest.MonkeyPatch, sharing: bool, per_agent: int
+    ) -> None:
+        # Review R measured 10, 40, 160 and 640 thousand comparisons here before; each
+        # agent's two values are asked as the analysis asks them (``StatedNames.named``)
+        for count in (100, 200, 400, 800):
+            graph = InfraGraph.from_parsed(
+                CloudFormationParser().parse(shared_ends(count, sharing=sharing))
+            )
+            names = access.StatedNames(graph)
+            calls = {"compared": 0}
+            texts_equal = access.texts_equal
+
+            def counting(*args: Any, **kwargs: Any) -> Tri:
+                calls["compared"] += 1
+                return texts_equal(*args, **kwargs)
+
+            monkeypatch.setattr(access, "texts_equal", counting)
+            for index in range(count):
+                name = f"a{index:04d}"
+                assert names.named(f"notes_{name}") == (f"Memory{index:04d}",)
+                assert names.named(f"images-{name}") == (f"Images{index:04d}",)
+            monkeypatch.undo()
+
+            assert calls["compared"] == per_agent * count, count
