@@ -24,6 +24,7 @@ from typing import Any
 import jsonschema
 import pytest
 
+from tests.test_agentcore.test_access_resource_policies import _with_further
 from tests.test_agentcore.test_access_unread import TEMPLATE, changed, prop, scan
 from tests.test_formatters.test_markdown_agents import _gfm_cells, _shape, _tables
 from tests.test_formatters.test_sarif_agents import SCHEMA_PATH, _errors
@@ -72,7 +73,7 @@ def _scan(engine: HybridEngine, *, policy_id: str = ARCHIVE_POLICY, sid: str = S
     statement = {**ENFORCE_SSL, "Sid": sid}
     document = {"Version": "2012-10-17", "Statement": [statement]}
     edit = prop(ARCHIVE_POLICY, "PolicyDocument", value=document)
-    data = changed(FIXTURE, TEMPLATE, edit)
+    data = changed(FIXTURE, TEMPLATE, edit, _with_further)
     data["Resources"][policy_id] = data["Resources"].pop(ARCHIVE_POLICY)
     return scan(engine, data, TEMPLATE)
 

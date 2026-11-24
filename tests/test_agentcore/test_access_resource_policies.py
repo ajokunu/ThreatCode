@@ -19,7 +19,6 @@ the ways the intent does not cover, each through the whole engine:
 
 from __future__ import annotations
 
-import copy
 import json
 from pathlib import Path
 from typing import Any
@@ -36,7 +35,7 @@ from tests.test_agentcore.test_access_unread import (
     scan,
 )
 from tests.test_agentcore.test_normalize_support import FIXTURES
-from threatcode.agentcore import access_adapters
+from threatcode.agentcore import access_adapters, capabilities
 from threatcode.cli import EXIT_INCOMPLETE_SCAN, cli
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.ir.graph import InfraGraph
@@ -214,6 +213,34 @@ def test_a_secret_policy_that_cannot_be_read_leaves_the_path_and_lists_the_role(
 # -- What a Deny is about ----------------------------------------------------------------------
 
 
+def _policy_reasons(path: AttackPath) -> set[tuple[AssumptionKind, str]]:
+    """What a path rests on beyond the further actions, which a Deny of them reaches too.
+
+    A Deny that may apply to every action of the bucket may take the further actions
+    away as well, and each is then named as an open point of its own; that is checked
+    by the tests of the further actions, and these are about the policy.
+    """
+    return {reason for reason in rests_on(path) if not reason[1].startswith("call-without-")}
+
+
+def _with_further(data: dict[str, Any]) -> None:
+    """Both roles hold what the service reference lists beside the reads, as well.
+
+    ``capabilities.FURTHER_ACTIONS``: without them a read of the fixture is conditional
+    whatever the resource policy says, and these tests are about the resource policy.
+    """
+    further = [
+        item.further
+        for action in ("s3:GetObject", "dynamodb:GetItem")
+        for item in capabilities.second_permissions(action)
+    ]
+    for address in (ANALYST_ROLE, REPORTER_ROLE):
+        for policy in data["Resources"][address]["Properties"]["Policies"]:
+            for statement in policy["PolicyDocument"]["Statement"]:
+                if statement.get("Sid") == "ReadAnyData":
+                    statement["Action"] = [*statement["Action"], *further]
+
+
 def _deny(**statement: Any) -> dict[str, Any]:
     return {
         "Version": "2012-10-17",
@@ -223,7 +250,7 @@ def _deny(**statement: Any) -> dict[str, Any]:
 
 def _archive(engine: HybridEngine, document: dict[str, Any]) -> dict[tuple[str, str], AttackPath]:
     edit = prop(ARCHIVE_POLICY, "PolicyDocument", value=document)
-    return paths(scan(engine, changed(FIXTURE, TEMPLATE, edit), TEMPLATE))
+    return paths(scan(engine, changed(FIXTURE, TEMPLATE, _with_further, edit), TEMPLATE))
 
 
 BUCKET_ARN = {"Fn::GetAtt": [ARCHIVE, "Arn"]}
@@ -255,7 +282,7 @@ class TestWhatADenyIsAbout:
         for entry in (ANALYST, REPORTER):
             path = paths(as_it_stands)[(entry, ARCHIVE)]
             assert path.certainty is ReachCertainty.CONDITIONAL
-            assert rests_on(path) == {
+            assert _policy_reasons(path) == {
                 (AssumptionKind.LIMITED_BY, f"{ARCHIVE_POLICY}#PolicyDocument.Statement.0")
             }
 
@@ -268,7 +295,7 @@ class TestWhatADenyIsAbout:
 
     def test_without_names_the_two_roles_cannot_be_told_apart(self, engine: HybridEngine) -> None:
         """Two ARNs AWS makes are not known to differ: the other role's path is not definite."""
-        data = copy.deepcopy(load(FIXTURE, TEMPLATE))
+        data = changed(FIXTURE, TEMPLATE, _with_further)
         for role in (ANALYST_ROLE, REPORTER_ROLE):
             del data["Resources"][role]["Properties"]["RoleName"]
 
@@ -276,7 +303,7 @@ class TestWhatADenyIsAbout:
 
         assert (ANALYST, PAYROLL) not in found
         assert found[(REPORTER, PAYROLL)].certainty is ReachCertainty.CONDITIONAL
-        assert rests_on(found[(REPORTER, PAYROLL)]) == {
+        assert _policy_reasons(found[(REPORTER, PAYROLL)]) == {
             (AssumptionKind.LIMITED_BY, f"{PAYROLL_POLICY}#ResourcePolicy.Statement.0")
         }
 
@@ -285,7 +312,7 @@ class TestWhatADenyIsAbout:
         document = _deny(Action="secretsmanager:*", Resource="*", Condition=pin)
         edit = prop(SEALED_POLICY, "ResourcePolicy", value=document)
 
-        found = paths(scan(engine, changed(FIXTURE, TEMPLATE, edit), TEMPLATE))
+        found = paths(scan(engine, changed(FIXTURE, TEMPLATE, _with_further, edit), TEMPLATE))
 
         assert (ANALYST, SEALED) not in found
         assert found[(REPORTER, SEALED)].certainty is ReachCertainty.DEFINITE
@@ -352,7 +379,7 @@ class TestADenyThatAppliesOnlyWithoutTls:
         for entry in (ANALYST, REPORTER):
             path = found[(entry, ARCHIVE)]
             assert path.certainty is ReachCertainty.DEFINITE
-            assert rests_on(path) == set()
+            assert _policy_reasons(path) == set()
             ((policy, index, text),) = _set_aside(path)
             assert (policy, index) == (f"{ARCHIVE_POLICY}#PolicyDocument", 0)
             assert WITHOUT_TLS in text
@@ -383,7 +410,7 @@ class TestADenyThatAppliesOnlyWithoutTls:
         for entry in (ANALYST, REPORTER):
             path = found[(entry, ARCHIVE)]
             assert path.certainty is ReachCertainty.CONDITIONAL
-            assert rests_on(path) == {
+            assert _policy_reasons(path) == {
                 (AssumptionKind.LIMITED_BY, f"{ARCHIVE_POLICY}#PolicyDocument.Statement.0")
             }
             assert _set_aside(path) == []
@@ -412,7 +439,7 @@ class TestADenyThatAppliesOnlyWithoutTls:
         }
         edit = prop(SEALED_POLICY, "ResourcePolicy", value=_policy(statement))
 
-        found = paths(scan(engine, changed(FIXTURE, TEMPLATE, edit), TEMPLATE))
+        found = paths(scan(engine, changed(FIXTURE, TEMPLATE, _with_further, edit), TEMPLATE))
 
         for entry in (ANALYST, REPORTER):
             path = found[(entry, SEALED)]
@@ -422,7 +449,7 @@ class TestADenyThatAppliesOnlyWithoutTls:
             ]
 
     def test_on_a_repository_beside_an_allow(self, engine: HybridEngine) -> None:
-        data = copy.deepcopy(load(FIXTURE, TEMPLATE))
+        data = changed(FIXTURE, TEMPLATE, _with_further)
         document = data["Resources"][IMAGES]["Properties"]["RepositoryPolicyText"]
         document["Statement"].append(
             {
@@ -442,7 +469,7 @@ class TestADenyThatAppliesOnlyWithoutTls:
 
     def test_in_an_identity_policy_it_is_not_set_aside(self, engine: HybridEngine) -> None:
         """Only a resource policy is read this way; the role's own Deny may apply."""
-        data = copy.deepcopy(load(FIXTURE, TEMPLATE))
+        data = changed(FIXTURE, TEMPLATE, _with_further)
         statements = data["Resources"][ANALYST_ROLE]["Properties"]["Policies"][0]
         statements["PolicyDocument"]["Statement"].append(
             {
@@ -463,7 +490,9 @@ class TestADenyThatAppliesOnlyWithoutTls:
     ) -> None:
         edit = prop(ARCHIVE_POLICY, "PolicyDocument", value=_policy(_tls()))
         path = tmp_path / TEMPLATE
-        path.write_text(json.dumps(changed(FIXTURE, TEMPLATE, edit)), encoding="utf-8")
+        path.write_text(
+            json.dumps(changed(FIXTURE, TEMPLATE, _with_further, edit)), encoding="utf-8"
+        )
 
         _, report = run(capsys, path)
 
@@ -489,7 +518,9 @@ class TestWhatAPolicyIsAttachedTo:
     def test_a_policy_the_input_attaches_to_no_settled_bucket_may_be_on_each(
         self, engine: HybridEngine
     ) -> None:
-        data = changed(FIXTURE, TEMPLATE, prop(ARCHIVE_POLICY, "Bucket", value={"Ref": "Name"}))
+        data = changed(
+            FIXTURE, TEMPLATE, _with_further, prop(ARCHIVE_POLICY, "Bucket", value={"Ref": "Name"})
+        )
         data["Parameters"]["Name"] = {"Type": "String"}
         document = _deny(Action="s3:*", Resource="*")
         data["Resources"][ARCHIVE_POLICY]["Properties"]["PolicyDocument"] = document
@@ -500,7 +531,7 @@ class TestWhatAPolicyIsAttachedTo:
             for bucket in (ARCHIVE, REPORTS):
                 path = found[(entry, bucket)]
                 assert path.certainty is ReachCertainty.CONDITIONAL
-                assert rests_on(path) == {
+                assert _policy_reasons(path) == {
                     (AssumptionKind.LIMITED_BY, f"{ARCHIVE_POLICY}#PolicyDocument")
                 }
             # A bucket policy is no policy of a secret
@@ -509,7 +540,9 @@ class TestWhatAPolicyIsAttachedTo:
     def test_a_policy_on_a_bucket_named_by_another_name_is_about_that_bucket(
         self, engine: HybridEngine
     ) -> None:
-        data = changed(FIXTURE, TEMPLATE, prop(ARCHIVE_POLICY, "Bucket", value="someone-else"))
+        data = changed(
+            FIXTURE, TEMPLATE, _with_further, prop(ARCHIVE_POLICY, "Bucket", value="someone-else")
+        )
         document = _deny(Action="s3:*", Resource="*")
         data["Resources"][ARCHIVE_POLICY]["Properties"]["PolicyDocument"] = document
 
@@ -523,7 +556,7 @@ class TestWhatAPolicyIsAttachedTo:
         self, engine: HybridEngine
     ) -> None:
         edit = prop(ARCHIVE_POLICY, "Bucket", value="agentcore-fixture-reports")
-        data = changed(FIXTURE, TEMPLATE, edit)
+        data = changed(FIXTURE, TEMPLATE, _with_further, edit)
         document = _deny(Action="s3:*", Resource="*")
         data["Resources"][ARCHIVE_POLICY]["Properties"]["PolicyDocument"] = document
 
@@ -534,7 +567,7 @@ class TestWhatAPolicyIsAttachedTo:
             assert found[(entry, ARCHIVE)].certainty is ReachCertainty.DEFINITE
 
     def test_a_policy_that_exists_under_a_condition_may_deny(self, engine: HybridEngine) -> None:
-        data = copy.deepcopy(load(FIXTURE, TEMPLATE))
+        data = changed(FIXTURE, TEMPLATE, _with_further)
         data["Conditions"] = {"Sealed": {"Fn::Equals": [{"Ref": "AWS::Region"}, "us-east-1"]}}
         data["Resources"][SEALED_POLICY]["Condition"] = "Sealed"
 

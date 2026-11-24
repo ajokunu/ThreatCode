@@ -49,6 +49,7 @@ from threatcode.agentcore import (
     access_catalog,
     access_paths,
     access_reach,
+    capabilities,
     snapshots,
 )
 from threatcode.agentcore.access_iam import GENERATED_SUFFIX_LENGTH, Questions, StepBudget
@@ -336,7 +337,9 @@ class TestTheInputsOfTheReview:
     def test_a_bucket_name_and_a_star_names_every_bucket_that_begins_so(
         self, engine: HybridEngine
     ) -> None:
-        grant = role(allow(S3, "arn:aws:s3:::data-bucket-x*"))
+        # With what the reference lists beside the read (``capabilities.FURTHER_ACTIONS``)
+        further = [item.further for item in capabilities.second_permissions(S3)]
+        grant = role(allow([S3, *further], "arn:aws:s3:::data-bucket-x*"))
 
         alone = scan(
             engine, template(Role=grant, Data=bucket("data-bucket-x"), Agent=runtime("Role"))
