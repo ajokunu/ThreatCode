@@ -294,13 +294,19 @@ names of logical ids beyond their use as addresses, or on the hash seed.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
 from threatcode.agentcore import access_adapters as adapters
 from threatcode.agentcore.access_adapters import NodeArns
-from threatcode.agentcore.access_iam import EVERY_RESOURCE, PatternKind, PatternShape, shape_of
+from threatcode.agentcore.access_iam import (
+    EVERY_RESOURCE,
+    AllowSetAside,
+    PatternKind,
+    PatternShape,
+    shape_of,
+)
 from threatcode.iam.evaluate import Binding, Premises
 from threatcode.iam.match import Tri
 from threatcode.iam.policy import PolicyValue
@@ -353,6 +359,7 @@ __all__ = [
     "EntryPoint",
     "Gate",
     "GrantScope",
+    "Ownership",
     "Place",
     "Relation",
     "Target",
@@ -368,6 +375,7 @@ __all__ = [
     "is_escalation_finding",
     "is_unscoped_grant_finding",
     "own_targets",
+    "ownership",
     "role_is_shared",
     "targets",
     "threats",
@@ -732,12 +740,16 @@ class Target:
     """Something a capability can be used on.
 
     ``address`` is the node address, or ``external_target_id(...)`` for an external
-    target. ``resource_kind`` is the catalog's name for what it is.
+    target. ``resource_kind`` is the catalog's name for what it is. ``scope`` is, for an
+    external target named by literal text, that text as the grant wrote it, from which
+    its address is made; it takes no part in comparing two targets, which the address
+    already does.
     """
 
     address: str
     kind: TargetKind
     resource_kind: str
+    scope: PolicyValue | None = field(default=None, compare=False)
 
 
 # -- The finding predicate ---------------------------------------------------------------------
@@ -825,12 +837,42 @@ def grant_scope(
     return GrantScope.UNSCOPED
 
 
+@dataclass(frozen=True)
+class Ownership:
+    """What is an entry's own: the nodes (``own_targets``) and the image repositories its
+    container URIs name, which may be resources the input does not create."""
+
+    nodes: frozenset[str]
+    images: tuple[adapters.ImageRepository, ...] = ()
+
+    def owns(self, target: Target) -> bool:
+        """Whether a target is the entry's own.
+
+        A node is when it is one of ``nodes``. An external target is when it is a
+        repository named by a literal ARN that names one of ``images``
+        (``access_adapters.ImageRepository.is_named_by``).
+        """
+        if target.kind is TargetKind.NODE:
+            return target.address in self.nodes
+        if target.scope is None or not adapters.is_repository_type(target.resource_kind):
+            return False
+        named = adapters.repository_of_arn(target.scope)
+        return named is not None and any(image.is_named_by(named) for image in self.images)
+
+
+def ownership(entry: EntryPoint, graph: InfraGraph) -> Ownership:
+    """What is the entry's own: ``own_targets`` and the repositories its images are in."""
+    node = graph.get_node(entry.address)
+    images = adapters.container_repositories(node, graph) if node is not None else ()
+    return Ownership(own_targets(entry, graph), images)
+
+
 def own_targets(entry: EntryPoint, graph: InfraGraph) -> frozenset[str]:
     """The addresses that are the entry's own: reach to them is inventory.
 
     The rule, in one sentence: an entry's own targets are the entry itself and every
     node its properties refer to directly that is not itself a runtime, a harness or a
-    gateway.
+    gateway, by reference or by a literal value (below).
 
     "Refer to directly" is each ``NodeAttribute`` read in ``InfraNode.references`` of
     the entry, definite or conditional (the role it runs as, its memory, its image
@@ -847,17 +889,58 @@ def own_targets(entry: EntryPoint, graph: InfraGraph) -> frozenset[str]:
     into another agent, and changing the worker is tampering and never
     self-modification. The same holds for a gateway with inbound auth, which is no
     entry point: several agents call it, and none of them owns it.
+
+    A node is also the entry's own when the entry's own configuration names it by a
+    literal value, deliberately narrowly:
+
+    - a text the input states in full, as a whole value, in the entry's configuration
+      (``access_adapters.configured_texts``: an environment variable, a setting; never
+      a description, a tag, a policy document or the entry's own name) is exactly the
+      name the node's ARN is built from (``access_adapters.stated_name_of``), and no
+      other node of the same kind states that name;
+    - or the node is a repository that a container URI of the entry pulls from
+      (``access_adapters.container_repositories``): the repository part of the URI is
+      the node's name, with the same account and Region wherever both state them, and
+      no other repository states that name.
+
+    Never by a substring or a prefix, and never from a value with a part the input
+    does not state (a parameter, an unknown value). ``Ownership`` adds the
+    repositories outside the input that such a URI names by a literal ARN.
     """
     own = {entry.address}
     node = graph.get_node(entry.address)
-    if node is not None:
-        for reads in node.references.values():
-            for read in reads:
-                if not isinstance(read, NodeAttribute):
-                    continue
-                named = graph.get_node(read.address)
-                if named is not None and adapters.kind_of(named) not in NOT_OWNED_KINDS:
-                    own.add(read.address)
+    if node is None:
+        return frozenset(own)
+    for reads in node.references.values():
+        for read in reads:
+            if not isinstance(read, NodeAttribute):
+                continue
+            named = graph.get_node(read.address)
+            if named is not None and adapters.kind_of(named) not in NOT_OWNED_KINDS:
+                own.add(read.address)
+    texts = adapters.configured_texts(node)
+    images = adapters.container_repositories(node, graph)
+    if not texts and not images:
+        return frozenset(own)
+    by_name: dict[tuple[str, str], list[str]] = {}
+    repositories: list[tuple[str, adapters.ImageRepository]] = []
+    for address, other in graph.nodes.items():
+        kind = adapters.kind_of(other) or other.resource_type
+        if address == entry.address or kind in NOT_OWNED_KINDS:
+            continue
+        name = adapters.stated_name_of(other)
+        if name:
+            by_name.setdefault((kind, name), []).append(address)
+        repository = adapters.repository_of_node(other) if images else None
+        if repository is not None:
+            repositories.append((address, repository))
+    for (_, name), addresses in by_name.items():
+        if name in texts and len(addresses) == 1:
+            own.add(addresses[0])
+    for image in images:
+        pulled = [address for address, repository in repositories if image.is_named_by(repository)]
+        if len(pulled) == 1:
+            own.add(pulled[0])
     return frozenset(own)
 
 
@@ -1115,6 +1198,10 @@ class AccessAnalysis:
     not_evaluable: tuple[NotEvaluable, ...] = ()
     blast_radius: tuple[AgentBlastRadius, ...] = ()
     operations: int = 0
+    # The Allow statements of the roles the entries act with that allow a call only when
+    # a service makes it (``access_iam.allowed_only_through_a_service``), set aside for
+    # the roles' own reach; sorted by role, policy and position
+    set_aside: tuple[AllowSetAside, ...] = ()
 
 
 _ENTRY_KINDS: Final[Mapping[str, EntryKind]] = {kind.value: kind for kind in EntryKind}

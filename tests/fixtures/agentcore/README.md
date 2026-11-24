@@ -106,6 +106,7 @@ The number of path findings in CloudFormation, both templates alike, and from th
 | `interpreter_role` | 1 | 0 |
 | `jwt_runtime` | 0 | 0 |
 | `lambda_target_modify` | 1 | 1 |
+| `own_by_name` | 0 | 0 |
 | `passrole_privesc` | 1 | 1 |
 | `permissions_boundary` | 6 | 10 |
 | `resource_policy_deny` | 7 | 10 |
@@ -184,6 +185,16 @@ In Terraform the boundary's ARN is unknown at plan time, so the boundary cannot 
 There the role is also reported as not evaluated in full, and the two capabilities the boundary would take away raise their role-level findings.
 It must not report any path as definite in Terraform.
 Mirrors fact `research.toolkit.original-statements`.
+
+## `own_by_name`
+
+One agent whose configuration names its own resources by text and not by reference: its container URI names the repository its image is in, and an environment variable holds the name of its memory.
+Its role pulls from every repository of the account and reads every memory of the account.
+It must produce no path: the repository part of the URI and the value of the variable are each exactly the stated name of one resource of the stack, so both are the agent's own and are listed in the blast-radius block.
+It must produce the two role-level findings for the wildcards, and the conditions that the runtime is public and the memory has no customer managed key.
+It must not report either resource as one that is not the agent's own.
+`tests/test_agentcore/test_access_own_by_name.py` holds the reverse cases, each of which keeps its path: another repository, a prefix of the name, the name in a tag or a description only, a value from a parameter, two resources of one name, and another runtime named in the environment.
+It mirrors no published source; it is a control for the rule that an agent's own configuration names its own resources by text as well as by reference.
 
 ## `computed_policy`
 

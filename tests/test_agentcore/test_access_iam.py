@@ -412,13 +412,16 @@ class TestTwoNodesAreTwoResources:
 
         assert paths_of(analysis) == {direct("Agent", "MemoryB", "access", "memory.read")}
 
-    def test_a_deny_on_the_arn_of_one_node_and_more_leaves_that_node_definite(self) -> None:
-        """The ARN of a memory followed by ``/`` names nothing under it, and not the memory.
+    def test_a_deny_on_the_arn_of_one_node_and_more_leaves_both_nodes_definite(self) -> None:
+        """The ARN of a memory followed by ``/`` is neither that memory nor another one.
 
-        Nothing lies under a memory in the ARN formats of the service
-        (``access_adapters.continued_by``), so ``${MemoryA}/*`` is a glob: it is whatever
-        a memory id with a slash would be, which may be another memory as far as the
-        matcher can tell, but never MemoryA itself, whose ARN ends where it goes on.
+        ``${MemoryA}/*`` never matches MemoryA, whose ARN ends where the pattern goes on.
+        It never matches MemoryB either: that would take MemoryB's id to be MemoryA's id,
+        a ``/`` and more, and the vendored schema gives a memory id a pattern with no
+        ``/`` in it (``access_adapters.identifier_admits_slash``), so ``/`` continues a
+        memory (``access_adapters.continued_by``) and the Deny is confined to MemoryA and
+        what would lie under it. Before that fact was read, MemoryB was left conditional
+        on the possibility of a memory id with a slash.
         """
         analysis = run(
             self.stack(allow(READ, [pattern(AC, "memory/*")]), deny(READ, [under(MEMORY_A, "/*")]))
@@ -426,6 +429,19 @@ class TestTwoNodesAreTwoResources:
 
         assert paths_of(analysis) == {
             direct("Agent", "MemoryA", "access", "memory.read"),
+            direct("Agent", "MemoryB", "access", "memory.read"),
+        }
+
+    def test_a_deny_on_the_arn_of_one_node_followed_by_a_glob_leaves_the_other_conditional(
+        self,
+    ) -> None:
+        # ${MemoryA}* matches every memory whose id begins with MemoryA's id: MemoryB may
+        # be one of them, so the Deny may apply to it, and MemoryA is denied for certain
+        analysis = run(
+            self.stack(allow(READ, [pattern(AC, "memory/*")]), deny(READ, [under(MEMORY_A, "*")]))
+        )
+
+        assert paths_of(analysis) == {
             direct("Agent", "MemoryB", "access", "memory.read", "conditional"),
         }
 

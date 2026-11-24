@@ -315,9 +315,18 @@ class Stack:
         return self._agentcore("harness", address, role, refers_to, facts, ReachCertainty.DEFINITE)
 
     def gateway(
-        self, address: str, role: str | None = None, *, inbound_auth: str = "custom_jwt"
+        self,
+        address: str,
+        role: str | None = None,
+        *,
+        inbound_auth: str = "custom_jwt",
+        policy_engine_mode: str = "none",
+        engine: str | None = None,
     ) -> str:
-        facts = {"inbound_auth": inbound_auth}
+        """A gateway; by default with no policy engine (``policy_engine_mode`` ``none``)."""
+        facts = {"inbound_auth": inbound_auth, "policy_engine_mode": policy_engine_mode}
+        if engine is not None:
+            facts["policy_engine"] = engine
         return self._agentcore("gateway", address, role, (), facts, ReachCertainty.DEFINITE)
 
     def gateway_target(
@@ -365,10 +374,16 @@ class Stack:
     def engine(self, address: str) -> str:
         return self._add("policy_engine", address, facts={"kind": "policy_engine"})
 
-    def policy(self, address: str, engine: str) -> str:
-        """A policy of a policy engine: its ARN lies under the ARN of the engine."""
+    def policy(self, address: str, engine: str, *, permits_everything: object = None) -> str:
+        """A policy of a policy engine: its ARN lies under the ARN of the engine.
+
+        ``permits_everything`` is the fact of that name; None leaves it out.
+        """
         self._engines[address] = engine
-        return self._add("policy", address, facts={"kind": "policy"}, refers_to=[engine])
+        facts: dict[str, object] = {"kind": "policy", "policy_engine": engine}
+        if permits_everything is not None:
+            facts["permits_everything"] = permits_everything
+        return self._add("policy", address, facts=facts, refers_to=[engine])
 
     def repository(self, address: str) -> str:
         return self._add(REPOSITORY_TYPE, address)

@@ -66,34 +66,47 @@ __all__ = [
     "INBOUND_AUTH_FACT",
     "INBOUND_AUTH_KINDS",
     "INBOUND_AUTH_VALUES",
+    "NAMED_ID_PROPERTIES",
     "NO_INBOUND_AUTH",
     "OPTIONAL_ROLE_KINDS",
+    "PERMITS_EVERYTHING_FACT",
+    "POLICY_ENGINE_FACT",
+    "POLICY_ENGINE_MODE_FACT",
     "RUNTIME",
     "SEALED_KINDS",
     "AttachedPolicies",
     "EmptyCatalog",
     "ForwardedTo",
+    "ImageRepository",
     "MaybeAttached",
     "NodeArns",
     "RoleArns",
     "arn_format_of",
     "composed_arn",
+    "configured_texts",
+    "container_repositories",
     "continued_by",
     "cut_above",
     "declared_type",
     "default_catalog",
     "facts_of",
     "graph_roles",
+    "is_repository_type",
     "identifier_admits_slash",
     "identifier_pattern",
     "kind_of",
     "misread_references",
     "normalization_problem",
     "open_gateway_targets",
+    "policy_engine_assumption",
+    "repository_of_arn",
+    "repository_of_node",
+    "repository_of_uri",
     "pattern_admits",
     "resource_policies",
     "spelled",
     "stated_identity",
+    "stated_name_of",
     "suffix_added",
     "suffix_segment",
     "while_it_exists",
@@ -1440,3 +1453,327 @@ def resource_policies(graph: InfraGraph) -> AttachedPolicies:
     _agentcore_policies(graph, found)
     _service_policies(graph, found)
     return found.result()
+
+
+# -- What an entry's own configuration names by text ------------------------------------------
+
+# The AgentCore kinds whose id AWS makes from the name the input states (the name, a
+# hyphen and ten characters), so that the name is what their ARN is built from. Each
+# with the property that states the name in a template and in a plan.
+NAMED_ID_PROPERTIES: Final[Mapping[str, tuple[str, str]]] = MappingProxyType(
+    {
+        model.Kind.MEMORY.value: ("Name", "name"),
+        model.Kind.CODE_INTERPRETER.value: ("Name", "name"),
+        model.Kind.BROWSER.value: ("Name", "name"),
+    }
+)
+
+
+def stated_name_of(node: InfraNode) -> str | None:
+    """The name the ARN of a node is built from, where the input states all of it as text.
+
+    The name property of the identity table (``_name_properties``: ``RepositoryName``,
+    ``BucketName``, ``FunctionName``) or, for an AgentCore kind whose id AWS makes from
+    the name, the property ``NAMED_ID_PROPERTIES`` gives. None for a name that is not
+    stated, or not all of it as text.
+    """
+    names = list(_name_properties(node.resource_type))
+    kind = kind_of(node)
+    if kind is not None:
+        names.extend(NAMED_ID_PROPERTIES.get(kind, ()))
+    for name in dict.fromkeys(names):
+        value = node.attribute((name,))
+        text = value.text if isinstance(value, ir.Scalar) else None
+        if text:
+            return text
+    return None
+
+
+# What a value under these keys says is no configuration of the entry: a description, a
+# tag and a policy document can name anything (lower case, without "_")
+_NOT_CONFIGURATION: Final = frozenset({"description", "tags", "tagsall"})
+_CONTAINER_URI: Final = "containeruri"
+
+
+def _key(name: str) -> str:
+    return name.replace("_", "").lower()
+
+
+def configured_texts(node: InfraNode) -> frozenset[str]:
+    """The texts the input states, each as a whole value, in a node's own configuration.
+
+    Every scalar the input states in full, at any depth of the resolved properties:
+    the value of an environment variable, a setting. Left out are what is not known
+    (a parameter, a reference, a value computed at plan time, anything with an unknown
+    segment), what holds only under a condition (an option of ``Fn::If``), and what
+    describes or tags the node or is a policy document: a ``Description``, ``Tags``,
+    and every key that names a policy. The node's own name properties at the top level
+    (``AgentRuntimeName``) are left out too: they name the node itself, and a resource
+    of another kind that has the same name is not the node's for that.
+    """
+    found: set[str] = set()
+    resolved = node.resolved
+    if resolved is None:
+        return frozenset()
+    for key, value in resolved.entries:
+        name = _key(key)
+        if key == TC_KEY or name.endswith("name"):
+            continue
+        if name in _NOT_CONFIGURATION or "policy" in name:
+            continue
+        _collect_texts(value, found)
+    return frozenset(found)
+
+
+def _collect_texts(value: ir.Value, found: set[str]) -> None:
+    if isinstance(value, ir.Scalar):
+        text = value.text
+        if text:
+            found.add(text)
+    elif isinstance(value, ir.ListValue):
+        for item in value.items:
+            _collect_texts(item, found)
+    elif isinstance(value, ir.MapValue):
+        for key, item in value.entries:
+            name = _key(key)
+            if name in _NOT_CONFIGURATION or "policy" in name:
+                continue
+            _collect_texts(item, found)
+    # A Choice holds a value only where its condition falls one way: none of it counts
+
+
+# One character of text, or the reference of a pseudo parameter (``pseudo:AWS::Region``),
+# which is longer than one character, stands for one text and equals only the same
+# pseudo parameter
+_Atom = str
+_PSEUDO: Final = iam_roles.pseudo_reference("")
+
+
+def _atoms(value: PolicyValue) -> tuple[_Atom, ...] | None:
+    """The characters of a value, with each pseudo parameter as one; None for anything else.
+
+    A value with a segment that is neither text nor a pseudo parameter (a template
+    parameter, a reference, an unknown part) has no text to compare.
+    """
+    found: list[_Atom] = []
+    for segment in value.segments:
+        if isinstance(segment, Known):
+            found.extend(segment.text)
+        elif segment.ref.startswith(_PSEUDO) and len(segment.ref) > len(_PSEUDO):
+            found.append(segment.ref)
+        else:
+            return None
+    return tuple(found)
+
+
+def _split(atoms: tuple[_Atom, ...], separator: str) -> list[tuple[_Atom, ...]]:
+    parts: list[tuple[_Atom, ...]] = []
+    start = 0
+    for index, atom in enumerate(atoms):
+        if atom == separator:
+            parts.append(atoms[start:index])
+            start = index + 1
+    parts.append(atoms[start:])
+    return parts
+
+
+@dataclass(frozen=True)
+class ImageRepository:
+    """An ECR repository, as a container URI or an ARN states it.
+
+    ``repository`` is the name; ``account`` and ``region`` are empty where the text does
+    not state them. Each is a sequence of characters and pseudo parameters (``_atoms``).
+    """
+
+    repository: tuple[_Atom, ...]
+    account: tuple[_Atom, ...] = ()
+    region: tuple[_Atom, ...] = ()
+
+    def is_named_by(self, other: ImageRepository) -> bool:
+        """Whether two statements name one repository: the same name, as a whole value,
+        and the same account and Region wherever both state them."""
+        if not self.repository or self.repository != other.repository:
+            return False
+        if self.account and other.account and self.account != other.account:
+            return False
+        return not (self.region and other.region and self.region != other.region)
+
+
+_REPOSITORY_RESOURCE: Final = tuple("repository/")
+_ECR_REPOSITORY: Final = "ecr:repository"
+
+
+def repository_of_uri(value: PolicyValue) -> ImageRepository | None:
+    """The repository a container URI pulls from; None when the URI does not say for certain.
+
+    The URI is ``<account>.dkr.ecr.<region>.<suffix>/<repository>`` with an optional
+    ``:<tag>`` or ``@<digest>``. The repository may hold ``/``; it ends at the first
+    ``:`` or ``@``.
+    """
+    atoms = _atoms(value)
+    if atoms is None or "/" not in atoms:
+        return None
+    cut = atoms.index("/")
+    host = _split(atoms[:cut], ".")
+    if len(host) < 5 or host[1] != tuple("dkr") or host[2] != tuple("ecr"):
+        return None
+    if not host[0] or not host[3] or not all(host[4:]):
+        return None
+    path = atoms[cut + 1 :]
+    ends = [index for index, atom in enumerate(path) if atom in (":", "@")]
+    repository = path[: ends[0]] if ends else path
+    if not repository:
+        return None
+    return ImageRepository(repository, host[0], host[3])
+
+
+def repository_of_arn(value: PolicyValue) -> ImageRepository | None:
+    """The repository an ARN names; None when it is no ECR repository ARN stated as text."""
+    atoms = _atoms(value)
+    if atoms is None:
+        return None
+    parts = _split(atoms, ":")
+    if len(parts) != 6 or parts[0] != tuple("arn") or parts[2] != tuple("ecr"):
+        return None
+    resource = parts[5]
+    if resource[: len(_REPOSITORY_RESOURCE)] != _REPOSITORY_RESOURCE:
+        return None
+    name = resource[len(_REPOSITORY_RESOURCE) :]
+    if not name:
+        return None
+    return ImageRepository(name, parts[4], parts[3])
+
+
+def is_repository_type(resource_type: str) -> bool:
+    """Whether a resource type (a node's, or a target's kind) is that of an ECR repository."""
+    row = identity.plan_identity(resource_type) or identity.template_identity(resource_type)
+    return row is not None and row.iam_resource == _ECR_REPOSITORY
+
+
+def repository_of_node(node: InfraNode) -> ImageRepository | None:
+    """The repository a node of the input is, by the name it states; None without one.
+
+    The account and the Region are stated only where the input states the ARN of the
+    node as text (a plan over a repository that exists); a template and a plan that
+    creates it state neither, and the name alone is compared.
+    """
+    if not is_repository_type(node.resource_type):
+        return None
+    name = stated_name_of(node)
+    if not name:
+        return None
+    stated = repository_of_arn(iam_roles.node_arn(node))
+    if stated is not None and stated.repository == tuple(name):
+        return stated
+    return ImageRepository(tuple(name))
+
+
+def container_repositories(node: InfraNode, graph: InfraGraph) -> tuple[ImageRepository, ...]:
+    """The repositories a node's own container URIs pull from, where the input says.
+
+    Every ``ContainerUri`` (``container_uri``) in the node's resolved properties that
+    the input states in text and pseudo parameters alone, outside an option of
+    ``Fn::If``, and that has the form of an ECR image URI.
+    """
+    found: list[ImageRepository] = []
+    if node.resolved is not None:
+        _collect_uris(node.resolved, graph, found)
+    return tuple(dict.fromkeys(found))
+
+
+def _collect_uris(value: ir.Value, graph: InfraGraph, found: list[ImageRepository]) -> None:
+    if isinstance(value, ir.ListValue):
+        for item in value.items:
+            _collect_uris(item, graph, found)
+    elif isinstance(value, ir.MapValue):
+        for key, item in value.entries:
+            if key == TC_KEY:
+                continue
+            if _key(key) == _CONTAINER_URI and isinstance(item, ir.Scalar):
+                converted = iam_roles.policy_value(item, graph, ValuePosition.OTHER)
+                repository = repository_of_uri(converted.value)
+                if repository is not None and not converted.assumptions:
+                    found.append(repository)
+            else:
+                _collect_uris(item, graph, found)
+
+
+# -- The policy engine of a gateway ------------------------------------------------------------
+
+POLICY_ENGINE_MODE_FACT: Final = "policy_engine_mode"
+POLICY_ENGINE_FACT: Final = "policy_engine"
+PERMITS_EVERYTHING_FACT: Final = "permits_everything"
+
+
+# Where a gateway names its policy engine, in a template and in a plan
+_ENGINE_ARN_PATHS: Final = (
+    ("PolicyEngineConfiguration", "Arn"),
+    ("policy_engine_configuration", "0", "arn"),
+    ("policy_engine_configuration", "arn"),
+)
+
+
+def _engine_arn(gateway: InfraNode) -> str:
+    """The ARN of a gateway's policy engine where the input states it as text; else empty."""
+    for path in _ENGINE_ARN_PATHS:
+        value = gateway.attribute(path)
+        text = value.text if isinstance(value, ir.Scalar) else None
+        if text:
+            return text
+    return ""
+
+
+def policy_engine_assumption(
+    gateway: InfraNode, nodes: Mapping[str, InfraNode]
+) -> PathAssumption | None:
+    """What a call through a gateway rests on because of its policy engine; None for nothing.
+
+    ThreatCode does not evaluate Cedar, so a call through a gateway whose policy engine
+    may stop it is conditional. It is not when the gateway has no policy engine
+    (``policy_engine_mode`` is ``none``), when the engine only logs (``log_only``), or
+    when the engine is a node of the input, at least one policy of the input is in it,
+    every policy of the input that is in it or may be in it permits everything
+    (``permits_everything`` is true), and no policy of the input may be in it without
+    the input saying so. In every other case, among them an engine outside the input,
+    an engine with no policy in the input and a mode the input does not settle, the
+    call holds only if the engine's policies let it through, which is the assumption.
+    """
+    facts = facts_of(gateway)
+    mode = facts.get(POLICY_ENGINE_MODE_FACT)
+    if mode in (model.PolicyEngineMode.NONE.value, model.PolicyEngineMode.LOG_ONLY.value):
+        return None
+    engine = facts.get(POLICY_ENGINE_FACT)
+    named = engine if isinstance(engine, str) and engine in nodes else None
+    if mode != model.PolicyEngineMode.ENFORCE.value:
+        text = (
+            f"Whether {gateway.id} has a policy engine that enforces its decisions is not "
+            "known; this holds if no policy of an engine stops the call, and Cedar "
+            "policies are not evaluated."
+        )
+        return PathAssumption(AssumptionKind.LIMITED_BY, named or gateway.id, text)
+    if named is None:
+        arn = _engine_arn(gateway)
+        which = f"The policy engine {arn}" if arn else "The policy engine"
+        text = (
+            f"{which} of {gateway.id} enforces its decisions and is not one the input "
+            "holds, so its Cedar policies are not evaluated; this holds if they let the "
+            "call through."
+        )
+        return PathAssumption(AssumptionKind.LIMITED_BY, arn or gateway.id, text)
+    policies: list[object] = []
+    for node in nodes.values():
+        if kind_of(node) != model.Kind.POLICY.value:
+            continue
+        holder = facts_of(node).get(POLICY_ENGINE_FACT)
+        if holder == named:
+            policies.append(facts_of(node).get(PERMITS_EVERYTHING_FACT))
+        elif not isinstance(holder, str) or holder not in nodes:
+            # A policy whose engine the input does not settle may be in this one
+            policies.append(None)
+    if policies and all(answer is True for answer in policies):
+        return None
+    text = (
+        f"The policy engine {named} of {gateway.id} enforces its decisions, and its Cedar "
+        "policies are not evaluated; this holds if they let the call through."
+    )
+    return PathAssumption(AssumptionKind.LIMITED_BY, named, text)

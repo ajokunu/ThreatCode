@@ -79,7 +79,7 @@ from threatcode.agentcore.access import (
     is_direct_finding,
     is_escalation_finding,
     is_unscoped_grant_finding,
-    own_targets,
+    ownership,
     role_is_shared,
 )
 from threatcode.agentcore.access_adapters import NodeArns
@@ -494,7 +494,8 @@ class _Walker:
         The hop needs no grant, so it cites none: it rests on the gateway taking
         requests without credentials. It is as sure as the entry and as the target's
         belonging to the gateway, and conditional where the target is created under a
-        condition.
+        condition or the gateway's policy engine may stop the call
+        (``access_adapters.policy_engine_assumption``).
         """
         capability = self._open_gateway
         if capability is None or entry.kind is not EntryKind.GATEWAY:
@@ -509,10 +510,19 @@ class _Walker:
             ),
         )
         paths: list[AttackPath] = []
+        gateway = self._graph.get_node(entry.address)
+        engine = (
+            adapters.policy_engine_assumption(gateway, self._graph.nodes)
+            if gateway is not None
+            else None
+        )
         for forwarded in adapters.open_gateway_targets(self._graph, entry.address):
             if forwarded.undecided:
                 continue
             assumptions = [*entry.assumptions, *forwarded.assumptions]
+            if engine is not None:
+                # The gateway's policy engine may stop the call (Cedar is not evaluated)
+                assumptions.append(engine)
             node = self._graph.get_node(forwarded.address)
             there = adapters.while_it_exists(node) if node is not None else None
             if there is not None:
@@ -600,7 +610,7 @@ class _Walker:
         )
 
     def _walk(self, entry: EntryPoint) -> _EntryResult:
-        own = own_targets(entry, self._graph)
+        own = ownership(entry, self._graph)
         gaps: list[NotEvaluable] = self._unnamed(entry.address)
         queue: list[tuple[_StateKey, int, _State]] = []
         pushed = 0
@@ -694,7 +704,7 @@ class _Walker:
             destinations = state.destinations
             for held in reach.held:
                 target = held.target.address
-                is_own = target in own
+                is_own = own.owns(held.target)
                 only_own, only_others = self._whose(held)
                 if (only_own and not is_own) or (only_others and is_own):
                     continue
@@ -1028,4 +1038,15 @@ def run(
         not_evaluable=merge_gaps((*gaps, *(part.gap(left) for part, left in unread.items()))),
         blast_radius=tuple(radii),
         operations=questions.operations,
+        set_aside=tuple(
+            sorted(
+                (
+                    aside
+                    for address in sorted(agents)
+                    if (held := roles.get(address)) is not None
+                    for aside in questions.set_aside(held)
+                ),
+                key=lambda aside: (aside.role, aside.policy, aside.statement_index),
+            )
+        ),
     )

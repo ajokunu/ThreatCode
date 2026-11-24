@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -95,12 +96,14 @@ from threatcode.models.threat import (
 
 __all__ = [
     "ASSUME_ROLE",
+    "CALLED_VIA_KEYS",
     "EVERY_RESOURCE",
     "GENERATED_SUFFIX",
     "GENERATED_SUFFIX_LENGTH",
     "ROLE_STEP_BUDGET",
     "SECURE_TRANSPORT",
     "Admission",
+    "AllowSetAside",
     "CallerPin",
     "Cited",
     "LimitExceeded",
@@ -111,6 +114,7 @@ __all__ = [
     "StatedArns",
     "StepBudget",
     "account_of",
+    "allowed_only_through_a_service",
     "applies_only_without_tls",
     "in_own_account",
     "other_account",
@@ -848,7 +852,37 @@ class _RoleView:
         sealed: frozenset[str] = _NOTHING_SEALED,
         stated: StatedArns = _NOTHING_STATED,
     ) -> None:
-        self.full = role.policy_set()
+        given = role.policy_set()
+        # The Allow statements that allow no call the role makes itself are set aside
+        # (``allowed_only_through_a_service``); ``base`` maps each policy that lost one
+        # to the positions its statements had in the input
+        identity: list[PolicyDocument] = []
+        base: dict[str, tuple[int, ...]] = {}
+        aside: list[AllowSetAside] = []
+        for document in given.identity:
+            if isinstance(document, Policy):
+                kept: list[tuple[int, Statement]] = []
+                for index, statement in enumerate(document.statements):
+                    service = allowed_only_through_a_service(statement)
+                    if service is None:
+                        kept.append((index, statement))
+                    else:
+                        aside.append(
+                            AllowSetAside(
+                                role.address, document.source, index, service, statement.sid
+                            )
+                        )
+                if len(kept) != len(document.statements):
+                    base[document.source] = tuple(index for index, _ in kept)
+                    document = Policy(
+                        tuple(statement for _, statement in kept),
+                        document.version,
+                        document.source,
+                    )
+            identity.append(document)
+        self.full = iam.PolicySet(tuple(identity), given.boundary, given.caller) if base else given
+        self.base: _Positions = MappingProxyType(base)
+        self.aside = tuple(aside)
         # Whether a pattern of the role writes out the characters AWS adds to a name
         self._marks = False
         self._anchors: dict[int, tuple[tuple[_Anchor | None, ...] | None, ...]] = {}
@@ -876,7 +910,7 @@ class _RoleView:
             )
         self.anchored = frozenset(anchored)
         self._views: dict[_Asked, _View] = {}
-        self._full = _View(self.full)
+        self._full = _View(self.full, self.base)
 
     @property
     def references(self) -> frozenset[str]:
@@ -914,6 +948,11 @@ class _RoleView:
         if boundary is not None:
             boundary = self._filtered(boundary, asked, positions, exclusions, written)
         policies = iam.PolicySet(identity, boundary, self.full.caller)
+        for source, kept in self.base.items():
+            # Positions in a policy that lost a statement set aside are positions in
+            # what was left of it: name them by the positions of the input
+            local = positions.get(source)
+            positions[source] = kept if local is None else tuple(kept[i] for i in local)
         return _View(policies, positions, exclusions, written)
 
     def _filtered(
@@ -935,7 +974,9 @@ class _RoleView:
                 narrowed = _with_the_suffix(narrowed, asked.suffix, written)
             if narrowed is not None:
                 if statement.not_resource and not narrowed.not_resource:
-                    exclusions[(document.source, index)] = statement.resources or ()
+                    kept = self.base.get(document.source)
+                    given = index if kept is None else kept[index]
+                    exclusions[(document.source, given)] = statement.resources or ()
                 statements.append(narrowed)
                 original.append(index)
         if len(statements) == len(document.statements) and all(
@@ -1072,6 +1113,79 @@ def applies_only_without_tls(statement: Statement) -> bool:
         return False
     text = clause.values[0].text
     return text is not None and text.lower() == "false"
+
+
+# The IAM User Guide, "AWS global condition context keys" (read 2026-11-24, fact
+# aws.iam.called-via-absent-on-direct-calls): aws:CalledVia, aws:CalledViaFirst and
+# aws:CalledViaLast are present only when a service uses the credentials of an IAM
+# principal to call another service; each "is also not present when the principal makes
+# the call directly". A positive string operator is false for a key that is absent.
+CALLED_VIA_KEYS: Final = frozenset({"aws:calledvia", "aws:calledviafirst", "aws:calledvialast"})
+_FALSE_WHEN_ABSENT: Final = frozenset({"stringequals", "stringlike", "stringequalsignorecase"})
+# A service principal as AWS writes it, with no wildcard: bedrock-agentcore.amazonaws.com
+_SERVICE_PRINCIPAL: Final = re.compile(
+    r"[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.amazonaws\.com(?:\.cn)?"
+)
+
+
+def allowed_only_through_a_service(statement: Statement) -> str | None:
+    """The service a statement allows a call through, where it allows no direct call.
+
+    The shape is matched exactly and nothing wider: an Allow, not assumed, whose
+    ``Condition`` the input states in full and holds a clause on ``aws:CalledVia``,
+    ``aws:CalledViaFirst`` or ``aws:CalledViaLast`` with ``StringEquals``,
+    ``StringLike`` or ``StringEqualsIgnoreCase``, plain or ``ForAnyValue:``, and only
+    service principals as values, as known text without a wildcard. Such a clause is
+    false when the key is absent, and the key is absent when the role's own
+    credentials make the call, so the statement allows no call the agent makes
+    itself, whatever its other clauses say (the clauses of a ``Condition`` must all
+    hold). The answer is the values of that clause, joined.
+
+    None for everything else, which the evaluator reads as a condition: an
+    ``IfExists`` operator, a negated operator, ``Null``, ``ForAllValues:``, a value
+    that is not known text, a Deny.
+    """
+    if statement.effect is not iam.Effect.ALLOW or statement.assumed:
+        return None
+    if statement.condition_unresolved:
+        return None
+    for clause in statement.conditions:
+        if clause.key.lower() not in CALLED_VIA_KEYS or clause.if_exists:
+            continue
+        if clause.qualifier not in ("", "foranyvalue"):
+            continue
+        if clause.base_operator not in _FALSE_WHEN_ABSENT or not clause.values:
+            continue
+        texts = [value.text for value in clause.values]
+        if not all(text and _SERVICE_PRINCIPAL.fullmatch(text) for text in texts):
+            continue
+        return " or ".join(text for text in texts if text)
+    return None
+
+
+@dataclass(frozen=True)
+class AllowSetAside:
+    """An Allow statement of a role that allows a call only when a service makes it.
+
+    ``allowed_only_through_a_service``: the role's own reach does not rest on it.
+    ``role`` is the address of the role, ``policy`` the label of the policy,
+    ``statement_index`` the position of the statement in it, ``service`` what the
+    condition names, and ``text`` one sentence.
+    """
+
+    role: str
+    policy: str
+    statement_index: int
+    service: str
+    sid: str | None = None
+
+    @property
+    def text(self) -> str:
+        return (
+            f"Statement {self.statement_index} of {self.policy} allows its actions only when "
+            f"{self.service} makes the call; a call made with the role's own credentials "
+            "does not meet its condition."
+        )
 
 
 def _without_tls(policy: str, index: int, statement: Statement) -> DenySetAside:
@@ -1781,7 +1895,10 @@ class Questions:
             self.operations += 1
             view = self._view(role)
             premises = self._with(view.references)
-            found = iam.grants(view.full, action, premises=premises, budget=budget)
+            found = tuple(
+                _original(grant, view.base)
+                for grant in iam.grants(view.full, action, premises=premises, budget=budget)
+            )
             self._raw[key] = found
         return found
 
@@ -1843,6 +1960,10 @@ class Questions:
         )
 
     # -- the questions ----------------------------------------------------------------------
+
+    def set_aside(self, role: RoleModel) -> tuple[AllowSetAside, ...]:
+        """The Allow statements of a role that allow only calls a service makes for it."""
+        return self._view(role).aside
 
     def listed(self, role: RoleModel, action: str, budget: StepBudget) -> tuple[Cited, ...]:
         """The Allow statements of the role's identity policies that apply to ``action``.

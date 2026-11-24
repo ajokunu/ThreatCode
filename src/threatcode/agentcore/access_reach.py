@@ -54,6 +54,7 @@ from enum import Enum
 from typing import Final
 
 from threatcode.agentcore.access import (
+    OPEN_GATEWAY_CAPABILITY,
     ActionGroup,
     Capability,
     CapabilityCatalog,
@@ -76,6 +77,7 @@ from threatcode.agentcore.access_adapters import (
     continued_by,
     cut_above,
     kind_of,
+    policy_engine_assumption,
     spelled,
     suffix_added,
     suffix_segment,
@@ -905,6 +907,13 @@ class RoleReaches:
             if state is Tri.MAYBE:
                 certainty = ReachCertainty.CONDITIONAL
                 assumptions.append(PathAssumption(AssumptionKind.GATE, target.address, text))
+        if capability.id == OPEN_GATEWAY_CAPABILITY and target.kind is TargetKind.NODE:
+            # A call through a gateway also passes its policy engine, whose Cedar
+            # policies are not evaluated
+            engine = policy_engine_assumption(self._nodes[target.address], self._nodes)
+            if engine is not None:
+                certainty = ReachCertainty.CONDITIONAL
+                assumptions.append(engine)
         return certainty, tuple(assumptions)
 
     def _wheres(
@@ -1185,7 +1194,9 @@ class RoleReaches:
                 # A resource of another type: an action of the capability lists it and
                 # acts on something else
                 continue
-            target = Target(external_target_id(named, text), TargetKind.EXTERNAL, named)
+            target = Target(
+                external_target_id(named, text), TargetKind.EXTERNAL, named, literal[text]
+            )
             found = self._on(asked, capability, target, side, literal[text])
             if found is None:
                 continue

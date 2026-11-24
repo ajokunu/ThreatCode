@@ -1,0 +1,384 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.concierge",
+      "source_zone": "private",
+      "target": "aws_iam_role_policy.concierge",
+      "target_zone": "management",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.concierge",
+      "source_zone": "private",
+      "target": "aws_iam_role.concierge",
+      "target_zone": "management",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.concierge",
+      "source_zone": null,
+      "target": "aws_iam_role.concierge",
+      "target_zone": null,
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "aws_bedrockagentcore_agent_runtime.concierge": {
+      "category": "serverless",
+      "trust_zone": "private"
+    },
+    "aws_bedrockagentcore_memory.concierge": {
+      "category": "database",
+      "trust_zone": "data"
+    },
+    "aws_ecr_repository.concierge": {
+      "category": "unknown",
+      "trust_zone": "private"
+    },
+    "aws_iam_role.concierge": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "aws_iam_role_policy.concierge": {
+      "category": "iam",
+      "trust_zone": "management"
+    }
+  },
+  "report": {
+    "agent_blast_radius": [
+      {
+        "agent": "aws_bedrockagentcore_agent_runtime.concierge",
+        "aggregated": [],
+        "kind": "runtime",
+        "not_evaluable": [],
+        "reach": [
+          {
+            "capability": "image.pull",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": true,
+            "role": "aws_iam_role.concierge",
+            "target": "aws_ecr_repository.concierge",
+            "threat_id": ""
+          },
+          {
+            "capability": "memory.read",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": true,
+            "role": "aws_iam_role.concierge",
+            "target": "aws_bedrockagentcore_memory.concierge",
+            "threat_id": ""
+          }
+        ],
+        "roles": [
+          "aws_iam_role.concierge"
+        ],
+        "truncated": false
+      }
+    ],
+    "input_file": "tests/fixtures/agentcore/own_by_name/plan.json",
+    "scanned_resources": 5,
+    "summary": {
+      "info": 1,
+      "low": 2,
+      "medium": 3
+    },
+    "threats": [
+      {
+        "confidence": 1.0,
+        "description": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.\n",
+        "id": "c6dba973dc2c",
+        "metadata": {
+          "facts": [
+            "cfn.runtime.network-mode",
+            "cfn.harness.shape",
+            "tf.runtime.arguments",
+            "aws.network.vpc-mode-no-internet-by-default",
+            "aws.mmds.credentials"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0010"
+            ],
+            "techniques": [
+              "T1567"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI01"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-vpc.html",
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-credentials-management.html"
+          ]
+        },
+        "mitigation": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n",
+        "mitre_tactics": [
+          "TA0010"
+        ],
+        "mitre_techniques": [
+          "T1567"
+        ],
+        "resource_address": "aws_bedrockagentcore_agent_runtime.concierge",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+        "severity": "info",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "AgentCore runtime in PUBLIC network mode"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The memory names no KMS key, so the conversations and the records extracted from them are encrypted with a key the service manages. The data is encrypted either way; without a customer managed key the account cannot use a key policy as a second barrier in front of what agents remember about their users, nor audit or revoke the key's use.\n",
+        "id": "4ac095a35b6f",
+        "metadata": {
+          "facts": [
+            "cfn.encryption-key-properties",
+            "tf.memory-and-engine.encryption",
+            "aws.memory.default-service-key"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0009"
+            ],
+            "techniques": [
+              "T1530"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI06"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/storage-encryption.html"
+          ]
+        },
+        "mitigation": "Set the memory's encryption key ARN to a customer managed key. The key cannot be changed after the memory is created.\n",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1530"
+        ],
+        "resource_address": "aws_bedrockagentcore_memory.concierge",
+        "resource_type": "aws_bedrockagentcore_memory",
+        "rule_id": "AGENTCORE_MEMORY_NO_CMK",
+        "severity": "low",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "AgentCore memory not encrypted with a customer managed key"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_agent_runtime.concierge (private zone) to aws_iam_role_policy.concierge (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "4d448fd670f4",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_agent_runtime.concierge",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: private -> management"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_agent_runtime.concierge (private zone) to aws_iam_role.concierge (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "6fe19560056e",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_agent_runtime.concierge",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: private -> management"
+      },
+      {
+        "confidence": 0.6,
+        "description": "The role aws_iam_role.concierge holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of aws_iam_role_policy.concierge#policy); ecr:GetDownloadUrlForLayer on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of aws_iam_role_policy.concierge#policy); ecr:GetAuthorizationToken on * (statement 1 of aws_iam_role_policy.concierge#policy). Pull another agent's container image, with its code and whatever is baked in. aws_bedrockagentcore_agent_runtime.concierge runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.concierge; it is taken to be exactly the name of that resource, which a plan cannot show.",
+        "id": "26a1ff05388f",
+        "metadata": {
+          "agents": [
+            "aws_bedrockagentcore_agent_runtime.concierge"
+          ],
+          "capability": "image.pull",
+          "certainty": "conditional",
+          "evidence": [
+            {
+              "action": "ecr:BatchGetImage",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.concierge#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.concierge; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.concierge#policy",
+              "provenance": "rendered",
+              "resource": "arn:aws:ecr:us-east-1:123456789012:repository/*",
+              "role": "aws_iam_role.concierge",
+              "sid": "PullImages",
+              "statement_index": 0
+            },
+            {
+              "action": "ecr:GetDownloadUrlForLayer",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.concierge#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.concierge; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.concierge#policy",
+              "provenance": "rendered",
+              "resource": "arn:aws:ecr:us-east-1:123456789012:repository/*",
+              "role": "aws_iam_role.concierge",
+              "sid": "PullImages",
+              "statement_index": 0
+            },
+            {
+              "action": "ecr:GetAuthorizationToken",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.concierge#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.concierge; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.concierge#policy",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "aws_iam_role.concierge",
+              "sid": "EcrToken",
+              "statement_index": 1
+            }
+          ],
+          "facts": [
+            "iam.ecr.pull",
+            "aws.execution-role.documented",
+            "research.unit42.wildcard-role",
+            "research.mitigant.four-statements"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1530"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI04",
+              "ASI03"
+            ]
+          },
+          "path_class": "unscoped_grant",
+          "provenance": "docs-derived",
+          "summary": "Pull another agent's container image, with its code and whatever is baked in."
+        },
+        "mitigation": "Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1530"
+        ],
+        "resource_address": "aws_iam_role.concierge",
+        "resource_type": "aws_iam_role",
+        "rule_id": "AGENTCORE_UNSCOPED_IMAGE_PULL",
+        "severity": "low",
+        "source": "path",
+        "stride_category": "elevation_of_privilege",
+        "title": "Role of an agent holds a grant on a wildcard (image.pull)"
+      },
+      {
+        "confidence": 0.6,
+        "description": "The role aws_iam_role.concierge holds memory.read through a grant that is not confined to named resources: bedrock-agentcore:GetEvent on arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/* (statement 2 of aws_iam_role_policy.concierge#policy). Read the conversations and the extracted records another agent keeps. aws_bedrockagentcore_agent_runtime.concierge runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.concierge; it is taken to be exactly the name of that resource, which a plan cannot show.",
+        "id": "38e97fa9ee83",
+        "metadata": {
+          "agents": [
+            "aws_bedrockagentcore_agent_runtime.concierge"
+          ],
+          "capability": "memory.read",
+          "certainty": "conditional",
+          "evidence": [
+            {
+              "action": "bedrock-agentcore:GetEvent",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.concierge#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.concierge; it is taken to be exactly the name of that resource, which a plan cannot show."
+                }
+              ],
+              "policy": "aws_iam_role_policy.concierge#policy",
+              "provenance": "rendered",
+              "resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/*",
+              "role": "aws_iam_role.concierge",
+              "sid": "ReadConversations",
+              "statement_index": 2
+            }
+          ],
+          "facts": [
+            "iam.agentcore.memory-actions",
+            "research.unit42.wildcard-role",
+            "research.mitigant.four-statements"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1213"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI06",
+              "ASI03"
+            ]
+          },
+          "path_class": "unscoped_grant",
+          "provenance": "docs-derived",
+          "summary": "Read the conversations and the extracted records another agent keeps."
+        },
+        "mitigation": "Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1213"
+        ],
+        "resource_address": "aws_iam_role.concierge",
+        "resource_type": "aws_iam_role",
+        "rule_id": "AGENTCORE_UNSCOPED_MEMORY_READ",
+        "severity": "medium",
+        "source": "path",
+        "stride_category": "elevation_of_privilege",
+        "title": "Role of an agent holds a grant on a wildcard (memory.read)"
+      }
+    ],
+    "total_threats": 6
+  }
+}

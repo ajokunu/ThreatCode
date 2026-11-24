@@ -78,6 +78,7 @@ PATH_COUNTS: dict[str, tuple[int, int]] = {
     "interpreter_role": (1, 0),
     "jwt_runtime": (0, 0),
     "lambda_target_modify": (1, 1),
+    "own_by_name": (0, 0),
     "passrole_privesc": (1, 1),
     "permissions_boundary": (6, 10),
     "resource_policy_deny": (7, 10),

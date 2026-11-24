@@ -2201,6 +2201,17 @@
    "note": "The documented conditions pin the account, and with it the Region, not one resource or one kind of resource."
   },
   {
+   "id": "aws.iam.called-via-absent-on-direct-calls",
+   "claim": "The condition keys aws:CalledVia, aws:CalledViaFirst and aws:CalledViaLast are present in the request context only when a service uses the credentials of an IAM principal to make a request to another service; none of them is present when the principal makes the call directly, or when the service uses a service role or service-linked role.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-keys.html",
+   "evidence": "sections aws:CalledVia, aws:CalledViaFirst and aws:CalledViaLast, Availability: \"This key is also not present when the principal makes the call directly.\"",
+   "checked": "2026-11-24",
+   "used_by": [
+    "access: an Allow under a positive string condition on these keys is set aside for the role's own reach (access_iam.allowed_only_through_a_service)"
+   ]
+  },
+  {
    "id": "aws.managed.full-access",
    "claim": "The managed policy BedrockAgentCoreFullAccess allows bedrock-agentcore:* on every AgentCore ARN, which includes GetWorkloadAccessTokenForUserId.",
    "status": "verified",
