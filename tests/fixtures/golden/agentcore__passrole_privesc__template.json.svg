@@ -7,10 +7,10 @@
 <line x1="0" y1="76" x2="900" y2="76" stroke="#e2e8f0" stroke-width="1"/>
 <rect x="16" y="54" width="55" height="18" rx="9" fill="#f97316" opacity="0.15"/>
 <circle cx="26" cy="63" r="3" fill="#f97316"/>
-<text x="33" y="67" fill="#f97316" font-size="10" font-weight="600">4 High</text>
+<text x="33" y="67" fill="#f97316" font-size="10" font-weight="600">2 High</text>
 <rect x="79" y="54" width="68" height="18" rx="9" fill="#eab308" opacity="0.15"/>
 <circle cx="89" cy="63" r="3" fill="#eab308"/>
-<text x="96" y="67" fill="#eab308" font-size="10" font-weight="600">2 Medium</text>
+<text x="96" y="67" fill="#eab308" font-size="10" font-weight="600">4 Medium</text>
 <rect x="155" y="54" width="48" height="18" rx="9" fill="#3b82f6" opacity="0.15"/>
 <circle cx="165" cy="63" r="3" fill="#3b82f6"/>
 <text x="172" y="67" fill="#3b82f6" font-size="10" font-weight="600">1 Low</text>
@@ -22,8 +22,8 @@
 <g class="zone-private"><rect x="0" y="96" width="900" height="134" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/><text x="12" y="120" fill="#93c5fd" font-size="10" font-weight="600" letter-spacing="0.5">PRIVATE</text></g>
 <g class="zone-management"><rect x="0" y="230" width="900" height="134" fill="#faf5ff" stroke="#c4b5fd" stroke-width="1"/><text x="12" y="254" fill="#c4b5fd" font-size="10" font-weight="600" letter-spacing="0.5">MANAGEMENT</text></g>
 <g class="agent-reach">
-<g class="edge-group"><path d="M312.0,163.0 L276.0,163.0" fill="none" stroke="#9333ea" stroke-width="2" stroke-dasharray="7,4" stroke-linejoin="round" marker-end="url(#arrow-agent-reach)" class="edge agent-reach-edge" data-entry="IntakeAgentRuntime1DE91EDD" data-target="LedgerCredentials25B26841" data-certainty="definite" data-findings="1"/><title>Agent reach: IntakeAgentRuntime1DE91EDD → LedgerCredentials25B26841
-  HIGH - secrets.read (definite, 2 hops)</title></g>
+<g class="edge-group"><path d="M312.0,163.0 L276.0,163.0" fill="none" stroke="#9333ea" stroke-width="2" stroke-dasharray="2,4" stroke-linejoin="round" marker-end="url(#arrow-agent-reach)" class="edge agent-reach-edge" data-entry="IntakeAgentRuntime1DE91EDD" data-target="LedgerCredentials25B26841" data-certainty="conditional" data-findings="1"/><title>Agent reach: IntakeAgentRuntime1DE91EDD → LedgerCredentials25B26841
+  MEDIUM - secrets.read (conditional, 2 hops)</title></g>
 </g>
 <g class="node" data-id="LedgerCredentials25B26841" filter="url(#shadow)">
 <rect x="116" y="136" width="160" height="54" rx="6" ry="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
@@ -46,9 +46,9 @@ Zone: PRIVATE | Category: unknown
 Zone: PRIVATE | Category: serverless
 
 2 threats:
-  HIGH - Agent reaches a resource that is not its own (secrets.read) (Info Disclosure)
+  MEDIUM - Agent reaches a resource that is not its own (secrets.read) (Info Disclosure)
   INFO - AgentCore runtime in PUBLIC network mode (Info Disclosure)</title>
-<circle cx="462" cy="132" r="7" fill="#f97316"/><text x="462" y="136" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">2</text>
+<circle cx="462" cy="132" r="7" fill="#eab308"/><text x="462" y="136" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">2</text>
 </g>
 <g class="node" data-id="LedgerPipelineRole356E1380" filter="url(#shadow)">
 <rect x="116" y="270" width="160" height="54" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/><rect x="119" y="273" width="154" height="48" fill="none" stroke="#cbd5e1" stroke-width="1"/>
@@ -69,8 +69,8 @@ Zone: MANAGEMENT | Category: iam
 Zone: MANAGEMENT | Category: iam
 
 2 threats:
-  HIGH - Role of an agent holds a grant on a wildcard (iam.pass_role_create) (Elevation of Privilege)
-  HIGH - Role of an agent holds a grant on a wildcard (interpreter.invoke) (Elevation of Privilege)</title>
+  HIGH - Role of an agent holds a grant on a wildcard (interpreter.invoke) (Elevation of Privilege)
+  MEDIUM - Role of an agent holds a grant on a wildcard (iam.pass_role_create) (Elevation of Privilege)</title>
 <circle cx="462" cy="266" r="7" fill="#f97316"/><text x="462" y="270" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">2</text>
 </g>
 <g class="edge-overlays">
@@ -79,15 +79,15 @@ Zone: MANAGEMENT | Category: iam
 <g class="attack-paths">
 <text x="16" y="382" fill="#1e293b" font-size="12" font-weight="600">Attack Paths</text>
 <g class="agent-path">
-<text x="20" y="406" fill="#f97316" font-size="10" font-weight="600">Agent Path A (High, definite): secrets.read</text>
-<g class="agent-path-stop" data-id="IntakeAgentRuntime1DE91EDD"><rect x="16" y="410" width="120" height="28" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="76" y="428" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">IntakeAgentRuntim...</text><text x="76" y="450" fill="#64748b" font-size="7" text-anchor="middle">entry point</text><title>IntakeAgentRuntime1DE91EDD
+<text x="20" y="406" fill="#eab308" font-size="10" font-weight="600">Agent Path A (Medium, conditional): secrets.read</text>
+<g class="agent-path-stop" data-id="IntakeAgentRuntime1DE91EDD"><rect x="16" y="410" width="120" height="28" rx="4" fill="#ffffff" stroke="#eab308" stroke-width="1.5"/><text x="76" y="428" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">IntakeAgentRuntim...</text><text x="76" y="450" fill="#64748b" font-size="7" text-anchor="middle">entry point</text><title>IntakeAgentRuntime1DE91EDD
 Entry: taken to be prompt-injected</title></g>
-<line x1="136" y1="424" x2="240" y2="424" stroke="#f97316" stroke-width="1.5" marker-end="url(#arrow-attack-path)"/><text x="192" y="419" fill="#64748b" font-size="7" text-anchor="middle" class="agent-path-hop">iam.pass_role_create</text>
-<g class="agent-path-stop" data-id="LedgerPipelineRole356E1380"><rect x="248" y="410" width="120" height="28" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="308" y="428" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">LedgerPipelineRol...</text><text x="308" y="450" fill="#64748b" font-size="7" text-anchor="middle">assume, definite</text><title>LedgerPipelineRole356E1380
-Hop 1: assume with iam.pass_role_create (definite)
+<line x1="136" y1="424" x2="240" y2="424" stroke="#eab308" stroke-width="1.5" marker-end="url(#arrow-attack-path)"/><text x="192" y="419" fill="#64748b" font-size="7" text-anchor="middle" class="agent-path-hop">iam.pass_role_create</text>
+<g class="agent-path-stop" data-id="LedgerPipelineRole356E1380"><rect x="248" y="410" width="120" height="28" rx="4" fill="#ffffff" stroke="#eab308" stroke-width="1.5"/><text x="308" y="428" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">LedgerPipelineRol...</text><text x="308" y="450" fill="#64748b" font-size="7" text-anchor="middle">assume, conditional</text><title>LedgerPipelineRole356E1380
+Hop 1: assume with iam.pass_role_create (conditional)
 Allowed by: iam:PassRole, bedrock-agentcore:CreateCodeInterpreter, bedrock-agentcore:StartCodeInterpreterSession, bedrock-agentcore:InvokeCodeInterpreter, sts:AssumeRole</title></g>
-<line x1="368" y1="424" x2="472" y2="424" stroke="#f97316" stroke-width="1.5" marker-end="url(#arrow-attack-path)"/><text x="424" y="419" fill="#64748b" font-size="7" text-anchor="middle" class="agent-path-hop">secrets.read</text>
-<g class="agent-path-stop" data-id="LedgerCredentials25B26841"><rect x="480" y="410" width="120" height="28" rx="4" fill="#ffffff" stroke="#f97316" stroke-width="1.5"/><text x="540" y="428" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">LedgerCredentials...</text><text x="540" y="450" fill="#64748b" font-size="7" text-anchor="middle">access, definite</text><title>LedgerCredentials25B26841
+<line x1="368" y1="424" x2="472" y2="424" stroke="#eab308" stroke-width="1.5" marker-end="url(#arrow-attack-path)"/><text x="424" y="419" fill="#64748b" font-size="7" text-anchor="middle" class="agent-path-hop">secrets.read</text>
+<g class="agent-path-stop" data-id="LedgerCredentials25B26841"><rect x="480" y="410" width="120" height="28" rx="4" fill="#ffffff" stroke="#eab308" stroke-width="1.5"/><text x="540" y="428" fill="#1e293b" font-size="9" font-weight="600" text-anchor="middle">LedgerCredentials...</text><text x="540" y="450" fill="#64748b" font-size="7" text-anchor="middle">access, definite</text><title>LedgerCredentials25B26841
 Hop 2: access with secrets.read (definite)
 Allowed by: secretsmanager:GetSecretValue</title></g>
 </g>
@@ -119,66 +119,66 @@ Mitigation: Enable automatic rotation with an appropriate Lambda function.
 <g class="threat-row"><rect x="16" y="556" width="868" height="20" fill="#f8fafc"/>
 <circle cx="28" cy="568" r="3" fill="#f97316"/>
 <text x="36" y="570" fill="#f97316" font-size="9" font-weight="600">HIGH</text>
-<text x="90" y="570" fill="#475569" font-size="9">IntakeAgentRuntime1D...</text>
-<text x="225" y="570" fill="#1e293b" font-size="9">Agent reaches a resource...</text>
-<text x="384" y="570" fill="#64748b" font-size="8" class="threat-desc">IntakeAgentRuntime1DE91EDD is a...</text>
-<text x="555" y="570" fill="#7c3aed" font-size="8" class="threat-mitre">T1555.006: Credentials fr...</text>
-<text x="702" y="570" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="90" y="570" fill="#475569" font-size="9">IntakeAgentRoleBEC156DD</text>
+<text x="225" y="570" fill="#1e293b" font-size="9">Role of an agent holds a...</text>
+<text x="384" y="570" fill="#64748b" font-size="8" class="threat-desc">The role IntakeAgentRoleBEC156D...</text>
+<text x="555" y="570" fill="#7c3aed" font-size="8" class="threat-mitre">T1059: Command and Script...</text>
+<text x="702" y="570" fill="#64748b" font-size="9">Elevation of Privilege</text>
 <text x="834" y="570" fill="#94a3b8" font-size="9">path</text>
-<title>Agent reaches a resource that is not its own (secrets.read): IntakeAgentRuntime1DE91EDD is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on LedgerCredentials25B26841, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. IntakeAgentRuntime1DE91EDD -&gt; LedgerPipelineRole356E1380: iam.pass_role_create (assume, definite), allowed by iam:PassRole on arn:&lt;pseudo:AWS::Partition&gt;:iam::&lt;pseudo:AWS::AccountId&gt;:role/* (statement 0 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:CreateCodeInterpreter on * (statement 1 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:StartCodeInterpreterSession on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:InvokeCodeInterpreter on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); sts:AssumeRole (statement 0 of LedgerPipelineRole356E1380#AssumeRolePolicyDocument). 2. LedgerPipelineRole356E1380 -&gt; LedgerCredentials25B26841: secrets.read (access, definite), allowed by secretsmanager:GetSecretValue on &lt;node:LedgerCredentials25B26841#arn&gt; (statement 0 of LedgerPipelineRole356E1380#Policies.0.PolicyDocument).
-Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+<title>Role of an agent holds a grant on a wildcard (interpreter.invoke): The role IntakeAgentRoleBEC156DD holds interpreter.invoke through a grant that is not confined to named resources: bedrock-agentcore:StartCodeInterpreterSession on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:InvokeCodeInterpreter on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument). Start a session on a custom code interpreter and run code in it, which reads the interpreter&#x27;s execution role&#x27;s credentials. IntakeAgentRuntime1DE91EDD runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
+Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
 </g>
 <g class="threat-row"><rect x="16" y="576" width="868" height="20" fill="#ffffff"/>
-<circle cx="28" cy="588" r="3" fill="#f97316"/>
-<text x="36" y="590" fill="#f97316" font-size="9" font-weight="600">HIGH</text>
-<text x="90" y="590" fill="#475569" font-size="9">IntakeAgentRoleBEC156DD</text>
-<text x="225" y="590" fill="#1e293b" font-size="9">Role of an agent holds a...</text>
-<text x="384" y="590" fill="#64748b" font-size="8" class="threat-desc">The role IntakeAgentRoleBEC156D...</text>
-<text x="555" y="590" fill="#7c3aed" font-size="8" class="threat-mitre">T1548.005: Abuse Elevatio...</text>
-<text x="702" y="590" fill="#64748b" font-size="9">Elevation of Privilege</text>
-<text x="834" y="590" fill="#94a3b8" font-size="9">path</text>
-<title>Role of an agent holds a grant on a wildcard (iam.pass_role_create): The role IntakeAgentRoleBEC156DD holds iam.pass_role_create through a grant that is not confined to named resources: iam:PassRole on arn:&lt;pseudo:AWS::Partition&gt;:iam::&lt;pseudo:AWS::AccountId&gt;:role/* (statement 0 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:CreateCodeInterpreter on * (statement 1 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:StartCodeInterpreterSession on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:InvokeCodeInterpreter on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument). Create a runtime, a harness, a code interpreter or a browser that runs as a role of the caller&#x27;s choosing and read that role&#x27;s credentials from inside it. It is the role of IntakeAgentRuntime1DE91EDD, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
-Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
-</g>
-<g class="threat-row"><rect x="16" y="596" width="868" height="20" fill="#f8fafc"/>
-<circle cx="28" cy="608" r="3" fill="#f97316"/>
-<text x="36" y="610" fill="#f97316" font-size="9" font-weight="600">HIGH</text>
-<text x="90" y="610" fill="#475569" font-size="9">IntakeAgentRoleBEC156DD</text>
-<text x="225" y="610" fill="#1e293b" font-size="9">Role of an agent holds a...</text>
-<text x="384" y="610" fill="#64748b" font-size="8" class="threat-desc">The role IntakeAgentRoleBEC156D...</text>
-<text x="555" y="610" fill="#7c3aed" font-size="8" class="threat-mitre">T1059: Command and Script...</text>
-<text x="702" y="610" fill="#64748b" font-size="9">Elevation of Privilege</text>
-<text x="834" y="610" fill="#94a3b8" font-size="9">path</text>
-<title>Role of an agent holds a grant on a wildcard (interpreter.invoke): The role IntakeAgentRoleBEC156DD holds interpreter.invoke through a grant that is not confined to named resources: bedrock-agentcore:StartCodeInterpreterSession on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:InvokeCodeInterpreter on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument). Start a session on a custom code interpreter and run code in it, which reads the interpreter&#x27;s execution role&#x27;s credentials. It is the role of IntakeAgentRuntime1DE91EDD, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
-Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
-</g>
-<g class="threat-row"><rect x="16" y="616" width="868" height="20" fill="#ffffff"/>
-<circle cx="28" cy="628" r="3" fill="#eab308"/>
-<text x="36" y="630" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
-<text x="90" y="630" fill="#475569" font-size="9">LedgerCredentials25B...</text>
-<text x="225" y="630" fill="#1e293b" font-size="9">Secrets Manager secret w...</text>
-<text x="384" y="630" fill="#64748b" font-size="8" class="threat-desc">The secret uses the default AWS...</text>
-<text x="555" y="630" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud St...</text>
-<text x="702" y="630" fill="#64748b" font-size="9">Info Disclosure</text>
-<text x="834" y="630" fill="#94a3b8" font-size="9">rule</text>
+<circle cx="28" cy="588" r="3" fill="#eab308"/>
+<text x="36" y="590" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="590" fill="#475569" font-size="9">LedgerCredentials25B...</text>
+<text x="225" y="590" fill="#1e293b" font-size="9">Secrets Manager secret w...</text>
+<text x="384" y="590" fill="#64748b" font-size="8" class="threat-desc">The secret uses the default AWS...</text>
+<text x="555" y="590" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud St...</text>
+<text x="702" y="590" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="834" y="590" fill="#94a3b8" font-size="9">rule</text>
 <title>Secrets Manager secret without custom KMS key: The secret uses the default AWS-managed encryption key instead of a customer-managed KMS key for encryption.
 
 Mitigation: Specify a customer-managed KMS key for secret encryption.
 </title>
 </g>
-<g class="threat-row"><rect x="16" y="636" width="868" height="20" fill="#f8fafc"/>
-<circle cx="28" cy="648" r="3" fill="#eab308"/>
-<text x="36" y="650" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
-<text x="90" y="650" fill="#475569" font-size="9">LedgerPipelineRole35...</text>
-<text x="225" y="650" fill="#1e293b" font-size="9">AgentCore execution role...</text>
-<text x="384" y="650" fill="#64748b" font-size="8" class="threat-desc">The trust policy lets the Agent...</text>
-<text x="555" y="650" fill="#7c3aed" font-size="8" class="threat-mitre">T1078.004: Valid Accounts...</text>
-<text x="702" y="650" fill="#64748b" font-size="9">Spoofing</text>
-<text x="834" y="650" fill="#94a3b8" font-size="9">rule</text>
+<g class="threat-row"><rect x="16" y="596" width="868" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="608" r="3" fill="#eab308"/>
+<text x="36" y="610" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="610" fill="#475569" font-size="9">LedgerPipelineRole35...</text>
+<text x="225" y="610" fill="#1e293b" font-size="9">AgentCore execution role...</text>
+<text x="384" y="610" fill="#64748b" font-size="8" class="threat-desc">The trust policy lets the Agent...</text>
+<text x="555" y="610" fill="#7c3aed" font-size="8" class="threat-mitre">T1078.004: Valid Accounts...</text>
+<text x="702" y="610" fill="#64748b" font-size="9">Spoofing</text>
+<text x="834" y="610" fill="#94a3b8" font-size="9">rule</text>
 <title>AgentCore execution role trust policy without source conditions: The trust policy lets the AgentCore service assume the role in a statement that has neither a condition on aws:SourceAccount nor one on aws:SourceArn. The trust policy AWS documents carries both, and they are what keeps the service from assuming the role for a resource of another account. A condition on either key counts as a pin here, whatever its value: the value AWS documents for aws:SourceArn ends in a wildcard and covers every AgentCore resource of the account and Region, so a role that passes this rule is tied to the account, not to one resource.
 
 Mitigation: Add a StringEquals condition on aws:SourceAccount for this account and an ArnLike condition on aws:SourceArn, as AWS documents. To tie the role to one resource, name that resource&#x27;s ARN in aws:SourceArn in place of the documented wildcard.
 </title>
+</g>
+<g class="threat-row"><rect x="16" y="616" width="868" height="20" fill="#ffffff"/>
+<circle cx="28" cy="628" r="3" fill="#eab308"/>
+<text x="36" y="630" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="630" fill="#475569" font-size="9">IntakeAgentRuntime1D...</text>
+<text x="225" y="630" fill="#1e293b" font-size="9">Agent reaches a resource...</text>
+<text x="384" y="630" fill="#64748b" font-size="8" class="threat-desc">IntakeAgentRuntime1DE91EDD is a...</text>
+<text x="555" y="630" fill="#7c3aed" font-size="8" class="threat-mitre">T1555.006: Credentials fr...</text>
+<text x="702" y="630" fill="#64748b" font-size="9">Info Disclosure</text>
+<text x="834" y="630" fill="#94a3b8" font-size="9">path</text>
+<title>Agent reaches a resource that is not its own (secrets.read): IntakeAgentRuntime1DE91EDD is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on LedgerCredentials25B26841, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. IntakeAgentRuntime1DE91EDD -&gt; LedgerPipelineRole356E1380: iam.pass_role_create (assume, conditional), allowed by iam:PassRole on arn:&lt;pseudo:AWS::Partition&gt;:iam::&lt;pseudo:AWS::AccountId&gt;:role/* (statement 0 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:CreateCodeInterpreter on * (statement 1 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:StartCodeInterpreterSession on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:InvokeCodeInterpreter on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); sts:AssumeRole (statement 0 of LedgerPipelineRole356E1380#AssumeRolePolicyDocument). 2. LedgerPipelineRole356E1380 -&gt; LedgerCredentials25B26841: secrets.read (access, definite), allowed by secretsmanager:GetSecretValue on &lt;node:LedgerCredentials25B26841#arn&gt; (statement 0 of LedgerPipelineRole356E1380#Policies.0.PolicyDocument). It holds if: The call is accepted without bedrock-agentcore:TagResource. The service reference lists bedrock-agentcore:TagResource for the operation CreateAgentRuntime and CreateAgentRuntimeEndpoint and CreateBrowser and CreateCodeInterpreter and CreateHarness and CreateWorkloadIdentity as well, and no source read shows that only some requests need it.
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="636" width="868" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="648" r="3" fill="#eab308"/>
+<text x="36" y="650" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="650" fill="#475569" font-size="9">IntakeAgentRoleBEC156DD</text>
+<text x="225" y="650" fill="#1e293b" font-size="9">Role of an agent holds a...</text>
+<text x="384" y="650" fill="#64748b" font-size="8" class="threat-desc">The role IntakeAgentRoleBEC156D...</text>
+<text x="555" y="650" fill="#7c3aed" font-size="8" class="threat-mitre">T1548.005: Abuse Elevatio...</text>
+<text x="702" y="650" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="834" y="650" fill="#94a3b8" font-size="9">path</text>
+<title>Role of an agent holds a grant on a wildcard (iam.pass_role_create): The role IntakeAgentRoleBEC156DD holds iam.pass_role_create through a grant that is not confined to named resources: iam:PassRole on arn:&lt;pseudo:AWS::Partition&gt;:iam::&lt;pseudo:AWS::AccountId&gt;:role/* (statement 0 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:CreateCodeInterpreter on * (statement 1 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:StartCodeInterpreterSession on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:InvokeCodeInterpreter on arn:&lt;pseudo:AWS::Partition&gt;:bedrock-agentcore:&lt;pseudo:AWS::Region&gt;:&lt;pseudo:AWS::AccountId&gt;:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument). Create a runtime, a harness, a code interpreter or a browser that runs as a role of the caller&#x27;s choosing and read that role&#x27;s credentials from inside it. IntakeAgentRuntime1DE91EDD runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The call is accepted without bedrock-agentcore:TagResource. The service reference lists bedrock-agentcore:TagResource for the operation CreateAgentRuntime and CreateAgentRuntimeEndpoint and CreateBrowser and CreateCodeInterpreter and CreateHarness and CreateWorkloadIdentity as well, and no source read shows that only some requests need it.
+Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
 </g>
 <g class="threat-row"><rect x="16" y="656" width="868" height="20" fill="#ffffff"/>
 <circle cx="28" cy="668" r="3" fill="#3b82f6"/>

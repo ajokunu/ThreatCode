@@ -28,7 +28,7 @@ from typing import Any
 import pytest
 
 from tests.test_agentcore.test_normalize_support import FIXTURES, NAMES
-from threatcode.agentcore import access_adapters, access_paths
+from threatcode.agentcore import access_adapters, access_paths, capabilities
 from threatcode.agentcore.access import METADATA_ASSUMPTIONS
 from threatcode.cli import EXIT_INCOMPLETE_SCAN, cli
 from threatcode.engine.hybrid import HybridEngine
@@ -159,7 +159,8 @@ class Case:
     ``lost`` are the findings of the fixture that rest on the policy and are gone,
     ``gained`` the ones that the policy, were it readable, closed or made certain.
     ``all_conditional`` says that every access finding rests on the policy and stays,
-    no longer definite: the trust policy of the role the agents run as.
+    no longer definite: the trust policy of the role the agents run as. ``base`` are
+    edits made to the fixture before and after alike.
     """
 
     name: str
@@ -173,6 +174,7 @@ class Case:
     silent: tuple[str, ...] = ()
     loses_every_access_finding: bool = False
     all_conditional: bool = False
+    base: tuple[Edit, ...] = ()
 
 
 PIPELINE = "LedgerPipelineRole356E1380"
@@ -231,6 +233,19 @@ BOUNDED_FOR_CERTAIN = frozenset(
 )
 
 
+def tags_interpreters(data: dict[str, Any]) -> None:
+    """The intake role of the pass-role fixture with bedrock-agentcore:TagResource too.
+
+    The service reference lists it for CreateCodeInterpreter, so without it the hop
+    rests on it (stream ACCESS-9); with it the trust policy of the passed role is the
+    one thing left that the hop rests on.
+    """
+    properties = data["Resources"][INTAKE_ROLE]["Properties"]
+    properties["Policies"][0]["PolicyDocument"]["Statement"].append(
+        {"Effect": "Allow", "Action": "bedrock-agentcore:TagResource", "Resource": "*"}
+    )
+
+
 def _passed_role(name: str, text: str) -> Case:
     return Case(
         name,
@@ -240,6 +255,7 @@ def _passed_role(name: str, text: str) -> Case:
         role=PIPELINE,
         names=(f"{PIPELINE}#AssumeRolePolicyDocument", INTAKE, "iam.pass_role_create", PROVEN),
         lost=frozenset({SECRET_PATH, PIPELINE_TRUST_RULE}),
+        base=(tags_interpreters,),
     )
 
 
@@ -256,6 +272,7 @@ CASES = [
         role=PIPELINE,
         names=(f"{PIPELINE}#AssumeRolePolicyDocument", INTAKE, "iam.pass_role_create", PROVEN),
         lost=frozenset({SECRET_PATH, PIPELINE_TRUST_RULE}),
+        base=(tags_interpreters,),
     ),
     Case(
         "the trust policy of a role that is passed, in a plan",
@@ -404,8 +421,8 @@ def reports(engine: HybridEngine) -> dict[str, tuple[ThreatReport, ThreatReport]
     """Every case scanned once: the fixture as it stands, and with the one policy unreadable."""
     return {
         case.name: (
-            scan(engine, load(case.fixture, case.file), case.file),
-            scan(engine, changed(case.fixture, case.file, *case.edits), case.file),
+            scan(engine, changed(case.fixture, case.file, *case.base), case.file),
+            scan(engine, changed(case.fixture, case.file, *case.base, *case.edits), case.file),
         )
         for case in CASES
     }
@@ -628,6 +645,7 @@ class TestWhatTheInputDoesNotHold:
         data = changed(
             "passrole_privesc",
             TEMPLATE,
+            tags_interpreters,
             with_parameter,
             prop(PIPELINE, "AssumeRolePolicyDocument", value={"Ref": "Supplied"}),
         )
@@ -736,7 +754,11 @@ class TestAssumingARoleWhoseTrustPolicyCannotBeRead:
     def test_a_trust_policy_that_names_the_agents_role_is_a_path(
         self, engine: HybridEngine
     ) -> None:
-        report = scan(engine, assume_variant(None, NAMED_TRUST), TEMPLATE)
+        # The trust policy allows what the reference lists beside AssumeRole as well
+        further = [item.further for item in capabilities.second_permissions("sts:AssumeRole")]
+        statement = {**NAMED_TRUST["Statement"][0], "Action": ["sts:AssumeRole", *further]}
+        trust = {**NAMED_TRUST, "Statement": [statement]}
+        report = scan(engine, assume_variant(None, trust), TEMPLATE)
 
         assert SECRET_PATH in keys(report)
         assert not report.not_evaluable

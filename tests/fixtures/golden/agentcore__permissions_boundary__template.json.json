@@ -616,6 +616,9 @@
         "id": "7d5a223d2e1c",
         "metadata": {
           "capability": "memory.read",
+          "caveats": [
+            "ListSessions and ListActors are not counted: they return the identifiers of sessions and actors, not what was said or stored, so a role that holds only them raises no finding."
+          ],
           "certainty": "definite",
           "facts": [
             "iam.agentcore.memory-actions",
@@ -693,7 +696,7 @@
         "metadata": {
           "capability": "memory.write",
           "caveats": [
-            "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records; it is not asked for."
+            "The service reference also lists bedrock-agentcore:UpdateMemoryRecordExpirySpecification for BatchCreateMemoryRecords and BatchUpdateMemoryRecords; it is not asked for, because only a request that sets or removes a record expiry needs it (fact iam.agentcore.record-expiry)."
           ],
           "certainty": "definite",
           "facts": [
@@ -771,6 +774,10 @@
         "id": "8194e8ed818c",
         "metadata": {
           "capability": "image.pull",
+          "caveats": [
+            "The service reference also lists ecr:BatchImportUpstreamImage for BatchGetImage and GetDownloadUrlForLayer, and ecr:CreateRepository for BatchGetImage; they are not asked for, because only a pull through a pull through cache rule needs them, and ecr:CreateRepository only while the repository for the cached images does not exist (fact iam.ecr.pull-through-cache).",
+            "The service reference also lists ecr:TagResource for BatchGetImage; it is not asked for, because AWS's pull-only managed policy does not allow it and the tags of a repository that a pull through cache creates are applied with the repository creation role Amazon ECR assumes (fact iam.ecr.creation-template-tags)."
+          ],
           "certainty": "definite",
           "facts": [
             "iam.ecr.pull",
@@ -880,6 +887,9 @@
         "id": "9201ab1bd66d",
         "metadata": {
           "capability": "memory.read",
+          "caveats": [
+            "ListSessions and ListActors are not counted: they return the identifiers of sessions and actors, not what was said or stored, so a role that holds only them raises no finding."
+          ],
           "certainty": "definite",
           "facts": [
             "iam.agentcore.memory-actions",
@@ -957,7 +967,7 @@
         "metadata": {
           "capability": "memory.write",
           "caveats": [
-            "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records; it is not asked for."
+            "The service reference also lists bedrock-agentcore:UpdateMemoryRecordExpirySpecification for BatchCreateMemoryRecords and BatchUpdateMemoryRecords; it is not asked for, because only a request that sets or removes a record expiry needs it (fact iam.agentcore.record-expiry)."
           ],
           "certainty": "definite",
           "facts": [
@@ -1035,6 +1045,10 @@
         "id": "74e115245d9a",
         "metadata": {
           "capability": "image.pull",
+          "caveats": [
+            "The service reference also lists ecr:BatchImportUpstreamImage for BatchGetImage and GetDownloadUrlForLayer, and ecr:CreateRepository for BatchGetImage; they are not asked for, because only a pull through a pull through cache rule needs them, and ecr:CreateRepository only while the repository for the cached images does not exist (fact iam.ecr.pull-through-cache).",
+            "The service reference also lists ecr:TagResource for BatchGetImage; it is not asked for, because AWS's pull-only managed policy does not allow it and the tags of a repository that a pull through cache creates are applied with the repository creation role Amazon ECR assumes (fact iam.ecr.creation-template-tags)."
+          ],
           "certainty": "definite",
           "facts": [
             "iam.ecr.pull",
@@ -1140,7 +1154,7 @@
       },
       {
         "confidence": 1.0,
-        "description": "The role AgentRoleF4A42D6B holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 0 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary); ecr:GetDownloadUrlForLayer on arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 0 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary); ecr:GetAuthorizationToken on * (statement 1 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 0 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary). Pull another agent's container image, with its code and whatever is baked in. It is the role of BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
+        "description": "The role AgentRoleF4A42D6B holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 0 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary); ecr:GetDownloadUrlForLayer on arn:<pseudo:AWS::Partition>:ecr:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:repository/* (statement 0 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 0 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary); ecr:GetAuthorizationToken on * (statement 1 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 0 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary). Pull another agent's container image, with its code and whatever is baked in. BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7 run as this role, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
         "id": "53870eb777dc",
         "metadata": {
           "agents": [
@@ -1148,6 +1162,10 @@
             "SupportAgentRuntime36676EF7"
           ],
           "capability": "image.pull",
+          "caveats": [
+            "The service reference also lists ecr:BatchImportUpstreamImage for BatchGetImage and GetDownloadUrlForLayer, and ecr:CreateRepository for BatchGetImage; they are not asked for, because only a pull through a pull through cache rule needs them, and ecr:CreateRepository only while the repository for the cached images does not exist (fact iam.ecr.pull-through-cache).",
+            "The service reference also lists ecr:TagResource for BatchGetImage; it is not asked for, because AWS's pull-only managed policy does not allow it and the tags of a repository that a pull through cache creates are applied with the repository creation role Amazon ECR assumes (fact iam.ecr.creation-template-tags)."
+          ],
           "certainty": "definite",
           "evidence": [
             {
@@ -1237,7 +1255,7 @@
       },
       {
         "confidence": 1.0,
-        "description": "The role AgentRoleF4A42D6B holds memory.read through a grant that is not confined to named resources: bedrock-agentcore:GetEvent on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 1 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary). Read the conversations and the extracted records another agent keeps. It is the role of BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
+        "description": "The role AgentRoleF4A42D6B holds memory.read through a grant that is not confined to named resources: bedrock-agentcore:GetEvent on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 1 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary). Read the conversations and the extracted records another agent keeps. BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7 run as this role, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
         "id": "f4783c985b77",
         "metadata": {
           "agents": [
@@ -1245,6 +1263,9 @@
             "SupportAgentRuntime36676EF7"
           ],
           "capability": "memory.read",
+          "caveats": [
+            "ListSessions and ListActors are not counted: they return the identifiers of sessions and actors, not what was said or stored, so a role that holds only them raises no finding."
+          ],
           "certainty": "definite",
           "evidence": [
             {
@@ -1301,7 +1322,7 @@
       },
       {
         "confidence": 1.0,
-        "description": "The role AgentRoleF4A42D6B holds memory.write through a grant that is not confined to named resources: bedrock-agentcore:CreateEvent on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 1 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary). Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted. It is the role of BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
+        "description": "The role AgentRoleF4A42D6B holds memory.write through a grant that is not confined to named resources: bedrock-agentcore:CreateEvent on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:memory/* (statement 3 of AgentRoleDefaultPolicy1027F5D2#PolicyDocument, let through by statement 1 of the permissions boundary AgentRoleF4A42D6B#PermissionsBoundary). Write, replace or delete what another agent remembers, so that the agent acts on content the caller planted. BillingAgentRuntimeB8EACD0B, SupportAgentRuntime36676EF7 run as this role, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
         "id": "afd6d6e747a7",
         "metadata": {
           "agents": [
@@ -1310,7 +1331,7 @@
           ],
           "capability": "memory.write",
           "caveats": [
-            "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records; it is not asked for."
+            "The service reference also lists bedrock-agentcore:UpdateMemoryRecordExpirySpecification for BatchCreateMemoryRecords and BatchUpdateMemoryRecords; it is not asked for, because only a request that sets or removes a record expiry needs it (fact iam.agentcore.record-expiry)."
           ],
           "certainty": "definite",
           "evidence": [

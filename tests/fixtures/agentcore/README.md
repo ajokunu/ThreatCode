@@ -106,11 +106,13 @@ The number of path findings in CloudFormation, both templates alike, and from th
 | `interpreter_role` | 1 | 0 |
 | `jwt_runtime` | 0 | 0 |
 | `lambda_target_modify` | 1 | 1 |
+| `own_by_name` | 0 | 0 |
 | `passrole_privesc` | 1 | 1 |
 | `permissions_boundary` | 6 | 10 |
 | `resource_policy_deny` | 7 | 10 |
 | `runtime_exec` | 1 | 0 |
 | `scoped_roles` | 0 | 0 |
+| `service_only_grant` | 0 | 0 |
 | `shared_wildcard_role` | 10 | 10 |
 
 ## `shared_wildcard_role`
@@ -185,6 +187,16 @@ There the role is also reported as not evaluated in full, and the two capabiliti
 It must not report any path as definite in Terraform.
 Mirrors fact `research.toolkit.original-statements`.
 
+## `own_by_name`
+
+One agent whose configuration names its own resources by text and not by reference: its container URI names the repository its image is in, and an environment variable holds the name of its memory.
+Its role pulls from every repository of the account and reads every memory of the account.
+It must produce no path: the repository part of the URI and the value of the variable are each exactly the stated name of one resource of the stack, so both are the agent's own and are listed in the blast-radius block.
+It must produce the two role-level findings for the wildcards, and the conditions that the runtime is public and the memory has no customer managed key.
+It must not report either resource as one that is not the agent's own.
+`tests/test_agentcore/test_access_own_by_name.py` holds the reverse cases, each of which keeps its path: another repository, a prefix of the name, the name in a tag or a description only, a value from a parameter, two resources of one name, and another runtime named in the environment.
+It mirrors no published source; it is a control for the rule that an agent's own configuration names its own resources by text as well as by reference.
+
 ## `computed_policy`
 
 One agent whose role policy cannot be read: a template parameter in CloudFormation, a `jsonencode` of a computed value in Terraform.
@@ -258,6 +270,18 @@ The two roles state their names, which is what shows that a Deny naming one of t
 In Terraform the plan creates the stack, so all ten paths are conditional: there the Deny names the analyst role by its ARN as text in an account the plan does not show, and the table's policy is a `jsonencode` over the table's ARN, which is known only after apply.
 The fixture holds nothing that cannot be read; `tests/test_agentcore/test_access_resource_policies.py` makes the repository's policy unreadable in each form and holds the scan to exit code 3.
 It mirrors no published source; it is a control for the rule that a Deny of a resource policy is read for every kind of target that can carry one.
+
+## `service_only_grant`
+
+One agent with its own role, whose only grant for reading data is `s3:GetObject` on every resource under `StringEquals` on `aws:CalledViaLast` with the value `bedrock-agentcore.amazonaws.com`.
+A bucket that is not the agent's own stands beside it.
+AWS sets that key only when a service makes the call, so a call the agent makes directly gets nothing from the statement.
+A call the service makes on the agent's behalf uses the role's credentials too and does meet it, so an agent that can drive that service may reach what the statement allows through what the service does for it.
+It must produce the condition that the runtime is public.
+It must not produce a path, a role-level finding for the grant on `*`, or an assumption that names the condition.
+The agent's blast-radius block lists the statement under `set_aside`, with the capability `data.read` it would have given; `tests/test_agentcore/test_access_service_only_output.py` holds that in every form.
+In the Terraform plan the policy is attached to the role by a reference the plan computes, so the statement holds only if the policy is attached; that doubt is about its attachment and not about what it says, so the statement is set aside there as well, and its entry under `set_aside` says that the policy is taken to be attached.
+Mirrors fact `aws.iam.called-via-absent-on-direct-calls`.
 
 ## `deployed_stack`
 

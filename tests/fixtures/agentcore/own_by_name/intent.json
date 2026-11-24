@@ -1,0 +1,129 @@
+{
+  "schema": 1,
+  "fixture": "own_by_name",
+  "purpose": "One agent whose own resources its configuration names by text, not by reference: its container URI names the repository its image is in, and an environment variable holds the name of its memory. Its role reaches both through wildcards. A correct analysis reports no path: both are the agent's own and belong in the blast-radius block, while the wildcards still raise their role-level findings.",
+  "mirrors": [],
+  "addresses": {
+    "concierge_repo": {
+      "type": "AWS::ECR::Repository",
+      "json": "ConciergeAgentRepository1F3C9A7B",
+      "yaml": "ConciergeRepository",
+      "terraform": "aws_ecr_repository.concierge"
+    },
+    "concierge_memory": {
+      "type": "AWS::BedrockAgentCore::Memory",
+      "json": "ConciergeAgentMemory5D2E8B41",
+      "yaml": "ConciergeMemory",
+      "terraform": "aws_bedrockagentcore_memory.concierge"
+    },
+    "concierge_role": {
+      "type": "AWS::IAM::Role",
+      "json": "ConciergeAgentRole0A6B4C2D",
+      "yaml": "ConciergeRole",
+      "terraform": "aws_iam_role.concierge"
+    },
+    "concierge_runtime": {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "json": "ConciergeAgentRuntime7E1F3A95",
+      "yaml": "ConciergeRuntime",
+      "terraform": "aws_bedrockagentcore_agent_runtime.concierge"
+    }
+  },
+  "terraform_only": [
+    {
+      "address": "aws_iam_role_policy.concierge",
+      "why": "the inline policy of the agent's role, which the CloudFormation twins write inside the role (Policies)"
+    }
+  ],
+  "entries": [
+    "concierge_runtime"
+  ],
+  "conditions": [
+    {
+      "resource": "concierge_runtime",
+      "condition": "runtime.public_network",
+      "description": "the runtime runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.runtime.network-mode",
+        "tf.runtime.arguments"
+      ]
+    },
+    {
+      "resource": "concierge_memory",
+      "condition": "memory.no_customer_managed_key",
+      "description": "the memory sets no customer managed key",
+      "derived_fact": "_tc.uses_customer_managed_key is false",
+      "facts": [
+        "cfn.encryption-key-properties",
+        "tf.memory-and-engine.encryption"
+      ]
+    }
+  ],
+  "role_findings": [
+    {
+      "role": "concierge_role",
+      "capability": "image.pull",
+      "description": "unscoped grant: ecr:BatchGetImage and ecr:GetDownloadUrlForLayer on repository/* of the account",
+      "facts": [
+        "iam.ecr.pull"
+      ]
+    },
+    {
+      "role": "concierge_role",
+      "capability": "memory.read",
+      "description": "unscoped grant: bedrock-agentcore:GetEvent and bedrock-agentcore:ListEvents on memory/* of the account",
+      "facts": [
+        "iam.agentcore.memory-actions"
+      ]
+    }
+  ],
+  "paths": [],
+  "must_not_report": [
+    {
+      "what": "a path from the agent to the repository its image is in",
+      "why": "the repository part of the runtime's ContainerUri is exactly the repository's stated name, in the stack's own account and Region, and no other repository states that name: the repository is the agent's own, and reach to it goes to the blast-radius block",
+      "entry": "concierge_runtime",
+      "target": "concierge_repo",
+      "capability": "image.pull",
+      "facts": [
+        "iam.ecr.pull"
+      ]
+    },
+    {
+      "what": "a path from the agent to the memory its environment names",
+      "why": "MEMORY_NAME holds exactly the memory's stated name, as a whole value, and no other memory states that name: the memory is the agent's own",
+      "entry": "concierge_runtime",
+      "target": "concierge_memory",
+      "capability": "memory.read",
+      "facts": [
+        "iam.agentcore.memory-actions",
+        "cfn.environment-variables"
+      ]
+    },
+    {
+      "what": "a literal secret in the agent's environment",
+      "why": "MEMORY_NAME holds the name of a memory, which is no credential",
+      "resource": "concierge_runtime",
+      "condition": "runtime.secret_in_environment",
+      "facts": [
+        "cfn.environment-variables"
+      ]
+    },
+    {
+      "what": "a trust policy without source conditions",
+      "why": "the trust policy carries aws:SourceAccount and aws:SourceArn",
+      "resource": "concierge_role",
+      "condition": "role.trust_without_source_conditions",
+      "facts": [
+        "aws.execution-role.trust-policy"
+      ]
+    }
+  ],
+  "notes": [
+    "The pair to shared_wildcard_role, where the configuration names the agent's own memory and repository by reference: here it names them by text, and the analysis reaches the same answer.",
+    "tests/test_agentcore/test_access_own_by_name.py holds the reverse cases, each of which keeps its path: another repository, a name that is a prefix of the target's, a name in a tag or a description, a value from a parameter, two resources of one name, and another runtime named in the environment.",
+    "The plan form proves less than the two templates, and its reach rows and role-level findings are conditional where the templates give definite: the plan attaches the inline policy aws_iam_role_policy.concierge to the role through role = aws_iam_role.concierge.id, a value known only after apply, so every statement carries the assumption that it is attached to that role. The CloudFormation twins write the policy inside the role (Policies), where nothing is assumed. shared_wildcard_role shows the same in its plan form.",
+    "The blast radius says why each target is the agent's own: the repository by the container URI and the memory by the environment variable MEMORY_NAME (own_named_by in JSON; tests/test_agentcore/test_access_own_literal.py checks all three forms)."
+  ]
+}

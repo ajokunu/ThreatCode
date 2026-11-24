@@ -60,11 +60,13 @@ EXPECTED = (
     "interpreter_role",
     "jwt_runtime",
     "lambda_target_modify",
+    "own_by_name",
     "passrole_privesc",
     "permissions_boundary",
     "resource_policy_deny",
     "runtime_exec",
     "scoped_roles",
+    "service_only_grant",
     "shared_wildcard_role",
 )
 TEMPLATES = ("template.json", "template.yml")

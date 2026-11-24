@@ -153,6 +153,10 @@
         "id": "7a3b4cbd0980",
         "metadata": {
           "capability": "image.pull",
+          "caveats": [
+            "The service reference also lists ecr:BatchImportUpstreamImage for BatchGetImage and GetDownloadUrlForLayer, and ecr:CreateRepository for BatchGetImage; they are not asked for, because only a pull through a pull through cache rule needs them, and ecr:CreateRepository only while the repository for the cached images does not exist (fact iam.ecr.pull-through-cache).",
+            "The service reference also lists ecr:TagResource for BatchGetImage; it is not asked for, because AWS's pull-only managed policy does not allow it and the tags of a repository that a pull through cache creates are applied with the repository creation role Amazon ECR assumes (fact iam.ecr.creation-template-tags)."
+          ],
           "certainty": "conditional",
           "facts": [
             "iam.ecr.pull",
@@ -262,7 +266,7 @@
       },
       {
         "confidence": 1.0,
-        "description": "The role SupportAgentRole7C2DC47A holds identity.mint_user_token through a grant that is not confined to named resources: bedrock-agentcore:GetWorkloadAccessTokenForUserId on arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/support_agent-* (statement 8 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument); bedrock-agentcore:GetWorkloadAccessTokenForUserId on arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default (statement 8 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument). Issue a workload access token for a user id the caller supplies, and so act as any user of the workload. It is the role of SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
+        "description": "The role SupportAgentRole7C2DC47A holds identity.mint_user_token through a grant that is not confined to named resources: bedrock-agentcore:GetWorkloadAccessTokenForUserId on arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/support_agent-* (statement 8 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument); bedrock-agentcore:GetWorkloadAccessTokenForUserId on arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default (statement 8 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument). Issue a workload access token for a user id the caller supplies, and so act as any user of the workload. SupportAgentRuntime36676EF7 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.",
         "id": "0c413efbbe99",
         "metadata": {
           "agents": [
@@ -330,13 +334,17 @@
       },
       {
         "confidence": 1.0,
-        "description": "The role SupportAgentRole7C2DC47A holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument); ecr:GetAuthorizationToken on * (statement 5 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument). Pull another agent's container image, with its code and whatever is baked in. It is the role of SupportAgentRuntime36676EF7, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.",
+        "description": "The role SupportAgentRole7C2DC47A holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on arn:aws:ecr:us-east-1:123456789012:repository/* (statement 0 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument); ecr:GetAuthorizationToken on * (statement 5 of SupportAgentRole7C2DC47A#Policies.0.PolicyDocument). Pull another agent's container image, with its code and whatever is baked in. SupportAgentRuntime36676EF7 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.",
         "id": "a0cc3a1e1ef6",
         "metadata": {
           "agents": [
             "SupportAgentRuntime36676EF7"
           ],
           "capability": "image.pull",
+          "caveats": [
+            "The service reference also lists ecr:BatchImportUpstreamImage for BatchGetImage and GetDownloadUrlForLayer, and ecr:CreateRepository for BatchGetImage; they are not asked for, because only a pull through a pull through cache rule needs them, and ecr:CreateRepository only while the repository for the cached images does not exist (fact iam.ecr.pull-through-cache).",
+            "The service reference also lists ecr:TagResource for BatchGetImage; it is not asked for, because AWS's pull-only managed policy does not allow it and the tags of a repository that a pull through cache creates are applied with the repository creation role Amazon ECR assumes (fact iam.ecr.creation-template-tags)."
+          ],
           "certainty": "definite",
           "evidence": [
             {

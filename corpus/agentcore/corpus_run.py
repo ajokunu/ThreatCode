@@ -15,12 +15,14 @@ and writes one result file per unit under ``scan/`` in the cache. Then it writes
 
 - units scanned, and units that could not be evaluated, with the cause;
 - findings by rule and severity;
-- path findings by class and certainty.
+- the findings of the access analysis, in three kinds, each by class and certainty:
+  attack paths, role-level findings, and the notes on roles that were not evaluated.
 
 The script reads a report as data and knows nothing about particular rules, so it
-needs no change when the scanner gains AgentCore rules and path findings: a path
-finding is any finding whose ``source`` is ``path``, its class is its rule id and its
-certainty is what the finding states.
+needs no change when the scanner gains AgentCore rules and path findings. Which kind
+a finding of the access analysis is comes from its rule family, as
+``corpus_label.classify`` reads it from the rule id (the one place that does); its
+class is its rule id and its certainty is what the finding states.
 
 ``threatcode scan`` exits 1 both when it finds something and when it fails, so a scan
 counts as done when it left a JSON report, whatever its exit code.
@@ -44,6 +46,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import corpus_common as common
+import corpus_label
 from corpus_common import Cache, CorpusError, Manifest, Unit
 
 SCAN_TIMEOUT_SECONDS: Final = 600
@@ -214,9 +217,30 @@ def scan_unit(
 
 # -- The summary ---------------------------------------------------------------------------
 
+# The three kinds of finding the access analysis makes, by what ``corpus_label.classify``
+# says of the rule id: the key in the summary, the heading and the name in the totals.
+ATTACK_PATHS: Final = "attack_paths"
+ROLE_FINDINGS: Final = "role_level_findings"
+ROLES_NOT_EVALUATED: Final = "roles_not_evaluated"
+ACCESS_KINDS: Final = {
+    (corpus_label.STRATUM_PATH, ""): ATTACK_PATHS,
+    (corpus_label.STRATUM_UNSCOPED, ""): ROLE_FINDINGS,
+    (None, corpus_label.OUTSIDE_NOT_EVALUABLE): ROLES_NOT_EVALUATED,
+}
+ACCESS_HEADINGS: Final = {
+    ATTACK_PATHS: "Attack paths by class and certainty",
+    ROLE_FINDINGS: "Role-level findings by class and certainty",
+    ROLES_NOT_EVALUATED: "Roles not evaluated, by class and certainty",
+}
+
+
+def access_kind(threat: Mapping[str, Any]) -> str | None:
+    """Which of the three kinds of the access analysis a finding is; None for no kind."""
+    return ACCESS_KINDS.get(corpus_label.classify(threat.get("rule_id")))
+
 
 def path_certainty(threat: Mapping[str, Any]) -> str:
-    """The certainty a path finding states, wherever the report puts it."""
+    """The certainty a finding of the access analysis states, wherever the report puts it."""
     for holder in (threat.get("path"), threat.get("metadata")):
         if isinstance(holder, dict):
             certainty = holder.get("certainty")
@@ -239,11 +263,12 @@ def _count(table: dict[str, dict[str, int]], row: str, column: str) -> None:
 
 
 def summarize(results: Sequence[Mapping[str, Any]], scanner: str = "") -> dict[str, Any]:
-    """Count what the result files hold. Nothing here names a rule or a rule family."""
+    """Count what the result files hold. Nothing here names a rule or a rule family: the
+    kind of a finding of the access analysis is ``corpus_label.classify``'s to say."""
     units: dict[str, dict[str, int]] = {}
     causes: dict[str, int] = {}
     findings: dict[str, dict[str, int]] = {}
-    paths: dict[str, dict[str, int]] = {}
+    access: dict[str, dict[str, dict[str, int]]] = {kind: {} for kind in ACCESS_HEADINGS}
     not_evaluable: dict[str, dict[str, int]] = {}
     totals = {
         "units": 0,
@@ -251,7 +276,9 @@ def summarize(results: Sequence[Mapping[str, Any]], scanner: str = "") -> dict[s
         "inputs_not_scanned": 0,
         "resources": 0,
         "findings": 0,
-        "path_findings": 0,
+        ATTACK_PATHS: 0,
+        ROLE_FINDINGS: 0,
+        ROLES_NOT_EVALUATED: 0,
         "findings_on_agentcore_resources": 0,
         "agents_with_blast_radius": 0,
     }
@@ -285,9 +312,10 @@ def summarize(results: Sequence[Mapping[str, Any]], scanner: str = "") -> dict[s
                 _count(findings, rule_of(threat), severity)
                 if "bedrockagentcore" in str(threat.get("resource_type", "")).lower():
                     totals["findings_on_agentcore_resources"] += 1
-                if threat.get("source") == "path":
-                    totals["path_findings"] += 1
-                    _count(paths, rule_of(threat), path_certainty(threat))
+                kind = access_kind(threat)
+                if kind is not None:
+                    totals[kind] += 1
+                    _count(access[kind], rule_of(threat), path_certainty(threat))
             for gap in report.get("not_evaluable", []) or []:
                 if isinstance(gap, dict):
                     _count(
@@ -305,7 +333,7 @@ def summarize(results: Sequence[Mapping[str, Any]], scanner: str = "") -> dict[s
         "not_evaluated_by_cause": causes,
         "not_evaluated_units": not_evaluated_units,
         "findings_by_rule_and_severity": findings,
-        "paths_by_class_and_certainty": paths,
+        "access_findings_by_kind_class_and_certainty": access,
         "not_evaluable_by_kind_and_reason": not_evaluable,
     }
 
@@ -355,19 +383,21 @@ def render_summary(summary: Mapping[str, Any]) -> str:
             for rule in ordered
         ],
     )
-    lines += ["", "## Path findings by class and certainty", ""]
-    paths = summary["paths_by_class_and_certainty"]
-    if paths:
-        certainties = sorted({name for row in paths.values() for name in row})
+    access = summary["access_findings_by_kind_class_and_certainty"]
+    for kind, heading in ACCESS_HEADINGS.items():
+        lines += ["", f"## {heading}", ""]
+        table = access.get(kind) or {}
+        if not table:
+            lines.append("None: this scanner reports none.")
+            continue
+        certainties = sorted({name for row in table.values() for name in row})
         lines += _table(
             ["class", *certainties, "all"],
             [
-                [name, *(paths[name].get(c, 0) for c in certainties), sum(paths[name].values())]
-                for name in sorted(paths)
+                [name, *(table[name].get(c, 0) for c in certainties), sum(table[name].values())]
+                for name in sorted(table)
             ],
         )
-    else:
-        lines.append("None: this scanner reports no path finding.")
     lines += ["", "## Totals", ""]
     lines += _table(["what", "count"], [[name.replace("_", " "), totals[name]] for name in totals])
     return "\n".join(lines) + "\n"

@@ -40,7 +40,7 @@ The DynamoDB table does not have auto scaling configured.
 **Severity:** High | **Resource:** `AnalystAgentRole4C2E9A17` | **Source:** path
 **MITRE ATT&CK:** T1555.006
 
-The role AnalystAgentRole4C2E9A17 holds secrets.read through a grant that is not confined to named resources: secretsmanager:GetSecretValue on * \(statement 0 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument\). Read the value of a secret in Secrets Manager. It is the role of AnalystAgentRuntime2A7C5E91, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
+The role AnalystAgentRole4C2E9A17 holds secrets.read through a grant that is not confined to named resources: secretsmanager:GetSecretValue on * \(statement 0 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument\). Read the value of a secret in Secrets Manager. AnalystAgentRuntime2A7C5E91 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
 
 **Agents that act with this role:** `AnalystAgentRuntime2A7C5E91`
 
@@ -55,7 +55,7 @@ The role AnalystAgentRole4C2E9A17 holds secrets.read through a grant that is not
 **Severity:** High | **Resource:** `ReporterAgentRole8B1D3F60` | **Source:** path
 **MITRE ATT&CK:** T1555.006
 
-The role ReporterAgentRole8B1D3F60 holds secrets.read through a grant that is not confined to named resources: secretsmanager:GetSecretValue on * \(statement 0 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument\). Read the value of a secret in Secrets Manager. It is the role of ReporterAgentRuntime6E3B0D48, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
+The role ReporterAgentRole8B1D3F60 holds secrets.read through a grant that is not confined to named resources: secretsmanager:GetSecretValue on * \(statement 0 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument\). Read the value of a secret in Secrets Manager. ReporterAgentRuntime6E3B0D48 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
 
 **Agents that act with this role:** `ReporterAgentRuntime6E3B0D48`
 
@@ -70,7 +70,7 @@ The role ReporterAgentRole8B1D3F60 holds secrets.read through a grant that is no
 **Severity:** Medium | **Resource:** `AnalystAgentRole4C2E9A17` | **Source:** path
 **MITRE ATT&CK:** T1530
 
-The role AnalystAgentRole4C2E9A17 holds data.read through a grant that is not confined to named resources: s3:GetObject on * \(statement 1 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument\). Read objects of an S3 bucket or items of a DynamoDB table. It is the role of AnalystAgentRuntime2A7C5E91, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
+The role AnalystAgentRole4C2E9A17 holds data.read through a grant that is not confined to named resources: s3:GetObject on * \(statement 1 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument\). Read objects of an S3 bucket or items of a DynamoDB table. AnalystAgentRuntime2A7C5E91 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
 
 **Agents that act with this role:** `AnalystAgentRuntime2A7C5E91`
 
@@ -85,7 +85,7 @@ The role AnalystAgentRole4C2E9A17 holds data.read through a grant that is not co
 **Severity:** Medium | **Resource:** `AnalystAgentRole4C2E9A17` | **Source:** path
 **MITRE ATT&CK:** T1530
 
-The role AnalystAgentRole4C2E9A17 holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * \(statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument\); ecr:GetDownloadUrlForLayer on * \(statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument\); ecr:GetAuthorizationToken on * \(statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument\). Pull another agent's container image, with its code and whatever is baked in. It is the role of AnalystAgentRuntime2A7C5E91, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
+The role AnalystAgentRole4C2E9A17 holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * \(statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument\); ecr:GetDownloadUrlForLayer on * \(statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument\); ecr:GetAuthorizationToken on * \(statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument\). Pull another agent's container image, with its code and whatever is baked in. AnalystAgentRuntime2A7C5E91 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
 
 **Agents that act with this role:** `AnalystAgentRuntime2A7C5E91`
 
@@ -102,7 +102,7 @@ The role AnalystAgentRole4C2E9A17 holds image.pull through a grant that is not c
 **Severity:** Medium | **Resource:** `ReporterAgentRole8B1D3F60` | **Source:** path
 **MITRE ATT&CK:** T1530
 
-The role ReporterAgentRole8B1D3F60 holds data.read through a grant that is not confined to named resources: s3:GetObject on * \(statement 1 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument\). Read objects of an S3 bucket or items of a DynamoDB table. It is the role of ReporterAgentRuntime6E3B0D48, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
+The role ReporterAgentRole8B1D3F60 holds data.read through a grant that is not confined to named resources: s3:GetObject on * \(statement 1 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument\). Read objects of an S3 bucket or items of a DynamoDB table. ReporterAgentRuntime6E3B0D48 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
 
 **Agents that act with this role:** `ReporterAgentRuntime6E3B0D48`
 
@@ -117,7 +117,7 @@ The role ReporterAgentRole8B1D3F60 holds data.read through a grant that is not c
 **Severity:** Medium | **Resource:** `ReporterAgentRole8B1D3F60` | **Source:** path
 **MITRE ATT&CK:** T1530
 
-The role ReporterAgentRole8B1D3F60 holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * \(statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument\); ecr:GetDownloadUrlForLayer on * \(statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument\); ecr:GetAuthorizationToken on * \(statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument\). Pull another agent's container image, with its code and whatever is baked in. It is the role of ReporterAgentRuntime6E3B0D48, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.
+The role ReporterAgentRole8B1D3F60 holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * \(statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument\); ecr:GetDownloadUrlForLayer on * \(statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument\); ecr:GetAuthorizationToken on * \(statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument\). Pull another agent's container image, with its code and whatever is baked in. ReporterAgentRuntime6E3B0D48 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
 
 **Agents that act with this role:** `ReporterAgentRuntime6E3B0D48`
 

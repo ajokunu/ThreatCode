@@ -65,20 +65,23 @@ from threatcode.agentcore.access import (
     MAX_REACH_VISITS,
     OPEN_GATEWAY_CAPABILITY,
     AccessAnalysis,
+    ActsThrough,
     Capability,
     CapabilityCatalog,
     EntryPoint,
     Gate,
     GrantScope,
+    StatedNames,
     Target,
     TargetKind,
+    ThroughHop,
     UnscopedGrant,
     analysis_premises,
     entry_points,
     is_direct_finding,
     is_escalation_finding,
     is_unscoped_grant_finding,
-    own_targets,
+    ownership,
     role_is_shared,
 )
 from threatcode.agentcore.access_adapters import NodeArns
@@ -95,6 +98,7 @@ from threatcode.models.report import (
     NotEvaluable,
     NotEvaluableKind,
     NotEvaluableReason,
+    OwnNamedBy,
     Reach,
 )
 from threatcode.models.threat import (
@@ -135,6 +139,8 @@ class _State:
     prefix: tuple[PathHop, ...] = ()
     certainty: ReachCertainty = ReachCertainty.DEFINITE
     assumptions: tuple[PathAssumption, ...] = ()
+    # The hops of ``prefix`` as the role-level finding names them: each with what it uses
+    chain: tuple[ThroughHop, ...] = ()
 
     @property
     def path_certainty(self) -> ReachCertainty:
@@ -192,8 +198,9 @@ class _Candidate:
 
 
 # A row of the blast radius before it is made: whether no threat reports it, then its
-# capability, target and role, its certainty, its hops, and whether the target is own
-_Row = tuple[bool, str, str, str, ReachCertainty, int, bool]
+# capability, target and role, its certainty, its hops, whether the target is own, and
+# why, where only a literal value makes it so (``Ownership.reason``)
+_Row = tuple[bool, str, str, str, ReachCertainty, int, bool, tuple[OwnNamedBy, ...]]
 
 _BY_RANK: Final = (ReachCertainty.UNKNOWN, ReachCertainty.CONDITIONAL, ReachCertainty.DEFINITE)
 
@@ -322,6 +329,8 @@ class _EntryResult:
     radius: AgentBlastRadius
     paths: list[AttackPath] = field(default_factory=list)
     roles: list[str] = field(default_factory=list)
+    # The roles the entry acts with only through hops: the hops, in order
+    gained: dict[str, tuple[ThroughHop, ...]] = field(default_factory=dict)
     gaps: list[NotEvaluable] = field(default_factory=list)
     unread: dict[_Part, list[str]] = field(default_factory=dict)
 
@@ -386,6 +395,8 @@ class _Walker:
         self._agents: dict[str, bool] = {}
         self._own_gates: dict[str, tuple[bool, bool]] = {}
         self._parts: dict[str, tuple[tuple[NotEvaluable, ...], dict[str, _Part]]] = {}
+        # The names the nodes state, read once for every entry (``access.ownership``)
+        self._names = StatedNames(graph)
         self.visits = 0
 
     # -- facts the walk looks up --------------------------------------------------------------
@@ -490,7 +501,9 @@ class _Walker:
         The hop needs no grant, so it cites none: it rests on the gateway taking
         requests without credentials. It is as sure as the entry and as the target's
         belonging to the gateway, and conditional where the target is created under a
-        condition.
+        condition or the gateway's policy engine may stop the call
+        (``access_adapters.policy_engine_assumption``, through the index of policy engines
+        the analysis shares: ``RoleReaches.engine_assumption``).
         """
         capability = self._open_gateway
         if capability is None or entry.kind is not EntryKind.GATEWAY:
@@ -505,10 +518,15 @@ class _Walker:
             ),
         )
         paths: list[AttackPath] = []
+        gateway = self._graph.get_node(entry.address)
+        engine = self._reaches.engine_assumption(entry.address) if gateway is not None else None
         for forwarded in adapters.open_gateway_targets(self._graph, entry.address):
             if forwarded.undecided:
                 continue
             assumptions = [*entry.assumptions, *forwarded.assumptions]
+            if engine is not None:
+                # The gateway's policy engine may stop the call (Cedar is not evaluated)
+                assumptions.append(engine)
             node = self._graph.get_node(forwarded.address)
             there = adapters.while_it_exists(node) if node is not None else None
             if there is not None:
@@ -596,7 +614,9 @@ class _Walker:
         )
 
     def _walk(self, entry: EntryPoint) -> _EntryResult:
-        own = own_targets(entry, self._graph)
+        own = ownership(entry, self._graph, self._names)
+        # Why each own target the walk meets is the entry's own, by target address
+        own_named_by: dict[str, tuple[OwnNamedBy, ...]] = {}
         gaps: list[NotEvaluable] = self._unnamed(entry.address)
         queue: list[tuple[_StateKey, int, _State]] = []
         pushed = 0
@@ -690,7 +710,9 @@ class _Walker:
             destinations = state.destinations
             for held in reach.held:
                 target = held.target.address
-                is_own = target in own
+                is_own = own.owns(held.target)
+                if is_own:
+                    own_named_by[target] = own.reason(held.target)
                 only_own, only_others = self._whose(held)
                 if (only_own and not is_own) or (only_others and is_own):
                     continue
@@ -756,7 +778,15 @@ class _Walker:
                 prefix = (*state.prefix, self._hop(entry, candidate))
                 for role, certainty, assumptions in gained:
                     if role.address not in settled:
-                        push(_State(role, target, prefix, certainty, assumptions))
+                        # A hop that gains the role itself is made by the role it starts
+                        # from; one that gains it at a resource uses that resource
+                        used = (
+                            ThroughHop(held.capability.id, by=state.role.address)
+                            if target == role.address
+                            else ThroughHop(held.capability.id, on=target)
+                        )
+                        chain = (*state.chain, used)
+                        push(_State(role, target, prefix, certainty, assumptions, chain))
 
         for open_role, how in blocked:
             # A role the entry acts with already is not one it has yet to gain
@@ -832,15 +862,16 @@ class _Walker:
                     candidate.path_certainty,
                     candidate.hops,
                     candidate.own,
+                    own_named_by.get(reached[1], ()) if candidate.own else (),
                 )
             )
         for path in opened:
             reached = (path.capability, path.target, "")
-            rows.append((reached not in threat_ids, *reached, path.certainty, 1, False))
+            rows.append((reached not in threat_ids, *reached, path.certainty, 1, False, ()))
         if self._open_gateway is not None:
             for address in self._maybe_forwarded(entry):
                 capability = self._open_gateway.id
-                rows.append((True, capability, address, "", ReachCertainty.UNKNOWN, 1, False))
+                rows.append((True, capability, address, "", ReachCertainty.UNKNOWN, 1, False, ()))
         for held, state, is_own in unknown:
             rows.append(
                 (
@@ -851,6 +882,7 @@ class _Walker:
                     ReachCertainty.UNKNOWN,
                     len(state.prefix) + 1,
                     is_own,
+                    own_named_by.get(held.target.address, ()) if is_own else (),
                 )
             )
         rows.sort(key=lambda row: row[:4])
@@ -863,6 +895,7 @@ class _Walker:
                 hops=row[5],
                 own=row[6],
                 threat_id=threat_ids.get(row[1:4], ""),
+                own_named_by=row[7],
             )
             for row in sorted(rows[:MAX_LISTED_REACH_PER_ENTRY], key=lambda row: row[1:4])
         ]
@@ -890,8 +923,14 @@ class _Walker:
             aggregated=aggregated,
             truncated=truncated,
             not_evaluable=entry_gaps,
+            # The grants of the entry's roles that only a service can use: listed, not
+            # counted, by role in the order of ``roles``
+            set_aside=tuple(
+                aside for state in settled.values() for aside in self._reaches.set_aside(state.role)
+            ),
         )
-        return _EntryResult(radius, paths, list(settled), gaps, unread)
+        through = {address: state.chain for address, state in settled.items() if state.prefix}
+        return _EntryResult(radius, paths, list(settled), through, gaps, unread)
 
     def _is_finding(self, candidate: _Candidate, ordered: Sequence[_Candidate]) -> bool:
         """Whether a candidate is a path threat; ``ordered`` are those of the same goal."""
@@ -972,6 +1011,7 @@ def run(
     gaps: list[NotEvaluable] = []
     unread: dict[_Part, list[str]] = {}
     agents: dict[str, list[str]] = {}
+    through: dict[str, list[ActsThrough]] = {}
     for entry in entries:
         result = walker.walk(entry)
         paths.extend(result.paths)
@@ -981,6 +1021,9 @@ def run(
             unread.setdefault(part, []).extend(left_open)
         for address in result.roles:
             agents.setdefault(address, []).append(entry.address)
+            hop = result.gained.get(address)
+            if hop is not None:
+                through.setdefault(address, []).append(ActsThrough(entry.address, hop))
 
     unscoped: list[UnscopedGrant] = []
     for address in sorted(agents):
@@ -1001,6 +1044,9 @@ def run(
                         evidence=hold.evidence,
                         agents=tuple(sorted(agents[address])),
                         assumptions=assumptions,
+                        through=tuple(
+                            sorted(through.get(address, ()), key=lambda found: found.agent)
+                        ),
                     )
                 )
     return AccessAnalysis(
@@ -1012,4 +1058,15 @@ def run(
         not_evaluable=merge_gaps((*gaps, *(part.gap(left) for part, left in unread.items()))),
         blast_radius=tuple(radii),
         operations=questions.operations,
+        set_aside=tuple(
+            sorted(
+                (
+                    aside
+                    for address in sorted(agents)
+                    if (held := roles.get(address)) is not None
+                    for aside in questions.set_aside(held)
+                ),
+                key=lambda aside: (aside.role, aside.policy, aside.statement_index),
+            )
+        ),
     )

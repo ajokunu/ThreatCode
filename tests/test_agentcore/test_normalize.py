@@ -454,7 +454,7 @@ class TestEveryReadingOfTheTable:
                         wanted.pop(fact.name, None)
                 assert rebuilt == wanted, address
                 compared += 1
-        assert compared == 55
+        assert compared == 58
 
 
 # -- Tri-state: what the input shows and what it does not ----------------------------------

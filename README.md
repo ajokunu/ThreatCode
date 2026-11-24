@@ -207,14 +207,14 @@ threatcode scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm
 <!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md" show="console" mode="exact" -->
 ```text
 Scanned 4 resources, found 8 threats.
-1 agent, 1 attack path (1 definite), 0 roles not evaluable
+1 agent, 1 attack path (0 definite), 0 roles not evaluable
 ```
 
 The report names the path from the agent to a secret it was never given directly:
 
 <!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md" show="file" mode="trimmed" -->
 ```markdown
-**Attack path** `3d83f19db110` (definite, 2 hops): `IntakeAgentRuntime1DE91EDD` -> `LedgerPipelineRole356E1380` -> `LedgerCredentials25B26841`
+**Attack path** `3d83f19db110` (conditional, 2 hops): `IntakeAgentRuntime1DE91EDD` -> `LedgerPipelineRole356E1380` -> `LedgerCredentials25B26841`
 ```
 
 The agent's role may pass any role to a code interpreter it creates, and the second role reads the secret.

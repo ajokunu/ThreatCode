@@ -373,12 +373,16 @@ class TestAFailureIsAGap:
         stack.role(
             "Role",
             [
-                allow(MEMORY_READ, [pattern(AC, "memory/*")]),
+                # Globs with no "/" in them, here and below: memory/* would make the
+                # analysis spell every node while it reads the glob (a "/" after a memory
+                # starts what lies inside it), and so reach the broken node before
+                # memory.read is done
+                allow(MEMORY_READ, [pattern(AC, "*")]),
                 allow("secretsmanager:GetSecretValue", "*"),
             ],
         )
         stack.runtime("Agent", "Role")
-        stack.role("OtherRole", [allow(MEMORY_READ, [pattern(AC, "memory/*")])])
+        stack.role("OtherRole", [allow(MEMORY_READ, [pattern(AC, "*")])])
         stack.runtime("Other", "OtherRole")
         return stack
 
@@ -410,12 +414,12 @@ class TestAFailureIsAGap:
     def test_an_entry_the_walk_fails_on_is_reported(self, monkeypatch: pytest.MonkeyPatch) -> None:
         stack = self.stack()
 
-        def broken(entry: Any, graph: Any) -> frozenset[str]:
+        def broken(entry: Any, graph: Any, *_: Any) -> access.Ownership:
             if entry.address == "Agent":
                 raise KeyError("lost")
-            return frozenset({entry.address})
+            return access.Ownership(frozenset({entry.address}))
 
-        monkeypatch.setattr(access_paths, "own_targets", broken)
+        monkeypatch.setattr(access_paths, "ownership", broken)
 
         analysis = run(stack)
 

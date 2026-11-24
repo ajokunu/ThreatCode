@@ -1079,6 +1079,20 @@ class TestFactChecks:
                 {
                     "kind": "iam-operation",
                     "service": BA,
+                    "operation": "CreateCodeInterpreter",
+                    "actions": [
+                        BA + ":CreateCodeInterpreter",
+                        BA + ":TagResource",
+                        "iam:PassRole",
+                    ],
+                    "further": [BA + ":TagResource", BA + ":GetMemory"],
+                },
+                "CreateCodeInterpreter is not authorized by bedrock-agentcore:GetMemory",
+            ),
+            (
+                {
+                    "kind": "iam-operation",
+                    "service": BA,
                     "operation": "InvokeCodeInterpreter",
                     "actions": [BA + ":InvokeCodeInterpreter", BA + ":StartCodeInterpreterSession"],
                     "passed_to_service": "bedrock-agentcore.amazonaws.com",

@@ -16,7 +16,13 @@ from threatcode.formatters._utils import escape_md as _escape_md
 from threatcode.formatters._utils import escape_md_block, md_code_span
 from threatcode.formatters.coverage import gap_sentence
 from threatcode.formatters.severity_filter import SeverityFilter
-from threatcode.models.report import AgentBlastRadius, NotEvaluable, Reach, ThreatReport
+from threatcode.models.report import (
+    AgentBlastRadius,
+    NotEvaluable,
+    OwnNamedByKind,
+    Reach,
+    ThreatReport,
+)
 from threatcode.models.threat import (
     AttackPath,
     GrantEvidence,
@@ -381,6 +387,7 @@ def _blast_radius_section(
                     ),
                 )
             )
+        lines.extend(_grants_set_aside(agent))
         if agent.not_evaluable:
             lines.append(
                 "**Not evaluated in full.** What is listed for this agent is a lower bound."
@@ -390,13 +397,39 @@ def _blast_radius_section(
     return lines
 
 
+def _grants_set_aside(agent: AgentBlastRadius) -> list[str]:
+    """The grants of the agent's roles that only a service can use, one line each.
+
+    They are no reach and no finding (``AgentBlastRadius.set_aside``). A block with
+    none gets no line, so its report does not change.
+    """
+    if not agent.set_aside:
+        return []
+    lines = [
+        "**Not counted.** These statements allow a call only when the named service makes "
+        "it. A call the agent makes directly gets nothing from them; a service the agent "
+        "can drive may use them on the agent's behalf, and the scanner lists them and does "
+        "not follow that route. Each names actions that count for the capabilities shown:",
+        "",
+    ]
+    for entry in agent.set_aside:
+        sid = f" {_code(entry.sid)}" if entry.sid else ""
+        lines.append(
+            f"- Role {_code(entry.role)}, statement {entry.statement_index}{sid} of "
+            f"{_code(entry.policy)}: only through {_code(entry.service)}; it names actions "
+            f"that count for {', '.join(map(_code, entry.capabilities))}."
+        )
+    lines.append("")
+    return lines
+
+
 def _reach_cells(reach: Reach, shown: set[str]) -> tuple[str, ...]:
     if reach.threat_id:
         finding = _code(reach.threat_id, in_table=True)
         if reach.threat_id not in shown:
             finding += " (left out by a filter)"
     elif reach.own:
-        finding = "own resource"
+        finding = "own resource" + _own_named_by(reach)
     elif reach.certainty is ReachCertainty.UNKNOWN:
         finding = "unknown reach"
     else:
@@ -409,6 +442,18 @@ def _reach_cells(reach: Reach, shown: set[str]) -> tuple[str, ...]:
         str(reach.hops),
         finding,
     )
+
+
+def _own_named_by(reach: Reach) -> str:
+    """Why an own target is the agent's own, where only a literal value makes it so:
+    empty for a target the agent refers to (``Reach.own_named_by``)."""
+    reasons = [
+        f"environment variable {_code(named.name, in_table=True)}"
+        if named.by is OwnNamedByKind.ENVIRONMENT_VARIABLE
+        else "the container URI"
+        for named in reach.own_named_by
+    ]
+    return f", named by {' and '.join(reasons)}" if reasons else ""
 
 
 def _not_evaluated_section(entries: list[NotEvaluable]) -> list[str]:

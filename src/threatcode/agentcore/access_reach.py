@@ -53,7 +53,9 @@ from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Final
 
+from threatcode.agentcore import capabilities as catalog_data
 from threatcode.agentcore.access import (
+    OPEN_GATEWAY_CAPABILITY,
     ActionGroup,
     Capability,
     CapabilityCatalog,
@@ -72,15 +74,18 @@ from threatcode.agentcore.access import (
 from threatcode.agentcore.access_adapters import (
     AttachedPolicies,
     NodeArns,
+    PolicyEngines,
     arn_format_of,
     continued_by,
     cut_above,
     kind_of,
+    policy_engine_assumption,
     spelled,
     suffix_added,
     suffix_segment,
     while_it_exists,
 )
+from threatcode.agentcore.access_catalog import open_question
 from threatcode.agentcore.access_iam import (
     ASSUME_ROLE,
     GENERATED_SUFFIX_LENGTH,
@@ -99,12 +104,26 @@ from threatcode.agentcore.access_iam import (
     references_in,
     trusted_principals,
 )
-from threatcode.iam.match import Tri
-from threatcode.iam.policy import Known, OpaquePolicy, PolicyValue, Segment
+from threatcode.iam.match import Tri, any_of, match_action, negate
+from threatcode.iam.policy import (
+    Effect,
+    Known,
+    OpaquePolicy,
+    Policy,
+    PolicyValue,
+    Segment,
+    Statement,
+)
 from threatcode.iam.roles import RoleAssembly, RoleModel, RolePolicy
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode
-from threatcode.models.report import NotEvaluable, NotEvaluableKind, NotEvaluableReason
+from threatcode.ir.values import ValueState
+from threatcode.models.report import (
+    GrantSetAside,
+    NotEvaluable,
+    NotEvaluableKind,
+    NotEvaluableReason,
+)
 from threatcode.models.threat import (
     AssumptionKind,
     DenySetAside,
@@ -118,13 +137,21 @@ __all__ = [
     "Held",
     "RoleReach",
     "RoleReaches",
+    "DeniedAnswer",
+    "SecondPermission",
     "Unread",
     "UnreadKind",
     "WildcardHold",
     "external_kind",
+    "second_permission",
 ]
 
 _DETAIL_LENGTH: Final = 200
+# A bucket, and where its versioning is stated: in CloudFormation and in Terraform, and
+# the separate Terraform resource that may version any bucket
+_BUCKET_TYPE: Final = "aws_s3_bucket"
+_BUCKET_VERSIONING_TYPE: Final = "aws_s3_bucket_versioning"
+_BUCKET_VERSIONING_PATHS: Final = ("VersioningConfiguration", "versioning")
 _WILDCARD_KINDS: Final = (PatternKind.EVERYTHING, PatternKind.GLOB)
 # What can be confined to one node without being a reference to it: text, and a glob
 _CONFINABLE_KINDS: Final = (PatternKind.LITERAL, PatternKind.GLOB)
@@ -253,6 +280,124 @@ class _Answer:
 
 
 @dataclass(frozen=True)
+class SecondPermission:
+    """What an action needs beside its target, folded into how surely it counts.
+
+    ``certainty`` caps the action; ``assumptions`` are what it rests on beyond the
+    answers about the second permissions; ``beside`` are those answers, to cite beside
+    the grant and to count with their own certainty and open points.
+    ``second_permission`` is the one place that works it out, for path findings and
+    role-level findings alike.
+    """
+
+    certainty: ReachCertainty = ReachCertainty.DEFINITE
+    assumptions: tuple[PathAssumption, ...] = ()
+    beside: tuple[_Answer, ...] = ()
+
+    @property
+    def needed(self) -> bool:
+        """Whether the action needs a second permission at all."""
+        return self is not _NO_SECOND_PERMISSION
+
+
+_NO_SECOND_PERMISSION: Final = SecondPermission()
+
+
+@dataclass(frozen=True)
+class FurtherAnswer:
+    """The answer about one second permission of the catalog other than iam:PassRole.
+
+    ``without`` is the catalog's open point for a call without it
+    (``capabilities.FurtherAction.without``); ``answer`` is None where nothing allows it.
+    """
+
+    without: PathAssumption
+    answer: _Answer | None
+
+
+@dataclass(frozen=True)
+class DeniedAnswer:
+    """Whether a Deny of a deny-only further action takes the action it goes with away.
+
+    ``denied`` is the catalog's open point for a call where such a Deny may apply
+    (``capabilities.FurtherAction.denied``); ``admission`` is what
+    ``Questions.denied`` answers: ``YES`` where no Deny of it applies, ``NO`` where one
+    applies for certain, ``MAYBE`` naming each Deny that may apply.
+    """
+
+    denied: PathAssumption
+    admission: Admission
+
+
+def second_permission(
+    group: ActionGroup | None,
+    action: str,
+    passed: _Answer | None,
+    further: Sequence[FurtherAnswer] = (),
+    denied: Sequence[DeniedAnswer] = (),
+) -> SecondPermission | None:
+    """How an action of a group counts once the permissions it needs beside it are in.
+
+    An update that always names a role (``ActionGroup.with_pass_role``) counts as the
+    evaluator says of it only with ``iam:PassRole`` for certain on the role it names
+    (``passed``). Otherwise it counts under the catalog's open point
+    (``ActionGroup.without_pass_role``), conditional at most; where iam:PassRole is
+    allowed only conditionally, that answer is cited beside the grant and what it rests
+    on is added. None when the catalog lets such an update count only with the
+    permission and it is not there for certain.
+
+    Each further action the service reference lists for the action's operation and no
+    fact shows to be needed by some requests only (``capabilities.FURTHER_ACTIONS``)
+    is handled the same way, one ``FurtherAnswer`` each: certain only where the role
+    holds it for certain, else conditional under its open point, with an answer that
+    allows it on some resources cited beside. An action that needs nothing beside it
+    counts as it is.
+
+    Each further action a fact shows to be needed by no request whose explicit Deny
+    still stops the action (``capabilities.FurtherKind.DENY_ONLY``) is one
+    ``DeniedAnswer``: where a Deny of it applies for certain the action gives nothing
+    (None), where one may apply the action counts conditionally, resting on each Deny
+    named and on the catalog's open point, and where none does it changes nothing.
+
+    ``passed`` and ``further`` are about the role the target runs as and the target
+    for a path finding, and about every role and every resource of the kind for a
+    role-level finding, which has no one target (``RoleReaches._pass_any_role``): the
+    same answers in give the same fold out.
+
+    ``group`` is None for an action asked beside the target (``Elsewhere``: a create
+    action, ``ecr:GetAuthorizationToken``), which names no role; its further actions
+    are folded the same way (``RoleReaches._way``).
+    """
+    needs_role = group is not None and action in group.with_pass_role
+    if any(item.admission.answer is Tri.NO for item in denied):
+        return None
+    taking = [item for item in denied if item.admission.answer is not Tri.YES]
+    if not needs_role and not further and not taking:
+        return _NO_SECOND_PERMISSION
+    certainty = ReachCertainty.DEFINITE
+    assumptions: list[PathAssumption] = []
+    for item in taking:
+        certainty = ReachCertainty.CONDITIONAL
+        assumptions.extend((*item.admission.because, item.denied))
+    beside: list[_Answer] = []
+    asked: list[tuple[PathAssumption | None, _Answer | None]] = []
+    if needs_role and group is not None:
+        asked.append((group.without_pass_role, passed))
+    asked.extend((item.without, item.answer) for item in further)
+    for without, answer in asked:
+        if answer is not None and answer.certainty is ReachCertainty.DEFINITE:
+            beside.append(answer)
+            continue
+        if without is None:
+            return None
+        certainty = ReachCertainty.CONDITIONAL
+        assumptions.append(without)
+        if answer is not None and answer.certainty is not ReachCertainty.UNKNOWN:
+            beside.append(answer)
+    return SecondPermission(certainty, tuple(assumptions), tuple(beside))
+
+
+@dataclass(frozen=True)
 class _Form:
     """The ARN of a resource the input does not name, in one place a capability asks on.
 
@@ -328,6 +473,8 @@ class _Asked:
         self._answers: dict[tuple[str, str, str, bool], _Answer | None] = {}
         self._elsewhere: dict[tuple[str, PolicyValue, bool], _Answer | None] = {}
         self._admitted: dict[tuple[str, str], Admission] = {}
+        self._denied: dict[tuple[str, str, str, bool], Admission] = {}
+        self._denied_elsewhere: dict[tuple[str, PolicyValue], Admission] = {}
         # The literal patterns that matched a node: they name that node, not something
         # the input does not create
         self.named: set[str] = set()
@@ -451,6 +598,47 @@ class _Asked:
                 maybe=[(found.policy, found.why) for found in policies.maybe_on(target.address)],
             )
             self._admitted[key] = found
+        return found
+
+    def denied(
+        self, action: str, target: Target, where: _Where, policies: AttachedPolicies | None
+    ) -> Admission:
+        """Whether a Deny takes ``action`` away on one place of ``target`` (``Questions.denied``).
+
+        With ``policies``, the resource policies of the node target are asked as well.
+        """
+        key = (action, target.address, where.key, policies is not None)
+        found = self._denied.get(key)
+        if found is None:
+            attached: tuple[RolePolicy, ...] = ()
+            maybe: list[tuple[RolePolicy, PathAssumption]] = []
+            pin = None
+            if policies is not None:
+                attached = policies.of(target.address)
+                maybe = [(item.policy, item.why) for item in policies.maybe_on(target.address)]
+                pin = CallerPin(policies.pin_operators, policies.pin_key)
+            found = self.questions.denied(
+                self.role,
+                action,
+                where.resource,
+                self.budget,
+                node=where.node,
+                parents=where.parents,
+                under=where.under,
+                policies=attached,
+                pin=pin,
+                maybe=maybe,
+            )
+            self._denied[key] = found
+        return found
+
+    def denied_elsewhere(self, action: str, resource: PolicyValue) -> Admission:
+        """Whether a Deny takes ``action`` away on a resource that is no target."""
+        key = (action, resource)
+        found = self._denied_elsewhere.get(key)
+        if found is None:
+            found = self.questions.denied(self.role, action, resource, self.budget)
+            self._denied_elsewhere[key] = found
         return found
 
     def _best(
@@ -588,6 +776,8 @@ class RoleReaches:
         policies: AttachedPolicies | None = None,
     ) -> None:
         self._nodes: dict[str, InfraNode] = graph.nodes
+        # Whether the input holds a separate bucket versioning resource; worked out once
+        self._versioning_resources: bool | None = None
         self._roles = roles
         self._capabilities = tuple(catalog.capabilities())
         self._arns = arns
@@ -605,6 +795,17 @@ class RoleReaches:
         self._trust_unread: list[str] = []
         self._forms_of: dict[tuple[str, str], tuple[_Form, ...] | None] = {}
         self._reach: dict[str, RoleReach] = {}
+        self._aside: dict[str, tuple[GrantSetAside, ...]] = {}
+        # The policies of each policy engine, read once, and the answer for each gateway
+        self._engines: PolicyEngines | None = None
+        self._engine_of: dict[str, PathAssumption | None] = {}
+        # Why iam:PassRole is not certain on some role of the input, by asking role
+        self._taken: dict[str, tuple[PathAssumption, ...]] = {}
+        # Every action a capability counts, on its targets and beside them, for telling
+        # what a statement that was set aside would have given
+        self._counted: tuple[tuple[str, frozenset[str]], ...] = tuple(
+            (capability.id, _counted_actions(capability)) for capability in self._capabilities
+        )
 
     def of(self, role: RoleModel) -> RoleReach:
         """What ``role`` holds. Never raises: a failure is a gap of the reach."""
@@ -612,6 +813,43 @@ class RoleReaches:
         if found is None:
             found = self._evaluate(role)
             self._reach[role.address] = found
+        return found
+
+    def set_aside(self, role: RoleModel) -> tuple[GrantSetAside, ...]:
+        """The Allow statements of ``role`` that allow a call only when a service makes it.
+
+        The ones ``Questions.set_aside`` names, each with the capabilities for which it
+        allows at least one action the capability counts, on its targets or beside
+        them, where the action element may match (``Tri.MAYBE`` counts: a grant that
+        was read is not hidden because a value of it is unknown). A statement that
+        allows no such action is left out. Sorted by policy label and position.
+        """
+        found = self._aside.get(role.address)
+        if found is None:
+            listed: list[GrantSetAside] = []
+            for aside in self._questions.set_aside(role):
+                statement = _statement_at(role, aside.policy, aside.statement_index)
+                given = tuple(
+                    sorted(
+                        capability
+                        for capability, actions in self._counted
+                        if any(_acts(statement, action) for action in actions)
+                    )
+                )
+                if given:
+                    listed.append(
+                        GrantSetAside(
+                            role=aside.role,
+                            policy=aside.policy,
+                            statement_index=aside.statement_index,
+                            service=aside.service,
+                            capabilities=given,
+                            text=aside.text,
+                            sid=aside.sid,
+                        )
+                    )
+            found = tuple(sorted(listed, key=lambda entry: (entry.policy, entry.statement_index)))
+            self._aside[role.address] = found
         return found
 
     # -- one role ---------------------------------------------------------------------------
@@ -677,12 +915,21 @@ class RoleReaches:
         return best
 
     def _way(self, asked: _Asked, way: Sequence[Elsewhere]) -> _Side | None:
-        """None when something the way needs elsewhere is not allowed."""
+        """None when something the way needs elsewhere is not allowed.
+
+        Each action counts as ``second_permission`` folds it with the further actions
+        the catalog records for it (``capabilities.FURTHER_ACTIONS``), as an action
+        asked on the target does: a create is certain only where the role holds each
+        of them for certain. Of the actions of a requirement the surest counts; of
+        equally sure ones, one that needs nothing beside it, then by scope as
+        ``_rank`` orders, then the first in the catalog's order.
+        """
         certainties: list[ReachCertainty] = []
         evidence: list[GrantEvidence | None] = []
         assumptions: list[PathAssumption] = []
         for requirement in way:
             best: list[_Answer] | None = None
+            best_rank: tuple[int, bool, int] | None = None
             for action in requirement.any_of:
                 answers: list[_Answer] = []
                 for resource in requirement.resources:
@@ -691,8 +938,39 @@ class RoleReaches:
                         break
                     answers.append(answer)
                 else:
-                    if best is None or _rank(answers) > _rank(best):
-                        best = answers
+                    further = [
+                        FurtherAnswer(
+                            open_question(item.without),
+                            self._further_beside(asked, item, requirement.resources),
+                        )
+                        for item in catalog_data.second_permissions(action)
+                    ]
+                    denied = [
+                        DeniedAnswer(
+                            open_question(item.denied),
+                            self._as_far_as_known(
+                                item,
+                                None,
+                                _taken_together(
+                                    asked.denied_elsewhere(item.further, resource)
+                                    for resource in requirement.resources
+                                ),
+                            ),
+                        )
+                        for item in catalog_data.denying_actions(action)
+                    ]
+                    folded = second_permission(None, action, None, further, denied)
+                    if folded is None:
+                        continue
+                    for assumption in folded.assumptions:
+                        answers[0] = answers[0].under(assumption)
+                    # The answers about the further actions count for certainty, not
+                    # for the scope of the grant (``_scope``)
+                    found = [*answers, *folded.beside]
+                    certainty, width = _rank(found)
+                    rank = (certainty, not folded.needed, width)
+                    if best_rank is None or rank > best_rank:
+                        best, best_rank = found, rank
             if best is None:
                 return None
             certainties.extend(answer.certainty for answer in best)
@@ -851,7 +1129,26 @@ class RoleReaches:
             if state is Tri.MAYBE:
                 certainty = ReachCertainty.CONDITIONAL
                 assumptions.append(PathAssumption(AssumptionKind.GATE, target.address, text))
+        if capability.id == OPEN_GATEWAY_CAPABILITY and target.kind is TargetKind.NODE:
+            # A call through a gateway also passes its policy engine, whose Cedar
+            # policies are not evaluated
+            engine = self.engine_assumption(target.address)
+            if engine is not None:
+                certainty = ReachCertainty.CONDITIONAL
+                assumptions.append(engine)
         return certainty, tuple(assumptions)
+
+    def engine_assumption(self, gateway: str) -> PathAssumption | None:
+        """``policy_engine_assumption`` for one gateway of the graph, the policies indexed
+        once per analysis and the answer kept per gateway. The hop that invokes a gateway
+        and the hop an open gateway forwards both ask here."""
+        if gateway not in self._engine_of:
+            if self._engines is None:
+                self._engines = PolicyEngines.of(self._nodes)
+            self._engine_of[gateway] = policy_engine_assumption(
+                self._nodes[gateway], self._nodes, self._engines
+            )
+        return self._engine_of[gateway]
 
     def _wheres(
         self, capability: Capability, target: Target, literal: PolicyValue | None
@@ -930,14 +1227,40 @@ class RoleReaches:
             answers.append(answer)
         if not answers:
             return None
-        if action in group.with_pass_role:
-            passed = self._pass_role(asked, target)
-            if passed is not None and passed.certainty is not ReachCertainty.UNKNOWN:
-                answers.append(passed)
-            elif group.without_pass_role is None:
-                return None
-            else:
-                answers[0] = answers[0].under(group.without_pass_role)
+        passed = self._pass_role(asked, target) if action in group.with_pass_role else None
+        further = [
+            FurtherAnswer(
+                open_question(item.without),
+                self._further_on(asked, capability, item, target, wheres, arn),
+            )
+            for item in catalog_data.second_permissions(action)
+        ]
+        resource_policies = (
+            self._policies
+            if Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER in capability.gates
+            and target.kind is TargetKind.NODE
+            else None
+        )
+        denied = [
+            DeniedAnswer(
+                open_question(item.denied),
+                self._as_far_as_known(
+                    item,
+                    target,
+                    _taken_together(
+                        asked.denied(item.further, target, where, resource_policies)
+                        for where in wheres
+                    ),
+                ),
+            )
+            for item in catalog_data.denying_actions(action)
+        ]
+        folded = second_permission(group, action, passed, further, denied)
+        if folded is None:
+            return None
+        for assumption in folded.assumptions:
+            answers[0] = answers[0].under(assumption)
+        answers.extend(folded.beside)
         if (
             Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER in capability.gates
             and target.kind is TargetKind.NODE
@@ -986,6 +1309,91 @@ class RoleReaches:
         weakest = min(found, key=lambda answer: answer.certainty.rank)
         resting = tuple(dict.fromkeys(entry for answer in found for entry in answer.assumptions))
         return replace(weakest, assumptions=resting, beside=True)
+
+    def _further_on(
+        self,
+        asked: _Asked,
+        capability: Capability,
+        further: catalog_data.FurtherAction,
+        target: Target,
+        wheres: Sequence[_Where],
+        arn: PolicyValue | None,
+    ) -> _Answer | None:
+        """A second permission of the catalog, for a path: where it is asked beside the action.
+
+        On the target's places as the action is asked there (``AskedOn.THE_TARGET``), the
+        role the target is, for ``sts:AssumeRole``, with its trust policy; on ``*``; or on
+        a resource of its own type that the input does not name. On the target, the
+        resource policy of a target that can carry one has to admit it as well, as it
+        has to admit the action. None where it is not allowed. The answer is about
+        another permission than the target's: ``beside``.
+        """
+        if further.asked_on is not catalog_data.AskedOn.THE_TARGET:
+            return self._further_elsewhere(asked, further)
+        # A further action of sts:AssumeRole is asked of the trust policy as well
+        assumed = self._roles.get(target.address) if _is_assume(further.action) else None
+        found: list[_Answer] = []
+        for where in wheres:
+            answer = asked.on(further.further, target, where, arn=arn, assumed_role=assumed)
+            if answer is None:
+                return None
+            found.append(answer)
+        if not found:
+            return None
+        weakest = min(found, key=lambda answer: answer.certainty.rank)
+        resting = tuple(dict.fromkeys(entry for answer in found for entry in answer.assumptions))
+        answer = replace(weakest, assumptions=resting, beside=True)
+        if (
+            Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER in capability.gates
+            and target.kind is TargetKind.NODE
+        ):
+            admitted = asked.admitted(further.further, target, wheres[0], self._policies)
+            if admitted.answer is Tri.NO:
+                return None
+            if admitted.answer is Tri.MAYBE:
+                for because in admitted.because:
+                    answer = answer.under(because)
+        return answer
+
+    def _further_beside(
+        self,
+        asked: _Asked,
+        further: catalog_data.FurtherAction,
+        resources: Sequence[PolicyValue],
+    ) -> _Answer | None:
+        """A second permission of an action asked beside the target (``Elsewhere``).
+
+        Where it is asked on the target, on the resources the action itself is asked on
+        (for a create, the ARN of what it makes), the weakest answer of them; elsewhere
+        as for a path (``_further_elsewhere``). None where it is not allowed.
+        """
+        if further.asked_on is not catalog_data.AskedOn.THE_TARGET:
+            return self._further_elsewhere(asked, further)
+        found: list[_Answer] = []
+        for resource in resources:
+            answer = asked.elsewhere(further.further, resource)
+            if answer is None:
+                return None
+            found.append(answer)
+        if not found:
+            return None
+        weakest = min(found, key=lambda answer: answer.certainty.rank)
+        resting = tuple(dict.fromkeys(entry for answer in found for entry in answer.assumptions))
+        return replace(weakest, assumptions=resting, beside=True)
+
+    def _further_elsewhere(
+        self, asked: _Asked, further: catalog_data.FurtherAction
+    ) -> _Answer | None:
+        """A second permission asked on ``*`` or on a resource of its own type, unnamed."""
+        if further.asked_on is catalog_data.AskedOn.ANY_RESOURCE:
+            resource = PolicyValue.of("*")
+        else:
+            try:
+                resource = spelled(arn_format_of(further.resource_type))
+            except LookupError:
+                return None
+        answer = asked.elsewhere(further.further, resource)
+        return replace(answer, beside=True) if answer is not None else None
 
     def _on(
         self,
@@ -1131,7 +1539,9 @@ class RoleReaches:
                 # A resource of another type: an action of the capability lists it and
                 # acts on something else
                 continue
-            target = Target(external_target_id(named, text), TargetKind.EXTERNAL, named)
+            target = Target(
+                external_target_id(named, text), TargetKind.EXTERNAL, named, literal[text]
+            )
             found = self._on(asked, capability, target, side, literal[text])
             if found is None:
                 continue
@@ -1248,18 +1658,25 @@ class RoleReaches:
     ) -> WildcardHold | None:
         """The capability held through wildcard grants on every action it needs, if it is.
 
-        For one of its kinds: the surest. A group of actions is held by a wildcard when
+        For one of its kinds: the surest, and of equally sure ones the first whose cited
+        actions need no permission beside them. A group of actions is held by a wildcard when
         statements that are not confined to named resources allow one of its actions in
         every place the capability asks on, on resources of that kind (``_unscoped``).
         """
         if side.certainty is ReachCertainty.UNKNOWN:
             return None
-        best: WildcardHold | None = None
+        best: tuple[tuple[int, bool], WildcardHold] | None = None
         for kind in kinds:
             found = self._wildcard_on(asked, capability, kind, side)
-            if found is not None and (best is None or found.certainty.rank > best.certainty.rank):
-                best = found
-        return best
+            if found is None:
+                continue
+            hold, seconded = found
+            # The surest; of equally sure ones, one whose cited action needs nothing
+            # beside it, then the first kind
+            rank = (hold.certainty.rank, not seconded)
+            if best is None or rank > best[0]:
+                best = (rank, hold)
+        return best[1] if best is not None else None
 
     def _forms(self, capability: Capability, kind: str) -> tuple[_Form, ...] | None:
         """The ARN of a resource of a kind the input does not name, in each place asked on.
@@ -1412,22 +1829,33 @@ class RoleReaches:
 
     def _wildcard_on(
         self, asked: _Asked, capability: Capability, kind: str, side: _Side
-    ) -> WildcardHold | None:
+    ) -> tuple[WildcardHold, bool] | None:
         """The wildcard hold of a capability on one kind, with everything it rests on.
 
         What makes the hold conditional beyond its statements is named, each by the
         assumption the catalog words for it: a scoped grant of an action without a
-        resource type, an update that names a role without a wildcard to pass it, a
-        kind of target no source settles, and what the capability needs beside its
-        target. A conditional hold that names nothing cannot leave here.
+        resource type, an update that names a role without iam:PassRole for certain on
+        every role (``second_permission``, with the iam:PassRole statement cited beside
+        the grant where there is one), a kind of target no source settles, and what the
+        capability needs beside its target. A conditional hold that names nothing cannot
+        leave here. The second element says whether an action it cites needs a
+        permission beside it.
         """
         forms = self._forms(capability, kind)
         certainties: list[ReachCertainty] = [side.certainty]
         evidence: list[GrantEvidence | None] = []
         resting: list[PathAssumption] = list(side.assumptions)
+        # Whether an action the hold cites needs a permission beside it
+        seconded = False
         for group in capability.needs(kind):
             chosen: (
-                tuple[ReachCertainty, tuple[GrantEvidence, ...], tuple[PathAssumption, ...]] | None
+                tuple[
+                    tuple[int, bool],
+                    ReachCertainty,
+                    tuple[GrantEvidence, ...],
+                    tuple[PathAssumption, ...],
+                ]
+                | None
             ) = None
             for action in asked.allows(group):
                 found = self._unscoped(asked, action, forms)
@@ -1440,23 +1868,43 @@ class RoleReaches:
                 ):
                     # A scoped grant of an action without a resource type
                     reasons.append(group.unlisted)
-                if (
-                    action in group.with_pass_role
-                    and self._unscoped(asked, PASS_ROLE, _role_forms()) is None
-                ):
-                    # An update that names a role, without a wildcard to pass it
-                    if group.without_pass_role is None:
-                        continue
-                    reasons.append(group.without_pass_role)
+                # An update that names a role: on whichever role, since the finding has
+                # no one target, folded in as for a path (``second_permission``)
+                passed = self._pass_any_role(asked) if action in group.with_pass_role else None
+                further = [
+                    FurtherAnswer(
+                        open_question(item.without), self._further_anywhere(asked, item, forms)
+                    )
+                    for item in catalog_data.second_permissions(action)
+                ]
+                denied = [
+                    DeniedAnswer(
+                        open_question(item.denied), self._denied_anywhere(asked, item, forms)
+                    )
+                    for item in catalog_data.denying_actions(action)
+                ]
+                folded = second_permission(group, action, passed, further, denied)
+                if folded is None:
+                    continue
+                reasons.extend(folded.assumptions)
+                certainty = weakest_certainty((certainty, folded.certainty))
+                for beside in folded.beside:
+                    cited_as = _unique((*cited_as, beside.evidence))
+                    reasons.extend(beside.assumptions)
+                    certainty = weakest_certainty((certainty, beside.certainty))
                 if reasons:
                     certainty = weakest_certainty((certainty, ReachCertainty.CONDITIONAL))
-                if chosen is None or certainty.rank > chosen[0].rank:
-                    chosen = (certainty, cited_as, tuple(reasons))
+                # The surest action; of equally sure ones, one that needs nothing beside
+                # it, then the first in the catalog's order
+                rank = (certainty.rank, not folded.needed)
+                if chosen is None or rank > chosen[0]:
+                    chosen = (rank, certainty, cited_as, tuple(reasons))
             if chosen is None:
                 return None
-            certainties.append(chosen[0])
-            evidence.extend(chosen[1])
-            resting.extend(chosen[2])
+            seconded = seconded or not chosen[0][1]
+            certainties.append(chosen[1])
+            evidence.extend(chosen[2])
+            resting.extend(chosen[3])
         open_point = capability.assumed(kind)
         if open_point is not None:
             certainties.append(ReachCertainty.CONDITIONAL)
@@ -1466,10 +1914,192 @@ class RoleReaches:
         certainty = _weakest(certainties)
         cited = _unique((*evidence, *side.evidence))
         if certainty is not ReachCertainty.CONDITIONAL:
-            return WildcardHold(capability.id, certainty, cited)
+            return WildcardHold(capability.id, certainty, cited), seconded
         if not resting and not any(entry.assumptions for entry in cited):
             resting.append(_NOT_FOR_CERTAIN)
-        return WildcardHold(capability.id, certainty, cited, tuple(dict.fromkeys(resting)))
+        hold = WildcardHold(capability.id, certainty, cited, tuple(dict.fromkeys(resting)))
+        return hold, seconded
+
+    def _pass_any_role(self, asked: _Asked) -> _Answer | None:
+        """``iam:PassRole`` for a role-level finding, which has no one target: on any role.
+
+        The role an update names is the role of the target it changes, and a role-level
+        finding has no one target, so the permission counts for certain only where it
+        holds for certain on every role: the evaluator's answer for the ARN of a role
+        the input does not name (``_role_forms``) is definite, which a pattern that
+        covers every role with no condition and nothing unresolved gives. Where it is
+        not, the statement through which the role holds the permission on roles it does
+        not name (``_unscoped``) is the answer, conditional at most and with what it
+        rests on; a pattern on some names only (``role/*BedrockAgentCore*``) does not
+        show that the target's role is among them. None when no statement allows it on
+        a role the input does not name.
+        """
+        forms = _role_forms()
+        if forms is None:
+            return None
+        every = asked.elsewhere(PASS_ROLE, forms[0].arn)
+        if every is not None and every.certainty is ReachCertainty.DEFINITE:
+            taken = self._pass_role_taken(asked)
+            if not taken:
+                return replace(every, beside=True)
+            # Allowed for certain on a role the input does not name, and not on one it
+            # does: conditional, with what takes it away there
+            return replace(
+                every,
+                certainty=ReachCertainty.CONDITIONAL,
+                assumptions=tuple(dict.fromkeys((*every.assumptions, *taken))),
+                beside=True,
+            )
+        found = self._unscoped(asked, PASS_ROLE, forms)
+        if found is None:
+            return None
+        certainty, cited_as, _, undecided = found
+        return _Answer(
+            PASS_ROLE,
+            weakest_certainty((certainty, ReachCertainty.CONDITIONAL)),
+            GrantScope.UNSCOPED,
+            cited_as[0] if cited_as else None,
+            assumptions=undecided,
+            beside=True,
+        )
+
+    def _as_far_as_known(
+        self, further: catalog_data.FurtherAction, target: Target | None, found: Admission
+    ) -> Admission:
+        """A Deny that applies for certain, as far as the requests it is known to stop go.
+
+        AWS's sentence on a Deny of ``s3:DeleteObjectVersion`` is about unversioned
+        objects (``catalog_data.DenyStops.UNVERSIONED_OBJECTS``): on a bucket the input
+        does not show to be unversioned, and where there is no one bucket, such a Deny
+        makes the delete conditional, naming it and the open point
+        ``FurtherAction.versioned``, and takes nothing away.
+        """
+        if found.answer is not Tri.NO or further.stops is catalog_data.DenyStops.EVERY:
+            return found
+        if target is not None and target.kind is TargetKind.NODE:
+            if self._shows_unversioned(target.address):
+                return found
+        return Admission(Tri.MAYBE, (*found.because, open_question(further.versioned)))
+
+    def _shows_unversioned(self, address: str) -> bool:
+        """Whether the input shows the bucket at ``address`` to have never been versioned.
+
+        Only a bucket whose versioning is absent, which the input positively shows
+        (``ValueState.ABSENT``), in an input with no separate versioning resource that
+        may name it. A Terraform plan reads the bucket's ``versioning`` from the
+        provider, unknown until apply, and a suspended bucket was versioned once.
+        """
+        node = self._nodes.get(address)
+        if node is None or node.resource_type != _BUCKET_TYPE:
+            return False
+        if self._versioning_resources is None:
+            self._versioning_resources = any(
+                other.resource_type == _BUCKET_VERSIONING_TYPE for other in self._nodes.values()
+            )
+        if self._versioning_resources:
+            return False
+        return all(
+            node.attribute_state(path) is ValueState.ABSENT for path in _BUCKET_VERSIONING_PATHS
+        )
+
+    def _denied_anywhere(
+        self, asked: _Asked, further: catalog_data.FurtherAction, forms: Sequence[_Form] | None
+    ) -> Admission:
+        """Whether a Deny of a deny-only further action applies, for a role-level finding.
+
+        Asked on the ARN forms of the kind (``_forms``), as the action itself is. A kind
+        with no ARN form has no resource to ask on: a Deny of the further action, or a
+        permissions boundary, of the role may then apply (``_may_take_away``).
+        """
+        if forms is None:
+            if not _may_take_away(asked.role, further.further):
+                return Admission(Tri.YES)
+            return Admission(
+                Tri.MAYBE,
+                (
+                    PathAssumption(
+                        AssumptionKind.LIMITED_BY,
+                        asked.role.address,
+                        f"The policies of the role may deny {further.further}.",
+                    ),
+                ),
+            )
+        return self._as_far_as_known(
+            further,
+            None,
+            _taken_together(asked.denied_elsewhere(further.further, form.arn) for form in forms),
+        )
+
+    def _further_anywhere(
+        self, asked: _Asked, further: catalog_data.FurtherAction, forms: Sequence[_Form] | None
+    ) -> _Answer | None:
+        """A second permission of the catalog, for a role-level finding: on any resource.
+
+        On the ARN forms of the kind (``_forms``) where it is asked on the target, through
+        the statement that grants it on all of them (``_unscoped``), as the action itself
+        is; elsewhere as for a path (``_further_elsewhere``). None where it is not allowed.
+        """
+        if further.asked_on is not catalog_data.AskedOn.THE_TARGET:
+            return self._further_elsewhere(asked, further)
+        found = self._unscoped(asked, further.further, forms)
+        if found is None:
+            return None
+        certainty, cited_as, _, undecided = found
+        return _Answer(
+            further.further,
+            certainty,
+            GrantScope.UNSCOPED,
+            cited_as[0] if cited_as else None,
+            assumptions=undecided,
+            beside=True,
+        )
+
+    def _pass_role_taken(self, asked: _Asked) -> tuple[PathAssumption, ...]:
+        """Why ``iam:PassRole`` is not certain on some role of the input; empty when it is.
+
+        Asked only once the permission is certain on a role the input does not name
+        (``_pass_any_role``): a pattern that covers every role then covers each role of
+        the input as well, and only a Deny or the permissions boundary can take it away
+        there. A role with neither is not asked about each role. Otherwise each role of
+        the input is asked about, as a path asks about the role its target runs as
+        (``_pass_role``): a Deny that applies for certain is named by
+        ``Questions.denied_by``, one that may apply by what the answer rests on.
+        """
+        role = asked.role
+        if role.address in self._taken:
+            return self._taken[role.address]
+        found: list[PathAssumption] = []
+        if _may_take_away(role, PASS_ROLE):
+            for other in self._roles.roles:
+                other_target = Target(other.address, TargetKind.NODE, _ROLE_KIND)
+                parents = self._parents_of(other.address)
+                where = _Where("", other.arn, other.address, parents)
+                answer = asked.on(PASS_ROLE, other_target, where)
+                if answer is None:
+                    denied = self._questions.denied_by(
+                        role,
+                        PASS_ROLE,
+                        other.arn,
+                        asked.budget,
+                        node=other.address,
+                        parents=parents,
+                    )
+                    found.extend(
+                        denied
+                        or (
+                            PathAssumption(
+                                AssumptionKind.LIMITED_BY,
+                                other.address,
+                                f"{PASS_ROLE} is not allowed on {other.address}.",
+                            ),
+                        )
+                    )
+                elif answer.certainty is not ReachCertainty.DEFINITE:
+                    stated = answer.evidence.assumptions if answer.evidence is not None else ()
+                    found.extend((*stated, *answer.assumptions))
+        taken = tuple(dict.fromkeys(found))
+        self._taken[role.address] = taken
+        return taken
 
 
 # What a conditional hold rests on when nothing else names it. Every way a hold becomes
@@ -1485,7 +2115,47 @@ _NOT_FOR_CERTAIN: Final = PathAssumption(
 # read under (``access_adapters.suffix_segment``): no node of the input has it
 _OUTSIDE: Final = "<outside the input>"
 
+
 _ROLE_FORMS: list[tuple[_Form, ...] | None] = []
+
+
+def _taken_together(answers: Iterable[Admission]) -> Admission:
+    """The answers about a Deny on several places, as one: ``NO`` if any is, ``MAYBE`` if any
+    is, with all they rest on, else ``YES``."""
+    because: list[PathAssumption] = []
+    maybe = False
+    for answer in answers:
+        if answer.answer is Tri.NO:
+            return answer
+        if answer.answer is Tri.MAYBE:
+            maybe = True
+            because.extend(answer.because)
+    if not maybe:
+        return Admission(Tri.YES)
+    return Admission(Tri.MAYBE, tuple(dict.fromkeys(because)))
+
+
+def _may_take_away(role: RoleModel, action: str) -> bool:
+    """Whether a policy of ``role`` may take ``action`` away: a Deny of it, or a boundary.
+
+    A Deny statement counts when its action element may apply to ``action`` (``_acts``:
+    a wildcard, or a ``NotAction`` that does not leave it out), in any way the
+    conditions of the template can fall. Over-approximate by design: True sends
+    ``_pass_role_taken`` to ask about each role. A policy that could not be read and
+    may deny already keeps the answer on a role the input does not name from being
+    definite, so it never gets here.
+    """
+    if role.boundary is not None:
+        return True
+    return any(
+        isinstance(document, Policy)
+        and any(
+            statement.effect is Effect.DENY and _acts(statement, action)
+            for statement in document.statements
+        )
+        for policy in role.identity
+        for document in (policy.document, *policy.alternatives)
+    )
 
 
 def _role_forms() -> tuple[_Form, ...] | None:
@@ -1562,3 +2232,39 @@ def _anchors(listed: Sequence[Cited], questions: Questions) -> set[str] | None:
             else:
                 named.update(references_in(pattern))
     return named
+
+
+def _counted_actions(capability: Capability) -> frozenset[str]:
+    """Every action ``capability`` counts: of its groups on every kind, and of its ways."""
+    on_targets = (
+        action
+        for kind in capability.target_kinds
+        for group in capability.needs(kind)
+        for action in group.actions
+    )
+    beside = (action for way in capability.ways for need in way for action in need.any_of)
+    return frozenset((*on_targets, *beside))
+
+
+def _statement_at(role: RoleModel, label: str, index: int) -> Statement:
+    """The statement at ``index`` of the identity policy ``label`` of ``role``.
+
+    ``Questions.set_aside`` names a statement by the label of its policy and its
+    position in the document as the input gives it, which is the document the role
+    holds.
+    """
+    policy = role.policy(label)
+    if policy is None or not isinstance(policy.document, Policy):
+        raise LookupError(f"role {role.address!r} has no readable policy {label!r}")
+    statements = policy.document.statements
+    if not 0 <= index < len(statements):
+        raise LookupError(f"policy {label!r} of {role.address!r} has no statement {index}")
+    return statements[index]
+
+
+def _acts(statement: Statement, action: str) -> bool:
+    """Whether the action element of ``statement`` may apply to ``action``."""
+    matched = any_of(match_action(pattern, action) for pattern in statement.actions)
+    if statement.not_action:
+        matched = negate(matched)
+    return matched is not Tri.NO

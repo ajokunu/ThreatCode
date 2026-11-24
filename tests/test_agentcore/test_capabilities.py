@@ -55,7 +55,7 @@ EXPECTED: dict[str, tuple[str, tuple[Gate, ...], str]] = {
     "vault.read": ("access", (), "high"),
     "gateway.invoke": ("influence", (IAM_AUTH, ADMITS), "medium"),
     "control.tamper": ("influence", (Gate.TARGET_IS_NOT_OWN, ADMITS), "high"),
-    "control.self_modify": ("influence", (Gate.TARGET_IS_OWN, ADMITS), "medium"),
+    "control.self_modify": ("influence", (Gate.TARGET_IS_OWN,), "medium"),
     "iam.pass_role_create.runtime": ("assume", (TRUSTS_SERVICE,), "high"),
     "iam.pass_role_create.harness": ("assume", (TRUSTS_SERVICE,), "high"),
     "iam.pass_role_create.code_interpreter": ("assume", (TRUSTS_SERVICE,), "high"),
@@ -125,7 +125,13 @@ class TestTheCatalogIsSound:
             f"assumption {item.id}" for item in ASSUMED
         ]
         gates_with_facts = [gate for gate, info in GATES.items() if info.facts]
-        assert len(names) == len(CAPABILITIES) + len(ASSUMED) + len(gates_with_facts)
+        exceptions = [item for item in capabilities.FURTHER_ACTIONS if not item.second]
+        assert [n for n in names if n.startswith("further action ")] == [
+            f"further action {item.further} of {item.action}" for item in exceptions
+        ]
+        assert len(names) == (
+            len(CAPABILITIES) + len(ASSUMED) + len(gates_with_facts) + len(exceptions)
+        )
         assert len(gates_with_facts) == 5
 
     def test_the_capabilities_their_hops_gates_and_severities(self) -> None:
@@ -271,12 +277,31 @@ class TestActionSets:
         assert "aws.runtime.endpoint-authorization" in item.facts
 
     def test_memory_reads_and_writes_are_the_actions_the_registry_names(self) -> None:
-        claim = facts.fact("iam.agentcore.memory-actions").claim
-        reads = re.findall(r"[A-Z][A-Za-z]+", claim.split("written with")[0])
-        reads = [name for name in reads if name != "Memory"]
-        assert list(_names(capabilities.capability("memory.read").needs[0])) == reads
+        """Read from the fact's checks, which the validators hold to the service reference.
+
+        The data-plane actions the fact checks as no writes are the reads; the two list
+        actions among them return identifiers, not content, and are not counted (review
+        Q2, finding 3: the claim once said that they read memory content).
+        """
+        fact = facts.fact("iam.agentcore.memory-actions")
+        annotated = {
+            str(check.get("action")).split(":", 1)[1]: tuple(check.get("annotations") or ())
+            for check in fact.checks
+            if check.kind == "iam-action"
+        }
+        reads = [
+            name
+            for name, marks in annotated.items()
+            if "IsDataPlane" in marks and "IsWrite" not in marks
+        ]
+        listed = ("ListSessions", "ListActors")
+        assert set(listed) <= set(reads)
+        assert "content" not in fact.claim
+        counted = [name for name in reads if name not in listed]
+        assert sorted(_names(capabilities.capability("memory.read").needs[0])) == sorted(counted)
         writes = set(_names(capabilities.capability("memory.write").needs[0]))
         assert {"CreateEvent", "DeleteEvent", "IngestData"} <= writes
+        assert {name for name, marks in annotated.items() if "IsWrite" in marks} <= writes
         assert not writes & set(reads)
         for name in writes:
             entry = snapshots.iam_action(f"{AC}:{name}")
@@ -314,7 +339,29 @@ class TestActionSets:
             assert any("UpdateHarness and UpdateMemory are not counted" in c for c in item.caveats)
         tamper = capabilities.capability("control.tamper")
         own = capabilities.capability("control.self_modify")
-        assert tamper.needs == own.needs and tamper.targets == own.targets
+        (tamper_need,) = tamper.needs
+        (own_need,) = own.needs
+        assert own_need.with_pass_role == tamper_need.with_pass_role
+        assert own_need.without_pass_role is tamper_need.without_pass_role
+
+    def test_deleting_a_memory_tampers_but_is_no_self_modification(self) -> None:
+        # deleting the agent's own memory removes no control around the agent, which is
+        # what control.self_modify says it does; on another agent's memory it is tamper
+        tamper = capabilities.capability("control.tamper")
+        own = capabilities.capability("control.self_modify")
+        (tamper_need,) = tamper.needs
+        (own_need,) = own.needs
+        assert f"{AC}:DeleteMemory" in tamper_need.any_of
+        assert "delete a memory" in tamper.summary
+        assert f"{AC}:DeleteMemory" not in own_need.any_of
+        assert "memory" not in own.summary
+        assert set(tamper_need.any_of) - set(own_need.any_of) == {f"{AC}:DeleteMemory"}
+        assert any("DeleteMemory is not counted here" in c for c in own.caveats)
+        # no other action it counts applies to a memory, so a memory is no target of it
+        assert [t.kind for t in tamper.targets if t not in own.targets] == [Kind.MEMORY]
+        for action in own_need.any_of:
+            entry = snapshots.iam_action(action) or pytest.fail(action)
+            assert "memory" not in entry.resource_types, action
 
     def test_the_vault_actions_each_fit_their_own_provider(self) -> None:
         item = capabilities.capability("vault.read")
@@ -632,7 +679,7 @@ class TestTheResourcePolicyGate:
             "memory.read",
             "memory.write",
             "control.tamper",
-            "control.self_modify",
+            # control.self_modify counts no action a resource policy governs
             # A bucket, a secret, a repository and a table carry a resource policy too
             "image.pull",
             "secrets.read",
@@ -1103,11 +1150,24 @@ class TestWhatCountsOnATarget:
             for p in capabilities.check_catalog()
         )
 
-    def test_the_open_points_are_three_and_each_cites_what_is_known(self) -> None:
+    def test_the_open_points_are_three_and_one_per_second_permission_and_deny_only(
+        self,
+    ) -> None:
+        seconds = dict.fromkeys(
+            item.further for item in capabilities.FURTHER_ACTIONS if item.second
+        )
+        denied = dict.fromkeys(
+            item.further
+            for item in capabilities.FURTHER_ACTIONS
+            if item.kind is capabilities.FurtherKind.DENY_ONLY
+        )
         assert [item.id for item in ASSUMED] == [
             "unlisted-action-scoped-grant",
             "command-on-harness-arn",
             "update-without-pass-role",
+            *(f"call-without-{further.replace(':', '-').lower()}" for further in seconds),
+            *(f"no-deny-of-{further.replace(':', '-').lower()}" for further in denied),
+            "versioned-bucket-s3-deleteobjectversion",
         ]
         for item in ASSUMED:
             assert item.text.endswith(".") and item.facts

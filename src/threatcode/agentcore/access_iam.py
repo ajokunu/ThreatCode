@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -95,12 +96,14 @@ from threatcode.models.threat import (
 
 __all__ = [
     "ASSUME_ROLE",
+    "CALLED_VIA_KEYS",
     "EVERY_RESOURCE",
     "GENERATED_SUFFIX",
     "GENERATED_SUFFIX_LENGTH",
     "ROLE_STEP_BUDGET",
     "SECURE_TRANSPORT",
     "Admission",
+    "AllowSetAside",
     "CallerPin",
     "Cited",
     "LimitExceeded",
@@ -111,6 +114,7 @@ __all__ = [
     "StatedArns",
     "StepBudget",
     "account_of",
+    "allowed_only_through_a_service",
     "applies_only_without_tls",
     "in_own_account",
     "other_account",
@@ -128,6 +132,11 @@ ROLE_STEP_BUDGET: Final = 5_000_000
 
 # The action a trust policy has to allow for a role to be assumed
 ASSUME_ROLE: Final = "sts:AssumeRole"
+# The actions a request to assume a role may need beside sts:AssumeRole, which the trust
+# policy of that role has to allow as well (``capabilities.FURTHER_ACTIONS``)
+_WITH_THE_TRUST_POLICY: Final = frozenset(
+    {"sts:assumerole", "sts:tagsession", "sts:setsourceidentity", "sts:setcontext"}
+)
 
 # The action that hands a role to a service, or to a resource that runs as it
 PASS_ROLE: Final = "iam:PassRole"
@@ -848,7 +857,51 @@ class _RoleView:
         sealed: frozenset[str] = _NOTHING_SEALED,
         stated: StatedArns = _NOTHING_STATED,
     ) -> None:
-        self.full = role.policy_set()
+        given = role.policy_set()
+        # The policies whose statements are marked only for their attachment, by label
+        attached_only = {
+            policy.label: policy.assumptions
+            for policy in role.identity
+            if policy_doubts_only_its_attachment(policy)
+        }
+        # The Allow statements that allow no call the role makes itself are set aside
+        # (``allowed_only_through_a_service``); ``base`` maps each policy that lost one
+        # to the positions its statements had in the input
+        identity: list[PolicyDocument] = []
+        base: dict[str, tuple[int, ...]] = {}
+        aside: list[AllowSetAside] = []
+        for document in given.identity:
+            if isinstance(document, Policy):
+                kept: list[tuple[int, Statement]] = []
+                resting = attached_only.get(document.source)
+                for index, statement in enumerate(document.statements):
+                    service = allowed_only_through_a_service(
+                        statement, attached_only=resting is not None
+                    )
+                    if service is None:
+                        kept.append((index, statement))
+                    else:
+                        aside.append(
+                            AllowSetAside(
+                                role.address,
+                                document.source,
+                                index,
+                                service,
+                                statement.sid,
+                                resting if statement.assumed and resting else (),
+                            )
+                        )
+                if len(kept) != len(document.statements):
+                    base[document.source] = tuple(index for index, _ in kept)
+                    document = Policy(
+                        tuple(statement for _, statement in kept),
+                        document.version,
+                        document.source,
+                    )
+            identity.append(document)
+        self.full = iam.PolicySet(tuple(identity), given.boundary, given.caller) if base else given
+        self.base: _Positions = MappingProxyType(base)
+        self.aside = tuple(aside)
         # Whether a pattern of the role writes out the characters AWS adds to a name
         self._marks = False
         self._anchors: dict[int, tuple[tuple[_Anchor | None, ...] | None, ...]] = {}
@@ -876,7 +929,7 @@ class _RoleView:
             )
         self.anchored = frozenset(anchored)
         self._views: dict[_Asked, _View] = {}
-        self._full = _View(self.full)
+        self._full = _View(self.full, self.base)
 
     @property
     def references(self) -> frozenset[str]:
@@ -914,6 +967,11 @@ class _RoleView:
         if boundary is not None:
             boundary = self._filtered(boundary, asked, positions, exclusions, written)
         policies = iam.PolicySet(identity, boundary, self.full.caller)
+        for source, kept in self.base.items():
+            # Positions in a policy that lost a statement set aside are positions in
+            # what was left of it: name them by the positions of the input
+            local = positions.get(source)
+            positions[source] = kept if local is None else tuple(kept[i] for i in local)
         return _View(policies, positions, exclusions, written)
 
     def _filtered(
@@ -935,7 +993,9 @@ class _RoleView:
                 narrowed = _with_the_suffix(narrowed, asked.suffix, written)
             if narrowed is not None:
                 if statement.not_resource and not narrowed.not_resource:
-                    exclusions[(document.source, index)] = statement.resources or ()
+                    kept = self.base.get(document.source)
+                    given = index if kept is None else kept[index]
+                    exclusions[(document.source, given)] = statement.resources or ()
                 statements.append(narrowed)
                 original.append(index)
         if len(statements) == len(document.statements) and all(
@@ -1019,7 +1079,8 @@ class Admission:
 
     ``because`` names what a ``MAYBE`` rests on: each Deny statement that may apply,
     each document that could not be read, each policy that would deny the request and
-    may not be attached to the target. It is empty for ``YES`` and ``NO``.
+    may not be attached to the target. For ``NO`` it names, where it can, the Deny
+    that applies; it is empty for ``YES``.
     ``set_aside`` names the Deny statements that apply only to requests not sent over
     TLS (``applies_only_without_tls``), which take nothing away and are no assumption.
     """
@@ -1072,6 +1133,133 @@ def applies_only_without_tls(statement: Statement) -> bool:
         return False
     text = clause.values[0].text
     return text is not None and text.lower() == "false"
+
+
+# The IAM User Guide, "AWS global condition context keys" (read 2026-11-24, fact
+# aws.iam.called-via-absent-on-direct-calls): aws:CalledVia, aws:CalledViaFirst and
+# aws:CalledViaLast are present only when a service uses the credentials of an IAM
+# principal to call another service; each "is also not present when the principal makes
+# the call directly". A positive string operator is false for a key that is absent.
+CALLED_VIA_KEYS: Final = frozenset({"aws:calledvia", "aws:calledviafirst", "aws:calledvialast"})
+_FALSE_WHEN_ABSENT: Final = frozenset({"stringequals", "stringlike", "stringequalsignorecase"})
+# A service principal as AWS writes it, with no wildcard: bedrock-agentcore.amazonaws.com
+_SERVICE_PRINCIPAL: Final = re.compile(
+    r"[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.amazonaws\.com(?:\.cn)?"
+)
+
+
+def allowed_only_through_a_service(
+    statement: Statement, *, attached_only: bool = False
+) -> str | None:
+    """The service a statement allows a call through, where it allows no direct call.
+
+    The shape is matched exactly and nothing wider: an Allow, not assumed, whose
+    ``Condition`` the input states in full and holds a clause on ``aws:CalledVia``,
+    ``aws:CalledViaFirst`` or ``aws:CalledViaLast`` with ``StringEquals``,
+    ``StringLike`` or ``StringEqualsIgnoreCase``, plain or ``ForAnyValue:``, and only
+    service principals as values, as known text without a wildcard. Such a clause is
+    false when the key is absent, and the key is absent when the role's own
+    credentials make the call, so the statement allows no call the agent makes
+    itself, whatever its other clauses say (the clauses of a ``Condition`` must all
+    hold). The answer is the values of that clause, joined.
+
+    None for everything else, which the evaluator reads as a condition: an
+    ``IfExists`` operator, a negated operator, ``Null``, ``ForAllValues:``, a value
+    that is not known text, a Deny.
+
+    A statement marked ``assumed`` is read only with ``attached_only``: the caller has
+    found that the one doubt about it is whether its policy is attached to the role or
+    there at all (``policy_doubts_only_its_attachment``), and that the statement states
+    its actions and resources as known text. Attached, it allows only what a service
+    does; not attached, nothing. Any other mark stays a condition.
+    """
+    if statement.effect is not iam.Effect.ALLOW:
+        return None
+    if statement.assumed and not (attached_only and _stated_in_full(statement)):
+        return None
+    if statement.condition_unresolved:
+        return None
+    for clause in statement.conditions:
+        if clause.key.lower() not in CALLED_VIA_KEYS or clause.if_exists:
+            continue
+        if clause.qualifier not in ("", "foranyvalue"):
+            continue
+        if clause.base_operator not in _FALSE_WHEN_ABSENT or not clause.values:
+            continue
+        texts = [value.text for value in clause.values]
+        if not all(text and _SERVICE_PRINCIPAL.fullmatch(text) for text in texts):
+            continue
+        return " or ".join(text for text in texts if text)
+    return None
+
+
+# The kinds of what a policy as a whole rests on that can be about its attachment to a
+# role or its presence, and never about what it says once the document is read as text
+# and no condition of the template decides anything in it: a binding known only after
+# apply (``COMPUTED_READ``), a reference that holds under a condition or is one of
+# several (``CONDITIONAL_REFERENCE``), a role named by text taken to be the one of the
+# input (``REFERENCE_VALUE``). ``RECOVERED_DOCUMENT`` is about what it says.
+_ABOUT_ATTACHMENT: Final = frozenset(
+    {
+        AssumptionKind.COMPUTED_READ,
+        AssumptionKind.CONDITIONAL_REFERENCE,
+        AssumptionKind.REFERENCE_VALUE,
+    }
+)
+
+
+def policy_doubts_only_its_attachment(policy: RolePolicy) -> bool:
+    """Whether every mark on the statements of ``policy`` is about its attachment.
+
+    True when the policy rests on something (``RolePolicy.assumptions``), every such
+    thing is of a kind that can be about the attachment or the presence of the policy
+    (``_ABOUT_ATTACHMENT``), and no condition of the template decides anything inside
+    the document (no ``alternatives``, not ``too_many_ways``): a mark that a condition
+    puts on a value of a statement is about what the statement says, and so is a
+    rebuilt document. A computed read inside a statement leaves an unresolved value
+    there, which ``_stated_in_full`` refuses on its own.
+    """
+    if not policy.assumptions or policy.alternatives or policy.too_many_ways:
+        return False
+    return all(assumption.kind in _ABOUT_ATTACHMENT for assumption in policy.assumptions)
+
+
+def _stated_in_full(statement: Statement) -> bool:
+    """Whether the actions and resources of ``statement`` are all known text."""
+    values = (*statement.actions, *(statement.resources or ()))
+    return all(value.text is not None for value in values)
+
+
+@dataclass(frozen=True)
+class AllowSetAside:
+    """An Allow statement of a role that allows a call only when a service makes it.
+
+    ``allowed_only_through_a_service``: the role's own reach does not rest on it.
+    ``role`` is the address of the role, ``policy`` the label of the policy,
+    ``statement_index`` the position of the statement in it, ``service`` what the
+    condition names, and ``text`` one sentence.
+    """
+
+    role: str
+    policy: str
+    statement_index: int
+    service: str
+    sid: str | None = None
+    assumptions: tuple[PathAssumption, ...] = ()
+    """What the attachment of the policy to the role rests on, where it is not certain
+    (``policy_doubts_only_its_attachment``); empty for a policy attached for certain."""
+
+    @property
+    def text(self) -> str:
+        said = (
+            f"Statement {self.statement_index} of {self.policy} allows its actions only when "
+            f"{self.service} makes the call; a call the agent makes directly does not meet "
+            "its condition."
+        )
+        if not self.assumptions:
+            return said
+        taken = " ".join(assumption.text for assumption in self.assumptions)
+        return f"{said} The policy is taken to be attached to the role: {taken}"
 
 
 def _without_tls(policy: str, index: int, statement: Statement) -> DenySetAside:
@@ -1383,6 +1571,87 @@ _OWN_SLOTS: Final = (iam.PolicySlot.IDENTITY, iam.PolicySlot.BOUNDARY)
 _NO_ASSUMPTIONS: Final[tuple[tuple[iam.Assumption, ...], ...]] = ((),)
 
 
+_PROBE: Final = "threatcode:any-resource"
+"""The label of the policy ``_probing`` adds: never one of the input's."""
+
+
+def _probing(view: _View, action: str) -> _View:
+    """``view`` with ``action`` allowed on every resource, beside the role and in its boundary.
+
+    Asked with it, the evaluator can answer only "allowed for certain", "taken away for
+    certain" or "may be taken away": what decides is a Deny statement, a permissions
+    boundary or a policy that could not be read, never whether a statement of the role
+    allows ``action`` (``Questions.denied``). The statement goes at the end of the
+    boundary, so that the boundary's own statements keep their positions, and a
+    boundary that could not be read is left as it is: it may deny.
+    """
+    allow = Statement(iam.Effect.ALLOW, (PolicyValue.of(action),), resources=(PolicyValue.of("*"),))
+    added = Policy((allow,), "2012-10-17", _PROBE)
+    boundary = view.policies.boundary
+    if isinstance(boundary, Policy):
+        boundary = Policy((*boundary.statements, allow), boundary.version, boundary.source)
+    policies = iam.PolicySet((*view.policies.identity, added), boundary, view.policies.caller)
+    return _View(policies, view.positions, view.exclusions, view.written)
+
+
+def _in_input(ref: iam.StatementRef, positions: _Positions) -> iam.StatementRef:
+    """``ref`` with the position the input gave its statement (``_original``)."""
+    if ref.index is None or ref.slot not in _OWN_SLOTS:
+        return ref
+    table = positions.get(ref.policy)
+    if table is None or ref.index >= len(table):
+        return ref
+    return replace(ref, index=table[ref.index])
+
+
+def _denies_further(
+    ref: iam.StatementRef | None, action: str, role: RoleModel | None = None
+) -> PathAssumption:
+    """A statement or policy of the role that takes ``action`` away for certain."""
+    if ref is None:
+        subject = role.address if role is not None else ""
+        return PathAssumption(
+            AssumptionKind.LIMITED_BY, subject, f"The policies of the role deny {action}."
+        )
+    subject = _statement_label(ref.policy, ref.index)
+    if ref.slot is iam.PolicySlot.BOUNDARY and ref.index is None:
+        text = f"The permissions boundary of the role does not let {action} through."
+    else:
+        text = f"This Deny statement applies to {action}."
+    return PathAssumption(AssumptionKind.LIMITED_BY, subject, text)
+
+
+def _resource_denies(policy: str, index: int | None) -> PathAssumption:
+    """A Deny of a resource policy that takes the request away for certain."""
+    if index is None:
+        text = "A Deny statement of the resource policy applies to the request."
+    else:
+        text = "This Deny statement of the resource policy applies to the request."
+    return PathAssumption(AssumptionKind.LIMITED_BY, _statement_label(policy, index), text)
+
+
+def _denied(decision: iam.Decision | None, positions: Sequence[int]) -> tuple[int, ...]:
+    """The statements of a resource policy that deny a request, by their position."""
+    found: list[int] = []
+    for ref in decision.denied_by if decision is not None else ():
+        if ref.slot is iam.PolicySlot.RESOURCE and ref.index is not None:
+            if ref.index < len(positions):
+                found.append(positions[ref.index])
+    return tuple(dict.fromkeys(found))
+
+
+def _may_deny_further(ref: iam.StatementRef, action: str) -> PathAssumption:
+    """A statement or policy of the role that may take ``action`` away (``Questions.denied``)."""
+    subject = _statement_label(ref.policy, ref.index)
+    if ref.index is not None:
+        text = f"This Deny statement may apply to {action}."
+    elif ref.slot is iam.PolicySlot.BOUNDARY:
+        text = f"The permissions boundary of the role could not be read; it may deny {action}."
+    else:
+        text = f"A policy that could not be read may deny {action}."
+    return PathAssumption(AssumptionKind.LIMITED_BY, subject, text)
+
+
 class Questions:
     """The questions one analysis puts to the evaluator, counted and answered with evidence.
 
@@ -1424,6 +1693,9 @@ class Questions:
         self._shapes: dict[PolicyValue, PatternShape] = {}
         self._confined: dict[tuple[PolicyValue, PolicyValue, frozenset[str], bool], bool] = {}
         self._names: dict[tuple[PolicyValue, PolicyValue, bool], iam.Tri] = {}
+        # By the view of a role and an action, that view with the action allowed on
+        # every resource (``_probing``), kept beside the view it was made from
+        self._probes: dict[tuple[int, str], tuple[_View, _View]] = {}
         self.operations = 0
 
     # -- helpers --------------------------------------------------------------------------
@@ -1781,7 +2053,10 @@ class Questions:
             self.operations += 1
             view = self._view(role)
             premises = self._with(view.references)
-            found = iam.grants(view.full, action, premises=premises, budget=budget)
+            found = tuple(
+                _original(grant, view.base)
+                for grant in iam.grants(view.full, action, premises=premises, budget=budget)
+            )
             self._raw[key] = found
         return found
 
@@ -1843,6 +2118,10 @@ class Questions:
         )
 
     # -- the questions ----------------------------------------------------------------------
+
+    def set_aside(self, role: RoleModel) -> tuple[AllowSetAside, ...]:
+        """The Allow statements of a role that allow only calls a service makes for it."""
+        return self._view(role).aside
 
     def listed(self, role: RoleModel, action: str, budget: StepBudget) -> tuple[Cited, ...]:
         """The Allow statements of the role's identity policies that apply to ``action``.
@@ -1929,7 +2208,7 @@ class Questions:
         asked = self._about(node, parents, under)
         view = self._view(role).view(asked)
         trust: PolicyDocument | None = None
-        if assumed_role is not None and action.lower() == ASSUME_ROLE.lower():
+        if assumed_role is not None and action.lower() in _WITH_THE_TRUST_POLICY:
             trust = assumed_role.trust.document
         best = self._decision(
             role,
@@ -1974,6 +2253,39 @@ class Questions:
             if entry is not None:
                 cited.append(entry)
         return tuple(cited)
+
+    def denied_by(
+        self,
+        role: RoleModel,
+        action: str,
+        resource: PolicyValue,
+        budget: StepBudget,
+        *,
+        node: str = "",
+        parents: frozenset[str] = frozenset(),
+    ) -> tuple[PathAssumption, ...]:
+        """What takes ``action`` on ``resource`` away from the role, each as an assumption.
+
+        For a request that ``decide`` answers None for although a statement would allow
+        it: each Deny statement that removes it, or the permissions boundary that cannot
+        allow it (``iam.Decision.denied_by``), by its label. Empty when nothing of the
+        kind is named, as for a request that no statement allows at all.
+        """
+        view = self._view(role).view(self._about(node, parents, False))
+        best = self._decision(role, view, action, resource, budget)
+        if best is None:
+            return ()
+        found: list[PathAssumption] = []
+        for ref in best.denied_by:
+            subject = _statement_label(ref.policy, ref.index)
+            if ref.slot is iam.PolicySlot.BOUNDARY and ref.index is None:
+                text = (
+                    f"The permissions boundary of the role does not allow {action} on {resource}."
+                )
+            else:
+                text = f"A Deny statement takes {action} on {resource} away."
+            found.append(PathAssumption(AssumptionKind.LIMITED_BY, subject, text))
+        return tuple(dict.fromkeys(found))
 
     def _not_stated(
         self, role: RoleModel, action: str, node: str, budget: StepBudget
@@ -2054,25 +2366,130 @@ class Questions:
         view = self._view(role).view(asked)
         base = self._decision(role, view, action, resource, budget)
         allowed = _RANK[base.certainty] if base is not None else 0
-        because: list[PathAssumption] = []
+        return self._through(role, view, action, resource, allowed, policies, maybe, pin, budget)
+
+    def _through(
+        self,
+        role: RoleModel,
+        view: _View,
+        action: str,
+        resource: PolicyValue,
+        allowed: int,
+        policies: Sequence[RolePolicy],
+        maybe: Sequence[tuple[RolePolicy, PathAssumption]],
+        pin: CallerPin,
+        budget: StepBudget,
+        because: Sequence[PathAssumption] = (),
+    ) -> Admission:
+        """What the resource policies take away from what the role's policies allow.
+
+        ``allowed`` is the rank of that (``_RANK``); ``because`` is what a ``MAYBE``
+        rests on already. See ``admitted``.
+        """
+        resting: list[PathAssumption] = list(because)
         set_aside: list[DenySetAside] = []
         for policy in policies:
             found = self._one_policy(role, view, action, resource, policy, pin, budget, allowed)
             if found.answer is iam.Tri.NO:
                 return found
-            because.extend(found.because)
+            resting.extend(found.because)
             set_aside.extend(found.set_aside)
         for policy, why in maybe:
             found = self._one_policy(role, view, action, resource, policy, pin, budget, allowed)
             set_aside.extend(found.set_aside)
             if found.answer is iam.Tri.YES:
                 continue
-            # It would or may take the request away, and it may not be attached here
-            because.extend((*found.because, why))
+            # It would or may take the request away, and it may not be attached here: a
+            # Deny that may apply is named, one that would apply for certain is the
+            # policy's, which ``why`` names
+            named = found.because if found.answer is iam.Tri.MAYBE else ()
+            resting.extend((*named, why))
         aside = tuple(dict.fromkeys(set_aside))
-        if not because:
+        if not resting:
             return Admission(iam.Tri.YES, set_aside=aside)
-        return Admission(iam.Tri.MAYBE, tuple(dict.fromkeys(because)), aside)
+        return Admission(iam.Tri.MAYBE, tuple(dict.fromkeys(resting)), aside)
+
+    def denied(
+        self,
+        role: RoleModel,
+        action: str,
+        resource: PolicyValue,
+        budget: StepBudget,
+        *,
+        node: str = "",
+        parents: frozenset[str] = frozenset(),
+        under: bool = False,
+        policies: Sequence[RolePolicy] = (),
+        pin: CallerPin | None = None,
+        maybe: Sequence[tuple[RolePolicy, PathAssumption]] = (),
+    ) -> Admission:
+        """Whether an explicit Deny takes ``action`` on ``resource`` away, allowed or not.
+
+        For a further action the role need not hold whose Deny still stops the action
+        it goes with (``capabilities.FurtherKind.DENY_ONLY``). Nothing that allows
+        ``action`` is asked for: the question is put with ``action`` allowed on every
+        resource beside the role's own policies and in its permissions boundary
+        (``_probing``), so that only a Deny statement, or a policy that could not be
+        read, can take it away. Then the resource policies, ``policies`` and ``maybe``,
+        are asked as ``admitted`` asks them, of what the role's policies leave of that
+        grant. ``YES`` when nothing takes it away, ``NO`` when a Deny applies for
+        certain, ``MAYBE`` when one may, naming each statement or policy it rests on.
+        """
+        view = self._view(role).view(self._about(node, parents, under))
+        probe = self._probe(view, action)
+        decision = self._decision(role, probe, action, resource, budget)
+        if decision is None or decision.certainty is None:
+            refs = decision.denied_by if decision is not None else ()
+            named = tuple(
+                dict.fromkeys(
+                    _denies_further(_in_input(ref, probe.positions), action) for ref in refs
+                )
+            )
+            return Admission(iam.Tri.NO, named or (_denies_further(None, action, role),))
+        because: tuple[PathAssumption, ...] = ()
+        if decision.certainty is not iam.Certainty.DEFINITE:
+            because = self._denies_that_may_apply(role, probe, decision, action)
+        given = pin if pin is not None else CallerPin((), "")
+        allowed = _RANK[decision.certainty]
+        return self._through(
+            role, probe, action, resource, allowed, policies, maybe, given, budget, because
+        )
+
+    def _probe(self, view: _View, action: str) -> _View:
+        """``view`` with ``action`` allowed on every resource; see ``_probing``."""
+        key = (id(view), action)
+        found = self._probes.get(key)
+        if found is None or found[0] is not view:
+            found = (view, _probing(view, action))
+            self._probes[key] = found
+        return found[1]
+
+    def _denies_that_may_apply(
+        self,
+        role: RoleModel,
+        probe: _View,
+        decision: iam.Decision,
+        action: str,
+    ) -> tuple[PathAssumption, ...]:
+        """What keeps the grant of ``_probing`` from being certain, each by name."""
+        found: list[PathAssumption] = []
+        for grant in decision.grants:
+            if grant.statement.policy != _PROBE:
+                continue
+            for ref in grant.limited_by:
+                if not ref.policy:
+                    found.append(_limit(ref))
+                else:
+                    found.append(_may_deny_further(_in_input(ref, probe.positions), action))
+        if not found:
+            found.append(
+                PathAssumption(
+                    AssumptionKind.LIMITED_BY,
+                    role.address,
+                    f"The policies of the role may deny {action}.",
+                )
+            )
+        return tuple(dict.fromkeys(found))
 
     def _one_policy(
         self,
@@ -2117,7 +2534,7 @@ class Questions:
             covered = self._decision(role, view, action, resource, budget, resource_policy=only)
             now = _RANK[covered.certainty] if covered is not None else 0
             if now == 0 and allowed and state is iam.Tri.YES:
-                return Admission(iam.Tri.NO)
+                return Admission(iam.Tri.NO, (_resource_denies(policy.label, index),))
             if now < allowed or _limiting(covered, (index,)):
                 because.append(_may_deny(policy.label, index))
             # Otherwise the Deny is about something else
@@ -2126,7 +2543,12 @@ class Questions:
             decided = self._decision(role, view, action, resource, budget, resource_policy=rest)
             now = _RANK[decided.certainty] if decided is not None else 0
             if now == 0 and allowed:
-                return Admission(iam.Tri.NO)
+                named = [
+                    _resource_denies(policy.label, index) for index in _denied(decided, original)
+                ]
+                return Admission(
+                    iam.Tri.NO, tuple(named) or (_resource_denies(policy.label, None),)
+                )
             # A Deny that may apply lowers the answer, or limits one that is conditional
             # already for another reason: either way it is named
             named = [_may_deny(policy.label, index) for index in _limiting(decided, original)]

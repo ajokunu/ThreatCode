@@ -32,8 +32,8 @@ from typing import Any
 import pytest
 
 from tests.test_agentcore import test_normalize_support as support
-from tests.test_agentcore.test_fixture_paths import PATH_COUNTS
-from tests.test_agentcore.test_normalize_support import FIXTURES, NAMES
+from tests.test_agentcore.test_fixture_paths import KNOWN_DEFECTS, PATH_COUNTS
+from tests.test_agentcore.test_normalize_support import FIXTURES, FORMS, NAMES
 from threatcode.agentcore import access, access_adapters, access_paths, access_reach
 from threatcode.agentcore.access import MAX_LISTED_REACH_PER_ENTRY, MAX_PATH_THREATS_PER_ENTRY
 from threatcode.cli import cli
@@ -825,6 +825,12 @@ class TestADirectoryOfFixtures:
             want[f"{name}/plan.json"] = plan
         # The anonymous gateway once more, as a plan over the gateway that is deployed
         want["deployed_gateway/plan.deployed.json"] = 1
+        # A form with a known defect (test_fixture_paths.KNOWN_DEFECTS) is held to it
+        # failing, so that its fix takes the entry out, and left out of the comparison
+        for name, form in KNOWN_DEFECTS:
+            known = f"{name}/{FORMS[form]}"
+            assert found[known] != want[known], f"{known} is fixed: drop it from KNOWN_DEFECTS"
+            del found[known]
         assert found == +want
         assert sum(found.values()) == 159
 

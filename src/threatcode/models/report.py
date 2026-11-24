@@ -205,6 +205,31 @@ class EntryKind(str, Enum):
     GATEWAY = "gateway"
 
 
+class OwnNamedByKind(str, Enum):
+    """What of an agent's configuration names a target as its own by a literal value."""
+
+    # One of the environment variables the agent passes to its code holds, as its whole
+    # value, the name the target's ARN is built from
+    ENVIRONMENT_VARIABLE = "environment_variable"
+    # The URI of the agent's container image pulls from the target, a repository
+    CONTAINER_URI = "container_uri"
+
+
+@dataclass(frozen=True)
+class OwnNamedBy:
+    """One reason a target is an agent's own by a literal value: ``name`` is the name of
+    the environment variable, and empty for the container URI."""
+
+    by: OwnNamedByKind
+    name: str = ""
+
+    def to_dict(self) -> dict[str, str]:
+        found = {"by": self.by.value}
+        if self.name:
+            found["name"] = self.name
+        return found
+
+
 @dataclass(frozen=True)
 class Reach:
     """One thing an agent can do to one target.
@@ -217,7 +242,10 @@ class Reach:
     Another agent, and a gateway, is never the agent's own. ``threat_id``
     is the id of the path threat that reports this reach, and empty when no threat
     does: for an own target, for a grant scoped to exactly the target, for unknown
-    certainty, and for a reach past the cap on path threats.
+    certainty, and for a reach past the cap on path threats. ``own_named_by`` says why
+    an own target is the agent's own when only a literal value of the agent's
+    configuration makes it so (``OwnNamedBy``), and is empty otherwise: for every
+    target that is not own, and for one the agent's properties refer to.
     """
 
     capability: str
@@ -227,6 +255,7 @@ class Reach:
     hops: int = 1
     own: bool = False
     threat_id: str = ""
+    own_named_by: tuple[OwnNamedBy, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -237,6 +266,12 @@ class Reach:
             "hops": self.hops,
             "own": self.own,
             "threat_id": self.threat_id,
+            # Written only where it says something, so that every other row stays as it was
+            **(
+                {"own_named_by": [named.to_dict() for named in self.own_named_by]}
+                if self.own_named_by
+                else {}
+            ),
         }
 
 
@@ -263,6 +298,62 @@ class AggregatedReach:
 
 
 @dataclass(frozen=True)
+class GrantSetAside:
+    """An Allow statement of a role that allows a call only when a named service makes it.
+
+    The condition of the statement requires ``aws:CalledVia``, ``aws:CalledViaFirst``
+    or ``aws:CalledViaLast`` to name a service principal, and AWS sets those keys only
+    when a service makes the call for the role. A call the agent makes directly gets
+    nothing from it; a service the agent can drive may use it on the agent's behalf,
+    with the agent's credentials, and the scanner lists it and does not follow that
+    route. So no reach and no finding rests on it
+    (``threatcode.agentcore.access_iam.allowed_only_through_a_service``). It is named
+    here so that a reader sees the grant was read and why it was not counted; it is no
+    finding and changes no count.
+
+    ``role`` is the address of the role, ``policy`` the label of the policy as the
+    evidence of a finding names it, ``statement_index`` the position of the statement
+    in it, from 0, ``sid`` its ``Sid`` when it has one, ``service`` the service the
+    condition names (several joined by " or "), ``capabilities`` the ids of the
+    capabilities of the catalog for which the statement names at least one action the
+    capability counts, on its targets or beside them (the ECR token of ``image.pull``),
+    sorted and at least one, and ``text`` one sentence a report can show. The
+    capabilities are read from the statement's actions alone: they say which
+    capabilities its actions count for, not that it would have given one, since its
+    resources and the other actions a capability needs are not asked.
+    """
+
+    role: str
+    policy: str
+    statement_index: int
+    service: str
+    capabilities: tuple[str, ...]
+    text: str
+    sid: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.role or not self.policy or not self.service or not self.text:
+            raise ValueError("a grant set aside names its role, policy and service and says why")
+        if self.statement_index < 0:
+            raise ValueError("the position of a statement is counted from 0")
+        if not self.capabilities:
+            raise ValueError("a grant set aside is listed for the capabilities it would give")
+        if list(self.capabilities) != sorted(set(self.capabilities)):
+            raise ValueError("the capabilities of a grant set aside are sorted, each once")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "role": self.role,
+            "policy": self.policy,
+            "statement_index": self.statement_index,
+            "sid": self.sid,
+            "service": self.service,
+            "capabilities": list(self.capabilities),
+            "text": self.text,
+        }
+
+
+@dataclass(frozen=True)
 class AgentBlastRadius:
     """What one agent can reach if it is prompt-injected, or called by anyone.
 
@@ -274,6 +365,13 @@ class AgentBlastRadius:
     threats, on listed reach) cut something. ``not_evaluable`` names the roles among
     ``roles``, and the role of the agent itself when it is not in the input, that were
     not evaluated in full: what is listed is then a lower bound.
+
+    ``set_aside`` lists, for the roles among ``roles``, the Allow statements that were
+    not counted because they allow a call only when a named service makes it
+    (``GrantSetAside``), by role in the order of ``roles``, then by policy label and
+    statement position. A statement that allows no action of any capability is not
+    listed. It is no finding and changes no count. ``to_dict`` writes the key only when
+    the list is not empty, so a block without one serializes as it always did.
     """
 
     agent: str
@@ -283,6 +381,7 @@ class AgentBlastRadius:
     aggregated: tuple[AggregatedReach, ...] = ()
     truncated: bool = False
     not_evaluable: tuple[NotEvaluable, ...] = ()
+    set_aside: tuple[GrantSetAside, ...] = ()
 
     def by_capability(self) -> dict[str, tuple[Reach, ...]]:
         """The reach grouped by capability id, in the order of ``reach``."""
@@ -292,7 +391,7 @@ class AgentBlastRadius:
         return {capability: tuple(entries) for capability, entries in grouped.items()}
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "agent": self.agent,
             "kind": self.kind.value,
             "roles": list(self.roles),
@@ -301,6 +400,10 @@ class AgentBlastRadius:
             "truncated": self.truncated,
             "not_evaluable": [entry.to_dict() for entry in self.not_evaluable],
         }
+        if self.set_aside:
+            # Only where it is set: a block without one serializes as it always did
+            data["set_aside"] = [entry.to_dict() for entry in self.set_aside]
+        return data
 
 
 @dataclass

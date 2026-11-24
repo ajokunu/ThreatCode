@@ -62,6 +62,28 @@ ABSENT = "absent"
 CASES = [(name, form) for name in NAMES for form in FORMS]
 CASE_IDS = [f"{name}-{form}" for name, form in CASES]
 
+# A form whose scan is known to break its intent, with the defect. Each is a strict
+# xfail on the tests the defect breaks, so the day the defect is fixed the test passes,
+# the xfail fails, and the entry has to go. The intent stays what is right.
+KNOWN_DEFECTS: dict[tuple[str, str], str] = {}
+
+
+def _marked(name: str, form: str) -> Any:
+    reason = KNOWN_DEFECTS.get((name, form))
+    marks = [pytest.mark.xfail(strict=True, reason=reason)] if reason else []
+    return pytest.param(name, form, marks=marks, id=f"{name}-{form}")
+
+
+def _marked_name(name: str) -> Any:
+    reasons = [reason for (named, _), reason in KNOWN_DEFECTS.items() if named == name]
+    marks = [pytest.mark.xfail(strict=True, reason=reasons[0])] if reasons else []
+    return pytest.param(name, marks=marks, id=name)
+
+
+# The cases with the known defects marked, for the tests a defect breaks
+MARKED_CASES = [_marked(name, form) for name, form in CASES]
+MARKED_NAMES = [_marked_name(name) for name in NAMES]
+
 # How many path findings each fixture gives in CloudFormation (both templates) and from
 # its plan. The numbers are those of the intents; they are written out so that a
 # fixture whose count moves is seen in one place.
@@ -78,11 +100,13 @@ PATH_COUNTS: dict[str, tuple[int, int]] = {
     "interpreter_role": (1, 0),
     "jwt_runtime": (0, 0),
     "lambda_target_modify": (1, 1),
+    "own_by_name": (0, 0),
     "passrole_privesc": (1, 1),
     "permissions_boundary": (6, 10),
     "resource_policy_deny": (7, 10),
     "runtime_exec": (1, 0),
     "scoped_roles": (0, 0),
+    "service_only_grant": (0, 0),
     "shared_wildcard_role": (10, 10),
 }
 
@@ -180,7 +204,7 @@ def test_the_paths_of_a_fixture_are_the_recorded_ones(name: str) -> None:
     assert actual == json.loads(path.read_text(encoding="utf-8"))
 
 
-@pytest.mark.parametrize(("name", "form"), CASES, ids=CASE_IDS)
+@pytest.mark.parametrize(("name", "form"), MARKED_CASES)
 def test_the_paths_are_the_ones_the_intent_says(name: str, form: str) -> None:
     dialect = support.dialect_of(form)
     wanted: set[Path_] = set()
@@ -196,7 +220,7 @@ def test_the_paths_are_the_ones_the_intent_says(name: str, form: str) -> None:
     assert _under_the_address_map(name, form) == wanted
 
 
-@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("name", MARKED_NAMES)
 def test_the_number_of_paths_is_the_one_written_here(name: str) -> None:
     in_templates, from_plan = PATH_COUNTS[name]
 
@@ -374,7 +398,7 @@ def test_a_path_finding_is_shaped_as_its_path_says(name: str, form: str) -> None
 # -- Findings about a role as a whole, and roles that were not evaluated -------------------
 
 
-@pytest.mark.parametrize(("name", "form"), CASES, ids=CASE_IDS)
+@pytest.mark.parametrize(("name", "form"), MARKED_CASES)
 def test_the_role_level_findings_are_the_ones_the_intent_says(name: str, form: str) -> None:
     names = support.names_by_address(name, form)
     found = {
@@ -439,7 +463,7 @@ def _uses(path: Path_, capability: str) -> bool:
     return path[2] == capability or any(hop[3] == capability for hop in path[3])
 
 
-@pytest.mark.parametrize(("name", "form"), CASES, ids=CASE_IDS)
+@pytest.mark.parametrize(("name", "form"), MARKED_CASES)
 def test_no_path_the_intent_rules_out_is_reported(name: str, form: str) -> None:
     paths = _under_the_address_map(name, form)
     for item in support.intent(name)["must_not_report"]:
@@ -464,7 +488,7 @@ def test_no_path_the_intent_rules_out_is_reported(name: str, form: str) -> None:
         assert not hit, (what, hit)
 
 
-@pytest.mark.parametrize(("name", "form"), CASES, ids=CASE_IDS)
+@pytest.mark.parametrize(("name", "form"), MARKED_CASES)
 def test_no_unscoped_grant_the_intent_rules_out_is_reported(name: str, form: str) -> None:
     found = {
         threat.metadata["capability"]

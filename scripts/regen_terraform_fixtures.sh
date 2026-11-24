@@ -83,11 +83,13 @@ FIXTURES=(
   "interpreter_role|tests/fixtures/agentcore/interpreter_role|tests/fixtures/agentcore/interpreter_role/plan.json"
   "jwt_runtime|tests/fixtures/agentcore/jwt_runtime|tests/fixtures/agentcore/jwt_runtime/plan.json"
   "lambda_target_modify|tests/fixtures/agentcore/lambda_target_modify|tests/fixtures/agentcore/lambda_target_modify/plan.json"
+  "own_by_name|tests/fixtures/agentcore/own_by_name|tests/fixtures/agentcore/own_by_name/plan.json"
   "passrole_privesc|tests/fixtures/agentcore/passrole_privesc|tests/fixtures/agentcore/passrole_privesc/plan.json"
   "permissions_boundary|tests/fixtures/agentcore/permissions_boundary|tests/fixtures/agentcore/permissions_boundary/plan.json"
   "resource_policy_deny|tests/fixtures/agentcore/resource_policy_deny|tests/fixtures/agentcore/resource_policy_deny/plan.json"
   "runtime_exec|tests/fixtures/agentcore/runtime_exec|tests/fixtures/agentcore/runtime_exec/plan.json"
   "scoped_roles|tests/fixtures/agentcore/scoped_roles|tests/fixtures/agentcore/scoped_roles/plan.json"
+  "service_only_grant|tests/fixtures/agentcore/service_only_grant|tests/fixtures/agentcore/service_only_grant/plan.json"
   "shared_wildcard_role|tests/fixtures/agentcore/shared_wildcard_role|tests/fixtures/agentcore/shared_wildcard_role/plan.json"
   # The plan that creates deployed_stack; its plan.json over the deployed stack is derived
   # from this one by tests/test_agentcore/test_normalize_deployed.py (stream NORMALIZE-FIX)

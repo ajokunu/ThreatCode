@@ -26,6 +26,7 @@ from threatcode.agentcore import (
     access_adapters,
     access_catalog,
     access_reach,
+    capabilities,
     snapshots,
 )
 from threatcode.agentcore.access import Relation
@@ -172,6 +173,11 @@ def reach(report: ThreatReport, agent: str) -> set[tuple[str, str, str, bool]]:
     return {(row.capability, row.target, row.certainty.value, row.own) for row in radius.reach}
 
 
+def with_further(action: str) -> list[str]:
+    """``action`` and what the service reference lists beside it that the catalog asks for."""
+    return [action, *(item.further for item in capabilities.second_permissions(action))]
+
+
 # -- Whose a target is (review finding F10) ------------------------------------------------------
 
 RUNTIMES = sub(STACK + "runtime/*")
@@ -179,6 +185,11 @@ ON_A_RUNTIME = [
     "bedrock-agentcore:InvokeAgentRuntime",
     "bedrock-agentcore:InvokeAgentRuntimeCommand",
     "bedrock-agentcore:UpdateAgentRuntime",
+]
+# What the service reference lists beside them, held where a test needs them definite
+BESIDE_A_RUNTIME = [
+    allow("bedrock-agentcore:InvokeAgentRuntimeForUser", RUNTIMES),
+    allow("bedrock-agentcore:PassCapacityProvider", "*"),
 ]
 
 
@@ -199,7 +210,10 @@ class TestAnotherAgentIsNeverOwn:
         self, engine: HybridEngine
     ) -> None:
         report = scan(
-            engine, self.coordinator(allow(ON_A_RUNTIME, RUNTIMES), allow("iam:PassRole", "*"))
+            engine,
+            self.coordinator(
+                allow(ON_A_RUNTIME, RUNTIMES), allow("iam:PassRole", "*"), *BESIDE_A_RUNTIME
+            ),
         )
 
         assert paths(report) == {
@@ -213,7 +227,10 @@ class TestAnotherAgentIsNeverOwn:
         self, engine: HybridEngine
     ) -> None:
         report = scan(
-            engine, self.coordinator(allow(ON_A_RUNTIME, RUNTIMES), allow("iam:PassRole", "*"))
+            engine,
+            self.coordinator(
+                allow(ON_A_RUNTIME, RUNTIMES), allow("iam:PassRole", "*"), *BESIDE_A_RUNTIME
+            ),
         )
 
         reached = reach(report, "Coordinator")
@@ -230,7 +247,10 @@ class TestAnotherAgentIsNeverOwn:
             engine,
             self.coordinator(
                 allow(
-                    "bedrock-agentcore:InvokeAgentRuntime",
+                    [
+                        "bedrock-agentcore:InvokeAgentRuntime",
+                        "bedrock-agentcore:InvokeAgentRuntimeForUser",
+                    ],
                     [worker, sub("${Worker.AgentRuntimeArn}/*")],
                 )
             ),
@@ -613,7 +633,7 @@ class TestAGrantWrittenForOneNode:
     def objects(self, resource: object, *, shared: bool = False, name: str = "") -> dict[str, Any]:
         resources = {
             "Data": bucket(name),
-            "Role": role(allow("s3:GetObject", resource)),
+            "Role": role(allow(with_further("s3:GetObject"), resource)),
             "Agent": runtime("Role"),
         }
         if shared:
@@ -695,7 +715,7 @@ class TestAGrantWrittenForOneNode:
             template(
                 Data=bucket("data"),
                 Archive=bucket("data-archive"),
-                Role=role(allow("s3:GetObject", sub("${Data.Arn}*"))),
+                Role=role(allow(with_further("s3:GetObject"), sub("${Data.Arn}*"))),
                 Agent=runtime("Role"),
             ),
         )
@@ -715,7 +735,7 @@ class TestAGrantWrittenForOneNode:
             template(
                 Data=bucket(),
                 Other=bucket(),
-                Role=role(allow("s3:GetObject", sub("${Data.Arn}*"))),
+                Role=role(allow(with_further("s3:GetObject"), sub("${Data.Arn}*"))),
                 Agent=runtime("Role"),
             ),
         )
@@ -1237,7 +1257,10 @@ class TestOneResourceUnderTwoAddresses:
         return template(
             First=bucket(first),
             Second=bucket(second),
-            Role=role(allow("s3:GetObject", "*"), deny("s3:GetObject", sub("${First.Arn}/*"))),
+            Role=role(
+                allow(with_further("s3:GetObject"), "*"),
+                deny("s3:GetObject", sub("${First.Arn}/*")),
+            ),
             Agent=runtime("Role"),
         )
 
@@ -1287,7 +1310,10 @@ class TestADenyOnAnArnAndAWildcard:
         report = scan(
             engine,
             template(
-                Role=role(allow(INVOKE, RUNTIMES), deny(INVOKE, sub("${First.AgentRuntimeArn}*"))),
+                Role=role(
+                    allow(with_further(INVOKE), RUNTIMES),
+                    deny(INVOKE, sub("${First.AgentRuntimeArn}*")),
+                ),
                 First=runtime("Role"),
                 Second=runtime("Role"),
             ),
@@ -1405,7 +1431,10 @@ class TestAConditionalRoleFindingSaysWhy:
             "unlisted-action-scoped-grant",
         ),
         "an update that names a role, without a wildcard to pass it": (
-            [allow(AC_ACTION + "UpdateAgentRuntime", sub(STACK + "runtime/*"))],
+            [
+                allow(AC_ACTION + "UpdateAgentRuntime", sub(STACK + "runtime/*")),
+                allow(AC_ACTION + "PassCapacityProvider", "*"),
+            ],
             "control.tamper",
             "update-without-pass-role",
         ),
@@ -1415,7 +1444,10 @@ class TestAConditionalRoleFindingSaysWhy:
             "command-on-harness-arn",
         ),
         "a create action without a resource type, beside the target": (
-            [allow(CREATE, sub(STACK + "code-interpreter-custom/*")), allow("iam:PassRole", "*")],
+            [
+                allow(CREATE, sub(STACK + "code-interpreter-custom/*")),
+                allow(["iam:PassRole", AC_ACTION + "TagResource"], "*"),
+            ],
             "iam.pass_role_create",
             "unlisted-action-scoped-grant",
         ),
@@ -1444,7 +1476,14 @@ class TestAConditionalRoleFindingSaysWhy:
             engine,
             self.agent(
                 allow([*self.BROWSER, AC_ACTION + "UpdateAgentRuntime", *self.CREATE], "*"),
-                allow("iam:PassRole", "*"),
+                allow(
+                    [
+                        "iam:PassRole",
+                        AC_ACTION + "PassCapacityProvider",
+                        AC_ACTION + "TagResource",
+                    ],
+                    "*",
+                ),
             ),
         )
         found = role_findings(report)
@@ -1461,7 +1500,7 @@ class TestAConditionalRoleFindingSaysWhy:
             engine,
             self.agent(
                 allow(AC_ACTION + "UpdateAgentRuntime", sub(STACK + "runtime/*")),
-                allow("iam:PassRole", "*"),
+                allow(["iam:PassRole", AC_ACTION + "PassCapacityProvider"], "*"),
             ),
         )
 

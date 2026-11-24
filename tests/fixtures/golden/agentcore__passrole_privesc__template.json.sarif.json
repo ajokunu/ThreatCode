@@ -150,7 +150,7 @@
                 "markdown": "**Mitigation**: Scope the grants of the agent's role to the resources of that agent, and give each agent a role of its own."
               },
               "defaultConfiguration": {
-                "level": "error"
+                "level": "warning"
               },
               "properties": {
                 "tags": [
@@ -176,7 +176,7 @@
                 "markdown": "**Mitigation**: Name the resources the role needs in place of a wildcard."
               },
               "defaultConfiguration": {
-                "level": "error"
+                "level": "warning"
               },
               "properties": {
                 "tags": [
@@ -379,9 +379,9 @@
         {
           "ruleId": "AGENTCORE_PATH_SECRETS_READ",
           "ruleIndex": 5,
-          "level": "error",
+          "level": "warning",
           "message": {
-            "text": "[INFORMATION_DISCLOSURE] Agent reaches a resource that is not its own (secrets.read)\n\nIntakeAgentRuntime1DE91EDD is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on LedgerCredentials25B26841, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. IntakeAgentRuntime1DE91EDD -> LedgerPipelineRole356E1380: iam.pass_role_create (assume, definite), allowed by iam:PassRole on arn:<pseudo:AWS::Partition>:iam::<pseudo:AWS::AccountId>:role/* (statement 0 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:CreateCodeInterpreter on * (statement 1 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:StartCodeInterpreterSession on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:InvokeCodeInterpreter on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); sts:AssumeRole (statement 0 of LedgerPipelineRole356E1380#AssumeRolePolicyDocument). 2. LedgerPipelineRole356E1380 -> LedgerCredentials25B26841: secrets.read (access, definite), allowed by secretsmanager:GetSecretValue on <node:LedgerCredentials25B26841#arn> (statement 0 of LedgerPipelineRole356E1380#Policies.0.PolicyDocument).\n\nResource: IntakeAgentRuntime1DE91EDD (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
+            "text": "[INFORMATION_DISCLOSURE] Agent reaches a resource that is not its own (secrets.read)\n\nIntakeAgentRuntime1DE91EDD is an agent and is taken to be prompt-injected. Whoever controls it can use secrets.read on LedgerCredentials25B26841, which is not its own. Read the value of a secret in Secrets Manager. Hops: 1. IntakeAgentRuntime1DE91EDD -> LedgerPipelineRole356E1380: iam.pass_role_create (assume, conditional), allowed by iam:PassRole on arn:<pseudo:AWS::Partition>:iam::<pseudo:AWS::AccountId>:role/* (statement 0 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:CreateCodeInterpreter on * (statement 1 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:StartCodeInterpreterSession on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:InvokeCodeInterpreter on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); sts:AssumeRole (statement 0 of LedgerPipelineRole356E1380#AssumeRolePolicyDocument). 2. LedgerPipelineRole356E1380 -> LedgerCredentials25B26841: secrets.read (access, definite), allowed by secretsmanager:GetSecretValue on <node:LedgerCredentials25B26841#arn> (statement 0 of LedgerPipelineRole356E1380#Policies.0.PolicyDocument). It holds if: The call is accepted without bedrock-agentcore:TagResource. The service reference lists bedrock-agentcore:TagResource for the operation CreateAgentRuntime and CreateAgentRuntimeEndpoint and CreateBrowser and CreateCodeInterpreter and CreateHarness and CreateWorkloadIdentity as well, and no source read shows that only some requests need it.\n\nResource: IntakeAgentRuntime1DE91EDD (aws_bedrockagentcore_agent_runtime)\n\nMitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them."
           },
           "locations": [
             {
@@ -400,15 +400,15 @@
             }
           ],
           "properties": {
-            "severity": "high",
+            "severity": "medium",
             "stride_category": "information_disclosure",
             "source": "path",
-            "confidence": 1.0,
+            "confidence": 0.6,
             "resource_type": "aws_bedrockagentcore_agent_runtime",
             "entry": "IntakeAgentRuntime1DE91EDD",
             "target": "LedgerCredentials25B26841",
             "capability": "secrets.read",
-            "certainty": "definite"
+            "certainty": "conditional"
           },
           "partialFingerprints": {
             "primaryLocationLineHash": "595fb496037d3f2a:1"
@@ -416,7 +416,7 @@
           "codeFlows": [
             {
               "message": {
-                "text": "IntakeAgentRuntime1DE91EDD reaches LedgerCredentials25B26841 in 2 hops (secrets.read, definite)"
+                "text": "IntakeAgentRuntime1DE91EDD reaches LedgerCredentials25B26841 in 2 hops (secrets.read, conditional)"
               },
               "threadFlows": [
                 {
@@ -444,7 +444,7 @@
                           }
                         ],
                         "message": {
-                          "text": "assume: iam.pass_role_create on LedgerPipelineRole356E1380 (definite; allowed by iam:PassRole, bedrock-agentcore:CreateCodeInterpreter, bedrock-agentcore:StartCodeInterpreterSession, bedrock-agentcore:InvokeCodeInterpreter, sts:AssumeRole)"
+                          "text": "assume: iam.pass_role_create on LedgerPipelineRole356E1380 (conditional; allowed by iam:PassRole, bedrock-agentcore:CreateCodeInterpreter, bedrock-agentcore:StartCodeInterpreterSession, bedrock-agentcore:InvokeCodeInterpreter, sts:AssumeRole)"
                         }
                       },
                       "kinds": [
@@ -456,7 +456,7 @@
                         "destination": "LedgerPipelineRole356E1380",
                         "kind": "assume",
                         "capability": "iam.pass_role_create",
-                        "certainty": "definite",
+                        "certainty": "conditional",
                         "evidence": [
                           {
                             "role": "IntakeAgentRoleBEC156DD",
@@ -509,7 +509,13 @@
                             "assumptions": []
                           }
                         ],
-                        "assumptions": []
+                        "assumptions": [
+                          {
+                            "kind": "open_question",
+                            "subject": "call-without-bedrock-agentcore-tagresource",
+                            "text": "The call is accepted without bedrock-agentcore:TagResource. The service reference lists bedrock-agentcore:TagResource for the operation CreateAgentRuntime and CreateAgentRuntimeEndpoint and CreateBrowser and CreateCodeInterpreter and CreateHarness and CreateWorkloadIdentity as well, and no source read shows that only some requests need it."
+                          }
+                        ]
                       }
                     },
                     {
@@ -558,9 +564,9 @@
         {
           "ruleId": "AGENTCORE_UNSCOPED_IAM_PASS_ROLE_CREATE",
           "ruleIndex": 6,
-          "level": "error",
+          "level": "warning",
           "message": {
-            "text": "[ELEVATION_OF_PRIVILEGE] Role of an agent holds a grant on a wildcard (iam.pass_role_create)\n\nThe role IntakeAgentRoleBEC156DD holds iam.pass_role_create through a grant that is not confined to named resources: iam:PassRole on arn:<pseudo:AWS::Partition>:iam::<pseudo:AWS::AccountId>:role/* (statement 0 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:CreateCodeInterpreter on * (statement 1 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:StartCodeInterpreterSession on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:InvokeCodeInterpreter on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument). Create a runtime, a harness, a code interpreter or a browser that runs as a role of the caller's choosing and read that role's credentials from inside it. It is the role of IntakeAgentRuntime1DE91EDD, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.\n\nResource: IntakeAgentRoleBEC156DD (aws_iam_role)\n\nMitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+            "text": "[ELEVATION_OF_PRIVILEGE] Role of an agent holds a grant on a wildcard (iam.pass_role_create)\n\nThe role IntakeAgentRoleBEC156DD holds iam.pass_role_create through a grant that is not confined to named resources: iam:PassRole on arn:<pseudo:AWS::Partition>:iam::<pseudo:AWS::AccountId>:role/* (statement 0 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:CreateCodeInterpreter on * (statement 1 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:StartCodeInterpreterSession on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:InvokeCodeInterpreter on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument). Create a runtime, a harness, a code interpreter or a browser that runs as a role of the caller's choosing and read that role's credentials from inside it. IntakeAgentRuntime1DE91EDD runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The call is accepted without bedrock-agentcore:TagResource. The service reference lists bedrock-agentcore:TagResource for the operation CreateAgentRuntime and CreateAgentRuntimeEndpoint and CreateBrowser and CreateCodeInterpreter and CreateHarness and CreateWorkloadIdentity as well, and no source read shows that only some requests need it.\n\nResource: IntakeAgentRoleBEC156DD (aws_iam_role)\n\nMitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
           },
           "locations": [
             {
@@ -579,10 +585,10 @@
             }
           ],
           "properties": {
-            "severity": "high",
+            "severity": "medium",
             "stride_category": "elevation_of_privilege",
             "source": "path",
-            "confidence": 1.0,
+            "confidence": 0.6,
             "resource_type": "aws_iam_role"
           }
         },
@@ -591,7 +597,7 @@
           "ruleIndex": 7,
           "level": "error",
           "message": {
-            "text": "[ELEVATION_OF_PRIVILEGE] Role of an agent holds a grant on a wildcard (interpreter.invoke)\n\nThe role IntakeAgentRoleBEC156DD holds interpreter.invoke through a grant that is not confined to named resources: bedrock-agentcore:StartCodeInterpreterSession on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:InvokeCodeInterpreter on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument). Start a session on a custom code interpreter and run code in it, which reads the interpreter's execution role's credentials. It is the role of IntakeAgentRuntime1DE91EDD, so an attacker who controls one of them can use the grant on every resource the pattern covers, in this input and outside it.\n\nResource: IntakeAgentRoleBEC156DD (aws_iam_role)\n\nMitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
+            "text": "[ELEVATION_OF_PRIVILEGE] Role of an agent holds a grant on a wildcard (interpreter.invoke)\n\nThe role IntakeAgentRoleBEC156DD holds interpreter.invoke through a grant that is not confined to named resources: bedrock-agentcore:StartCodeInterpreterSession on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument); bedrock-agentcore:InvokeCodeInterpreter on arn:<pseudo:AWS::Partition>:bedrock-agentcore:<pseudo:AWS::Region>:<pseudo:AWS::AccountId>:code-interpreter-custom/* (statement 2 of IntakeAgentRoleBEC156DD#Policies.0.PolicyDocument). Start a session on a custom code interpreter and run code in it, which reads the interpreter's execution role's credentials. IntakeAgentRuntime1DE91EDD runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.\n\nResource: IntakeAgentRoleBEC156DD (aws_iam_role)\n\nMitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource."
           },
           "locations": [
             {

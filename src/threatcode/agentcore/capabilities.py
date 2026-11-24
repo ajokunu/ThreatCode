@@ -49,12 +49,12 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from types import MappingProxyType
 from typing import Final
 
-from threatcode.agentcore import snapshots, tc_facts
+from threatcode.agentcore import facts, snapshots, tc_facts
 from threatcode.agentcore.model import (
     AGENTCORE_SERVICE_PRINCIPAL,
     IAM_ROLE_CLOUDFORMATION_TYPE,
@@ -173,10 +173,478 @@ UPDATE_WITHOUT_PASS_ROLE = Assumed(
 )
 """See ``Requirement.without_pass_role``."""
 
+
+class AskedOn(str, Enum):
+    """Where a second permission is asked for, beside the action that needs it."""
+
+    THE_TARGET = "the-target"
+    """On the places the action is asked on: the further action applies to a resource
+    type the action applies to as well, or its service is not vendored, so nothing says
+    that it applies elsewhere."""
+    ANY_RESOURCE = "any-resource"
+    """On ``*``: the service reference lists no resource type for the further action, so
+    by IAM's rule (fact ``iam.actions.no-resource-type``) only a statement on ``*``
+    grants it."""
+    ITS_OWN_TYPE = "its-own-type"
+    """On a resource of the further action's own resource type that the input does not
+    name (``FurtherAction.resource_type``): which one the request names is not known."""
+
+
+class FurtherKind(str, Enum):
+    """How the catalog accounts for a further action of a counted action."""
+
+    SECOND = "second"
+    """A second permission: the role has to hold it as well, handled as ``iam:PassRole``
+    beside an update that names a role (``Requirement.with_pass_role``). No source read
+    shows that some requests do without it."""
+    EXCEPTION = "exception"
+    """Needed by some requests only, by a recorded fact: not asked for, and named in the
+    caveats of the capabilities that count the action."""
+    DENY_ONLY = "deny-only"
+    """Not needed, by a recorded fact, but an explicit Deny of it still makes the counted
+    action fail: only whether a Deny of it applies is asked (``FurtherAction.denied``)."""
+
+
+class DenyStops(str, Enum):
+    """For a deny-only further action: which requests a Deny of it is known to stop."""
+
+    EVERY = "every"
+    """Every request of the counted action it applies to."""
+    UNVERSIONED_OBJECTS = "unversioned-objects"
+    """A delete of an object in a bucket that has never been versioned: AWS's sentence
+    is about unversioned objects. On any other bucket, and on one the input does not
+    show to be unversioned, a Deny that applies makes the action conditional, under
+    ``FurtherAction.versioned``."""
+
+
+@dataclass(frozen=True)
+class FurtherAction:
+    """An action the service reference lists for the operation of a counted action.
+
+    ``action`` is the counted action, ``further`` the other action the reference lists
+    for the API operation of the same name, and ``kind`` how it is accounted for. A
+    second permission counts for certain only where the role holds ``further`` for
+    certain, ``asked_on`` saying where, and otherwise conditionally, under ``without``.
+    An exception and a deny-only entry rest on the registry fact ``fact``, and
+    ``caveat`` is the sentence the finding's caveats carry about it. A deny-only entry
+    is asked of the counted action's own places: where a Deny of ``further`` applies
+    for certain the action gives nothing, where one may apply it counts conditionally,
+    under ``denied`` and the Deny it names, and where none does it counts as it is.
+    """
+
+    action: str
+    further: str
+    asked_on: AskedOn = AskedOn.THE_TARGET
+    resource_type: str = ""
+    """For ``ITS_OWN_TYPE``: the IAM resource type, as ``service:name``."""
+    kind: FurtherKind = FurtherKind.SECOND
+    fact: str = ""
+    caveat: str = ""
+    stops: DenyStops = DenyStops.EVERY
+    """For a deny-only entry: which requests a Deny of ``further`` is known to stop."""
+
+    @property
+    def second(self) -> bool:
+        """Whether the role has to hold ``further`` as well: no fact says otherwise."""
+        return self.kind is FurtherKind.SECOND
+
+    @property
+    def without(self) -> Assumed:
+        """The open point a call rests on where the role does not hold ``further`` for sure."""
+        return _WITHOUT[self.further]
+
+    @property
+    def denied(self) -> Assumed:
+        """For a deny-only entry: the open point a call rests on where a Deny of ``further``
+        may apply."""
+        return _DENIED[self.further]
+
+    @property
+    def versioned(self) -> Assumed:
+        """For a deny-only entry that stops ``UNVERSIONED_OBJECTS``: the open point a call
+        rests on where a Deny of ``further`` applies and the bucket is not shown to be
+        unversioned."""
+        return _VERSIONED[self.further]
+
+
+def _second(
+    action: str, *further: str, on: AskedOn = AskedOn.THE_TARGET, type_: str = ""
+) -> tuple[FurtherAction, ...]:
+    return tuple(FurtherAction(action, item, on, type_) for item in further)
+
+
+def _some(action: str, fact: str, caveat: str, *further: str) -> tuple[FurtherAction, ...]:
+    return tuple(
+        FurtherAction(action, item, kind=FurtherKind.EXCEPTION, fact=fact, caveat=caveat)
+        for item in further
+    )
+
+
+def _deny_only(
+    action: str, fact: str, caveat: str, *further: str, stops: DenyStops = DenyStops.EVERY
+) -> tuple[FurtherAction, ...]:
+    return tuple(
+        FurtherAction(
+            action, item, kind=FurtherKind.DENY_ONLY, fact=fact, caveat=caveat, stops=stops
+        )
+        for item in further
+    )
+
+
+_OPERATIONS = "iam.agentcore.operation-actions"
+_FOR_USER = "iam.agentcore.invoke-for-user"
+_EXPIRY = "iam.agentcore.record-expiry"
+_HARNESS_MEMORY = "iam.agentcore.harness-managed-memory"
+_SESSION_TAGS = "iam.sts.session-tags"
+_SET_CONTEXT = "iam.sts.set-context"
+_SOURCE_IDENTITY = "iam.sts.source-identity"
+_S3_GET = "iam.s3.get-object-permissions"
+_S3_PUT = "iam.s3.put-object-permissions"
+_S3_DELETE = "iam.s3.delete-object-permissions"
+_OBJECT_LAMBDA = "iam.s3-object-lambda.access-points"
+_REPLICATION = "iam.dynamodb.replication-permissions"
+_ECR_CACHE = "iam.ecr.pull-through-cache"
+_ECR_TAGS = "iam.ecr.creation-template-tags"
+
+_FOR_USER_CAVEAT = (
+    f"The service reference also lists {_AC}:InvokeAgentRuntimeForUser for "
+    "InvokeAgentRuntime; it is not asked for, because only a call that carries the "
+    f"X-Amzn-Bedrock-AgentCore-Runtime-User-Id header needs it (fact {_FOR_USER})."
+)
+_EXPIRY_CAVEAT = (
+    f"The service reference also lists {_AC}:UpdateMemoryRecordExpirySpecification for "
+    "BatchCreateMemoryRecords and BatchUpdateMemoryRecords; it is not asked for, because "
+    f"only a request that sets or removes a record expiry needs it (fact {_EXPIRY})."
+)
+_SESSION_TAGS_CAVEAT = (
+    "The service reference also lists sts:TagSession for AssumeRole; it is not asked of "
+    "the trust policy, because only a request that passes session tags needs it. A "
+    "session that already carries transitive session tags passes them on to the role it "
+    "assumes; whether that role's trust policy then has to allow sts:TagSession is not "
+    "said in the pages read, and whether the agent's session carries any is not in the "
+    f"input (fact {_SESSION_TAGS})."
+)
+_SET_CONTEXT_CAVEAT = (
+    "The service reference also lists sts:SetContext for AssumeRole; it is not asked of "
+    "the trust policy, because only a request that sets context keys from a context "
+    f"assertion needs it (fact {_SET_CONTEXT})."
+)
+_SOURCE_IDENTITY_CAVEAT = (
+    "The service reference also lists sts:SetSourceIdentity for AssumeRole; it is not "
+    "asked of the trust policy, because only a request that specifies a source identity "
+    "needs it. A session that already carries a source identity passes it on to the role "
+    "it assumes, which then has to allow sts:SetSourceIdentity as well; AWS's sentence on "
+    "role chaining does not name that state, and that only such a session needs it is "
+    "this project's reading. Whether the agent's session carries one is not in the input "
+    f"(fact {_SOURCE_IDENTITY})."
+)
+_S3_GET_CAVEAT = (
+    "The service reference also lists s3:GetObjectVersion, s3:GetObjectTagging, "
+    "s3:GetObjectLegalHold and s3:GetObjectRetention for GetObject; they are not asked "
+    "for, because a read of the current version needs s3:GetObject alone and they are "
+    "needed only to read a given version, the tag-set or the Object Lock status (fact "
+    f"{_S3_GET})."
+)
+_S3_PUT_CAVEAT = (
+    "The service reference also lists s3:PutObjectAcl, s3:PutObjectTagging, "
+    "s3:PutObjectRetention and s3:PutObjectLegalHold for PutObject; they are not asked "
+    "for, because only a request that sets the object's ACL, its tags, an Object Lock "
+    f"retention configuration or an Object Lock legal hold needs them (fact {_S3_PUT})."
+)
+_S3_DELETE_CAVEAT = (
+    "The service reference also lists s3:BypassGovernanceRetention for DeleteObject; it "
+    "is not asked for, because only a delete that bypasses governance mode of Object "
+    f"Lock needs it (fact {_S3_DELETE})."
+)
+_S3_DELETE_VERSION_CAVEAT = (
+    "The service reference also lists s3:DeleteObjectVersion for DeleteObject; the role "
+    "is not asked to hold it, because a delete that names no version needs "
+    "s3:DeleteObject alone, but a Deny of it is asked of the role's policies, its "
+    "permissions boundary and the bucket policy, because an explicit Deny of it makes "
+    "deletes of unversioned objects fail; on a bucket the input does not show to be "
+    f"unversioned such a Deny makes the delete conditional (fact {_S3_DELETE})."
+)
+_OBJECT_LAMBDA_CAVEAT = (
+    "The service reference also lists the s3-object-lambda action of the same name for "
+    "GetObject, PutObject and DeleteObject; it is not asked for, because only a request "
+    f"through an Object Lambda Access Point needs it (fact {_OBJECT_LAMBDA})."
+)
+_REPLICATION_CAVEAT = (
+    "The service reference also lists dynamodb:ReadDataForReplication for GetItem and "
+    "Scan and dynamodb:WriteDataForReplication for PutItem and DeleteItem; they are not "
+    "asked for, because AWS's example policies for reading and writing items allow "
+    "neither and AWS names them as the permissions of DynamoDB's replication service "
+    f"principal for a multi-account global table (fact {_REPLICATION})."
+)
+_ECR_CACHE_CAVEAT = (
+    "The service reference also lists ecr:BatchImportUpstreamImage for BatchGetImage and "
+    "GetDownloadUrlForLayer, and ecr:CreateRepository for BatchGetImage; they are not "
+    "asked for, because only a pull through a pull through cache rule needs them, and "
+    "ecr:CreateRepository only while the repository for the cached images does not exist "
+    f"(fact {_ECR_CACHE})."
+)
+_ECR_TAGS_CAVEAT = (
+    "The service reference also lists ecr:TagResource for BatchGetImage; it is not asked "
+    "for, because AWS's pull-only managed policy does not allow it and the tags of a "
+    "repository that a pull through cache creates are applied with the repository "
+    f"creation role Amazon ECR assumes (fact {_ECR_TAGS})."
+)
+
+# The resource type each create operation makes: what its TagResource is asked on
+_CREATED_TYPES = (
+    ("CreateAgentRuntime", "runtime"),
+    ("CreateAgentRuntimeEndpoint", "runtime-endpoint"),
+    ("CreateWorkloadIdentity", "workload-identity"),
+    ("CreateHarness", "harness"),
+    ("CreateCodeInterpreter", "code-interpreter-custom"),
+    ("CreateBrowser", "browser-custom"),
+)
+
+FURTHER_ACTIONS: tuple[FurtherAction, ...] = (
+    # Second permissions: no sentence of AWS's documentation read shows that only some
+    # requests need them (docs/agentcore.md, "Known limits")
+    *(
+        item
+        for written in ("UpdateAgentRuntime", "CreateAgentRuntime")
+        for item in _second(
+            f"{_AC}:{written}",
+            f"{_AC}:PassCapacityProvider",
+            on=AskedOn.ITS_OWN_TYPE,
+            type_=f"{_AC}:capacity-provider",
+        )
+    ),
+    *_second(f"{_AC}:UpdateGateway", f"{_AC}:CreateGateway", on=AskedOn.ANY_RESOURCE),
+    *_second(f"{_AC}:CreateGatewayTarget", f"{_AC}:SynchronizeGatewayTargets"),
+    *_second(f"{_AC}:UpdateGatewayTarget", f"{_AC}:SynchronizeGatewayTargets"),
+    # A request that omits the memory configuration provisions a managed memory (fact
+    # iam.agentcore.harness-managed-memory)
+    *_second(f"{_AC}:CreateHarness", f"{_AC}:CreateMemory", on=AskedOn.ANY_RESOURCE),
+    *_second(
+        f"{_AC}:CreateHarness", f"{_AC}:GetMemory", on=AskedOn.ITS_OWN_TYPE, type_=f"{_AC}:memory"
+    ),
+    # The create operations: no page read says which of their requests need TagResource
+    *(
+        item
+        for created, type_ in _CREATED_TYPES
+        for item in _second(
+            f"{_AC}:{created}",
+            f"{_AC}:TagResource",
+            on=AskedOn.ITS_OWN_TYPE,
+            type_=f"{_AC}:{type_}",
+        )
+    ),
+    # Not needed by a delete that names no version, but an explicit Deny of it fails
+    # deletes of unversioned objects (fact iam.s3.delete-object-permissions)
+    *_deny_only(
+        "s3:DeleteObject",
+        _S3_DELETE,
+        _S3_DELETE_VERSION_CAVEAT,
+        "s3:DeleteObjectVersion",
+        stops=DenyStops.UNVERSIONED_OBJECTS,
+    ),
+    # Needed for some requests only, by a recorded fact (the fact names the operation in
+    # an iam-operation check, and its evidence quotes AWS's documentation)
+    *_some(
+        f"{_AC}:InvokeAgentRuntime", _FOR_USER, _FOR_USER_CAVEAT, f"{_AC}:InvokeAgentRuntimeForUser"
+    ),
+    *(
+        item
+        for written in ("BatchCreateMemoryRecords", "BatchUpdateMemoryRecords")
+        for item in _some(
+            f"{_AC}:{written}",
+            _EXPIRY,
+            _EXPIRY_CAVEAT,
+            f"{_AC}:UpdateMemoryRecordExpirySpecification",
+        )
+    ),
+    *_some("sts:AssumeRole", _SESSION_TAGS, _SESSION_TAGS_CAVEAT, "sts:TagSession"),
+    *_some("sts:AssumeRole", _SET_CONTEXT, _SET_CONTEXT_CAVEAT, "sts:SetContext"),
+    *_some("sts:AssumeRole", _SOURCE_IDENTITY, _SOURCE_IDENTITY_CAVEAT, "sts:SetSourceIdentity"),
+    *_some(
+        "s3:GetObject",
+        _S3_GET,
+        _S3_GET_CAVEAT,
+        "s3:GetObjectLegalHold",
+        "s3:GetObjectRetention",
+        "s3:GetObjectTagging",
+        "s3:GetObjectVersion",
+    ),
+    *_some(
+        "s3:PutObject",
+        _S3_PUT,
+        _S3_PUT_CAVEAT,
+        "s3:PutObjectAcl",
+        "s3:PutObjectLegalHold",
+        "s3:PutObjectRetention",
+        "s3:PutObjectTagging",
+    ),
+    *_some("s3:DeleteObject", _S3_DELETE, _S3_DELETE_CAVEAT, "s3:BypassGovernanceRetention"),
+    *(
+        item
+        for name in ("GetObject", "PutObject", "DeleteObject")
+        for item in _some(
+            f"s3:{name}", _OBJECT_LAMBDA, _OBJECT_LAMBDA_CAVEAT, f"s3-object-lambda:{name}"
+        )
+    ),
+    *(
+        item
+        for read in ("GetItem", "Scan")
+        for item in _some(
+            f"dynamodb:{read}",
+            _REPLICATION,
+            _REPLICATION_CAVEAT,
+            "dynamodb:ReadDataForReplication",
+        )
+    ),
+    *(
+        item
+        for written in ("PutItem", "DeleteItem")
+        for item in _some(
+            f"dynamodb:{written}",
+            _REPLICATION,
+            _REPLICATION_CAVEAT,
+            "dynamodb:WriteDataForReplication",
+        )
+    ),
+    *_some(
+        "ecr:BatchGetImage",
+        _ECR_CACHE,
+        _ECR_CACHE_CAVEAT,
+        "ecr:BatchImportUpstreamImage",
+        "ecr:CreateRepository",
+    ),
+    *_some("ecr:BatchGetImage", _ECR_TAGS, _ECR_TAGS_CAVEAT, "ecr:TagResource"),
+    *_some(
+        "ecr:GetDownloadUrlForLayer", _ECR_CACHE, _ECR_CACHE_CAVEAT, "ecr:BatchImportUpstreamImage"
+    ),
+)
+"""For every action a capability counts, each further action the vendored service
+reference lists for its operation that the capability does not ask for itself
+(``check_catalog`` holds the table to the reference): a second permission, an action a
+recorded fact shows to be needed for some requests only, or one a recorded fact shows
+to be needed by none whose Deny still stops the action (``FurtherKind``)."""
+
+
+_HARNESS_MEMORY_BECAUSE = (
+    "AWS's documentation says that a CreateHarness request that omits the memory "
+    "configuration makes the service provision a managed memory."
+)
+
+_WITHOUT_BECAUSE: Mapping[str, tuple[str, str]] = MappingProxyType(
+    {
+        f"{_AC}:CreateMemory": (_HARNESS_MEMORY_BECAUSE, _HARNESS_MEMORY),
+        f"{_AC}:GetMemory": (_HARNESS_MEMORY_BECAUSE, _HARNESS_MEMORY),
+    }
+)
+"""For a second permission that AWS's documentation does speak of: why it is asked for
+all the same, and the fact that records it."""
+
+
+def _without(further: str, actions: tuple[str, ...]) -> Assumed:
+    listed = " and ".join(sorted(dict.fromkeys(name.partition(":")[2] for name in actions)))
+    said = _WITHOUT_BECAUSE.get(further)
+    because = (
+        f". {said[0]}" if said else ", and no source read shows that only some requests need it."
+    )
+    return Assumed(
+        f"call-without-{further.replace(':', '-').lower()}",
+        f"The call is accepted without {further}. The service reference lists {further} "
+        f"for the operation {listed} as well{because}",
+        (_OPERATIONS, said[1]) if said else (_OPERATIONS,),
+    )
+
+
+_WITHOUT: Mapping[str, Assumed] = MappingProxyType(
+    {
+        further: _without(
+            further,
+            tuple(
+                item.action for item in FURTHER_ACTIONS if item.second and item.further == further
+            ),
+        )
+        for further in dict.fromkeys(item.further for item in FURTHER_ACTIONS if item.second)
+    }
+)
+_DENIED_BECAUSE: Mapping[str, str] = MappingProxyType(
+    {
+        "s3:DeleteObjectVersion": (
+            "AWS's documentation says a delete that names no version needs s3:DeleteObject "
+            "alone, and that an explicit Deny of s3:DeleteObjectVersion in a bucket policy "
+            "makes deletes of unversioned objects fail."
+        ),
+    }
+)
+"""For each deny-only further action: what AWS's documentation says of it."""
+
+
+def _denied(item: FurtherAction) -> Assumed:
+    listed = " and ".join(
+        sorted(
+            dict.fromkeys(
+                entry.action.partition(":")[2]
+                for entry in FURTHER_ACTIONS
+                if entry.kind is FurtherKind.DENY_ONLY and entry.further == item.further
+            )
+        )
+    )
+    return Assumed(
+        f"no-deny-of-{item.further.replace(':', '-').lower()}",
+        f"No explicit Deny of {item.further} applies to the call. The service reference "
+        f"lists {item.further} for the operation {listed} as well. "
+        f"{_DENIED_BECAUSE.get(item.further, '')}".rstrip(),
+        (item.fact,),
+    )
+
+
+_DENIED: Mapping[str, Assumed] = MappingProxyType(
+    {item.further: _denied(item) for item in FURTHER_ACTIONS if item.kind is FurtherKind.DENY_ONLY}
+)
+_VERSIONED: Mapping[str, Assumed] = MappingProxyType(
+    {
+        item.further: Assumed(
+            f"versioned-bucket-{item.further.replace(':', '-').lower()}",
+            f"A Deny of {item.further} that applies does not stop the call. AWS's "
+            f"documentation says that an explicit Deny of {item.further} in a bucket policy "
+            "makes deletes of unversioned objects fail, and the input does not show that "
+            "the bucket has never been versioned.",
+            (item.fact,),
+        )
+        for item in FURTHER_ACTIONS
+        if item.kind is FurtherKind.DENY_ONLY and item.stops is DenyStops.UNVERSIONED_OBJECTS
+    }
+)
+_FURTHER_OF: Mapping[str, tuple[FurtherAction, ...]] = MappingProxyType(
+    {
+        action.lower(): tuple(item for item in FURTHER_ACTIONS if item.action == action)
+        for action in dict.fromkeys(item.action for item in FURTHER_ACTIONS)
+    }
+)
+
+
+def second_permissions(action: str) -> tuple[FurtherAction, ...]:
+    """The second permissions of a counted action, compared as IAM does; empty for none."""
+    return tuple(item for item in _FURTHER_OF.get(action.lower(), ()) if item.second)
+
+
+def denying_actions(action: str) -> tuple[FurtherAction, ...]:
+    """The deny-only further actions of a counted action, compared as IAM does."""
+    return tuple(
+        item for item in _FURTHER_OF.get(action.lower(), ()) if item.kind is FurtherKind.DENY_ONLY
+    )
+
+
+def further_actions(action: str) -> tuple[FurtherAction, ...]:
+    """Every entry of ``FURTHER_ACTIONS`` for a counted action, second or not."""
+    return _FURTHER_OF.get(action.lower(), ())
+
+
 ASSUMED: tuple[Assumed, ...] = (
     SCOPED_GRANT_OF_UNLISTED_ACTION,
     COMMAND_ON_HARNESS_ARN,
     UPDATE_WITHOUT_PASS_ROLE,
+    *_WITHOUT.values(),
+    *_DENIED.values(),
+    *_VERSIONED.values(),
 )
 """Every open point the catalog names."""
 
@@ -496,6 +964,12 @@ class Capability:
         found = [target.assumed for target in self.targets]
         for requirement in self.needs:
             found.extend((requirement.unlisted, requirement.without_pass_role))
+            for action in requirement.any_of:
+                found.extend(item.without for item in second_permissions(action))
+                for item in denying_actions(action):
+                    found.append(item.denied)
+                    if item.stops is DenyStops.UNVERSIONED_OBJECTS:
+                        found.append(item.versioned)
         return tuple(dict.fromkeys(item for item in found if item is not None))
 
     @property
@@ -714,8 +1188,6 @@ _CALLER_IDENTITY = (f"{_AC}:workload-identity", f"{_AC}:workload-identity-direct
 _MEMORY_READ = _ac(
     "GetEvent",
     "ListEvents",
-    "ListSessions",
-    "ListActors",
     "GetMemoryRecord",
     "ListMemoryRecords",
     "RetrieveMemoryRecords",
@@ -750,6 +1222,11 @@ _TAMPER_TARGETS = (
     _POLICY,
     _MEMORY,
 )
+_SELF_MODIFY = tuple(action for action in _TAMPER if action != f"{_AC}:DeleteMemory")
+"""What ``control.self_modify`` counts: every tamper action but DeleteMemory, which
+removes a memory and changes no control around the agent."""
+_SELF_MODIFY_TARGETS = tuple(target for target in _TAMPER_TARGETS if target is not _MEMORY)
+"""Without DeleteMemory no action of ``_SELF_MODIFY`` applies to a memory."""
 _TAMPER_FACTS = (
     "iam.agentcore.control-plane",
     "iam.agentcore.operation-actions",
@@ -771,8 +1248,6 @@ _TAMPER_CAVEATS = (
     "on a policy, with its engine.",
     "UpdateHarness and UpdateMemory are not counted: the service reference lists further "
     "actions for their operations and no source read says which a plain request needs.",
-    "CreateGatewayTarget and UpdateGatewayTarget are counted alone, although the service "
-    "reference also lists SynchronizeGatewayTargets for their operations.",
 )
 _PASS_ROLE_FACTS = (
     "research.beyondtrust.new-resource-permissions",
@@ -846,7 +1321,14 @@ _NEW_RUNTIME_STEPS = (
 
 
 def _control(
-    capability_id: str, summary: str, gate: Gate, severity: Severity, owasp: tuple[str, ...]
+    capability_id: str,
+    summary: str,
+    actions: tuple[str, ...],
+    targets: tuple[Target, ...],
+    gates: tuple[Gate, ...],
+    severity: Severity,
+    owasp: tuple[str, ...],
+    caveats: tuple[str, ...] = (),
 ) -> Capability:
     return Capability(
         id=capability_id,
@@ -854,18 +1336,18 @@ def _control(
         hop=HopKind.INFLUENCE,
         needs=(
             Requirement(
-                _TAMPER,
+                actions,
                 with_pass_role=_TAMPER_WITH_ROLE,
                 without_pass_role=UPDATE_WITHOUT_PASS_ROLE,
             ),
         ),
-        targets=_TAMPER_TARGETS,
-        gates=(gate, Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER),
+        targets=targets,
+        gates=gates,
         severity=severity,
         owasp_agentic=owasp,
         attack=("T1098", "T1548"),
         facts=_TAMPER_FACTS,
-        caveats=_TAMPER_CAVEATS,
+        caveats=(*_TAMPER_CAVEATS, *caveats),
     )
 
 
@@ -891,10 +1373,9 @@ CAPABILITIES: tuple[Capability, ...] = (
             "research.mitigant.four-statements",
         ),
         caveats=(
-            "InvokeAgentRuntimeForUser is needed in addition only when the caller passes a "
-            "user id, and InvokeAgentRuntimeWithWebSocketStream is a second way in whose "
-            "requirements the service reference does not publish. Neither is counted, so a "
-            "role that holds only one of them is not reported.",
+            "InvokeAgentRuntimeWithWebSocketStream is a second way in whose requirements "
+            "the service reference does not publish. It is not counted, so a role that "
+            "holds only it is not reported.",
             "Invoking a harness (InvokeHarness together with InvokeAgentRuntime) is not in "
             "the catalog: the runtime a harness runs on is not named in a template.",
         ),
@@ -1010,6 +1491,11 @@ CAPABILITIES: tuple[Capability, ...] = (
             "research.unit42.wildcard-role",
             "research.mitigant.four-statements",
         ),
+        caveats=(
+            "ListSessions and ListActors are not counted: they return the identifiers of "
+            "sessions and actors, not what was said or stored, so a role that holds only "
+            "them raises no finding.",
+        ),
     ),
     Capability(
         id="memory.write",
@@ -1029,10 +1515,6 @@ CAPABILITIES: tuple[Capability, ...] = (
             "iam.agentcore.memory-ingestion",
             "research.unit42.wildcard-role",
             "research.mitigant.four-statements",
-        ),
-        caveats=(
-            "The service reference also lists UpdateMemoryRecordExpirySpecification for the "
-            "two batch operations that create and update records; it is not asked for.",
         ),
     ),
     Capability(
@@ -1118,7 +1600,9 @@ CAPABILITIES: tuple[Capability, ...] = (
         "control.tamper",
         "Change another agent's runtime, a gateway and its targets, a resource policy, or "
         "the policies and the engine that authorize tool calls, or delete a memory.",
-        Gate.TARGET_IS_NOT_OWN,
+        _TAMPER,
+        _TAMPER_TARGETS,
+        (Gate.TARGET_IS_NOT_OWN, Gate.TARGET_RESOURCE_POLICY_ADMITS_CALLER),
         Severity.HIGH,
         ("ASI03", "ASI10"),
     ),
@@ -1126,9 +1610,18 @@ CAPABILITIES: tuple[Capability, ...] = (
         "control.self_modify",
         "Change the agent's own runtime, gateway, resource policy or policies, which lets a "
         "hijacked agent keep its foothold and remove the controls around it.",
-        Gate.TARGET_IS_OWN,
+        _SELF_MODIFY,
+        _SELF_MODIFY_TARGETS,
+        (Gate.TARGET_IS_OWN,),
         Severity.MEDIUM,
         ("ASI10",),
+        (
+            "DeleteMemory is not counted here: deleting the agent's own memory removes no "
+            "control around the agent, and no other action counted here applies to a "
+            "memory. It is counted under control.tamper on a memory that is not the "
+            "agent's own. No action counted here is one a resource policy governs, so the "
+            "resource policy gate does not apply.",
+        ),
     ),
     _pass_role(
         "runtime",
@@ -1288,6 +1781,22 @@ CAPABILITIES: tuple[Capability, ...] = (
 )
 """Every capability, in the order the analysis reports them."""
 
+
+def _with_exceptions(item: Capability) -> Capability:
+    """The capability with one caveat for each further action it does not ask for."""
+    named = [
+        further.caveat
+        for requirement in item.needs
+        for action in requirement.any_of
+        for further in further_actions(action)
+        if not further.second
+    ]
+    added = tuple(caveat for caveat in dict.fromkeys(named) if caveat not in item.caveats)
+    return replace(item, caveats=(*item.caveats, *added)) if added else item
+
+
+CAPABILITIES = tuple(_with_exceptions(item) for item in CAPABILITIES)
+
 _BY_ID: Mapping[str, Capability] = MappingProxyType({item.id: item for item in CAPABILITIES})
 
 
@@ -1374,6 +1883,11 @@ def citations() -> tuple[Citation, ...]:
     """
     found = [Citation(item.id, item.facts, item.either) for item in CAPABILITIES]
     found.extend(Citation(f"assumption {item.id}", item.facts, item.either) for item in ASSUMED)
+    found.extend(
+        Citation(f"further action {item.further} of {item.action}", (item.fact,), ())
+        for item in FURTHER_ACTIONS
+        if not item.second
+    )
     found.extend(
         Citation(f"gate {gate.value}", info.facts, ()) for gate, info in GATES.items() if info.facts
     )
@@ -1600,6 +2114,126 @@ def _service_policy_problems() -> list[str]:
     return problems
 
 
+def _resource_types_of(action: str) -> tuple[str, ...] | None:
+    """The resource types of an action, by name; None when its service is not vendored."""
+    try:
+        entry = snapshots.iam_action(action)
+    except snapshots.UnknownServiceError:
+        return None
+    return entry.resource_types if entry is not None else ()
+
+
+def _operation_actions(action: str) -> tuple[str, ...] | None:
+    """The actions the reference lists for the operation of an action's name; None for none."""
+    service, _, name = action.partition(":")
+    operation = snapshots.iam_operation(service, name)
+    return operation.action_names if operation is not None else None
+
+
+def _marks(found: facts.Fact, entry: FurtherAction) -> bool:
+    """Whether the fact names ``entry.further`` as what it is about, for the operation.
+
+    The marker is an iam-operation check of the counted action's operation whose
+    ``further`` lists the further action. The operation lists every further action, so
+    the check alone does not show which of them the fact speaks of.
+    """
+    service, _, name = entry.action.partition(":")
+    return any(
+        check.kind == "iam-operation"
+        and (check.get("service"), check.get("operation")) == (service, name)
+        and entry.further in (check.get("further") or ())
+        for check in found.checks
+    )
+
+
+def further_action_problems() -> list[str]:
+    """Problems with ``FURTHER_ACTIONS`` against the vendored service reference.
+
+    Every further action the reference lists for the operation of a counted action is
+    accounted for: asked for by another requirement of the same capability on its own
+    (all requirements have to be met), ``iam:PassRole`` of ``with_pass_role``, or an
+    entry of the table. Every entry is one the reference lists, for an action the
+    catalog counts; where it is asked fits the resource types; an exception or a
+    deny-only entry names its fact in its caveat, that fact is a verified fact of the
+    registry, and an iam-operation check of the fact names the further action among
+    those the fact is about (``further``); a deny-only entry is asked on the action's
+    own places.
+    """
+    problems: list[str] = []
+    registry = facts.load_facts()
+    counted: set[str] = set()
+    for item in CAPABILITIES:
+        for index, requirement in enumerate(item.needs):
+            alone = {
+                other.any_of[0].lower()
+                for position, other in enumerate(item.needs)
+                if position != index and len(other.any_of) == 1
+            }
+            for action in requirement.any_of:
+                counted.add(action.lower())
+                listed = _operation_actions(action) or ()
+                table = {entry.further.lower() for entry in further_actions(action)}
+                for further in listed:
+                    low = further.lower()
+                    if low == action.lower() or low in alone or low in table:
+                        continue
+                    if further == PASS_ROLE and action in requirement.with_pass_role:
+                        continue
+                    problems.append(
+                        f"{item.id}: the reference lists {further} for {action}, and the "
+                        "catalog neither asks for it nor records why not"
+                    )
+    for entry in FURTHER_ACTIONS:
+        where = f"further action {entry.further} of {entry.action}"
+        if entry.action.lower() not in counted:
+            problems.append(f"{where}: no capability counts {entry.action}")
+        operation = _operation_actions(entry.action)
+        if operation is None or entry.further not in operation:
+            problems.append(f"{where}: the reference does not list it for the operation")
+        if not entry.second:
+            if not entry.fact or not entry.caveat:
+                problems.append(f"{where}: an {entry.kind.value} entry names a fact and a caveat")
+            if entry.fact not in entry.caveat:
+                problems.append(f"{where}: the caveat names no fact {entry.fact}")
+            found = registry.get(entry.fact)
+            if found is None:
+                problems.append(f"{where}: the registry has no fact {entry.fact}")
+            elif not found.verified:
+                problems.append(f"{where}: the fact {entry.fact} is not verified")
+            elif not _marks(found, entry):
+                problems.append(f"{where}: the fact {entry.fact} is not about {entry.further}")
+            if entry.kind is FurtherKind.DENY_ONLY and (
+                entry.asked_on is not AskedOn.THE_TARGET or entry.resource_type
+            ):
+                problems.append(f"{where}: a Deny of it is asked on the action's own places")
+            if entry.stops is not DenyStops.EVERY and (
+                entry.kind is not FurtherKind.DENY_ONLY or entry.action != "s3:DeleteObject"
+            ):
+                problems.append(f"{where}: only a deny-only entry of s3:DeleteObject is narrowed")
+            if entry.kind is FurtherKind.EXCEPTION:
+                continue
+        elif entry.fact or entry.caveat or entry.stops is not DenyStops.EVERY:
+            problems.append(f"{where}: a second permission rests on no fact and carries no caveat")
+        own = set(_resource_types_of(entry.action) or ())
+        types = _resource_types_of(entry.further)
+        if entry.asked_on is AskedOn.THE_TARGET and types is not None and not own & set(types):
+            problems.append(f"{where}: applies to no resource type of {entry.action}")
+        if entry.asked_on is AskedOn.ANY_RESOURCE and types != ():
+            problems.append(f"{where}: is asked on * but takes a resource type")
+        if entry.asked_on is AskedOn.ITS_OWN_TYPE:
+            service, _, name = entry.resource_type.partition(":")
+            if (
+                types is None
+                or name not in types
+                or service != entry.further.partition(":")[0]
+                or snapshots.iam_resource_type(service, name) is None
+            ):
+                problems.append(f"{where}: {entry.resource_type} is not a type it applies to")
+        elif entry.resource_type:
+            problems.append(f"{where}: a resource type goes with ITS_OWN_TYPE only")
+    return problems
+
+
 def check_catalog() -> list[str]:
     """Problems with the catalog; an empty list means it agrees with the vendored data.
 
@@ -1615,7 +2249,7 @@ def check_catalog() -> list[str]:
     against the derived-fact table. Citations are checked by
     ``validators.check_citations`` with ``citations``.
     """
-    problems: list[str] = _gate_problems()
+    problems: list[str] = [*_gate_problems(), *further_action_problems()]
     ids = [item.id for item in CAPABILITIES]
     for duplicate in sorted({i for i in ids if ids.count(i) > 1}):
         problems.append(f"the capability {duplicate} is in the catalog twice")

@@ -294,24 +294,39 @@ names of logical ids beyond their use as addresses, or on the hash seed.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
 from threatcode.agentcore import access_adapters as adapters
 from threatcode.agentcore.access_adapters import NodeArns
-from threatcode.agentcore.access_iam import EVERY_RESOURCE, PatternKind, PatternShape, shape_of
+from threatcode.agentcore.access_iam import (
+    EVERY_RESOURCE,
+    AllowSetAside,
+    PatternKind,
+    PatternShape,
+    shape_of,
+)
 from threatcode.iam.evaluate import Binding, Premises
-from threatcode.iam.match import Tri
-from threatcode.iam.policy import PolicyValue
+from threatcode.iam.match import MatchLimitError, Tri, texts_equal
+from threatcode.iam.policy import MAX_PATTERN_LENGTH, Known, PolicyValue
 from threatcode.iam.roles import (
     PARTITION_REFERENCE,
     RoleAssembly,
     RoleModel,
+    ValuePosition,
     deployment_partition,
+    policy_value,
 )
-from threatcode.ir.values import NodeAttribute
-from threatcode.models.report import AgentBlastRadius, EntryKind, NotEvaluable
+from threatcode.ir.values import Choice, NodeAttribute, Scalar, Value
+from threatcode.models.report import (
+    AgentBlastRadius,
+    EntryKind,
+    NotEvaluable,
+    OwnNamedBy,
+    OwnNamedByKind,
+)
 from threatcode.models.threat import (
     AssumptionKind,
     AttackPath,
@@ -335,6 +350,7 @@ __all__ = [
     "MAX_PATH_THREATS_PER_ENTRY",
     "MAX_REACH_VISITS",
     "METADATA_AGENTS",
+    "METADATA_AGENTS_THROUGH_A_HOP",
     "METADATA_ASSUMPTIONS",
     "METADATA_CAPABILITY",
     "METADATA_CERTAINTY",
@@ -352,8 +368,11 @@ __all__ = [
     "EntryPoint",
     "Gate",
     "GrantScope",
+    "OpenNames",
+    "Ownership",
     "Place",
     "Relation",
+    "StatedNames",
     "Target",
     "TargetKind",
     "UnscopedGrant",
@@ -367,6 +386,7 @@ __all__ = [
     "is_escalation_finding",
     "is_unscoped_grant_finding",
     "own_targets",
+    "ownership",
     "role_is_shared",
     "targets",
     "threats",
@@ -413,9 +433,13 @@ METADATA_CLASS: Final = "path_class"
 METADATA_CAPABILITY: Final = "capability"
 METADATA_CERTAINTY: Final = "certainty"
 # PathClass.UNSCOPED_GRANT: the grants as GrantEvidence.to_dict(), and the addresses
-# of the entries that act with the role
+# of every entry that acts with the role: those that run as it and those that reach it
+# only through a hop
 METADATA_EVIDENCE: Final = "evidence"
 METADATA_AGENTS: Final = "agents"
+# PathClass.UNSCOPED_GRANT, only where an entry reaches the role only through hops: one
+# ActsThrough.to_dict() per such entry, with its hops in order and what each uses
+METADATA_AGENTS_THROUGH_A_HOP: Final = "agents_through_a_hop"
 # PathClass.UNSCOPED_GRANT, only where the finding rests on something its statements do
 # not say of themselves: those assumptions as PathAssumption.to_dict(). Among them is
 # every open point about what the finding is: an open point of the capability catalog,
@@ -727,12 +751,16 @@ class Target:
     """Something a capability can be used on.
 
     ``address`` is the node address, or ``external_target_id(...)`` for an external
-    target. ``resource_kind`` is the catalog's name for what it is.
+    target. ``resource_kind`` is the catalog's name for what it is. ``scope`` is, for an
+    external target named by literal text, that text as the grant wrote it, from which
+    its address is made; it takes no part in comparing two targets, which the address
+    already does.
     """
 
     address: str
     kind: TargetKind
     resource_kind: str
+    scope: PolicyValue | None = field(default=None, compare=False)
 
 
 # -- The finding predicate ---------------------------------------------------------------------
@@ -820,12 +848,314 @@ def grant_scope(
     return GrantScope.UNSCOPED
 
 
-def own_targets(entry: EntryPoint, graph: InfraGraph) -> frozenset[str]:
+_CONTAINER_URI: Final = (OwnNamedBy(OwnNamedByKind.CONTAINER_URI),)
+
+
+@dataclass(frozen=True)
+class Ownership:
+    """What is an entry's own: the nodes (``own_targets``) and the image repositories its
+    container URI names, which may be resources the input does not create.
+
+    ``named_by`` says, for each node that is the entry's own only because a literal
+    value of its configuration names it, which values those are; a node the entry's
+    properties refer to has no entry, whatever else names it.
+    """
+
+    nodes: frozenset[str]
+    images: tuple[adapters.ImageRepository, ...] = ()
+    named_by: Mapping[str, tuple[OwnNamedBy, ...]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+
+    def owns(self, target: Target) -> bool:
+        """Whether a target is the entry's own.
+
+        A node is when it is one of ``nodes``. An external target is when it is a
+        repository named by a literal ARN that names one of ``images``
+        (``access_adapters.ImageRepository.is_named_by``).
+        """
+        if target.kind is TargetKind.NODE:
+            return target.address in self.nodes
+        if target.scope is None or not adapters.is_repository_type(target.resource_kind):
+            return False
+        named = adapters.repository_of_arn(target.scope)
+        return named is not None and any(image.is_named_by(named) for image in self.images)
+
+    def reason(self, target: Target) -> tuple[OwnNamedBy, ...]:
+        """Why an own target is the entry's own, where only a literal value makes it so.
+
+        Empty for a target that is not own and for one the entry refers to. An external
+        repository is own only through the container URI.
+        """
+        if target.kind is TargetKind.NODE:
+            return self.named_by.get(target.address, ())
+        return _CONTAINER_URI if self.owns(target) else ()
+
+
+class OpenNames:
+    """The names of one kind that the input does not state all of as text.
+
+    A name is a ``PolicyValue`` with unknown parts (a parameter, ``${AWS::StackName}``, a
+    value known only after apply), or no name at all (``add_anything``), which could be
+    any name. ``could_be(text)`` says whether one of them could be ``text``: whether
+    ``iam.texts_equal`` of a name and the text is not ``Tri.NO``, with a comparison past
+    its limit counted as a match.
+
+    The index only narrows which names are compared; ``texts_equal`` decides. A name
+    whose known text cannot all occur in a value cannot be that value: in literal text
+    every known character stands for itself, so each known segment of a name is a run
+    of the value's characters, the first one at its start and the last one at its end.
+    Each name is therefore filed under its longest known segment (the first of the
+    longest), and for a value only the names filed under a piece of text the value holds
+    are looked at, and of those only the ones whose known start and end the value has.
+    Finding the candidates slides a window of each length that a filed piece has over
+    the value: its cost grows with the length of the value and the number of distinct
+    lengths up to that length, never with the number of names whose pieces the value
+    does not hold.
+
+    The answers are those of comparing the value with every name (``every_name``),
+    with one difference that only makes an answer more exact: where ``texts_equal``
+    would run out of steps on a name whose filed piece the value does not hold, the
+    absent piece already proves that the name is not the value, so no match is
+    assumed. Over the length cap the comparison cannot be made at all and is a match,
+    as it is for every name: a name over the cap could be any name, and a value over
+    the cap could be any name of a kind that has one.
+    """
+
+    __slots__ = ("_anything", "_by_piece", "_forms")
+
+    def __init__(self) -> None:
+        # By the length of the filed piece, by the piece: the known start and end of each
+        # name and the name
+        self._by_piece: dict[int, dict[str, list[tuple[str, str, PolicyValue]]]] = {}
+        self._forms: list[PolicyValue] = []
+        self._anything = False
+
+    def add_anything(self) -> None:
+        """A name that could be any name: none is set, or it has no known text."""
+        self._anything = True
+
+    def add(self, form: PolicyValue) -> None:
+        """A name with unknown parts and some known text; one without is ``add_anything``."""
+        segments = form.segments
+        pieces = [segment.text for segment in segments if isinstance(segment, Known)]
+        if not pieces:
+            raise ValueError("a name with no known text could be any name: add_anything")
+        self._forms.append(form)
+        if form.size > MAX_PATTERN_LENGTH:
+            # Never compared: past the cap every comparison is a match
+            self._anything = True
+            return
+        first, last = segments[0], segments[-1]
+        start = first.text if isinstance(first, Known) else ""
+        end = last.text if isinstance(last, Known) and len(segments) > 1 else ""
+        piece = max(pieces, key=len)
+        self._by_piece.setdefault(len(piece), {}).setdefault(piece, []).append((start, end, form))
+
+    @property
+    def every_name(self) -> tuple[PolicyValue, ...]:
+        """Every name ``add`` was given, in that order; what ``candidates`` narrows."""
+        return tuple(self._forms)
+
+    def candidates(self, text: str) -> list[PolicyValue]:
+        """The names that could be ``text`` by their known start, end and filed piece."""
+        found: list[PolicyValue] = []
+        size = len(text)
+        for length in sorted(self._by_piece):
+            if length > size:
+                break
+            filed = self._by_piece[length]
+            # Each distinct piece once, in the order the value holds them
+            for piece in dict.fromkeys(text[at : at + length] for at in range(size - length + 1)):
+                for start, end, form in filed.get(piece, ()):
+                    if text.startswith(start) and text.endswith(end):
+                        found.append(form)
+        return found
+
+    def could_be(self, text: str) -> bool:
+        """Whether one of the names could be ``text``."""
+        if self._anything:
+            return True
+        if not self._forms:
+            return False
+        if len(text) > MAX_PATTERN_LENGTH:
+            # Every comparison of the text would be past the cap
+            return True
+        for form in self.candidates(text):
+            try:
+                if texts_equal(form, text) is not Tri.NO:
+                    return True
+            except MatchLimitError:
+                return True
+        return False
+
+
+class StatedNames:
+    """The names the nodes of a graph state, read once per analysis.
+
+    For each name, the nodes of each kind that state it (``access_adapters.stated_name_of``),
+    and for each repository name, the repositories that state it
+    (``access_adapters.repository_of_node``). A runtime, a harness and a gateway are left
+    out: they are never another entry's own (``NOT_OWNED_KINDS``).
+
+    A node of a kind that has a name, whose name the input does not state all of as text
+    (a parameter, ``${AWS::StackName}``, a value known only after apply, an option of
+    ``Fn::If``, or no name at all, which AWS then makes), may have any name its known
+    parts allow. Such a node keeps a value of its kind from naming another node: the
+    value names a node only where no other node of the kind could have that name
+    (``could_be_named``). Whether a name could be a value is ``iam.texts_equal`` of the
+    two, with an unknown part standing for any text; a name with no known part could be
+    anything.
+
+    Finding what an entry's literal values name is then a lookup, so the cost for each
+    entry does not grow with the size of the input: the names with unknown parts of
+    each kind are indexed by a known piece of each (``OpenNames``), and a value is
+    compared only with the names whose piece it holds.
+    """
+
+    __slots__ = ("_asked", "_open", "by_name", "repositories")
+
+    def __init__(self, graph: InfraGraph) -> None:
+        by_name: dict[str, dict[str, list[str]]] = {}
+        repositories: dict[tuple[str, ...], list[tuple[str, str, adapters.ImageRepository]]] = {}
+        # For each kind, the names that the input does not state all of as text
+        self._open: dict[str, OpenNames] = {}
+        self._asked: dict[tuple[str, str], bool] = {}
+        for address, node in graph.nodes.items():
+            kind = adapters.kind_of(node) or node.resource_type
+            if kind in NOT_OWNED_KINDS:
+                continue
+            name = adapters.stated_name_of(node)
+            if name:
+                by_name.setdefault(name, {}).setdefault(kind, []).append(address)
+            else:
+                self._add_open(kind, node, graph)
+            repository = adapters.repository_of_node(node)
+            if repository is not None:
+                repositories.setdefault(repository.repository, []).append(
+                    (address, kind, repository)
+                )
+        self.by_name = by_name
+        self.repositories = repositories
+
+    def _add_open(self, kind: str, node: InfraNode, graph: InfraGraph) -> None:
+        """Index the name of a node that does not state all of it as text, if its kind has one."""
+        values = adapters.name_values_of(node)
+        if values is None:
+            return
+        names = self._open.setdefault(kind, OpenNames())
+        forms: list[PolicyValue] = []
+        pending: list[Value | None] = [value for value in values if value is not None]
+        if not pending:
+            # No name is set, and AWS makes one when the resource is created
+            names.add_anything()
+            return
+        while pending:
+            value = pending.pop()
+            if isinstance(value, Choice):
+                pending.extend(value.options)
+                continue
+            if not isinstance(value, Scalar):
+                # No name in one case (``AWS::NoValue``), or a value that is no text
+                names.add_anything()
+                return
+            form = policy_value(value, graph, ValuePosition.OTHER).value
+            segments = form.segments
+            if not segments or not any(isinstance(segment, Known) for segment in segments):
+                names.add_anything()
+                return
+            forms.append(form)
+        for form in forms:
+            names.add(form)
+
+    def could_be_named(self, kind: str, text: str) -> bool:
+        """Whether a node of ``kind`` whose name the input does not state all of may be
+        named ``text``. A comparison past its limit may be a match."""
+        key = (kind, text)
+        found = self._asked.get(key)
+        if found is None:
+            names = self._open.get(kind)
+            found = names is not None and names.could_be(text)
+            self._asked[key] = found
+        return found
+
+    def named(self, text: str) -> tuple[str, ...]:
+        """The nodes a whole value names: of each kind, the one node that states the name,
+        where exactly one does and no other node of the kind could have it."""
+        return tuple(
+            addresses[0]
+            for kind, addresses in sorted(self.by_name.get(text, {}).items())
+            if len(addresses) == 1 and not self.could_be_named(kind, text)
+        )
+
+    def pulled(self, image: adapters.ImageRepository) -> str | None:
+        """The one repository of the input an image names; None for none or several, and
+        None where another repository of the input could have its name."""
+        found = [
+            (address, kind, repository)
+            for address, kind, repository in self.repositories.get(image.repository, ())
+            if image.is_named_by(repository)
+        ]
+        if len(found) != 1:
+            return None
+        address, kind, repository = found[0]
+        if self.could_be_named(kind, "".join(repository.repository)):
+            return None
+        return address
+
+
+def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = None) -> Ownership:
+    """What is the entry's own: ``own_targets``, the repositories its image is in, and
+    why each target that only a literal value names is its own.
+
+    ``names`` is the index of the graph's stated names; an analysis builds it once and
+    passes it for every entry. Without it, it is built here.
+    """
+    own = {entry.address}
+    node = graph.get_node(entry.address)
+    if node is None:
+        return Ownership(frozenset(own))
+    for reads in node.references.values():
+        for read in reads:
+            if not isinstance(read, NodeAttribute):
+                continue
+            referred = graph.get_node(read.address)
+            if referred is not None and adapters.kind_of(referred) not in NOT_OWNED_KINDS:
+                own.add(read.address)
+    texts = adapters.configured_texts(node, graph)
+    images = adapters.container_repositories(node, graph)
+    if not texts and not images:
+        return Ownership(frozenset(own), images)
+    if names is None:
+        names = StatedNames(graph)
+    reasons: dict[str, list[OwnNamedBy]] = {}
+    for text, variables in texts.items():
+        for address in names.named(text):
+            named = (OwnNamedBy(OwnNamedByKind.ENVIRONMENT_VARIABLE, name) for name in variables)
+            reasons.setdefault(address, []).extend(named)
+    for image in images:
+        pulled = names.pulled(image)
+        if pulled is not None:
+            reasons.setdefault(pulled, []).extend(_CONTAINER_URI)
+    reasons = {
+        address: found
+        for address, found in reasons.items()
+        if address not in own and address != entry.address
+    }
+    named_by = MappingProxyType(
+        {address: tuple(dict.fromkeys(found)) for address, found in sorted(reasons.items())}
+    )
+    return Ownership(frozenset(own | set(named_by)), images, named_by)
+
+
+def own_targets(
+    entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = None
+) -> frozenset[str]:
     """The addresses that are the entry's own: reach to them is inventory.
 
     The rule, in one sentence: an entry's own targets are the entry itself and every
     node its properties refer to directly that is not itself a runtime, a harness or a
-    gateway.
+    gateway, by reference or by a literal value (below).
 
     "Refer to directly" is each ``NodeAttribute`` read in ``InfraNode.references`` of
     the entry, definite or conditional (the role it runs as, its memory, its image
@@ -842,18 +1172,35 @@ def own_targets(entry: EntryPoint, graph: InfraGraph) -> frozenset[str]:
     into another agent, and changing the worker is tampering and never
     self-modification. The same holds for a gateway with inbound auth, which is no
     entry point: several agents call it, and none of them owns it.
+
+    A node is also the entry's own when the entry's own configuration names it by a
+    literal value, deliberately narrowly, and only in two properties of the entry, each
+    at its exact path (``access_adapters.ENTRY_CONFIGURATION``):
+
+    - the value of one of the environment variables the entry passes to its code
+      (``access_adapters.configured_texts``) is exactly, as a whole value, the name the
+      node's ARN is built from (``access_adapters.stated_name_of``), and no other node
+      of the same kind could have that name: none states it, and none whose name has a
+      part the input does not state (a parameter, ``${AWS::StackName}``, a value known
+      only after apply, an option of ``Fn::If``) or that states no name, which AWS then
+      makes, could be it (``StatedNames.could_be_named``). An empty value, a number and a
+      word such as ``true`` or ``none`` never name a resource
+      (``access_adapters.can_name_a_resource``);
+      a tag, a description, a setting and every other property name nothing;
+    - or the node is a repository that the entry's container URI, in the property that
+      states its artifact, pulls from (``access_adapters.container_repositories``): the
+      repository part of the URI is the node's name, with the same account and Region
+      wherever both state them, and no other repository could have that name, in the
+      same sense.
+
+    Never by a substring or a prefix, and never from a value with a part the input
+    does not state (a parameter, an unknown value). A literal that equals a name is
+    read as naming it, even where the input meant something else by it; the blast
+    radius says which value made a target the entry's own (``Ownership.named_by``).
+    ``Ownership`` adds the repositories outside the input that the URI names by a
+    literal ARN.
     """
-    own = {entry.address}
-    node = graph.get_node(entry.address)
-    if node is not None:
-        for reads in node.references.values():
-            for read in reads:
-                if not isinstance(read, NodeAttribute):
-                    continue
-                named = graph.get_node(read.address)
-                if named is not None and adapters.kind_of(named) not in NOT_OWNED_KINDS:
-                    own.add(read.address)
-    return frozenset(own)
+    return ownership(entry, graph, names).nodes
 
 
 def role_is_shared(role: RoleModel, entries: Sequence[EntryPoint]) -> bool:
@@ -1004,12 +1351,56 @@ def is_unscoped_grant_finding(
 
 
 @dataclass(frozen=True)
+class ThroughHop:
+    """One hop by which an entry gains a role, with what the hop uses.
+
+    ``on`` is the resource whose role the hop gains: the runtime the entry runs a
+    command in, the code interpreter it starts. ``by`` is the role that makes the hop
+    where the hop gains a role itself, as ``sts.assume`` does: the role that assumes.
+    Exactly one of the two is set.
+    """
+
+    capability: str
+    on: str = ""
+    by: str = ""
+
+    def __post_init__(self) -> None:
+        if bool(self.on) == bool(self.by):
+            raise ValueError("a hop uses a resource or a role, one of the two")
+
+    def to_dict(self) -> dict[str, str]:
+        used = {"on": self.on} if self.on else {"by": self.by}
+        return {"capability": self.capability, **used}
+
+
+@dataclass(frozen=True)
+class ActsThrough:
+    """An entry that does not run as a role and acts with it through hops.
+
+    ``agent`` is the entry, and ``hops`` the hops that gain it the role, in order, from
+    the entry to the role (``ThroughHop``).
+    """
+
+    agent: str
+    hops: tuple[ThroughHop, ...]
+
+    def __post_init__(self) -> None:
+        if not self.hops:
+            raise ValueError("an entry acts with a role through at least one hop")
+
+    def to_dict(self) -> dict[str, object]:
+        return {"agent": self.agent, "hops": [hop.to_dict() for hop in self.hops]}
+
+
+@dataclass(frozen=True)
 class UnscopedGrant:
     """A role holds a capability on a scope that is not confined to named resources.
 
     ``role`` is the address of the role, ``evidence`` the grants (one per action the
     capability needs), ``certainty`` that of the weakest, and ``agents`` the addresses
-    of the entries that act with the role, sorted.
+    of the entries that act with the role, sorted: those that run as it and those that
+    reach it only through a hop. ``through`` says, for each of the latter, by which hop
+    (``ActsThrough``), sorted; an entry of ``agents`` that is not in it runs as the role.
 
     A conditional finding says what it rests on, as a path does. What a statement
     rests on (a Condition, a Deny that may apply) is on its evidence entry.
@@ -1027,10 +1418,21 @@ class UnscopedGrant:
     evidence: tuple[GrantEvidence, ...]
     agents: tuple[str, ...]
     assumptions: tuple[PathAssumption, ...] = ()
+    through: tuple[ActsThrough, ...] = ()
+
+    @property
+    def running_as(self) -> tuple[str, ...]:
+        """The entries that run as the role: ``agents`` without those of ``through``."""
+        reaching = {entry.agent for entry in self.through}
+        return tuple(agent for agent in self.agents if agent not in reaching)
 
     def __post_init__(self) -> None:
         if self.certainty is ReachCertainty.UNKNOWN:
             raise ValueError("a grant of unknown certainty is not a finding")
+        if not {entry.agent for entry in self.through} <= set(self.agents):
+            raise ValueError("an entry that acts with the role through a hop is one of agents")
+        if len({entry.agent for entry in self.through}) != len(self.through):
+            raise ValueError("an entry acts with the role through one hop")
         if not self.evidence:
             raise ValueError("an unscoped grant needs the statement it is in as evidence")
         if not self.agents:
@@ -1052,6 +1454,8 @@ class UnscopedGrant:
         }
         if self.assumptions:
             found[METADATA_ASSUMPTIONS] = [entry.to_dict() for entry in self.assumptions]
+        if self.through:
+            found[METADATA_AGENTS_THROUGH_A_HOP] = [entry.to_dict() for entry in self.through]
         return found
 
 
@@ -1077,6 +1481,10 @@ class AccessAnalysis:
     not_evaluable: tuple[NotEvaluable, ...] = ()
     blast_radius: tuple[AgentBlastRadius, ...] = ()
     operations: int = 0
+    # The Allow statements of the roles the entries act with that allow a call only when
+    # a service makes it (``access_iam.allowed_only_through_a_service``), set aside for
+    # the roles' own reach; sorted by role, policy and position
+    set_aside: tuple[AllowSetAside, ...] = ()
 
 
 _ENTRY_KINDS: Final[Mapping[str, EntryKind]] = {kind.value: kind for kind in EntryKind}

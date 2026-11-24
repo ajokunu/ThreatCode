@@ -69,7 +69,7 @@ This is the line for the example below.
 
 <!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md" show="stderr" mode="trimmed" -->
 ```text
-1 agent, 1 attack path (1 definite), 0 roles not evaluable
+1 agent, 1 attack path (0 definite), 0 roles not evaluable
 ```
 
 When a severity filter such as `--min-severity` drops path findings from the output, the line says how many, because the counts are taken before the filter.
@@ -77,7 +77,7 @@ With `--min-severity critical` the same scan writes this line.
 
 <!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --min-severity critical --format markdown -o report.md" show="stderr" mode="trimmed" -->
 ```text
-1 agent, 1 attack path (1 definite), 0 roles not evaluable; 1 of the attack paths is left out of the output by a filter
+1 agent, 1 attack path (0 definite), 0 roles not evaluable; 1 of the attack paths is left out of the output by a filter
 ```
 
 ### An example
@@ -91,22 +91,23 @@ threatcode scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm
 ```
 
 The command prints the counts and exits with code 1, because it found something.
+The path is conditional: the runtime's role does not hold `bedrock-agentcore:TagResource`, which the AWS service reference lists for `CreateCodeInterpreter` as well, and no page of AWS's documentation says that a create without tags needs no more than the create action (see [Known limits](#known-limits)).
 
 <!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md" show="console" mode="exact" -->
 ```text
 Scanned 4 resources, found 8 threats.
-1 agent, 1 attack path (1 definite), 0 roles not evaluable
+1 agent, 1 attack path (0 definite), 0 roles not evaluable
 ```
 
 The path finding in `report.md`, with the last column of the table shortened to `...`:
 
 <!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md" show="file" mode="trimmed" -->
 ```markdown
-**Attack path** `3d83f19db110` (definite, 2 hops): `IntakeAgentRuntime1DE91EDD` -> `LedgerPipelineRole356E1380` -> `LedgerCredentials25B26841`
+**Attack path** `3d83f19db110` (conditional, 2 hops): `IntakeAgentRuntime1DE91EDD` -> `LedgerPipelineRole356E1380` -> `LedgerCredentials25B26841`
 
 | Hop | From | To | Kind | Capability | Certainty | Allowed by |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | `IntakeAgentRuntime1DE91EDD` | `LedgerPipelineRole356E1380` | assume | `iam.pass_role_create` | definite | ... |
+| 1 | `IntakeAgentRuntime1DE91EDD` | `LedgerPipelineRole356E1380` | assume | `iam.pass_role_create` | conditional | ... |
 | 2 | `LedgerPipelineRole356E1380` | `LedgerCredentials25B26841` | access | `secrets.read` | definite | ... |
 ```
 
@@ -125,8 +126,8 @@ What each agent can reach if it is prompt-injected, or called by anyone when it 
 | Capability | Target | Certainty | Role | Hops | Finding |
 | --- | --- | --- | --- | --- | --- |
 | `iam.pass_role_create` | `IntakeAgentRoleBEC156DD` | conditional | `IntakeAgentRoleBEC156DD` | 1 | own resource |
-| `iam.pass_role_create` | `LedgerPipelineRole356E1380` | definite | `IntakeAgentRoleBEC156DD` | 1 | - |
-| `secrets.read` | `LedgerCredentials25B26841` | definite | `LedgerPipelineRole356E1380` | 2 | `3d83f19db110` |
+| `iam.pass_role_create` | `LedgerPipelineRole356E1380` | conditional | `IntakeAgentRoleBEC156DD` | 1 | - |
+| `secrets.read` | `LedgerCredentials25B26841` | conditional | `LedgerPipelineRole356E1380` | 2 | `3d83f19db110` |
 ```
 
 In JSON the same path is a `path` object on the threat, and the blast radius is the top-level key `agent_blast_radius`.
@@ -136,21 +137,21 @@ A trimmed view of the path, from `--format json`:
 ```json
 {
   "rule_id": "AGENTCORE_PATH_SECRETS_READ",
-  "severity": "high",
-  "confidence": 1.0,
+  "severity": "medium",
+  "confidence": 0.6,
   "source": "path",
   "path": {
     "entry": "IntakeAgentRuntime1DE91EDD",
     "target": "LedgerCredentials25B26841",
     "capability": "secrets.read",
-    "certainty": "definite",
+    "certainty": "conditional",
     "hops": [
       {
         "source": "IntakeAgentRuntime1DE91EDD",
         "destination": "LedgerPipelineRole356E1380",
         "kind": "assume",
         "capability": "iam.pass_role_create",
-        "certainty": "definite",
+        "certainty": "conditional",
         "evidence": [
           {
             "role": "IntakeAgentRoleBEC156DD",
@@ -212,6 +213,21 @@ An agent's own targets are the agent itself and every resource its properties re
 Its role, its memory, its image repository, and a code interpreter or a browser that it names are its own.
 Another runtime, harness or gateway is never its own, even when the agent's properties name it.
 A resource that the agent reaches only through another resource, or only through a role, is not its own.
+A resource that is not an agent is also its own when the agent's own configuration names it by a literal value, in one of two properties only, each read at its exact path.
+The first is the map of environment variables the agent passes to its code (`EnvironmentVariables`, `environment_variables`).
+A value of that map that the input states in full, as a whole value, names a resource when it is exactly the name the resource's ARN is built from and no other resource of that kind could have the same name.
+Another resource could have it when it states that name, when its name has a part the input does not state (a parameter, `${AWS::StackName}`, a value known only after apply, an option of `Fn::If`) whose known parts match the value with any text in the unknown parts, or when it states no name at all, because AWS then makes one.
+A name whose known parts cannot match the value, such as one with another literal prefix or suffix, does not stand in the way.
+A value that is empty, a number, or one of the words `true`, `false`, `yes`, `no`, `on`, `off`, `null` and `none` in any letter case never names a resource.
+The second is the container URI in the property that states the agent's artifact (`AgentRuntimeArtifact` of a runtime, `EnvironmentArtifact` of a harness, and their Terraform blocks).
+It names the repository it pulls from: the repository part of `<account>.dkr.ecr.<region>.<suffix>/<repository>`, with a tag or a digest after it, is exactly the repository's name, with the same account and Region wherever both sides state them, and no other repository could have that name in the sense above.
+That repository may be a resource of the input or one that a grant names by a literal ARN, such as the CDK assets repository.
+A pseudo parameter equals only the same pseudo parameter.
+No other property counts, whatever its name: not a tag or an environment variable called `ContainerUri`, not a description, a setting, an enum value, the Region of a plan, a policy document or the agent's own name.
+Never by a substring or a prefix, never from a parameter or a value with a part the input does not state, and never when another resource of the kind states the name or could have it.
+This holds for every kind: no recorded fact says that two resources of a kind cannot share a name, so a second bucket whose name is a parameter keeps a value from naming the first.
+The row of the blast radius says which literal made a target the agent's own: `own_named_by` in the JSON lists the environment variable by its name or the container URI, and the Markdown report says it beside "own resource".
+A target the agent's properties refer to has no such key, whatever else names it.
 
 **Confined.**
 A grant is confined to a resource when its pattern can name that resource and nothing else.
@@ -219,14 +235,30 @@ That is a reference to the resource, its ARN written out, or its ARN followed by
 It makes no difference whether the resource is in the input or is a literal ARN of one that is not.
 What follows the ARN of the resource has to be empty or start a sub-resource.
 Nothing lies under a role or a secret, so `${Role.Arn}/*` names every role on a longer path and counts as a wildcard, as the same ARN written out does.
+Where the vendored CloudFormation schema gives the identifier of a kind a pattern that cannot hold a `/`, as it does for a memory, a gateway, a policy engine, a policy, a code interpreter, a browser, a harness, a payment manager and a credential provider, the ARN followed by `/` and anything can name nothing but what lies under that one resource.
+In IAM such a pattern does not match the resource itself, so `${Memory.Arn}/*` gives no reach on the memory and none on any other resource either, and the scanner reports no reach for it.
+A kind whose identifier has no such pattern in the schemas, such as a table or a secret, keeps the rule above.
 A prefix such as `arn:aws:s3:::data-bucket-x*` can name `data-bucket-xyz` as well, so it counts as a wildcard and is reported.
 For a secret, the pattern has to be the exact name followed by `-??????`: `secret:name-*` can name other secrets, and `secret:name-??????` cannot, whether the secret is in the input or not.
 A pattern that cannot be resolved to one resource, because it holds a parameter, an import or a value the input does not give, is shown in the blast radius as unknown reach and is not a finding.
 
 An unscoped grant also raises one finding on the role, per capability, so that a wildcard is reported once and not once per target.
+Its description names the agents that run as the role, and apart from them those that act as it through hops, with every hop in order, each with its capability and what it uses: the runtime a command runs in or the code interpreter it starts (`on`), or for `sts.assume` the role that assumes (`by`).
+`metadata.agents` lists every agent that acts with the role, both kinds, and `metadata.agents_through_a_hop` holds the second kind, one entry per agent with its ordered `hops`, where there is one.
 A grant confined to one resource raises no such finding.
 A pattern that can name no resource of the kind the capability is about raises nothing: a wildcard on gateways is no grant on a memory.
 Those findings have the rule ids `AGENTCORE_UNSCOPED_<CAPABILITY>`, and path findings `AGENTCORE_PATH_<CAPABILITY>`.
+An update that always names a role, `UpdateAgentRuntime` or `UpdateGateway`, counts for certain only with `iam:PassRole` on the role it names.
+On a path, that is the role the target runs as.
+A finding on the role has no one target, so there the update counts for certain only when the role holds `iam:PassRole` for certain on every role: on each role of the input and on any role it does not name.
+A Deny statement or a permissions boundary that takes `iam:PassRole` from one role of the input, or may take it, is enough to make it uncertain.
+Otherwise the update is conditional, the finding names the open point, and it cites the `iam:PassRole` statement beside the grant where one allows it on some roles, with each Deny that takes it from a role of the input named as a reason.
+A further action that the AWS service reference lists beside a counted action is a second permission in the same way, unless AWS's documentation shows that only some requests need it.
+That holds for an action asked beside the target as well: a create action counts for certain only where the role also holds each of its second permissions for certain.
+A further action that AWS's documentation shows only some requests need is not asked for and appears only in the capability's caveats, with the fact that records the sentence (see [Known limits](#known-limits)).
+A further action that AWS's documentation shows no request of the kind counted needs, but whose explicit Deny still makes the request fail, is not asked for either; only whether a Deny of it applies is asked, of the role's policies, its permissions boundary and the target's resource policy.
+Where such a Deny applies for certain the action gives nothing, where one may apply the hop is conditional and names that Deny and the open point (`no-deny-of-...`), and where none does the action counts as it is.
+A finding on the role cites the surest action that holds the capability; of equally sure ones, first one that needs no second permission, then the first in the catalog.
 There is one path finding for each entry, target and capability.
 
 Two resources in the input are taken to be two resources, unless the input states one ARN for both.
@@ -261,6 +293,14 @@ The kinds are:
 
 A Deny that cannot be decided makes a definite answer conditional.
 A resource that the template creates only under a `Condition` makes the hops into it conditional.
+
+One condition is not read as an assumption: an Allow whose condition requires `aws:CalledVia`, `aws:CalledViaFirst` or `aws:CalledViaLast` to name a service principal, with a positive string operator.
+AWS sets these keys only when a service makes the call, so a call the agent makes directly never meets the condition and gets nothing from the statement.
+A call that the named service makes on the agent's behalf uses the agent's credentials too and does meet it, so an agent that can drive that service may reach what the statement allows through what the service does for it.
+The scanner does not follow that route: no reach, no finding and no assumption rests on such a statement, and another statement that gives the same reach is cited instead.
+The agent's blast-radius block lists it under `set_aside`, with the capabilities its actions count for, so that a reader sees it was read and why it was not counted.
+That list is read from the statement's actions alone: it says the statement names actions that count for these capabilities, not that it would have given them, since its resources and the other actions a capability needs are not asked.
+A statement with only `ecr:GetAuthorizationToken` is listed for `image.pull`, and `s3:GetObject` on a table's ARN for `data.read`.
 
 ### Statements with `NotResource`
 
@@ -315,8 +355,8 @@ ThreatCode follows the reference in the plan's configuration instead, and takes 
 That is an assumption, and it is recorded on each hop that depends on it.
 The analysis does not turn it into a fact, so no path read from a plan that creates the resources is definite.
 
-In the plan form of `passrole_privesc`, the same path has `"certainty": "conditional"`, confidence 0.6 and severity `medium`.
-Its first hop carries this assumption:
+In the plan form of `passrole_privesc`, the same path has `"certainty": "conditional"`, confidence 0.6 and severity `medium`, as in the template form, and its first hop rests on the values the plan computes as well.
+The first assumption of that hop is this one:
 
 <!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/plan.json --no-llm --format json -o report.json" show="file" select="threats[rule_id=AGENTCORE_PATH_SECRETS_READ].path.hops[0].assumptions[0]" mode="exact" -->
 ```json
@@ -340,7 +380,15 @@ The fixture `deployed_stack` is a plan of this kind, and its path is definite in
 
 `agent_blast_radius` in the JSON, and "Agent blast radius" in the Markdown, hold one block per entry.
 A block has the entry and its kind, the roles it can act with, and a row of reach per capability and target: the certainty, the role that holds the grant, the number of hops, whether the target is the agent's own, and the id of the path finding if there is one.
+A row whose target is the agent's own only because a literal value names it has the key `own_named_by`, which lists the environment variable by its name or says that the container URI named it, and the Markdown report says the same beside "own resource"; the key is written only then.
 Rows that are not findings are the inventory: they show what the agent can touch, so that a person can see the scope of each agent in one place.
+
+A block also has `set_aside` when a role it acts with holds an Allow that only a service can use (see [Certainty](#certainty)).
+Each item names the role, the policy by the label the evidence of a finding uses, the position of the statement, its `Sid`, the service, and the capabilities for which the statement allows at least one action the capability counts, on its target or beside it, such as the ECR token for `image.pull`.
+An action that may match, because part of it is unknown, counts; a statement that allows no counted action is not listed.
+The items are in the order of the roles, then by policy label and position, and the Markdown report shows them as a short list below the reach.
+A policy that the plan attaches by a reference it computes at apply is listed as well, and its item says that the policy is taken to be attached to the role.
+The key is written only when the list is not empty, so every other block has the keys it always had, and the list is no finding: it changes no count, no summary line and no exit code.
 
 A block is bounded.
 A path holds at most four `assume` hops, an entry gets at most 50 path findings, and at most 200 rows are listed for one entry.
@@ -550,8 +598,16 @@ Some come from static analysis in general, and some from what has not been built
   A provider region is not read for it.
 - Cedar policies are checked for their mode and for an unconditional permit-all.
   They are not evaluated, and the bodies of `when` and `unless` clauses are not read at all: a policy whose forbid of everything sits under a clause gives unknown, and not a definite answer either way.
+  A call through a gateway, from an anonymous gateway to its targets or through `bedrock-agentcore:InvokeGateway`, is therefore definite only when the gateway has no policy engine, the engine is in `LOG_ONLY` mode, or the engine and all its policies are in the input and every one of them permits everything and is itself enforced.
+  A policy is enforced when its own `EnforcementMode` is `ACTIVE` or not set; a permit of everything in `LOG_ONLY` permits nothing.
+  In every other case, among them an engine outside the input, an engine with no policy in the input and a policy whose mode is given by a parameter, the hop is conditional and names the engine.
+  The Terraform provider has no argument for a policy's mode, so in a plan a hop through an engine that enforces is always conditional.
 - `Condition` blocks in policy statements are not evaluated.
   A grant that rests on one is conditional, and the hop says so.
+  One shape is read: an Allow whose condition requires `aws:CalledVia`, `aws:CalledViaFirst` or `aws:CalledViaLast` with `StringEquals`, `StringLike` or `StringEqualsIgnoreCase`, plain or `ForAnyValue:`, gives a call the agent makes directly nothing, because AWS sets these keys only when a service makes the call.
+  Such a statement is set aside for the agent's own reach, and another statement that gives the same reach is cited instead.
+  A call the named service makes on the agent's behalf uses the agent's credentials and meets the condition, so an agent that can drive the service may reach what the statement allows that way.
+  The scanner does not follow that route: a grant that works only through a service is listed in the blast-radius block and not counted.
 - Conditions of the template (`Fn::If`) are correlated inside one policy document and nowhere else.
   Two policies that use one condition, and a document-level `Fn::If` beside an inner one on the same condition, are treated as independent.
   Choices inside `Fn::Join`, `Fn::Sub` or nested ifs are not correlated.
@@ -565,7 +621,7 @@ Some come from static analysis in general, and some from what has not been built
 - The caller sends its requests over TLS.
   A Deny in a resource policy whose only condition is `Bool` or `BoolIfExists` on `aws:SecureTransport` with the value false, which is what CDK's `enforceSSL` writes, applies only to requests that are not sent over TLS.
   Whoever controls the agent sends its requests over TLS, as the AWS SDK does, so the statement is set aside and the hop keeps its certainty.
-  The hop names the statement: under `set_aside` in the JSON, in a line below the hop table in Markdown and in the properties of the hop in SARIF.
+  The hop names the statement: under `set_aside` of the hop in the JSON, in a line below the hop table in Markdown and in the properties of the hop in SARIF.
   A Deny with a second key or operator, or with the value true, is left as one that may apply.
   The same Deny in an identity policy is evaluated like any other Deny with a condition.
 
@@ -577,6 +633,31 @@ Some come from static analysis in general, and some from what has not been built
   Each capability lists its own caveats in `metadata.caveats` of the finding.
 - An action that lists no resource type in the AWS service reference applies, by AWS's own rule, to `*` only.
   AWS's own policies scope such actions anyway, so a scoped grant of one is reported as conditional under an `open_question` assumption.
+- For some operations the AWS service reference lists further actions beside the one the catalog counts.
+  The catalog accounts for each of them, from what AWS's documentation says about it (read on 2026-11-24, the sentences recorded as facts).
+  A further action is not asked for when AWS's documentation says which permission an ordinary request of the operation needs and ties the further action to a feature of the request or to another caller; the fact quotes both sentences and names the operation, and the capability's caveats name the further action with its fact.
+  These are `InvokeAgentRuntimeForUser` beside `InvokeAgentRuntime` (only a call with the user id header), `UpdateMemoryRecordExpirySpecification` beside `BatchCreateMemoryRecords` and `BatchUpdateMemoryRecords` (only a request that sets or removes a record expiry), and `sts:TagSession`, `sts:SetContext` and `sts:SetSourceIdentity` beside `sts:AssumeRole` (only a request that passes session tags, a context assertion or a source identity).
+  A session that already carries a source identity passes it on to the role it assumes, which then has to allow `sts:SetSourceIdentity` as well; a template or a plan does not show whether the agent's session carries one, and the caveats of `sts.assume` say so.
+  AWS's sentence on role chaining asks for `sts:SetSourceIdentity` in both policies without naming that state; that only a session that carries a source identity needs it is this project's reading, recorded as such in the fact's note.
+  Likewise a session that already carries transitive session tags passes them on to the role it assumes, and the pages read do not say whether that role's trust policy then has to allow `sts:TagSession`; the caveats of `sts.assume` name that state too.
+  In S3 they are `s3:GetObjectVersion`, `s3:GetObjectTagging`, `s3:GetObjectLegalHold` and `s3:GetObjectRetention` beside `s3:GetObject`, `s3:PutObjectAcl`, `s3:PutObjectTagging`, `s3:PutObjectRetention` and `s3:PutObjectLegalHold` beside `s3:PutObject` (only a request that sets an ACL, tags or an Object Lock setting), `s3:BypassGovernanceRetention` beside `s3:DeleteObject`, and the `s3-object-lambda` action of the same name beside each of the three (only a request through an Object Lambda Access Point).
+  In DynamoDB they are `dynamodb:ReadDataForReplication` and `dynamodb:WriteDataForReplication` beside the item reads and writes: AWS's example policies for reading and writing items allow neither, and AWS names them as the permissions of DynamoDB's replication service principal.
+  For an image pull they are `ecr:BatchImportUpstreamImage` and `ecr:CreateRepository` (only a pull through a pull through cache rule, the second only while the cached repository does not exist) and `ecr:TagResource`, which AWS's pull-only managed policy does not allow and which a repository creation template applies with the role Amazon ECR assumes; of all the exceptions, this last one rests on the weakest reading.
+  Every other further action is a second permission, handled as `iam:PassRole` is: the counted action is certain only where the role also holds the further action for certain, and otherwise the hop is conditional and names it as an `open_question` (`call-without-...`).
+  The ones that stay second permissions for want of such sentences are `PassCapacityProvider` beside `CreateAgentRuntime` and `UpdateAgentRuntime`, `CreateGateway` beside `UpdateGateway`, `SynchronizeGatewayTargets` beside the two gateway target operations, and `TagResource` beside the six create operations: AWS's pages list the `tags` parameter of each create, and none says which creates need the permission.
+  `CreateMemory` and `GetMemory` beside `CreateHarness` stay second permissions because AWS says that a harness created without a memory configuration gets a managed memory, so the request of the default kind involves a memory.
+  `s3:DeleteObjectVersion` beside `s3:DeleteObject` is neither: AWS says a delete that names no version needs `s3:DeleteObject` alone, and also that an explicit Deny of `s3:DeleteObjectVersion` in a bucket policy makes deletes of unversioned objects fail.
+  So the role is not asked to hold it, and a Deny of it is asked of the role's policies, its permissions boundary and the bucket policy: one that may apply makes the delete conditional under `no-deny-of-s3-deleteobjectversion`, naming the Deny.
+  AWS's note shows that S3 checks `s3:DeleteObjectVersion` on such a delete, and that check is evaluated against every policy that applies, so a Deny in the role's own policies counts as one in the bucket policy does.
+  The note speaks of unversioned objects only, so a Deny that applies for certain leaves no delete only on a bucket the input shows to have never been versioned: a CloudFormation bucket without `VersioningConfiguration`, in an input without a separate versioning resource.
+  On any other bucket, in a Terraform plan (where the provider reports versioning only after apply) and in a finding on the role, it makes the delete conditional under `versioned-bucket-s3-deleteobjectversion`.
+  So a plain S3 read, write or delete, a DynamoDB read or write and a plain `sts:AssumeRole` are definite where the role holds the action and no Deny takes it away.
+  AWS's Service Authorization Reference was read as well (2026-11-24) for a statement of which actions a caller must hold beside the one it calls.
+  Its actions table has no column of dependent actions, and its operations table maps each operation to the actions that authorize it, the same list as the service reference the catalog reads, so it settles none of the second permissions.
+  The second permissions of the create operations (`TagResource`, `PassCapacityProvider` beside `CreateAgentRuntime`, `CreateMemory` and `GetMemory` beside `CreateHarness`) are asked of a create as of any other action.
+  So a role that holds `CreateCodeInterpreter` and not `TagResource` has a conditional create finding that names `call-without-bedrock-agentcore-tagresource`.
+  Whether a create without tags is accepted without `TagResource` is not settled by any page of AWS's documentation read, and is for a live test to settle; the example `passrole_privesc` reports its one path as conditional for this reason.
+- `ListSessions` and `ListActors` are not counted for reading a memory: by their API reference pages, they return the identifiers of sessions and actors and the time a session was created, not what was said or stored.
 - The role of an open gateway is evaluated as an upper bound, because the caller acts through the tools the gateway offers.
 - A gateway whose inbound authentication cannot be determined is taken as open, and its paths are conditional.
 
@@ -588,9 +669,20 @@ Some come from static analysis in general, and some from what has not been built
   A Deny that may apply (a `Condition`, a principal or a resource that cannot be matched for certain) makes the path conditional, and the hop names the statement.
   A policy that the input states and that cannot be read makes the path conditional, and the role that takes it is listed as not evaluated, which ends the scan with exit code 3.
   A policy whose attachment the input does not settle, or that exists only under a condition, makes a path conditional only where it would deny the request.
+  A policy that is a resource of its own names its target in a property, and it is taken to be about another resource only where that text cannot be any spelling of the target that AWS accepts there.
+  A bucket policy and a repository policy name their target by its name, a DynamoDB resource policy by its complete ARN, and a secret policy by the secret's name, its complete ARN or a part of that ARN from its start, since Secrets Manager finds a secret from part of its ARN.
+  An ARN in a property that takes a name may still name the target where its name is the target's, and for a kind whose spellings are not recorded only an ARN in another partition, service, Region or account is another resource.
+  Text that may name the target makes the policy one that may apply.
 - A resource policy that allows a principal is not followed as a grant.
   An agent whose role has no statement for an action is not reported as reaching a resource whose resource policy lets it in.
   `AGENTCORE_RESOURCE_POLICY_ANY_PRINCIPAL` still reports the open case as a single-resource finding.
+- The CDK assets repository holds every image that a CDK app of that account and Region publishes, so an agent's own repository can be shared with other images, and ThreatCode does not report that.
+- A value of an environment variable that equals a resource's name is read as naming that resource, even when the input means something else by it.
+  A stage called `prod` beside a memory called `prod` makes the memory the agent's own, and no path to it is reported.
+  The blast radius says why it took the target as the agent's own (`own_named_by`), so such a case can be told apart.
+- A resource of the same kind whose name is unknown, or that has no name, keeps a literal value from naming any resource of that kind, because it could have the same name.
+  The target is then not taken as the agent's own, and a grant that is not confined to it is reported.
+- A role that may create a role and then pass it is not followed: an update counts with `iam:PassRole` that the role holds, never with one it could give itself by creating a role first.
 - A resource policy that the input does not hold is not guessed at.
   That covers a policy on a resource outside the input, a policy another stack attaches, and a policy argument that the provider computes and the plan leaves unknown because the configuration does not assign it.
 - These resource policies are not read: the permissions of a Lambda function (they only ever allow), S3 access points, the ECR registry policy and the replicas of a DynamoDB global table.
@@ -612,7 +704,7 @@ Some come from static analysis in general, and some from what has not been built
   Scan the plan JSON.
 - A pattern such as `secret:name-*` can name other secrets and is reported as a wildcard.
   `secret:name-??????` is scoped, in the input and outside it.
-- The ARN of a resource under which nothing lies, such as a memory, followed by `/*` is reported as a conditional wildcard, because ThreatCode cannot rule out an id that holds a slash.
+- The ARN of a resource followed by `/*` is reported as a wildcard when the vendored CloudFormation schema gives the identifier of its kind no pattern that rules out a slash, because ThreatCode cannot rule out an id that holds one.
 - Two resources in the input are taken to be two resources, unless the input states one ARN for both.
 - Managed policies other than the 37 whose documents are included are not evaluated, and the role they are attached to is listed as not evaluated.
 - Rules match a resource type by prefix, so a rule written for one IAM type can fire on another type that starts with it.

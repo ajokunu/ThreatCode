@@ -46,11 +46,19 @@ from tests.test_agentcore.test_access_fakes import (
     under,
     unscoped_of,
 )
-from threatcode.agentcore import access
+from threatcode.agentcore import access, capabilities
 from threatcode.agentcore.access import AccessAnalysis
 from threatcode.iam.policy import PolicyValue
 from threatcode.models.report import EntryKind, NotEvaluableReason
 from threatcode.models.threat import AssumptionKind, HopKind, ReachCertainty, Severity
+
+ASSUME = "sts:AssumeRole"
+
+
+def further(action: str) -> list[str]:
+    """What the service reference lists beside ``action`` and the catalog asks for too."""
+    return [item.further for item in capabilities.second_permissions(action)]
+
 
 Name = Callable[[str], str]
 
@@ -244,8 +252,9 @@ class TestSharedWildcardRole:
             if (path.entry, path.capability) == ("BillingRuntime", "runtime.invoke")
         )
         (hop,) = path.hops
-        (evidence,) = hop.evidence
+        evidence, *beside = hop.evidence
 
+        assert [entry.action for entry in beside] == further(evidence.action)
         assert evidence.role == "AgentRole"
         assert evidence.policy == "AgentRole#Policies.0.PolicyDocument"
         assert (evidence.statement_index, evidence.sid) == (2, "BedrockAgentCoreRuntime")
@@ -327,7 +336,7 @@ class TestExplicitDeny:
         grant = next(grant for grant in analysis.unscoped if grant.capability == "runtime.invoke")
 
         assert grant.certainty is ReachCertainty.CONDITIONAL
-        (evidence,) = grant.evidence
+        evidence = grant.evidence[0]
         assert [entry.kind for entry in evidence.assumptions] == [AssumptionKind.LIMITED_BY]
         assert evidence.assumptions[0].subject == "AgentRole#Policies.0.PolicyDocument.Statement.5"
 
@@ -362,7 +371,7 @@ class TestConditionalAllow:
     def test_the_condition_is_named(self) -> None:
         analysis = run(shared_wildcard_role(invoke_condition=True))
         path = next(path for path in analysis.paths if path.capability == "runtime.invoke")
-        (evidence,) = path.hops[0].evidence
+        evidence = path.hops[0].evidence[0]
         (assumption,) = evidence.assumptions
 
         assert assumption.kind is AssumptionKind.CONDITION
@@ -507,6 +516,8 @@ def passrole_privesc() -> Stack:
 
 class TestPassRole:
     def test_the_passed_role_is_gained_and_what_it_reads_is_a_path(self) -> None:
+        """Conditional: the role does not hold bedrock-agentcore:TagResource, which the
+        service reference lists for CreateCodeInterpreter as well (stream ACCESS-9)."""
         analysis = run(passrole_privesc())
 
         capability = "iam.pass_role_create.code_interpreter"
@@ -516,13 +527,32 @@ class TestPassRole:
                 "LedgerSecret",
                 ("IntakeRuntime", "PipelineRole", "assume", capability),
                 ("PipelineRole", "LedgerSecret", "access", "secrets.read"),
+                certainty="conditional",
             )
         }
+        assert [entry.subject for entry in analysis.paths[0].hops[0].assumptions] == [
+            "call-without-bedrock-agentcore-tagresource"
+        ]
         assert unscoped_of(analysis) == {
-            ("IntakeRole", capability, "definite"),
+            ("IntakeRole", capability, "conditional"),
             ("IntakeRole", "interpreter.invoke", "definite"),
         }
         assert analysis.blast_radius[0].roles == ("IntakeRole", "PipelineRole")
+
+    def test_with_tag_resource_as_well_the_path_is_definite(self) -> None:
+        stack = passrole_privesc()
+        stack.role(
+            "IntakeRole",
+            [
+                allow("iam:PassRole", [pattern("iam", "role/*", region=False)]),
+                allow(actions("CreateCodeInterpreter", "TagResource"), "*"),
+                allow(SESSION, [pattern(AC, "code-interpreter-custom/*")]),
+            ],
+        )
+        analysis = run(stack)
+
+        assert {path.certainty.value for path in analysis.paths} == {"definite"}
+        assert analysis.paths[0].hops[0].assumptions == ()
 
     def test_the_hop_cites_every_leg(self) -> None:
         analysis = run(passrole_privesc())
@@ -716,7 +746,12 @@ class TestJwtRuntime:
         stack = runtime_exec(inbound_auth="custom_jwt", wildcard=True)
         stack.role(
             "OpsRole",
-            [allow([EXEC[0], *actions("InvokeAgentRuntime")], [pattern(AC, "runtime/*")])],
+            [
+                allow(
+                    [EXEC[0], *actions("InvokeAgentRuntime", "InvokeAgentRuntimeForUser")],
+                    [pattern(AC, "runtime/*")],
+                )
+            ],
         )
 
         analysis = run(stack)
@@ -1259,7 +1294,11 @@ class TestAssumeRole:
         return PolicyValue.of("arn:", PARTITION, ":iam::", ACCOUNT, ":root")
 
     def test_a_role_that_trusts_the_account_is_gained_with_a_grant(self) -> None:
-        analysis = run(self.stack(trusting({"AWS": [self.root()]}), grant=True))
+        # The trust policy and the grant allow what the reference lists beside AssumeRole
+        trust = trusting({"AWS": [self.root()]}, Action=[ASSUME, *further(ASSUME)])
+        stack = self.stack(trust, grant=False)
+        stack.role("AgentRole", [allow([ASSUME, *further(ASSUME)], [stack.arn("AdminRole")])])
+        analysis = run(stack)
 
         assert paths_of(analysis) == {self.path()}
         assert analysis.blast_radius[0].roles == ("AgentRole", "AdminRole")
@@ -1271,10 +1310,12 @@ class TestAssumeRole:
 
     def test_a_role_that_names_the_agents_role_is_gained_without_a_grant(self) -> None:
         base = self.stack(trusting({"Service": "ec2.amazonaws.com"}), grant=False)
-        analysis = run(self.stack(trusting({"AWS": [base.arn("AgentRole")]}), grant=False))
+        trust = trusting({"AWS": [base.arn("AgentRole")]}, Action=[ASSUME, *further(ASSUME)])
+        analysis = run(self.stack(trust, grant=False))
 
         assert paths_of(analysis) == {self.path()}
-        (evidence,) = analysis.paths[0].hops[0].evidence
+        evidence, *beside = analysis.paths[0].hops[0].evidence
+        assert [entry.action for entry in beside] == further(ASSUME)
         assert (evidence.role, evidence.policy, evidence.resource) == (
             "AdminRole",
             "AdminRole#AssumeRolePolicyDocument",
