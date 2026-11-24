@@ -120,12 +120,12 @@
       ],
       "certainty": {
         "cloudformation": {
-          "value": "definite",
-          "why": "iam:PassRole on role/*, written with the stack's own partition and account, covers the pipeline role; CreateCodeInterpreter is allowed on *; the session actions cover every custom interpreter of the account; the pipeline role trusts bedrock-agentcore.amazonaws.com without a Condition"
+          "value": "conditional",
+          "why": "iam:PassRole on role/*, written with the stack's own partition and account, covers the pipeline role; CreateCodeInterpreter is allowed on *; the session actions cover every custom interpreter of the account; the pipeline role trusts bedrock-agentcore.amazonaws.com without a Condition. But the service reference lists bedrock-agentcore:TagResource for CreateCodeInterpreter as well, the role does not hold it, and the input does not prove that the create needs nothing else: the hop rests on the open point call-without-bedrock-agentcore-tagresource, which the live lab is to settle (stream ACCESS-9)"
         },
         "terraform": {
           "value": "conditional",
-          "why": "every AgentCore ARN and the role binding (role_arn) are unknown at plan time, and the grant names a literal account and Region that are assumed to be the ones the plan deploys to; a computed value cannot be proven equal to the attribute it reads, so Terraform reach is conditional at best (plan step log, step 4 check)"
+          "why": "every AgentCore ARN and the role binding (role_arn) are unknown at plan time, and the grant names a literal account and Region that are assumed to be the ones the plan deploys to; a computed value cannot be proven equal to the attribute it reads, so Terraform reach is conditional at best (plan step log, step 4 check); the hop rests on call-without-bedrock-agentcore-tagresource as well, as in CloudFormation (stream ACCESS-9)"
         }
       },
       "facts": [
@@ -164,6 +164,7 @@
   "notes": [
     "iam:PassRole has no Condition on iam:PassedToService here. With one, the grant would be conditional, because conditions are not evaluated.",
     "The pipeline role trusts the service without source conditions, which is how the Terraform provider's own examples write it. The conditions AWS documents (aws:SourceAccount, aws:SourceArn with a wildcard resource) would not stop this path either: the new interpreter is in the same account.",
-    "The pipeline role is attached to nothing in the template, so there is no second route to the same secret."
+    "The pipeline role is attached to nothing in the template, so there is no second route to the same secret.",
+    "Changed by stream ACCESS-9: the CloudFormation path was definite and is conditional, because the intake role does not hold bedrock-agentcore:TagResource, which the service reference lists for CreateCodeInterpreter, and no page of AWS's documentation read says that a create without tags needs no more than CreateCodeInterpreter. The input does not prove that the create needs nothing else; the live lab is to settle whether CreateCodeInterpreter without tags is accepted without TagResource."
   ]
 }

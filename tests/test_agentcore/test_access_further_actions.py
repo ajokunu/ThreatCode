@@ -42,6 +42,7 @@ from tests.test_agentcore.test_access_findings import (
     get_att,
     memory,
     role,
+    role_findings,
     runtime,
     scan,
     sub,
@@ -54,7 +55,7 @@ from tests.test_agentcore.test_access_policy_engine import (
     plan_of,
     scan_plan,
 )
-from threatcode.agentcore import capabilities, facts, snapshots
+from threatcode.agentcore import access_catalog, capabilities, facts, snapshots
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.models.report import ThreatReport
 from threatcode.models.threat import UNSCOPED_GRANT_RULE_PREFIX, Threat
@@ -682,19 +683,18 @@ class TestThroughTheEngine:
         assert WITHOUT_SYNC in open_points(threat)
 
 
-# -- The second permissions of a create (stream ACCESS-8): recorded, not yet asked --------------
+# -- Every second permission is asked, beside the target as on it (stream ACCESS-9) ------------
 
-NOT_ASKED = {
-    (AC + "CreateAgentRuntime", AC + "PassCapacityProvider"),
-    *HARNESS_MEMORY,
-    *((AC + created, AC + "TagResource") for created in CREATES),
-}
 INTERPRETER = [
     AC + "CreateCodeInterpreter",
     AC + "StartCodeInterpreterSession",
     AC + "InvokeCodeInterpreter",
     "iam:PassRole",
 ]
+
+
+def open_points_of(threat: Threat) -> list[str]:
+    return [entry["subject"] for entry in threat.metadata.get("assumptions", [])]
 
 
 def creating(*actions: str) -> Threat:
@@ -710,51 +710,152 @@ def creating(*actions: str) -> Threat:
     return found
 
 
-class TestTheSecondPermissionsOfACreate:
-    def test_these_are_the_second_permissions_of_an_action_asked_beside_the_target(
+def _counted(item: capabilities.Capability) -> list[tuple[int, str]]:
+    """Each action a capability counts, with the index of the requirement it is in."""
+    return [
+        (index, action)
+        for index, requirement in enumerate(item.needs)
+        for action in requirement.any_of
+    ]
+
+
+def _ways_with_a_second_permission() -> list[Any]:
+    """Each member of the catalog that counts an action with a second permission, once per
+    such action and second permission."""
+    found = []
+    for item in capabilities.CAPABILITIES:
+        for index, action in _counted(item):
+            for further in capabilities.second_permissions(action):
+                found.append(
+                    pytest.param(
+                        item, index, action, further, id=f"{item.id}:{action}+{further.further}"
+                    )
+                )
+    return found
+
+
+def one_way(monkeypatch: pytest.MonkeyPatch, member: capabilities.Capability) -> None:
+    """The engine's catalog with the family of ``member`` done in that one way only, so
+    that a way that needs more than another of its family is what the finding shows."""
+    real = access_catalog.adapted()
+    entries = [
+        access_catalog._capability(member.family_id, [member])
+        if entry.id == member.family_id
+        else entry
+        for entry in real.capabilities()
+    ]
+    monkeypatch.setattr(access_catalog, "adapted", lambda: access_catalog.RealCatalog(entries))
+
+
+def holding(item: capabilities.Capability, index: int, action: str, *more: str) -> list[str]:
+    """One action of each requirement of ``item`` (``action`` for requirement ``index``),
+    and ``more``."""
+    chosen = [
+        action if at == index else requirement.any_of[0]
+        for at, requirement in enumerate(item.needs)
+    ]
+    return list(dict.fromkeys((*chosen, *more)))
+
+
+class TestEverySecondPermissionIsAsked:
+    def test_no_second_permission_of_an_action_asked_beside_the_target_is_left_out(
         self,
     ) -> None:
-        """A create is asked beside the target (``On.NEW_RESOURCE``), and the analysis
-        folds second permissions only into actions asked on the target, so these are
-        recorded and not yet asked (docs/agentcore.md, "Known limits")."""
-        on_target = {
-            action.lower()
-            for item in capabilities.CAPABILITIES
-            for requirement in item.needs
-            if requirement.on is capabilities.On.TARGET
-            for action in requirement.any_of
-        }
+        """A create is asked beside the target (``On.NEW_RESOURCE``); its second
+        permissions are folded in ``RoleReaches._way`` as those of an action asked on the
+        target are. Each is checked end to end below."""
         beside = {
             (item.action, item.further)
             for item in capabilities.FURTHER_ACTIONS
-            if item.second and item.action.lower() not in on_target
+            if item.second
+            and any(
+                requirement.on is not capabilities.On.TARGET and item.action in requirement.any_of
+                for entry in capabilities.CAPABILITIES
+                for requirement in entry.needs
+            )
         }
-        assert beside == NOT_ASKED
+        assert beside == {
+            (AC + "CreateAgentRuntime", AC + "PassCapacityProvider"),
+            *HARNESS_MEMORY,
+            *((AC + created, AC + "TagResource") for created in CREATES),
+        }
+        assert {
+            (str(param.values[2]), param.values[3].further)
+            for param in _ways_with_a_second_permission()
+        } >= beside
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason=(
-            "RoleReaches._way does not fold the second permissions of an action asked "
-            "beside the target; remove this mark when it does"
-        ),
+    @pytest.mark.parametrize(
+        ("item", "index", "action", "further"), _ways_with_a_second_permission()
     )
+    def test_a_role_without_it_holds_conditionally_and_with_it_for_certain(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        item: capabilities.Capability,
+        index: int,
+        action: str,
+        further: capabilities.FurtherAction,
+    ) -> None:
+        """Through the real engine: the role holds, on ``*``, one action of each
+        requirement of the way and, where the way passes a role, iam:PassRole. Without the
+        second permission the role-level finding is conditional and names its open point;
+        with it on ``*`` as well, that open point is gone."""
+        one_way(monkeypatch, item)
+        point = further.without.id
+        engine = HybridEngine()
+
+        def finding(*actions: str) -> Threat:
+            data = template(Role=role(allow(list(actions), "*")), Agent=runtime("Role"))
+            return role_findings(scan(engine, data))[item.family_id]
+
+        others = [
+            entry.further
+            for entry in capabilities.second_permissions(action)
+            if entry.further != further.further
+        ]
+        without = finding(*holding(item, index, action, "iam:PassRole", *others))
+        assert without.metadata["certainty"] == "conditional"
+        assert point in open_points_of(without)
+
+        held = finding(*holding(item, index, action, "iam:PassRole", *others, further.further))
+        assert point not in open_points_of(held)
+
     def test_a_code_interpreter_create_without_tag_resource_is_conditional(self) -> None:
         threat = creating(*INTERPRETER)
 
         assert threat.metadata["certainty"] == "conditional"
-        points = [entry["subject"] for entry in threat.metadata.get("assumptions", [])]
-        assert "call-without-bedrock-agentcore-tagresource" in points
+        assert open_points_of(threat) == ["call-without-bedrock-agentcore-tagresource"]
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason=(
-            "RoleReaches._way does not fold the second permissions of an action asked "
-            "beside the target; remove this mark when it does"
-        ),
-    )
-    def test_a_harness_create_without_create_memory_is_conditional(self) -> None:
+    def test_a_code_interpreter_create_with_tag_resource_is_definite(self) -> None:
+        threat = creating(*INTERPRETER, AC + "TagResource")
+
+        assert threat.metadata["certainty"] == "definite"
+        assert open_points_of(threat) == []
+
+    def test_the_tag_resource_statement_is_cited_beside_the_create(self) -> None:
+        report = scan(
+            HybridEngine(),
+            template(
+                Role=role(allow(INTERPRETER, "*"), allow(AC + "TagResource", "*")),
+                Agent=runtime("Role"),
+            ),
+        )
+        (threat,) = [
+            t
+            for t in report.threats
+            if t.path is None and t.metadata.get("capability") == "iam.pass_role_create"
+        ]
+        assert AC + "TagResource" in cited(threat)
+
+    def test_a_harness_create_without_create_memory_is_conditional(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The harness way needs all the runtime way needs and more, so in the family the
+        runtime way is what a finding shows; done in the harness way alone, CreateMemory
+        is asked."""
+        (harness,) = [
+            item for item in capabilities.CAPABILITIES if item.id == "iam.pass_role_create.harness"
+        ]
+        one_way(monkeypatch, harness)
         threat = creating(
             AC + "CreateHarness",
             AC + "CreateAgentRuntime",
@@ -764,9 +865,61 @@ class TestTheSecondPermissionsOfACreate:
             AC + "InvokeAgentRuntimeCommand",
             AC + "TagResource",
             AC + "GetMemory",
+            AC + "PassCapacityProvider",
             "iam:PassRole",
         )
 
         assert threat.metadata["certainty"] == "conditional"
-        points = [entry["subject"] for entry in threat.metadata.get("assumptions", [])]
-        assert "call-without-bedrock-agentcore-creatememory" in points
+        assert open_points_of(threat) == ["call-without-bedrock-agentcore-creatememory"]
+
+    def test_of_the_ways_of_a_family_the_surest_counts(self) -> None:
+        """A role that holds the code interpreter's actions with TagResource, and the
+        runtime's without PassCapacityProvider: the finding is the interpreter's way,
+        definite, and not the runtime's, conditional."""
+        threat = creating(
+            *INTERPRETER,
+            AC + "TagResource",
+            AC + "CreateAgentRuntime",
+            AC + "CreateAgentRuntimeEndpoint",
+            AC + "CreateWorkloadIdentity",
+            AC + "InvokeAgentRuntimeCommand",
+        )
+
+        assert threat.metadata["certainty"] == "definite"
+
+    def test_of_the_actions_of_a_requirement_one_that_needs_nothing_beside_is_preferred(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``RoleReaches._way`` ranks the actions of a requirement by certainty, then one
+        that needs nothing beside it. No action of a requirement asked beside the target
+        has a second permission today, so one is given to InvokeAgentRuntimeCommand: of
+        it and InvokeAgentRuntimeCommandShell, both held for certain, the shell is cited."""
+        command = AC + "InvokeAgentRuntimeCommand"
+        given = capabilities.FurtherAction(
+            command,
+            AC + "TagResource",
+            capabilities.AskedOn.ITS_OWN_TYPE,
+            AC + "runtime",
+        )
+        patched = dict(capabilities._FURTHER_OF)
+        patched[command.lower()] = (given,)
+        monkeypatch.setattr(capabilities, "_FURTHER_OF", patched)
+        (runtime_way,) = [
+            item for item in capabilities.CAPABILITIES if item.id == "iam.pass_role_create.runtime"
+        ]
+        one_way(monkeypatch, runtime_way)
+
+        threat = creating(
+            AC + "CreateAgentRuntime",
+            AC + "CreateAgentRuntimeEndpoint",
+            AC + "CreateWorkloadIdentity",
+            command,
+            command + "Shell",
+            AC + "TagResource",
+            AC + "PassCapacityProvider",
+            "iam:PassRole",
+        )
+
+        assert threat.metadata["certainty"] == "definite"
+        assert command + "Shell" in cited(threat)
+        assert command not in cited(threat)

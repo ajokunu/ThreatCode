@@ -2962,6 +2962,85 @@
    ]
   },
   {
+   "id": "aws.resource-policy.secret-id-spellings",
+   "claim": "The SecretId of PutResourcePolicy and of AWS::SecretsManager::ResourcePolicy takes the secret's name or its ARN, and Secrets Manager can find a secret from part of its ARN; the ARN ends in the name, a hyphen and six random characters.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_PutResourcePolicy.html",
+   "evidence": "section Request Parameters, SecretId: \"The ARN or name of the secret to attach the resource-based policy.\"",
+   "checked": "2026-11-24",
+   "used_by": [
+    "access_adapters.NAMED_BY: whether a standalone resource policy names another resource (_is_another)"
+   ],
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-secretsmanager-resourcepolicy.html",
+     "evidence": "section Properties, SecretId: \"The ARN or name of the secret to attach the resource-based policy.\"",
+     "checked": "2026-11-24"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/secretsmanager/latest/userguide/troubleshoot.html",
+     "evidence": "section on a partial ARN: \"In many cases, Secrets Manager can find your secret from part of an ARN rather than the full ARN.\"",
+     "checked": "2026-11-24"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/secretsmanager/latest/userguide/troubleshoot.html",
+     "evidence": "same section: \"Secrets Manager includes six random characters at the end of the secret name to help ensure that the secret ARN is unique.\"",
+     "checked": "2026-11-24"
+    }
+   ],
+   "note": "So text in SecretId (or secret_arn, which aws_secretsmanager_secret_policy passes on) is another secret only where it is no name, complete ARN or start of the ARN that the secret can have. Which parts of an ARN Secrets Manager finds a secret from is not said beyond the example of the ARN without its six characters, so every start of the ARN is taken as a part that may name it."
+  },
+  {
+   "id": "aws.resource-policy.bucket-policy-bucket-name",
+   "claim": "The Bucket of PutBucketPolicy and of AWS::S3::BucketPolicy is the name of the bucket.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutBucketPolicy.html",
+   "evidence": "section URI Request Parameters, Bucket: \"The name of the bucket.\"",
+   "checked": "2026-11-24",
+   "used_by": [
+    "access_adapters.NAMED_BY: whether a standalone resource policy names another resource (_is_another)"
+   ],
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-s3-bucketpolicy.html",
+     "evidence": "section Properties, Bucket: \"The name of the Amazon S3 bucket to which the policy applies.\"",
+     "checked": "2026-11-24"
+    }
+   ],
+   "note": "So a bucket policy names its bucket by name alone (aws_s3_bucket_policy passes bucket on): other text names another bucket. An ARN whose bucket name is the bucket's is taken as one that may name it all the same, because a tool between the input and the API may turn it into the name and no page of AWS settles that."
+  },
+  {
+   "id": "aws.resource-policy.repository-policy-name",
+   "claim": "The repositoryName of SetRepositoryPolicy, which aws_ecr_repository_policy calls, is the name of the repository, of a pattern without a colon; the registry is a parameter of its own.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/AmazonECR/latest/APIReference/API_SetRepositoryPolicy.html",
+   "evidence": "section Request Parameters, repositoryName: \"The name of the repository to receive the policy.\"",
+   "checked": "2026-11-24",
+   "used_by": [
+    "access_adapters.NAMED_BY: whether a standalone resource policy names another resource (_is_another)"
+   ],
+   "note": "So the repository argument of aws_ecr_repository_policy names a repository by name alone: other text names another repository. An ARN whose repository name is the repository's is taken as one that may name it, as for a bucket."
+  },
+  {
+   "id": "aws.resource-policy.dynamodb-resource-arn",
+   "claim": "The ResourceArn of the DynamoDB PutResourcePolicy, which aws_dynamodb_resource_policy calls, is the ARN of a table or a stream.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_PutResourcePolicy.html",
+   "evidence": "section Request Parameters, ResourceArn: \"The Amazon Resource Name (ARN) of the DynamoDB resource to which the policy will be attached.\"",
+   "checked": "2026-11-24",
+   "used_by": [
+    "access_adapters.NAMED_BY: whether a standalone resource policy names another resource (_is_another)"
+   ],
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_PutResourcePolicy.html",
+     "evidence": "same parameter: \"The resources you can specify include tables and streams.\"",
+     "checked": "2026-11-24"
+    }
+   ],
+   "note": "So a table is named there by its complete ARN alone: a name, the ARN of a stream or an index, or another ARN names another resource."
+  },
+  {
    "id": "aws.mmds.credentials",
    "claim": "Code running inside a runtime, code interpreter or browser microVM can read the execution role's credentials from the metadata endpoint, whatever the network mode.",
    "status": "verified",

@@ -69,7 +69,7 @@ This is the line for the example below.
 
 <!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md" show="stderr" mode="trimmed" -->
 ```text
-1 agent, 1 attack path (1 definite), 0 roles not evaluable
+1 agent, 1 attack path (0 definite), 0 roles not evaluable
 ```
 
 When a severity filter such as `--min-severity` drops path findings from the output, the line says how many, because the counts are taken before the filter.
@@ -77,7 +77,7 @@ With `--min-severity critical` the same scan writes this line.
 
 <!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --min-severity critical --format markdown -o report.md" show="stderr" mode="trimmed" -->
 ```text
-1 agent, 1 attack path (1 definite), 0 roles not evaluable; 1 of the attack paths is left out of the output by a filter
+1 agent, 1 attack path (0 definite), 0 roles not evaluable; 1 of the attack paths is left out of the output by a filter
 ```
 
 ### An example
@@ -91,22 +91,23 @@ threatcode scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm
 ```
 
 The command prints the counts and exits with code 1, because it found something.
+The path is conditional: the runtime's role does not hold `bedrock-agentcore:TagResource`, which the AWS service reference lists for `CreateCodeInterpreter` as well, and no page of AWS's documentation says that a create without tags needs no more than the create action (see [Known limits](#known-limits)).
 
 <!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md" show="console" mode="exact" -->
 ```text
 Scanned 4 resources, found 8 threats.
-1 agent, 1 attack path (1 definite), 0 roles not evaluable
+1 agent, 1 attack path (0 definite), 0 roles not evaluable
 ```
 
 The path finding in `report.md`, with the last column of the table shortened to `...`:
 
 <!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/template.json --no-llm --format markdown -o report.md" show="file" mode="trimmed" -->
 ```markdown
-**Attack path** `3d83f19db110` (definite, 2 hops): `IntakeAgentRuntime1DE91EDD` -> `LedgerPipelineRole356E1380` -> `LedgerCredentials25B26841`
+**Attack path** `3d83f19db110` (conditional, 2 hops): `IntakeAgentRuntime1DE91EDD` -> `LedgerPipelineRole356E1380` -> `LedgerCredentials25B26841`
 
 | Hop | From | To | Kind | Capability | Certainty | Allowed by |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | `IntakeAgentRuntime1DE91EDD` | `LedgerPipelineRole356E1380` | assume | `iam.pass_role_create` | definite | ... |
+| 1 | `IntakeAgentRuntime1DE91EDD` | `LedgerPipelineRole356E1380` | assume | `iam.pass_role_create` | conditional | ... |
 | 2 | `LedgerPipelineRole356E1380` | `LedgerCredentials25B26841` | access | `secrets.read` | definite | ... |
 ```
 
@@ -125,8 +126,8 @@ What each agent can reach if it is prompt-injected, or called by anyone when it 
 | Capability | Target | Certainty | Role | Hops | Finding |
 | --- | --- | --- | --- | --- | --- |
 | `iam.pass_role_create` | `IntakeAgentRoleBEC156DD` | conditional | `IntakeAgentRoleBEC156DD` | 1 | own resource |
-| `iam.pass_role_create` | `LedgerPipelineRole356E1380` | definite | `IntakeAgentRoleBEC156DD` | 1 | - |
-| `secrets.read` | `LedgerCredentials25B26841` | definite | `LedgerPipelineRole356E1380` | 2 | `3d83f19db110` |
+| `iam.pass_role_create` | `LedgerPipelineRole356E1380` | conditional | `IntakeAgentRoleBEC156DD` | 1 | - |
+| `secrets.read` | `LedgerCredentials25B26841` | conditional | `LedgerPipelineRole356E1380` | 2 | `3d83f19db110` |
 ```
 
 In JSON the same path is a `path` object on the threat, and the blast radius is the top-level key `agent_blast_radius`.
@@ -136,21 +137,21 @@ A trimmed view of the path, from `--format json`:
 ```json
 {
   "rule_id": "AGENTCORE_PATH_SECRETS_READ",
-  "severity": "high",
-  "confidence": 1.0,
+  "severity": "medium",
+  "confidence": 0.6,
   "source": "path",
   "path": {
     "entry": "IntakeAgentRuntime1DE91EDD",
     "target": "LedgerCredentials25B26841",
     "capability": "secrets.read",
-    "certainty": "definite",
+    "certainty": "conditional",
     "hops": [
       {
         "source": "IntakeAgentRuntime1DE91EDD",
         "destination": "LedgerPipelineRole356E1380",
         "kind": "assume",
         "capability": "iam.pass_role_create",
-        "certainty": "definite",
+        "certainty": "conditional",
         "evidence": [
           {
             "role": "IntakeAgentRoleBEC156DD",
@@ -253,6 +254,7 @@ A finding on the role has no one target, so there the update counts for certain 
 A Deny statement or a permissions boundary that takes `iam:PassRole` from one role of the input, or may take it, is enough to make it uncertain.
 Otherwise the update is conditional, the finding names the open point, and it cites the `iam:PassRole` statement beside the grant where one allows it on some roles, with each Deny that takes it from a role of the input named as a reason.
 A further action that the AWS service reference lists beside a counted action is a second permission in the same way, unless AWS's documentation shows that only some requests need it.
+That holds for an action asked beside the target as well: a create action counts for certain only where the role also holds each of its second permissions for certain.
 Such a further action is not asked for and appears only in the capability's caveats, with the fact that records the sentence (see [Known limits](#known-limits)).
 A finding on the role cites the surest action that holds the capability; of equally sure ones, first one that needs no second permission, then the first in the catalog.
 There is one path finding for each entry, target and capability.
@@ -351,8 +353,8 @@ ThreatCode follows the reference in the plan's configuration instead, and takes 
 That is an assumption, and it is recorded on each hop that depends on it.
 The analysis does not turn it into a fact, so no path read from a plan that creates the resources is definite.
 
-In the plan form of `passrole_privesc`, the same path has `"certainty": "conditional"`, confidence 0.6 and severity `medium`.
-Its first hop carries this assumption:
+In the plan form of `passrole_privesc`, the same path has `"certainty": "conditional"`, confidence 0.6 and severity `medium`, as in the template form, and its first hop rests on the values the plan computes as well.
+The first assumption of that hop is this one:
 
 <!-- doc-example: command="scan tests/fixtures/agentcore/passrole_privesc/plan.json --no-llm --format json -o report.json" show="file" select="threats[rule_id=AGENTCORE_PATH_SECRETS_READ].path.hops[0].assumptions[0]" mode="exact" -->
 ```json
@@ -640,7 +642,9 @@ Some come from static analysis in general, and some from what has not been built
   `CreateMemory` and `GetMemory` beside `CreateHarness` stay second permissions because AWS says that a harness created without a memory configuration gets a managed memory, so the request of the default kind involves a memory.
   `s3:DeleteObjectVersion` beside `s3:DeleteObject` stays one although AWS says only a delete of a given version needs it, because AWS also says that an explicit Deny of it in a bucket policy makes deletes of unversioned objects fail, and an action that is not asked for is not checked against a Deny.
   So a plain S3 read or write, a DynamoDB read or write and a plain `sts:AssumeRole` are definite where the role holds the action, while `s3:DeleteObject` alone still makes a delete conditional.
-  The second permissions of the create operations (`TagResource`, `PassCapacityProvider` beside `CreateAgentRuntime`, `CreateMemory` and `GetMemory` beside `CreateHarness`) are recorded, but the analysis does not yet ask them of a create, so a create finding does not reflect them and is definite where the create action itself is.
+  The second permissions of the create operations (`TagResource`, `PassCapacityProvider` beside `CreateAgentRuntime`, `CreateMemory` and `GetMemory` beside `CreateHarness`) are asked of a create as of any other action.
+  So a role that holds `CreateCodeInterpreter` and not `TagResource` has a conditional create finding that names `call-without-bedrock-agentcore-tagresource`.
+  Whether a create without tags is accepted without `TagResource` is not settled by any page of AWS's documentation read, and is for a live test to settle.
 - `ListSessions` and `ListActors` are not counted for reading a memory: they return the identifiers of sessions and actors, not what was said or stored.
 - The role of an open gateway is evaluated as an upper bound, because the caller acts through the tools the gateway offers.
 - A gateway whose inbound authentication cannot be determined is taken as open, and its paths are conditional.
@@ -653,6 +657,10 @@ Some come from static analysis in general, and some from what has not been built
   A Deny that may apply (a `Condition`, a principal or a resource that cannot be matched for certain) makes the path conditional, and the hop names the statement.
   A policy that the input states and that cannot be read makes the path conditional, and the role that takes it is listed as not evaluated, which ends the scan with exit code 3.
   A policy whose attachment the input does not settle, or that exists only under a condition, makes a path conditional only where it would deny the request.
+  A policy that is a resource of its own names its target in a property, and it is taken to be about another resource only where that text cannot be any spelling of the target that AWS accepts there.
+  A bucket policy and a repository policy name their target by its name, a DynamoDB resource policy by its complete ARN, and a secret policy by the secret's name, its complete ARN or a part of that ARN from its start, since Secrets Manager finds a secret from part of its ARN.
+  An ARN in a property that takes a name may still name the target where its name is the target's, and for a kind whose spellings are not recorded only an ARN in another partition, service, Region or account is another resource.
+  Text that may name the target makes the policy one that may apply.
 - A resource policy that allows a principal is not followed as a grant.
   An agent whose role has no statement for an action is not reported as reaching a resource whose resource policy lets it in.
   `AGENTCORE_RESOURCE_POLICY_ANY_PRINCIPAL` still reports the open case as a single-resource finding.

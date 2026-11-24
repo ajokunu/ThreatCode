@@ -309,7 +309,7 @@ class FurtherAnswer:
 
 
 def second_permission(
-    group: ActionGroup,
+    group: ActionGroup | None,
     action: str,
     passed: _Answer | None,
     further: Sequence[FurtherAnswer] = (),
@@ -335,15 +335,19 @@ def second_permission(
     for a path finding, and about every role and every resource of the kind for a
     role-level finding, which has no one target (``RoleReaches._pass_any_role``): the
     same answers in give the same fold out.
+
+    ``group`` is None for an action asked beside the target (``Elsewhere``: a create
+    action, ``ecr:GetAuthorizationToken``), which names no role; its further actions
+    are folded the same way (``RoleReaches._way``).
     """
-    needs_role = action in group.with_pass_role
+    needs_role = group is not None and action in group.with_pass_role
     if not needs_role and not further:
         return _NO_SECOND_PERMISSION
     certainty = ReachCertainty.DEFINITE
     assumptions: list[PathAssumption] = []
     beside: list[_Answer] = []
     asked: list[tuple[PathAssumption | None, _Answer | None]] = []
-    if needs_role:
+    if needs_role and group is not None:
         asked.append((group.without_pass_role, passed))
     asked.extend((item.without, item.answer) for item in further)
     for without, answer in asked:
@@ -832,12 +836,21 @@ class RoleReaches:
         return best
 
     def _way(self, asked: _Asked, way: Sequence[Elsewhere]) -> _Side | None:
-        """None when something the way needs elsewhere is not allowed."""
+        """None when something the way needs elsewhere is not allowed.
+
+        Each action counts as ``second_permission`` folds it with the further actions
+        the catalog records for it (``capabilities.FURTHER_ACTIONS``), as an action
+        asked on the target does: a create is certain only where the role holds each
+        of them for certain. Of the actions of a requirement the surest counts; of
+        equally sure ones, one that needs nothing beside it, then by scope as
+        ``_rank`` orders, then the first in the catalog's order.
+        """
         certainties: list[ReachCertainty] = []
         evidence: list[GrantEvidence | None] = []
         assumptions: list[PathAssumption] = []
         for requirement in way:
             best: list[_Answer] | None = None
+            best_rank: tuple[int, bool, int] | None = None
             for action in requirement.any_of:
                 answers: list[_Answer] = []
                 for resource in requirement.resources:
@@ -846,8 +859,25 @@ class RoleReaches:
                         break
                     answers.append(answer)
                 else:
-                    if best is None or _rank(answers) > _rank(best):
-                        best = answers
+                    further = [
+                        FurtherAnswer(
+                            open_question(item.without),
+                            self._further_beside(asked, item, requirement.resources),
+                        )
+                        for item in catalog_data.second_permissions(action)
+                    ]
+                    folded = second_permission(None, action, None, further)
+                    if folded is None:
+                        continue
+                    for assumption in folded.assumptions:
+                        answers[0] = answers[0].under(assumption)
+                    # The answers about the further actions count for certainty, not
+                    # for the scope of the grant (``_scope``)
+                    found = [*answers, *folded.beside]
+                    certainty, width = _rank(found)
+                    rank = (certainty, not folded.needed, width)
+                    if best_rank is None or rank > best_rank:
+                        best, best_rank = found, rank
             if best is None:
                 return None
             certainties.extend(answer.certainty for answer in best)
@@ -1211,6 +1241,32 @@ class RoleReaches:
                 for because in admitted.because:
                     answer = answer.under(because)
         return answer
+
+    def _further_beside(
+        self,
+        asked: _Asked,
+        further: catalog_data.FurtherAction,
+        resources: Sequence[PolicyValue],
+    ) -> _Answer | None:
+        """A second permission of an action asked beside the target (``Elsewhere``).
+
+        Where it is asked on the target, on the resources the action itself is asked on
+        (for a create, the ARN of what it makes), the weakest answer of them; elsewhere
+        as for a path (``_further_elsewhere``). None where it is not allowed.
+        """
+        if further.asked_on is not catalog_data.AskedOn.THE_TARGET:
+            return self._further_elsewhere(asked, further)
+        found: list[_Answer] = []
+        for resource in resources:
+            answer = asked.elsewhere(further.further, resource)
+            if answer is None:
+                return None
+            found.append(answer)
+        if not found:
+            return None
+        weakest = min(found, key=lambda answer: answer.certainty.rank)
+        resting = tuple(dict.fromkeys(entry for answer in found for entry in answer.assumptions))
+        return replace(weakest, assumptions=resting, beside=True)
 
     def _further_elsewhere(
         self, asked: _Asked, further: catalog_data.FurtherAction

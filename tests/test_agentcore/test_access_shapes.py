@@ -516,6 +516,8 @@ def passrole_privesc() -> Stack:
 
 class TestPassRole:
     def test_the_passed_role_is_gained_and_what_it_reads_is_a_path(self) -> None:
+        """Conditional: the role does not hold bedrock-agentcore:TagResource, which the
+        service reference lists for CreateCodeInterpreter as well (stream ACCESS-9)."""
         analysis = run(passrole_privesc())
 
         capability = "iam.pass_role_create.code_interpreter"
@@ -525,13 +527,32 @@ class TestPassRole:
                 "LedgerSecret",
                 ("IntakeRuntime", "PipelineRole", "assume", capability),
                 ("PipelineRole", "LedgerSecret", "access", "secrets.read"),
+                certainty="conditional",
             )
         }
+        assert [entry.subject for entry in analysis.paths[0].hops[0].assumptions] == [
+            "call-without-bedrock-agentcore-tagresource"
+        ]
         assert unscoped_of(analysis) == {
-            ("IntakeRole", capability, "definite"),
+            ("IntakeRole", capability, "conditional"),
             ("IntakeRole", "interpreter.invoke", "definite"),
         }
         assert analysis.blast_radius[0].roles == ("IntakeRole", "PipelineRole")
+
+    def test_with_tag_resource_as_well_the_path_is_definite(self) -> None:
+        stack = passrole_privesc()
+        stack.role(
+            "IntakeRole",
+            [
+                allow("iam:PassRole", [pattern("iam", "role/*", region=False)]),
+                allow(actions("CreateCodeInterpreter", "TagResource"), "*"),
+                allow(SESSION, [pattern(AC, "code-interpreter-custom/*")]),
+            ],
+        )
+        analysis = run(stack)
+
+        assert {path.certainty.value for path in analysis.paths} == {"definite"}
+        assert analysis.paths[0].hops[0].assumptions == ()
 
     def test_the_hop_cites_every_leg(self) -> None:
         analysis = run(passrole_privesc())

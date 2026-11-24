@@ -1444,7 +1444,10 @@ class TestAConditionalRoleFindingSaysWhy:
             "command-on-harness-arn",
         ),
         "a create action without a resource type, beside the target": (
-            [allow(CREATE, sub(STACK + "code-interpreter-custom/*")), allow("iam:PassRole", "*")],
+            [
+                allow(CREATE, sub(STACK + "code-interpreter-custom/*")),
+                allow(["iam:PassRole", AC_ACTION + "TagResource"], "*"),
+            ],
             "iam.pass_role_create",
             "unlisted-action-scoped-grant",
         ),
@@ -1473,7 +1476,14 @@ class TestAConditionalRoleFindingSaysWhy:
             engine,
             self.agent(
                 allow([*self.BROWSER, AC_ACTION + "UpdateAgentRuntime", *self.CREATE], "*"),
-                allow(["iam:PassRole", AC_ACTION + "PassCapacityProvider"], "*"),
+                allow(
+                    [
+                        "iam:PassRole",
+                        AC_ACTION + "PassCapacityProvider",
+                        AC_ACTION + "TagResource",
+                    ],
+                    "*",
+                ),
             ),
         )
         found = role_findings(report)

@@ -21,7 +21,7 @@
             "secrets.read"
           ]
         ],
-        "certainty": "definite"
+        "certainty": "conditional"
       }
     ],
     "yaml": [
@@ -43,7 +43,7 @@
             "secrets.read"
           ]
         ],
-        "certainty": "definite"
+        "certainty": "conditional"
       }
     ],
     "terraform": [

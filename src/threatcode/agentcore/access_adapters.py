@@ -1334,15 +1334,181 @@ def _target_type(target: capabilities.Target, dialect: str) -> str:
     return target.terraform_type
 
 
+@dataclass(frozen=True)
+class NamedBy:
+    """How AWS accepts the target of a standalone resource policy in the property that names it.
+
+    ``names``: the target's name; ``arns``: its complete ARN; ``arn_parts``: a part of
+    its complete ARN, from the start (Secrets Manager finds a secret from part of its
+    ARN). ``resource_type`` is the IAM resource type of the target, as ``service:name``,
+    whose ARN format of the service reference says where an ARN holds the target's id;
+    ``suffix`` is the length of what AWS adds to the name to make that id (the hyphen
+    and six characters of a secret), 0 where the id is the name. ``fact`` is the
+    registry fact that records the spellings, with AWS's sentence.
+    ``name_properties`` are the properties of the target, in a template and in a plan,
+    that state its name where the identity table names none (a secret's ``Ref`` is its
+    ARN).
+    """
+
+    resource_type: str
+    fact: str
+    names: bool = False
+    arns: bool = False
+    arn_parts: bool = False
+    suffix: int = 0
+    name_properties: tuple[str, ...] = ()
+
+
+_SECRET_ID = NamedBy(
+    "secretsmanager:Secret",
+    "aws.resource-policy.secret-id-spellings",
+    names=True,
+    arns=True,
+    arn_parts=True,
+    suffix=7,
+    name_properties=("Name", "name"),
+)
+_BUCKET_NAME = NamedBy("s3:bucket", "aws.resource-policy.bucket-policy-bucket-name", names=True)
+
+NAMED_BY: Final[Mapping[tuple[str, str], NamedBy]] = MappingProxyType(
+    {
+        ("aws_s3_bucket_policy", "Bucket"): _BUCKET_NAME,
+        ("aws_s3_bucket_policy", "bucket"): _BUCKET_NAME,
+        ("aws_secretsmanager_resource_policy", "SecretId"): _SECRET_ID,
+        ("aws_secretsmanager_secret_policy", "secret_arn"): _SECRET_ID,
+        ("aws_ecr_repository_policy", "repository"): NamedBy(
+            "ecr:repository", "aws.resource-policy.repository-policy-name", names=True
+        ),
+        ("aws_dynamodb_resource_policy", "resource_arn"): NamedBy(
+            "dynamodb:table", "aws.resource-policy.dynamodb-resource-arn", arns=True
+        ),
+    }
+)
+"""For each standalone resource policy of ``capabilities.SERVICE_POLICIES``, by the type
+of the node that holds it and the property that names its target: how AWS accepts that
+target there (``_is_another``). A Terraform resource is held to the API parameter it
+sets. A kind that is missing here is decided by what an ARN is alone."""
+
+_ARN_PART = re.compile(r"\$\{([A-Za-z]+)\}")
+
+
+def _arn_pieces(resource_type: str) -> list[str] | None:
+    """The ARN format of a resource type, split: text, a variable's name, text, and so on."""
+    try:
+        return _ARN_PART.split(arn_format_of(resource_type))
+    except LookupError:
+        return None
+
+
+@functools.cache
+def _arn_shape(resource_type: str) -> re.Pattern[str] | None:
+    """The ARN format of a resource type as a pattern whose last group is the id."""
+    pieces = _arn_pieces(resource_type)
+    if pieces is None:
+        return None
+    pattern = ""
+    for index, piece in enumerate(pieces):
+        if index % 2 == 0:
+            pattern += re.escape(piece)
+        else:
+            pattern += "(.+)" if index == len(pieces) - 2 else "([^:]*)"
+    return re.compile(pattern)
+
+
+def _begins_an_arn_of(text: str, resource_type: str) -> bool:
+    """Whether text is the start of some ARN of the resource type (and so may be a part)."""
+    pieces = _arn_pieces(resource_type)
+    if pieces is None:
+        return True
+    at = 0
+    for index, piece in enumerate(pieces):
+        if index % 2 == 0:
+            length = min(len(piece), len(text) - at)
+            if text[at : at + length] != piece[:length]:
+                return False
+            at += length
+            if at == len(text):
+                return True
+        elif index == len(pieces) - 2:
+            return True
+        else:
+            # A partition, Region or account: up to the next colon
+            colon = text.find(":", at)
+            if colon < 0:
+                return True
+            at = colon
+    return at == len(text)
+
+
+def _made_from(held: str, name: str, named_by: NamedBy) -> bool:
+    """Whether the id an ARN holds is that of a resource of this name, complete."""
+    if not named_by.suffix:
+        return held == name
+    return (
+        len(held) == len(name) + named_by.suffix
+        and held.startswith(name)
+        and held[len(name)] == "-"
+    )
+
+
+def _part_of(held: str, name: str, named_by: NamedBy) -> bool:
+    """Whether the id an ARN holds may be the start of the id of a resource of this name."""
+    if name.startswith(held):
+        return True
+    return (
+        held.startswith(name)
+        and len(held) <= len(name) + named_by.suffix
+        and (len(held) == len(name) or held[len(name)] == "-")
+    )
+
+
+def _could_be(text: str, named_by: NamedBy, names: set[str], arns: set[str]) -> bool:
+    """Whether known text may be a spelling of a resource that AWS accepts in the property.
+
+    ``names`` and ``arns`` are what the input states for the resource; each is empty
+    where it states none, and then any text of an accepted form may be one.
+    """
+    if not text.startswith("arn:"):
+        return named_by.names and (not names or text in names)
+    shape = _arn_shape(named_by.resource_type)
+    matched = shape.fullmatch(text) if shape is not None else None
+    held = matched.group(matched.lastindex or 0) if matched is not None else None
+    if not (named_by.arns or named_by.arn_parts):
+        # The property takes a name: an ARN is no spelling AWS accepts there. One whose
+        # id is the resource's name may all the same be turned into the name on its way
+        # to AWS (by the Terraform provider), which no page of AWS settles
+        return held is not None and (not names or held in names)
+    if arns:
+        if text in arns:
+            return named_by.arns
+        return named_by.arn_parts and any(arn.startswith(text) for arn in arns)
+    if held is None:
+        return named_by.arn_parts and _begins_an_arn_of(text, named_by.resource_type)
+    if not names:
+        return True
+    return any(
+        (named_by.arns and _made_from(held, name, named_by))
+        or (named_by.arn_parts and _part_of(held, name, named_by))
+        for name in names
+    )
+
+
+def _arn_head(text: str) -> tuple[str, ...]:
+    """The partition, service, region and account of an ARN."""
+    return tuple(text.split(":", 5)[1:5])
+
+
 def _is_another(node: InfraNode, path: str, candidate: InfraNode, graph: InfraGraph) -> bool:
     """Whether the property of a policy that names its target names another node for certain.
 
     A reference to another node of the input is that node. Known text is another
-    resource where the candidate states its name and the text is no ARN and not that
-    name, or states its ARN and the text is not that ARN: a bucket name is unique, and
-    so is the name of a secret, a repository or a table in its account and region.
-    Anything else (a parameter, an import, an ARN where only the name is stated, a
-    candidate whose name AWS makes) may name the candidate.
+    resource only where it cannot be any spelling of the candidate that AWS accepts in
+    that property (``NAMED_BY``, a fact each): a name, a complete ARN or, for a secret,
+    a part of its ARN, compared with the name and the ARN the input states for the
+    candidate. Where the input states neither, text of an accepted form may name it. For
+    a kind whose spellings are not recorded, only an ARN in another partition, service,
+    region or account than the ARN the input states for the candidate is another
+    resource. Anything else (a parameter, an import, a pattern) may name the candidate.
     """
     value = node.attribute(tuple(path.split(".")))
     if not isinstance(value, ir.Scalar):
@@ -1351,28 +1517,37 @@ def _is_another(node: InfraNode, path: str, candidate: InfraNode, graph: InfraGr
     if len(converted.value.segments) != 1:
         return False
     segment = converted.value.segments[0]
-    if isinstance(segment, Known):
-        text = segment.text
-        if not text or "*" in text or "?" in text:
-            return False
-        named: set[str] = set()
-        for name in _name_properties(candidate.resource_type):
-            stated = candidate.attribute((name,))
-            if isinstance(stated, ir.Scalar) and stated.text:
-                named.add(stated.text)
-        if text.startswith("arn:"):
-            row = identity.plan_identity(candidate.resource_type)
-            arns = {
-                found.text
-                for name, canonical in (row.attributes if row is not None else ())
-                if canonical == iam_roles.ARN
-                for found in (candidate.attribute((name,)),)
-                if isinstance(found, ir.Scalar) and found.text
-            }
-            return bool(arns) and text not in arns
-        return bool(named) and text not in named
-    referred = iam_roles.split_node_reference(segment.ref)
-    return referred is not None and referred[0] != candidate.id and referred[0] in graph.nodes
+    if not isinstance(segment, Known):
+        referred = iam_roles.split_node_reference(segment.ref)
+        return referred is not None and referred[0] != candidate.id and referred[0] in graph.nodes
+    text = segment.text
+    if not text or "*" in text or "?" in text:
+        return False
+    named_by = NAMED_BY.get((node.resource_type, path))
+    properties = (
+        *_name_properties(candidate.resource_type),
+        *(named_by.name_properties if named_by is not None else ()),
+    )
+    names: set[str] = set()
+    for name in properties:
+        stated = candidate.attribute((name,))
+        if isinstance(stated, ir.Scalar) and stated.text:
+            names.add(stated.text)
+    row = identity.plan_identity(candidate.resource_type)
+    arns = {
+        found.text
+        for name, canonical in (row.attributes if row is not None else ())
+        if canonical == iam_roles.ARN
+        for found in (candidate.attribute((name,)),)
+        if isinstance(found, ir.Scalar) and found.text
+    }
+    if named_by is None:
+        return (
+            text.startswith("arn:")
+            and bool(arns)
+            and all(_arn_head(text) != _arn_head(arn) for arn in arns)
+        )
+    return not _could_be(text, named_by, names, arns)
 
 
 def _holds_no_policy(value: ir.Value | None) -> bool:
