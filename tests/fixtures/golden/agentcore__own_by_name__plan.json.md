@@ -96,5 +96,5 @@ What each agent can reach if it is prompt-injected, or called by anyone when it 
 
 | Capability | Target | Certainty | Role | Hops | Finding |
 | --- | --- | --- | --- | --- | --- |
-| `image.pull` | `aws_ecr_repository.concierge` | conditional | `aws_iam_role.concierge` | 1 | own resource |
-| `memory.read` | `aws_bedrockagentcore_memory.concierge` | conditional | `aws_iam_role.concierge` | 1 | own resource |
+| `image.pull` | `aws_ecr_repository.concierge` | conditional | `aws_iam_role.concierge` | 1 | own resource, named by the container URI |
+| `memory.read` | `aws_bedrockagentcore_memory.concierge` | conditional | `aws_iam_role.concierge` | 1 | own resource, named by environment variable `MEMORY_NAME` |

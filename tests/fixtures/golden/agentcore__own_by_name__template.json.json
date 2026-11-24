@@ -40,6 +40,11 @@
             "certainty": "definite",
             "hops": 1,
             "own": true,
+            "own_named_by": [
+              {
+                "by": "container_uri"
+              }
+            ],
             "role": "ConciergeAgentRole0A6B4C2D",
             "target": "ConciergeAgentRepository1F3C9A7B",
             "threat_id": ""
@@ -49,6 +54,12 @@
             "certainty": "definite",
             "hops": 1,
             "own": true,
+            "own_named_by": [
+              {
+                "by": "environment_variable",
+                "name": "MEMORY_NAME"
+              }
+            ],
             "role": "ConciergeAgentRole0A6B4C2D",
             "target": "ConciergeAgentMemory5D2E8B41",
             "threat_id": ""

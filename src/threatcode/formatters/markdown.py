@@ -16,7 +16,13 @@ from threatcode.formatters._utils import escape_md as _escape_md
 from threatcode.formatters._utils import escape_md_block, md_code_span
 from threatcode.formatters.coverage import gap_sentence
 from threatcode.formatters.severity_filter import SeverityFilter
-from threatcode.models.report import AgentBlastRadius, NotEvaluable, Reach, ThreatReport
+from threatcode.models.report import (
+    AgentBlastRadius,
+    NotEvaluable,
+    OwnNamedByKind,
+    Reach,
+    ThreatReport,
+)
 from threatcode.models.threat import (
     AttackPath,
     GrantEvidence,
@@ -422,7 +428,7 @@ def _reach_cells(reach: Reach, shown: set[str]) -> tuple[str, ...]:
         if reach.threat_id not in shown:
             finding += " (left out by a filter)"
     elif reach.own:
-        finding = "own resource"
+        finding = "own resource" + _own_named_by(reach)
     elif reach.certainty is ReachCertainty.UNKNOWN:
         finding = "unknown reach"
     else:
@@ -435,6 +441,18 @@ def _reach_cells(reach: Reach, shown: set[str]) -> tuple[str, ...]:
         str(reach.hops),
         finding,
     )
+
+
+def _own_named_by(reach: Reach) -> str:
+    """Why an own target is the agent's own, where only a literal value makes it so:
+    empty for a target the agent refers to (``Reach.own_named_by``)."""
+    reasons = [
+        f"environment variable {_code(named.name, in_table=True)}"
+        if named.by is OwnNamedByKind.ENVIRONMENT_VARIABLE
+        else "the container URI"
+        for named in reach.own_named_by
+    ]
+    return f", named by {' and '.join(reasons)}" if reasons else ""
 
 
 def _not_evaluated_section(entries: list[NotEvaluable]) -> list[str]:

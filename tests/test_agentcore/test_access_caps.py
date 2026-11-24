@@ -414,7 +414,7 @@ class TestAFailureIsAGap:
     def test_an_entry_the_walk_fails_on_is_reported(self, monkeypatch: pytest.MonkeyPatch) -> None:
         stack = self.stack()
 
-        def broken(entry: Any, graph: Any) -> access.Ownership:
+        def broken(entry: Any, graph: Any, *_: Any) -> access.Ownership:
             if entry.address == "Agent":
                 raise KeyError("lost")
             return access.Ownership(frozenset({entry.address}))

@@ -205,6 +205,31 @@ class EntryKind(str, Enum):
     GATEWAY = "gateway"
 
 
+class OwnNamedByKind(str, Enum):
+    """What of an agent's configuration names a target as its own by a literal value."""
+
+    # One of the environment variables the agent passes to its code holds, as its whole
+    # value, the name the target's ARN is built from
+    ENVIRONMENT_VARIABLE = "environment_variable"
+    # The URI of the agent's container image pulls from the target, a repository
+    CONTAINER_URI = "container_uri"
+
+
+@dataclass(frozen=True)
+class OwnNamedBy:
+    """One reason a target is an agent's own by a literal value: ``name`` is the name of
+    the environment variable, and empty for the container URI."""
+
+    by: OwnNamedByKind
+    name: str = ""
+
+    def to_dict(self) -> dict[str, str]:
+        found = {"by": self.by.value}
+        if self.name:
+            found["name"] = self.name
+        return found
+
+
 @dataclass(frozen=True)
 class Reach:
     """One thing an agent can do to one target.
@@ -217,7 +242,10 @@ class Reach:
     Another agent, and a gateway, is never the agent's own. ``threat_id``
     is the id of the path threat that reports this reach, and empty when no threat
     does: for an own target, for a grant scoped to exactly the target, for unknown
-    certainty, and for a reach past the cap on path threats.
+    certainty, and for a reach past the cap on path threats. ``own_named_by`` says why
+    an own target is the agent's own when only a literal value of the agent's
+    configuration makes it so (``OwnNamedBy``), and is empty otherwise: for every
+    target that is not own, and for one the agent's properties refer to.
     """
 
     capability: str
@@ -227,6 +255,7 @@ class Reach:
     hops: int = 1
     own: bool = False
     threat_id: str = ""
+    own_named_by: tuple[OwnNamedBy, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -237,6 +266,12 @@ class Reach:
             "hops": self.hops,
             "own": self.own,
             "threat_id": self.threat_id,
+            # Written only where it says something, so that every other row stays as it was
+            **(
+                {"own_named_by": [named.to_dict() for named in self.own_named_by]}
+                if self.own_named_by
+                else {}
+            ),
         }
 
 

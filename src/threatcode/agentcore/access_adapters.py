@@ -75,13 +75,17 @@ __all__ = [
     "RUNTIME",
     "SEALED_KINDS",
     "AttachedPolicies",
+    "ENTRY_CONFIGURATION",
+    "NEVER_A_NAME",
     "EmptyCatalog",
+    "EntryConfiguration",
     "ForwardedTo",
     "ImageRepository",
     "MaybeAttached",
     "NodeArns",
     "RoleArns",
     "arn_format_of",
+    "can_name_a_resource",
     "composed_arn",
     "configured_texts",
     "container_repositories",
@@ -1489,57 +1493,112 @@ def stated_name_of(node: InfraNode) -> str | None:
     return None
 
 
-# What a value under these keys says is no configuration of the entry: a description, a
-# tag and a policy document can name anything (lower case, without "_")
-_NOT_CONFIGURATION: Final = frozenset({"description", "tags", "tagsall"})
-_CONTAINER_URI: Final = "containeruri"
+@dataclass(frozen=True)
+class EntryConfiguration:
+    """Where an entry kind states, in one dialect, the two things that can name its own.
 
-
-def _key(name: str) -> str:
-    return name.replace("_", "").lower()
-
-
-def configured_texts(node: InfraNode) -> frozenset[str]:
-    """The texts the input states, each as a whole value, in a node's own configuration.
-
-    Every scalar the input states in full, at any depth of the resolved properties:
-    the value of an environment variable, a setting. Left out are what is not known
-    (a parameter, a reference, a value computed at plan time, anything with an unknown
-    segment), what holds only under a condition (an option of ``Fn::If``), and what
-    describes or tags the node or is a policy document: a ``Description``, ``Tags``,
-    and every key that names a policy. The node's own name properties at the top level
-    (``AgentRuntimeName``) are left out too: they name the node itself, and a resource
-    of another kind that has the same name is not the node's for that.
+    ``environment`` is the path of the map of environment variables the entry passes to
+    its code; ``container_uri`` the path of the URI of the image it runs, through the
+    property that states its artifact (in Terraform each block is a list of one, in a
+    plan and in a configuration alike). Both are exact paths: no other property of the
+    entry counts, whatever its name.
     """
-    found: set[str] = set()
-    resolved = node.resolved
-    if resolved is None:
-        return frozenset()
-    for key, value in resolved.entries:
-        name = _key(key)
-        if key == TC_KEY or name.endswith("name"):
-            continue
-        if name in _NOT_CONFIGURATION or "policy" in name:
-            continue
-        _collect_texts(value, found)
-    return frozenset(found)
+
+    environment: tuple[str, ...]
+    container_uri: tuple[str, ...]
 
 
-def _collect_texts(value: ir.Value, found: set[str]) -> None:
-    if isinstance(value, ir.Scalar):
-        text = value.text
-        if text:
-            found.add(text)
-    elif isinstance(value, ir.ListValue):
-        for item in value.items:
-            _collect_texts(item, found)
-    elif isinstance(value, ir.MapValue):
-        for key, item in value.entries:
-            name = _key(key)
-            if name in _NOT_CONFIGURATION or "policy" in name:
-                continue
-            _collect_texts(item, found)
-    # A Choice holds a value only where its condition falls one way: none of it counts
+# The entry kinds that state environment variables or a container image, with the
+# exact paths: from the vendored CloudFormation schemas, and from the provider's
+# Terraform arguments (``tf.runtime.arguments``), which follow the same names. A
+# gateway, the third kind of entry, states neither.
+ENTRY_CONFIGURATION: Final[Mapping[str, Mapping[tc_facts.Dialect, EntryConfiguration]]] = (
+    MappingProxyType(
+        {
+            model.Kind.RUNTIME.value: MappingProxyType(
+                {
+                    tc_facts.Dialect.CLOUDFORMATION: EntryConfiguration(
+                        ("EnvironmentVariables",),
+                        ("AgentRuntimeArtifact", "ContainerConfiguration", "ContainerUri"),
+                    ),
+                    tc_facts.Dialect.TERRAFORM: EntryConfiguration(
+                        ("environment_variables",),
+                        (
+                            "agent_runtime_artifact",
+                            "0",
+                            "container_configuration",
+                            "0",
+                            "container_uri",
+                        ),
+                    ),
+                }
+            ),
+            model.Kind.HARNESS.value: MappingProxyType(
+                {
+                    tc_facts.Dialect.CLOUDFORMATION: EntryConfiguration(
+                        ("EnvironmentVariables",),
+                        ("EnvironmentArtifact", "ContainerConfiguration", "ContainerUri"),
+                    ),
+                    tc_facts.Dialect.TERRAFORM: EntryConfiguration(
+                        ("environment_variables",),
+                        (
+                            "environment_artifact",
+                            "0",
+                            "container_configuration",
+                            "0",
+                            "container_uri",
+                        ),
+                    ),
+                }
+            ),
+        }
+    )
+)
+
+
+def _entry_configuration(node: InfraNode, graph: InfraGraph) -> EntryConfiguration | None:
+    kind = kind_of(node)
+    by_dialect = ENTRY_CONFIGURATION.get(kind) if kind is not None else None
+    return by_dialect.get(_dialect(graph)) if by_dialect is not None else None
+
+
+# A value that names no resource, whatever the input holds: a switch or an empty
+# setting (compared in lower case), and a number (``_NUMBER``)
+NEVER_A_NAME: Final = frozenset({"true", "false", "yes", "no", "on", "off", "null", "none"})
+_NUMBER: Final = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
+def can_name_a_resource(text: str) -> bool:
+    """Whether a literal value may be the name of a resource: not empty, no number, and
+    none of the words of ``NEVER_A_NAME`` in any letter case."""
+    if not text.strip() or _NUMBER.fullmatch(text.strip()):
+        return False
+    return text.strip().lower() not in NEVER_A_NAME
+
+
+def configured_texts(node: InfraNode, graph: InfraGraph) -> Mapping[str, tuple[str, ...]]:
+    """The literal values of a node's environment variables, each with the variables
+    that hold it (sorted).
+
+    Only the map the entry passes to its code, at its exact path
+    (``ENTRY_CONFIGURATION``), counts: no other property of the entry, whatever its
+    name, and nothing outside its properties. Of that map, a value counts only where
+    the input states all of it as text (not a parameter, a reference, a value computed
+    at plan time, or an option of ``Fn::If``), and only where it may be a name
+    (``can_name_a_resource``). A map that is not known as a whole holds no value.
+    """
+    where = _entry_configuration(node, graph)
+    if where is None:
+        return MappingProxyType({})
+    variables = node.attribute(where.environment)
+    if not isinstance(variables, ir.MapValue):
+        return MappingProxyType({})
+    found: dict[str, list[str]] = {}
+    for key, value in variables.entries:
+        text = value.text if isinstance(value, ir.Scalar) else None
+        if text is not None and can_name_a_resource(text):
+            found.setdefault(text, []).append(key)
+    return MappingProxyType({text: tuple(sorted(keys)) for text, keys in found.items()})
 
 
 # One character of text, or the reference of a pseudo parameter (``pseudo:AWS::Region``),
@@ -1669,33 +1728,25 @@ def repository_of_node(node: InfraNode) -> ImageRepository | None:
 
 
 def container_repositories(node: InfraNode, graph: InfraGraph) -> tuple[ImageRepository, ...]:
-    """The repositories a node's own container URIs pull from, where the input says.
+    """The repository the image of an entry is pulled from, where the input says.
 
-    Every ``ContainerUri`` (``container_uri``) in the node's resolved properties that
-    the input states in text and pseudo parameters alone, outside an option of
-    ``Fn::If``, and that has the form of an ECR image URI.
+    Read only from the property in which the entry states its artifact, at its exact
+    path (``ENTRY_CONFIGURATION``): a tag, an environment variable or any other key
+    that holds a URI names nothing. The URI counts where the input states it in text
+    and pseudo parameters alone, outside an option of ``Fn::If``, and has the form of
+    an ECR image URI.
     """
-    found: list[ImageRepository] = []
-    if node.resolved is not None:
-        _collect_uris(node.resolved, graph, found)
-    return tuple(dict.fromkeys(found))
-
-
-def _collect_uris(value: ir.Value, graph: InfraGraph, found: list[ImageRepository]) -> None:
-    if isinstance(value, ir.ListValue):
-        for item in value.items:
-            _collect_uris(item, graph, found)
-    elif isinstance(value, ir.MapValue):
-        for key, item in value.entries:
-            if key == TC_KEY:
-                continue
-            if _key(key) == _CONTAINER_URI and isinstance(item, ir.Scalar):
-                converted = iam_roles.policy_value(item, graph, ValuePosition.OTHER)
-                repository = repository_of_uri(converted.value)
-                if repository is not None and not converted.assumptions:
-                    found.append(repository)
-            else:
-                _collect_uris(item, graph, found)
+    where = _entry_configuration(node, graph)
+    if where is None:
+        return ()
+    value = node.attribute(where.container_uri)
+    if not isinstance(value, ir.Scalar):
+        return ()
+    converted = iam_roles.policy_value(value, graph, ValuePosition.OTHER)
+    repository = repository_of_uri(converted.value)
+    if repository is None or converted.assumptions:
+        return ()
+    return (repository,)
 
 
 # -- The policy engine of a gateway ------------------------------------------------------------

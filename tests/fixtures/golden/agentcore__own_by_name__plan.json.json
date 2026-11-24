@@ -60,6 +60,11 @@
             "certainty": "conditional",
             "hops": 1,
             "own": true,
+            "own_named_by": [
+              {
+                "by": "container_uri"
+              }
+            ],
             "role": "aws_iam_role.concierge",
             "target": "aws_ecr_repository.concierge",
             "threat_id": ""
@@ -69,6 +74,12 @@
             "certainty": "conditional",
             "hops": 1,
             "own": true,
+            "own_named_by": [
+              {
+                "by": "environment_variable",
+                "name": "MEMORY_NAME"
+              }
+            ],
             "role": "aws_iam_role.concierge",
             "target": "aws_bedrockagentcore_memory.concierge",
             "threat_id": ""

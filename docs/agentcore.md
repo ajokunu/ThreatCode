@@ -212,12 +212,18 @@ An agent's own targets are the agent itself and every resource its properties re
 Its role, its memory, its image repository, and a code interpreter or a browser that it names are its own.
 Another runtime, harness or gateway is never its own, even when the agent's properties name it.
 A resource that the agent reaches only through another resource, or only through a role, is not its own.
-A resource that is not an agent is also its own when the agent's own configuration names it by a literal value.
-That is a text the input states in full, as a whole value, such as the value of an environment variable, that is exactly the name the resource's ARN is built from, where no other resource of that kind states the same name.
-It is also the repository a container URI of the agent pulls from: the repository part of `<account>.dkr.ecr.<region>.<suffix>/<repository>`, with a tag or a digest after it, is exactly the repository's name, with the same account and Region wherever both sides state them.
+A resource that is not an agent is also its own when the agent's own configuration names it by a literal value, in one of two properties only, each read at its exact path.
+The first is the map of environment variables the agent passes to its code (`EnvironmentVariables`, `environment_variables`).
+A value of that map that the input states in full, as a whole value, names a resource when it is exactly the name the resource's ARN is built from and no other resource of that kind states the same name.
+A value that is empty, a number, or one of the words `true`, `false`, `yes`, `no`, `on`, `off`, `null` and `none` in any letter case never names a resource.
+The second is the container URI in the property that states the agent's artifact (`AgentRuntimeArtifact` of a runtime, `EnvironmentArtifact` of a harness, and their Terraform blocks).
+It names the repository it pulls from: the repository part of `<account>.dkr.ecr.<region>.<suffix>/<repository>`, with a tag or a digest after it, is exactly the repository's name, with the same account and Region wherever both sides state them.
 That repository may be a resource of the input or one that a grant names by a literal ARN, such as the CDK assets repository.
 A pseudo parameter equals only the same pseudo parameter.
-Never by a substring or a prefix, never from a description, a tag, a policy document or the agent's own name, never from a parameter or a value with a part the input does not state, and never when two or more resources state the name.
+No other property counts, whatever its name: not a tag or an environment variable called `ContainerUri`, not a description, a setting, an enum value, the Region of a plan, a policy document or the agent's own name.
+Never by a substring or a prefix, never from a parameter or a value with a part the input does not state, and never when two or more resources state the name.
+The row of the blast radius says which literal made a target the agent's own: `own_named_by` in the JSON lists the environment variable by its name or the container URI, and the Markdown report says it beside "own resource".
+A target the agent's properties refer to has no such key, whatever else names it.
 
 **Confined.**
 A grant is confined to a resource when its pattern can name that resource and nothing else.
@@ -623,6 +629,9 @@ Some come from static analysis in general, and some from what has not been built
   An agent whose role has no statement for an action is not reported as reaching a resource whose resource policy lets it in.
   `AGENTCORE_RESOURCE_POLICY_ANY_PRINCIPAL` still reports the open case as a single-resource finding.
 - The CDK assets repository holds every image that a CDK app of that account and Region publishes, so an agent's own repository can be shared with other images, and ThreatCode does not report that.
+- A value of an environment variable that equals a resource's name is read as naming that resource, even when the input means something else by it.
+  A stage called `prod` beside a memory called `prod` makes the memory the agent's own, and no path to it is reported.
+  The blast radius says why it took the target as the agent's own (`own_named_by`), so such a case can be told apart.
 - A role that may create a role and then pass it is not followed: an update counts with `iam:PassRole` that the role holds, never with one it could give itself by creating a role first.
 - A resource policy that the input does not hold is not guessed at.
   That covers a policy on a resource outside the input, a policy another stack attaches, and a policy argument that the provider computes and the plan leaves unknown because the configuration does not assign it.

@@ -296,6 +296,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
 from threatcode.agentcore import access_adapters as adapters
@@ -317,7 +318,13 @@ from threatcode.iam.roles import (
     deployment_partition,
 )
 from threatcode.ir.values import NodeAttribute
-from threatcode.models.report import AgentBlastRadius, EntryKind, NotEvaluable
+from threatcode.models.report import (
+    AgentBlastRadius,
+    EntryKind,
+    NotEvaluable,
+    OwnNamedBy,
+    OwnNamedByKind,
+)
 from threatcode.models.threat import (
     AssumptionKind,
     AttackPath,
@@ -362,6 +369,7 @@ __all__ = [
     "Ownership",
     "Place",
     "Relation",
+    "StatedNames",
     "Target",
     "TargetKind",
     "UnscopedGrant",
@@ -837,13 +845,24 @@ def grant_scope(
     return GrantScope.UNSCOPED
 
 
+_CONTAINER_URI: Final = (OwnNamedBy(OwnNamedByKind.CONTAINER_URI),)
+
+
 @dataclass(frozen=True)
 class Ownership:
     """What is an entry's own: the nodes (``own_targets``) and the image repositories its
-    container URIs name, which may be resources the input does not create."""
+    container URI names, which may be resources the input does not create.
+
+    ``named_by`` says, for each node that is the entry's own only because a literal
+    value of its configuration names it, which values those are; a node the entry's
+    properties refer to has no entry, whatever else names it.
+    """
 
     nodes: frozenset[str]
     images: tuple[adapters.ImageRepository, ...] = ()
+    named_by: Mapping[str, tuple[OwnNamedBy, ...]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     def owns(self, target: Target) -> bool:
         """Whether a target is the entry's own.
@@ -859,15 +878,112 @@ class Ownership:
         named = adapters.repository_of_arn(target.scope)
         return named is not None and any(image.is_named_by(named) for image in self.images)
 
+    def reason(self, target: Target) -> tuple[OwnNamedBy, ...]:
+        """Why an own target is the entry's own, where only a literal value makes it so.
 
-def ownership(entry: EntryPoint, graph: InfraGraph) -> Ownership:
-    """What is the entry's own: ``own_targets`` and the repositories its images are in."""
+        Empty for a target that is not own and for one the entry refers to. An external
+        repository is own only through the container URI.
+        """
+        if target.kind is TargetKind.NODE:
+            return self.named_by.get(target.address, ())
+        return _CONTAINER_URI if self.owns(target) else ()
+
+
+class StatedNames:
+    """The names the nodes of a graph state, read once per analysis.
+
+    For each name, the nodes of each kind that state it (``access_adapters.stated_name_of``),
+    and for each repository name, the repositories that state it
+    (``access_adapters.repository_of_node``). A runtime, a harness and a gateway are left
+    out: they are never another entry's own (``NOT_OWNED_KINDS``). Finding what an
+    entry's literal values name is then a lookup, so the cost for each entry does not
+    grow with the size of the input.
+    """
+
+    __slots__ = ("by_name", "repositories")
+
+    def __init__(self, graph: InfraGraph) -> None:
+        by_name: dict[str, dict[str, list[str]]] = {}
+        repositories: dict[tuple[str, ...], list[tuple[str, adapters.ImageRepository]]] = {}
+        for address, node in graph.nodes.items():
+            kind = adapters.kind_of(node) or node.resource_type
+            if kind in NOT_OWNED_KINDS:
+                continue
+            name = adapters.stated_name_of(node)
+            if name:
+                by_name.setdefault(name, {}).setdefault(kind, []).append(address)
+            repository = adapters.repository_of_node(node)
+            if repository is not None:
+                repositories.setdefault(repository.repository, []).append((address, repository))
+        self.by_name = by_name
+        self.repositories = repositories
+
+    def named(self, text: str) -> tuple[str, ...]:
+        """The nodes a whole value names: of each kind, the one node that states the name,
+        where exactly one does."""
+        return tuple(
+            addresses[0]
+            for _, addresses in sorted(self.by_name.get(text, {}).items())
+            if len(addresses) == 1
+        )
+
+    def pulled(self, image: adapters.ImageRepository) -> str | None:
+        """The one repository of the input an image names; None for none or several."""
+        found = [
+            address
+            for address, repository in self.repositories.get(image.repository, ())
+            if image.is_named_by(repository)
+        ]
+        return found[0] if len(found) == 1 else None
+
+
+def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = None) -> Ownership:
+    """What is the entry's own: ``own_targets``, the repositories its image is in, and
+    why each target that only a literal value names is its own.
+
+    ``names`` is the index of the graph's stated names; an analysis builds it once and
+    passes it for every entry. Without it, it is built here.
+    """
+    own = {entry.address}
     node = graph.get_node(entry.address)
-    images = adapters.container_repositories(node, graph) if node is not None else ()
-    return Ownership(own_targets(entry, graph), images)
+    if node is None:
+        return Ownership(frozenset(own))
+    for reads in node.references.values():
+        for read in reads:
+            if not isinstance(read, NodeAttribute):
+                continue
+            referred = graph.get_node(read.address)
+            if referred is not None and adapters.kind_of(referred) not in NOT_OWNED_KINDS:
+                own.add(read.address)
+    texts = adapters.configured_texts(node, graph)
+    images = adapters.container_repositories(node, graph)
+    if not texts and not images:
+        return Ownership(frozenset(own), images)
+    if names is None:
+        names = StatedNames(graph)
+    reasons: dict[str, list[OwnNamedBy]] = {}
+    for text, variables in texts.items():
+        for address in names.named(text):
+            named = (OwnNamedBy(OwnNamedByKind.ENVIRONMENT_VARIABLE, name) for name in variables)
+            reasons.setdefault(address, []).extend(named)
+    for image in images:
+        pulled = names.pulled(image)
+        if pulled is not None:
+            reasons.setdefault(pulled, []).extend(_CONTAINER_URI)
+    reasons = {
+        address: found
+        for address, found in reasons.items()
+        if address not in own and address != entry.address
+    }
+    named_by = MappingProxyType(
+        {address: tuple(dict.fromkeys(found)) for address, found in sorted(reasons.items())}
+    )
+    return Ownership(frozenset(own | set(named_by)), images, named_by)
 
 
-def own_targets(entry: EntryPoint, graph: InfraGraph) -> frozenset[str]:
+def own_targets(
+    entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = None
+) -> frozenset[str]:
     """The addresses that are the entry's own: reach to them is inventory.
 
     The rule, in one sentence: an entry's own targets are the entry itself and every
@@ -891,57 +1007,28 @@ def own_targets(entry: EntryPoint, graph: InfraGraph) -> frozenset[str]:
     entry point: several agents call it, and none of them owns it.
 
     A node is also the entry's own when the entry's own configuration names it by a
-    literal value, deliberately narrowly:
+    literal value, deliberately narrowly, and only in two properties of the entry, each
+    at its exact path (``access_adapters.ENTRY_CONFIGURATION``):
 
-    - a text the input states in full, as a whole value, in the entry's configuration
-      (``access_adapters.configured_texts``: an environment variable, a setting; never
-      a description, a tag, a policy document or the entry's own name) is exactly the
-      name the node's ARN is built from (``access_adapters.stated_name_of``), and no
-      other node of the same kind states that name;
-    - or the node is a repository that a container URI of the entry pulls from
-      (``access_adapters.container_repositories``): the repository part of the URI is
-      the node's name, with the same account and Region wherever both state them, and
-      no other repository states that name.
+    - the value of one of the environment variables the entry passes to its code
+      (``access_adapters.configured_texts``) is exactly, as a whole value, the name the
+      node's ARN is built from (``access_adapters.stated_name_of``), and no other node
+      of the same kind states that name. An empty value, a number and a word such as
+      ``true`` or ``none`` never name a resource (``access_adapters.can_name_a_resource``);
+      a tag, a description, a setting and every other property name nothing;
+    - or the node is a repository that the entry's container URI, in the property that
+      states its artifact, pulls from (``access_adapters.container_repositories``): the
+      repository part of the URI is the node's name, with the same account and Region
+      wherever both state them, and no other repository states that name.
 
     Never by a substring or a prefix, and never from a value with a part the input
-    does not state (a parameter, an unknown value). ``Ownership`` adds the
-    repositories outside the input that such a URI names by a literal ARN.
+    does not state (a parameter, an unknown value). A literal that equals a name is
+    read as naming it, even where the input meant something else by it; the blast
+    radius says which value made a target the entry's own (``Ownership.named_by``).
+    ``Ownership`` adds the repositories outside the input that the URI names by a
+    literal ARN.
     """
-    own = {entry.address}
-    node = graph.get_node(entry.address)
-    if node is None:
-        return frozenset(own)
-    for reads in node.references.values():
-        for read in reads:
-            if not isinstance(read, NodeAttribute):
-                continue
-            named = graph.get_node(read.address)
-            if named is not None and adapters.kind_of(named) not in NOT_OWNED_KINDS:
-                own.add(read.address)
-    texts = adapters.configured_texts(node)
-    images = adapters.container_repositories(node, graph)
-    if not texts and not images:
-        return frozenset(own)
-    by_name: dict[tuple[str, str], list[str]] = {}
-    repositories: list[tuple[str, adapters.ImageRepository]] = []
-    for address, other in graph.nodes.items():
-        kind = adapters.kind_of(other) or other.resource_type
-        if address == entry.address or kind in NOT_OWNED_KINDS:
-            continue
-        name = adapters.stated_name_of(other)
-        if name:
-            by_name.setdefault((kind, name), []).append(address)
-        repository = adapters.repository_of_node(other) if images else None
-        if repository is not None:
-            repositories.append((address, repository))
-    for (_, name), addresses in by_name.items():
-        if name in texts and len(addresses) == 1:
-            own.add(addresses[0])
-    for image in images:
-        pulled = [address for address, repository in repositories if image.is_named_by(repository)]
-        if len(pulled) == 1:
-            own.add(pulled[0])
-    return frozenset(own)
+    return ownership(entry, graph, names).nodes
 
 
 def role_is_shared(role: RoleModel, entries: Sequence[EntryPoint]) -> bool:

@@ -88,5 +88,5 @@ What each agent can reach if it is prompt-injected, or called by anyone when it 
 
 | Capability | Target | Certainty | Role | Hops | Finding |
 | --- | --- | --- | --- | --- | --- |
-| `image.pull` | `ConciergeAgentRepository1F3C9A7B` | definite | `ConciergeAgentRole0A6B4C2D` | 1 | own resource |
-| `memory.read` | `ConciergeAgentMemory5D2E8B41` | definite | `ConciergeAgentRole0A6B4C2D` | 1 | own resource |
+| `image.pull` | `ConciergeAgentRepository1F3C9A7B` | definite | `ConciergeAgentRole0A6B4C2D` | 1 | own resource, named by the container URI |
+| `memory.read` | `ConciergeAgentMemory5D2E8B41` | definite | `ConciergeAgentRole0A6B4C2D` | 1 | own resource, named by environment variable `MEMORY_NAME` |

@@ -71,6 +71,7 @@ from threatcode.agentcore.access import (
     EntryPoint,
     Gate,
     GrantScope,
+    StatedNames,
     Target,
     TargetKind,
     UnscopedGrant,
@@ -96,6 +97,7 @@ from threatcode.models.report import (
     NotEvaluable,
     NotEvaluableKind,
     NotEvaluableReason,
+    OwnNamedBy,
     Reach,
 )
 from threatcode.models.threat import (
@@ -193,8 +195,9 @@ class _Candidate:
 
 
 # A row of the blast radius before it is made: whether no threat reports it, then its
-# capability, target and role, its certainty, its hops, and whether the target is own
-_Row = tuple[bool, str, str, str, ReachCertainty, int, bool]
+# capability, target and role, its certainty, its hops, whether the target is own, and
+# why, where only a literal value makes it so (``Ownership.reason``)
+_Row = tuple[bool, str, str, str, ReachCertainty, int, bool, tuple[OwnNamedBy, ...]]
 
 _BY_RANK: Final = (ReachCertainty.UNKNOWN, ReachCertainty.CONDITIONAL, ReachCertainty.DEFINITE)
 
@@ -390,6 +393,8 @@ class _Walker:
         self._agents: dict[str, bool] = {}
         self._own_gates: dict[str, tuple[bool, bool]] = {}
         self._parts: dict[str, tuple[tuple[NotEvaluable, ...], dict[str, _Part]]] = {}
+        # The names the nodes state, read once for every entry (``access.ownership``)
+        self._names = StatedNames(graph)
         self.visits = 0
 
     # -- facts the walk looks up --------------------------------------------------------------
@@ -610,7 +615,9 @@ class _Walker:
         )
 
     def _walk(self, entry: EntryPoint) -> _EntryResult:
-        own = ownership(entry, self._graph)
+        own = ownership(entry, self._graph, self._names)
+        # Why each own target the walk meets is the entry's own, by target address
+        own_named_by: dict[str, tuple[OwnNamedBy, ...]] = {}
         gaps: list[NotEvaluable] = self._unnamed(entry.address)
         queue: list[tuple[_StateKey, int, _State]] = []
         pushed = 0
@@ -705,6 +712,8 @@ class _Walker:
             for held in reach.held:
                 target = held.target.address
                 is_own = own.owns(held.target)
+                if is_own:
+                    own_named_by[target] = own.reason(held.target)
                 only_own, only_others = self._whose(held)
                 if (only_own and not is_own) or (only_others and is_own):
                     continue
@@ -846,15 +855,16 @@ class _Walker:
                     candidate.path_certainty,
                     candidate.hops,
                     candidate.own,
+                    own_named_by.get(reached[1], ()) if candidate.own else (),
                 )
             )
         for path in opened:
             reached = (path.capability, path.target, "")
-            rows.append((reached not in threat_ids, *reached, path.certainty, 1, False))
+            rows.append((reached not in threat_ids, *reached, path.certainty, 1, False, ()))
         if self._open_gateway is not None:
             for address in self._maybe_forwarded(entry):
                 capability = self._open_gateway.id
-                rows.append((True, capability, address, "", ReachCertainty.UNKNOWN, 1, False))
+                rows.append((True, capability, address, "", ReachCertainty.UNKNOWN, 1, False, ()))
         for held, state, is_own in unknown:
             rows.append(
                 (
@@ -865,6 +875,7 @@ class _Walker:
                     ReachCertainty.UNKNOWN,
                     len(state.prefix) + 1,
                     is_own,
+                    own_named_by.get(held.target.address, ()) if is_own else (),
                 )
             )
         rows.sort(key=lambda row: row[:4])
@@ -877,6 +888,7 @@ class _Walker:
                 hops=row[5],
                 own=row[6],
                 threat_id=threat_ids.get(row[1:4], ""),
+                own_named_by=row[7],
             )
             for row in sorted(rows[:MAX_LISTED_REACH_PER_ENTRY], key=lambda row: row[1:4])
         ]
