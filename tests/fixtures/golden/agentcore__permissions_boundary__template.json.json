@@ -696,7 +696,7 @@
         "metadata": {
           "capability": "memory.write",
           "caveats": [
-            "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records, and no source read says which requests need it, so either batch operation alone is conditional."
+            "The service reference also lists bedrock-agentcore:UpdateMemoryRecordExpirySpecification for BatchCreateMemoryRecords and BatchUpdateMemoryRecords; it is not asked for, because only a request that sets or removes a record expiry needs it (fact iam.agentcore.record-expiry)."
           ],
           "certainty": "definite",
           "facts": [
@@ -966,7 +966,7 @@
         "metadata": {
           "capability": "memory.write",
           "caveats": [
-            "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records, and no source read says which requests need it, so either batch operation alone is conditional."
+            "The service reference also lists bedrock-agentcore:UpdateMemoryRecordExpirySpecification for BatchCreateMemoryRecords and BatchUpdateMemoryRecords; it is not asked for, because only a request that sets or removes a record expiry needs it (fact iam.agentcore.record-expiry)."
           ],
           "certainty": "definite",
           "facts": [
@@ -1328,7 +1328,7 @@
           ],
           "capability": "memory.write",
           "caveats": [
-            "The service reference also lists UpdateMemoryRecordExpirySpecification for the two batch operations that create and update records, and no source read says which requests need it, so either batch operation alone is conditional."
+            "The service reference also lists bedrock-agentcore:UpdateMemoryRecordExpirySpecification for BatchCreateMemoryRecords and BatchUpdateMemoryRecords; it is not asked for, because only a request that sets or removes a record expiry needs it (fact iam.agentcore.record-expiry)."
           ],
           "certainty": "definite",
           "evidence": [

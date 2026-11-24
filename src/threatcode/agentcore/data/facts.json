@@ -1870,6 +1870,171 @@
    ]
   },
   {
+   "id": "iam.agentcore.invoke-for-user",
+   "claim": "A call to InvokeAgentRuntime needs bedrock-agentcore:InvokeAgentRuntime; it needs bedrock-agentcore:InvokeAgentRuntimeForUser as well only when it carries the X-Amzn-Bedrock-AgentCore-Runtime-User-Id header.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/APIReference/API_InvokeAgentRuntime.html",
+   "evidence": "section InvokeAgentRuntime: \"on behalf of a user ID with the X-Amzn-Bedrock-AgentCore-Runtime-User-Id header, You require permissions to both actions\"",
+   "checked": "2026-11-24",
+   "used_by": [
+    "design 5: further actions of a counted action (capabilities.FURTHER_ACTIONS)",
+    "capability runtime.invoke: InvokeAgentRuntimeForUser is not asked for"
+   ]
+  },
+  {
+   "id": "iam.agentcore.record-expiry",
+   "claim": "BatchCreateMemoryRecords and BatchUpdateMemoryRecords need bedrock-agentcore:UpdateMemoryRecordExpirySpecification as well only when the request carries a recordExpirySpecification.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/long-term-record-ttl.html",
+   "evidence": "section Permissions for configuring long-term memory time-to-live: \"Requests that do not carry a recordExpirySpecification are unaffected and require only their existing actions.\"",
+   "checked": "2026-11-24",
+   "used_by": [
+    "design 5: further actions of a counted action (capabilities.FURTHER_ACTIONS)",
+    "memory record writes: UpdateMemoryRecordExpirySpecification is not asked for"
+   ],
+   "note": "The same section says that a time-to-live is a deferred deletion by the service, so a principal that holds the further action with a record write can have records deleted."
+  },
+  {
+   "id": "iam.sts.session-tags",
+   "claim": "sts:TagSession is needed beside sts:AssumeRole when the request passes session tags.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_session-tags.html",
+   "evidence": "section Permissions required to add session tags, AssumeRole example: \"This action must be allowed before the user can pass session tags.\"",
+   "checked": "2026-11-24",
+   "used_by": [
+    "design 5: further actions of a counted action (capabilities.FURTHER_ACTIONS)",
+    "capability sts.assume: sts:TagSession is not asked of the trust policy"
+   ],
+   "note": "The page does not say whether a session that inherits transitive session tags from the calling session needs sts:TagSession in the next role's trust policy."
+  },
+  {
+   "id": "iam.sts.set-context",
+   "claim": "sts:SetContext is needed in the role trust policy when an AssumeRole request sets context keys from a context assertion in ProvidedContexts.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html",
+   "evidence": "condition key sts:RequestContext/context-key: \"You must grant permission for the sts:SetContext action in the role trust policy to allow a principal to set context keys\"",
+   "checked": "2026-11-24",
+   "used_by": [
+    "design 5: further actions of a counted action (capabilities.FURTHER_ACTIONS)",
+    "capability sts.assume: sts:SetContext is not asked of the trust policy"
+   ]
+  },
+  {
+   "id": "iam.s3.get-object-permissions",
+   "claim": "A GetObject request without a versionId needs s3:GetObject; s3:GetObjectVersion, s3:GetObjectTagging, s3:GetObjectLegalHold and s3:GetObjectRetention are needed only to get a given version, the tag-set, the legal hold status or the retention settings.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html",
+   "evidence": "section Object operations and permissions, row GetObject, s3:GetObject: \"Required if you want to get an object without specifying versionId in the request.\"",
+   "checked": "2026-11-24",
+   "used_by": [
+    "design 5: further actions of a counted action (capabilities.FURTHER_ACTIONS)",
+    "capability data.read: the further actions of s3:GetObject are not asked for",
+    "fixture resource_policy_deny"
+   ],
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html",
+     "evidence": "same row: s3:GetObjectTagging, s3:GetObjectLegalHold and s3:GetObjectRetention are each \"(Conditionally required)\"",
+     "checked": "2026-11-24"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html",
+     "evidence": "section GetObject, Permissions: \"only the s3:GetObject permission is required. The s3:GetObjectVersion permission is not required in this scenario.\"",
+     "checked": "2026-11-24"
+    }
+   ]
+  },
+  {
+   "id": "iam.s3.put-object-permissions",
+   "claim": "A PutObject request needs s3:PutObject; s3:PutObjectAcl and s3:PutObjectTagging are needed only when the request sets the object's ACL or its tags.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html",
+   "evidence": "section Object operations and permissions, row PutObject: s3:PutObjectAcl and s3:PutObjectTagging are \"(Conditionally required)\", each \"when you make a PutObject request\"",
+   "checked": "2026-11-24",
+   "used_by": [
+    "design 5: further actions of a counted action (capabilities.FURTHER_ACTIONS)",
+    "capability data.write: s3:PutObjectAcl and s3:PutObjectTagging are not asked for"
+   ],
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html",
+     "evidence": "section PutObject, Permissions: \"The following permissions are required in your policies when your PutObject request includes specific headers.\"",
+     "checked": "2026-11-24"
+    }
+   ],
+   "note": "The row names neither s3:PutObjectLegalHold nor s3:PutObjectRetention, which the service reference also lists for PutObject; they stay second permissions."
+  },
+  {
+   "id": "iam.s3.delete-object-permissions",
+   "claim": "A DeleteObject request needs s3:BypassGovernanceRetention only to delete an object that governance mode of Object Lock protects; an explicit Deny of s3:DeleteObjectVersion in a bucket policy fails deletes of unversioned objects.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html",
+   "evidence": "section Object operations and permissions, row DeleteObject, s3:BypassGovernanceRetention: \"Required if you want to delete an object that's protected by governance mode\"",
+   "checked": "2026-11-24",
+   "used_by": [
+    "design 5: further actions of a counted action (capabilities.FURTHER_ACTIONS)",
+    "capability data.delete: s3:BypassGovernanceRetention is not asked for",
+    "the open point call-without-s3-deleteobjectversion"
+   ],
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObject.html",
+     "evidence": "section URI Request Parameters, x-amz-bypass-governance-retention: \"To use this header, you must have the s3:BypassGovernanceRetention permission.\"",
+     "checked": "2026-11-24"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObject.html",
+     "evidence": "section DeleteObject, Permissions, Note on s3:DeleteObjectVersion: \"explicitly denied in your bucket policy, attempts to delete any unversioned objects result in a 403 Access Denied error\"",
+     "checked": "2026-11-24"
+    }
+   ],
+   "note": "s3:DeleteObjectVersion stays a second permission because of the Deny: an action that is not asked for is not checked against a Deny."
+  },
+  {
+   "id": "iam.s3-object-lambda.access-points",
+   "claim": "The S3 Object Lambda actions are what an identity needs to work with Object Lambda Access Points, which a request uses by going to an Object Lambda access point hostname.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/olap-policies.html",
+   "evidence": "section Configuring IAM policies for Object Lambda Access Points: \"The following four resources must have permissions granted to work with Object Lambda Access Points\"",
+   "checked": "2026-11-24",
+   "used_by": [
+    "design 5: further actions of a counted action (capabilities.FURTHER_ACTIONS)",
+    "capabilities data.read, data.write and data.delete: the s3-object-lambda actions are not asked for"
+   ],
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html",
+     "evidence": "section URI Request Parameters, Bucket, Object Lambda access points: \"you must direct requests to the Object Lambda access point hostname\"",
+     "checked": "2026-11-24"
+    },
+    {
+     "source": "https://docs.aws.amazon.com/service-authorization/latest/reference/list_s3-object-lambda.html",
+     "evidence": "Actions table, rows GetObject, PutObject and DeleteObject: required resource type objectlambdaaccesspoint",
+     "checked": "2026-11-24"
+    }
+   ]
+  },
+  {
+   "id": "iam.dynamodb.replication-permissions",
+   "claim": "dynamodb:ReadDataForReplication and dynamodb:WriteDataForReplication are the permissions that the replicas of a multi-account global table grant DynamoDB's replication service principal for cross-account replication.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/globaltables_MA_security.html",
+   "evidence": "section Service principal authorization for replication: \"The following service principal permissions are essential for cross-account replication\"",
+   "checked": "2026-11-24",
+   "used_by": [
+    "design 5: further actions of a counted action (capabilities.FURTHER_ACTIONS)",
+    "the open points call-without-dynamodb-readdataforreplication and -writedataforreplication"
+   ],
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/V2globaltables_MA_HowItWorks.html",
+     "evidence": "section How DynamoDB global tables work: \"Customers must provide replication permissions to the DynamoDB global tables service principal in their resource policies.\"",
+     "checked": "2026-11-24"
+    }
+   ],
+   "note": "The pages say who needs these actions, the replication service principal; they do not say whether a role's own GetItem, Scan, PutItem or DeleteItem does, so both stay second permissions."
+  },
+  {
    "id": "iam.ecr.pull",
    "claim": "An image is pulled with ecr:BatchGetImage and ecr:GetDownloadUrlForLayer on the repository resource type, after ecr:GetAuthorizationToken, which takes no resource type.",
    "status": "verified",

@@ -54,7 +54,7 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Final
 
-from threatcode.agentcore import snapshots, tc_facts
+from threatcode.agentcore import facts, snapshots, tc_facts
 from threatcode.agentcore.model import (
     AGENTCORE_SERVICE_PRINCIPAL,
     IAM_ROLE_CLOUDFORMATION_TYPE,
@@ -251,12 +251,62 @@ _ECR_EXTRAS = (
 )
 _BEYONDTRUST = "research.beyondtrust.new-resource-permissions"
 _OPERATIONS = "iam.agentcore.operation-actions"
+_FOR_USER = "iam.agentcore.invoke-for-user"
+_EXPIRY = "iam.agentcore.record-expiry"
+_SESSION_TAGS = "iam.sts.session-tags"
+_SET_CONTEXT = "iam.sts.set-context"
+_S3_GET = "iam.s3.get-object-permissions"
+_S3_PUT = "iam.s3.put-object-permissions"
+_S3_DELETE = "iam.s3.delete-object-permissions"
+_OBJECT_LAMBDA = "iam.s3-object-lambda.access-points"
+_REPLICATION = "iam.dynamodb.replication-permissions"
+
+_FOR_USER_CAVEAT = (
+    f"The service reference also lists {_AC}:InvokeAgentRuntimeForUser for "
+    "InvokeAgentRuntime; it is not asked for, because only a call that carries the "
+    f"X-Amzn-Bedrock-AgentCore-Runtime-User-Id header needs it (fact {_FOR_USER})."
+)
+_EXPIRY_CAVEAT = (
+    f"The service reference also lists {_AC}:UpdateMemoryRecordExpirySpecification for "
+    "BatchCreateMemoryRecords and BatchUpdateMemoryRecords; it is not asked for, because "
+    f"only a request that sets or removes a record expiry needs it (fact {_EXPIRY})."
+)
+_SESSION_TAGS_CAVEAT = (
+    "The service reference also lists sts:TagSession for AssumeRole; it is not asked of "
+    "the trust policy, because only a request that passes session tags needs it (fact "
+    f"{_SESSION_TAGS})."
+)
+_SET_CONTEXT_CAVEAT = (
+    "The service reference also lists sts:SetContext for AssumeRole; it is not asked of "
+    "the trust policy, because only a request that sets context keys from a context "
+    f"assertion needs it (fact {_SET_CONTEXT})."
+)
+_S3_GET_CAVEAT = (
+    "The service reference also lists s3:GetObjectVersion, s3:GetObjectTagging, "
+    "s3:GetObjectLegalHold and s3:GetObjectRetention for GetObject; they are not asked "
+    "for, because a read of the current version needs s3:GetObject alone and they are "
+    "needed only to read a given version, the tag-set or the Object Lock status (fact "
+    f"{_S3_GET})."
+)
+_S3_PUT_CAVEAT = (
+    "The service reference also lists s3:PutObjectAcl and s3:PutObjectTagging for "
+    "PutObject; they are not asked for, because only a request that sets the object's "
+    f"ACL or tags needs them (fact {_S3_PUT})."
+)
+_S3_DELETE_CAVEAT = (
+    "The service reference also lists s3:BypassGovernanceRetention for DeleteObject; it "
+    "is not asked for, because only a delete that bypasses governance mode of Object "
+    f"Lock needs it (fact {_S3_DELETE})."
+)
+_OBJECT_LAMBDA_CAVEAT = (
+    "The service reference also lists the s3-object-lambda action of the same name for "
+    "GetObject, PutObject and DeleteObject; it is not asked for, because only a request "
+    f"through an Object Lambda Access Point needs it (fact {_OBJECT_LAMBDA})."
+)
 
 FURTHER_ACTIONS: tuple[FurtherAction, ...] = (
-    # Second permissions: no recorded fact says which requests need them
-    *_second(f"{_AC}:InvokeAgentRuntime", f"{_AC}:InvokeAgentRuntimeForUser"),
-    *_second(f"{_AC}:BatchCreateMemoryRecords", f"{_AC}:UpdateMemoryRecordExpirySpecification"),
-    *_second(f"{_AC}:BatchUpdateMemoryRecords", f"{_AC}:UpdateMemoryRecordExpirySpecification"),
+    # Second permissions: no sentence of AWS's documentation read shows that only some
+    # requests need them (docs/agentcore.md, "Known limits")
     *_second(
         f"{_AC}:UpdateAgentRuntime",
         f"{_AC}:PassCapacityProvider",
@@ -266,34 +316,52 @@ FURTHER_ACTIONS: tuple[FurtherAction, ...] = (
     *_second(f"{_AC}:UpdateGateway", f"{_AC}:CreateGateway", on=AskedOn.ANY_RESOURCE),
     *_second(f"{_AC}:CreateGatewayTarget", f"{_AC}:SynchronizeGatewayTargets"),
     *_second(f"{_AC}:UpdateGatewayTarget", f"{_AC}:SynchronizeGatewayTargets"),
-    *_second("sts:AssumeRole", "sts:SetContext", "sts:SetSourceIdentity", "sts:TagSession"),
-    *_second(
-        "s3:GetObject",
-        "s3-object-lambda:GetObject",
-        "s3:GetObjectLegalHold",
-        "s3:GetObjectRetention",
-        "s3:GetObjectTagging",
-        "s3:GetObjectVersion",
-    ),
-    *_second(
-        "s3:PutObject",
-        "s3-object-lambda:PutObject",
-        "s3:PutObjectAcl",
-        "s3:PutObjectLegalHold",
-        "s3:PutObjectRetention",
-        "s3:PutObjectTagging",
-    ),
-    *_second(
-        "s3:DeleteObject",
-        "s3-object-lambda:DeleteObject",
-        "s3:BypassGovernanceRetention",
-        "s3:DeleteObjectVersion",
-    ),
+    *_second("sts:AssumeRole", "sts:SetSourceIdentity"),
+    *_second("s3:PutObject", "s3:PutObjectLegalHold", "s3:PutObjectRetention"),
+    # Needed only to delete a given version, but an explicit Deny of it in a bucket
+    # policy fails deletes of unversioned objects too, and an exception is never asked
+    # of a policy (fact iam.s3.delete-object-permissions, note)
+    *_second("s3:DeleteObject", "s3:DeleteObjectVersion"),
+    # AWS says who needs them, DynamoDB's replication service principal, and not whether
+    # a role's own call does
     *_second("dynamodb:GetItem", "dynamodb:ReadDataForReplication"),
     *_second("dynamodb:Scan", "dynamodb:ReadDataForReplication"),
     *_second("dynamodb:PutItem", "dynamodb:WriteDataForReplication"),
     *_second("dynamodb:DeleteItem", "dynamodb:WriteDataForReplication"),
     # Needed for some requests only, by a recorded fact
+    *_some(
+        f"{_AC}:InvokeAgentRuntime", _FOR_USER, _FOR_USER_CAVEAT, f"{_AC}:InvokeAgentRuntimeForUser"
+    ),
+    *(
+        item
+        for written in ("BatchCreateMemoryRecords", "BatchUpdateMemoryRecords")
+        for item in _some(
+            f"{_AC}:{written}",
+            _EXPIRY,
+            _EXPIRY_CAVEAT,
+            f"{_AC}:UpdateMemoryRecordExpirySpecification",
+        )
+    ),
+    *_some("sts:AssumeRole", _SESSION_TAGS, _SESSION_TAGS_CAVEAT, "sts:TagSession"),
+    *_some("sts:AssumeRole", _SET_CONTEXT, _SET_CONTEXT_CAVEAT, "sts:SetContext"),
+    *_some(
+        "s3:GetObject",
+        _S3_GET,
+        _S3_GET_CAVEAT,
+        "s3:GetObjectLegalHold",
+        "s3:GetObjectRetention",
+        "s3:GetObjectTagging",
+        "s3:GetObjectVersion",
+    ),
+    *_some("s3:PutObject", _S3_PUT, _S3_PUT_CAVEAT, "s3:PutObjectAcl", "s3:PutObjectTagging"),
+    *_some("s3:DeleteObject", _S3_DELETE, _S3_DELETE_CAVEAT, "s3:BypassGovernanceRetention"),
+    *(
+        item
+        for name in ("GetObject", "PutObject", "DeleteObject")
+        for item in _some(
+            f"s3:{name}", _OBJECT_LAMBDA, _OBJECT_LAMBDA_CAVEAT, f"s3-object-lambda:{name}"
+        )
+    ),
     *_some(
         f"{_AC}:CreateAgentRuntime", _BEYONDTRUST, _CREATE_EXTRAS, f"{_AC}:PassCapacityProvider"
     ),
@@ -334,14 +402,43 @@ reference lists for its operation that the capability does not ask for itself
 action a recorded fact shows to be needed for some requests only."""
 
 
+_WITHOUT_BECAUSE: Mapping[str, tuple[str, str]] = MappingProxyType(
+    {
+        "s3:DeleteObjectVersion": (
+            "AWS's documentation says only a delete of a given version needs it, but also "
+            "that an explicit Deny of it in a bucket policy makes deletes of unversioned "
+            "objects fail.",
+            _S3_DELETE,
+        ),
+        "dynamodb:ReadDataForReplication": (
+            "AWS's documentation names it as a permission of DynamoDB's replication service "
+            "principal for a multi-account global table, and no source read says whether a "
+            "role's own call needs it.",
+            _REPLICATION,
+        ),
+        "dynamodb:WriteDataForReplication": (
+            "AWS's documentation names it as a permission of DynamoDB's replication service "
+            "principal for a multi-account global table, and no source read says whether a "
+            "role's own call needs it.",
+            _REPLICATION,
+        ),
+    }
+)
+"""For a second permission that AWS's documentation does speak of: why it is asked for
+all the same, and the fact that records it."""
+
+
 def _without(further: str, actions: tuple[str, ...]) -> Assumed:
     listed = " and ".join(sorted(dict.fromkeys(name.partition(":")[2] for name in actions)))
+    said = _WITHOUT_BECAUSE.get(further)
+    because = (
+        f". {said[0]}" if said else ", and no source read shows that only some requests need it."
+    )
     return Assumed(
         f"call-without-{further.replace(':', '-').lower()}",
         f"The call is accepted without {further}. The service reference lists {further} "
-        f"for the operation {listed} as well, and no source read says which requests "
-        "need it.",
-        (_OPERATIONS,),
+        f"for the operation {listed} as well{because}",
+        (_OPERATIONS, said[1]) if said else (_OPERATIONS,),
     )
 
 
@@ -1106,9 +1203,6 @@ CAPABILITIES: tuple[Capability, ...] = (
             "InvokeAgentRuntimeWithWebSocketStream is a second way in whose requirements "
             "the service reference does not publish. It is not counted, so a role that "
             "holds only it is not reported.",
-            "The service reference lists InvokeAgentRuntimeForUser for the operation as "
-            "well, and no source read says which requests need it, so InvokeAgentRuntime "
-            "alone is conditional.",
             "Invoking a harness (InvokeHarness together with InvokeAgentRuntime) is not in "
             "the catalog: the runtime a harness runs on is not named in a template.",
         ),
@@ -1248,11 +1342,6 @@ CAPABILITIES: tuple[Capability, ...] = (
             "iam.agentcore.memory-ingestion",
             "research.unit42.wildcard-role",
             "research.mitigant.four-statements",
-        ),
-        caveats=(
-            "The service reference also lists UpdateMemoryRecordExpirySpecification for the "
-            "two batch operations that create and update records, and no source read says "
-            "which requests need it, so either batch operation alone is conditional.",
         ),
     ),
     Capability(
@@ -1876,9 +1965,10 @@ def further_action_problems() -> list[str]:
     (all requirements have to be met), ``iam:PassRole`` of ``with_pass_role``, or an
     entry of the table. Every entry is one the reference lists, for an action the
     catalog counts; where it is asked fits the resource types; an exception names its
-    fact in its caveat.
+    fact in its caveat, and that fact is a verified fact of the registry.
     """
     problems: list[str] = []
+    registry = facts.load_facts()
     counted: set[str] = set()
     for item in CAPABILITIES:
         for index, requirement in enumerate(item.needs):
@@ -1911,6 +2001,11 @@ def further_action_problems() -> list[str]:
         if not entry.second:
             if entry.some_requests not in entry.caveat:
                 problems.append(f"{where}: the caveat names no fact {entry.some_requests}")
+            found = registry.get(entry.some_requests)
+            if found is None:
+                problems.append(f"{where}: the registry has no fact {entry.some_requests}")
+            elif not found.verified:
+                problems.append(f"{where}: the fact {entry.some_requests} is not verified")
             continue
         own = set(_resource_types_of(entry.action) or ())
         types = _resource_types_of(entry.further)

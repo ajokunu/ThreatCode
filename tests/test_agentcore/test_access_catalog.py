@@ -745,8 +745,8 @@ class TestAnUpdateThatNamesARole:
 
 
 INVOKE = f"{AC}:InvokeAgentRuntime"
-# The other permission the service reference lists for the operation, granted beside it
-# so that what these tests vary is the resource policy
+# The other permission the service reference lists for the operation, which only a call
+# with a user id header needs (fact iam.agentcore.invoke-for-user)
 FOR_USER = f"{AC}:InvokeAgentRuntimeForUser"
 
 
@@ -757,7 +757,7 @@ class TestTheResourcePolicyOfATarget:
 
     def stack(self, *statements: dict[str, Any], on: Any = None, **more: Any) -> dict[str, Any]:
         resources: dict[str, Any] = {
-            "CallerRole": role(allow([INVOKE, FOR_USER], sub("runtime/*")), RoleName="caller"),
+            "CallerRole": role(allow(INVOKE, sub("runtime/*")), RoleName="caller"),
             "Caller": runtime("CallerRole"),
             "LedgerRole": role(RoleName="ledger"),
             "Ledger": runtime("LedgerRole"),
@@ -793,17 +793,18 @@ class TestTheResourcePolicyOfATarget:
 
         assert path is not None and path.certainty.value == "definite"
 
-    def test_a_deny_of_the_further_action_leaves_the_invoke_conditional(self) -> None:
-        """The resource policy has to admit the second permission as well."""
+    def test_a_deny_of_the_action_only_some_calls_need_changes_nothing(self) -> None:
+        """A call without the user id header does not need InvokeAgentRuntimeForUser.
+
+        A Deny of a second permission in a target's resource policy is tested in
+        test_access_further_actions.py.
+        """
         further = {**self.deny(), "Action": FOR_USER}
 
         path = self.invoke(scan(self.stack(further)))
 
-        assert path is not None and path.certainty.value == "conditional"
-        assert (
-            AssumptionKind.OPEN_QUESTION,
-            "call-without-bedrock-agentcore-invokeagentruntimeforuser",
-        ) in rests_on(path)
+        assert path is not None and path.certainty.value == "definite"
+        assert rests_on(path) == set()
         assert [grant.action for grant in path.hops[0].evidence] == [INVOKE]
 
     def test_a_pin_that_lets_another_role_in_closes_the_gate_for_this_one(self) -> None:
@@ -851,14 +852,7 @@ class TestTheResourcePolicyOfATarget:
 
         path = self.invoke(report)
         assert path is not None and path.certainty.value == "conditional"
-        # It may deny the second permission as well, which then is not certain either
-        assert rests_on(path) == {
-            (AssumptionKind.LIMITED_BY, "LedgerPolicy#Policy"),
-            (
-                AssumptionKind.OPEN_QUESTION,
-                "call-without-bedrock-agentcore-invokeagentruntimeforuser",
-            ),
-        }
+        assert rests_on(path) == {(AssumptionKind.LIMITED_BY, "LedgerPolicy#Policy")}
 
     def test_a_policy_on_an_endpoint_governs_its_runtime(self) -> None:
         endpoint = {

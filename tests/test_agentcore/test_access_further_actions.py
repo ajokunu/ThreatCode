@@ -10,11 +10,19 @@ second permission, folded in as iam:PassRole is (``access_reach.second_permissio
 or an exception that names the fact which shows it to be needed by some requests only
 and puts a sentence into the capability's caveats. ``check_catalog`` fails when the
 reference lists one the table does not account for, so the next refresh of the
-reference cannot bring the defect back.
+reference cannot bring the defect back, and when an exception rests on a fact that is
+missing from the registry or not verified.
+
+Stream ACCESS-7A read AWS's documentation for every second permission that had no
+fact: where a sentence says which requests need the further action, the entry is an
+exception on that fact; where none does, it stays a second permission
+(``TestWhatTheDocumentationDecides``).
 """
 
 from __future__ import annotations
 
+import json
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -22,7 +30,10 @@ import pytest
 from tests.test_agentcore.test_access_findings import (
     STACK,
     allow,
+    bucket,
+    deny,
     get_att,
+    memory,
     role,
     runtime,
     scan,
@@ -105,7 +116,7 @@ class TestTheTableAccountsForTheReference:
         exceptions = [item for item in capabilities.FURTHER_ACTIONS if not item.second]
         assert exceptions
         for item in exceptions:
-            assert registry.get(item.some_requests) is not None, item
+            assert registry.is_verified(item.some_requests), item
             assert item.some_requests in item.caveat
             for capability in capabilities.capabilities_naming(item.action):
                 assert item.caveat in capability.caveats, (capability.id, item.further)
@@ -284,17 +295,298 @@ def hop_points(hop: Any) -> list[str]:
 
 
 class TestTheFurtherActionsOfAssumeRole:
-    def test_a_trust_policy_that_allows_only_assume_role_leaves_the_session_tags_open(
+    def test_a_trust_policy_that_allows_only_assume_role_leaves_the_source_identity_open(
         self, engine: HybridEngine
     ) -> None:
-        """The further actions are asked of the trust policy, as sts:AssumeRole is."""
+        """The second permission is asked of the trust policy, as sts:AssumeRole is.
+
+        sts:TagSession and sts:SetContext are not asked: only a request that passes
+        session tags or a context assertion needs them.
+        """
         hop = assumed(scan(engine, assuming(ASSUME)))
 
         assert hop.certainty.value == "conditional"
-        assert "call-without-sts-tagsession" in hop_points(hop)
+        assert hop_points(hop) == ["call-without-sts-setsourceidentity"]
 
     def test_a_trust_policy_that_allows_them_all_is_definite(self, engine: HybridEngine) -> None:
+        assert FURTHER_OF_ASSUME == ["sts:SetSourceIdentity"]
         hop = assumed(scan(engine, assuming(ASSUME, *FURTHER_OF_ASSUME)))
 
         assert hop.certainty.value == "definite"
         assert hop_points(hop) == []
+
+
+# -- What AWS's documentation decides (stream ACCESS-7A) ---------------------------------------
+
+S3 = "arn:aws:s3:::*/*"
+TABLES = sub("arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/*")
+MEMORIES = sub(STACK + "memory/*")
+# Each exception, with the fact that records the sentence of AWS's documentation
+EXCEPTIONS: dict[tuple[str, str], str] = {
+    (AC + "InvokeAgentRuntime", AC + "InvokeAgentRuntimeForUser"): "iam.agentcore.invoke-for-user",
+    **{
+        (AC + written, AC + "UpdateMemoryRecordExpirySpecification"): "iam.agentcore.record-expiry"
+        for written in ("BatchCreateMemoryRecords", "BatchUpdateMemoryRecords")
+    },
+    (ASSUME, "sts:TagSession"): "iam.sts.session-tags",
+    (ASSUME, "sts:SetContext"): "iam.sts.set-context",
+    **{
+        ("s3:GetObject", "s3:" + further): "iam.s3.get-object-permissions"
+        for further in (
+            "GetObjectVersion",
+            "GetObjectTagging",
+            "GetObjectLegalHold",
+            "GetObjectRetention",
+        )
+    },
+    ("s3:PutObject", "s3:PutObjectAcl"): "iam.s3.put-object-permissions",
+    ("s3:PutObject", "s3:PutObjectTagging"): "iam.s3.put-object-permissions",
+    ("s3:DeleteObject", "s3:BypassGovernanceRetention"): "iam.s3.delete-object-permissions",
+    **{
+        ("s3:" + name, "s3-object-lambda:" + name): "iam.s3-object-lambda.access-points"
+        for name in ("GetObject", "PutObject", "DeleteObject")
+    },
+}
+# What stays a second permission: no sentence read decides it, or (s3:DeleteObjectVersion)
+# an explicit Deny of it fails deletes that do not need it
+REPLICATION = {
+    ("dynamodb:GetItem", "dynamodb:ReadDataForReplication"),
+    ("dynamodb:Scan", "dynamodb:ReadDataForReplication"),
+    ("dynamodb:PutItem", "dynamodb:WriteDataForReplication"),
+    ("dynamodb:DeleteItem", "dynamodb:WriteDataForReplication"),
+}
+SECONDS = {
+    *REPLICATION,
+    (AC + "UpdateAgentRuntime", AC + "PassCapacityProvider"),
+    (AC + "UpdateGateway", AC + "CreateGateway"),
+    (AC + "CreateGatewayTarget", SYNC),
+    (UPDATE_TARGET, SYNC),
+    (ASSUME, "sts:SetSourceIdentity"),
+    ("s3:PutObject", "s3:PutObjectLegalHold"),
+    ("s3:PutObject", "s3:PutObjectRetention"),
+    ("s3:DeleteObject", "s3:DeleteObjectVersion"),
+}
+
+
+class TestWhatTheDocumentationDecides:
+    def test_the_second_permissions_are_the_ones_no_sentence_decides(self) -> None:
+        seconds = {
+            (item.action, item.further) for item in capabilities.FURTHER_ACTIONS if item.second
+        }
+        assert seconds == SECONDS
+
+    def test_each_exception_names_the_fact_of_its_sentence(self) -> None:
+        recorded = {
+            (item.action, item.further): item.some_requests
+            for item in capabilities.FURTHER_ACTIONS
+            if item.some_requests in set(EXCEPTIONS.values())
+        }
+        assert recorded == EXCEPTIONS
+
+    def test_every_fact_quotes_a_page_of_aws_documentation_read_today_or_later(self) -> None:
+        registry = facts.load_facts()
+        for fact_id in set(EXCEPTIONS.values()):
+            found = registry.get(fact_id)
+            assert found is not None and found.verified, fact_id
+            for reference in found.all_references:
+                assert reference.source.startswith("https://docs.aws.amazon.com/"), fact_id
+                assert reference.checked >= "2026-11-24", fact_id
+            assert '"' in str(found.evidence), f"{fact_id}: the evidence quotes the sentence"
+
+    @pytest.mark.parametrize(
+        ("action", "further", "said", "fact_id"),
+        [
+            (
+                "s3:DeleteObject",
+                "s3:DeleteObjectVersion",
+                "explicit Deny of it in a bucket policy",
+                "iam.s3.delete-object-permissions",
+            ),
+            *(
+                (
+                    action,
+                    further,
+                    "replication service principal",
+                    "iam.dynamodb.replication-permissions",
+                )
+                for action, further in sorted(REPLICATION)
+            ),
+        ],
+    )
+    def test_a_second_permission_aws_speaks_of_says_what_aws_says(
+        self, action: str, further: str, said: str, fact_id: str
+    ) -> None:
+        (point,) = [
+            item.without
+            for item in capabilities.second_permissions(action)
+            if item.further == further
+        ]
+        assert said in point.text
+        assert "only some requests" not in point.text
+        assert fact_id in point.facts
+
+    def test_the_other_second_permissions_say_that_nothing_read_decides_them(self) -> None:
+        for action, further in SECONDS:
+            (point,) = [
+                item.without
+                for item in capabilities.second_permissions(action)
+                if item.further == further
+            ]
+            if point.facts == ("iam.agentcore.operation-actions",):
+                assert point.text.endswith(
+                    "and no source read shows that only some requests need it."
+                ), further
+
+    @pytest.mark.parametrize(
+        ("fact_id", "problem"),
+        [
+            ("iam.no-such-fact", "the registry has no fact iam.no-such-fact"),
+            (
+                "iam.agentcore.unlisted-action-scoped-grant",
+                "the fact iam.agentcore.unlisted-action-scoped-grant is not verified",
+            ),
+        ],
+    )
+    def test_an_exception_on_a_missing_or_unverified_fact_is_caught(
+        self, monkeypatch: pytest.MonkeyPatch, fact_id: str, problem: str
+    ) -> None:
+        for_user = AC + "InvokeAgentRuntimeForUser"
+        changed = tuple(
+            replace(item, some_requests=fact_id, caveat=f"Not asked for (fact {fact_id}).")
+            if item.further == for_user
+            else item
+            for item in capabilities.FURTHER_ACTIONS
+        )
+        monkeypatch.setattr(capabilities, "FURTHER_ACTIONS", changed)
+
+        for problems in (capabilities.further_action_problems(), capabilities.check_catalog()):
+            assert any(for_user in found and problem in found for found in problems), problems
+
+
+def data_stack(*statements: dict[str, Any]) -> dict[str, Any]:
+    """An agent whose role holds ``statements``, a bucket, a table and a memory."""
+    return template(
+        Role=role(*statements),
+        Agent=runtime("Role"),
+        Data=bucket("agent-data"),
+        Orders={
+            "Type": "AWS::DynamoDB::Table",
+            "Properties": {
+                "TableName": "orders",
+                "KeySchema": [{"AttributeName": "id", "KeyType": "HASH"}],
+                "AttributeDefinitions": [{"AttributeName": "id", "AttributeType": "S"}],
+                "BillingMode": "PAY_PER_REQUEST",
+            },
+        },
+        Notes=memory(),
+    )
+
+
+def found_paths(report: ThreatReport) -> dict[tuple[str, str], Threat]:
+    return {
+        (threat.path.target, threat.path.capability): threat
+        for threat in report.threats
+        if threat.path is not None
+    }
+
+
+class TestThroughTheEngine:
+    @pytest.mark.parametrize(
+        ("action", "on", "target", "capability"),
+        [
+            ("s3:GetObject", S3, "Data", "data.read"),
+            (AC + "BatchCreateMemoryRecords", MEMORIES, "Notes", "memory.write"),
+            (AC + "BatchUpdateMemoryRecords", MEMORIES, "Notes", "memory.write"),
+        ],
+    )
+    def test_the_counted_action_alone_is_definite_and_names_the_exception(
+        self, engine: HybridEngine, action: str, on: object, target: str, capability: str
+    ) -> None:
+        threat = found_paths(scan(engine, data_stack(allow(action, on))))[(target, capability)]
+
+        assert threat.metadata["certainty"] == "definite"
+        assert open_points(threat) == []
+        assert cited(threat) == [action]
+        named = [item.caveat for item in capabilities.further_actions(action) if not item.second]
+        assert named and set(named) <= set(threat.metadata["caveats"])
+
+    @pytest.mark.parametrize(
+        ("action", "points"),
+        [
+            (
+                "s3:PutObject",
+                ["call-without-s3-putobjectlegalhold", "call-without-s3-putobjectretention"],
+            ),
+            ("s3:DeleteObject", ["call-without-s3-deleteobjectversion"]),
+        ],
+    )
+    def test_an_s3_write_alone_still_rests_on_its_second_permissions(
+        self, engine: HybridEngine, action: str, points: list[str]
+    ) -> None:
+        threat = found_paths(scan(engine, data_stack(allow(action, S3))))[("Data", "data.write")]
+
+        assert threat.metadata["certainty"] == "conditional"
+        assert open_points(threat) == points
+
+    @pytest.mark.parametrize(
+        ("action", "capability", "point"),
+        [
+            ("dynamodb:GetItem", "data.read", "call-without-dynamodb-readdataforreplication"),
+            ("dynamodb:Scan", "data.read", "call-without-dynamodb-readdataforreplication"),
+            ("dynamodb:PutItem", "data.write", "call-without-dynamodb-writedataforreplication"),
+            ("dynamodb:DeleteItem", "data.write", "call-without-dynamodb-writedataforreplication"),
+        ],
+    )
+    def test_a_dynamodb_call_alone_rests_on_the_replication_action(
+        self, engine: HybridEngine, action: str, capability: str, point: str
+    ) -> None:
+        report = scan(engine, data_stack(allow(action, TABLES)))
+        threat = found_paths(report)[("Orders", capability)]
+
+        assert threat.metadata["certainty"] == "conditional"
+        assert open_points(threat) == [point]
+
+    def test_a_dynamodb_read_with_the_replication_action_is_definite(
+        self, engine: HybridEngine
+    ) -> None:
+        actions = ["dynamodb:GetItem", "dynamodb:ReadDataForReplication"]
+
+        report = scan(engine, data_stack(allow(actions, TABLES)))
+
+        assert found_paths(report)[("Orders", "data.read")].metadata["certainty"] == "definite"
+
+    def test_an_s3_write_with_its_second_permissions_is_definite(
+        self, engine: HybridEngine
+    ) -> None:
+        actions = ["s3:PutObject", "s3:PutObjectLegalHold", "s3:PutObjectRetention"]
+
+        threat = found_paths(scan(engine, data_stack(allow(actions, S3))))[("Data", "data.write")]
+
+        assert threat.metadata["certainty"] == "definite"
+
+    def test_a_deny_of_an_exception_in_the_role_changes_nothing(self, engine: HybridEngine) -> None:
+        report = scan(engine, data_stack(allow("s3:*", S3), deny("s3:GetObjectVersion", S3)))
+
+        assert found_paths(report)[("Data", "data.read")].metadata["certainty"] == "definite"
+
+    def test_a_deny_of_a_second_permission_in_a_resource_policy_leaves_it_conditional(
+        self, engine: HybridEngine
+    ) -> None:
+        """The target's resource policy has to admit the second permission as well."""
+        data = gateway_stack(allow([UPDATE_TARGET, SYNC], GATEWAYS))
+        document = {
+            "Version": "2012-10-17",
+            "Statement": [{"Effect": "Deny", "Principal": "*", "Action": SYNC, "Resource": "*"}],
+        }
+        data["Resources"]["GatewayPolicy"] = {
+            "Type": "AWS::BedrockAgentCore::ResourcePolicy",
+            "Properties": {
+                "ResourceArn": get_att("Gateway", "GatewayArn"),
+                "Policy": json.dumps(document),
+            },
+        }
+
+        threat = tampering(scan(engine, data))["Agent->Gateway"]
+
+        assert threat.metadata["certainty"] == "conditional"
+        assert WITHOUT_SYNC in open_points(threat)

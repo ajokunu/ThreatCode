@@ -290,8 +290,8 @@
       ],
       "certainty": {
         "cloudformation": {
-          "value": "conditional",
-          "why": "the role reads any object and the input attaches no policy to the bucket, but the role holds s3:GetObject alone, and the service reference lists further actions for the operation, such as s3:GetObjectVersion, that no recorded fact shows to be needed by some requests only: the hop names each as an open point"
+          "value": "definite",
+          "why": "the role reads any object and the input attaches no policy to the bucket"
         },
         "terraform": {
           "value": "conditional",
@@ -416,8 +416,8 @@
       ],
       "certainty": {
         "cloudformation": {
-          "value": "conditional",
-          "why": "the role reads any object and the input attaches no policy to the bucket, but the role holds s3:GetObject alone, and the service reference lists further actions for the operation, such as s3:GetObjectVersion, that no recorded fact shows to be needed by some requests only: the hop names each as an open point"
+          "value": "definite",
+          "why": "the role reads any object and the input attaches no policy to the bucket"
         },
         "terraform": {
           "value": "conditional",

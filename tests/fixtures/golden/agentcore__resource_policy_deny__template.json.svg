@@ -10,10 +10,10 @@
 <text x="33" y="67" fill="#f97316" font-size="10" font-weight="600">8 High</text>
 <rect x="79" y="54" width="74" height="18" rx="9" fill="#eab308" opacity="0.15"/>
 <circle cx="89" cy="63" r="3" fill="#eab308"/>
-<text x="96" y="67" fill="#eab308" font-size="10" font-weight="600">14 Medium</text>
+<text x="96" y="67" fill="#eab308" font-size="10" font-weight="600">18 Medium</text>
 <rect x="162" y="54" width="48" height="18" rx="9" fill="#3b82f6" opacity="0.15"/>
 <circle cx="172" cy="63" r="3" fill="#3b82f6"/>
-<text x="178" y="67" fill="#3b82f6" font-size="10" font-weight="600">9 Low</text>
+<text x="178" y="67" fill="#3b82f6" font-size="10" font-weight="600">5 Low</text>
 <rect x="218" y="54" width="55" height="18" rx="9" fill="#94a3b8" opacity="0.15"/>
 <circle cx="228" cy="63" r="3" fill="#94a3b8"/>
 <text x="235" y="67" fill="#94a3b8" font-size="10" font-weight="600">2 Info</text>
@@ -25,17 +25,17 @@
 <g class="agent-reach">
 <g class="edge-group"><path d="M382.0,230.0 L382.0,213.0 Q382.0,207.0 388.0,207.0 L582.0,207.0 Q588.0,207.0 588.0,201.0 L588.0,190.0" fill="none" stroke="#9333ea" stroke-width="2" stroke-dasharray="7,4" stroke-linejoin="round" marker-end="url(#arrow-agent-reach)" class="edge agent-reach-edge" data-entry="ReporterAgentRuntime6E3B0D48" data-target="PayrollCredentials7B2F4D19" data-certainty="definite" data-findings="1"/><title>Agent reach: ReporterAgentRuntime6E3B0D48 → PayrollCredentials7B2F4D19
   HIGH - secrets.read (definite, 1 hop)</title></g>
+<g class="edge-group"><path d="M206.0,284.0 L206.0,301.0 Q206.0,307.0 212.0,307.0 L572.0,307.0 Q578.0,307.0 578.0,313.0 L578.0,364.0" fill="none" stroke="#9333ea" stroke-width="2" stroke-dasharray="7,4" stroke-linejoin="round" marker-end="url(#arrow-agent-reach)" class="edge agent-reach-edge" data-entry="AnalystAgentRuntime2A7C5E91" data-target="ReportsBucketE2B8C4D6" data-certainty="definite" data-findings="1"/><title>Agent reach: AnalystAgentRuntime2A7C5E91 → ReportsBucketE2B8C4D6
+  MEDIUM - data.read (definite, 1 hop)</title></g>
 <g class="edge-group"><path d="M196.0,230.0 L196.0,204.0 Q196.0,198.0 202.0,198.0 L966.0,198.0 Q970.0,198.0 970.0,194.0 L970.0,190.0" fill="none" stroke="#9333ea" stroke-width="2" stroke-dasharray="7,4" stroke-linejoin="round" marker-end="url(#arrow-agent-reach)" class="edge agent-reach-edge" data-entry="AnalystAgentRuntime2A7C5E91" data-target="SharedImagesRepository4D7E1A93" data-certainty="definite" data-findings="1"/><title>Agent reach: AnalystAgentRuntime2A7C5E91 → SharedImagesRepository4D7E1A93
   MEDIUM - image.pull (definite, 1 hop)</title></g>
+<g class="edge-group"><path d="M402.0,284.0 L402.0,291.0 Q402.0,297.0 408.0,297.0 L592.0,297.0 Q598.0,297.0 598.0,303.0 L598.0,364.0" fill="none" stroke="#9333ea" stroke-width="2" stroke-dasharray="7,4" stroke-linejoin="round" marker-end="url(#arrow-agent-reach)" class="edge agent-reach-edge" data-entry="ReporterAgentRuntime6E3B0D48" data-target="ReportsBucketE2B8C4D6" data-certainty="definite" data-findings="1"/><title>Agent reach: ReporterAgentRuntime6E3B0D48 → ReportsBucketE2B8C4D6
+  MEDIUM - data.read (definite, 1 hop)</title></g>
 <g class="edge-group"><path d="M402.0,230.0 L402.0,222.0 Q402.0,216.0 408.0,216.0 L984.0,216.0 Q990.0,216.0 990.0,210.0 L990.0,190.0" fill="none" stroke="#9333ea" stroke-width="2" stroke-dasharray="7,4" stroke-linejoin="round" marker-end="url(#arrow-agent-reach)" class="edge agent-reach-edge" data-entry="ReporterAgentRuntime6E3B0D48" data-target="SharedImagesRepository4D7E1A93" data-certainty="definite" data-findings="1"/><title>Agent reach: ReporterAgentRuntime6E3B0D48 → SharedImagesRepository4D7E1A93
   MEDIUM - image.pull (definite, 1 hop)</title></g>
 <g class="edge-group"><path d="M186.0,284.0 L186.0,292.0 Q186.0,297.0 191.0,297.0 L191.0,297.0 Q196.0,297.0 196.0,302.0 L196.0,364.0" fill="none" stroke="#9333ea" stroke-width="2" stroke-dasharray="2,4" stroke-linejoin="round" marker-end="url(#arrow-agent-reach)" class="edge agent-reach-edge" data-entry="AnalystAgentRuntime2A7C5E91" data-target="ArchiveBucket5C9D1E27" data-certainty="conditional" data-findings="1"/><title>Agent reach: AnalystAgentRuntime2A7C5E91 → ArchiveBucket5C9D1E27
   LOW - data.read (conditional, 1 hop)</title></g>
-<g class="edge-group"><path d="M206.0,284.0 L206.0,301.0 Q206.0,307.0 212.0,307.0 L572.0,307.0 Q578.0,307.0 578.0,313.0 L578.0,364.0" fill="none" stroke="#9333ea" stroke-width="2" stroke-dasharray="2,4" stroke-linejoin="round" marker-end="url(#arrow-agent-reach)" class="edge agent-reach-edge" data-entry="AnalystAgentRuntime2A7C5E91" data-target="ReportsBucketE2B8C4D6" data-certainty="conditional" data-findings="1"/><title>Agent reach: AnalystAgentRuntime2A7C5E91 → ReportsBucketE2B8C4D6
-  LOW - data.read (conditional, 1 hop)</title></g>
 <g class="edge-group"><path d="M382.0,284.0 L382.0,339.0 Q382.0,345.0 376.0,345.0 L222.0,345.0 Q216.0,345.0 216.0,351.0 L216.0,364.2" fill="none" stroke="#9333ea" stroke-width="2" stroke-dasharray="2,4" stroke-linejoin="round" marker-end="url(#arrow-agent-reach)" class="edge agent-reach-edge" data-entry="ReporterAgentRuntime6E3B0D48" data-target="ArchiveBucket5C9D1E27" data-certainty="conditional" data-findings="1"/><title>Agent reach: ReporterAgentRuntime6E3B0D48 → ArchiveBucket5C9D1E27
-  LOW - data.read (conditional, 1 hop)</title></g>
-<g class="edge-group"><path d="M402.0,284.0 L402.0,291.0 Q402.0,297.0 408.0,297.0 L592.0,297.0 Q598.0,297.0 598.0,303.0 L598.0,364.0" fill="none" stroke="#9333ea" stroke-width="2" stroke-dasharray="2,4" stroke-linejoin="round" marker-end="url(#arrow-agent-reach)" class="edge agent-reach-edge" data-entry="ReporterAgentRuntime6E3B0D48" data-target="ReportsBucketE2B8C4D6" data-certainty="conditional" data-findings="1"/><title>Agent reach: ReporterAgentRuntime6E3B0D48 → ReportsBucketE2B8C4D6
   LOW - data.read (conditional, 1 hop)</title></g>
 </g>
 <g class="node" data-id="SealedCredentials9D4A2B71" filter="url(#shadow)">
@@ -93,8 +93,8 @@ Zone: PRIVATE | Category: unknown</title>
 Zone: PRIVATE | Category: serverless
 
 4 threats:
+  MEDIUM - Agent reaches a resource that is not its own (data.read) (Info Disclosure)
   MEDIUM - Agent reaches a resource that is not its own (image.pull) (Info Disclosure)
-  LOW - Agent reaches a resource that is not its own (data.read) (Info Disclosure)
   LOW - Agent reaches a resource that is not its own (data.read) (Info Disclosure)
   INFO - AgentCore runtime in PUBLIC network mode (Info Disclosure)</title>
 <circle cx="266" cy="226" r="7" fill="#eab308"/><text x="266" y="230" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">4</text>
@@ -108,8 +108,8 @@ Zone: PRIVATE | Category: serverless
 
 5 threats:
   HIGH - Agent reaches a resource that is not its own (secrets.read) (Info Disclosure)
+  MEDIUM - Agent reaches a resource that is not its own (data.read) (Info Disclosure)
   MEDIUM - Agent reaches a resource that is not its own (image.pull) (Info Disclosure)
-  LOW - Agent reaches a resource that is not its own (data.read) (Info Disclosure)
   LOW - Agent reaches a resource that is not its own (data.read) (Info Disclosure)
   INFO - AgentCore runtime in PUBLIC network mode (Info Disclosure)</title>
 <circle cx="462" cy="226" r="7" fill="#f97316"/><text x="462" y="230" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">5</text>
@@ -175,8 +175,8 @@ Zone: MANAGEMENT | Category: iam
 
 3 threats:
   HIGH - Role of an agent holds a grant on a wildcard (secrets.read) (Elevation of Privilege)
-  MEDIUM - Role of an agent holds a grant on a wildcard (image.pull) (Elevation of Privilege)
-  LOW - Role of an agent holds a grant on a wildcard (data.read) (Elevation of Privilege)</title>
+  MEDIUM - Role of an agent holds a grant on a wildcard (data.read) (Elevation of Privilege)
+  MEDIUM - Role of an agent holds a grant on a wildcard (image.pull) (Elevation of Privilege)</title>
 <circle cx="266" cy="494" r="7" fill="#f97316"/><text x="266" y="498" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">3</text>
 </g>
 <g class="node" data-id="ReporterAgentRole8B1D3F60" filter="url(#shadow)">
@@ -188,8 +188,8 @@ Zone: MANAGEMENT | Category: iam
 
 3 threats:
   HIGH - Role of an agent holds a grant on a wildcard (secrets.read) (Elevation of Privilege)
-  MEDIUM - Role of an agent holds a grant on a wildcard (image.pull) (Elevation of Privilege)
-  LOW - Role of an agent holds a grant on a wildcard (data.read) (Elevation of Privilege)</title>
+  MEDIUM - Role of an agent holds a grant on a wildcard (data.read) (Elevation of Privilege)
+  MEDIUM - Role of an agent holds a grant on a wildcard (image.pull) (Elevation of Privilege)</title>
 <circle cx="462" cy="494" r="7" fill="#f97316"/><text x="462" y="498" fill="#ffffff" font-size="9" font-weight="600" text-anchor="middle">3</text>
 </g>
 <g class="edge-overlays">
@@ -472,158 +472,158 @@ Mitigation: Enable point-in-time recovery.
 <text x="734" y="1138" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
 <text x="938" y="1138" fill="#64748b" font-size="9">Info Disclosure</text>
 <text x="1070" y="1138" fill="#94a3b8" font-size="9">path</text>
-<title>Agent reaches a resource that is not its own (image.pull): AnalystAgentRuntime2A7C5E91 is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on SharedImagesRepository4D7E1A93, which is not its own. Pull another agent&#x27;s container image, with its code and whatever is baked in. Hops: 1. AnalystAgentRuntime2A7C5E91 -&gt; SharedImagesRepository4D7E1A93: image.pull (access, definite), allowed by ecr:BatchGetImage on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument); ecr:GetAuthorizationToken on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument).
+<title>Agent reaches a resource that is not its own (data.read): AnalystAgentRuntime2A7C5E91 is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on ReportsBucketE2B8C4D6, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. AnalystAgentRuntime2A7C5E91 -&gt; ReportsBucketE2B8C4D6: data.read (access, definite), allowed by s3:GetObject on * (statement 1 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument).
 Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
 </g>
 <g class="threat-row"><rect x="16" y="1144" width="1104" height="20" fill="#f8fafc"/>
 <circle cx="28" cy="1156" r="3" fill="#eab308"/>
 <text x="36" y="1158" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
-<text x="90" y="1158" fill="#475569" font-size="9">ReporterAgentRuntime6E3B0D48</text>
+<text x="90" y="1158" fill="#475569" font-size="9">AnalystAgentRuntime2A7C5E91</text>
 <text x="277" y="1158" fill="#1e293b" font-size="9">Agent reaches a resource that is not...</text>
-<text x="497" y="1158" fill="#64748b" font-size="8" class="threat-desc">ReporterAgentRuntime6E3B0D48 is an agent and...</text>
+<text x="497" y="1158" fill="#64748b" font-size="8" class="threat-desc">AnalystAgentRuntime2A7C5E91 is an agent and ...</text>
 <text x="734" y="1158" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
 <text x="938" y="1158" fill="#64748b" font-size="9">Info Disclosure</text>
 <text x="1070" y="1158" fill="#94a3b8" font-size="9">path</text>
-<title>Agent reaches a resource that is not its own (image.pull): ReporterAgentRuntime6E3B0D48 is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on SharedImagesRepository4D7E1A93, which is not its own. Pull another agent&#x27;s container image, with its code and whatever is baked in. Hops: 1. ReporterAgentRuntime6E3B0D48 -&gt; SharedImagesRepository4D7E1A93: image.pull (access, definite), allowed by ecr:BatchGetImage on * (statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on * (statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument); ecr:GetAuthorizationToken on * (statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument).
+<title>Agent reaches a resource that is not its own (image.pull): AnalystAgentRuntime2A7C5E91 is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on SharedImagesRepository4D7E1A93, which is not its own. Pull another agent&#x27;s container image, with its code and whatever is baked in. Hops: 1. AnalystAgentRuntime2A7C5E91 -&gt; SharedImagesRepository4D7E1A93: image.pull (access, definite), allowed by ecr:BatchGetImage on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument); ecr:GetAuthorizationToken on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument).
 Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
 </g>
 <g class="threat-row"><rect x="16" y="1164" width="1104" height="20" fill="#ffffff"/>
 <circle cx="28" cy="1176" r="3" fill="#eab308"/>
 <text x="36" y="1178" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
-<text x="90" y="1178" fill="#475569" font-size="9">AnalystAgentRole4C2E9A17</text>
-<text x="277" y="1178" fill="#1e293b" font-size="9">Role of an agent holds a grant on a ...</text>
-<text x="497" y="1178" fill="#64748b" font-size="8" class="threat-desc">The role AnalystAgentRole4C2E9A17 holds imag...</text>
+<text x="90" y="1178" fill="#475569" font-size="9">ReporterAgentRuntime6E3B0D48</text>
+<text x="277" y="1178" fill="#1e293b" font-size="9">Agent reaches a resource that is not...</text>
+<text x="497" y="1178" fill="#64748b" font-size="8" class="threat-desc">ReporterAgentRuntime6E3B0D48 is an agent and...</text>
 <text x="734" y="1178" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
-<text x="938" y="1178" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="938" y="1178" fill="#64748b" font-size="9">Info Disclosure</text>
 <text x="1070" y="1178" fill="#94a3b8" font-size="9">path</text>
-<title>Role of an agent holds a grant on a wildcard (image.pull): The role AnalystAgentRole4C2E9A17 holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument); ecr:GetAuthorizationToken on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument). Pull another agent&#x27;s container image, with its code and whatever is baked in. AnalystAgentRuntime2A7C5E91 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
-Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
+<title>Agent reaches a resource that is not its own (data.read): ReporterAgentRuntime6E3B0D48 is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on ReportsBucketE2B8C4D6, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. ReporterAgentRuntime6E3B0D48 -&gt; ReportsBucketE2B8C4D6: data.read (access, definite), allowed by s3:GetObject on * (statement 1 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument).
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
 </g>
 <g class="threat-row"><rect x="16" y="1184" width="1104" height="20" fill="#f8fafc"/>
 <circle cx="28" cy="1196" r="3" fill="#eab308"/>
 <text x="36" y="1198" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
-<text x="90" y="1198" fill="#475569" font-size="9">ReporterAgentRole8B1D3F60</text>
-<text x="277" y="1198" fill="#1e293b" font-size="9">Role of an agent holds a grant on a ...</text>
-<text x="497" y="1198" fill="#64748b" font-size="8" class="threat-desc">The role ReporterAgentRole8B1D3F60 holds ima...</text>
+<text x="90" y="1198" fill="#475569" font-size="9">ReporterAgentRuntime6E3B0D48</text>
+<text x="277" y="1198" fill="#1e293b" font-size="9">Agent reaches a resource that is not...</text>
+<text x="497" y="1198" fill="#64748b" font-size="8" class="threat-desc">ReporterAgentRuntime6E3B0D48 is an agent and...</text>
 <text x="734" y="1198" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
-<text x="938" y="1198" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="938" y="1198" fill="#64748b" font-size="9">Info Disclosure</text>
 <text x="1070" y="1198" fill="#94a3b8" font-size="9">path</text>
+<title>Agent reaches a resource that is not its own (image.pull): ReporterAgentRuntime6E3B0D48 is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on SharedImagesRepository4D7E1A93, which is not its own. Pull another agent&#x27;s container image, with its code and whatever is baked in. Hops: 1. ReporterAgentRuntime6E3B0D48 -&gt; SharedImagesRepository4D7E1A93: image.pull (access, definite), allowed by ecr:BatchGetImage on * (statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on * (statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument); ecr:GetAuthorizationToken on * (statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument).
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1204" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="1216" r="3" fill="#eab308"/>
+<text x="36" y="1218" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1218" fill="#475569" font-size="9">AnalystAgentRole4C2E9A17</text>
+<text x="277" y="1218" fill="#1e293b" font-size="9">Role of an agent holds a grant on a ...</text>
+<text x="497" y="1218" fill="#64748b" font-size="8" class="threat-desc">The role AnalystAgentRole4C2E9A17 holds data...</text>
+<text x="734" y="1218" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="938" y="1218" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="1070" y="1218" fill="#94a3b8" font-size="9">path</text>
+<title>Role of an agent holds a grant on a wildcard (data.read): The role AnalystAgentRole4C2E9A17 holds data.read through a grant that is not confined to named resources: s3:GetObject on * (statement 1 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument). Read objects of an S3 bucket or items of a DynamoDB table. AnalystAgentRuntime2A7C5E91 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
+Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1224" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="1236" r="3" fill="#eab308"/>
+<text x="36" y="1238" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1238" fill="#475569" font-size="9">AnalystAgentRole4C2E9A17</text>
+<text x="277" y="1238" fill="#1e293b" font-size="9">Role of an agent holds a grant on a ...</text>
+<text x="497" y="1238" fill="#64748b" font-size="8" class="threat-desc">The role AnalystAgentRole4C2E9A17 holds imag...</text>
+<text x="734" y="1238" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="938" y="1238" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="1070" y="1238" fill="#94a3b8" font-size="9">path</text>
+<title>Role of an agent holds a grant on a wildcard (image.pull): The role AnalystAgentRole4C2E9A17 holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument); ecr:GetAuthorizationToken on * (statement 2 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument). Pull another agent&#x27;s container image, with its code and whatever is baked in. AnalystAgentRuntime2A7C5E91 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
+Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1244" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="1256" r="3" fill="#eab308"/>
+<text x="36" y="1258" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1258" fill="#475569" font-size="9">ReporterAgentRole8B1D3F60</text>
+<text x="277" y="1258" fill="#1e293b" font-size="9">Role of an agent holds a grant on a ...</text>
+<text x="497" y="1258" fill="#64748b" font-size="8" class="threat-desc">The role ReporterAgentRole8B1D3F60 holds dat...</text>
+<text x="734" y="1258" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="938" y="1258" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="1070" y="1258" fill="#94a3b8" font-size="9">path</text>
+<title>Role of an agent holds a grant on a wildcard (data.read): The role ReporterAgentRole8B1D3F60 holds data.read through a grant that is not confined to named resources: s3:GetObject on * (statement 1 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument). Read objects of an S3 bucket or items of a DynamoDB table. ReporterAgentRuntime6E3B0D48 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
+Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
+</g>
+<g class="threat-row"><rect x="16" y="1264" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="1276" r="3" fill="#eab308"/>
+<text x="36" y="1278" fill="#eab308" font-size="9" font-weight="600">MEDIUM</text>
+<text x="90" y="1278" fill="#475569" font-size="9">ReporterAgentRole8B1D3F60</text>
+<text x="277" y="1278" fill="#1e293b" font-size="9">Role of an agent holds a grant on a ...</text>
+<text x="497" y="1278" fill="#64748b" font-size="8" class="threat-desc">The role ReporterAgentRole8B1D3F60 holds ima...</text>
+<text x="734" y="1278" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
+<text x="938" y="1278" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="1070" y="1278" fill="#94a3b8" font-size="9">path</text>
 <title>Role of an agent holds a grant on a wildcard (image.pull): The role ReporterAgentRole8B1D3F60 holds image.pull through a grant that is not confined to named resources: ecr:BatchGetImage on * (statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument); ecr:GetDownloadUrlForLayer on * (statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument); ecr:GetAuthorizationToken on * (statement 2 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument). Pull another agent&#x27;s container image, with its code and whatever is baked in. ReporterAgentRuntime6E3B0D48 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it.
 Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
 </g>
-<g class="threat-row"><rect x="16" y="1204" width="1104" height="20" fill="#ffffff"/>
-<circle cx="28" cy="1216" r="3" fill="#3b82f6"/>
-<text x="36" y="1218" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
-<text x="90" y="1218" fill="#475569" font-size="9">SealedCredentials9D4A2B71</text>
-<text x="277" y="1218" fill="#1e293b" font-size="9">Secrets Manager secret without resou...</text>
-<text x="497" y="1218" fill="#64748b" font-size="8" class="threat-desc">The secret does not have a resource-based po...</text>
-<text x="734" y="1218" fill="#7c3aed" font-size="8" class="threat-mitre">T1078: Valid Accounts</text>
-<text x="938" y="1218" fill="#64748b" font-size="9">Elevation of Privilege</text>
-<text x="1070" y="1218" fill="#94a3b8" font-size="9">rule</text>
+<g class="threat-row"><rect x="16" y="1284" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="1296" r="3" fill="#3b82f6"/>
+<text x="36" y="1298" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1298" fill="#475569" font-size="9">SealedCredentials9D4A2B71</text>
+<text x="277" y="1298" fill="#1e293b" font-size="9">Secrets Manager secret without resou...</text>
+<text x="497" y="1298" fill="#64748b" font-size="8" class="threat-desc">The secret does not have a resource-based po...</text>
+<text x="734" y="1298" fill="#7c3aed" font-size="8" class="threat-mitre">T1078: Valid Accounts</text>
+<text x="938" y="1298" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="1070" y="1298" fill="#94a3b8" font-size="9">rule</text>
 <title>Secrets Manager secret without resource policy: The secret does not have a resource-based policy attached. Without a policy, access is governed only by IAM identity policies.
 
 Mitigation: Attach a resource-based policy to restrict secret access.
 </title>
 </g>
-<g class="threat-row"><rect x="16" y="1224" width="1104" height="20" fill="#f8fafc"/>
-<circle cx="28" cy="1236" r="3" fill="#3b82f6"/>
-<text x="36" y="1238" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
-<text x="90" y="1238" fill="#475569" font-size="9">PayrollCredentials7B2F4D19</text>
-<text x="277" y="1238" fill="#1e293b" font-size="9">Secrets Manager secret without resou...</text>
-<text x="497" y="1238" fill="#64748b" font-size="8" class="threat-desc">The secret does not have a resource-based po...</text>
-<text x="734" y="1238" fill="#7c3aed" font-size="8" class="threat-mitre">T1078: Valid Accounts</text>
-<text x="938" y="1238" fill="#64748b" font-size="9">Elevation of Privilege</text>
-<text x="1070" y="1238" fill="#94a3b8" font-size="9">rule</text>
+<g class="threat-row"><rect x="16" y="1304" width="1104" height="20" fill="#f8fafc"/>
+<circle cx="28" cy="1316" r="3" fill="#3b82f6"/>
+<text x="36" y="1318" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1318" fill="#475569" font-size="9">PayrollCredentials7B2F4D19</text>
+<text x="277" y="1318" fill="#1e293b" font-size="9">Secrets Manager secret without resou...</text>
+<text x="497" y="1318" fill="#64748b" font-size="8" class="threat-desc">The secret does not have a resource-based po...</text>
+<text x="734" y="1318" fill="#7c3aed" font-size="8" class="threat-mitre">T1078: Valid Accounts</text>
+<text x="938" y="1318" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="1070" y="1318" fill="#94a3b8" font-size="9">rule</text>
 <title>Secrets Manager secret without resource policy: The secret does not have a resource-based policy attached. Without a policy, access is governed only by IAM identity policies.
 
 Mitigation: Attach a resource-based policy to restrict secret access.
 </title>
 </g>
-<g class="threat-row"><rect x="16" y="1244" width="1104" height="20" fill="#ffffff"/>
-<circle cx="28" cy="1256" r="3" fill="#3b82f6"/>
-<text x="36" y="1258" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
-<text x="90" y="1258" fill="#475569" font-size="9">OrdersTable8C3B5F20</text>
-<text x="277" y="1258" fill="#1e293b" font-size="9">DynamoDB without auto scaling</text>
-<text x="497" y="1258" fill="#64748b" font-size="8" class="threat-desc">The DynamoDB table does not have auto scalin...</text>
-<text x="734" y="1258" fill="#7c3aed" font-size="8" class="threat-mitre">T1499: Endpoint Denial of Service</text>
-<text x="938" y="1258" fill="#64748b" font-size="9">Denial of Service</text>
-<text x="1070" y="1258" fill="#94a3b8" font-size="9">rule</text>
+<g class="threat-row"><rect x="16" y="1324" width="1104" height="20" fill="#ffffff"/>
+<circle cx="28" cy="1336" r="3" fill="#3b82f6"/>
+<text x="36" y="1338" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
+<text x="90" y="1338" fill="#475569" font-size="9">OrdersTable8C3B5F20</text>
+<text x="277" y="1338" fill="#1e293b" font-size="9">DynamoDB without auto scaling</text>
+<text x="497" y="1338" fill="#64748b" font-size="8" class="threat-desc">The DynamoDB table does not have auto scalin...</text>
+<text x="734" y="1338" fill="#7c3aed" font-size="8" class="threat-mitre">T1499: Endpoint Denial of Service</text>
+<text x="938" y="1338" fill="#64748b" font-size="9">Denial of Service</text>
+<text x="1070" y="1338" fill="#94a3b8" font-size="9">rule</text>
 <title>DynamoDB without auto scaling: The DynamoDB table does not have auto scaling configured.
 
 Mitigation: Configure auto scaling or use PAY_PER_REQUEST billing.
 </title>
 </g>
-<g class="threat-row"><rect x="16" y="1264" width="1104" height="20" fill="#f8fafc"/>
-<circle cx="28" cy="1276" r="3" fill="#3b82f6"/>
-<text x="36" y="1278" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
-<text x="90" y="1278" fill="#475569" font-size="9">AnalystAgentRuntime2A7C5E91</text>
-<text x="277" y="1278" fill="#1e293b" font-size="9">Agent reaches a resource that is not...</text>
-<text x="497" y="1278" fill="#64748b" font-size="8" class="threat-desc">AnalystAgentRuntime2A7C5E91 is an agent and ...</text>
-<text x="734" y="1278" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
-<text x="938" y="1278" fill="#64748b" font-size="9">Info Disclosure</text>
-<text x="1070" y="1278" fill="#94a3b8" font-size="9">path</text>
-<title>Agent reaches a resource that is not its own (data.read): AnalystAgentRuntime2A7C5E91 is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on ArchiveBucket5C9D1E27, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. AnalystAgentRuntime2A7C5E91 -&gt; ArchiveBucket5C9D1E27: data.read (access, conditional), allowed by s3:GetObject on * (statement 1 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument). It holds if: The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it. This Deny statement of the resource policy may apply to the request.
-Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
-</g>
-<g class="threat-row"><rect x="16" y="1284" width="1104" height="20" fill="#ffffff"/>
-<circle cx="28" cy="1296" r="3" fill="#3b82f6"/>
-<text x="36" y="1298" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
-<text x="90" y="1298" fill="#475569" font-size="9">AnalystAgentRuntime2A7C5E91</text>
-<text x="277" y="1298" fill="#1e293b" font-size="9">Agent reaches a resource that is not...</text>
-<text x="497" y="1298" fill="#64748b" font-size="8" class="threat-desc">AnalystAgentRuntime2A7C5E91 is an agent and ...</text>
-<text x="734" y="1298" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
-<text x="938" y="1298" fill="#64748b" font-size="9">Info Disclosure</text>
-<text x="1070" y="1298" fill="#94a3b8" font-size="9">path</text>
-<title>Agent reaches a resource that is not its own (data.read): AnalystAgentRuntime2A7C5E91 is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on ReportsBucketE2B8C4D6, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. AnalystAgentRuntime2A7C5E91 -&gt; ReportsBucketE2B8C4D6: data.read (access, conditional), allowed by s3:GetObject on * (statement 1 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument). It holds if: The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it.
-Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
-</g>
-<g class="threat-row"><rect x="16" y="1304" width="1104" height="20" fill="#f8fafc"/>
-<circle cx="28" cy="1316" r="3" fill="#3b82f6"/>
-<text x="36" y="1318" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
-<text x="90" y="1318" fill="#475569" font-size="9">ReporterAgentRuntime6E3B0D48</text>
-<text x="277" y="1318" fill="#1e293b" font-size="9">Agent reaches a resource that is not...</text>
-<text x="497" y="1318" fill="#64748b" font-size="8" class="threat-desc">ReporterAgentRuntime6E3B0D48 is an agent and...</text>
-<text x="734" y="1318" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
-<text x="938" y="1318" fill="#64748b" font-size="9">Info Disclosure</text>
-<text x="1070" y="1318" fill="#94a3b8" font-size="9">path</text>
-<title>Agent reaches a resource that is not its own (data.read): ReporterAgentRuntime6E3B0D48 is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on ArchiveBucket5C9D1E27, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. ReporterAgentRuntime6E3B0D48 -&gt; ArchiveBucket5C9D1E27: data.read (access, conditional), allowed by s3:GetObject on * (statement 1 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument). It holds if: The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it. This Deny statement of the resource policy may apply to the request.
-Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
-</g>
-<g class="threat-row"><rect x="16" y="1324" width="1104" height="20" fill="#ffffff"/>
-<circle cx="28" cy="1336" r="3" fill="#3b82f6"/>
-<text x="36" y="1338" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
-<text x="90" y="1338" fill="#475569" font-size="9">ReporterAgentRuntime6E3B0D48</text>
-<text x="277" y="1338" fill="#1e293b" font-size="9">Agent reaches a resource that is not...</text>
-<text x="497" y="1338" fill="#64748b" font-size="8" class="threat-desc">ReporterAgentRuntime6E3B0D48 is an agent and...</text>
-<text x="734" y="1338" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
-<text x="938" y="1338" fill="#64748b" font-size="9">Info Disclosure</text>
-<text x="1070" y="1338" fill="#94a3b8" font-size="9">path</text>
-<title>Agent reaches a resource that is not its own (data.read): ReporterAgentRuntime6E3B0D48 is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on ReportsBucketE2B8C4D6, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. ReporterAgentRuntime6E3B0D48 -&gt; ReportsBucketE2B8C4D6: data.read (access, conditional), allowed by s3:GetObject on * (statement 1 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument). It holds if: The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it.
-Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
-</g>
 <g class="threat-row"><rect x="16" y="1344" width="1104" height="20" fill="#f8fafc"/>
 <circle cx="28" cy="1356" r="3" fill="#3b82f6"/>
 <text x="36" y="1358" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
-<text x="90" y="1358" fill="#475569" font-size="9">AnalystAgentRole4C2E9A17</text>
-<text x="277" y="1358" fill="#1e293b" font-size="9">Role of an agent holds a grant on a ...</text>
-<text x="497" y="1358" fill="#64748b" font-size="8" class="threat-desc">The role AnalystAgentRole4C2E9A17 holds data...</text>
+<text x="90" y="1358" fill="#475569" font-size="9">AnalystAgentRuntime2A7C5E91</text>
+<text x="277" y="1358" fill="#1e293b" font-size="9">Agent reaches a resource that is not...</text>
+<text x="497" y="1358" fill="#64748b" font-size="8" class="threat-desc">AnalystAgentRuntime2A7C5E91 is an agent and ...</text>
 <text x="734" y="1358" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
-<text x="938" y="1358" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="938" y="1358" fill="#64748b" font-size="9">Info Disclosure</text>
 <text x="1070" y="1358" fill="#94a3b8" font-size="9">path</text>
-<title>Role of an agent holds a grant on a wildcard (data.read): The role AnalystAgentRole4C2E9A17 holds data.read through a grant that is not confined to named resources: s3:GetObject on * (statement 1 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument). Read objects of an S3 bucket or items of a DynamoDB table. AnalystAgentRuntime2A7C5E91 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it.
-Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
+<title>Agent reaches a resource that is not its own (data.read): AnalystAgentRuntime2A7C5E91 is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on ArchiveBucket5C9D1E27, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. AnalystAgentRuntime2A7C5E91 -&gt; ArchiveBucket5C9D1E27: data.read (access, conditional), allowed by s3:GetObject on * (statement 1 of AnalystAgentRole4C2E9A17#Policies.0.PolicyDocument). It holds if: This Deny statement of the resource policy may apply to the request.
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
 </g>
 <g class="threat-row"><rect x="16" y="1364" width="1104" height="20" fill="#ffffff"/>
 <circle cx="28" cy="1376" r="3" fill="#3b82f6"/>
 <text x="36" y="1378" fill="#3b82f6" font-size="9" font-weight="600">LOW</text>
-<text x="90" y="1378" fill="#475569" font-size="9">ReporterAgentRole8B1D3F60</text>
-<text x="277" y="1378" fill="#1e293b" font-size="9">Role of an agent holds a grant on a ...</text>
-<text x="497" y="1378" fill="#64748b" font-size="8" class="threat-desc">The role ReporterAgentRole8B1D3F60 holds dat...</text>
+<text x="90" y="1378" fill="#475569" font-size="9">ReporterAgentRuntime6E3B0D48</text>
+<text x="277" y="1378" fill="#1e293b" font-size="9">Agent reaches a resource that is not...</text>
+<text x="497" y="1378" fill="#64748b" font-size="8" class="threat-desc">ReporterAgentRuntime6E3B0D48 is an agent and...</text>
 <text x="734" y="1378" fill="#7c3aed" font-size="8" class="threat-mitre">T1530: Data from Cloud Storage</text>
-<text x="938" y="1378" fill="#64748b" font-size="9">Elevation of Privilege</text>
+<text x="938" y="1378" fill="#64748b" font-size="9">Info Disclosure</text>
 <text x="1070" y="1378" fill="#94a3b8" font-size="9">path</text>
-<title>Role of an agent holds a grant on a wildcard (data.read): The role ReporterAgentRole8B1D3F60 holds data.read through a grant that is not confined to named resources: s3:GetObject on * (statement 1 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument). Read objects of an S3 bucket or items of a DynamoDB table. ReporterAgentRuntime6E3B0D48 runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The call is accepted without s3-object-lambda:GetObject. The service reference lists s3-object-lambda:GetObject for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectLegalHold. The service reference lists s3:GetObjectLegalHold for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectRetention. The service reference lists s3:GetObjectRetention for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectTagging. The service reference lists s3:GetObjectTagging for the operation GetObject as well, and no source read says which requests need it. The call is accepted without s3:GetObjectVersion. The service reference lists s3:GetObjectVersion for the operation GetObject as well, and no source read says which requests need it.
-Mitigation: Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.</title>
+<title>Agent reaches a resource that is not its own (data.read): ReporterAgentRuntime6E3B0D48 is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on ArchiveBucket5C9D1E27, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. ReporterAgentRuntime6E3B0D48 -&gt; ArchiveBucket5C9D1E27: data.read (access, conditional), allowed by s3:GetObject on * (statement 1 of ReporterAgentRole8B1D3F60#Policies.0.PolicyDocument). It holds if: This Deny statement of the resource policy may apply to the request.
+Mitigation: Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.</title>
 </g>
 <g class="threat-row"><rect x="16" y="1384" width="1104" height="20" fill="#f8fafc"/>
 <circle cx="28" cy="1396" r="3" fill="#94a3b8"/>
