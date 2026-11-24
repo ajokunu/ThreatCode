@@ -381,12 +381,38 @@ def _blast_radius_section(
                     ),
                 )
             )
+        lines.extend(_grants_set_aside(agent))
         if agent.not_evaluable:
             lines.append(
                 "**Not evaluated in full.** What is listed for this agent is a lower bound."
             )
             lines.append("")
             lines.extend(_not_evaluated_table(agent.not_evaluable))
+    return lines
+
+
+def _grants_set_aside(agent: AgentBlastRadius) -> list[str]:
+    """The grants of the agent's roles that only a service can use, one line each.
+
+    They are no reach and no finding (``AgentBlastRadius.set_aside``). A block with
+    none gets no line, so its report does not change.
+    """
+    if not agent.set_aside:
+        return []
+    lines = [
+        "**Not counted.** These statements allow a call only when the named service makes "
+        "it, so a call the agent makes with the role's own credentials gets nothing from "
+        "them:",
+        "",
+    ]
+    for entry in agent.set_aside:
+        sid = f" {_code(entry.sid)}" if entry.sid else ""
+        lines.append(
+            f"- Role {_code(entry.role)}, statement {entry.statement_index}{sid} of "
+            f"{_code(entry.policy)}: only through {_code(entry.service)}; it would have "
+            f"given {', '.join(map(_code, entry.capabilities))}."
+        )
+    lines.append("")
     return lines
 
 

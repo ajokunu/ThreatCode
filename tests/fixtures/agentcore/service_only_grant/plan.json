@@ -1,0 +1,515 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.17.2",
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_bedrockagentcore_agent_runtime.courier",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_agent_runtime",
+          "name": "courier",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "agent_runtime_artifact": [
+              {
+                "code_configuration": [],
+                "container_configuration": [
+                  {
+                    "container_uri": "111122223333.dkr.ecr.us-east-1.amazonaws.com/agents/courier:latest"
+                  }
+                ]
+              }
+            ],
+            "agent_runtime_name": "courier_agent",
+            "authorizer_configuration": [],
+            "description": null,
+            "environment_variables": null,
+            "filesystem_configuration": [],
+            "network_configuration": [
+              {
+                "network_mode": "PUBLIC",
+                "network_mode_config": []
+              }
+            ],
+            "protocol_configuration": [],
+            "region": "us-east-1",
+            "request_header_configuration": [],
+            "tags": null,
+            "tags_all": {},
+            "timeouts": null
+          },
+          "sensitive_values": {
+            "agent_runtime_artifact": [
+              {
+                "code_configuration": [],
+                "container_configuration": [
+                  {}
+                ]
+              }
+            ],
+            "authorizer_configuration": [],
+            "filesystem_configuration": [],
+            "lifecycle_configuration": [],
+            "network_configuration": [
+              {
+                "network_mode_config": []
+              }
+            ],
+            "protocol_configuration": [],
+            "request_header_configuration": [],
+            "tags_all": {},
+            "workload_identity_details": []
+          }
+        },
+        {
+          "address": "aws_iam_role.courier",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "courier",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Condition\":{\"ArnLike\":{\"aws:SourceArn\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"},\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Sid\":\"AssumeRolePolicy\"}],\"Version\":\"2012-10-17\"}",
+            "description": null,
+            "force_detach_policies": false,
+            "max_session_duration": 3600,
+            "name": "courier-agent-runtime",
+            "path": "/",
+            "permissions_boundary": null,
+            "tags": null
+          },
+          "sensitive_values": {
+            "inline_policy": [],
+            "managed_policy_arns": [],
+            "tags_all": {}
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null
+          }
+        },
+        {
+          "address": "aws_iam_role_policy.courier",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "courier",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "name": "courier-access",
+            "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Action\":\"s3:GetObject\",\"Condition\":{\"StringEquals\":{\"aws:CalledViaLast\":\"bedrock-agentcore.amazonaws.com\"}},\"Effect\":\"Allow\",\"Resource\":\"*\",\"Sid\":\"ReadThroughAgentCore\"}]}"
+          },
+          "sensitive_values": {},
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "name": null,
+            "role": null
+          }
+        },
+        {
+          "address": "aws_s3_bucket.reports",
+          "mode": "managed",
+          "type": "aws_s3_bucket",
+          "name": "reports",
+          "provider_name": "registry.terraform.io/hashicorp/aws",
+          "schema_version": 0,
+          "values": {
+            "bucket": "agentcore-fixture-courier-reports",
+            "force_destroy": false,
+            "region": "us-east-1",
+            "tags": null,
+            "timeouts": null
+          },
+          "sensitive_values": {
+            "cors_rule": [],
+            "grant": [],
+            "lifecycle_rule": [],
+            "logging": [],
+            "object_lock_configuration": [],
+            "replication_configuration": [],
+            "server_side_encryption_configuration": [],
+            "tags_all": {},
+            "versioning": [],
+            "website": []
+          },
+          "identity_schema_version": 0,
+          "identity": {
+            "account_id": null,
+            "bucket": null,
+            "region": null
+          }
+        }
+      ]
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "aws_bedrockagentcore_agent_runtime.courier",
+      "mode": "managed",
+      "type": "aws_bedrockagentcore_agent_runtime",
+      "name": "courier",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "agent_runtime_artifact": [
+            {
+              "code_configuration": [],
+              "container_configuration": [
+                {
+                  "container_uri": "111122223333.dkr.ecr.us-east-1.amazonaws.com/agents/courier:latest"
+                }
+              ]
+            }
+          ],
+          "agent_runtime_name": "courier_agent",
+          "authorizer_configuration": [],
+          "description": null,
+          "environment_variables": null,
+          "filesystem_configuration": [],
+          "network_configuration": [
+            {
+              "network_mode": "PUBLIC",
+              "network_mode_config": []
+            }
+          ],
+          "protocol_configuration": [],
+          "region": "us-east-1",
+          "request_header_configuration": [],
+          "tags": null,
+          "tags_all": {},
+          "timeouts": null
+        },
+        "after_unknown": {
+          "agent_runtime_arn": true,
+          "agent_runtime_artifact": [
+            {
+              "code_configuration": [],
+              "container_configuration": [
+                {}
+              ]
+            }
+          ],
+          "agent_runtime_id": true,
+          "agent_runtime_version": true,
+          "authorizer_configuration": [],
+          "filesystem_configuration": [],
+          "lifecycle_configuration": true,
+          "network_configuration": [
+            {
+              "network_mode_config": []
+            }
+          ],
+          "platform_version": true,
+          "protocol_configuration": [],
+          "request_header_configuration": [],
+          "role_arn": true,
+          "tags_all": {},
+          "workload_identity_details": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "agent_runtime_artifact": [
+            {
+              "code_configuration": [],
+              "container_configuration": [
+                {}
+              ]
+            }
+          ],
+          "authorizer_configuration": [],
+          "filesystem_configuration": [],
+          "lifecycle_configuration": [],
+          "network_configuration": [
+            {
+              "network_mode_config": []
+            }
+          ],
+          "protocol_configuration": [],
+          "request_header_configuration": [],
+          "tags_all": {},
+          "workload_identity_details": []
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role.courier",
+      "mode": "managed",
+      "type": "aws_iam_role",
+      "name": "courier",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Condition\":{\"ArnLike\":{\"aws:SourceArn\":\"arn:aws:bedrock-agentcore:us-east-1:123456789012:*\"},\"StringEquals\":{\"aws:SourceAccount\":\"123456789012\"}},\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"bedrock-agentcore.amazonaws.com\"},\"Sid\":\"AssumeRolePolicy\"}],\"Version\":\"2012-10-17\"}",
+          "description": null,
+          "force_detach_policies": false,
+          "max_session_duration": 3600,
+          "name": "courier-agent-runtime",
+          "path": "/",
+          "permissions_boundary": null,
+          "tags": null
+        },
+        "after_unknown": {
+          "arn": true,
+          "create_date": true,
+          "id": true,
+          "inline_policy": true,
+          "managed_policy_arns": true,
+          "name_prefix": true,
+          "tags_all": true,
+          "unique_id": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "inline_policy": [],
+          "managed_policy_arns": [],
+          "tags_all": {}
+        },
+        "after_identity": {
+          "account_id": null,
+          "name": null
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role_policy.courier",
+      "mode": "managed",
+      "type": "aws_iam_role_policy",
+      "name": "courier",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "name": "courier-access",
+          "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Action\":\"s3:GetObject\",\"Condition\":{\"StringEquals\":{\"aws:CalledViaLast\":\"bedrock-agentcore.amazonaws.com\"}},\"Effect\":\"Allow\",\"Resource\":\"*\",\"Sid\":\"ReadThroughAgentCore\"}]}"
+        },
+        "after_unknown": {
+          "id": true,
+          "name_prefix": true,
+          "role": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {},
+        "after_identity": {
+          "account_id": null,
+          "name": null,
+          "role": null
+        }
+      }
+    },
+    {
+      "address": "aws_s3_bucket.reports",
+      "mode": "managed",
+      "type": "aws_s3_bucket",
+      "name": "reports",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "bucket": "agentcore-fixture-courier-reports",
+          "force_destroy": false,
+          "region": "us-east-1",
+          "tags": null,
+          "timeouts": null
+        },
+        "after_unknown": {
+          "acceleration_status": true,
+          "acl": true,
+          "arn": true,
+          "bucket_domain_name": true,
+          "bucket_namespace": true,
+          "bucket_prefix": true,
+          "bucket_region": true,
+          "bucket_regional_domain_name": true,
+          "cors_rule": true,
+          "grant": true,
+          "hosted_zone_id": true,
+          "id": true,
+          "lifecycle_rule": true,
+          "logging": true,
+          "object_lock_configuration": true,
+          "object_lock_enabled": true,
+          "policy": true,
+          "replication_configuration": true,
+          "request_payer": true,
+          "server_side_encryption_configuration": true,
+          "tags_all": true,
+          "versioning": true,
+          "website": true,
+          "website_domain": true,
+          "website_endpoint": true
+        },
+        "before_sensitive": false,
+        "after_sensitive": {
+          "cors_rule": [],
+          "grant": [],
+          "lifecycle_rule": [],
+          "logging": [],
+          "object_lock_configuration": [],
+          "replication_configuration": [],
+          "server_side_encryption_configuration": [],
+          "tags_all": {},
+          "versioning": [],
+          "website": []
+        },
+        "after_identity": {
+          "account_id": null,
+          "bucket": null,
+          "region": null
+        }
+      }
+    }
+  ],
+  "configuration": {
+    "provider_config": {
+      "aws": {
+        "name": "aws",
+        "full_name": "registry.terraform.io/hashicorp/aws",
+        "version_constraint": "6.73.0",
+        "expressions": {
+          "region": {
+            "constant_value": "us-east-1"
+          },
+          "skip_credentials_validation": {
+            "constant_value": true
+          },
+          "skip_metadata_api_check": {
+            "constant_value": true
+          },
+          "skip_region_validation": {
+            "constant_value": true
+          },
+          "skip_requesting_account_id": {
+            "constant_value": true
+          }
+        }
+      }
+    },
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_bedrockagentcore_agent_runtime.courier",
+          "mode": "managed",
+          "type": "aws_bedrockagentcore_agent_runtime",
+          "name": "courier",
+          "provider_config_key": "aws",
+          "expressions": {
+            "agent_runtime_artifact": [
+              {
+                "container_configuration": [
+                  {
+                    "container_uri": {
+                      "constant_value": "111122223333.dkr.ecr.us-east-1.amazonaws.com/agents/courier:latest"
+                    }
+                  }
+                ]
+              }
+            ],
+            "agent_runtime_name": {
+              "constant_value": "courier_agent"
+            },
+            "network_configuration": [
+              {
+                "network_mode": {
+                  "constant_value": "PUBLIC"
+                }
+              }
+            ],
+            "role_arn": {
+              "references": [
+                "aws_iam_role.courier.arn",
+                "aws_iam_role.courier"
+              ]
+            }
+          },
+          "schema_version": 0,
+          "depends_on": [
+            "aws_iam_role_policy.courier"
+          ]
+        },
+        {
+          "address": "aws_iam_role.courier",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "courier",
+          "provider_config_key": "aws",
+          "expressions": {
+            "assume_role_policy": {},
+            "name": {
+              "constant_value": "courier-agent-runtime"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role_policy.courier",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "courier",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "courier-access"
+            },
+            "policy": {},
+            "role": {
+              "references": [
+                "aws_iam_role.courier.id",
+                "aws_iam_role.courier"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_s3_bucket.reports",
+          "mode": "managed",
+          "type": "aws_s3_bucket",
+          "name": "reports",
+          "provider_config_key": "aws",
+          "expressions": {
+            "bucket": {
+              "constant_value": "agentcore-fixture-courier-reports"
+            }
+          },
+          "schema_version": 0
+        }
+      ]
+    }
+  },
+  "relevant_attributes": [
+    {
+      "resource": "aws_iam_role.courier",
+      "attribute": [
+        "arn"
+      ]
+    },
+    {
+      "resource": "aws_iam_role.courier",
+      "attribute": [
+        "id"
+      ]
+    }
+  ],
+  "timestamp": "2026-11-24T15:53:06Z",
+  "applyable": true,
+  "complete": true,
+  "errored": false
+}

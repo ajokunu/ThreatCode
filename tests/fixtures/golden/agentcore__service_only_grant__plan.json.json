@@ -1,0 +1,413 @@
+{
+  "edges": [
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.courier",
+      "source_zone": "private",
+      "target": "aws_iam_role_policy.courier",
+      "target_zone": "management",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": true,
+      "source": "aws_bedrockagentcore_agent_runtime.courier",
+      "source_zone": "private",
+      "target": "aws_iam_role.courier",
+      "target_zone": "management",
+      "type": "dependency"
+    },
+    {
+      "crosses_trust_boundary": false,
+      "source": "aws_iam_role_policy.courier",
+      "source_zone": null,
+      "target": "aws_iam_role.courier",
+      "target_zone": null,
+      "type": "dependency"
+    }
+  ],
+  "nodes": {
+    "aws_bedrockagentcore_agent_runtime.courier": {
+      "category": "serverless",
+      "trust_zone": "private"
+    },
+    "aws_iam_role.courier": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "aws_iam_role_policy.courier": {
+      "category": "iam",
+      "trust_zone": "management"
+    },
+    "aws_s3_bucket.reports": {
+      "category": "storage",
+      "trust_zone": "data"
+    }
+  },
+  "report": {
+    "agent_blast_radius": [
+      {
+        "agent": "aws_bedrockagentcore_agent_runtime.courier",
+        "aggregated": [],
+        "kind": "runtime",
+        "not_evaluable": [],
+        "reach": [
+          {
+            "capability": "data.read",
+            "certainty": "conditional",
+            "hops": 1,
+            "own": false,
+            "role": "aws_iam_role.courier",
+            "target": "aws_s3_bucket.reports",
+            "threat_id": "eca0d61c8bca"
+          }
+        ],
+        "roles": [
+          "aws_iam_role.courier"
+        ],
+        "truncated": false
+      }
+    ],
+    "input_file": "tests/fixtures/agentcore/service_only_grant/plan.json",
+    "scanned_resources": 4,
+    "summary": {
+      "high": 1,
+      "info": 1,
+      "low": 2,
+      "medium": 4
+    },
+    "threats": [
+      {
+        "confidence": 1.0,
+        "description": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.\n",
+        "id": "73e2482dc085",
+        "metadata": {
+          "facts": [
+            "cfn.runtime.network-mode",
+            "cfn.harness.shape",
+            "tf.runtime.arguments",
+            "aws.network.vpc-mode-no-internet-by-default",
+            "aws.mmds.credentials"
+          ],
+          "mitre": {
+            "tactics": [
+              "TA0010"
+            ],
+            "techniques": [
+              "T1567"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI01"
+            ]
+          },
+          "references": [
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-vpc.html",
+            "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/security-credentials-management.html"
+          ]
+        },
+        "mitigation": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.\n",
+        "mitre_tactics": [
+          "TA0010"
+        ],
+        "mitre_techniques": [
+          "T1567"
+        ],
+        "resource_address": "aws_bedrockagentcore_agent_runtime.courier",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+        "severity": "info",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "AgentCore runtime in PUBLIC network mode"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The S3 bucket does not have server-side encryption configured. Data at rest may be accessible if storage media is compromised.\n",
+        "id": "7e30165e1bd9",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0009"
+            ],
+            "techniques": [
+              "T1530"
+            ]
+          }
+        },
+        "mitigation": "Enable server-side encryption using AES-256 (SSE-S3) or AWS KMS (SSE-KMS) via aws_s3_bucket_server_side_encryption_configuration.\n",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1530"
+        ],
+        "resource_address": "aws_s3_bucket.reports",
+        "resource_type": "aws_s3_bucket",
+        "rule_id": "S3_NO_ENCRYPTION",
+        "severity": "high",
+        "source": "rule",
+        "stride_category": "information_disclosure",
+        "title": "S3 bucket without server-side encryption"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The S3 bucket does not have versioning enabled. Without versioning, deleted or overwritten objects cannot be recovered, and tampering is harder to detect.\n",
+        "id": "1881052c5f53",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0040"
+            ],
+            "techniques": [
+              "T1485"
+            ]
+          }
+        },
+        "mitigation": "Enable bucket versioning via aws_s3_bucket_versioning resource to protect against accidental deletion and enable audit trails.\n",
+        "mitre_tactics": [
+          "TA0040"
+        ],
+        "mitre_techniques": [
+          "T1485"
+        ],
+        "resource_address": "aws_s3_bucket.reports",
+        "resource_type": "aws_s3_bucket",
+        "rule_id": "S3_NO_VERSIONING",
+        "severity": "medium",
+        "source": "rule",
+        "stride_category": "tampering",
+        "title": "S3 bucket without versioning"
+      },
+      {
+        "confidence": 1.0,
+        "description": "The S3 bucket does not have access logging configured. Without logging, unauthorized access attempts cannot be detected and actions cannot be attributed to specific actors.\n",
+        "id": "ff4e25fe6973",
+        "metadata": {
+          "mitre": {
+            "tactics": [
+              "TA0005"
+            ],
+            "techniques": [
+              "T1562.008"
+            ]
+          }
+        },
+        "mitigation": "Enable server access logging via aws_s3_bucket_logging resource, directing logs to a separate dedicated logging bucket.\n",
+        "mitre_tactics": [
+          "TA0005"
+        ],
+        "mitre_techniques": [
+          "T1562.008"
+        ],
+        "resource_address": "aws_s3_bucket.reports",
+        "resource_type": "aws_s3_bucket",
+        "rule_id": "S3_NO_LOGGING",
+        "severity": "medium",
+        "source": "rule",
+        "stride_category": "repudiation",
+        "title": "S3 bucket without access logging"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_agent_runtime.courier (private zone) to aws_iam_role_policy.courier (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "8641d303ad6b",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_agent_runtime.courier",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: private -> management"
+      },
+      {
+        "confidence": 1.0,
+        "description": "Data flows from aws_bedrockagentcore_agent_runtime.courier (private zone) to aws_iam_role.courier (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.",
+        "id": "dceaa36fef50",
+        "metadata": {},
+        "mitigation": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+        "mitre_tactics": [
+          "TA0006",
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1040",
+          "T1557"
+        ],
+        "resource_address": "aws_bedrockagentcore_agent_runtime.courier",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "",
+        "severity": "medium",
+        "source": "boundary",
+        "stride_category": "tampering",
+        "title": "Trust boundary crossing: private -> management"
+      },
+      {
+        "confidence": 0.6,
+        "description": "aws_bedrockagentcore_agent_runtime.courier is an agent and is taken to be prompt-injected. Whoever controls it can use data.read on aws_s3_bucket.reports, which is not its own. Read objects of an S3 bucket or items of a DynamoDB table. Hops: 1. aws_bedrockagentcore_agent_runtime.courier -> aws_s3_bucket.reports: data.read (access, conditional), allowed by s3:GetObject on * (statement 0 of aws_iam_role_policy.courier#policy). It holds if: The value is known only after apply and reads aws_iam_role.courier; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.courier; it is taken to be exactly the name of that resource, which a plan cannot show. The statement has a Condition on aws:CalledViaLast; conditions are not evaluated.",
+        "id": "eca0d61c8bca",
+        "metadata": {
+          "capability": "data.read",
+          "caveats": [
+            "For S3 the action is asked for on the objects of the bucket, not on the bucket ARN; data encrypted with a customer managed key also needs kms:Decrypt."
+          ],
+          "certainty": "conditional",
+          "facts": [
+            "iam.escalation-actions"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1530"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI03"
+            ]
+          },
+          "path_class": "path",
+          "provenance": "docs-derived",
+          "summary": "Read objects of an S3 bucket or items of a DynamoDB table."
+        },
+        "mitigation": "Grant the role of the agent only the resources the agent needs, named by reference to each resource and not by a wildcard, give each agent a role of its own, and remove the statements cited above where the agent does not need them.",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1530"
+        ],
+        "path": {
+          "capability": "data.read",
+          "certainty": "conditional",
+          "entry": "aws_bedrockagentcore_agent_runtime.courier",
+          "hops": [
+            {
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.courier#arn",
+                  "text": "The value is known only after apply and reads aws_iam_role.courier; it is taken to be exactly the ARN of that resource, which a plan cannot show."
+                }
+              ],
+              "capability": "data.read",
+              "certainty": "conditional",
+              "destination": "aws_s3_bucket.reports",
+              "evidence": [
+                {
+                  "action": "s3:GetObject",
+                  "assumptions": [
+                    {
+                      "kind": "computed_read",
+                      "subject": "node:aws_iam_role.courier#name",
+                      "text": "The value is known only after apply and reads aws_iam_role.courier; it is taken to be exactly the name of that resource, which a plan cannot show."
+                    },
+                    {
+                      "kind": "condition",
+                      "subject": "aws_iam_role_policy.courier#policy.Statement.0",
+                      "text": "The statement has a Condition on aws:CalledViaLast; conditions are not evaluated."
+                    }
+                  ],
+                  "policy": "aws_iam_role_policy.courier#policy",
+                  "provenance": "rendered",
+                  "resource": "*",
+                  "role": "aws_iam_role.courier",
+                  "sid": "ReadThroughAgentCore",
+                  "statement_index": 0
+                }
+              ],
+              "kind": "access",
+              "source": "aws_bedrockagentcore_agent_runtime.courier"
+            }
+          ],
+          "target": "aws_s3_bucket.reports"
+        },
+        "resource_address": "aws_bedrockagentcore_agent_runtime.courier",
+        "resource_type": "aws_bedrockagentcore_agent_runtime",
+        "rule_id": "AGENTCORE_PATH_DATA_READ",
+        "severity": "low",
+        "source": "path",
+        "stride_category": "information_disclosure",
+        "title": "Agent reaches a resource that is not its own (data.read)"
+      },
+      {
+        "confidence": 0.6,
+        "description": "The role aws_iam_role.courier holds data.read through a grant that is not confined to named resources: s3:GetObject on * (statement 0 of aws_iam_role_policy.courier#policy). Read objects of an S3 bucket or items of a DynamoDB table. aws_bedrockagentcore_agent_runtime.courier runs as this role, so an attacker who controls it can use the grant on every resource the pattern covers, in this input and outside it. It holds if: The value is known only after apply and reads aws_iam_role.courier; it is taken to be exactly the name of that resource, which a plan cannot show. The statement has a Condition on aws:CalledViaLast; conditions are not evaluated.",
+        "id": "750688b80859",
+        "metadata": {
+          "agents": [
+            "aws_bedrockagentcore_agent_runtime.courier"
+          ],
+          "capability": "data.read",
+          "caveats": [
+            "For S3 the action is asked for on the objects of the bucket, not on the bucket ARN; data encrypted with a customer managed key also needs kms:Decrypt."
+          ],
+          "certainty": "conditional",
+          "evidence": [
+            {
+              "action": "s3:GetObject",
+              "assumptions": [
+                {
+                  "kind": "computed_read",
+                  "subject": "node:aws_iam_role.courier#name",
+                  "text": "The value is known only after apply and reads aws_iam_role.courier; it is taken to be exactly the name of that resource, which a plan cannot show."
+                },
+                {
+                  "kind": "condition",
+                  "subject": "aws_iam_role_policy.courier#policy.Statement.0",
+                  "text": "The statement has a Condition on aws:CalledViaLast; conditions are not evaluated."
+                }
+              ],
+              "policy": "aws_iam_role_policy.courier#policy",
+              "provenance": "rendered",
+              "resource": "*",
+              "role": "aws_iam_role.courier",
+              "sid": "ReadThroughAgentCore",
+              "statement_index": 0
+            }
+          ],
+          "facts": [
+            "iam.escalation-actions"
+          ],
+          "mitre": {
+            "techniques": [
+              "T1530"
+            ]
+          },
+          "owasp": {
+            "agentic_top_10": [
+              "ASI03"
+            ]
+          },
+          "path_class": "unscoped_grant",
+          "provenance": "docs-derived",
+          "summary": "Read objects of an S3 bucket or items of a DynamoDB table."
+        },
+        "mitigation": "Replace the wildcard by the ARNs of the resources the role needs, each named by reference to the resource.",
+        "mitre_tactics": [
+          "TA0009"
+        ],
+        "mitre_techniques": [
+          "T1530"
+        ],
+        "resource_address": "aws_iam_role.courier",
+        "resource_type": "aws_iam_role",
+        "rule_id": "AGENTCORE_UNSCOPED_DATA_READ",
+        "severity": "low",
+        "source": "path",
+        "stride_category": "elevation_of_privilege",
+        "title": "Role of an agent holds a grant on a wildcard (data.read)"
+      }
+    ],
+    "total_threats": 8
+  }
+}

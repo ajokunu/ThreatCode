@@ -277,6 +277,11 @@ The kinds are:
 A Deny that cannot be decided makes a definite answer conditional.
 A resource that the template creates only under a `Condition` makes the hops into it conditional.
 
+One condition is not read as an assumption: an Allow whose condition requires `aws:CalledVia`, `aws:CalledViaFirst` or `aws:CalledViaLast` to name a service principal, with a positive string operator.
+AWS sets these keys only when a service makes the call for the role, so a call the agent makes with the role's own credentials never meets the condition and gets nothing from the statement.
+No reach, no finding and no assumption rests on such a statement, and another statement that gives the same reach is cited instead.
+The agent's blast-radius block lists it under `set_aside`, with the capabilities it would have given, so that a reader sees it was read and why it was not counted.
+
 ### Statements with `NotResource`
 
 An Allow with `NotResource` grants its action on every resource except the ones its patterns name.
@@ -356,6 +361,12 @@ The fixture `deployed_stack` is a plan of this kind, and its path is definite in
 `agent_blast_radius` in the JSON, and "Agent blast radius" in the Markdown, hold one block per entry.
 A block has the entry and its kind, the roles it can act with, and a row of reach per capability and target: the certainty, the role that holds the grant, the number of hops, whether the target is the agent's own, and the id of the path finding if there is one.
 Rows that are not findings are the inventory: they show what the agent can touch, so that a person can see the scope of each agent in one place.
+
+A block also has `set_aside` when a role it acts with holds an Allow that only a service can use (see [Certainty](#certainty)).
+Each item names the role, the policy by the label the evidence of a finding uses, the position of the statement, its `Sid`, the service, and the capabilities for which the statement allows at least one action the capability counts, on its target or beside it, such as the ECR token for `image.pull`.
+An action that may match, because part of it is unknown, counts; a statement that allows no counted action is not listed.
+The items are in the order of the roles, then by policy label and position, and the Markdown report shows them as a short list below the reach.
+The key is written only when the list is not empty, so every other block has the keys it always had, and the list is no finding: it changes no count, no summary line and no exit code.
 
 A block is bounded.
 A path holds at most four `assume` hops, an entry gets at most 50 path findings, and at most 200 rows are listed for one entry.
@@ -570,7 +581,8 @@ Some come from static analysis in general, and some from what has not been built
 - `Condition` blocks in policy statements are not evaluated.
   A grant that rests on one is conditional, and the hop says so.
   One shape is read: an Allow whose condition requires `aws:CalledVia`, `aws:CalledViaFirst` or `aws:CalledViaLast` with `StringEquals`, `StringLike` or `StringEqualsIgnoreCase`, plain or `ForAnyValue:`, allows nothing the agent calls with its own credentials, because AWS sets these keys only when a service makes the call.
-  Such a statement is set aside for the agent's own reach, and another statement that gives the same reach is cited instead; the report does not yet name the statement it set aside.
+  Such a statement is set aside for the agent's own reach, and another statement that gives the same reach is cited instead.
+  The scanner does not follow what a service does on the role's behalf, so a grant that works only through a service is listed in the blast-radius block and not counted.
 - Conditions of the template (`Fn::If`) are correlated inside one policy document and nowhere else.
   Two policies that use one condition, and a document-level `Fn::If` beside an inner one on the same condition, are treated as independent.
   Choices inside `Fn::Join`, `Fn::Sub` or nested ifs are not correlated.

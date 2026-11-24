@@ -66,6 +66,7 @@ EXPECTED = (
     "resource_policy_deny",
     "runtime_exec",
     "scoped_roles",
+    "service_only_grant",
     "shared_wildcard_role",
 )
 TEMPLATES = ("template.json", "template.yml")

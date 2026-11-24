@@ -1,0 +1,24 @@
+{
+  "fixture": "service_only_grant",
+  "recorded_by": "tests/test_agentcore/test_fixture_paths.py",
+  "paths": {
+    "json": [],
+    "yaml": [],
+    "terraform": [
+      {
+        "rule_id": "AGENTCORE_PATH_DATA_READ",
+        "entry": "aws_bedrockagentcore_agent_runtime.courier",
+        "target": "aws_s3_bucket.reports",
+        "hops": [
+          [
+            "aws_bedrockagentcore_agent_runtime.courier",
+            "aws_s3_bucket.reports",
+            "access",
+            "data.read"
+          ]
+        ],
+        "certainty": "conditional"
+      }
+    ]
+  }
+}

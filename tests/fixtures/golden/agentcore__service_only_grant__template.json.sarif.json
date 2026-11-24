@@ -1,0 +1,307 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "ThreatCode",
+          "version": "0.0.0-golden",
+          "informationUri": "https://github.com/ajokunu/ThreatCode",
+          "rules": [
+            {
+              "id": "S3_NO_ENCRYPTION",
+              "name": "S3BucketWithoutServerSideEncryption",
+              "shortDescription": {
+                "text": "S3 bucket without server-side encryption"
+              },
+              "fullDescription": {
+                "text": "The S3 bucket does not have server-side encryption configured. Data at rest may be accessible if storage media is compromised."
+              },
+              "help": {
+                "text": "Enable server-side encryption using AES-256 (SSE-S3) or AWS KMS (SSE-KMS) via aws_s3_bucket_server_side_encryption_configuration.",
+                "markdown": "**Mitigation**: Enable server-side encryption using AES-256 (SSE-S3) or AWS KMS (SSE-KMS) via aws_s3_bucket_server_side_encryption_configuration."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1530"
+                ]
+              }
+            },
+            {
+              "id": "S3_NO_VERSIONING",
+              "name": "S3BucketWithoutVersioning",
+              "shortDescription": {
+                "text": "S3 bucket without versioning"
+              },
+              "fullDescription": {
+                "text": "The S3 bucket does not have versioning enabled. Without versioning, deleted or overwritten objects cannot be recovered, and tampering is harder to detect."
+              },
+              "help": {
+                "text": "Enable bucket versioning via aws_s3_bucket_versioning resource to protect against accidental deletion and enable audit trails.",
+                "markdown": "**Mitigation**: Enable bucket versioning via aws_s3_bucket_versioning resource to protect against accidental deletion and enable audit trails."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/rule",
+                  "mitre/T1485"
+                ]
+              }
+            },
+            {
+              "id": "S3_NO_LOGGING",
+              "name": "S3BucketWithoutAccessLogging",
+              "shortDescription": {
+                "text": "S3 bucket without access logging"
+              },
+              "fullDescription": {
+                "text": "The S3 bucket does not have access logging configured. Without logging, unauthorized access attempts cannot be detected and actions cannot be attributed to specific actors."
+              },
+              "help": {
+                "text": "Enable server access logging via aws_s3_bucket_logging resource, directing logs to a separate dedicated logging bucket.",
+                "markdown": "**Mitigation**: Enable server access logging via aws_s3_bucket_logging resource, directing logs to a separate dedicated logging bucket."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/repudiation",
+                  "source/rule",
+                  "mitre/T1562.008"
+                ]
+              }
+            },
+            {
+              "id": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+              "name": "AgentcoreRuntimeInPublicNetworkMode",
+              "shortDescription": {
+                "text": "AgentCore runtime in PUBLIC network mode"
+              },
+              "fullDescription": {
+                "text": "A hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads."
+              },
+              "help": {
+                "text": "Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime.",
+                "markdown": "**Mitigation**: Run the agent in VPC mode in private subnets, with security groups and VPC endpoints that allow only the destinations it needs, and enable VPC Flow Logs. The condition keys bedrock-agentcore:subnets and bedrock-agentcore:securityGroups can require this for every runtime."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/information_disclosure",
+                  "source/rule",
+                  "mitre/T1567",
+                  "owasp-agentic-top-10/ASI01"
+                ]
+              }
+            },
+            {
+              "id": "517ad11b26c6",
+              "name": "TrustBoundaryCrossing:Private>Management",
+              "shortDescription": {
+                "text": "Trust boundary crossing: private -> management"
+              },
+              "fullDescription": {
+                "text": "Data flows from CourierAgentRuntime9A5F0B37 (private zone) to CourierAgentRole4D2C8E61 (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated."
+              },
+              "help": {
+                "text": "Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end.",
+                "markdown": "**Mitigation**: Ensure all data crossing trust boundaries is encrypted in transit (TLS/mTLS), authenticated, and validated at the receiving end."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "stride/tampering",
+                  "source/boundary",
+                  "mitre/T1040",
+                  "mitre/T1557"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "S3_NO_ENCRYPTION",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] S3 bucket without server-side encryption\n\nThe S3 bucket does not have server-side encryption configured. Data at rest may be accessible if storage media is compromised.\n\nResource: ReportsBucketB7E3A915 (aws_s3_bucket)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "ReportsBucketB7E3A915",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ReportsBucketB7E3A915",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket"
+          }
+        },
+        {
+          "ruleId": "S3_NO_VERSIONING",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] S3 bucket without versioning\n\nThe S3 bucket does not have versioning enabled. Without versioning, deleted or overwritten objects cannot be recovered, and tampering is harder to detect.\n\nResource: ReportsBucketB7E3A915 (aws_s3_bucket)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "ReportsBucketB7E3A915",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ReportsBucketB7E3A915",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket"
+          }
+        },
+        {
+          "ruleId": "S3_NO_LOGGING",
+          "ruleIndex": 2,
+          "level": "warning",
+          "message": {
+            "text": "[REPUDIATION] S3 bucket without access logging\n\nThe S3 bucket does not have access logging configured. Without logging, unauthorized access attempts cannot be detected and actions cannot be attributed to specific actors.\n\nResource: ReportsBucketB7E3A915 (aws_s3_bucket)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "ReportsBucketB7E3A915",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "ReportsBucketB7E3A915",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "repudiation",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_s3_bucket"
+          }
+        },
+        {
+          "ruleId": "AGENTCORE_RUNTIME_PUBLIC_NETWORK",
+          "ruleIndex": 3,
+          "level": "note",
+          "message": {
+            "text": "[INFORMATION_DISCLOSURE] AgentCore runtime in PUBLIC network mode\n\nA hardening recommendation. The runtime or harness runs in PUBLIC network mode. In VPC mode it would have no internet access by default and could reach only what the VPC's subnets, security groups and endpoints let it reach; AWS documents no such limit for PUBLIC mode, so this rule takes it that none of the account's network controls applies. Code in the microVM can read the execution role's credentials in every network mode, so network egress is what limits where a prompt-injected agent sends them or the data it reads.\n\nResource: CourierAgentRuntime9A5F0B37 (aws_bedrockagentcore_agent_runtime)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "CourierAgentRuntime9A5F0B37",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "CourierAgentRuntime9A5F0B37",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "info",
+            "stride_category": "information_disclosure",
+            "source": "rule",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        },
+        {
+          "ruleId": "517ad11b26c6",
+          "ruleIndex": 4,
+          "level": "warning",
+          "message": {
+            "text": "[TAMPERING] Trust boundary crossing: private -> management\n\nData flows from CourierAgentRuntime9A5F0B37 (private zone) to CourierAgentRole4D2C8E61 (management zone), crossing a trust boundary. This flow should be authenticated, encrypted, and validated.\n\nResource: CourierAgentRuntime9A5F0B37 (aws_bedrockagentcore_agent_runtime)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "CourierAgentRuntime9A5F0B37",
+                  "uriBaseId": "%SRCROOT%"
+                }
+              },
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "CourierAgentRuntime9A5F0B37",
+                  "kind": "resource"
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "stride_category": "tampering",
+            "source": "boundary",
+            "confidence": 1.0,
+            "resource_type": "aws_bedrockagentcore_agent_runtime"
+          }
+        }
+      ],
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ]
+    }
+  ]
+}

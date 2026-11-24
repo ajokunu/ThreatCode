@@ -904,6 +904,11 @@ class _Walker:
             aggregated=aggregated,
             truncated=truncated,
             not_evaluable=entry_gaps,
+            # The grants of the entry's roles that only a service can use: listed, not
+            # counted, by role in the order of ``roles``
+            set_aside=tuple(
+                aside for state in settled.values() for aside in self._reaches.set_aside(state.role)
+            ),
         )
         through = {
             address: (state.prefix[-1].capability, state.source)

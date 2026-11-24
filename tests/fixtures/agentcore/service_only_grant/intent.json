@@ -1,0 +1,96 @@
+{
+  "schema": 1,
+  "fixture": "service_only_grant",
+  "purpose": "One agent with its own role, whose only grant for reading data is s3:GetObject on every resource under a condition that aws:CalledViaLast equals bedrock-agentcore.amazonaws.com. AWS sets that key only when a service makes the call for the role, so a call the agent makes with the role's own credentials gets nothing from the statement. A correct analysis reports no path and no role-level finding for it, and lists the statement under set_aside in the agent's blast radius with the capability data.read it would have given.",
+  "mirrors": [
+    "aws.iam.called-via-absent-on-direct-calls"
+  ],
+  "addresses": {
+    "reports_bucket": {
+      "type": "AWS::S3::Bucket",
+      "json": "ReportsBucketB7E3A915",
+      "yaml": "ReportsBucket",
+      "terraform": "aws_s3_bucket.reports"
+    },
+    "courier_role": {
+      "type": "AWS::IAM::Role",
+      "json": "CourierAgentRole4D2C8E61",
+      "yaml": "CourierRole",
+      "terraform": "aws_iam_role.courier"
+    },
+    "courier_runtime": {
+      "type": "AWS::BedrockAgentCore::Runtime",
+      "json": "CourierAgentRuntime9A5F0B37",
+      "yaml": "CourierRuntime",
+      "terraform": "aws_bedrockagentcore_agent_runtime.courier"
+    }
+  },
+  "terraform_only": [
+    {
+      "address": "aws_iam_role_policy.courier",
+      "why": "the inline policy of the agent's role, which the CloudFormation twins write inside the role (Policies)"
+    }
+  ],
+  "entries": [
+    "courier_runtime"
+  ],
+  "conditions": [
+    {
+      "resource": "courier_runtime",
+      "condition": "runtime.public_network",
+      "description": "the runtime runs in PUBLIC network mode",
+      "derived_fact": "_tc.network_mode is PUBLIC",
+      "facts": [
+        "cfn.runtime.network-mode",
+        "tf.runtime.arguments"
+      ]
+    }
+  ],
+  "role_findings": [],
+  "paths": [],
+  "must_not_report": [
+    {
+      "what": "a path from the agent to the reports bucket",
+      "why": "the only statement that allows s3:GetObject requires aws:CalledViaLast to equal bedrock-agentcore.amazonaws.com, and that key is absent when the agent calls S3 with the role's own credentials, so the statement allows the agent nothing",
+      "entry": "courier_runtime",
+      "target": "reports_bucket",
+      "capability": "data.read",
+      "facts": [
+        "aws.iam.called-via-absent-on-direct-calls",
+        "iam.escalation-actions"
+      ]
+    },
+    {
+      "what": "a conditional path to the reports bucket that names the statement's condition as an assumption",
+      "why": "the condition is not one that may or may not hold for the agent's own call: it never holds for it, so the statement is set aside and not read as a condition",
+      "entry": "courier_runtime",
+      "target": "reports_bucket",
+      "capability": "data.read",
+      "facts": [
+        "aws.iam.called-via-absent-on-direct-calls"
+      ]
+    },
+    {
+      "what": "a role-level finding for the unscoped grant of s3:GetObject on every resource",
+      "why": "the grant on * is the statement that was set aside, which gives the role nothing it calls itself",
+      "resource": "courier_role",
+      "capability": "data.read",
+      "facts": [
+        "aws.iam.called-via-absent-on-direct-calls"
+      ]
+    },
+    {
+      "what": "a trust policy without source conditions",
+      "why": "the trust policy carries aws:SourceAccount and aws:SourceArn",
+      "resource": "courier_role",
+      "condition": "role.trust_without_source_conditions",
+      "facts": [
+        "aws.execution-role.trust-policy"
+      ]
+    }
+  ],
+  "notes": [
+    "The statement that was set aside is not hidden: tests/test_agentcore/test_access_service_only_output.py holds, in every form, that the agent's blast radius lists it under set_aside with the capability data.read, and that the report has no finding that rests on it.",
+    "The runtime's image is named by a literal URI of a repository outside the stack, so the role needs no grant for it and nothing else is reached."
+  ]
+}

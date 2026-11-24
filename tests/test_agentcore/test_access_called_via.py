@@ -231,8 +231,12 @@ class TestWhatIsSetAside:
         assert "only when bedrock-agentcore.amazonaws.com makes the call" in aside.text
 
     @pytest.mark.parametrize("form", sorted(support.FORMS))
-    @pytest.mark.parametrize("name", support.NAMES)
-    def test_no_fixture_has_such_a_statement(self, name: str, form: str) -> None:
+    @pytest.mark.parametrize(
+        "name", [name for name in support.NAMES if name != "service_only_grant"]
+    )
+    def test_no_fixture_but_the_one_made_for_it_has_such_a_statement(
+        self, name: str, form: str
+    ) -> None:
         graph = support.graph(name, support.FORMS[form])
 
         assert access.analyze(graph, graph.roles, CATALOG).set_aside == ()

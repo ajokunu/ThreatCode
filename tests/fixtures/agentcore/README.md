@@ -112,6 +112,7 @@ The number of path findings in CloudFormation, both templates alike, and from th
 | `resource_policy_deny` | 7 | 10 |
 | `runtime_exec` | 1 | 0 |
 | `scoped_roles` | 0 | 0 |
+| `service_only_grant` | 0 | 0 |
 | `shared_wildcard_role` | 10 | 10 |
 
 ## `shared_wildcard_role`
@@ -269,6 +270,17 @@ The two roles state their names, which is what shows that a Deny naming one of t
 In Terraform the plan creates the stack, so all ten paths are conditional: there the Deny names the analyst role by its ARN as text in an account the plan does not show, and the table's policy is a `jsonencode` over the table's ARN, which is known only after apply.
 The fixture holds nothing that cannot be read; `tests/test_agentcore/test_access_resource_policies.py` makes the repository's policy unreadable in each form and holds the scan to exit code 3.
 It mirrors no published source; it is a control for the rule that a Deny of a resource policy is read for every kind of target that can carry one.
+
+## `service_only_grant`
+
+One agent with its own role, whose only grant for reading data is `s3:GetObject` on every resource under `StringEquals` on `aws:CalledViaLast` with the value `bedrock-agentcore.amazonaws.com`.
+A bucket that is not the agent's own stands beside it.
+AWS sets that key only when a service makes the call for the role, so a call the agent makes with the role's own credentials gets nothing from the statement.
+It must produce the condition that the runtime is public.
+It must not produce a path, a role-level finding for the grant on `*`, or an assumption that names the condition.
+The agent's blast-radius block lists the statement under `set_aside`, with the capability `data.read` it would have given; `tests/test_agentcore/test_access_service_only_output.py` holds that in every form.
+In the Terraform plan the statement is not set aside yet, because the policy is attached to the role by a reference the plan computes, and the analysis does not set aside a statement that holds under an assumption: the plan form reports a conditional path and a role-level finding, its recording holds them, and the tests that compare it with the intent are strict expected failures until that is fixed.
+Mirrors fact `aws.iam.called-via-absent-on-direct-calls`.
 
 ## `deployed_stack`
 

@@ -101,12 +101,17 @@ from threatcode.agentcore.access_iam import (
     references_in,
     trusted_principals,
 )
-from threatcode.iam.match import Tri
-from threatcode.iam.policy import Known, OpaquePolicy, PolicyValue, Segment
+from threatcode.iam.match import Tri, any_of, match_action, negate
+from threatcode.iam.policy import Known, OpaquePolicy, Policy, PolicyValue, Segment, Statement
 from threatcode.iam.roles import RoleAssembly, RoleModel, RolePolicy
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode
-from threatcode.models.report import NotEvaluable, NotEvaluableKind, NotEvaluableReason
+from threatcode.models.report import (
+    GrantSetAside,
+    NotEvaluable,
+    NotEvaluableKind,
+    NotEvaluableReason,
+)
 from threatcode.models.threat import (
     AssumptionKind,
     DenySetAside,
@@ -661,6 +666,12 @@ class RoleReaches:
         self._trust_unread: list[str] = []
         self._forms_of: dict[tuple[str, str], tuple[_Form, ...] | None] = {}
         self._reach: dict[str, RoleReach] = {}
+        self._aside: dict[str, tuple[GrantSetAside, ...]] = {}
+        # Every action a capability counts, on its targets and beside them, for telling
+        # what a statement that was set aside would have given
+        self._counted: tuple[tuple[str, frozenset[str]], ...] = tuple(
+            (capability.id, _counted_actions(capability)) for capability in self._capabilities
+        )
 
     def of(self, role: RoleModel) -> RoleReach:
         """What ``role`` holds. Never raises: a failure is a gap of the reach."""
@@ -668,6 +679,43 @@ class RoleReaches:
         if found is None:
             found = self._evaluate(role)
             self._reach[role.address] = found
+        return found
+
+    def set_aside(self, role: RoleModel) -> tuple[GrantSetAside, ...]:
+        """The Allow statements of ``role`` that allow a call only when a service makes it.
+
+        The ones ``Questions.set_aside`` names, each with the capabilities for which it
+        allows at least one action the capability counts, on its targets or beside
+        them, where the action element may match (``Tri.MAYBE`` counts: a grant that
+        was read is not hidden because a value of it is unknown). A statement that
+        allows no such action is left out. Sorted by policy label and position.
+        """
+        found = self._aside.get(role.address)
+        if found is None:
+            listed: list[GrantSetAside] = []
+            for aside in self._questions.set_aside(role):
+                statement = _statement_at(role, aside.policy, aside.statement_index)
+                given = tuple(
+                    sorted(
+                        capability
+                        for capability, actions in self._counted
+                        if any(_acts(statement, action) for action in actions)
+                    )
+                )
+                if given:
+                    listed.append(
+                        GrantSetAside(
+                            role=aside.role,
+                            policy=aside.policy,
+                            statement_index=aside.statement_index,
+                            service=aside.service,
+                            capabilities=given,
+                            text=aside.text,
+                            sid=aside.sid,
+                        )
+                    )
+            found = tuple(sorted(listed, key=lambda entry: (entry.policy, entry.statement_index)))
+            self._aside[role.address] = found
         return found
 
     # -- one role ---------------------------------------------------------------------------
@@ -1687,3 +1735,39 @@ def _anchors(listed: Sequence[Cited], questions: Questions) -> set[str] | None:
             else:
                 named.update(references_in(pattern))
     return named
+
+
+def _counted_actions(capability: Capability) -> frozenset[str]:
+    """Every action ``capability`` counts: of its groups on every kind, and of its ways."""
+    on_targets = (
+        action
+        for kind in capability.target_kinds
+        for group in capability.needs(kind)
+        for action in group.actions
+    )
+    beside = (action for way in capability.ways for need in way for action in need.any_of)
+    return frozenset((*on_targets, *beside))
+
+
+def _statement_at(role: RoleModel, label: str, index: int) -> Statement:
+    """The statement at ``index`` of the identity policy ``label`` of ``role``.
+
+    ``Questions.set_aside`` names a statement by the label of its policy and its
+    position in the document as the input gives it, which is the document the role
+    holds.
+    """
+    policy = role.policy(label)
+    if policy is None or not isinstance(policy.document, Policy):
+        raise LookupError(f"role {role.address!r} has no readable policy {label!r}")
+    statements = policy.document.statements
+    if not 0 <= index < len(statements):
+        raise LookupError(f"policy {label!r} of {role.address!r} has no statement {index}")
+    return statements[index]
+
+
+def _acts(statement: Statement, action: str) -> bool:
+    """Whether the action element of ``statement`` may apply to ``action``."""
+    matched = any_of(match_action(pattern, action) for pattern in statement.actions)
+    if statement.not_action:
+        matched = negate(matched)
+    return matched is not Tri.NO

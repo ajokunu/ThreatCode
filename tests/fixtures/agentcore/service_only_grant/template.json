@@ -1,0 +1,145 @@
+{
+ "Description": "ThreatCode AgentCore fixture service_only_grant: one agent whose only data grant allows a call only when the AgentCore service makes it, beside a bucket. JSON twin, in the shape cdk synth writes.",
+ "Resources": {
+  "ReportsBucketB7E3A915": {
+   "Type": "AWS::S3::Bucket",
+   "Properties": {
+    "BucketName": "agentcore-fixture-courier-reports"
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/ReportsBucket/Resource"
+   }
+  },
+  "CourierAgentRole4D2C8E61": {
+   "Type": "AWS::IAM::Role",
+   "Properties": {
+    "AssumeRolePolicyDocument": {
+     "Version": "2012-10-17",
+     "Statement": [
+      {
+       "Sid": "AssumeRolePolicy",
+       "Effect": "Allow",
+       "Principal": {
+        "Service": "bedrock-agentcore.amazonaws.com"
+       },
+       "Action": "sts:AssumeRole",
+       "Condition": {
+        "StringEquals": {
+         "aws:SourceAccount": {
+          "Ref": "AWS::AccountId"
+         }
+        },
+        "ArnLike": {
+         "aws:SourceArn": {
+          "Fn::Join": [
+           "",
+           [
+            "arn:",
+            {
+             "Ref": "AWS::Partition"
+            },
+            ":bedrock-agentcore:",
+            {
+             "Ref": "AWS::Region"
+            },
+            ":",
+            {
+             "Ref": "AWS::AccountId"
+            },
+            ":*"
+           ]
+          ]
+         }
+        }
+       }
+      }
+     ]
+    },
+    "Policies": [
+     {
+      "PolicyName": "courier-access",
+      "PolicyDocument": {
+       "Version": "2012-10-17",
+       "Statement": [
+        {
+         "Sid": "ReadThroughAgentCore",
+         "Effect": "Allow",
+         "Action": "s3:GetObject",
+         "Resource": "*",
+         "Condition": {
+          "StringEquals": {
+           "aws:CalledViaLast": "bedrock-agentcore.amazonaws.com"
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/CourierAgent/Role/Resource"
+   }
+  },
+  "CourierAgentRuntime9A5F0B37": {
+   "Type": "AWS::BedrockAgentCore::Runtime",
+   "Properties": {
+    "AgentRuntimeName": "courier_agent",
+    "RoleArn": {
+     "Fn::GetAtt": [
+      "CourierAgentRole4D2C8E61",
+      "Arn"
+     ]
+    },
+    "AgentRuntimeArtifact": {
+     "ContainerConfiguration": {
+      "ContainerUri": "111122223333.dkr.ecr.us-east-1.amazonaws.com/agents/courier:latest"
+     }
+    },
+    "NetworkConfiguration": {
+     "NetworkMode": "PUBLIC"
+    }
+   },
+   "DependsOn": [
+    "CourierAgentRole4D2C8E61"
+   ],
+   "Metadata": {
+    "aws:cdk:path": "AgentsStack/CourierAgent/Runtime/Resource"
+   }
+  }
+ },
+ "Parameters": {
+  "BootstrapVersion": {
+   "Type": "AWS::SSM::Parameter::Value<String>",
+   "Default": "/cdk-bootstrap/hnb659fds/version",
+   "Description": "Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]"
+  }
+ },
+ "Rules": {
+  "CheckBootstrapVersion": {
+   "Assertions": [
+    {
+     "Assert": {
+      "Fn::Not": [
+       {
+        "Fn::Contains": [
+         [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5"
+         ],
+         {
+          "Ref": "BootstrapVersion"
+         }
+        ]
+       }
+      ]
+     },
+     "AssertDescription": "CDK bootstrap stack version 6 required. Please run 'cdk bootstrap' with a recent version of the CDK CLI."
+    }
+   ]
+  }
+ }
+}
