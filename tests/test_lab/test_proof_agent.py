@@ -503,3 +503,51 @@ def test_the_create_request_meets_the_condition_of_the_permissions_boundary() ->
         ).arguments["tags"]["RunId"]
         != role_tags["RunId"]
     )
+
+
+# What AWS evaluates bedrock-agentcore:TagResource on when a create carries tags: the
+# kind's ARN with a literal * for the id, which no pattern with the lab's prefix matches.
+# Source: the AccessDeniedException of a CreateCodeInterpreter with the tags Project and
+# RunId, by the lab identity, in the lab account on 2026-11-24 (iam/README.md)
+TAGGED_AT_CREATE_ON = f"{AGENTCORE}:code-interpreter-custom/*"
+
+
+def test_the_tags_of_the_create_request_meet_the_tagging_statement_of_the_boundary() -> None:
+    """A create with tags also needs TagResource, and the boundary must allow exactly that.
+
+    The boundary lets a lab role tag a lab code interpreter, and the one ARN AWS checks when
+    a create carries tags (``code-interpreter-custom/*`` with a literal ``*``), but only
+    with the lab's Project tag, its own run id and no other tag key.
+    """
+    from tests.test_lab.conftest import iam_resource_matches
+
+    (statement,) = [
+        statement
+        for statement in fake_tools.shipped_boundary()["Statement"]
+        if "bedrock-agentcore:TagResource" in statement["Action"]
+    ]
+    resources = statement["Resource"]
+    resources = [resources] if isinstance(resources, str) else resources
+    created = proof_agent.plan(VALID["bedrock-agentcore:CreateCodeInterpreter"], ENV)
+    created_name = created.arguments["name"]
+    assert created_name.startswith("tc_aclab_")
+    for granted in (
+        TAGGED_AT_CREATE_ON,
+        # The code interpreter the create makes, after the create, under its id
+        f"{AGENTCORE}:code-interpreter-custom/{created_name}-AbC12dEf34",
+    ):
+        assert any(iam_resource_matches(pattern, granted) for pattern in resources), granted
+    # A code interpreter that exists and is not the lab's
+    foreign = f"{AGENTCORE}:code-interpreter-custom/other_interpreter-AbC12dEf34"
+    assert not any(iam_resource_matches(pattern, foreign) for pattern in resources)
+    tags = created.arguments["tags"]
+    role_tags = fake_tools.lab_tags(RUN)
+    conditions = statement["Condition"]
+    assert set(conditions) == {"StringEquals", "ForAllValues:StringEquals"}
+    for key, wanted in conditions["StringEquals"].items():
+        principal = re.fullmatch(r"\$\{aws:PrincipalTag/([A-Za-z]+)\}", wanted)
+        expected = role_tags[principal.group(1)] if principal else wanted
+        assert tags.get(key.split("/", 1)[1]) == expected, key
+    allowed_keys = conditions["ForAllValues:StringEquals"]["aws:TagKeys"]
+    # The request sends the keys the condition names and no other
+    assert sorted(tags) == sorted(allowed_keys) == ["Project", "RunId"]

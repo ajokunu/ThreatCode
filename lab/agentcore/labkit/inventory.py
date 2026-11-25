@@ -471,8 +471,9 @@ class Collector:
         if self.unreadable_interpreters:
             inventory.notes.append(
                 f"{self.unreadable_interpreters} code interpreter(s) without a lab name whose "
-                "tags the lab identity may not read; iam/lab-operator-policy.json lets it read "
-                "the tags only of what carries the lab's Project tag, so they are not the lab's"
+                "tags the lab identity may not read; iam/lab-operator-agentcore-policy.json lets "
+                "it read the tags only of what carries the lab's Project tag, so they are not "
+                "the lab's"
             )
         if self.service_linked_role:
             inventory.notes.append(

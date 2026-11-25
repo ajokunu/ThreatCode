@@ -45,8 +45,8 @@ These are your decisions; no script makes them for you.
 
 1. The dedicated account of decision 1.
 2. The Region of decision 2.
-3. Done once by an administrator of that account: the managed policy `tc_aclab_permissions_boundary`, created from `iam/lab-permissions-boundary.json`, and the lab identity, an IAM role or user with `iam/lab-operator-policy.json` attached.
-   `iam/README.md` has the steps and explains both policies.
+3. Done once by an administrator of that account: the managed policy `tc_aclab_permissions_boundary`, created from `iam/lab-permissions-boundary.json`, and the lab identity, an IAM role or user with the two operator policies attached, `tc_aclab_operator` from `iam/lab-operator-policy.json` and `tc_aclab_operator_agentcore` from `iam/lab-operator-agentcore-policy.json`.
+   `iam/README.md` has the steps, explains the policies, and says what to run on an account that holds an older version of them.
 4. An AWS CLI profile for the lab identity that is not named `default`.
 5. AWS CLI version 2, recent enough to know `bedrock-agentcore invoke-agent-runtime` and `bedrock-agentcore-control list-agent-runtimes`.
 6. Docker with buildx, able to build `linux/arm64` images.
@@ -166,6 +166,10 @@ It prints who the profile is, checks the permissions boundary and that the accou
 Then it writes the run record, creates the stack without runtimes, builds and pushes the image, adds the runtimes, and stores the marker text in the two secrets.
 Put the time it printed into your calendar now.
 
+If `aws cloudformation deploy` fails, the AWS CLI itself says only "Failed to create/update the stack".
+The deploy script then reads the stack's events and prints, scrubbed, the logical id, the type and the reason of each resource that failed in that attempt, leaving out those that were merely cancelled because another one failed.
+A reason that holds "Contact customer support" is the account's answer, not the kit's: an administrator gets the same, the account is not enabled for that service yet, and no policy change helps; wait and retry later.
+
 ### 2. Scan what was deployed
 
 From the repository root, scan the template the stack was made from and keep the report with the transcripts.
@@ -266,7 +270,8 @@ Run `bin/record-collector.sh` before the teardown: it also keeps a scrubbed copy
 - The identity line: "The profile is an IAM assumed-role, account ending in" and four digits.
   Stop if they are not the digits of the dedicated account.
 - The first AccessDenied.
-  The operator policy was written from the documentation and has never been used; a denial names an action, and `iam/README.md` says what to do with it.
+  The operator policy was written from the documentation and has been used only as far as the first step of a deploy (see "What the first run showed"); a denial names an action, and `iam/README.md` says what to do with it.
+- After any policy in the account is changed, wait a minute before the next attempt: on 2026-11-24 a change took about a minute to reach the service, and a retry sooner was still refused.
 - The names of the log groups and workload identities AgentCore creates.
   The inventory and the teardown expect them to start with the name of the runtime; if they do not, the teardown leaves them and the inventory after it lists nothing, so look for them once in the console.
 - The inventory after the teardown, in the Region of the run.
@@ -297,7 +302,8 @@ What the proof shows is the command running inside the other agent's container, 
 ## The permissions boundary and the scanner
 
 Every lab role names the permissions boundary, because the lab identity may only create and change roles that carry it; without it that identity could give a role any policy and hand it to AgentCore.
-The boundary allows what the proofs and a runtime need, on resources with the lab's names only, and withholds the three delete actions and the workload access token actions.
+The boundary allows what the proofs and a runtime need, on resources with the lab's names, and withholds the three delete actions and the workload access token actions.
+The one statement on more than the lab's names is `TagLabCodeInterpretersForTheRun`: a lab role may tag a code interpreter as it is created, on the one ARN AWS checks then (`code-interpreter-custom/${*}`, a literal `*`), with the tags of its own run and no other key, because a create with tags needs it (see `iam/README.md`).
 It allows every call a proof makes, on both stacks, so a denial on the fixed stack comes from the fixed role and not from the boundary.
 
 The boundary is not part of the templates: an administrator creates it.
@@ -313,7 +319,7 @@ What the scan of the CloudFormation templates then reports, measured with this k
 
 The paths stay conditional for reasons that are true of the template, and not because the boundary could not be read.
 The runtimes exist only under the condition `WithRuntimes`, which the deploy sets in its second step, so every hop from a runtime holds under that condition.
-The boundary allows its actions on resources whose names start with `tc_aclab_`.
+The boundary allows its actions, but for that one tagging statement, on resources whose names start with `tc_aclab_`.
 The template names the memories, runtimes and code interpreters by references whose ids AWS generates from their names when it creates them, and the repositories and secrets by names built around the parameter `RunId`; the scanner proves neither to match `tc_aclab_*`.
 So the boundary may allow those requests and does not allow them for certain, and the evidence says so ("it may allow it, but does not allow it for certain").
 The partition plays no part: the same scan with `arn:*:` in place of `arn:aws:` in the boundary reports the same.
@@ -361,13 +367,31 @@ A transcript shows `<account>` where the account id stood; a recording shows `12
 No proof prints or keeps a credential or a secret value: a proof that reads a secret asks for its name only.
 A value that is itself a plain word, or a name made of plain words, passes the second pass; read a transcript once before you publish it.
 
+## What the first run showed
+
+Run `r1a`, on 2026-11-24, in a dedicated account one hour old, with CloudFormation, the vulnerable stack and `us-east-1`, stopped in the first step of the deploy and was torn down with the kit's own scripts.
+
+What it confirmed:
+
+- The preflight, the inventory and the teardown scripts work against AWS with the lab identity: the half-created stack was torn down with them.
+- `ListWorkloadIdentities` is evaluated on `workload-identity-directory/default/workload-identity/*`, and is now granted on `*`.
+- `CreateMemory` is evaluated on the memory's name followed by `-*`, and is refused in AWS's ordinary words when the operator policy does not allow it.
+- `CreateCodeInterpreter` with the tags `Project` and `RunId` passes the request tag condition of the operator policy, and is then refused on `bedrock-agentcore:TagResource`, evaluated on `code-interpreter-custom/*` with a literal `*`; the operator policy and the boundary now allow that on exactly that ARN, written `${*}`, held to the lab's tags.
+- Both memories failed with an access denied error of `CreateMemory` that said "Contact customer support for assistance"; the administrator of the account got the same answer, so it was the account, which was too new, and not the kit.
+- A changed managed policy took about a minute to reach the service.
+- A failed `aws cloudformation deploy` prints only "Failed to create/update the stack"; the reason was in the stack's events, which the deploy script now prints itself.
+
+What it could not reach, because it stopped before them: the image build and push, the runtimes, every proof, the collector recording, the Terraform half, and the scan of a Terraform plan.
+Everything under "What is not yet known" is still open but for what the list above settles.
+
 ## What is not yet known
 
 These could only be read about, not tried.
 The first run settles them; note the answers.
 
 - Whether the Terraform configurations pass `terraform validate`: Terraform was never run on them; the deploy script runs `init`, `validate` and `plan` before it asks for the confirmation, so a mistake shows up before anything is created.
-- Whether `iam/lab-operator-policy.json` is sufficient, and whether AgentCore presents request tags at create time, which one of its statements requires.
+- Whether a create with tags passes the `TagResource` check on the ARN written with `${*}`, for runtimes and memories as well as code interpreters (`iam/README.md` says what to do if not).
+- Whether the two operator policies are sufficient beyond the first step of a deploy, and whether AWS presents the request tags to the `TagResource` check of a create, which `TagLabAgentCoreResourcesAsTheyAreCreated` and the boundary's `TagLabCodeInterpretersForTheRun` require.
 - Whether CloudFormation and Terraform create and delete the lab roles with nothing but the role actions the operator policy holds under the boundary condition.
 - Whether the permissions boundary is wide enough for a runtime to start and log; a boundary denial in a proof is reported as an error that names the boundary.
 - Whether AWS words a denial by a permissions boundary so that the proofs recognise it; they look for the words "permissions boundary" in the error text.
@@ -419,6 +443,7 @@ Settled since the kit was written: the security review of 2026-11-22 compared th
 - A deploy refuses because the run id already has resources and no record of it: the resources were made by another machine, by a deploy whose record is lost, or by somebody else.
   Restore `run.json` of the run into its run directory and deploy again, or delete what exists with `bin/panic-teardown.sh`, adding `--no-run-record` when there is no record, and run the inventory; or choose another run id.
 - A deploy fails: it prints the error, scrubbed, and what to run; the stack may be half created and what exists costs money, so run the inventory and then a teardown.
+  With CloudFormation it also prints the resources that failed and why; a reason with "Contact customer support" means the account is not enabled for that service yet.
   The run record then says `deploying`, and `bin/overdue.sh` lists the run.
 - A script refuses because of the Region or the account: it names the Region of the run record; start it again with that Region and the profile the run was deployed with.
 - A proof exits 1: it could not run, or a call ended in an error that is neither success nor denial, for example because the lab is not completely deployed, the profile may not invoke the runtime, the service throttled, or the permissions boundary stopped the call; nothing about the path is shown, and the transcript's verdict is "inconclusive".

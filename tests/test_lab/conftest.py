@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -30,6 +31,51 @@ BASE_ARGUMENTS = ("--profile", PROFILE, "--region", fake_tools.REGION, "--run-id
 for _path in (LAB_DIR, LAB_DIR / "agent"):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
+
+# The three policy variables that stand for a character IAM would otherwise read as a
+# wildcard or as the start of a variable. This is the test's own reading of the IAM
+# documentation ("Special characters" under "IAM policy elements: Variables and tags"), not
+# the scanner's evaluator, which reads ${*} as unknown and so cannot tell what it matches.
+_LITERAL_VARIABLES = {"${*}": "*", "${?}": "?", "${$}": "$"}
+_VARIABLE = re.compile(r"\$\{[^}]*\}")
+
+
+def _component(pattern: str) -> re.Pattern[str]:
+    parts: list[str] = []
+    position = 0
+    while position < len(pattern):
+        if pattern.startswith("${", position):
+            end = pattern.index("}", position) + 1
+            parts.append(re.escape(_LITERAL_VARIABLES[pattern[position:end]]))
+            position = end
+            continue
+        character = pattern[position]
+        parts.append(
+            ".*" if character == "*" else "." if character == "?" else re.escape(character)
+        )
+        position += 1
+    return re.compile("".join(parts), re.DOTALL)
+
+
+def iam_resource_matches(pattern: str, arn: str) -> bool:
+    """Whether the ``Resource`` entry ``pattern`` names ``arn``, as IAM matches a resource.
+
+    Each of the six parts of an ARN is matched on its own and in its letter case; ``*``
+    stands for any run of characters and ``?`` for one, and ``${*}``, ``${?}`` and ``${$}``
+    stand for the character itself. Any other policy variable is refused: these policies
+    hold none in a resource, and a test that met one would need a value for it.
+    """
+    for variable in _VARIABLE.findall(pattern):
+        if variable not in _LITERAL_VARIABLES:
+            raise ValueError(f"{pattern}: {variable} is not a literal character")
+    if pattern == "*":
+        return True
+    wanted = pattern.split(":", 5)
+    given = arn.split(":", 5)
+    if len(wanted) != 6 or len(given) != 6:
+        return False
+    return all(_component(part).fullmatch(value) for part, value in zip(wanted, given))
+
 
 needs_a_launcher = pytest.mark.skipif(
     sys.platform == "win32", reason="the stand-in tools are started through shell launchers"

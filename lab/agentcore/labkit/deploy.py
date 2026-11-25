@@ -45,6 +45,10 @@ Confirm = Callable[[str, str], None]
 """Takes the run id and what is about to be done; raises ``guard.Refusal`` if not confirmed."""
 
 NOT_EMPTY_FLAG: Final = "--i-accept-that-this-account-holds-other-resources"
+OPERATOR_POLICY_FILES: Final = (
+    "iam/lab-operator-policy.json and iam/lab-operator-agentcore-policy.json"
+)
+"""The two managed policies of the lab identity; see iam/README.md."""
 
 _STACK_TIMEOUT_SECONDS: Final = 3600
 _IMAGE_TAG = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
@@ -101,7 +105,7 @@ def _describe_existing(
         raise guard.Refusal(
             "could not look at what already exists ("
             + "; ".join(existing.problems)
-            + "); the lab identity needs the permissions in iam/lab-operator-policy.json"
+            + f"); the lab identity needs the permissions in {OPERATOR_POLICY_FILES}"
         )
     if not existing.found:
         return
@@ -154,7 +158,7 @@ def require_dedicated_account(
     except runner.CommandFailedError as exc:
         raise guard.Refusal(
             f"could not look at what else this account holds ({exc.shown_code}); the lab "
-            "identity needs the permissions in iam/lab-operator-policy.json"
+            f"identity needs the permissions in {OPERATOR_POLICY_FILES}"
         ) from exc
     present = {kind: count for kind, count in others.items() if count}
     if not present:
@@ -204,7 +208,7 @@ def require_boundary(aws: Aws, caller: guard.Caller, say: Say) -> None:
         raise guard.Refusal(
             f"could not read the permissions boundary {naming.BOUNDARY_POLICY_NAME} "
             f"({exc.shown_code}); the lab identity needs the permissions in "
-            "iam/lab-operator-policy.json. Nothing was changed."
+            f"{OPERATOR_POLICY_FILES}. Nothing was changed."
         ) from exc
     document = (answer.get("PolicyVersion") or {}).get("Document")
     shipped = json.loads(BOUNDARY_FILE.read_text(encoding="utf-8"))
@@ -325,9 +329,90 @@ def _after(
     say("To stop at any time: bin/panic-teardown.sh with the same profile, Region and run id.")
 
 
-def _failed(exc: Exception, say: Say) -> int:
+# ---------------------------------------------------------------------------
+# What a failed CloudFormation deploy leaves in the stack's events
+# ---------------------------------------------------------------------------
+
+# A failed ``aws cloudformation deploy`` prints only "Failed to create/update the stack";
+# why is in the events of the stack. A handler's refusal reads, for example:
+#   Resource handler returned message: "Access Denied during CreateMemory: Unable to
+#   perform operation. Contact customer support for assistance. (Service:
+#   BedrockAgentCoreControl, Status Code: 403, Request ID: ...)" (RequestToken: ...,
+#   HandlerErrorCode: AccessDenied)
+# which run r1a recorded on 2026-11-24, and which the administrator got as well.
+ACCOUNT_REFUSAL: Final = "Contact customer support"
+ACCOUNT_REFUSAL_LINE: Final = (
+    'A reason that says "Contact customer support" is the answer of the account, not of the '
+    "kit: an administrator of the account gets the same, so the account is not enabled for "
+    "that service yet. Wait and retry later; no policy change will help."
+)
+# What CloudFormation records for a resource it stopped because another one failed: not a cause
+_CANCELLED = re.compile(r"Resource (?:creation|update|deletion) cancelled\.?")
+# The stack event that begins an attempt; the events before it belong to an earlier one
+_ATTEMPT_STARTS: Final = frozenset({"CREATE_IN_PROGRESS", "UPDATE_IN_PROGRESS"})
+_STACK_TYPE: Final = "AWS::CloudFormation::Stack"
+
+
+def failed_resources(events: object, stack_name: str) -> list[tuple[str, str, str]]:
+    """Logical id, type and reason of each resource that failed in the latest attempt.
+
+    ``events`` is the answer of ``describe-stack-events``, newest first. The events of the
+    stack itself are not resources, and a resource that was only cancelled is left out.
+    The reasons are as AWS wrote them: the caller scrubs what it shows.
+    """
+    found: list[tuple[str, str, str]] = []
+    for event in events if isinstance(events, list) else []:
+        if not isinstance(event, dict):
+            continue
+        logical = str(event.get("LogicalResourceId") or "")
+        kind = str(event.get("ResourceType") or "")
+        status = str(event.get("ResourceStatus") or "")
+        reason = str(event.get("ResourceStatusReason") or "")
+        if kind == _STACK_TYPE and logical == stack_name:
+            if status in _ATTEMPT_STARTS:
+                break
+            continue
+        if not status.endswith("_FAILED") or _CANCELLED.fullmatch(reason.strip()):
+            continue
+        found.append((logical, kind, reason))
+    found.reverse()
+    return found
+
+
+def explain_stack_failure(aws: Aws, settings: guard.Settings, say: Say) -> None:
+    """Print, scrubbed, what failed in the stack and why. Reads only."""
+    say("")
+    try:
+        answer = aws.run(
+            "cloudformation", "describe-stack-events", "--stack-name", settings.names.stack
+        )
+    except CommandFailedError as exc:
+        if exc.not_found:
+            say("The stack does not exist, so it has no events that say why.")
+        else:
+            say(f"Could not read the events of the stack ({exc.shown_code}).")
+        return
+    events = answer.get("StackEvents") if isinstance(answer, dict) else None
+    failed = failed_resources(events, settings.names.stack)
+    if not failed:
+        say("The events of the stack name no resource that failed in this attempt.")
+        return
+    say("What failed in the stack, as its events say:")
+    for logical, kind, reason in failed:
+        # Every field on one line and cut: a line break in any of them would start a line
+        # that does not come from the kit
+        say(f"  {runner.shown_text(logical)}  {runner.shown_text(kind)}")
+        say(f"    {runner.shown_text(reason)}")
+    if any(ACCOUNT_REFUSAL in reason for _, _, reason in failed):
+        say(ACCOUNT_REFUSAL_LINE)
+
+
+def _failed(exc: Exception, say: Say, explain: Callable[[], None] | None = None) -> int:
     say("")
     say(f"DEPLOY FAILED: {exc}")
+    if explain is not None:
+        explain()
+        say("")
     say("The run may be half created, and what exists costs money.")
     say("Run bin/inventory.sh to see what exists and bin/panic-teardown.sh to delete it.")
     return guard.EXIT_FAILED
@@ -434,6 +519,8 @@ def deploy_cloudformation(
         )
         put_secret_markers(aws, settings, say)
     except (CommandFailedError, runner.ToolMissingError) as exc:
+        if isinstance(exc, CommandFailedError) and exc.what == "cloudformation deploy":
+            return _failed(exc, say, lambda: explain_stack_failure(aws, settings, say))
         return _failed(exc, say)
     record.mark(settings, record.DEPLOYED)
     _after(settings, variant, "CloudFormation", planned, say)

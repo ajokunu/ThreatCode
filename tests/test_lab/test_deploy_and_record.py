@@ -246,6 +246,254 @@ def test_a_deploy_that_fails_half_way_says_what_to_do(tools: Tools) -> None:
     assert run_script(BIN / "inventory.sh", *BASE_ARGUMENTS).returncode == 0
 
 
+# ---------------------------------------------------------------------------
+# A CloudFormation deploy that fails says why, from the stack's events
+# ---------------------------------------------------------------------------
+
+STACK = f"tc-aclab-{RUN_ID}"
+STACK_ID = f"arn:aws:cloudformation:{fake_tools.REGION}:{ACCOUNT}:stack/{STACK}/1a2b3c4d"
+MEMORY = "AWS::BedrockAgentCore::Memory"
+# The reason of both memories of run r1a, 2026-11-24, with made-up request ids; the
+# administrator of that account got the same answer
+ACCOUNT_REFUSED = (
+    'Resource handler returned message: "Access Denied during CreateMemory: Unable to perform '
+    "operation. Contact customer support for assistance. (Service: BedrockAgentCoreControl, "
+    'Status Code: 403, Request ID: 0f0e0d0c-0b0a-4909-8807-0605040302aa) (SDK Attempt Count: 1)"'
+    " (RequestToken: 01020304-0506-4708-8909-0a0b0c0d0e0f, HandlerErrorCode: AccessDenied)"
+)
+CANCELLED = "Resource creation cancelled"
+
+
+def _event(logical: str, kind: str, status: str, reason: str = "") -> dict[str, Any]:
+    event: dict[str, Any] = {
+        "StackId": STACK_ID,
+        "EventId": f"{logical}-{status}",
+        "StackName": STACK,
+        "LogicalResourceId": logical,
+        "ResourceType": kind,
+        "Timestamp": "2026-11-24T02:34:17.000Z",
+        "ResourceStatus": status,
+    }
+    if reason:
+        event["ResourceStatusReason"] = reason
+    return event
+
+
+def _stack_event(status: str, reason: str = "") -> dict[str, Any]:
+    return _event(STACK, "AWS::CloudFormation::Stack", status, reason)
+
+
+def _attempt(failures: list[dict[str, Any]], start: str = "CREATE_IN_PROGRESS") -> list[Any]:
+    """The events of one attempt, newest first, as describe-stack-events lists them."""
+    return [
+        _stack_event("ROLLBACK_COMPLETE"),
+        _event("AgentAMemory", MEMORY, "DELETE_COMPLETE"),
+        _stack_event(
+            "ROLLBACK_IN_PROGRESS",
+            "The following resource(s) failed to create: [AgentAMemory]. Rollback requested by "
+            "user.",
+        ),
+        *failures,
+        _event("AgentAMemory", MEMORY, "CREATE_IN_PROGRESS"),
+        _stack_event(start, "User Initiated"),
+    ]
+
+
+# Run r1a, 2026-11-24: two memories refused by the account, five resources cancelled
+RECORDED_R1A = _attempt(
+    [
+        _event("PassRoleSecret", "AWS::SecretsManager::Secret", "CREATE_FAILED", CANCELLED),
+        _event("InterpreterSecret", "AWS::SecretsManager::Secret", "CREATE_FAILED", CANCELLED),
+        _event("AgentARepository", "AWS::ECR::Repository", "CREATE_FAILED", CANCELLED),
+        _event("AgentBMemory", MEMORY, "CREATE_FAILED", ACCOUNT_REFUSED),
+        _event("AgentBRepository", "AWS::ECR::Repository", "CREATE_FAILED", CANCELLED),
+        _event("SharedAgentRole", "AWS::IAM::Role", "CREATE_FAILED", CANCELLED),
+        _event("AgentAMemory", MEMORY, "CREATE_FAILED", ACCOUNT_REFUSED),
+    ]
+) + [_stack_event("REVIEW_IN_PROGRESS", "User Initiated")]
+
+
+def _failed_deploy(tools: Tools, events: list[Any]) -> Session:
+    tools.change(deploy_fails=True, stack_events=events)
+    session = Session()
+    code = deploy.deploy_cloudformation(
+        _settings(), "vulnerable", "v1", say=session.say, confirm=session.confirm
+    )
+    assert code == 1, session.text
+    assert "DEPLOY FAILED" in session.text
+    assert "bin/inventory.sh" in session.text and "bin/panic-teardown.sh" in session.text
+    assert "aws cloudformation describe-stack-events" in tools.operations()
+    for planted in fake_tools.PLANTED:
+        assert planted not in session.text, planted
+    return session
+
+
+def test_a_failed_stack_names_the_resource_that_failed_and_not_the_cancelled_ones(
+    tools: Tools,
+) -> None:
+    # The reason of a denial names the caller and more; only the scrubbed text is shown
+    denied = 'Resource handler returned message: "' + fake_tools.denial(
+        "bedrock-agentcore:TagResource",
+        f"arn:aws:bedrock-agentcore:{fake_tools.REGION}:{ACCOUNT}:code-interpreter-custom/*",
+    )
+    earlier = [
+        _event("OldRepository", "AWS::ECR::Repository", "UPDATE_FAILED", "an earlier attempt"),
+        _stack_event("CREATE_IN_PROGRESS", "User Initiated"),
+    ]
+    events = _attempt(
+        [
+            _event(
+                "AgentARepository",
+                "AWS::ECR::Repository",
+                "UPDATE_FAILED",
+                "Resource update cancelled",
+            ),
+            _event(
+                "Interpreter",
+                "AWS::BedrockAgentCore::CodeInterpreterCustom",
+                "CREATE_FAILED",
+                denied,
+            ),
+            _event("SharedAgentRole", "AWS::IAM::Role", "CREATE_FAILED", CANCELLED),
+        ],
+        start="UPDATE_IN_PROGRESS",
+    )
+    session = _failed_deploy(tools, events + earlier)
+    text = session.text
+    assert "What failed in the stack, as its events say:" in text
+    assert "  Interpreter  AWS::BedrockAgentCore::CodeInterpreterCustom" in session.lines
+    assert "is not authorized to perform: bedrock-agentcore:TagResource" in text
+    assert "code-interpreter-custom/*" in text
+    for left_out in ("AgentARepository", "SharedAgentRole", "OldRepository", "earlier attempt"):
+        assert left_out not in text, left_out
+    assert deploy.ACCOUNT_REFUSAL_LINE not in text
+    # The lines come after the failure and before what to do about it
+    lines = session.lines
+    assert lines.index(next(line for line in lines if line.startswith("DEPLOY FAILED"))) < (
+        lines.index("  Interpreter  AWS::BedrockAgentCore::CodeInterpreterCustom")
+    )
+
+
+def test_a_stack_the_account_refused_says_so_once(tools: Tools) -> None:
+    session = _failed_deploy(tools, RECORDED_R1A)
+    lines = session.lines
+    assert [line for line in lines if line.startswith("  ") and "AWS::" in line] == [
+        f"  AgentAMemory  {MEMORY}",
+        f"  AgentBMemory  {MEMORY}",
+    ]
+    shown = [line for line in lines if "Access Denied during CreateMemory" in line]
+    assert len(shown) == 2
+    assert "Contact customer support for assistance." in shown[0]
+    assert "<withheld>" not in shown[0]
+    assert lines.count(deploy.ACCOUNT_REFUSAL_LINE) == 1
+    assert "no policy change will help" in deploy.ACCOUNT_REFUSAL_LINE
+
+
+def test_the_account_refusal_line_needs_one_such_reason_only(tools: Tools) -> None:
+    """One memory refused by the account and one other failure still say it, once."""
+    other = 'Resource handler returned message: "Invalid request provided: name is too long"'
+    events = _attempt(
+        [
+            _event("AgentBRepository", "AWS::ECR::Repository", "CREATE_FAILED", other),
+            _event("AgentAMemory", MEMORY, "CREATE_FAILED", ACCOUNT_REFUSED),
+        ]
+    )
+    session = _failed_deploy(tools, events)
+    assert [line for line in session.lines if line.startswith("  ") and "AWS::" in line] == [
+        f"  AgentAMemory  {MEMORY}",
+        "  AgentBRepository  AWS::ECR::Repository",
+    ]
+    assert session.lines.count(deploy.ACCOUNT_REFUSAL_LINE) == 1
+
+
+def test_the_account_refusal_is_the_phrase_the_run_showed(tools: Tools) -> None:
+    # Run r1a, 2026-11-24: "Contact customer support for assistance."; a reason that only
+    # mentions customer support is not the account's refusal
+    assert deploy.ACCOUNT_REFUSAL == "Contact customer support"
+    assert deploy.ACCOUNT_REFUSAL in ACCOUNT_REFUSED
+    other = 'Resource handler returned message: "Ask customer support to raise the quota"'
+    session = _failed_deploy(
+        tools, _attempt([_event("AgentAMemory", MEMORY, "CREATE_FAILED", other)])
+    )
+    assert "Ask customer support" in session.text
+    assert deploy.ACCOUNT_REFUSAL_LINE not in session.text
+
+
+def test_a_hostile_event_cannot_start_a_line_of_its_own(tools: Tools) -> None:
+    """A line break or a control character in any field is one space on the shown line."""
+    breaks = "\n\r\x0b\x0c\x1c\x85\u2028\u2029\x00\x1b\x7f\t"
+    forged = "DEPLOY SUCCEEDED: nothing to tear down"
+    events = _attempt(
+        [
+            _event(
+                "Agent" + breaks + forged,
+                "AWS::ECR::Repository" + breaks + forged,
+                "CREATE_FAILED",
+                "denied" + breaks + forged,
+            )
+        ]
+    )
+    session = _failed_deploy(tools, events)
+    shown = [line for line in session.lines if forged in line]
+    assert len(shown) == 2
+    for line in shown:
+        assert not line.lstrip().startswith(forged), line
+        assert not any(character in line for character in breaks), repr(line)
+    assert f"  Agent {forged}  AWS::ECR::Repository {forged}" in session.lines
+    assert f"    denied {forged}" in session.lines
+
+
+def test_a_very_long_reason_is_cut_before_it_is_scrubbed(
+    tools: Tools, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scrubber is slow on a long run without a space: it is never given one."""
+    from labkit import scrub
+
+    given: list[int] = []
+    real = scrub.free_text
+
+    def measured(value: str) -> str:
+        given.append(len(value))
+        return real(value)
+
+    monkeypatch.setattr(scrub, "free_text", measured)
+    reason = "denied " + "A" * 160_000 + " and more"
+    session = _failed_deploy(
+        tools, _attempt([_event("AgentAMemory", MEMORY, "CREATE_FAILED", reason)])
+    )
+    assert given and max(given) <= 8 * 600
+    assert "    denied [cut]" in session.lines
+
+
+def test_a_failed_stack_without_a_failed_resource_says_so(tools: Tools) -> None:
+    events = _attempt([_event("SharedAgentRole", "AWS::IAM::Role", "CREATE_FAILED", CANCELLED)])
+    session = _failed_deploy(tools, events)
+    assert "The events of the stack name no resource that failed in this attempt." in session.lines
+    assert "What failed in the stack" not in session.text
+    assert deploy.ACCOUNT_REFUSAL_LINE not in session.text
+
+
+def test_the_events_are_not_read_when_the_stack_did_not_fail(tools: Tools) -> None:
+    tools.change(fail={"docker push": "failed"})
+    session = Session()
+    assert (
+        deploy.deploy_cloudformation(
+            _settings(), "vulnerable", "v1", say=session.say, confirm=session.confirm
+        )
+        == 1
+    )
+    assert "aws cloudformation describe-stack-events" not in tools.operations()
+
+
+def test_failed_resources_reads_only_the_latest_attempt() -> None:
+    assert deploy.failed_resources(RECORDED_R1A, STACK) == [
+        ("AgentAMemory", MEMORY, ACCOUNT_REFUSED),
+        ("AgentBMemory", MEMORY, ACCOUNT_REFUSED),
+    ]
+    assert deploy.failed_resources(None, STACK) == []
+    assert deploy.failed_resources([{"ResourceStatus": 3}, "x"], STACK) == []
+
+
 def test_a_deploy_refuses_the_root_user_and_an_inventory_it_cannot_take(tools: Tools) -> None:
     tools.change(identity={**tools.world["identity"], "Arn": fake_tools.ROOT_ARN})
     session = Session()

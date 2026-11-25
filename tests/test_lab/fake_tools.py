@@ -164,6 +164,10 @@ def empty_world(identity_arn: str = CALLER_ARN) -> dict[str, Any]:
         "secret_values": {},
         "images": {},
         "fail": {},
+        # Events for describe-stack-events, newest first; a deploy with "deploy_fails" set
+        # ends as a real failed deploy does, and its stack is left rolled back
+        "stack_events": [],
+        "deploy_fails": False,
         "open_in_fixed": [],
         "closed_in_vulnerable": [],
         "stopped_by_the_boundary": [],
@@ -561,6 +565,14 @@ def load_proof_agent() -> Any:
 # ---------------------------------------------------------------------------
 
 
+class CliFailError(Exception):
+    """A failure the AWS CLI words itself, not as an error of the service."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        self.text = text
+
+
 class FailError(Exception):
     def __init__(self, code: str, operation: str, message: str = "") -> None:
         # A failure a test asks for reads like a real one, and names the caller
@@ -675,6 +687,28 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
                     return {"Stacks": [stack]}
             # The wording of CloudFormation itself, which the lab reads as "not there"
             raise FailError("ValidationError", op, f"Stack with id {name} does not exist")
+        if operation == "describe-stack-events":
+            if not any(stack["StackName"] == name for stack in world["stacks"]):
+                raise FailError("ValidationError", op, f"Stack [{name}] does not exist")
+            return {"StackEvents": world["stack_events"]}
+        if operation == "deploy" and world["deploy_fails"]:
+            world["stacks"] = [s for s in world["stacks"] if s["StackName"] != name]
+            world["stacks"].append(
+                {
+                    "StackName": name,
+                    "StackId": _arn(
+                        "cloudformation", f"stack/{name}/1a2b3c4d-0000-4000-8000-aaaabbbbcccc"
+                    ),
+                    "StackStatus": "ROLLBACK_COMPLETE",
+                    "Tags": [],
+                }
+            )
+            # What the AWS CLI prints, word for word; the reason is in the events only
+            raise CliFailError(
+                "\nFailed to create/update the stack. Run the following command\n"
+                "to fetch the list of events leading up to the failure\n"
+                f"aws cloudformation describe-stack-events --stack-name {name}\n"
+            )
         if operation == "deploy":
             parameters = options["--parameter-overrides"]
             run_id = _run_id_of(parameters)
@@ -1199,6 +1233,10 @@ def main() -> int:
                 world.update(there)
             try:
                 answer = fake_aws(arguments, world, state)
+            except CliFailError as failure:
+                sys.stderr.write(failure.text)
+                record["failed"] = "cli"
+                return 255
             except FailError as failure:
                 sys.stderr.write(
                     f"\nAn error occurred ({failure.code}) when calling the {failure.operation} "

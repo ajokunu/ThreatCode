@@ -100,6 +100,7 @@ CORPUS: Final = (
     "terraform/vulnerable/*.tf",
     "terraform/fixed/*.tf",
     "iam/lab-operator-policy.json",
+    "iam/lab-operator-agentcore-policy.json",
     "iam/lab-permissions-boundary.json",
     "iam/README.md",
     "proofs/expected.json",

@@ -1,0 +1,132 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "CreateTaggedLabAgentCoreResources",
+      "Effect": "Allow",
+      "Action": [
+        "bedrock-agentcore:CreateAgentRuntime",
+        "bedrock-agentcore:CreateMemory",
+        "bedrock-agentcore:CreateCodeInterpreter"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/Project": "threatcode-agentcore-lab"
+        }
+      }
+    },
+    {
+      "Sid": "TagLabAgentCoreResourcesAsTheyAreCreated",
+      "Effect": "Allow",
+      "Action": "bedrock-agentcore:TagResource",
+      "Resource": [
+        "arn:aws:bedrock-agentcore:*:*:runtime/${*}",
+        "arn:aws:bedrock-agentcore:*:*:memory/${*}",
+        "arn:aws:bedrock-agentcore:*:*:code-interpreter-custom/${*}"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/Project": "threatcode-agentcore-lab"
+        }
+      }
+    },
+    {
+      "Sid": "AgentCoreLists",
+      "Effect": "Allow",
+      "Action": [
+        "bedrock-agentcore:ListAgentRuntimes",
+        "bedrock-agentcore:ListAgentRuntimeEndpoints",
+        "bedrock-agentcore:ListMemories",
+        "bedrock-agentcore:ListCodeInterpreters",
+        "bedrock-agentcore:ListWorkloadIdentities"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "LabRuntimesAndTheirEndpoints",
+      "Effect": "Allow",
+      "Action": [
+        "bedrock-agentcore:GetAgentRuntime",
+        "bedrock-agentcore:UpdateAgentRuntime",
+        "bedrock-agentcore:DeleteAgentRuntime",
+        "bedrock-agentcore:CreateAgentRuntimeEndpoint",
+        "bedrock-agentcore:GetAgentRuntimeEndpoint",
+        "bedrock-agentcore:UpdateAgentRuntimeEndpoint",
+        "bedrock-agentcore:DeleteAgentRuntimeEndpoint",
+        "bedrock-agentcore:InvokeAgentRuntime",
+        "bedrock-agentcore:TagResource",
+        "bedrock-agentcore:UntagResource",
+        "bedrock-agentcore:ListTagsForResource"
+      ],
+      "Resource": "arn:aws:bedrock-agentcore:*:*:runtime/tc_aclab_*"
+    },
+    {
+      "Sid": "LabMemories",
+      "Effect": "Allow",
+      "Action": [
+        "bedrock-agentcore:GetMemory",
+        "bedrock-agentcore:UpdateMemory",
+        "bedrock-agentcore:DeleteMemory",
+        "bedrock-agentcore:TagResource",
+        "bedrock-agentcore:UntagResource",
+        "bedrock-agentcore:ListTagsForResource"
+      ],
+      "Resource": "arn:aws:bedrock-agentcore:*:*:memory/tc_aclab_*"
+    },
+    {
+      "Sid": "LabInterpreters",
+      "Effect": "Allow",
+      "Action": [
+        "bedrock-agentcore:GetCodeInterpreter",
+        "bedrock-agentcore:TagResource",
+        "bedrock-agentcore:UntagResource"
+      ],
+      "Resource": "arn:aws:bedrock-agentcore:*:*:code-interpreter-custom/tc_aclab_*"
+    },
+    {
+      "Sid": "TaggedInterpreters",
+      "Effect": "Allow",
+      "Action": [
+        "bedrock-agentcore:DeleteCodeInterpreter",
+        "bedrock-agentcore:ListCodeInterpreterSessions",
+        "bedrock-agentcore:StopCodeInterpreterSession",
+        "bedrock-agentcore:ListTagsForResource"
+      ],
+      "Resource": "arn:aws:bedrock-agentcore:*:*:code-interpreter-custom/*",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/Project": "threatcode-agentcore-lab"
+        }
+      }
+    },
+    {
+      "Sid": "WorkloadIdentitiesOfLabRuntimes",
+      "Effect": "Allow",
+      "Action": [
+        "bedrock-agentcore:CreateWorkloadIdentity",
+        "bedrock-agentcore:GetWorkloadIdentity",
+        "bedrock-agentcore:DeleteWorkloadIdentity"
+      ],
+      "Resource": [
+        "arn:aws:bedrock-agentcore:*:*:workload-identity-directory/default",
+        "arn:aws:bedrock-agentcore:*:*:workload-identity-directory/default/workload-identity/tc_aclab_*"
+      ]
+    },
+    {
+      "Sid": "LogGroupsOfLabRuntimes",
+      "Effect": "Allow",
+      "Action": "logs:DeleteLogGroup",
+      "Resource": [
+        "arn:aws:logs:*:*:log-group:/aws/bedrock-agentcore/runtimes/tc_aclab_*",
+        "arn:aws:logs:*:*:log-group:/aws/bedrock-agentcore/runtimes/tc_aclab_*:*"
+      ]
+    },
+    {
+      "Sid": "LogGroupList",
+      "Effect": "Allow",
+      "Action": "logs:DescribeLogGroups",
+      "Resource": "*"
+    }
+  ]
+}
