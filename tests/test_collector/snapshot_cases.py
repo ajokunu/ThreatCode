@@ -603,7 +603,9 @@ def _fixture_statements(fixture: str, address: str) -> list[Json]:
     return statements
 
 
-def shared_wildcard_role() -> Recorder:
+def shared_wildcard_role(billing_memory: str = "billing_memory-AbCdEf1234") -> Recorder:
+    """The case; ``billing_memory`` is what the billing agent's ``MEMORY_ID`` holds of its
+    memory: by default its id, as on a deployed account."""
     recorder = Recorder()
     shared = document(*_fixture_statements("shared_wildcard_role", "aws_iam_role_policy.agent"))
     interpreter = document(
@@ -631,7 +633,7 @@ def shared_wildcard_role() -> Recorder:
                 "Qw12Er34Ty",
                 SHARED_ROLE,
                 f"{ECR_HOST}/agents/billing:latest",
-                {"MEMORY_ID": "billing_memory-AbCdEf1234"},
+                {"MEMORY_ID": billing_memory},
             ),
             Runtime(
                 "support_agent",

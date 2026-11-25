@@ -326,6 +326,7 @@ from threatcode.models.report import (
     NotEvaluable,
     OwnNamedBy,
     OwnNamedByKind,
+    OwnNamedWith,
 )
 from threatcode.models.threat import (
     AssumptionKind,
@@ -369,7 +370,6 @@ __all__ = [
     "EntryPoint",
     "Gate",
     "GrantScope",
-    "NamedWith",
     "OpenNames",
     "Ownership",
     "Place",
@@ -853,35 +853,21 @@ def grant_scope(
 _CONTAINER_URI: Final = (OwnNamedBy(OwnNamedByKind.CONTAINER_URI),)
 
 
-class NamedWith(str, Enum):
-    """What of a node a whole value of an entry's environment equals (``StatedNames``)."""
-
-    # The name the node's ARN is built from (``access_adapters.stated_name_of``)
-    NAME = "name"
-    # The id the input states for the node as text (``access_adapters.identifier_values_of``)
-    ID = "id"
-    # The ARN the input states for the node as text
-    ARN = "arn"
-
-
 @dataclass(frozen=True)
 class Ownership:
     """What is an entry's own: the nodes (``own_targets``) and the image repositories its
     container URI names, which may be resources the input does not create.
 
     ``named_by`` says, for each node that is the entry's own only because a literal
-    value of its configuration names it, which values those are; a node the entry's
-    properties refer to has no entry, whatever else names it. ``named_with`` says, for
-    each such node and each environment variable of ``named_by``, what of the node the
-    variable's value equals: its name, its id or its ARN.
+    value of its configuration names it, which values those are, and for an environment
+    variable what of the node its value equals: its name, its id or its ARN
+    (``OwnNamedBy.holds``). A node the entry's properties refer to has no entry,
+    whatever else names it.
     """
 
     nodes: frozenset[str]
     images: tuple[adapters.ImageRepository, ...] = ()
     named_by: Mapping[str, tuple[OwnNamedBy, ...]] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
-    named_with: Mapping[str, Mapping[str, NamedWith]] = field(
         default_factory=lambda: MappingProxyType({})
     )
 
@@ -1147,12 +1133,12 @@ class StatedNames:
 
     def __init__(self, graph: InfraGraph) -> None:
         by_name: dict[str, dict[str, list[str]]] = {}
-        by_identifier: dict[str, dict[str, dict[str, NamedWith]]] = {}
+        by_identifier: dict[str, dict[str, dict[str, OwnNamedWith]]] = {}
         repositories: dict[tuple[str, ...], list[tuple[str, str, adapters.ImageRepository]]] = {}
         # For each kind, the names that the input does not state all of as text
         self._open: dict[str, OpenNames] = {}
         # The kinds with a node whose id, or whose ARN, the input does not state as text
-        self._open_identifiers: set[tuple[str, NamedWith]] = set()
+        self._open_identifiers: set[tuple[str, OwnNamedWith]] = set()
         self._asked: dict[tuple[str, str], bool] = {}
         for address, node in graph.nodes.items():
             kind = adapters.kind_of(node) or node.resource_type
@@ -1164,7 +1150,7 @@ class StatedNames:
             else:
                 self._add_open(kind, node, graph)
             for canonical, value in adapters.identifier_values_of(node):
-                what = NamedWith(canonical)
+                what = OwnNamedWith(canonical)
                 text = value.text if isinstance(value, Scalar) else None
                 if text:
                     held = by_identifier.setdefault(text, {}).setdefault(kind, {})
@@ -1226,7 +1212,7 @@ class StatedNames:
         """The nodes a whole value names (``named_with``), without what it names them by."""
         return tuple(address for address, _ in self.named_with(text))
 
-    def named_with(self, text: str) -> tuple[tuple[str, NamedWith], ...]:
+    def named_with(self, text: str) -> tuple[tuple[str, OwnNamedWith], ...]:
         """The nodes a whole value names, each with what of it the value equals.
 
         Of each kind, the one node whose stated name, or whose id or ARN stated as text,
@@ -1249,7 +1235,7 @@ class StatedNames:
             return ()
         by_name = self.by_name.get(text, {})
         by_identifier = self.by_identifier.get(text, {})
-        found: list[tuple[str, NamedWith]] = []
+        found: list[tuple[str, OwnNamedWith]] = []
         for kind in sorted(set(by_name) | set(by_identifier)):
             named = by_name.get(kind, [])
             identified = by_identifier.get(kind, {})
@@ -1258,7 +1244,7 @@ class StatedNames:
             if self.could_be_named(kind, text):
                 continue
             if named:
-                found.append((named[0], NamedWith.NAME))
+                found.append((named[0], OwnNamedWith.NAME))
                 continue
             ((address, what),) = identified.items()
             if (kind, what) in self._open_identifiers:
@@ -1310,12 +1296,11 @@ def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = 
     if names is None:
         names = StatedNames(graph)
     reasons: dict[str, list[OwnNamedBy]] = {}
-    named_with: dict[str, dict[str, NamedWith]] = {}
     for text, variables in texts.items():
         for address, what in names.named_with(text):
-            named = (OwnNamedBy(OwnNamedByKind.ENVIRONMENT_VARIABLE, name) for name in variables)
-            reasons.setdefault(address, []).extend(named)
-            named_with.setdefault(address, {}).update(dict.fromkeys(variables, what))
+            reasons.setdefault(address, []).extend(
+                OwnNamedBy(OwnNamedByKind.ENVIRONMENT_VARIABLE, name, what) for name in variables
+            )
     for image in images:
         pulled = names.pulled(image)
         if pulled is not None:
@@ -1328,14 +1313,7 @@ def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = 
     named_by = MappingProxyType(
         {address: tuple(dict.fromkeys(found)) for address, found in sorted(reasons.items())}
     )
-    with_what = MappingProxyType(
-        {
-            address: MappingProxyType(dict(sorted(named_with[address].items())))
-            for address in named_by
-            if address in named_with
-        }
-    )
-    return Ownership(frozenset(own | set(named_by)), images, named_by, with_what)
+    return Ownership(frozenset(own | set(named_by)), images, named_by)
 
 
 def own_targets(
@@ -1390,8 +1368,8 @@ def own_targets(
     Never by a substring or a prefix, and never from a value with a part the input
     does not state (a parameter, an unknown value). A literal that equals a name is
     read as naming it, even where the input meant something else by it; the blast
-    radius says which value made a target the entry's own (``Ownership.named_by``), and
-    ``Ownership.named_with`` what of the target it equals.
+    radius says which value made a target the entry's own, and what of the target it
+    equals (``Ownership.named_by``).
     ``Ownership`` adds the repositories outside the input that the URI names by a
     literal ARN.
     """

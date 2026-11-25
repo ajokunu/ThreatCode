@@ -17,20 +17,25 @@ nothing changed).
 from __future__ import annotations
 
 import copy
+import json
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from click.testing import CliRunner
 
 from tests.test_collector import snapshot_cases as cases
 from threatcode.agentcore import access_adapters
-from threatcode.agentcore.access import NamedWith, StatedNames
+from threatcode.agentcore.access import StatedNames
 from threatcode.agentcore.collector.convert import convert
+from threatcode.agentcore.collector.snapshot import dump_snapshot
+from threatcode.cli import cli
 from threatcode.engine.hybrid import HybridEngine
+from threatcode.formatters.markdown import format_markdown
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.values import Scalar
-from threatcode.models.report import OwnNamedBy, OwnNamedByKind, Reach, ThreatReport
+from threatcode.models.report import OwnNamedBy, OwnNamedByKind, OwnNamedWith, Reach, ThreatReport
 from threatcode.parsers import detect_and_parse
 from threatcode.parsers.terraform_plan import TerraformPlanParser
 
@@ -93,7 +98,11 @@ def memory_paths(report: ThreatReport) -> set[str]:
     }
 
 
-BY_MEMORY_ID = (OwnNamedBy(OwnNamedByKind.ENVIRONMENT_VARIABLE, "MEMORY_ID"),)
+def by_memory_id(what: OwnNamedWith) -> tuple[OwnNamedBy, ...]:
+    return (OwnNamedBy(OwnNamedByKind.ENVIRONMENT_VARIABLE, "MEMORY_ID", what),)
+
+
+BY_MEMORY_ID = by_memory_id(OwnNamedWith.ID)
 
 
 # -- What names the memory ---------------------------------------------------------------------
@@ -101,17 +110,21 @@ BY_MEMORY_ID = (OwnNamedBy(OwnNamedByKind.ENVIRONMENT_VARIABLE, "MEMORY_ID"),)
 
 @pytest.mark.parametrize(
     ("value", "what"),
-    [(MEMORY_ID, NamedWith.ID), (MEMORY_ARN, NamedWith.ARN), ("billing_memory", NamedWith.NAME)],
+    [
+        (MEMORY_ID, OwnNamedWith.ID),
+        (MEMORY_ARN, OwnNamedWith.ARN),
+        ("billing_memory", OwnNamedWith.NAME),
+    ],
     ids=["id", "arn", "name"],
 )
 def test_a_value_equal_to_the_memory_s_id_arn_or_name_makes_it_the_agent_s_own(
-    engine: HybridEngine, value: str, what: NamedWith
+    engine: HybridEngine, value: str, what: OwnNamedWith
 ) -> None:
     plan = with_environment(value)
     assert StatedNames(graph_of(plan)).named_with(value) == ((MEMORY, what),)
     report = scan(engine, plan)
     row = own_row(report)
-    assert (row.own, row.own_named_by) == (True, BY_MEMORY_ID)
+    assert (row.own, row.own_named_by) == (True, by_memory_id(what))
     assert memory_paths(report) == {OTHER}
 
 
@@ -211,11 +224,11 @@ def test_a_second_memory_that_could_have_the_identifier_keeps_it_from_naming(
 
 @pytest.mark.parametrize(
     ("value", "attribute", "what"),
-    [(MEMORY_ID, "arn", NamedWith.ID), (MEMORY_ARN, "id", NamedWith.ARN)],
+    [(MEMORY_ID, "arn", OwnNamedWith.ID), (MEMORY_ARN, "id", OwnNamedWith.ARN)],
     ids=["id-while-arns-are-unknown", "arn-while-ids-are-unknown"],
 )
 def test_an_unknown_identifier_of_the_other_kind_does_not_block(
-    value: str, attribute: str, what: NamedWith
+    value: str, attribute: str, what: OwnNamedWith
 ) -> None:
     """An id never holds a colon and an ARN always does: neither could be the other."""
     plan = with_environment(value)
@@ -230,7 +243,7 @@ def test_an_agent_and_another_agent_s_memory_are_never_own_by_identifier() -> No
         == ()
     )
     assert StatedNames(graph_of(plan)).named_with("support_memory-GhIjKl5678") == (
-        (OTHER, NamedWith.ID),
+        (OTHER, OwnNamedWith.ID),
     )
 
 
@@ -259,3 +272,97 @@ def test_a_plan_that_creates_its_resources_states_no_identifier_of_an_agentcore_
     assert memories
     for address in memories:
         assert not any(address in kinds.get("memory", {}) for kinds in names.by_identifier.values())
+
+
+# -- What the reach row says ------------------------------------------------------------------
+
+HOLDS_TEXT = {"id": ", which holds its id", "arn": ", which holds its ARN", None: ""}
+
+
+@pytest.mark.parametrize(
+    ("value", "holds"),
+    [(MEMORY_ID, "id"), (MEMORY_ARN, "arn"), ("billing_memory", None)],
+    ids=["id", "arn", "name"],
+)
+def test_the_reach_row_of_a_snapshot_says_what_the_value_holds(
+    tmp_path: Path, value: str, holds: str | None
+) -> None:
+    """Through a snapshot as the collector writes it: the JSON row gains ``holds`` for an
+    id or an ARN and nothing for a name, and the Markdown says it beside the variable."""
+    snapshot = cases.shared_wildcard_role(billing_memory=value).snapshot()
+    path = tmp_path / "snapshot.json"
+    path.write_bytes(dump_snapshot(snapshot))
+
+    result = CliRunner().invoke(cli, ["scan", str(path), "--no-llm", "--format", "json"])
+    assert result.exit_code in (0, 1), result.output
+    (radius,) = (r for r in json.loads(result.stdout)["agent_blast_radius"] if r["agent"] == AGENT)
+    (row,) = (
+        row
+        for row in radius["reach"]
+        if row["capability"] == "memory.read" and row["target"] == MEMORY
+    )
+    named = {"by": "environment_variable", "name": "MEMORY_ID"}
+    assert row["own"] is True
+    assert row["own_named_by"] == [named if holds is None else {**named, "holds": holds}]
+
+    result = CliRunner().invoke(cli, ["scan", str(path), "--no-llm", "--format", "markdown"])
+    assert result.exit_code in (0, 1), result.output
+    (line,) = (
+        line
+        for line in result.stdout.splitlines()
+        if "memory.read" in line and MEMORY in line and "own resource" in line
+    )
+    assert line.endswith(
+        f"| own resource, named by environment variable `MEMORY_ID`{HOLDS_TEXT[holds]} |"
+    )
+
+
+def test_markdown_escapes_the_name_of_a_variable_that_holds_an_id(engine: HybridEngine) -> None:
+    # A name AWS would refuse, which a plan can still state: escaped like the rest
+    plan = deployed()
+    change_of(plan, AGENT)["after"]["environment_variables"] = {"A|`B": MEMORY_ID}
+    text = format_markdown(scan(engine, plan))
+
+    (line,) = (
+        line
+        for line in text.splitlines()
+        if "memory.read" in line and MEMORY in line and "own resource" in line
+    )
+    assert line.endswith(
+        "| own resource, named by environment variable ``A\\|`B``, which holds its id |"
+    )
+
+
+def test_markdown_says_what_each_of_two_variables_holds(engine: HybridEngine) -> None:
+    plan = deployed()
+    change_of(plan, AGENT)["after"]["environment_variables"] = {
+        "MEMORY_ID": MEMORY_ID,
+        "MEMORY_NAME": "billing_memory",
+    }
+    report = scan(engine, plan)
+    assert own_row(report).own_named_by == (
+        OwnNamedBy(OwnNamedByKind.ENVIRONMENT_VARIABLE, "MEMORY_ID", OwnNamedWith.ID),
+        OwnNamedBy(OwnNamedByKind.ENVIRONMENT_VARIABLE, "MEMORY_NAME"),
+    )
+    (line,) = (
+        line
+        for line in format_markdown(report).splitlines()
+        if "memory.read" in line and MEMORY in line and "own resource" in line
+    )
+    assert line.endswith(
+        "| own resource, named by environment variable `MEMORY_ID`, which holds its id"
+        " and environment variable `MEMORY_NAME` |"
+    )
+
+
+def test_only_an_environment_variable_holds_an_id_or_an_arn() -> None:
+    assert OwnNamedBy(OwnNamedByKind.CONTAINER_URI).to_dict() == {"by": "container_uri"}
+    for holds in (OwnNamedWith.ID, OwnNamedWith.ARN):
+        with pytest.raises(ValueError, match="only an environment variable"):
+            OwnNamedBy(OwnNamedByKind.CONTAINER_URI, holds=holds)
+        named = OwnNamedBy(OwnNamedByKind.ENVIRONMENT_VARIABLE, "X", holds)
+        assert named.to_dict() == {"by": "environment_variable", "name": "X", "holds": holds.value}
+    assert OwnNamedBy(OwnNamedByKind.ENVIRONMENT_VARIABLE, "X").to_dict() == {
+        "by": "environment_variable",
+        "name": "X",
+    }

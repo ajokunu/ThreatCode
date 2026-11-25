@@ -225,18 +225,42 @@ class OwnNamedByKind(str, Enum):
     CONTAINER_URI = "container_uri"
 
 
+class OwnNamedWith(str, Enum):
+    """What of a target the whole value of an environment variable equals (``OwnNamedBy``)."""
+
+    # The name the target's ARN is built from
+    NAME = "name"
+    # The id the input states for the target as text, as a plan over deployed
+    # infrastructure and a snapshot of a deployed account do
+    ID = "id"
+    # The ARN the input states for the target as text
+    ARN = "arn"
+
+
 @dataclass(frozen=True)
 class OwnNamedBy:
     """One reason a target is an agent's own by a literal value: ``name`` is the name of
-    the environment variable, and empty for the container URI."""
+    the environment variable, and empty for the container URI. ``holds`` says what of the
+    target the variable's value equals: its name, its id or its ARN. A container URI names
+    a repository by its name only."""
 
     by: OwnNamedByKind
     name: str = ""
+    holds: OwnNamedWith = OwnNamedWith.NAME
+
+    def __post_init__(self) -> None:
+        if self.by is not OwnNamedByKind.ENVIRONMENT_VARIABLE and (
+            self.holds is not OwnNamedWith.NAME
+        ):
+            raise ValueError("only an environment variable names a target by its id or its ARN")
 
     def to_dict(self) -> dict[str, str]:
         found = {"by": self.by.value}
         if self.name:
             found["name"] = self.name
+        # Written only for an id or an ARN, so that a row named by a name stays as it was
+        if self.holds is not OwnNamedWith.NAME:
+            found["holds"] = self.holds.value
         return found
 
 

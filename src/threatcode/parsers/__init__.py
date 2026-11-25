@@ -273,11 +273,20 @@ def require_resources(parsed: ParsedOutput, path: str | Path) -> None:
     error. ``threatcode fs`` does not call this: in a directory walk, files without
     resources (a ``variables.tf``, an MCP config with no servers) are normal.
 
+    An input whose parser states that a read did not return its answer (a gap with
+    ``Gap.not_collected``, as a snapshot of a deployed account states one for each read
+    that was denied, throttled, failed or cut short) is not refused for holding no
+    resources: it holds none because what would have named them was not read, not
+    because there is nothing. Its scan lists each such gap as not evaluated and ends
+    as incomplete, so it cannot pass for a clean result.
+
     ``NoResourcesError`` is a ``ParseError``, so a caller that treats every parse
     failure alike needs no change, and one that wants "nothing to analyze" to pass can
     catch it by name.
     """
     if parsed.resources:
+        return
+    if any(gap.not_collected is not None for gap in parsed.gaps):
         return
     label = _FORMAT_LABELS.get(parsed.format_type) or f"'{parsed.format_type}' input"
     raise NoResourcesError(

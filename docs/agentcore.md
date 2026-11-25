@@ -229,6 +229,7 @@ No other property counts, whatever its name: not a tag or an environment variabl
 Never by a substring or a prefix, never from a parameter or a value with a part the input does not state, and never when another resource of the kind states the name or could have it.
 This holds for every kind: no recorded fact says that two resources of a kind cannot share a name, so a second bucket whose name is a parameter keeps a value from naming the first.
 The row of the blast radius says which literal made a target the agent's own: `own_named_by` in the JSON lists the environment variable by its name or the container URI, and the Markdown report says it beside "own resource".
+Where the value of the variable is the target's id or its ARN and not its name, the item also has `holds` set to `id` or `arn`, and the Markdown report says, for example, "named by environment variable `MEMORY_ID`, which holds its id".
 A target the agent's properties refer to has no such key, whatever else names it.
 
 **Confined.**
@@ -383,6 +384,7 @@ The fixture `deployed_stack` is a plan of this kind, and its path is definite in
 `agent_blast_radius` in the JSON, and "Agent blast radius" in the Markdown, hold one block per entry.
 A block has the entry and its kind, the roles it can act with, and a row of reach per capability and target: the certainty, the role that holds the grant, the number of hops, whether the target is the agent's own, and the id of the path finding if there is one.
 A row whose target is the agent's own only because a literal value names it has the key `own_named_by`, which lists the environment variable by its name or says that the container URI named it, and the Markdown report says the same beside "own resource"; the key is written only then.
+An item for a variable whose value is the target's id or its ARN has `holds` set to `id` or `arn`; an item for a value that is the target's name has no `holds`, so a row of an input that names its targets by name reads as before.
 Rows that are not findings are the inventory: they show what the agent can touch, so that a person can see the scope of each agent in one place.
 
 A block also has `set_aside` when a role it acts with holds an Allow that only a service can use (see [Certainty](#certainty)).
@@ -741,7 +743,9 @@ A read is not made when what it would carry cannot be sent safely, for example a
 `threatcode agentcore snapshot` then ends with exit code 3 and names each such call on stderr.
 A scan of the snapshot lists what it does not hold as not evaluated, with the reason `not_collected`, and ends with exit code 3 as well.
 Nothing that was not read is reported as absent: a role whose policies were not read allows what is unknown, not nothing.
-A snapshot in which every listing was denied holds no resource, and the scan of it ends with an error that says the reads did not return their answers.
+A snapshot in which every listing was denied holds no resource, because nothing was read that would have named one.
+Its scan is incomplete like any other: it lists every read that did not return its answer, reports no finding, and ends with exit code 3.
+Only a snapshot in which every read was answered and none named a resource is refused as holding nothing to analyze, as an empty template is.
 
 ### Limits of the collector
 

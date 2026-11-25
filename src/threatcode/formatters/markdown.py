@@ -9,8 +9,8 @@ returned it; a row whose finding a severity filter left out says so, and is not
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from typing import Any
+from collections.abc import Iterable, Mapping
+from typing import Any, Final
 
 from threatcode.formatters._utils import escape_md as _escape_md
 from threatcode.formatters._utils import escape_md_block, md_code_span
@@ -20,6 +20,7 @@ from threatcode.models.report import (
     AgentBlastRadius,
     NotEvaluable,
     OwnNamedByKind,
+    OwnNamedWith,
     Reach,
     ThreatReport,
 )
@@ -448,12 +449,21 @@ def _own_named_by(reach: Reach) -> str:
     """Why an own target is the agent's own, where only a literal value makes it so:
     empty for a target the agent refers to (``Reach.own_named_by``)."""
     reasons = [
-        f"environment variable {_code(named.name, in_table=True)}"
+        f"environment variable {_code(named.name, in_table=True)}{_HOLDS[named.holds]}"
         if named.by is OwnNamedByKind.ENVIRONMENT_VARIABLE
         else "the container URI"
         for named in reach.own_named_by
     ]
     return f", named by {' and '.join(reasons)}" if reasons else ""
+
+
+# What a variable that names a target by more than its name holds (``OwnNamedBy.holds``);
+# a variable that holds the target's name is said as before
+_HOLDS: Final[Mapping[OwnNamedWith, str]] = {
+    OwnNamedWith.NAME: "",
+    OwnNamedWith.ID: ", which holds its id",
+    OwnNamedWith.ARN: ", which holds its ARN",
+}
 
 
 def _not_evaluated_section(entries: list[NotEvaluable]) -> list[str]:

@@ -1019,19 +1019,64 @@ def test_a_complete_snapshot_ends_with_code_0_or_1(case: str) -> None:
     assert _scan(cases.path_of(case)).exit_code in (0, 1)
 
 
-def test_a_snapshot_in_which_every_read_was_denied_does_not_pass(tmp_path: Path) -> None:
+EVERY_ROLE = "(every role of the input)"
+
+
+def _every_listing_denied() -> Snapshot:
     snapshot = cases.build("deployed_stack")
     calls = tuple(
         call.model_copy(update={"result": Denied(outcome="denied", code="AccessDenied")})
         for call in snapshot.calls
         if (call.service, call.operation) in ROOT_CALLS
     )
+    return snapshot.model_copy(update={"calls": calls})
+
+
+@pytest.mark.parametrize("output_format", ["json", "markdown", "sarif"])
+def test_a_snapshot_in_which_every_read_was_denied_is_an_incomplete_scan(
+    tmp_path: Path, output_format: str
+) -> None:
+    """It holds no resource because nothing was read, not because the account is empty:
+    it is scanned, lists every read that did not return its answer, reports nothing, and
+    ends as incomplete."""
+    snapshot = _every_listing_denied()
     path = tmp_path / "denied.json"
-    path.write_bytes(dump_snapshot(snapshot.model_copy(update={"calls": calls})))
+    path.write_bytes(dump_snapshot(snapshot))
+    gaps = convert(snapshot).gaps
+    assert len(gaps) == len(ROOT_CALLS)
+    result = CliRunner().invoke(cli, ["scan", str(path), "--no-llm", "--format", output_format])
+    assert result.exit_code == EXIT_INCOMPLETE_SCAN, result.output
+    assert "holds no resource" not in result.output
+    assert "did not return their answers" not in result.output
+    if output_format != "json":
+        return
+    report = json.loads(result.stdout)
+    assert report["threats"] == [] and report["scanned_resources"] == 0
+    assert "agent_blast_radius" not in report or report["agent_blast_radius"] == []
+    listed = {(item["address"], item["reason"], item["detail"]) for item in report["not_evaluable"]}
+    # A gap about every role has no subject, and the report names it so
+    assert listed == {
+        (gap.not_collected.subject or EVERY_ROLE, NOT_COLLECTED, gap.not_collected.detail)
+        for gap in gaps
+        if gap.not_collected is not None
+    }
+    assert EVERY_ROLE in {address for address, _reason, _detail in listed}
+
+
+def test_a_complete_snapshot_of_an_empty_account_is_refused(tmp_path: Path) -> None:
+    """Every read answered and none named a resource: nothing to scan, as for any other
+    input that holds no resources (``parsers.require_resources``)."""
+    recorder = cases.Recorder()
+    cases.record_iam(recorder, [])
+    snapshot = cases.complete(recorder).snapshot()
+    assert snapshot.complete and convert(snapshot).gaps == ()
+    path = tmp_path / "empty.json"
+    path.write_bytes(dump_snapshot(snapshot))
     result = _scan(path)
-    assert result.exit_code != 0
-    assert "did not return their answers" in result.output
-    assert "holds no resources, so there is nothing to analyze" not in result.output
+    assert result.exit_code == 1
+    assert "empty.json was recognized as an AgentCore snapshot but holds no resources" in (
+        result.output
+    )
 
 
 # -- The links a plan binds only through configuration ------------------------------------------

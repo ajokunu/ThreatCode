@@ -11,7 +11,9 @@ plan (``threatcode.agentcore.collector.convert``), hands that plan to
   plan dialect;
 - adds the gaps of what the snapshot does not hold (a read that was denied, throttled,
   failed or cut short), so that the report lists each with
-  ``NotEvaluableReason.NOT_COLLECTED`` and the scan ends with code 3;
+  ``NotEvaluableReason.NOT_COLLECTED`` and the scan ends with code 3. A snapshot in
+  which every listing was denied holds no resource and is scanned all the same: its
+  gaps are what keeps ``require_resources`` from refusing it;
 - records under ``metadata["agentcore_snapshot"]`` what was collected: the Region, the
   partition, the collection time and whether account ids were replaced.
 
@@ -54,15 +56,6 @@ class AgentCoreSnapshotParser(BaseParser):
             raise ParseError(
                 f"the AgentCore snapshot cannot be converted ({type(error).__name__})"
             ) from None
-        if not converted.plan_has_resources and converted.gaps:
-            # Nothing to scan because nothing was read: not an empty account
-            first = converted.gaps[0].not_collected
-            because = first.because if first is not None else converted.gaps[0].reason.value
-            raise ParseError(
-                "the AgentCore snapshot holds no resource, because the reads that list them "
-                f"did not return their answers ({len(converted.gaps)} in all; the first: "
-                f"{because})"
-            )
         parsed = TerraformPlanParser().parse(converted.plan, source_path=source_path)
         parsed.format_type = FORMAT_TYPE
         parsed.gaps.extend(converted.gaps)
