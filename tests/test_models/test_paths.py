@@ -809,6 +809,7 @@ class TestReasonClasses:
         NotEvaluableReason.EVALUATION_LIMIT,
         NotEvaluableReason.ANALYSIS_ERROR,
         NotEvaluableReason.POLICY_UNREADABLE,
+        NotEvaluableReason.NOT_COLLECTED,
     }
     OUTSIDE_THE_INPUT = {
         NotEvaluableReason.REWRITTEN_BY_TRANSFORM,
