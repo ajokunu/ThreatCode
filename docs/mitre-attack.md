@@ -42,7 +42,7 @@ metadata:
 **2. Trust boundary crossing detection** — Boundary crossing findings get default techniques T1040 (Network Sniffing) and T1557 (Adversary-in-the-Middle).
 
 **3. Attack path findings** - A path or a role finding takes its techniques from the capability it reports, which the capability catalog (`agentcore/capabilities.py`) lists with the capability.
-`secrets.read` carries T1555.006, `memory.read` T1213, `runtime.exec` T1651 and T1552.005, and the four ways to create a resource that runs as a role of the caller's choosing carry T1548.005 and T1098.003.
+`secrets.read` carries T1555.006, `memory.read` T1213, `runtime.exec` T1651 and T1552.005, and the four ways to create a resource that runs as a role the cited `iam:PassRole` grant lets the caller pass carry T1548.005 and T1098.003.
 
 **4. LLM-generated threats** - The LLM is prompted to return MITRE technique IDs. All IDs are validated against `TECHNIQUE_DB` and `TACTIC_DB` before being included in findings - invalid IDs are rejected.
 

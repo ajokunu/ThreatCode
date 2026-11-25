@@ -643,8 +643,8 @@ class Capability(Protocol):
 
         Most capabilities have one way, and many an empty one. A capability that is
         one thing done several ways (create a runtime, a harness, a code interpreter or
-        a browser that runs as a role of the caller's choosing) has one set per way and
-        holds when one of them does; the surest is the one cited.
+        a browser that runs as a role the cited iam:PassRole grant lets the caller pass)
+        has one set per way and holds when one of them does; the surest is the one cited.
         """
         ...
 
