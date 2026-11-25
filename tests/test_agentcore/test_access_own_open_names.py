@@ -15,6 +15,14 @@ adding a path finding to an agent's own memory (stream ACCESS-11, item 11-3). Pa
 cap a name is now compared as within it (``access._could_spell``): the comparison is
 shown to give the answers of ``texts_equal`` within the cap, and over it the answers
 that padding names and values with text no name holds keeps from changing.
+
+Review 14, item 14-2: finding the candidates slid one window per distinct piece length
+over the value, so a value of 1 MB and a few dozen names stalled a scan for minutes. A
+value over the cap now names no resource (``access_adapters.can_name_a_resource``,
+``StatedNames.named``, ``StatedNames.pulled``) and slides no window in the index, and a
+name is filed under at most ``access.FILED_PIECE_LENGTH`` characters of its longest
+known piece; the answers within the cap stay those of comparing with every name, here
+for names with pieces longer than that as well.
 """
 
 from __future__ import annotations
@@ -27,14 +35,26 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from tests.test_agentcore.test_access_findings import template
-from tests.test_agentcore.test_access_own_literal import READ, agent, named_memory, path_targets
+from tests.test_agentcore.test_access_findings import repository, template
+from tests.test_agentcore.test_access_own_literal import (
+    PULL_ANY,
+    READ,
+    agent,
+    named_memory,
+    path_targets,
+)
 from tests.test_agentcore.test_access_own_literal import scan as scan_input
 from tests.test_agentcore.test_access_own_scaling import agents, shared_ends
 from tests.test_agentcore.test_access_own_unknown_names import two_memories
 from tests.test_agentcore.test_normalize_support import FIXTURES, NAMES
-from threatcode.agentcore import access
-from threatcode.agentcore.access import OpenNames, StatedNames, _could_spell, name_could_be
+from threatcode.agentcore import access, access_adapters
+from threatcode.agentcore.access import (
+    FILED_PIECE_LENGTH,
+    OpenNames,
+    StatedNames,
+    _could_spell,
+    name_could_be,
+)
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.iam.match import MatchLimitError, Tri, texts_equal
 from threatcode.iam.policy import MAX_PATTERN_LENGTH, Known, PolicyValue, Unresolved
@@ -60,6 +80,19 @@ def matched(form: PolicyValue, text: str) -> bool:
         return True
 
 
+def count_windows(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Count the windows ``OpenNames.candidates`` slides over values, from now on."""
+    windows = [0]
+    pieces = access._pieces
+
+    def counting(text: str, length: int) -> dict[str, None]:
+        windows[0] += len(text) - length + 1
+        return pieces(text, length)
+
+    monkeypatch.setattr(access, "_pieces", counting)
+    return windows
+
+
 def index_off(names: OpenNames, text: str) -> list[PolicyValue]:
     """``OpenNames.candidates`` with the index switched off: every name."""
     return list(names.every_name)
@@ -68,17 +101,27 @@ def index_off(names: OpenNames, text: str) -> list[PolicyValue]:
 # -- Generated names and values -----------------------------------------------------------------
 
 known = st.text(ALPHABET, min_size=1, max_size=4).map(Known)
+# Known text longer than the part of a piece a name is filed under
+long_known = st.text(
+    ALPHABET, min_size=FILED_PIECE_LENGTH - 2, max_size=FILED_PIECE_LENGTH + 6
+).map(Known)
 unresolved = st.builds(
     Unresolved,
     ref=st.sampled_from(["", "P", "Q", "AWS::StackName"]),
     colons=st.sampled_from([None, 0, 1]),
     literal=st.booleans(),
 )
-forms = (
-    st.lists(st.one_of(known, unresolved), min_size=1, max_size=6)
-    .map(lambda segments: PolicyValue(tuple(segments)))
-    .filter(lambda form: any(isinstance(part, Known) for part in form.segments))
-)
+
+
+def forms_of(known_text: st.SearchStrategy[Known]) -> st.SearchStrategy[PolicyValue]:
+    return (
+        st.lists(st.one_of(known_text, unresolved), min_size=1, max_size=6)
+        .map(lambda segments: PolicyValue(tuple(segments)))
+        .filter(lambda form: any(isinstance(part, Known) for part in form.segments))
+    )
+
+
+forms = forms_of(known)
 
 
 @st.composite
@@ -111,8 +154,10 @@ def value_for(draw: st.DrawFn, form: PolicyValue) -> str:
 
 
 @st.composite
-def names_and_values(draw: st.DrawFn) -> tuple[list[PolicyValue], list[str]]:
-    names = draw(st.lists(forms, min_size=1, max_size=6))
+def names_and_values(
+    draw: st.DrawFn, of: st.SearchStrategy[PolicyValue] = forms
+) -> tuple[list[PolicyValue], list[str]]:
+    names = draw(st.lists(of, min_size=1, max_size=6))
     values = [draw(value_for(draw(st.sampled_from(names)))) for _ in range(4)]
     values += draw(st.lists(st.text(ALPHABET, max_size=8), max_size=2))
     return names, values
@@ -131,6 +176,23 @@ class TestTheIndexGivesTheAnswerOfEveryName:
 
         for text in values:
             assert indexed.could_be(text) is every_name(indexed, text), (names, text)
+
+    @settings(max_examples=300, deadline=None)
+    @given(names_and_values(forms_of(st.one_of(known, long_known))))
+    def test_over_names_with_pieces_longer_than_the_filed_part(
+        self, drawn: tuple[list[PolicyValue], list[str]]
+    ) -> None:
+        names, values = drawn
+        indexed = OpenNames()
+        for form in names:
+            indexed.add(form)
+
+        for text in values:
+            assert indexed.could_be(text) is every_name(indexed, text), (names, text)
+            kept = indexed.candidates(text)
+            for form in indexed.every_name:
+                if form not in kept:
+                    assert texts_equal(form, text) is Tri.NO, (form, text)
 
     @settings(max_examples=200, deadline=None)
     @given(names_and_values())
@@ -293,6 +355,35 @@ class TestTheCaps:
     def test_a_value_over_the_cap_is_no_name_of_a_kind_without_one(self) -> None:
         assert OpenNames().could_be("z" * (MAX_PATTERN_LENGTH + 1)) is False
 
+    def test_a_value_of_a_megabyte_slides_no_window(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Review 14, item 14-2: it is compared with every name, as the matcher decides."""
+        windows = count_windows(monkeypatch)
+        indexed = OpenNames()
+        names = [
+            PolicyValue((Unresolved(ref="P"), Known("k" * length + "-"), Unresolved(ref="Q")))
+            for length in range(1, 41)
+        ]
+        for form in names:
+            indexed.add(form)
+        megabyte = "a" * 1_000_000
+
+        assert indexed.candidates(megabyte) == names
+        assert indexed.could_be(megabyte) is every_name(indexed, megabyte) is False
+        hit = megabyte + "k-"
+        assert indexed.could_be(hit) is every_name(indexed, hit) is True
+        assert windows == [0]
+
+    def test_a_name_is_filed_under_at_most_the_first_characters_of_its_piece(self) -> None:
+        indexed = OpenNames()
+        piece = ("abcdefghijklmnopqrstuvwxyz" * 2)[:50]
+        form = PolicyValue((Unresolved(ref="P"), Known(piece), Unresolved(ref="Q")))
+        indexed.add(form)
+
+        assert indexed.candidates("x" + piece[:FILED_PIECE_LENGTH] + "y") == [form]
+        assert indexed.could_be("x" + piece[:FILED_PIECE_LENGTH] + "y") is False
+        assert indexed.could_be("x" + piece + "y") is True
+        assert indexed.candidates("x" + piece[1:] + "y") == []
+
     def test_a_name_at_the_cap_is_still_compared(self) -> None:
         indexed = OpenNames()
         indexed.add(PolicyValue((Known("q" * (MAX_PATTERN_LENGTH - 1)), Unresolved(ref="P"))))
@@ -311,11 +402,13 @@ class TestPastTheCapThroughTheEngine:
 
         assert "Notes" not in path_targets(scan_input(engine, data), "memory.read")
 
-    @pytest.mark.parametrize(("start", "found"), [("concierge_", True), ("zoncierge_", False)])
-    def test_a_second_name_over_the_cap_and_a_value_over_it(
-        self, engine: HybridEngine, start: str, found: bool
+    @pytest.mark.parametrize("start", ["concierge_", "zoncierge_"])
+    def test_a_value_over_the_cap_names_nothing_whatever_the_second_name(
+        self, engine: HybridEngine, start: str
     ) -> None:
-        """The agent's own memory has a name over the cap too, and so has the value."""
+        """The agent's own memory has a name over the cap too, and so has the value: no
+        AWS resource name is that long, so the value names nothing (review 14, item 14-2),
+        where before only a second name that could be it kept the path."""
         data = two_memories({"Fn::Sub": start + "q" * MAX_PATTERN_LENGTH + "${MemoryName}"})
         long = "concierge_" + "q" * MAX_PATTERN_LENGTH + "notes"
         data["Resources"]["Notes"]["Properties"]["Name"] = long
@@ -327,21 +420,48 @@ class TestPastTheCapThroughTheEngine:
                 changed += 1
 
         assert changed == 1
-        assert ("Notes" in path_targets(scan_input(engine, data), "memory.read")) is found
+        assert "Notes" in path_targets(scan_input(engine, data), "memory.read")
 
-    @pytest.mark.parametrize(("start", "found"), [("x", True), ("y", False)])
-    def test_a_value_over_the_cap(self, engine: HybridEngine, start: str, found: bool) -> None:
-        long = start + "n" * MAX_PATTERN_LENGTH
+    @pytest.mark.parametrize(
+        ("value", "found"),
+        [
+            pytest.param("y" + "n" * MAX_PATTERN_LENGTH, True, id="over the cap"),
+            pytest.param("y" + "n" * (MAX_PATTERN_LENGTH - 1), False, id="at the cap"),
+            pytest.param(
+                "x" + "n" * (MAX_PATTERN_LENGTH - 1), True, id="at the cap, another may be it"
+            ),
+        ],
+    )
+    def test_a_value_over_the_cap(self, engine: HybridEngine, value: str, found: bool) -> None:
         other = named_memory("placeholder")
         other["Properties"]["Name"] = {"Fn::Sub": "x${MemoryName}"}
         data = template(
-            Notes=named_memory(long),
+            Notes=named_memory(value),
             Other=other,
-            **agent("runtime", READ, environment={"MEMORY_NAME": long}),
+            **agent("runtime", READ, environment={"MEMORY_NAME": value}),
         )
         data["Parameters"] = {"MemoryName": {"Type": "String", "Default": "archive"}}
 
         assert ("Notes" in path_targets(scan_input(engine, data), "memory.read")) is found
+
+    @pytest.mark.parametrize(
+        ("length", "pulled"),
+        [
+            pytest.param(MAX_PATTERN_LENGTH + 1, None, id="over the cap"),
+            pytest.param(MAX_PATTERN_LENGTH, "Images", id="at the cap"),
+        ],
+    )
+    def test_a_repository_name_over_the_cap_is_pulled_from_by_no_uri(
+        self, length: int, pulled: str | None
+    ) -> None:
+        """The policy evaluation stops at such a name, so the stated names are asked."""
+        name = "r" * length
+        uri = f"123456789012.dkr.ecr.us-east-1.amazonaws.com/{name}:latest"
+        data = template(Images=repository(name), **agent("runtime", PULL_ANY, uri=uri))
+        graph = InfraGraph.from_parsed(CloudFormationParser().parse(data))
+        (image,) = access_adapters.container_repositories(graph.nodes["Agent"], graph)
+
+        assert StatedNames(graph).pulled(image) == pulled
 
 
 # -- Whole scans with the index switched off ----------------------------------------------------

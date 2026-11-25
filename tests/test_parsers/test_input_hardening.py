@@ -2,7 +2,7 @@
 
 Covers CloudFormation short-form tags end to end, hostile YAML and JSON, the CDK-shaped
 CloudFormation detection, inputs without resources, Terraform state, and recognized
-inputs whose parser fails. The unit tests of the loader are in ``test_loading.py``.
+inputs whose parser or detector fails. The unit tests of the loader are in ``test_loading.py``.
 """
 
 from __future__ import annotations
@@ -1366,7 +1366,7 @@ class TestInputThatCannotBeLoaded:
             detect_and_parse(_write(tmp_path / "x.json", "{,}"))
         assert excinfo.value.looks_like is None
 
-    def test_failing_text_detector_is_skipped(
+    def test_failing_text_detector_gives_way_to_one_that_claims(
         self, tmp_path: Path, custom_parsers: list[str]
     ) -> None:
         def broken(path: Path, content: str) -> bool:
@@ -1546,15 +1546,203 @@ class TestRecognizedButUnparseable:
         assert "all.widgets was recognized but could not be parsed" in str(excinfo.value)
         assert "unreadable (MalformedInputError: Invalid YAML" in str(excinfo.value)
 
-    def test_failing_detector_does_not_make_the_file_recognized(
-        self, tmp_path: Path, custom_parsers: list[str]
-    ) -> None:
-        def broken_detector(path: Path, content: str, data: Any) -> bool:
-            raise RuntimeError("detector broke")
 
+def _broken_detector(path: Path, content: str, data: Any) -> bool:
+    raise RuntimeError("detector broke")
+
+
+def _broken_text_detector(path: Path, content: str) -> bool:
+    raise RuntimeError("text detector broke")
+
+
+BROKEN = "broken_detector (its detector raised RuntimeError: detector broke)"
+
+
+class TestADetectorThatRaises:
+    """Review 14, item 14-3: an exception from a detector was logged and the parser
+    skipped, so a file no other parser claimed ended as an unsupported format, which
+    ``threatcode fs`` passes over as unrelated, and a file that should have been
+    analyzed was reported as clean. Such a detector is now a failure of its parser for
+    the file, recorded as a parser that raises is."""
+
+    def register(self, custom_parsers: list[str], **more: Any) -> None:
         custom_parsers.append("broken_detector")
         register_parser(
-            name="broken_detector", detector=broken_detector, factory=_WorkingParser, priority=1
+            name="broken_detector",
+            detector=_broken_detector,
+            factory=_WorkingParser,
+            extensions={".json"},
+            priority=1,
+            **more,
         )
+
+    def test_the_scan_of_the_file_fails_with_its_reason(
+        self, tmp_path: Path, custom_parsers: list[str], run_cli: Any
+    ) -> None:
+        self.register(custom_parsers)
+        notes = _write(tmp_path / "notes.json", {"note": "nothing known"})
+
+        with pytest.raises(ParseError) as excinfo:
+            detect_and_parse(notes)
+        assert type(excinfo.value) is ParseError
+        assert "notes.json could not be analyzed" in str(excinfo.value)
+        assert BROKEN in str(excinfo.value)
+
+        code, stdout, stderr = run_cli("scan", str(notes), "--no-llm")
+        assert code == 1 and BROKEN in stderr
+        assert '"threats"' not in stdout
+
+    def test_threatcode_fs_lists_the_file_among_those_it_could_not_analyze(
+        self, tmp_path: Path, custom_parsers: list[str]
+    ) -> None:
+        self.register(custom_parsers)
+        _write(tmp_path / "notes.json", {"note": "nothing known"})
+
+        misconfig = scan_filesystem(tmp_path, scanners=("misconfig",))["misconfig"]
+
+        assert [Path(f["source_file"]).name for f in misconfig["failed_files"]] == ["notes.json"]
+        assert BROKEN in misconfig["failed_files"][0]["error"]
+
+    def test_without_it_the_file_is_unrelated(self, tmp_path: Path) -> None:
+        """The control: the same file is no input ThreatCode reads."""
+        notes = _write(tmp_path / "notes.json", {"note": "nothing known"})
+
         with pytest.raises(UnsupportedFormatError, match="Cannot detect format"):
-            detect_and_parse(_write(tmp_path / "notes.json", {"note": "nothing known"}))
+            detect_and_parse(notes)
+        misconfig = scan_filesystem(tmp_path, scanners=("misconfig",))["misconfig"]
+        assert misconfig["failed_files"] == []
+
+    def test_another_parser_that_claims_the_file_still_parses_it(
+        self, tmp_path: Path, custom_parsers: list[str]
+    ) -> None:
+        self.register(custom_parsers)
+
+        parsed = detect_and_parse(_write(tmp_path / "template.json", BUCKET_JSON))
+
+        assert parsed.format_type == "cloudformation"
+
+    def test_the_parser_failures_are_listed_beside_it(
+        self, tmp_path: Path, custom_parsers: list[str]
+    ) -> None:
+        self.register(custom_parsers)
+        template = _write(
+            tmp_path / "template.json",
+            {"AWSTemplateFormatVersion": "2010-09-09", "Resources": ["not", "a", "mapping"]},
+        )
+
+        with pytest.raises(ParseError) as excinfo:
+            detect_and_parse(template)
+        message = str(excinfo.value)
+        assert "template.json was recognized but could not be parsed" in message
+        assert BROKEN in message and "cloudformation (AttributeError" in message
+
+    def test_a_text_detector_that_raises_claims_what_no_other_claims(
+        self, tmp_path: Path, custom_parsers: list[str]
+    ) -> None:
+        self.register(custom_parsers, text_detector=_broken_text_detector)
+        unloadable = _write(tmp_path / "notes.json", '{"note": [1,]}')
+
+        with pytest.raises(MalformedInputError) as excinfo:
+            detect_and_parse(unloadable)
+        assert excinfo.value.looks_like == "broken_detector"
+        misconfig = scan_filesystem(tmp_path, scanners=("misconfig",))["misconfig"]
+        assert [Path(f["source_file"]).name for f in misconfig["failed_files"]] == ["notes.json"]
+
+
+# Top-level shapes a loaded JSON or YAML file can have, and shapes inside a mapping that
+# a detector may read, none of them any parser's input
+ODD_SHAPES: list[Any] = [
+    None,
+    "text",
+    "",
+    0,
+    3.5,
+    True,
+    [],
+    [None],
+    [1, "a"],
+    [[]],
+    [{}],
+    [{"apiVersion": 1, "kind": None}],
+    {},
+    {1: "a"},
+    {None: 1},
+    {True: {}},
+    {1.5: None},
+    {"Resources": None},
+    {"Resources": [1]},
+    {"Resources": "x"},
+    {"Resources": {"A": None}},
+    {"Resources": {1: {"Type": 3}}},
+    {"Resources": {"A": {"Type": None}}},
+    {"AWSTemplateFormatVersion": None},
+    {"mcpServers": None},
+    {"mcpServers": []},
+    {"servers": [1]},
+    {"servers": {"a": None}},
+    {"servers": {1: []}},
+    {"projects": {"x": None}},
+    {"projects": [1]},
+    {"values": None, "format_version": 3},
+    {"values": {"root_module": None}, "format_version": "1"},
+    {"version": True, "serial": 1.0, "lineage": None, "resources": None},
+    {"planned_values": None},
+    {"format_version": None},
+    {"apiVersion": None, "kind": None},
+    {"apiVersion": [], "name": None},
+]
+# Names that each detector looks for, and names no detector looks for
+ODD_NAMES = [
+    "template.json",
+    "stack.yaml",
+    "stack.yml",
+    "mcp.json",
+    ".mcp.json",
+    ".claude.json",
+    "claude_desktop_config.json",
+    "Chart.yaml",
+    "terraform.tfstate",
+    "terraform.tfstate.backup",
+    "package-lock.json",
+    "requirements.txt",
+    "Dockerfile",
+    "main.tf",
+    "notes.txt",
+]
+ODD_TEXTS = ["", "\x00\xff", "{}", '"planned_values":', "Resources:\n  Type: AWS::S3::Bucket"]
+
+
+class TestEveryRealDetectorAnswers:
+    """No detector of ThreatCode raises on a shape that is not its own, so the rule above
+    lists no unrelated file."""
+
+    def test_on_every_odd_shape(self) -> None:
+        for entry in list(_REGISTRY):
+            for name in ODD_NAMES:
+                for data in ODD_SHAPES:
+                    for text in ODD_TEXTS:
+                        answer = entry.detector(Path(name), text, data)
+                        assert isinstance(answer, bool), (entry.name, name, data)
+
+    def test_every_text_detector_on_odd_text(self) -> None:
+        for entry in list(_REGISTRY):
+            if entry.text_detector is None:
+                continue
+            for name in ODD_NAMES:
+                for text in [*ODD_TEXTS, "a" * 10_000, "\n".join(["x:"] * 1_000)]:
+                    answer = entry.text_detector(Path(name), text)
+                    assert isinstance(answer, bool), (entry.name, name, text[:20])
+
+    def test_the_registry_is_the_one_shipped(self) -> None:
+        """The control: the tests above see every built-in detector."""
+        assert {entry.name for entry in _REGISTRY} >= {
+            "lockfile",
+            "helm",
+            "terraform_state",
+            "terraform_plan",
+            "mcp_config",
+            "cloudformation",
+            "kubernetes",
+            "dockerfile",
+            "terraform_hcl",
+        }

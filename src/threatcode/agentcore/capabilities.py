@@ -212,9 +212,9 @@ class DenyStops(str, Enum):
     """Every request of the counted action it applies to."""
     UNVERSIONED_OBJECTS = "unversioned-objects"
     """A delete of an object in a bucket that has never been versioned: AWS's sentence
-    is about unversioned objects. On any other bucket, and on one the input does not
-    show to be unversioned, a Deny that applies makes the action conditional, under
-    ``FurtherAction.versioned``."""
+    is about unversioned objects. No input shows that a bucket has never been
+    versioned, so a Deny that applies makes the action conditional, under
+    ``FurtherAction.versioned``, and never takes it away."""
 
 
 @dataclass(frozen=True)
@@ -262,8 +262,7 @@ class FurtherAction:
     @property
     def versioned(self) -> Assumed:
         """For a deny-only entry that stops ``UNVERSIONED_OBJECTS``: the open point a call
-        rests on where a Deny of ``further`` applies and the bucket is not shown to be
-        unversioned."""
+        rests on where a Deny of ``further`` applies: the bucket may be versioned."""
         return _VERSIONED[self.further]
 
 
@@ -361,8 +360,8 @@ _S3_DELETE_VERSION_CAVEAT = (
     "is not asked to hold it, because a delete that names no version needs "
     "s3:DeleteObject alone, but a Deny of it is asked of the role's policies, its "
     "permissions boundary and the bucket policy, because an explicit Deny of it makes "
-    "deletes of unversioned objects fail; on a bucket the input does not show to be "
-    f"unversioned such a Deny makes the delete conditional (fact {_S3_DELETE})."
+    "deletes of unversioned objects fail; as no input shows that a bucket has never "
+    f"been versioned, such a Deny makes the delete conditional (fact {_S3_DELETE})."
 )
 _OBJECT_LAMBDA_CAVEAT = (
     "The service reference also lists the s3-object-lambda action of the same name for "
@@ -605,8 +604,8 @@ _VERSIONED: Mapping[str, Assumed] = MappingProxyType(
             f"versioned-bucket-{item.further.replace(':', '-').lower()}",
             f"A Deny of {item.further} that applies does not stop the call. AWS's "
             f"documentation says that an explicit Deny of {item.further} in a bucket policy "
-            "makes deletes of unversioned objects fail, and the input does not show that "
-            "the bucket has never been versioned.",
+            "makes deletes of unversioned objects fail, and no input shows that a bucket "
+            "has never been versioned.",
             (item.fact,),
         )
         for item in FURTHER_ACTIONS

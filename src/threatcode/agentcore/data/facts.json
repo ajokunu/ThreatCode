@@ -2217,7 +2217,7 @@
      "checked": "2026-11-24"
     }
    ],
-   "note": "s3:DeleteObjectVersion is a further action of the third kind (capabilities.FurtherKind.DENY_ONLY): the role is not asked to hold it, and whether an explicit Deny of it applies is asked of the role's policies, its permissions boundary and the bucket policy. AWS's note shows that S3 checks s3:DeleteObjectVersion on a delete that names no version, and such a check is evaluated against every policy that applies to the request; the note names the bucket policy. It speaks of unversioned objects only, so a Deny that applies for certain takes the delete away only on a bucket the input shows to have never been versioned; on any other bucket the delete is conditional, under the open point versioned-bucket-s3-deleteobjectversion.",
+   "note": "s3:DeleteObjectVersion is a further action of the third kind (capabilities.FurtherKind.DENY_ONLY): the role is not asked to hold it, and whether an explicit Deny of it applies is asked of the role's policies, its permissions boundary and the bucket policy. AWS's note shows that S3 checks s3:DeleteObjectVersion on a delete that names no version, and such a check is evaluated against every policy that applies to the request; the note names the bucket policy. It speaks of unversioned objects only, and no input shows that a bucket has never been versioned: a template states what is to be deployed, not the bucket's history, and versioning can be switched on outside it. A Deny that applies for certain therefore makes the delete conditional, under the open point versioned-bucket-s3-deleteobjectversion, and never takes it away.",
    "checks": [
     {
      "kind": "iam-operation",
@@ -2235,25 +2235,6 @@
      ]
     }
    ]
-  },
-  {
-   "id": "aws.s3.object-lock-needs-versioning",
-   "claim": "Object Lock works only in a bucket that has S3 Versioning enabled, so a bucket with Object Lock enabled is versioned.",
-   "status": "verified",
-   "source": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html",
-   "evidence": "section Locking objects with Object Lock: \"Object Lock works only in buckets that have S3 Versioning enabled.\"",
-   "checked": "2026-11-24",
-   "used_by": [
-    "access_reach: a bucket with Object Lock is not shown to be unversioned (_shows_unversioned), so a Deny of s3:DeleteObjectVersion leaves its delete conditional, under the open point versioned-bucket-s3-deleteobjectversion"
-   ],
-   "references": [
-    {
-     "source": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-managing.html",
-     "evidence": "section Object Lock considerations, Important: \"After you enable Object Lock on a bucket, you can't disable Object Lock or suspend versioning for that bucket.\"",
-     "checked": "2026-11-24"
-    }
-   ],
-   "note": "Object Lock is stated on the bucket (CloudFormation's ObjectLockEnabled and ObjectLockConfiguration, Terraform's object_lock_enabled and object_lock_configuration) or by Terraform's separate aws_s3_bucket_object_lock_configuration. No page read for the project says whether a replication rule needs a versioned bucket; a replication rule in the input keeps every bucket from being shown unversioned all the same, because that is the cautious reading."
   },
   {
    "id": "iam.s3-object-lambda.access-points",

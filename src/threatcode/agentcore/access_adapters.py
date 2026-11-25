@@ -42,7 +42,7 @@ from threatcode.iam import assembly as iam_assembly
 from threatcode.iam import identity
 from threatcode.iam import roles as iam_roles
 from threatcode.iam.evaluate import Binding
-from threatcode.iam.policy import Known, PolicyValue, Segment, Unresolved
+from threatcode.iam.policy import MAX_PATTERN_LENGTH, Known, PolicyValue, Segment, Unresolved
 from threatcode.iam.roles import RoleAssembly, RolePolicy, ValuePosition
 from threatcode.ir import values as ir
 from threatcode.models.threat import AssumptionKind, PathAssumption
@@ -1753,14 +1753,18 @@ def _entry_configuration(node: InfraNode, graph: InfraGraph) -> EntryConfigurati
 
 
 # A value that names no resource, whatever the input holds: a switch or an empty
-# setting (compared in lower case), and a number (``_NUMBER``)
+# setting (compared in lower case), a number (``_NUMBER``), and a value over the length
+# cap of the matcher, as no AWS resource name is that long
 NEVER_A_NAME: Final = frozenset({"true", "false", "yes", "no", "on", "off", "null", "none"})
 _NUMBER: Final = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
 
 def can_name_a_resource(text: str) -> bool:
-    """Whether a literal value may be the name of a resource: not empty, no number, and
-    none of the words of ``NEVER_A_NAME`` in any letter case."""
+    """Whether a literal value may be the name of a resource: not empty, no number, none
+    of the words of ``NEVER_A_NAME`` in any letter case, and not longer than
+    ``MAX_PATTERN_LENGTH`` characters, longer than any AWS resource name."""
+    if len(text) > MAX_PATTERN_LENGTH:
+        return False
     if not text.strip() or _NUMBER.fullmatch(text.strip()):
         return False
     return text.strip().lower() not in NEVER_A_NAME

@@ -835,12 +835,15 @@ class TestADeleteThatNamesNoVersion:
         assert found["Data"].metadata["certainty"] == "definite"
         assert cited(found["Data"]) == [DELETE]
 
-    def test_a_bucket_policy_that_denies_it_to_everyone_leaves_no_delete(
+    def test_a_bucket_policy_that_denies_it_to_everyone_leaves_the_delete_conditional(
         self, engine: HybridEngine
     ) -> None:
+        """No input shows that a bucket has never been versioned (review 14, item 14-1)."""
         data = with_bucket_policy(data_stack(allow(DELETE, S3)), DENY_VERSION_TO_EVERYONE)
+        threat = writes(scan(engine, data))["Data"]
 
-        assert "Data" not in writes(scan(engine, data))
+        assert threat.metadata["certainty"] == "conditional"
+        assert open_points(threat) == ["DataPolicy#PolicyDocument.Statement.0", VERSIONED, NO_DENY]
 
     def test_the_put_still_writes_behind_that_bucket_policy(self, engine: HybridEngine) -> None:
         data = with_bucket_policy(
@@ -868,8 +871,11 @@ class TestADeleteThatNamesNoVersion:
             data_stack(allow(DELETE, S3), deny(DELETE_VERSION, S3, Condition=WITHOUT_MFA)),
             DENY_VERSION_TO_EVERYONE,
         )
+        threat = writes(scan(engine, data))["Data"]
 
-        assert "Data" not in writes(scan(engine, data))
+        # The bucket policy's Deny, which applies for certain, is the one cited
+        assert threat.metadata["certainty"] == "conditional"
+        assert open_points(threat) == ["DataPolicy#PolicyDocument.Statement.0", VERSIONED, NO_DENY]
 
     def test_a_bucket_policy_deny_of_something_else_changes_nothing(
         self, engine: HybridEngine
@@ -883,18 +889,19 @@ class TestADeleteThatNamesNoVersion:
         assert open_points(threat) == []
 
     @pytest.mark.parametrize("denied", [DELETE_VERSION, "s3:Delete*Version"])
-    def test_a_deny_in_the_role_leaves_no_delete(self, engine: HybridEngine, denied: Any) -> None:
+    def test_a_deny_in_the_role_leaves_the_delete_conditional(
+        self, engine: HybridEngine, denied: Any
+    ) -> None:
         found = writes(scan(engine, data_stack(allow(DELETE, S3), deny(denied, "*"))))
 
-        assert "Data" not in found
-        # A bucket the input does not name may be versioned, where AWS's sentence says
-        # nothing of the Deny
-        assert found["role"].metadata["certainty"] == "conditional"
-        assert open_points(found["role"]) == [
-            "Role#Policies.0.PolicyDocument.Statement.1",
-            VERSIONED,
-            NO_DENY,
-        ]
+        # Any bucket may be versioned, where AWS's sentence says nothing of the Deny
+        for key in ("Data", "role"):
+            assert found[key].metadata["certainty"] == "conditional", key
+            assert open_points(found[key]) == [
+                "Role#Policies.0.PolicyDocument.Statement.1",
+                VERSIONED,
+                NO_DENY,
+            ], key
 
     def test_a_deny_in_the_role_of_the_delete_itself_leaves_nothing(
         self, engine: HybridEngine
@@ -922,6 +929,7 @@ class TestADeleteThatNamesNoVersion:
         spared = {"Effect": "Deny", "NotAction": "s3:DeleteObjectVersion", "Resource": "*"}
         report = scan(engine, data_stack(allow(DELETE, S3), allow("s3:GetObject", S3), spared))
 
+        # The Deny of everything but the version action denies the delete itself
         assert "Data" not in writes(report)
         spares_delete = {"Effect": "Deny", "NotAction": "s3:Delete*", "Resource": "*"}
         found = writes(scan(engine, data_stack(allow(DELETE, S3), spares_delete)))
@@ -947,14 +955,21 @@ class TestADeleteThatNamesNoVersion:
         assert found["role"].metadata["certainty"] == "conditional"
         assert "Role#Policies.0.PolicyDocument.Statement.1" in open_points(found["role"])
 
-    def test_a_boundary_that_denies_it_leaves_no_delete(self, engine: HybridEngine) -> None:
+    def test_a_boundary_that_denies_it_leaves_the_delete_conditional(
+        self, engine: HybridEngine
+    ) -> None:
         data = with_boundary(
             data_stack(allow(DELETE, S3)), allow("s3:*", "*"), deny(DELETE_VERSION, "*")
         )
         found = writes(scan(engine, data))
 
-        assert "Data" not in found
-        assert VERSIONED in open_points(found["role"])
+        for key in ("Data", "role"):
+            assert found[key].metadata["certainty"] == "conditional", key
+            assert open_points(found[key]) == [
+                "Role#PermissionsBoundary.Statement.1",
+                VERSIONED,
+                NO_DENY,
+            ], key
 
     def test_a_boundary_that_allows_only_the_delete_takes_nothing_away(
         self, engine: HybridEngine
@@ -1010,7 +1025,7 @@ class TestADeleteThatNamesNoVersionInAPlan:
     def test_a_bucket_policy_that_denies_it_to_everyone_is_cited(
         self, engine: HybridEngine
     ) -> None:
-        """Not in a plan: the provider reports a bucket's versioning only after apply."""
+        """As in a template: no input shows that a bucket has never been versioned."""
         denied = {**DENY_VERSION_TO_EVERYONE, "Resource": self.ARCHIVE_OBJECTS}
         found = plan_writes(engine, denied)
 

@@ -53,22 +53,25 @@ def _load_json_lockfile(data: Any, name: str) -> Any:
         raise ParseError(f"Cannot analyze {name}: {e}") from e
 
 
-def _load_toml_lockfile(content: str, name: str) -> dict[str, Any] | None:
+def _load_toml_lockfile(content: str, name: str) -> dict[str, Any]:
     """Return the content of a lockfile written in TOML.
 
-    Returns None when no TOML library can be imported, which leaves the caller its
-    line-by-line reading of the text.
+    ``tomllib`` is built in from Python 3.11, and ``tomli`` is a dependency below it.
 
     Raises:
-        ParseError: The text is not valid TOML, or is nested too deeply.
+        ParseError: No TOML library can be imported, or the text is not valid TOML, or
+            it is nested too deeply.
     """
     try:
         if sys.version_info >= (3, 11):
             import tomllib
         else:
             import tomli as tomllib  # type: ignore[no-redef,import-not-found,unused-ignore]
-    except ImportError:
-        return None
+    except ImportError as e:
+        library = "tomllib" if sys.version_info >= (3, 11) else "tomli"
+        raise ParseError(
+            f"Cannot read {name}: a TOML library is missing ({library} could not be imported)"
+        ) from e
     try:
         return tomllib.loads(content)
     except RecursionError as e:
@@ -303,9 +306,6 @@ class LockfileParser(BaseParser):
         """Parse poetry.lock (TOML format)."""
         resources: list[ParsedResource] = []
         data = _load_toml_lockfile(content, _lockfile_name(source_path, "poetry.lock"))
-        if data is None:
-            # No TOML library: read the text line by line
-            return self._parse_poetry_fallback(content, source_path)
 
         for pkg in data.get("package", []):
             if not isinstance(pkg, dict):
@@ -322,26 +322,6 @@ class LockfileParser(BaseParser):
                     )
                 )
 
-        return resources
-
-    def _parse_poetry_fallback(self, content: str, source_path: str) -> list[ParsedResource]:
-        resources: list[ParsedResource] = []
-        name = ""
-        for line in content.splitlines():
-            stripped = line.strip()
-            if stripped.startswith('name = "'):
-                name = stripped.split('"')[1]
-            elif stripped.startswith('version = "') and name:
-                version = stripped.split('"')[1]
-                resources.append(
-                    self._make_dep(
-                        name=name,
-                        version=version,
-                        ecosystem="pypi",
-                        source_path=source_path,
-                    )
-                )
-                name = ""
         return resources
 
     def _parse_gosum(self, content: str, source_path: str) -> list[ParsedResource]:
@@ -373,9 +353,6 @@ class LockfileParser(BaseParser):
         """Parse Cargo.lock (TOML)."""
         resources: list[ParsedResource] = []
         data = _load_toml_lockfile(content, _lockfile_name(source_path, "Cargo.lock"))
-        if data is None:
-            # No TOML library: read the text line by line
-            return self._parse_cargo_fallback(content, source_path)
 
         for pkg in data.get("package", []):
             if not isinstance(pkg, dict):
@@ -392,26 +369,6 @@ class LockfileParser(BaseParser):
                     )
                 )
 
-        return resources
-
-    def _parse_cargo_fallback(self, content: str, source_path: str) -> list[ParsedResource]:
-        resources: list[ParsedResource] = []
-        name = ""
-        for line in content.splitlines():
-            stripped = line.strip()
-            if stripped.startswith('name = "'):
-                name = stripped.split('"')[1]
-            elif stripped.startswith('version = "') and name:
-                version = stripped.split('"')[1]
-                resources.append(
-                    self._make_dep(
-                        name=name,
-                        version=version,
-                        ecosystem="crates.io",
-                        source_path=source_path,
-                    )
-                )
-                name = ""
         return resources
 
     def _parse_gemfile(self, content: str, source_path: str) -> list[ParsedResource]:

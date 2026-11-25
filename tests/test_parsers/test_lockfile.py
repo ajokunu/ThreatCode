@@ -172,22 +172,34 @@ class TestLockfilesTheParserLoads:
             parser.parse(content, source_path=f"app/{name}")
         assert str(excinfo.value).startswith(f"Cannot read {name}: Invalid TOML: ")
 
-    @pytest.mark.parametrize(
-        ("name", "ecosystem"), [("poetry.lock", "pypi"), ("Cargo.lock", "crates.io")]
-    )
-    def test_without_a_toml_library_the_text_is_read_line_by_line(
+    @pytest.mark.parametrize("name", ["poetry.lock", "Cargo.lock"])
+    def test_without_a_toml_library_the_lockfile_is_an_error(
         self,
         parser: LockfileParser,
         monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
         name: str,
-        ecosystem: str,
     ) -> None:
+        """Review 14, item 14-4. Before: the text was read line by line, a way the module's
+        rule that a lockfile which does not load is an error had no place for. The path is
+        unreachable as installed (``tomllib`` is built in from Python 3.11, ``tomli`` a
+        dependency below it), and a broken install is now said to be one."""
         # A None entry in sys.modules makes the import fail
         monkeypatch.setitem(sys.modules, "tomllib", None)
         monkeypatch.setitem(sys.modules, "tomli", None)
         content = '[[package]]\nname = "fallback-pkg"\nversion = "1.0.0"\n'
-        result = parser.parse(content, source_path=name)
-        assert [r.address for r in result.resources] == [f"{ecosystem}/fallback-pkg@1.0.0"]
+        expected = f"Cannot read {name}: a TOML library is missing"
+
+        with pytest.raises(ParseError) as excinfo:
+            parser.parse(content, source_path=name)
+        assert str(excinfo.value).startswith(expected)
+        assert isinstance(excinfo.value.__cause__, ImportError)
+
+        lockfile = tmp_path / name
+        lockfile.write_text(content, encoding="utf-8")
+        with pytest.raises(ParseError) as excinfo:
+            detect_and_parse(lockfile)
+        assert str(excinfo.value).startswith(expected)
 
     @pytest.mark.parametrize("name", ["Pipfile.lock", "composer.lock", "conan.lock"])
     def test_json_lockfile_nested_too_deeply_is_an_error(

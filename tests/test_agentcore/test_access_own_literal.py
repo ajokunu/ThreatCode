@@ -42,6 +42,7 @@ from threatcode.agentcore import access_adapters, model, snapshots, tc_facts
 from threatcode.agentcore.access_adapters import ENTRY_CONFIGURATION, can_name_a_resource
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.formatters.markdown import format_markdown
+from threatcode.iam.policy import MAX_PATTERN_LENGTH
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import EntryKind, OwnNamedBy, OwnNamedByKind, Reach, ThreatReport
 from threatcode.models.threat import ReachCertainty
@@ -363,11 +364,17 @@ class TestOnlyTheEnvironmentNamesAResource:
 
         assert path_targets(scan(engine, data), "memory.read") == {"Notes"}
 
-    @pytest.mark.parametrize("value", ["", " ", "true", "TRUE", "None", "12", "+3.5", ".5"])
+    @pytest.mark.parametrize(
+        "value",
+        ["", " ", "true", "TRUE", "None", "12", "+3.5", ".5", "n" * (MAX_PATTERN_LENGTH + 1)],
+    )
     def test_what_can_name_no_resource(self, value: str) -> None:
         assert not can_name_a_resource(value)
 
-    @pytest.mark.parametrize("value", ["notes", "prod", "true-copy", "trueish", "v1", "1a", "nan"])
+    @pytest.mark.parametrize(
+        "value",
+        ["notes", "prod", "true-copy", "trueish", "v1", "1a", "nan", "n" * MAX_PATTERN_LENGTH],
+    )
     def test_what_can_name_a_resource(self, value: str) -> None:
         assert can_name_a_resource(value)
 

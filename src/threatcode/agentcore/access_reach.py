@@ -117,7 +117,6 @@ from threatcode.iam.policy import (
 from threatcode.iam.roles import RoleAssembly, RoleModel, RolePolicy
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode
-from threatcode.ir.values import ListValue, MapValue, Scalar, ValueState
 from threatcode.models.report import (
     GrantSetAside,
     NotEvaluable,
@@ -147,34 +146,6 @@ __all__ = [
 ]
 
 _DETAIL_LENGTH: Final = 200
-# A bucket, and where its versioning is stated: in CloudFormation and in Terraform
-_BUCKET_TYPE: Final = "aws_s3_bucket"
-_BUCKET_VERSIONING_PATHS: Final = ("VersioningConfiguration", "versioning")
-# What a bucket states that implies, or may imply, that it is versioned, in both
-# dialects. Object Lock works only in a versioned bucket (fact
-# aws.s3.object-lock-needs-versioning): the bucket's property, its Object Lock
-# configuration block, and Terraform's argument and block of the same names.
-_BUCKET_OBJECT_LOCK_PATHS: Final = (
-    "ObjectLockEnabled",
-    "ObjectLockConfiguration",
-    "object_lock_enabled",
-    "object_lock_configuration",
-)
-# A replication rule names a source bucket (its own) and a destination bucket (any,
-# by ARN). No page read for the project says whether either has to be versioned, so a
-# replication rule anywhere in the input keeps every bucket from being shown
-# unversioned.
-_BUCKET_REPLICATION_PATHS: Final = ("ReplicationConfiguration", "replication_configuration")
-# The separate Terraform resources that may version a bucket, or imply that it is: one
-# of them anywhere in the input keeps every bucket from being shown unversioned, as the
-# bucket each names is not compared
-_BUCKET_VERSIONED_BY_TYPES: Final = frozenset(
-    {
-        "aws_s3_bucket_versioning",
-        "aws_s3_bucket_object_lock_configuration",
-        "aws_s3_bucket_replication_configuration",
-    }
-)
 _WILDCARD_KINDS: Final = (PatternKind.EVERYTHING, PatternKind.GLOB)
 # What can be confined to one node without being a reference to it: text, and a glob
 _CONFINABLE_KINDS: Final = (PatternKind.LITERAL, PatternKind.GLOB)
@@ -799,8 +770,6 @@ class RoleReaches:
         policies: AttachedPolicies | None = None,
     ) -> None:
         self._nodes: dict[str, InfraNode] = graph.nodes
-        # Whether something in the input may version any bucket; worked out once
-        self._versioned_anywhere: bool | None = None
         self._roles = roles
         self._capabilities = tuple(catalog.capabilities())
         self._arns = arns
@@ -971,9 +940,8 @@ class RoleReaches:
                     denied = [
                         DeniedAnswer(
                             open_question(item.denied),
-                            self._as_far_as_known(
+                            _as_far_as_known(
                                 item,
-                                None,
                                 _taken_together(
                                     asked.denied_elsewhere(item.further, resource)
                                     for resource in requirement.resources
@@ -1267,9 +1235,8 @@ class RoleReaches:
         denied = [
             DeniedAnswer(
                 open_question(item.denied),
-                self._as_far_as_known(
+                _as_far_as_known(
                     item,
-                    target,
                     _taken_together(
                         asked.denied(item.further, target, where, resource_policies)
                         for where in wheres
@@ -1986,55 +1953,6 @@ class RoleReaches:
             beside=True,
         )
 
-    def _as_far_as_known(
-        self, further: catalog_data.FurtherAction, target: Target | None, found: Admission
-    ) -> Admission:
-        """A Deny that applies for certain, as far as the requests it is known to stop go.
-
-        AWS's sentence on a Deny of ``s3:DeleteObjectVersion`` is about unversioned
-        objects (``catalog_data.DenyStops.UNVERSIONED_OBJECTS``): on a bucket the input
-        does not show to be unversioned, and where there is no one bucket, such a Deny
-        makes the delete conditional, naming it and the open point
-        ``FurtherAction.versioned``, and takes nothing away.
-        """
-        if found.answer is not Tri.NO or further.stops is catalog_data.DenyStops.EVERY:
-            return found
-        if target is not None and target.kind is TargetKind.NODE:
-            if self._shows_unversioned(target.address):
-                return found
-        return Admission(Tri.MAYBE, (*found.because, open_question(further.versioned)))
-
-    def _shows_unversioned(self, address: str) -> bool:
-        """Whether the input shows the bucket at ``address`` to have never been versioned.
-
-        Only a bucket whose versioning is absent, which the input positively shows
-        (``ValueState.ABSENT``), and where nothing in the input implies or may imply
-        that it is versioned: no Object Lock on the bucket (``_BUCKET_OBJECT_LOCK_PATHS``),
-        no replication rule anywhere (``_BUCKET_REPLICATION_PATHS``) and no separate
-        resource that may version a bucket (``_BUCKET_VERSIONED_BY_TYPES``). A Terraform
-        plan reads the bucket's ``versioning`` from the provider, unknown until apply,
-        and a suspended bucket was versioned once.
-        """
-        node = self._nodes.get(address)
-        if node is None or node.resource_type != _BUCKET_TYPE:
-            return False
-        if self._versioned_anywhere is None:
-            self._versioned_anywhere = any(
-                other.resource_type in _BUCKET_VERSIONED_BY_TYPES
-                or (
-                    other.resource_type == _BUCKET_TYPE
-                    and any(_may_be_set(other, path) for path in _BUCKET_REPLICATION_PATHS)
-                )
-                for other in self._nodes.values()
-            )
-        if self._versioned_anywhere:
-            return False
-        if any(_may_be_set(node, path) for path in _BUCKET_OBJECT_LOCK_PATHS):
-            return False
-        return all(
-            node.attribute_state(path) is ValueState.ABSENT for path in _BUCKET_VERSIONING_PATHS
-        )
-
     def _denied_anywhere(
         self, asked: _Asked, further: catalog_data.FurtherAction, forms: Sequence[_Form] | None
     ) -> Admission:
@@ -2057,9 +1975,8 @@ class RoleReaches:
                     ),
                 ),
             )
-        return self._as_far_as_known(
+        return _as_far_as_known(
             further,
-            None,
             _taken_together(asked.denied_elsewhere(further.further, form.arn) for form in forms),
         )
 
@@ -2152,6 +2069,21 @@ _OUTSIDE: Final = "<outside the input>"
 _ROLE_FORMS: list[tuple[_Form, ...] | None] = []
 
 
+def _as_far_as_known(further: catalog_data.FurtherAction, found: Admission) -> Admission:
+    """A Deny that applies for certain, as far as the requests it is known to stop go.
+
+    AWS's sentence on a Deny of ``s3:DeleteObjectVersion`` is about unversioned objects
+    (``catalog_data.DenyStops.UNVERSIONED_OBJECTS``), and no input shows that a bucket
+    has never been versioned: a template states what is to be deployed, not the
+    bucket's history, and versioning can be switched on outside it. Such a Deny makes the
+    delete conditional, naming it and the open point ``FurtherAction.versioned``, and
+    takes nothing away.
+    """
+    if found.answer is not Tri.NO or further.stops is catalog_data.DenyStops.EVERY:
+        return found
+    return Admission(Tri.MAYBE, (*found.because, open_question(further.versioned)))
+
+
 def _taken_together(answers: Iterable[Admission]) -> Admission:
     """The answers about a Deny on several places, as one: ``NO`` if any is, ``MAYBE`` if any
     is, with all they rest on, else ``YES``."""
@@ -2166,28 +2098,6 @@ def _taken_together(answers: Iterable[Admission]) -> Admission:
     if not maybe:
         return Admission(Tri.YES)
     return Admission(Tri.MAYBE, tuple(dict.fromkeys(because)))
-
-
-def _may_be_set(node: InfraNode, path: str) -> bool:
-    """Whether the property of ``node`` at ``path`` is, or may be, set to something.
-
-    Not where the input shows that it is not: the property is absent, it is known
-    ``false`` (a boolean, as the JSON text of the value), or it is a known empty list or
-    mapping (how a plan states a block that is not there). Anything else, a value
-    decided later or one option of ``Fn::If`` included, may set it.
-    """
-    value = node.attribute(path)
-    if value is None:
-        return False
-    if node.attribute_state(path) is not ValueState.KNOWN:
-        return True
-    if isinstance(value, Scalar):
-        return (value.text or "").lower() != "false"
-    if isinstance(value, ListValue):
-        return bool(value.items)
-    if isinstance(value, MapValue):
-        return bool(value.entries)
-    return True
 
 
 def _may_take_away(role: RoleModel, action: str) -> bool:

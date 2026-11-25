@@ -56,7 +56,9 @@ def register_parser(
         name: Human-readable parser name.
         detector: Function(path, content, parsed_data) → bool. Called to check if this
             parser handles the given file. `parsed_data` is the JSON/YAML-parsed dict
-            if available, else None.
+            if available, else None. It should answer False for a shape that is not
+            its parser's input: one that raises counts as a failure of its parser for
+            the file, which then fails to scan unless another parser claims it.
         factory: Callable that returns a BaseParser instance.
         extensions: File extensions this parser handles (e.g., {".yaml", ".yml"}).
         priority: Lower number = checked first. Built-in parsers use 10-30.
@@ -65,7 +67,8 @@ def register_parser(
             never saw its content: says whether the raw text looks like this parser's
             input. A file that some parser claims this way is reported as failed by
             `threatcode fs`; one that no parser claims is passed over as unrelated.
-            It should err on the side of claiming.
+            It should err on the side of claiming; one that raises claims the file
+            when no other text detector does.
     """
     entry = ParserEntry(
         name=name,
@@ -118,6 +121,8 @@ def detect_and_parse(path: str | Path) -> ParsedOutput:
 
     # Check registered parsers in priority order
     failures: list[str] = []
+    # Whether a parser claimed the file, as against a detector that raised
+    claimed = False
     for entry in _REGISTRY:
         if entry.extensions and path.suffix not in entry.extensions:
             continue
@@ -125,8 +130,14 @@ def detect_and_parse(path: str | Path) -> ParsedOutput:
             if not entry.detector(path, content, parsed_data):
                 continue
         except Exception as exc:
+            # A detector that raises cannot say that the file is not its parser's input,
+            # so this is a failure of that parser for this file, as a parser that raises
+            # is: the error unless another parser claims the file. Passing over it would
+            # make the file an unrelated one, which `threatcode fs` does not report.
             logger.debug("Detector '%s' failed for %s: %s", entry.name, path.name, exc)
+            failures.append(f"{entry.name} (its detector raised {type(exc).__name__}: {exc})")
             continue
+        claimed = True
         try:
             parser = entry.factory()
             if hasattr(parser, "parse_file") and parsed_data is None:
@@ -148,8 +159,13 @@ def detect_and_parse(path: str | Path) -> ParsedOutput:
             failures.append(f"{entry.name} ({type(exc).__name__}: {exc})")
 
     if failures:
+        if claimed:
+            raise ParseError(
+                f"{path.name} was recognized but could not be parsed: {'; '.join(failures)}"
+            )
         raise ParseError(
-            f"{path.name} was recognized but could not be parsed: {'; '.join(failures)}"
+            f"{path.name} could not be analyzed, because it could not be told whether it "
+            f"is an input ThreatCode reads: {'; '.join(failures)}"
         )
 
     raise UnsupportedFormatError(
@@ -192,8 +208,11 @@ def _load_structured(path: Path, content: str) -> Any:
 def _looks_like(path: Path, content: str) -> str | None:
     """Name the parser whose input the raw text of an unloadable file appears to be.
 
-    Returns None when no parser's text detector claims the file.
+    Returns None when no parser's text detector claims the file. A text detector that
+    raises cannot say that the text is not its parser's input, so it claims the file
+    when no other text detector does: the first such parser is named.
     """
+    raised: str | None = None
     for entry in _REGISTRY:
         if entry.text_detector is None:
             continue
@@ -204,7 +223,9 @@ def _looks_like(path: Path, content: str) -> str | None:
                 return entry.name
         except Exception as exc:
             logger.debug("Text detector '%s' failed for %s: %s", entry.name, path.name, exc)
-    return None
+            if raised is None:
+                raised = entry.name
+    return raised
 
 
 def _load_json(path: Path, content: str) -> Any:

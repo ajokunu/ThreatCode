@@ -1,24 +1,24 @@
-"""A bucket is shown to have never been versioned only where nothing implies it is.
+"""No input shows that a bucket has never been versioned (review 14, item 14-1).
 
-A Deny of ``s3:DeleteObjectVersion`` that applies for certain takes a delete away only
-on a bucket the input shows to be unversioned (fact iam.s3.delete-object-permissions,
-``access_reach._shows_unversioned``). Review S of ACCESS-10B found a CloudFormation
-bucket with ``ObjectLockEnabled: true`` and no ``VersioningConfiguration`` read as
-unversioned, although Object Lock works only in a versioned bucket (fact
-aws.s3.object-lock-needs-versioning): the delete path to it was reported as gone
-where it may exist (stream ACCESS-11, item 11-1). Object Lock in every form the two
-dialects state it, a replication rule anywhere in the input, and a separate Terraform
-resource that may version a bucket now each keep the bucket from being shown
-unversioned. Item 11-4: the separate ``aws_s3_bucket_versioning`` resource had no
-test of its own.
+``s3:DeleteObjectVersion`` is a further action that a delete naming no version does not
+need, and an explicit Deny of it makes deletes of unversioned objects fail (fact
+iam.s3.delete-object-permissions). Until review 14 a Deny that applied for certain
+took the delete path away where the input "showed the bucket as unversioned": no
+versioning property, no Object Lock, no replication rule and none of three separate
+Terraform resources. But a template states what is to be deployed, not the bucket's
+history: a bucket that an earlier version of the stack versioned stays versioned when
+the property is removed, and versioning can be switched on outside the template. On
+such a bucket the delete still works, and the scan said there was no delete path.
 
-Each case comes with a control that differs only in the property under test and in
-which the delete is gone, so that no case passes for another reason.
+Now such a Deny makes the delete conditional in every case, citing the Deny and the open
+point ``versioned-bucket-s3-deleteobjectversion``, and never takes the path away. Each
+case below is a bucket that states nothing about its versioning, the case the removed
+code read as unversioned; the Deny sits in the bucket policy, in the role's own policy
+or in its permissions boundary, in a template and in a plan.
 """
 
 from __future__ import annotations
 
-import copy
 import json
 from typing import Any
 
@@ -32,19 +32,19 @@ from tests.test_agentcore.test_access_further_actions import (
     NO_DENY,
     S3,
     VERSIONED,
+    cited,
     data_stack,
     open_points,
+    with_boundary,
     with_bucket_policy,
     writes,
 )
 from tests.test_agentcore.test_access_policy_engine import scan_plan
 from tests.test_agentcore.test_access_policy_spellings import _plan as edited_plan
-from threatcode.agentcore import access_reach, facts
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.models.threat import Threat
 
-BUCKET_POLICY = "DataPolicy#PolicyDocument.Statement.0"
-ROLE_DENY = "Role#Policies.0.PolicyDocument.Statement.1"
+PUT = "s3:PutObject"
 
 
 @pytest.fixture(scope="module")
@@ -52,153 +52,72 @@ def engine() -> HybridEngine:
     return HybridEngine()
 
 
-def assert_kept(threat: Threat | None, *points: str) -> None:
-    """The delete path is there, conditional, resting on ``points`` and the two open points."""
+def assert_conditional(threat: Threat | None, denied_by: str) -> None:
+    """The delete path is there, conditional, citing the Deny and the two open points."""
     assert threat is not None, "the delete path is gone"
     assert threat.metadata["certainty"] == "conditional"
-    assert open_points(threat) == [*points, VERSIONED, NO_DENY]
+    points = open_points(threat)
+    assert denied_by in points, points
+    assert VERSIONED in points and NO_DENY in points, points
+    assert cited(threat) == [DELETE]
 
 
 # -- In a template ------------------------------------------------------------------------------
 
 
-def bucket_policy_deny(**properties: Any) -> dict[str, Any]:
-    """The reviewer's input: a bucket policy that denies s3:DeleteObjectVersion to
-    everyone, on the bucket ``Data`` with ``properties`` beside its name."""
-    data = with_bucket_policy(data_stack(allow(DELETE, S3)), DENY_VERSION_TO_EVERYONE)
-    data["Resources"]["Data"]["Properties"].update(properties)
-    return data
+def in_the_bucket_policy(*actions: str) -> dict[str, Any]:
+    return with_bucket_policy(data_stack(allow(list(actions), S3)), DENY_VERSION_TO_EVERYONE)
 
 
-def identity_deny(**properties: Any) -> dict[str, Any]:
-    """The same with the Deny in the role's own policy."""
-    data = data_stack(allow(DELETE, S3), deny(DELETE_VERSION, "*"))
-    data["Resources"]["Data"]["Properties"].update(properties)
-    return data
+def in_the_role(*actions: str) -> dict[str, Any]:
+    return data_stack(allow(list(actions), S3), deny(DELETE_VERSION, "*"))
 
 
-OBJECT_LOCK_IN_A_TEMPLATE = [
-    pytest.param({"ObjectLockEnabled": True}, id="ObjectLockEnabled true"),
-    pytest.param({"ObjectLockEnabled": "true"}, id="ObjectLockEnabled as text"),
-    pytest.param({"ObjectLockEnabled": {"Ref": "Lock"}}, id="ObjectLockEnabled a parameter"),
-    pytest.param(
-        {"ObjectLockEnabled": {"Fn::If": ["Locked", True, False]}}, id="ObjectLockEnabled Fn::If"
-    ),
-    pytest.param(
-        {"ObjectLockConfiguration": {"ObjectLockEnabled": "Enabled"}},
-        id="ObjectLockConfiguration",
-    ),
-    pytest.param(
-        {
-            "ObjectLockEnabled": True,
-            "ObjectLockConfiguration": {
-                "ObjectLockEnabled": "Enabled",
-                "Rule": {"DefaultRetention": {"Mode": "GOVERNANCE", "Days": 1}},
-            },
-        },
-        id="both, with a rule",
-    ),
+def in_the_boundary(*actions: str) -> dict[str, Any]:
+    return with_boundary(
+        data_stack(allow(list(actions), S3)), allow("s3:*", "*"), deny(DELETE_VERSION, "*")
+    )
+
+
+TEMPLATE_DENIES = [
+    pytest.param(in_the_bucket_policy, "DataPolicy#PolicyDocument.Statement.0", id="bucket policy"),
+    pytest.param(in_the_role, "Role#Policies.0.PolicyDocument.Statement.1", id="role"),
+    pytest.param(in_the_boundary, "Role#PermissionsBoundary.Statement.1", id="boundary"),
 ]
 
-REPLICATION: dict[str, Any] = {
-    "ReplicationConfiguration": {
-        "Role": "arn:aws:iam::123456789012:role/replication",
-        "Rules": [
-            {
-                "Status": "Enabled",
-                "Destination": {"Bucket": "arn:aws:s3:::agent-data-copy"},
-            }
-        ],
-    }
-}
 
-
-def with_parameters(data: dict[str, Any]) -> dict[str, Any]:
-    data["Parameters"] = {"Lock": {"Type": "String", "Default": "true"}}
-    data["Conditions"] = {"Locked": {"Fn::Equals": [{"Ref": "AWS::Region"}, "us-east-1"]}}
-    return data
-
-
-class TestObjectLockInATemplate:
-    @pytest.mark.parametrize("properties", OBJECT_LOCK_IN_A_TEMPLATE)
-    def test_a_bucket_policy_deny_leaves_the_delete_conditional(
-        self, engine: HybridEngine, properties: dict[str, Any]
+class TestInATemplate:
+    @pytest.mark.parametrize(("stack", "denied_by"), TEMPLATE_DENIES)
+    def test_a_certain_deny_leaves_the_delete_conditional(
+        self, engine: HybridEngine, stack: Any, denied_by: str
     ) -> None:
-        data = with_parameters(bucket_policy_deny(**properties))
+        data = stack(DELETE)
+        assert "VersioningConfiguration" not in data["Resources"]["Data"]["Properties"]
 
-        assert_kept(writes(scan(engine, data)).get("Data"), BUCKET_POLICY)
+        assert_conditional(writes(scan(engine, data)).get("Data"), denied_by)
 
-    @pytest.mark.parametrize("properties", OBJECT_LOCK_IN_A_TEMPLATE)
-    def test_a_deny_in_the_role_leaves_the_delete_conditional(
-        self, engine: HybridEngine, properties: dict[str, Any]
+    @pytest.mark.parametrize(("stack", "denied_by"), TEMPLATE_DENIES[1:])
+    def test_the_role_level_finding_is_conditional_as_well(
+        self, engine: HybridEngine, stack: Any, denied_by: str
     ) -> None:
-        data = with_parameters(identity_deny(**properties))
+        assert_conditional(writes(scan(engine, stack(DELETE))).get("role"), denied_by)
 
-        assert_kept(writes(scan(engine, data)).get("Data"), ROLE_DENY)
+    def test_without_a_deny_the_delete_is_definite(self, engine: HybridEngine) -> None:
+        threat = writes(scan(engine, data_stack(allow(DELETE, S3))))["Data"]
 
-    @pytest.mark.parametrize(
-        "properties",
-        [
-            pytest.param({}, id="neither"),
-            pytest.param({"ObjectLockEnabled": False}, id="ObjectLockEnabled false"),
-            pytest.param({"ObjectLockEnabled": "false"}, id="ObjectLockEnabled false as text"),
-        ],
-    )
-    def test_without_object_lock_the_certain_case_still_holds(
-        self, engine: HybridEngine, properties: dict[str, Any]
+        assert threat.metadata["certainty"] == "definite"
+        assert open_points(threat) == []
+        assert cited(threat) == [DELETE]
+
+    @pytest.mark.parametrize(("stack", "denied_by"), TEMPLATE_DENIES)
+    def test_a_role_that_may_also_put_keeps_its_definite_write(
+        self, engine: HybridEngine, stack: Any, denied_by: str
     ) -> None:
-        for data in (bucket_policy_deny(**properties), identity_deny(**properties)):
-            assert "Data" not in writes(scan(engine, data))
+        threat = writes(scan(engine, stack(DELETE, PUT)))["Data"]
 
-
-class TestReplicationInATemplate:
-    """No page read for the project says whether a replication rule needs a versioned
-    source or destination bucket: a rule anywhere in the input keeps every bucket from
-    being shown unversioned."""
-
-    def test_a_replication_rule_on_the_bucket_leaves_the_delete_conditional(
-        self, engine: HybridEngine
-    ) -> None:
-        assert_kept(
-            writes(scan(engine, bucket_policy_deny(**copy.deepcopy(REPLICATION)))).get("Data"),
-            BUCKET_POLICY,
-        )
-
-    def test_a_replication_rule_on_another_bucket_leaves_the_delete_conditional(
-        self, engine: HybridEngine
-    ) -> None:
-        data = bucket_policy_deny()
-        data["Resources"]["Source"] = {
-            "Type": "AWS::S3::Bucket",
-            "Properties": {"BucketName": "agent-source", **copy.deepcopy(REPLICATION)},
-        }
-        data["Resources"]["Source"]["Properties"]["ReplicationConfiguration"]["Rules"][0][
-            "Destination"
-        ]["Bucket"] = "arn:aws:s3:::agent-data"
-
-        assert_kept(writes(scan(engine, data)).get("Data"), BUCKET_POLICY)
-
-    def test_the_other_bucket_alone_changes_nothing(self, engine: HybridEngine) -> None:
-        data = bucket_policy_deny()
-        data["Resources"]["Source"] = {
-            "Type": "AWS::S3::Bucket",
-            "Properties": {"BucketName": "agent-source"},
-        }
-
-        assert "Data" not in writes(scan(engine, data))
-
-
-class TestTheFact:
-    def test_the_sentence_is_recorded_with_its_quote(self) -> None:
-        item = facts.fact("aws.s3.object-lock-needs-versioning")
-
-        assert item.verified
-        assert (
-            item.source == "https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html"
-        )
-        assert "Object Lock works only in buckets that have S3 Versioning enabled." in (
-            item.evidence or ""
-        )
+        assert threat.metadata["certainty"] == "definite"
+        assert cited(threat) == [PUT]
+        assert denied_by not in open_points(threat)
 
 
 # -- In a plan ----------------------------------------------------------------------------------
@@ -206,51 +125,49 @@ class TestTheFact:
 ARCHIVE = "aws_s3_bucket.archive"
 REPORTS = "aws_s3_bucket.reports"
 ANALYST = "aws_bedrockagentcore_agent_runtime.analyst"
+ROLE = "aws_iam_role.analyst"
+ROLE_POLICY = "aws_iam_role_policy.analyst"
+BUCKET_POLICY = "aws_s3_bucket_policy.archive"
 ARCHIVE_OBJECTS = "arn:aws:s3:::agentcore-fixture-archive/*"
-PLAN_BUCKET_POLICY = "aws_s3_bucket_policy.archive#policy.Statement.0"
+BOUNDARY_ARN = "arn:aws:iam::123456789012:policy/analyst-boundary"
 # Where a bucket of a plan states its versioning or what may imply it
 BUCKET_KEYS = ("versioning", "object_lock_enabled", "object_lock_configuration")
 REPLICATION_KEY = "replication_configuration"
-UNKNOWN = object()
 
 
-def _set_bucket(data: dict[str, Any], address: str, values: dict[str, Any]) -> None:
-    """Make each key of ``BUCKET_KEYS`` and the replication key absent from the bucket at
-    ``address``, then set ``values``: a value known at plan time, or ``UNKNOWN``."""
+def _states_nothing(data: dict[str, Any], address: str) -> None:
+    """Make every key of ``BUCKET_KEYS`` and the replication key absent from the bucket at
+    ``address``: neither known nor decided at apply."""
     for change in data["resource_changes"]:
-        if change["address"] != address:
-            continue
-        after, unknown = change["change"]["after"], change["change"]["after_unknown"]
-        for key in (*BUCKET_KEYS, REPLICATION_KEY):
-            after.pop(key, None)
-            unknown.pop(key, None)
-        for key, value in values.items():
-            if value is UNKNOWN:
-                unknown[key] = True
-            else:
-                after[key] = value
+        if change["address"] == address:
+            for key in (*BUCKET_KEYS, REPLICATION_KEY):
+                change["change"]["after"].pop(key, None)
+                change["change"]["after_unknown"].pop(key, None)
     for resource in data["planned_values"]["root_module"]["resources"]:
-        if resource["address"] != address:
-            continue
-        for key in (*BUCKET_KEYS, REPLICATION_KEY):
-            resource["values"].pop(key, None)
-        resource["values"].update(
-            {key: value for key, value in values.items() if value is not UNKNOWN}
-        )
+        if resource["address"] == address:
+            for key in (*BUCKET_KEYS, REPLICATION_KEY):
+                resource["values"].pop(key, None)
 
 
-def _add_resource(
-    data: dict[str, Any], kind: str, name: str, after: dict[str, Any], unknown: dict[str, Any]
-) -> None:
-    """A resource the plan creates, with ``after`` known and ``unknown`` decided at apply."""
-    address = f"{kind}.{name}"
+def _add_policy(data: dict[str, Any], name: str, arn: str, statements: list[Any]) -> None:
+    """An ``aws_iam_policy`` the plan creates, with its ARN and document known."""
+    address = f"aws_iam_policy.{name}"
     common = {
         "address": address,
         "mode": "managed",
-        "type": kind,
+        "type": "aws_iam_policy",
         "name": name,
         "provider_name": "registry.terraform.io/hashicorp/aws",
     }
+    after = {
+        "name": name,
+        "path": "/",
+        "description": None,
+        "arn": arn,
+        "policy": json.dumps({"Version": "2012-10-17", "Statement": statements}),
+        "tags": None,
+    }
+    unknown = {"id": True, "policy_id": True, "tags_all": True, "attachment_count": True}
     data["resource_changes"].append(
         {
             **common,
@@ -269,67 +186,59 @@ def _add_resource(
     )
 
 
-PLAN_ROLE_DENY = "aws_iam_role_policy.analyst#policy.Statement.1"
-ROLE = "aws_iam_role.analyst"
-
-
-def plan(
-    archive: dict[str, Any] | None = None,
-    reports: dict[str, Any] | None = None,
-    *,
-    in_the_role: bool = False,
-) -> dict[str, Any]:
-    """The plan of ``resource_policy_deny`` with the analyst's role allowed to delete any
-    object and s3:DeleteObjectVersion denied on the archive: to everyone by the bucket
-    policy, or by the role's own policy. Both buckets state nothing that implies
-    versioning, but for ``archive`` and ``reports``.
+def plan(where: str | None, *actions: str) -> dict[str, Any]:
+    """The plan of ``resource_policy_deny`` with the analyst's role allowed ``actions`` on
+    any object and s3:DeleteObjectVersion denied ``where``: in the archive's bucket policy,
+    in the role's own policy or in its permissions boundary, or nowhere (None). Neither
+    bucket states anything about its versioning.
 
     Which policies a role of a plan holds is known only once its ARN, its inline and
-    managed policies and the role its policy is attached to are; for the role's Deny
-    they are made known, so that the Deny applies for certain.
+    managed policies and the role its policy is attached to are; they are made known, so
+    that a Deny in the role or its boundary applies for certain.
     """
-    denied = {**DENY_VERSION_TO_EVERYONE, "Resource": ARCHIVE_OBJECTS}
-    statements = [allow(DELETE, "*")]
-    edits: dict[str, dict[str, Any]] = {
-        "aws_s3_bucket_policy.archive": {
-            "policy": json.dumps({"Version": "2012-10-17", "Statement": [denied]})
-        },
-    }
-    if in_the_role:
+    harmless = {**DENY_VERSION_TO_EVERYONE, "Action": "s3:GetBucketTagging"}
+    bucket = {**DENY_VERSION_TO_EVERYONE, "Resource": ARCHIVE_OBJECTS}
+    statements = [allow(list(actions), "*")]
+    if where == "role":
         statements.append(deny(DELETE_VERSION, "*"))
-        edits["aws_s3_bucket_policy.archive"] = {
-            "policy": json.dumps(
-                {
-                    "Version": "2012-10-17",
-                    "Statement": [{**denied, "Action": "s3:GetBucketTagging"}],
-                }
-            )
+    role: dict[str, Any] = {
+        "arn": "arn:aws:iam::123456789012:role/analyst-agent",
+        "inline_policy": [],
+        "managed_policy_arns": [],
+    }
+    if where == "boundary":
+        role["permissions_boundary"] = BOUNDARY_ARN
+    data = edited_plan(
+        {
+            BUCKET_POLICY: {
+                "policy": json.dumps(
+                    {
+                        "Version": "2012-10-17",
+                        "Statement": [bucket if where == "bucket policy" else harmless],
+                    }
+                )
+            },
+            ROLE_POLICY: {
+                "role": "analyst-agent",
+                "policy": json.dumps({"Version": "2012-10-17", "Statement": statements}),
+            },
+            ROLE: role,
         }
-        edits["aws_iam_role_policy.analyst"] = {"role": "analyst-agent"}
-        edits[ROLE] = {
-            "arn": "arn:aws:iam::123456789012:role/analyst-agent",
-            "inline_policy": [],
-            "managed_policy_arns": [],
-        }
-    edits.setdefault("aws_iam_role_policy.analyst", {})["policy"] = json.dumps(
-        {"Version": "2012-10-17", "Statement": statements}
     )
-    data = edited_plan(edits)
-    _set_bucket(data, ARCHIVE, archive or {})
-    _set_bucket(data, REPORTS, reports or {})
+    if where == "boundary":
+        _add_policy(
+            data,
+            "boundary",
+            BOUNDARY_ARN,
+            [allow("s3:*", "*"), deny(DELETE_VERSION, "*")],
+        )
+    _states_nothing(data, ARCHIVE)
+    _states_nothing(data, REPORTS)
     return data
 
 
-IN_THE_ROLE = pytest.mark.parametrize("in_the_role", [False, True], ids=["bucket policy", "role"])
-
-
-def denied_by(in_the_role: bool) -> str:
-    return PLAN_ROLE_DENY if in_the_role else PLAN_BUCKET_POLICY
-
-
-def archive_delete(engine: HybridEngine, data: dict[str, Any]) -> Threat | None:
-    report = scan_plan(engine, data)
-    for threat in report.threats:
+def archive_write(engine: HybridEngine, data: dict[str, Any]) -> Threat | None:
+    for threat in scan_plan(engine, data).threats:
         if (
             threat.path is not None
             and threat.path.entry == ANALYST
@@ -340,151 +249,36 @@ def archive_delete(engine: HybridEngine, data: dict[str, Any]) -> Threat | None:
     return None
 
 
-def assert_kept_in_plan(threat: Threat | None, point: str) -> None:
-    assert threat is not None, "the delete path is gone"
-    assert threat.metadata["certainty"] == "conditional"
-    points = open_points(threat)
-    assert point in points and VERSIONED in points and NO_DENY in points, points
-
-
-class TestTheControlInAPlan:
-    """With nothing that implies versioning, the delete is gone, as in a template: the
-    plan cases below differ from this one only in the property under test."""
-
-    @IN_THE_ROLE
-    def test_the_delete_is_gone(self, engine: HybridEngine, in_the_role: bool) -> None:
-        assert archive_delete(engine, plan(in_the_role=in_the_role)) is None
-
-    @pytest.mark.parametrize(
-        "archive",
-        [
-            pytest.param({"object_lock_enabled": False}, id="object_lock_enabled false"),
-            pytest.param({"object_lock_configuration": []}, id="no object_lock_configuration"),
-            pytest.param({"replication_configuration": []}, id="no replication_configuration"),
-        ],
-    )
-    def test_a_property_that_says_no_changes_nothing(
-        self, engine: HybridEngine, archive: dict[str, Any]
-    ) -> None:
-        assert archive_delete(engine, plan(archive)) is None
-
-
-OBJECT_LOCK_IN_A_PLAN = [
-    pytest.param({"object_lock_enabled": True}, id="object_lock_enabled true"),
-    pytest.param({"object_lock_enabled": UNKNOWN}, id="object_lock_enabled unknown"),
-    pytest.param(
-        {"object_lock_configuration": [{"object_lock_enabled": "Enabled", "rule": []}]},
-        id="an object_lock_configuration block",
-    ),
-    pytest.param({"object_lock_configuration": UNKNOWN}, id="object_lock_configuration unknown"),
+PLAN_DENIES = [
+    pytest.param("bucket policy", f"{BUCKET_POLICY}#policy.Statement.0", id="bucket policy"),
+    pytest.param("role", f"{ROLE_POLICY}#policy.Statement.1", id="role"),
+    pytest.param("boundary", f"{ROLE}#permissions_boundary.Statement.1", id="boundary"),
 ]
 
 
-class TestObjectLockInAPlan:
-    @pytest.mark.parametrize("archive", OBJECT_LOCK_IN_A_PLAN)
-    @IN_THE_ROLE
-    def test_the_delete_is_conditional(
-        self, engine: HybridEngine, archive: dict[str, Any], in_the_role: bool
+class TestInAPlan:
+    @pytest.mark.parametrize(("where", "denied_by"), PLAN_DENIES)
+    def test_a_certain_deny_leaves_the_delete_conditional(
+        self, engine: HybridEngine, where: str, denied_by: str
     ) -> None:
-        data = plan(archive, in_the_role=in_the_role)
+        assert_conditional(archive_write(engine, plan(where, DELETE)), denied_by)
 
-        assert_kept_in_plan(archive_delete(engine, data), denied_by(in_the_role))
+    def test_without_a_deny_neither_open_point_is_named(self, engine: HybridEngine) -> None:
+        """A role of a plan rests on its ARN, known only at apply, whatever is denied."""
+        threat = archive_write(engine, plan(None, DELETE))
 
-    def test_a_separate_object_lock_configuration_leaves_it_conditional(
-        self, engine: HybridEngine
+        assert threat is not None
+        points = open_points(threat)
+        assert VERSIONED not in points and NO_DENY not in points, points
+        assert cited(threat) == [DELETE]
+
+    @pytest.mark.parametrize(("where", "denied_by"), PLAN_DENIES)
+    def test_a_role_that_may_also_put_keeps_its_write(
+        self, engine: HybridEngine, where: str, denied_by: str
     ) -> None:
-        data = plan()
-        _add_resource(
-            data,
-            "aws_s3_bucket_object_lock_configuration",
-            "archive",
-            {"object_lock_enabled": "Enabled", "rule": []},
-            {"bucket": True, "id": True},
-        )
+        threat = archive_write(engine, plan(where, DELETE, PUT))
 
-        assert_kept_in_plan(archive_delete(engine, data), PLAN_BUCKET_POLICY)
-
-
-class TestReplicationInAPlan:
-    @pytest.mark.parametrize(
-        ("archive", "reports"),
-        [
-            pytest.param({REPLICATION_KEY: UNKNOWN}, None, id="unknown on the bucket"),
-            pytest.param(
-                {REPLICATION_KEY: [{"role": "arn:aws:iam::123456789012:role/r", "rules": []}]},
-                None,
-                id="a block on the bucket",
-            ),
-            pytest.param(None, {REPLICATION_KEY: UNKNOWN}, id="unknown on another bucket"),
-        ],
-    )
-    def test_a_replication_rule_leaves_it_conditional(
-        self, engine: HybridEngine, archive: dict[str, Any] | None, reports: dict[str, Any] | None
-    ) -> None:
-        assert_kept_in_plan(archive_delete(engine, plan(archive, reports)), PLAN_BUCKET_POLICY)
-
-    def test_a_separate_replication_configuration_leaves_it_conditional(
-        self, engine: HybridEngine
-    ) -> None:
-        data = plan()
-        _add_resource(
-            data,
-            "aws_s3_bucket_replication_configuration",
-            "reports",
-            {"role": "arn:aws:iam::123456789012:role/r", "rule": []},
-            {"bucket": True, "id": True},
-        )
-
-        assert_kept_in_plan(archive_delete(engine, data), PLAN_BUCKET_POLICY)
-
-
-# -- The separate versioning resource (item 11-4) ----------------------------------------------
-
-
-def with_versioning_resource(data: dict[str, Any], status: object) -> dict[str, Any]:
-    """An ``aws_s3_bucket_versioning`` whose status is ``status``, or decided at apply."""
-    configuration: dict[str, Any] = {"mfa_delete": None}
-    unknown: dict[str, Any] = {"bucket": True, "id": True, "versioning_configuration": [{}]}
-    if status is UNKNOWN:
-        unknown["versioning_configuration"] = [{"status": True}]
-    else:
-        configuration["status"] = status
-    _add_resource(
-        data,
-        "aws_s3_bucket_versioning",
-        "archive",
-        {"versioning_configuration": [configuration], "expected_bucket_owner": None},
-        unknown,
-    )
-    return data
-
-
-VERSIONING_STATUSES = [
-    pytest.param("Enabled", id="enabled"),
-    pytest.param("Suspended", id="suspended"),
-    pytest.param(UNKNOWN, id="unknown at plan time"),
-]
-
-
-class TestTheSeparateVersioningResource:
-    @pytest.mark.parametrize("status", VERSIONING_STATUSES)
-    @IN_THE_ROLE
-    def test_the_delete_is_conditional(
-        self, engine: HybridEngine, status: object, in_the_role: bool
-    ) -> None:
-        data = with_versioning_resource(plan(in_the_role=in_the_role), status)
-
-        assert_kept_in_plan(archive_delete(engine, data), denied_by(in_the_role))
-
-    def test_ignoring_the_resource_would_take_the_delete_away(
-        self, engine: HybridEngine, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """The mutation of review S (M13): the tests above fail under it."""
-        monkeypatch.setattr(
-            access_reach,
-            "_BUCKET_VERSIONED_BY_TYPES",
-            access_reach._BUCKET_VERSIONED_BY_TYPES - {"aws_s3_bucket_versioning"},
-        )
-        data = with_versioning_resource(plan(), "Enabled")
-
-        assert archive_delete(engine, data) is None
+        assert threat is not None
+        assert cited(threat) == [PUT]
+        points = open_points(threat)
+        assert denied_by not in points and VERSIONED not in points, points
