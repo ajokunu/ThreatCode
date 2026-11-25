@@ -107,6 +107,10 @@
   It now says that no threats at or above the level are shown, and how many findings the filter left out; the summary line says how many attack paths it left out.
 
 ### Fixed
+- **A reference under `Fn::If` names a resource only when every branch that sets it names that resource**: a runtime endpoint whose `AgentRuntimeId` was `Fn::If [Cond, !Ref RuntimeA, !ImportValue other]`, or whose other branch was a parameter or a literal ARN, was read as RuntimeA's endpoint, although the other branch may name a runtime outside the template.
+  So a resource policy with the principal `*` on that endpoint was reported as allowing every principal on a SigV4 runtime, and an inbound auth was taken from a runtime the endpoint may not belong to; the same held for every reference fact, such as a role, a gateway, a policy engine or the resource a policy is attached to.
+  Such a reference is now unknown, as is one whose other branch could not be read; a branch that is `AWS::NoValue` still leaves the reference of the other branch.
+  No recorded output of the fixtures changes.
 - **A resource policy the input does not show is no longer read as no policy**: the policy argument of a bucket or a secret that is unknown is a policy that may deny, so the path to the resource is conditional and names the policy.
   That holds for a value the plan leaves unknown on a resource that exists already (its ARN or id is known), as in a plan over deployed infrastructure or a snapshot, and for one the collector did not collect; before, such a value was read as no policy and a Deny in it could not make a path conditional.
   Only a position the input shows to be empty is no policy: an argument that is not set or is empty text, and the argument the provider computes on a resource the plan creates when the configuration does not assign it, which has no policy but what the input attaches elsewhere.
