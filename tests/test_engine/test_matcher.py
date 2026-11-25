@@ -181,15 +181,21 @@ class TestNodesThatCouldNotBeRead:
 
     @pytest.mark.parametrize(
         "reason",
-        [reason for reason in UnknownReason if reason is not UnknownReason.MALFORMED_INPUT],
+        [
+            reason
+            for reason in UnknownReason
+            if reason not in (UnknownReason.MALFORMED_INPUT, UnknownReason.NOT_COLLECTED)
+        ],
         ids=lambda reason: reason.value,
     )
     def test_a_node_that_is_unknown_for_another_reason_is_matched_as_before(
         self, reason: UnknownReason
     ) -> None:
         # What a macro may rewrite, or the budget did not reach, is still matched on as
-        # it is stated: that is the behaviour rules had before, and changing it belongs
-        # to three-valued rules
+        # it is stated: that is the behaviour rules had before. A value of a Terraform
+        # plan that is known only after apply reads as not set, so a rule on its absence
+        # fires: the repository's issue #5, which this pins and does not fix. Only a
+        # value that was not collected is matched in three values (test_matcher_three_valued)
         node = _make_node()
         node.resolved = unknown_map(reason, "why")
         assert node.unresolved is not None

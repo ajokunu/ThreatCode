@@ -2,17 +2,39 @@
 
 Supports structured dict operators — no eval() ever.
 Security: recursion depth is capped to prevent stack overflow from malicious rules.
+
+A value that was not collected decides nothing. A node that holds a value unknown for
+the reason ``UnknownReason.NOT_COLLECTED`` (an attribute a read of a deployed account
+did not return, or that the collector never reads) is matched in three values: a
+condition on a key whose value is, as a whole or in the part the condition reads,
+unknown for that reason is undecided, whatever its operator; the combinators combine
+in the usual three-valued logic (``not`` of undecided is undecided, ``all_of`` is false
+when a part is false and else undecided when a part is, ``any_of`` true when a part is
+true and else undecided when a part is, ``none_of`` the ``not`` of ``any_of``); and a
+rule matches only when its condition is true. Every other node, and so every value
+unknown for any other reason, is matched as it always was, on its raw properties, in
+which an unknown attribute is not set (the "known after apply" defect of a Terraform
+plan, the repository's issue #5, is left as it is).
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from enum import Enum
 from typing import Any
 
 from threatcode.engine.rules.loader import Rule
 from threatcode.ir.nodes import InfraNode, NodeCategory, TrustZone
-from threatcode.ir.values import Unknown, UnknownReason
+from threatcode.ir.values import (
+    Choice,
+    ListValue,
+    MapValue,
+    Scalar,
+    Unknown,
+    UnknownReason,
+    Value,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +43,13 @@ MAX_CONDITION_DEPTH = 10
 
 
 def evaluate_condition(condition: dict[str, Any], node: InfraNode, _depth: int = 0) -> bool:
-    """Evaluate a rule condition against an infrastructure node."""
+    """Evaluate a rule condition against an infrastructure node.
+
+    True only when the condition holds; on a node that holds a value not collected,
+    a condition that such a value leaves undecided is not true (see the module).
+    """
+    if _holds_not_collected(node):
+        return _truth(condition, node, _depth) is _Truth.TRUE
     if _depth > MAX_CONDITION_DEPTH:
         return False  # Fail closed on excessively nested conditions
 
@@ -172,6 +200,142 @@ def _resolve_path(data: dict[str, Any], path: str) -> Any:
         else:
             return None
     return current
+
+
+# -- Three values, for a node that holds a value not collected ----------------------------
+
+
+class _Truth(Enum):
+    """What a condition is on a node: true, false, or undecided by a value not collected."""
+
+    TRUE = "true"
+    FALSE = "false"
+    UNDECIDED = "undecided"
+
+
+def _of(decided: bool) -> _Truth:
+    return _Truth.TRUE if decided else _Truth.FALSE
+
+
+def _negated(truth: _Truth) -> _Truth:
+    if truth is _Truth.UNDECIDED:
+        return _Truth.UNDECIDED
+    return _Truth.FALSE if truth is _Truth.TRUE else _Truth.TRUE
+
+
+def _conjunction(truths: list[_Truth]) -> _Truth:
+    """False when one is false; else undecided when one is; else true (none is true)."""
+    if _Truth.FALSE in truths:
+        return _Truth.FALSE
+    return _Truth.UNDECIDED if _Truth.UNDECIDED in truths else _Truth.TRUE
+
+
+def _disjunction(truths: list[_Truth]) -> _Truth:
+    """True when one is true; else undecided when one is; else false (none is false)."""
+    if _Truth.TRUE in truths:
+        return _Truth.TRUE
+    return _Truth.UNDECIDED if _Truth.UNDECIDED in truths else _Truth.FALSE
+
+
+def _not_collected_in(value: Value | None) -> bool:
+    """Whether a part of ``value`` is unknown because it was not collected."""
+    stack: list[Value | None] = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, Scalar):
+            if any(
+                isinstance(segment, Unknown) and segment.reason is UnknownReason.NOT_COLLECTED
+                for segment in current.segments
+            ):
+                return True
+        elif isinstance(current, (ListValue, MapValue)):
+            stack.append(current.rest)
+            if isinstance(current, ListValue):
+                stack.extend(current.items)
+            else:
+                stack.extend(child for _, child in current.entries)
+        elif isinstance(current, Choice):
+            stack.extend(current.options)
+    return False
+
+
+def _holds_not_collected(node: InfraNode) -> bool:
+    """Whether a value of the node's resolved properties was not collected.
+
+    Only such a node is matched in three values; every other is matched by the code
+    that always matched it. Worked out once per resolved tree and kept on the node, as
+    ``ResolvedAttributes`` keeps its indexes: every rule asks it of every node.
+    """
+    resolved = node.resolved
+    kept = node.__dict__.get("_holds_not_collected")
+    if kept is None or kept[0] is not resolved:
+        kept = (resolved, _not_collected_in(resolved))
+        node.__dict__["_holds_not_collected"] = kept
+    found: bool = kept[1]
+    return found
+
+
+def _not_collected_at(node: InfraNode, key: object) -> bool:
+    """Whether the value a condition reads at ``key`` was not collected, as a whole or
+    in a part of it."""
+    return isinstance(key, str) and _not_collected_in(node.attribute(key))
+
+
+def _truth(condition: dict[str, Any], node: InfraNode, depth: int) -> _Truth:
+    """``evaluate_condition`` in three values; the same limits, the same operators."""
+    if depth > MAX_CONDITION_DEPTH:
+        return _Truth.FALSE  # Fail closed on excessively nested conditions
+    op = _detect_operator(condition)
+    if op:
+        return _THREE_VALUED[op](condition[op], node, depth + 1)
+    return _property_truth(condition, node)
+
+
+def _property_truth(condition: dict[str, Any], node: InfraNode) -> _Truth:
+    """A flat dict of property conditions (implicit AND), each undecided when the value
+    it reads was not collected: the key's, and the path of ``property_path``."""
+    truths: list[_Truth] = []
+    for key, check in condition.items():
+        read = [key]
+        if isinstance(check, dict) and "property_path" in check:
+            read.append(check["property_path"])
+        if any(_not_collected_at(node, path) for path in read):
+            truths.append(_Truth.UNDECIDED)
+        else:
+            truths.append(_of(_evaluate_single(key, check, node)))
+    return _conjunction(truths)
+
+
+def _truth_all_of(conditions: list[dict[str, Any]], node: InfraNode, depth: int) -> _Truth:
+    if not isinstance(conditions, list):
+        return _Truth.FALSE
+    return _conjunction([_truth(c, node, depth) for c in conditions])
+
+
+def _truth_any_of(conditions: list[dict[str, Any]], node: InfraNode, depth: int) -> _Truth:
+    if not isinstance(conditions, list):
+        return _Truth.FALSE
+    return _disjunction([_truth(c, node, depth) for c in conditions])
+
+
+def _truth_none_of(conditions: list[dict[str, Any]], node: InfraNode, depth: int) -> _Truth:
+    if not isinstance(conditions, list):
+        return _Truth.FALSE
+    return _negated(_disjunction([_truth(c, node, depth) for c in conditions]))
+
+
+def _truth_not(condition: dict[str, Any], node: InfraNode, depth: int) -> _Truth:
+    if not isinstance(condition, dict):
+        return _Truth.FALSE
+    return _negated(_truth(condition, node, depth))
+
+
+_THREE_VALUED: dict[str, Callable[..., _Truth]] = {
+    "all_of": _truth_all_of,
+    "any_of": _truth_any_of,
+    "none_of": _truth_none_of,
+    "not": _truth_not,
+}
 
 
 # Logical operators (depth-limited)

@@ -1482,3 +1482,84 @@ def test_under_a_budget_the_agents_and_their_roles_come_first_in_a_stable_order(
 
 def _about(gap: Any) -> str:
     return gap.not_collected.subject if gap.not_collected is not None else ""
+
+
+# -- A withheld ARN is not rebuilt ---------------------------------------------------------------
+
+_GATEWAY_ARN = "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/tools-gateway-0a1b2c3d4e"
+_RUNTIME_ARN = "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/billing_agent-Qw12Er34Ty"
+
+
+def _arn_withheld(case: str, operation: str, path: str, arn: str) -> dict[str, Any]:
+    """The fixture of ``case`` as the collector writes it when the ARN at ``path`` of the
+    operation's answer is withheld: the value gone and its path listed, and the resource
+    policy read keyed by it a read not made."""
+    data: dict[str, Any] = json.loads(cases.path_of(case).read_text(encoding="utf-8"))
+    for call in data["calls"]:
+        if call["operation"] == operation and call["result"]["outcome"] == "ok":
+            page = call["result"]["pages"][0]
+            *heads, last = re.findall(r"[^.\[\]]+|\[[0-9]+\]", path)
+            current: Any = page["data"]
+            for part in heads:
+                current = current[int(part[1:-1])] if part.startswith("[") else current[part]
+            assert current.pop(last) == arn
+            page["withheld"] = sorted({*page["withheld"], path})
+        elif call["operation"] == "GetResourcePolicy" and call["parameters"] == {
+            "resourceArn": arn
+        }:
+            call["parameters"] = {}
+            call["result"] = {"outcome": "not_made", "reason": "value_withheld"}
+    return data
+
+
+@pytest.mark.parametrize(
+    ("case", "operation", "path", "arn", "kind", "attribute"),
+    [
+        (
+            "anonymous_gateway",
+            "GetGateway",
+            "gatewayArn",
+            _GATEWAY_ARN,
+            "aws_bedrockagentcore_gateway",
+            "gateway_arn",
+        ),
+        (
+            "shared_wildcard_role",
+            "ListAgentRuntimes",
+            "agentRuntimes[0].agentRuntimeArn",
+            _RUNTIME_ARN,
+            "aws_bedrockagentcore_agent_runtime",
+            "agent_runtime_arn",
+        ),
+    ],
+    ids=["gateway", "runtime"],
+)
+def test_a_withheld_arn_is_unknown_and_no_policy_of_unknown_existence_is_written(
+    case: str, operation: str, path: str, arn: str, kind: str, attribute: str, tmp_path: Path
+) -> None:
+    """The converter could build an ARN like it from the id; it does not, and of the
+    resource policy that would have been read by it writes no node, not even an unknown
+    one: whether there is one is not known, and the read not made is a gap."""
+    data = _arn_withheld(case, operation, path, arn)
+    converted = convert(snapshot_model.load_snapshot(json.dumps(data).encode()))
+    found = [change for change in changes(converted.plan) if change["type"] == kind]
+    assert found
+    withheld = [
+        change for change in found if change["change"]["after_unknown"].get(attribute) is True
+    ]
+    assert len(withheld) == 1, [change["address"] for change in found]
+    assert attribute not in withheld[0]["change"]["after"]
+    # The ARN may stand elsewhere (an endpoint's answer, a policy), never as a stand-in here
+    assert arn not in json.dumps(withheld[0]["change"]["after"])
+    assert not [
+        change
+        for change in changes(converted.plan)
+        if change["type"] == "aws_bedrockagentcore_resource_policy"
+    ]
+    assert any("GetResourcePolicy was not called" in gap.sentence for gap in converted.gaps)
+    # The scan is incomplete, and no trust boundary is claimed from a policy nobody read
+    snapshot = tmp_path / "snapshot.json"
+    snapshot.write_text(json.dumps(data), encoding="utf-8")
+    report = HybridEngine().analyze(InfraGraph.from_parsed(detect_and_parse(snapshot)), "s")
+    assert report.incomplete
+    assert not [threat for threat in report.threats if "resource_policy" in threat.resource_address]

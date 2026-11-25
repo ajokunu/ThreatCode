@@ -435,6 +435,8 @@ def _reach_cells(reach: Reach, shown: set[str]) -> tuple[str, ...]:
         finding = "unknown reach"
     else:
         finding = "-"
+    if reach.own_undetermined:
+        finding += f"; {_escape_md(reach.own_undetermined)}"
     return (
         _code(reach.capability, in_table=True),
         _code(reach.target, in_table=True),

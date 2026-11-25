@@ -280,6 +280,9 @@ class Reach:
     an own target is the agent's own when only a literal value of the agent's
     configuration makes it so (``OwnNamedBy``), and is empty otherwise: for every
     target that is not own, and for one the agent's properties refer to.
+    ``own_undetermined`` is, for a target whose owner cannot be told and that is taken
+    not to be the agent's own, the sentence that says why (the text of the path's
+    ``not_own`` assumption), and is empty for every other target.
     """
 
     capability: str
@@ -290,6 +293,7 @@ class Reach:
     own: bool = False
     threat_id: str = ""
     own_named_by: tuple[OwnNamedBy, ...] = ()
+    own_undetermined: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -306,6 +310,7 @@ class Reach:
                 if self.own_named_by
                 else {}
             ),
+            **({"own_undetermined": self.own_undetermined} if self.own_undetermined else {}),
         }
 
 

@@ -37,7 +37,7 @@ import datetime
 import functools
 import json
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Final, Protocol, cast
@@ -262,8 +262,11 @@ def findings(report: ThreatReport) -> set[Finding]:
 
 
 def positions() -> Iterator[Position]:
-    """Every keep path that a complete case's kept answers hold, once per operation."""
-    seen: set[tuple[str, str, str]] = set()
+    """Every keep path that a complete case's kept answers hold, in every case that holds
+    it: once per case, operation and path. A value withheld in one case can gain a finding
+    that the same value withheld in another does not (review of ACCESS-13), so no case is
+    left out for another."""
+    seen: set[tuple[str, str, str, str]] = set()
     for case in SUBJECTS:
         snapshot = cases.build(case)
         assert snapshot.complete, case
@@ -272,15 +275,15 @@ def positions() -> Iterator[Position]:
             leaves = frozenset(kinds)
             for page in getattr(call.result, "pages", ()):
                 for concrete in _positions(page.data, leaves):
-                    key = (call.service, call.operation, _general(concrete))
-                    leaf = kinds.get(key[2])
+                    key = (case, call.service, call.operation, _general(concrete))
+                    leaf = kinds.get(key[3])
                     if leaf is not None and leaf.kind is LeafKind.PRESENCE:
                         # Any value there is kept as "set": redaction never withholds one
                         continue
                     if key in seen:
                         continue
                     seen.add(key)
-                    yield Position(case, *key)
+                    yield Position(*key)
 
 
 POSITIONS = list(positions())
@@ -307,13 +310,21 @@ _SECRET_BY_ARN = Gain(
 )
 GAINS: dict[str, Gain] = {
     **{
-        f"deployed_stack:ListSecrets:{path}": _SECRET_BY_ARN
+        f"{case}:ListSecrets:{path}": _SECRET_BY_ARN
+        for case in ("deployed_stack", "shared_wildcard_role", "lambda_target_modify")
         for path in ("SecretList", "SecretList[]", "SecretList[].ARN", "SecretList[].Name")
     },
+    "lambda_target_modify:GetGateway:authorizerType": Gain(
+        "the inbound auth of the gateway is not collected: the gateway is taken to accept "
+        "anyone, conditional on that, with a gap that names authorizerType",
+        frozenset({"AGENTCORE_PATH_GATEWAY_INVOKE"}),
+    ),
     "lambda_target_modify:GetFunctionConfiguration:FunctionName": Gain(
         "the function's address is made from its name; withheld, the function is "
-        "withheld-1, and its findings are the same under that address",
-        frozenset({"AGENTCORE_PATH_SECRETS_READ", "LAMBDA_NO_DLQ", "LAMBDA_NO_VPC"}),
+        "withheld-1, and the path through it to the secret its role reads is the same "
+        "path under that address (the rules on the function's own settings, which the "
+        "collector never reads, are not evaluated at either address)",
+        frozenset({"AGENTCORE_PATH_SECRETS_READ"}),
         definite=True,
     ),
     "resource_policy_deny:GetResourcePolicy:ResourcePolicy": Gain(
@@ -332,31 +343,42 @@ reviewed. Review V3 found the gain that a denied or withheld memory name made
 (``access.StatedNames.rivalled``), which (d) now holds. A finding of a role that is not
 evaluable is the gap itself, no claim, and is never counted as gained (``NO_CLAIM``)."""
 
-_ZONE = Gain(
-    "a trust-boundary threat with no rule id, from the zones of the graph, appears on a "
-    "resource whose configuration was not collected in full: a claim the input does not "
-    "prove (the zone table and the converter, outside the access analysis)",
-    frozenset({""}),
+_NOT_KNOWN_AS_OWN = (
+    "the {what} of the runtime, which tells the agent's own {target} from another, is not "
+    "collected, and the access analysis reads a value that is not known as one that names "
+    "nothing: the agent's own {target} is reached as one that is not its own, definite, "
+    "where its owner is undetermined (``agentcore/access.py`` ``ownership``, which reads "
+    "``access_adapters.configured_texts`` and ``container_repositories`` and leaves out "
+    "what is unknown; ``Ownership.undetermined`` with a ``not_own`` assumption is the "
+    "place for it)"
 )
 DEFECTS: dict[str, Gain] = {
-    "anonymous_gateway:GetGateway:gatewayArn": Gain(
-        "the converter writes a withheld gateway ARN as the ARN it derives from the id, "
-        "looks up the resource-policy read by it, which the collector did not make, and "
-        "writes a resource policy whose existence is not known as a node like any other: "
-        "the trust-boundary threat from it to the gateway claims a policy the input does "
-        "not prove (``collector/convert.py`` ``gateways`` and ``resource_policy``; the "
-        "plan has no way to say that a node may not exist, ``parsers/agentcore_snapshot.py``)",
-        frozenset({""}),
+    "shared_wildcard_role:GetAgentRuntime:environmentVariables": Gain(
+        _NOT_KNOWN_AS_OWN.format(what="environment", target="memory"),
+        frozenset({"AGENTCORE_PATH_MEMORY_READ", "AGENTCORE_PATH_MEMORY_WRITE"}),
+        definite=True,
     ),
-    "resource_policy_deny:GetResourcePolicy:ResourcePolicy": Gain(
-        "the rule on a secret without a resource policy fires on a policy that was not "
-        "collected: the converter writes it unknown, and the rule matcher reads an unknown "
-        "attribute as one that is not set (``engine/rules/matcher.py``, ``not_exists``)",
-        frozenset({"SM_NO_RESOURCE_POLICY"}),
-    ),
+    **{
+        f"shared_wildcard_role:GetAgentRuntime:{path}": Gain(
+            _NOT_KNOWN_AS_OWN.format(what="container URI", target="image repository"),
+            frozenset({"AGENTCORE_PATH_IMAGE_PULL"}),
+            definite=True,
+        )
+        for path in (
+            "agentRuntimeArtifact",
+            "agentRuntimeArtifact.containerConfiguration",
+            "agentRuntimeArtifact.containerConfiguration.containerUri",
+        )
+    },
 }
 """Gains that are defects, not yet fixed, each with where it lies; the test holds them
-exactly, so that it fails once one is fixed and the entry is to be removed."""
+exactly, so that it fails once one is fixed and the entry is to be removed. The two
+before these, a rule decided on a value not collected (``engine/rules/matcher.py``) and a
+withheld ARN the converter rebuilt, with a resource policy of unknown existence written
+as a node (``collector/convert.py``), are fixed. These four were found once every value
+was withheld in every case that holds it (``positions``): withheld in the first case
+that holds it, each gains nothing. A new defect found by this test is listed
+here, with where it lies, until it is fixed."""
 
 NO_CLAIM: Final = frozenset({"AGENTCORE_ROLE_NOT_EVALUABLE"})
 
@@ -438,7 +460,6 @@ def hold_to_the_lists(
     withheld: tuple[Position, ...],
     *,
     exact: bool,
-    also: Mapping[str, Gain] | None = None,
 ) -> None:
     """(b) and (d) for a run of ``case`` with the values of ``withheld`` withheld, against
     the complete snapshot's scan (``baseline``, made before): no finding is gone unless
@@ -446,9 +467,7 @@ def hold_to_the_lists(
     finding is surer or more severe; and the rules of the findings gained are those
     ``GAINS`` and ``DEFECTS`` list for the positions, all of them (``exact``, for one
     position) or some (for several, where one value withheld may take away the finding
-    that withholding another adds). ``also`` lists more gains, by position, for the
-    positions of a case this test does not try one at a time (``positions`` tries each
-    in the first case that holds it). A path gained may be definite only where a listed
+    that withholding another adds). A path gained may be definite only where a listed
     gain says so. A finding of a role that is not evaluable is no claim: it is never
     counted as gained, and the report lists its gap."""
     before, before_certain, before_gaps = _BASELINES[case]
@@ -458,11 +477,10 @@ def hold_to_the_lists(
         assert gaps(report) - before_gaps, sorted(lost)
     gained = gained_findings(report, before)
     assert not risen(before_certain, certain(report))
-    more = also or {}
     listed = [
         gain
         for position in withheld
-        for gain in (GAINS.get(position.name), DEFECTS.get(position.name), more.get(position.name))
+        for gain in (GAINS.get(position.name), DEFECTS.get(position.name))
         if gain is not None
     ]
     rules = {threat.rule_id for threat in gained}
@@ -527,6 +545,37 @@ def test_a_withheld_value_leaves_the_collection_and_its_scan_in_agreement(
         added = gaps(report) - before_gaps
         assert added, "an incomplete collection whose scan names nothing new"
         assert any(line for line in run.said if "withheld" in line or "not made" in line)
+
+
+def test_every_entry_of_the_lists_is_a_position_that_is_tried() -> None:
+    """An entry of ``GAINS`` or ``DEFECTS`` names a position the test above withholds, so
+    that none is stale and each is held exactly."""
+    names = {position.name for position in POSITIONS}
+    assert set(GAINS) <= names, sorted(set(GAINS) - names)
+    assert set(DEFECTS) <= names, sorted(set(DEFECTS) - names)
+
+
+def test_a_keep_path_is_tried_in_every_case_that_holds_it() -> None:
+    """Not only in the first: the positions ACCESS-13 found untried are tried, and a keep
+    path that several cases hold is a position in each."""
+    names = {position.name for position in POSITIONS}
+    for name in (
+        "lambda_target_modify:GetGateway:authorizerType",
+        "lambda_target_modify:GetGateway:gatewayArn",
+        *(
+            f"{case}:ListAgentRuntimes:agentRuntimes[].agentRuntimeArn"
+            for case in ("shared_wildcard_role", "lambda_target_modify", "resource_policy_deny")
+        ),
+        *(f"{case}:ListSecrets:SecretList[].ARN" for case in ("shared_wildcard_role",)),
+    ):
+        assert name in names, name
+    cases_of: dict[tuple[str, str, str], set[str]] = {}
+    for position in POSITIONS:
+        cases_of.setdefault((position.service, position.operation, position.path), set()).add(
+            position.case
+        )
+    assert max(len(held) for held in cases_of.values()) == len(SUBJECTS)
+    assert len(POSITIONS) == sum(len(held) for held in cases_of.values())
 
 
 def test_every_value_a_review_exempted_is_on_the_keep_list_and_named_by_no_part() -> None:

@@ -220,8 +220,9 @@ class _Candidate:
 
 # A row of the blast radius before it is made: whether no threat reports it, then its
 # capability, target and role, its certainty, its hops, whether the target is own, and
-# why, where only a literal value makes it so (``Ownership.reason``)
-_Row = tuple[bool, str, str, str, ReachCertainty, int, bool, tuple[OwnNamedBy, ...]]
+# why, where only a literal value makes it so (``Ownership.reason``), and for a path to a
+# target whose owner cannot be told the sentence of its assumption (``_Candidate.doubt``)
+_Row = tuple[bool, str, str, str, ReachCertainty, int, bool, tuple[OwnNamedBy, ...], str]
 
 _BY_RANK: Final = (ReachCertainty.UNKNOWN, ReachCertainty.CONDITIONAL, ReachCertainty.DEFINITE)
 
@@ -933,15 +934,18 @@ class _Walker:
                     candidate.hops,
                     candidate.own,
                     own_named_by.get(reached[1], ()) if candidate.own else (),
+                    candidate.doubt.text if candidate.doubt is not None else "",
                 )
             )
         for path in opened:
             reached = (path.capability, path.target, "")
-            rows.append((reached not in threat_ids, *reached, path.certainty, 1, False, ()))
+            rows.append((reached not in threat_ids, *reached, path.certainty, 1, False, (), ""))
         if self._open_gateway is not None:
             for address in self._maybe_forwarded(entry):
                 capability = self._open_gateway.id
-                rows.append((True, capability, address, "", ReachCertainty.UNKNOWN, 1, False, ()))
+                rows.append(
+                    (True, capability, address, "", ReachCertainty.UNKNOWN, 1, False, (), "")
+                )
         for held, state, is_own in unknown:
             rows.append(
                 (
@@ -953,6 +957,7 @@ class _Walker:
                     len(state.prefix) + 1,
                     is_own,
                     own_named_by.get(held.target.address, ()) if is_own else (),
+                    "",
                 )
             )
         rows.sort(key=lambda row: row[:4])
@@ -966,6 +971,7 @@ class _Walker:
                 own=row[6],
                 threat_id=threat_ids.get(row[1:4], ""),
                 own_named_by=row[7],
+                own_undetermined=row[8],
             )
             for row in sorted(rows[:MAX_LISTED_REACH_PER_ENTRY], key=lambda row: row[1:4])
         ]

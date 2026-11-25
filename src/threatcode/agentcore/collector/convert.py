@@ -1573,11 +1573,10 @@ class _Converter:
         ):
             name = str(item.text("agentRuntimeName"))
             runtime_id = str(item.text("agentRuntimeId"))
-            arn = item.text("agentRuntimeArn")
-            arn = (
-                arn
-                if isinstance(arn, str)
-                else self._arn("bedrock-agentcore", f"runtime/{runtime_id}")
+            # A withheld ARN is unknown, though one like it could be built from the id
+            found = item.text("agentRuntimeArn")
+            arn: str | Unknown = (
+                self._arn("bedrock-agentcore", f"runtime/{runtime_id}") if found is None else found
             )
             endpoints = self.answer(_AC, "ListAgentRuntimeEndpoints", agentRuntimeId=runtime_id)
             served: dict[str, None] = {}
@@ -1653,9 +1652,10 @@ class _Converter:
                     "the list of the endpoints of the runtime",
                     endpoints.because,
                 )
-            self.resource_policy(
-                arn, "aws_bedrockagentcore_agent_runtime", "agent_runtime_arn", name
-            )
+            if isinstance(arn, str):
+                self.resource_policy(
+                    arn, "aws_bedrockagentcore_agent_runtime", "agent_runtime_arn", name
+                )
             for endpoint in sorted(endpoint_views, key=lambda view: str(view.text("name"))):
                 self.endpoint(name, runtime_id, arn, endpoint, made)
 
@@ -1702,7 +1702,7 @@ class _Converter:
         self,
         runtime_name: str,
         runtime_id: str,
-        runtime_arn: str,
+        runtime_arn: str | Unknown,
         endpoint: _View,
         made: Mapping[str, _Instance],
     ) -> None:
@@ -1744,7 +1744,13 @@ class _Converter:
     def resource_policy(
         self, arn: str, target_type: str, target_attribute: str, key: str | Unknown
     ) -> None:
-        """The resource policy of a runtime, an endpoint or a gateway."""
+        """The resource policy of a runtime, an endpoint or a gateway, read by its ARN.
+
+        Called only for an ARN that is known text: of a resource whose ARN was withheld
+        no policy is written, not even one that is unknown, because whether it has one
+        is not known and a node of it would be one a rule or a trust boundary raises a
+        finding from. The read keyed by that ARN was not made, and its gap says so
+        (``not_known``)."""
         answer = self.answer(_AC, "GetResourcePolicy", resourceArn=arn)
         if answer.absent:
             return
@@ -1834,12 +1840,11 @@ class _Converter:
                 self.unread(gateway, "the configuration of the gateway", _reason(answer))
             else:
                 self.gateway_configuration(gateway, got)
-            self.resource_policy(
-                str(gateway.values["gateway_arn"]),
-                "aws_bedrockagentcore_gateway",
-                "gateway_arn",
-                name,
-            )
+            gateway_arn = gateway.values["gateway_arn"]
+            if isinstance(gateway_arn, str):
+                self.resource_policy(
+                    gateway_arn, "aws_bedrockagentcore_gateway", "gateway_arn", name
+                )
             targets = self.answer(_AC, "ListGatewayTargets", gatewayIdentifier=gateway_id)
             if not targets.complete:
                 self.not_collected(
@@ -1858,8 +1863,10 @@ class _Converter:
 
     def gateway_configuration(self, gateway: _Instance, got: _View) -> None:
         values = gateway.values
+        # The ARN the listing's id gives stands only where the answer holds none; a
+        # withheld one is unknown, though one like it could be built
         arn = got.text("gatewayArn")
-        if isinstance(arn, str):
+        if arn is not None:
             values["gateway_arn"] = arn
         self.role_named(gateway, got, "roleArn", "role_arn", "the role the gateway runs as")
         for name, tf in (

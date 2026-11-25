@@ -8,11 +8,11 @@ in the plan and does not fire the rule; for each one whose value the collector n
 reads, the plan marks the attribute unknown.
 
 A rule on a plain attribute (``not_exists``, ``is_empty``) is decided by the rule
-matcher on the node's properties, in which an unknown attribute is not set
-(``engine/rules/matcher.py``): those scans are strict expected failures that name the
-matcher, so that they pass, and must be turned into plain tests, once it reads an
-unknown attribute as unknown. The converter's side, the unknown mark, is held as a
-plain test.
+matcher, which leaves a condition on a value not collected undecided and fires a rule
+only on a true condition (``engine/rules/matcher.py``, ``tests/test_engine``); the
+converter's side, the unknown mark, is held here as well. The one rule left a strict
+expected failure reads an attribute the provider's schema does not have, so that the
+plan cannot mark it (``ROTATION``).
 """
 
 from __future__ import annotations
@@ -38,11 +38,6 @@ from threatcode.ir.graph import InfraGraph
 from threatcode.parsers import detect_and_parse
 
 Json = dict[str, Any]
-
-MATCHER = (
-    "the rule matcher reads an attribute the plan marks unknown as one that is not set "
-    "(engine/rules/matcher.py, not_exists and is_empty on node.properties)"
-)
 
 _AC = "bedrock-agentcore-control"
 _MEMORY_ID = "nOtEs12345"
@@ -88,8 +83,6 @@ class Withheld:
     address: str
     attribute: str
     """The attribute of the plan that is unknown once the value is withheld."""
-    matcher: bool = False
-    """Whether the rule reads the attribute itself, so that the matcher decides it."""
     setup: Callable[[Json], None] | None = None
 
     @property
@@ -107,7 +100,6 @@ WITHHELD: tuple[Withheld, ...] = (
         "ResourcePolicy",
         "aws_secretsmanager_secret.shop_orders_database",
         "policy",
-        matcher=True,
     ),
     Withheld(
         "SM_NO_KMS_KEY",
@@ -117,7 +109,6 @@ WITHHELD: tuple[Withheld, ...] = (
         "SecretList[0].KmsKeyId",
         "aws_secretsmanager_secret.finance_ledger_credentials",
         "kms_key_id",
-        matcher=True,
     ),
     Withheld(
         "AGENTCORE_GATEWAY_NO_AUTH",
@@ -204,7 +195,9 @@ the rule, a case, the resource, the attribute the rule reads."""
 ROTATION = (
     "SM_NO_ROTATION reads rotation_rules, which the current provider's schema of "
     "aws_secretsmanager_secret does not have (the converter writes only what Terraform "
-    "prints, test_convert), so the plan cannot mark it; and the matcher reads it as not set"
+    "prints, test_convert), so the plan cannot mark it unknown, and the matcher, which "
+    "leaves only a value not collected undecided, reads an attribute that is not there "
+    "as not set: the rule fires on every secret of a plan of the current provider too"
 )
 
 
@@ -268,16 +261,7 @@ def test_the_withheld_value_is_unknown_in_the_plan(case: Withheld) -> None:
     assert change["after_unknown"][case.attribute] is True
 
 
-@pytest.mark.parametrize(
-    "case",
-    [
-        pytest.param(case, marks=pytest.mark.xfail(strict=True, reason=MATCHER))
-        if case.matcher
-        else case
-        for case in WITHHELD
-    ],
-    ids=[case.name for case in WITHHELD],
-)
+@pytest.mark.parametrize("case", WITHHELD, ids=[case.name for case in WITHHELD])
 def test_a_withheld_value_does_not_fire_the_rule(case: Withheld, tmp_path: Path) -> None:
     data = _withhold(_prepared(case), case.service, case.operation, case.path)
     assert (case.rule, case.address) not in _scan(data, tmp_path)
@@ -306,7 +290,6 @@ def test_a_setting_the_collector_never_reads_is_unknown_in_the_plan(
     assert change["after_unknown"][attribute] is True, rule
 
 
-@pytest.mark.xfail(strict=True, reason=MATCHER)
 @pytest.mark.parametrize(
     ("rule", "case", "address", "attribute"), NEVER_READ, ids=[row[0] for row in NEVER_READ]
 )

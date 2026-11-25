@@ -33,11 +33,10 @@ from typing import Any
 import pytest
 
 from tests.test_collector import snapshot_cases as cases
-from tests.test_collector import test_follow_ups as follow_ups
 from tests.test_collector.test_aws import home  # noqa: F401 - fixture, used by name
 from tests.test_collector.test_follow_ups import (
+    POSITIONS,
     SUBJECTS,
-    Gain,
     Position,
     Run,
     Unfit,
@@ -124,37 +123,6 @@ def pairs() -> list[tuple[Position, Position]]:
 
 PAIRS = pairs()
 
-# The positions of a pair that ``test_follow_ups`` does not try one at a time, because it
-# tries each keep path in the first case that holds it, and whose withholding alone adds
-# a finding: each is held to its entry alone as well
-# (``test_a_value_of_a_pair_withheld_alone_gains_what_its_list_says``), and a pair gains
-# nothing that neither of its values gains alone.
-ELSEWHERE_GAINS: dict[str, Gain] = {
-    **{
-        f"{case}:ListSecrets:{path}": follow_ups._SECRET_BY_ARN
-        for case in ("shared_wildcard_role", "lambda_target_modify")
-        for path in ("SecretList", "SecretList[]", "SecretList[].ARN", "SecretList[].Name")
-    },
-    "lambda_target_modify:GetGateway:authorizerType": Gain(
-        "the inbound auth of the gateway is not collected: the gateway is taken to accept "
-        "anyone, conditional on that, with a gap that names authorizerType",
-        frozenset({"AGENTCORE_PATH_GATEWAY_INVOKE"}),
-    ),
-}
-"""Reviewed, as ``test_follow_ups.GAINS``."""
-
-ELSEWHERE_DEFECTS: dict[str, Gain] = {
-    **{
-        f"{case}:ListAgentRuntimes:agentRuntimes[].agentRuntimeArn": follow_ups._ZONE
-        for case in ("shared_wildcard_role", "lambda_target_modify", "resource_policy_deny")
-    },
-    "lambda_target_modify:GetGateway:gatewayArn": follow_ups._ZONE,
-}
-"""The same defect as ``test_follow_ups.DEFECTS`` names for the zones, in other cases;
-held exactly, so that the test fails once it is fixed and the entry is to be removed."""
-
-ELSEWHERE: dict[str, Gain] = {**ELSEWHERE_GAINS, **ELSEWHERE_DEFECTS}
-
 
 def name_of(pair: tuple[Position, Position]) -> str:
     first, second = pair
@@ -193,7 +161,7 @@ def check(
     # (b) a finding gone is a finding the scan says it could not evaluate, and (d) none
     # is gained beyond what the lists name for one of the positions, and none is surer
     # or more severe
-    hold_to_the_lists(run, report, case, positions, exact=False, also=ELSEWHERE)
+    hold_to_the_lists(run, report, case, positions, exact=False)
     added = gaps(report) - before_gaps
     if not run.complete:
         assert added, "an incomplete collection whose scan names nothing new"
@@ -276,30 +244,12 @@ def test_two_gateway_targets_that_name_one_function_withheld_in_one(
     assert {"outcome": "not_made", "reason": "value_withheld"} in reads
 
 
-def _elsewhere() -> list[Position]:
-    by_name = {position.name: position for pair in PAIRS for position in pair}
-    return [by_name[name] for name in sorted(ELSEWHERE)]
-
-
-@pytest.mark.parametrize("position", _elsewhere(), ids=lambda position: position.name)
-def test_a_value_of_a_pair_withheld_alone_gains_what_its_list_says(
-    monkeypatch: pytest.MonkeyPatch, directories: tuple[Path, Path], position: Position
-) -> None:
-    """Each position of ``ELSEWHERE``, withheld alone in its case, gains exactly the rules
-    its entry names, with a gap."""
-    out, scans = directories
-    baseline(monkeypatch, out, scans, position.case)
-    run = collect(monkeypatch, out, position.case, position)
-    report, _ = scan(run.raw, scans)
-    assert run.complete is not report.incomplete
-    assert not run.complete
-    hold_to_the_lists(run, report, position.case, (position,), exact=True, also=ELSEWHERE)
-
-
-def test_every_position_listed_elsewhere_is_one_the_single_test_does_not_try() -> None:
-    tried = {position.name for position in follow_ups.POSITIONS}
-    assert len(_elsewhere()) == len(ELSEWHERE)
-    assert not tried & set(ELSEWHERE)
+def test_every_value_of_a_pair_is_tried_alone_in_its_case() -> None:
+    """``test_follow_ups`` withholds each value of every pair by itself in the pair's case,
+    so that the gains of one value are held exactly there and a pair is held to them."""
+    tried = {position.name for position in POSITIONS}
+    paired = {position.name for pair in PAIRS for position in pair}
+    assert paired <= tried, sorted(paired - tried)
 
 
 def test_a_position_that_no_answer_holds_fails_the_collection(
