@@ -1,0 +1,299 @@
+"""The snapshot file the collector writes: ``threatcode.agentcore.snapshot`` version 1.
+
+A snapshot holds:
+
+- ``source``: what was collected and with what (Region, partition, account,
+  ThreatCode and botocore versions, collection time, whether account ids were
+  replaced);
+- ``calls``: one entry per call, in the order they were made, each with its
+  parameters and one outcome: ``ok`` or ``truncated`` with the kept pages, or
+  ``absent``, ``denied``, ``throttled`` or ``failed`` with an error code.
+
+It holds no caller identity, no request ids, no error messages and no tags.
+
+A snapshot file is input like any other. ``load_snapshot`` bounds its size and
+nesting before it decodes it, refuses duplicate keys, validates it strictly, and
+checks every call against the allowlist: the operation must be allowed, the
+parameters must fit the spec, and every kept page must be in the form
+``redact_answer`` writes, with no field that is not on the keep-list. Loading never
+executes anything and never opens a path the file names.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from typing import Annotated, Final, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
+
+from threatcode.agentcore.collector.allowlist import (
+    AllowlistError,
+    OperationSpec,
+    spec_for,
+)
+from threatcode.agentcore.collector.redact import (
+    IdReplacer,
+    RedactedAnswer,
+    RedactionError,
+    check_kept,
+    redact_answer,
+    replace_strings,
+    strings,
+)
+from threatcode.exceptions import ThreatCodeError
+
+FORMAT: Final = "threatcode.agentcore.snapshot"
+VERSION: Final = 1
+MAX_SNAPSHOT_BYTES: Final = 256 * 1024 * 1024
+MAX_DEPTH: Final = 64
+
+_STRICT = ConfigDict(strict=True, frozen=True, extra="forbid")
+ErrorCode = Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_.]{0,127}$")]
+"""An AWS error code or an exception class name; never a message."""
+Parameter = str | int | bool | tuple[str, ...]
+
+
+class SnapshotError(ThreatCodeError):
+    """A snapshot file that cannot be read; the message holds no value of the file."""
+
+
+class Source(BaseModel):
+    """What was collected, where and with what."""
+
+    model_config = _STRICT
+
+    region: Annotated[str, Field(pattern=r"^[a-z]{2}(-[a-z]+)+-[0-9]$")]
+    partition: Annotated[str, Field(pattern=r"^aws(-[a-z]+)*$")]
+    account: Annotated[str, Field(pattern=r"^[0-9]{12}$")]
+    """The account that was read; replaced like every other account id unless
+    ``account_ids`` is ``kept``."""
+    account_ids: Literal["replaced", "kept"]
+    threatcode_version: Annotated[str, Field(pattern=r"^[0-9A-Za-z.+-]{1,64}$")]
+    botocore_version: Annotated[str, Field(pattern=r"^[0-9A-Za-z.+-]{1,64}$")]
+    collected_utc: Annotated[
+        str, Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
+    ]
+
+
+class Page(BaseModel):
+    """The kept answer of a call, or of one page of a paged call."""
+
+    model_config = _STRICT
+
+    data: dict[str, JsonValue]
+    withheld: tuple[str, ...] = ()
+    """Paths of values the answer held that did not fit their kind: unknown, not absent."""
+
+    @classmethod
+    def from_redacted(cls, redacted: RedactedAnswer) -> Page:
+        return cls(data=redacted.data, withheld=redacted.withheld)  # type: ignore[arg-type]
+
+
+class Ok(BaseModel):
+    model_config = _STRICT
+
+    outcome: Literal["ok"]
+    pages: Annotated[tuple[Page, ...], Field(min_length=1)]
+
+
+class Truncated(BaseModel):
+    """A paged call stopped at a cap: the pages read are kept, the rest is unknown."""
+
+    model_config = _STRICT
+
+    outcome: Literal["truncated"]
+    pages: tuple[Page, ...]
+    cap: Literal["pages", "items"]
+
+
+class Absent(BaseModel):
+    """The thing asked for does not exist: one of the spec's absent codes."""
+
+    model_config = _STRICT
+
+    outcome: Literal["absent"]
+    code: ErrorCode
+
+
+class Denied(BaseModel):
+    model_config = _STRICT
+
+    outcome: Literal["denied"]
+    code: ErrorCode
+
+
+class Throttled(BaseModel):
+    model_config = _STRICT
+
+    outcome: Literal["throttled"]
+    code: ErrorCode
+
+
+class Failed(BaseModel):
+    """Any other failure; only the error code or exception class is kept."""
+
+    model_config = _STRICT
+
+    outcome: Literal["failed"]
+    code: ErrorCode
+
+
+Outcome = Annotated[
+    Ok | Truncated | Absent | Denied | Throttled | Failed, Field(discriminator="outcome")
+]
+
+
+class Call(BaseModel):
+    """One call: the operation, its parameters without paging, and its outcome."""
+
+    model_config = _STRICT
+
+    service: Annotated[str, Field(max_length=64)]
+    operation: Annotated[str, Field(max_length=128)]
+    parameters: dict[str, Parameter] = Field(default_factory=dict)
+    result: Outcome
+
+    @property
+    def spec(self) -> OperationSpec:
+        return spec_for(self.service, self.operation)
+
+    @model_validator(mode="after")
+    def _fits_the_allowlist(self) -> Call:
+        try:
+            spec = spec_for(self.service, self.operation)
+            paging = spec.page_parameters & set(self.parameters)
+            if paging:
+                raise AllowlistError(
+                    f"{self.service} {self.operation}: paging parameters are not recorded"
+                )
+            spec.check_parameters(self.parameters)
+            result = self.result
+            if isinstance(result, (Ok, Truncated)):
+                if not spec.paginated and (isinstance(result, Truncated) or len(result.pages) != 1):
+                    raise AllowlistError(
+                        f"{self.service} {self.operation}: an operation that is not paged "
+                        "has exactly one page"
+                    )
+                for page in result.pages:
+                    check_kept(spec, page.data, page.withheld)
+            elif isinstance(result, Absent) and result.code not in spec.absent_codes:
+                raise AllowlistError(
+                    f"{self.service} {self.operation}: {result.code} does not mean absent"
+                )
+        except (AllowlistError, RedactionError) as exc:
+            raise ValueError(str(exc)) from None
+        return self
+
+
+class Snapshot(BaseModel):
+    """A snapshot file."""
+
+    model_config = _STRICT
+
+    format: Literal["threatcode.agentcore.snapshot"]
+    version: Literal[1]
+    source: Source
+    calls: tuple[Call, ...]
+
+    @property
+    def complete(self) -> bool:
+        """True when every call is ``ok`` or ``absent``: nothing is left unknown."""
+        return all(isinstance(call.result, (Ok, Absent)) for call in self.calls)
+
+
+def page_from_answer(spec: OperationSpec, answer: Mapping[str, object]) -> Page:
+    """The kept page of one raw answer: redaction, then the strict model."""
+    return Page.from_redacted(redact_answer(spec, answer))
+
+
+def replace_account_ids(snapshot: Snapshot) -> Snapshot:
+    """The snapshot with every account, organization and OU id replaced one to one.
+
+    Equal ids stay equal and different ids stay different across the whole
+    snapshot: the source, the parameters and every kept page, policy documents
+    and Cedar text included. Raises ``RedactionError`` when the snapshot's ids
+    were already replaced or an id equals a replacement in use.
+    """
+    if snapshot.source.account_ids != "kept":
+        raise RedactionError("the account ids of this snapshot are already replaced")
+    dumped = snapshot.model_dump(mode="json")
+    dumped["source"]["account_ids"] = "replaced"
+    replacer = IdReplacer()
+    for text in strings(dumped):
+        replacer.collect(text)
+    replacer.check()
+    replaced = replace_strings(dumped, replacer.replace)
+    return Snapshot.model_validate_json(json.dumps(replaced))
+
+
+def dump_snapshot(snapshot: Snapshot) -> bytes:
+    """The bytes of a snapshot file: ASCII JSON with a trailing newline."""
+    return (
+        json.dumps(snapshot.model_dump(mode="json"), indent=1, ensure_ascii=True) + "\n"
+    ).encode("ascii")
+
+
+def _depth(raw: bytes) -> int:
+    """The deepest nesting of arrays and objects, counted without decoding."""
+    deepest = depth = 0
+    in_string = escaped = False
+    for byte in raw:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif byte == 0x5C:  # backslash
+                escaped = True
+            elif byte == 0x22:  # quote
+                in_string = False
+        elif byte == 0x22:
+            in_string = True
+        elif byte in (0x5B, 0x7B):
+            depth += 1
+            deepest = max(deepest, depth)
+        elif byte in (0x5D, 0x7D):
+            depth -= 1
+    return deepest
+
+
+def _reject_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    found: dict[str, object] = {}
+    for key, value in pairs:
+        if key in found:
+            raise SnapshotError("the snapshot file has a duplicate key")
+        found[key] = value
+    return found
+
+
+def load_snapshot(raw: bytes) -> Snapshot:
+    """Decode and validate the bytes of a snapshot file.
+
+    Raises ``SnapshotError`` for a file that is too big, too deeply nested, not
+    UTF-8 JSON, holds a duplicate key, or does not validate. The message names the
+    problem and the place, never a value of the file.
+    """
+    if not isinstance(raw, (bytes, bytearray)):
+        raise SnapshotError("a snapshot is read from bytes")
+    if len(raw) > MAX_SNAPSHOT_BYTES:
+        raise SnapshotError(f"the snapshot file is larger than {MAX_SNAPSHOT_BYTES} bytes")
+    if _depth(raw) > MAX_DEPTH:
+        raise SnapshotError(f"the snapshot file is nested deeper than {MAX_DEPTH} levels")
+    try:
+        decoded = json.loads(raw.decode("utf-8"), object_pairs_hook=_reject_duplicates)
+    except SnapshotError:
+        raise
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+        raise SnapshotError(f"the snapshot file is not UTF-8 JSON ({type(exc).__name__})") from None
+    if not isinstance(decoded, dict):
+        raise SnapshotError("the snapshot file does not hold a JSON object")
+    if decoded.get("format") != FORMAT or decoded.get("version") != VERSION:
+        raise SnapshotError(f"not a {FORMAT} file of version {VERSION}")
+    try:
+        return Snapshot.model_validate_json(bytes(raw))
+    except ValidationError as exc:
+        problems = "; ".join(
+            f"{'.'.join(str(part) for part in error['loc'])}: {error['type']}"
+            + (f" ({error['msg']})" if error["type"] == "value_error" else "")
+            for error in exc.errors(include_input=False, include_url=False)[:10]
+        )
+        raise SnapshotError(f"the snapshot file does not validate: {problems}") from None

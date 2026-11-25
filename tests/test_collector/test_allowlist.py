@@ -1,0 +1,443 @@
+"""The allowlist: its specs, its parameter rules and its drift against botocore's model."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from tests.test_collector.botocore_support import (
+    is_sensitive,
+    paginators,
+    require_botocore,
+    service_model,
+)
+from threatcode.agentcore import snapshots
+from threatcode.agentcore.collector import allowlist
+from threatcode.agentcore.collector.allowlist import (
+    ABSENT_CODES_NOT_MODELED,
+    ALLOWLIST,
+    DENIED_CODES,
+    IAM_PREFIX,
+    KEPT_SENSITIVE,
+    SECRET_BEARING,
+    THROTTLING_CODES,
+    AllowlistError,
+    Fixed,
+    Keep,
+    LeafKind,
+    Matching,
+    PageSize,
+    PageToken,
+    compile_keep,
+    leaf_paths,
+    spec_for,
+)
+
+SPECS = sorted(ALLOWLIST.values(), key=lambda spec: spec.key)
+IDS = [f"{spec.service}.{spec.operation}" for spec in SPECS]
+CANARY = "CANARY-7f3a"
+
+# Members that can hold a secret, personal data or free text written by a person. None
+# may appear anywhere on a keep path; each was seen in botocore 1.44.11's models.
+NEVER_KEPT = frozenset(
+    {
+        "description",
+        "Description",
+        "environmentVariables",
+        "Environment",
+        "Variables",
+        "systemPrompt",
+        "summarizationSystemPrompt",
+        "inlinePayload",
+        "toolSchema",
+        "inputSchema",
+        "customParameters",
+        "authorizationData",
+        "headers",
+        "url",
+        "apiBase",
+        "additionalParams",
+        "discoveryUrl",
+        "endpoint",
+        "gatewayUrl",
+        "staticQueryParameters",
+        "tags",
+        "Tags",
+        "statusReasons",
+        "failureReason",
+        "actorId",
+        "skills",
+        "strategies",
+        "instructions",
+        "Owner",
+        "UserDetailList",
+        "GroupDetailList",
+        "InstanceProfileList",
+        "RoleLastUsed",
+        "ImageConfigResponse",
+        "matchValueString",
+        "matchValueStringList",
+        "advertisedScopeMapping",
+        "parameterValues",
+        "defaultReturnUrl",
+        "scopes",
+        "credentialParameterName",
+        "credentialPrefix",
+        "ExternalSecretRotationMetadata",
+    }
+)
+PAGING_OUTPUT = frozenset(
+    {"nextToken", "NextToken", "Marker", "ContinuationToken", "LastEvaluatedTableName"}
+)
+
+
+def segments(path: str) -> list[str]:
+    return [segment.removesuffix("[]") for segment in path.split(".")]
+
+
+class TestTable:
+    def test_specs_are_keyed_by_botocore_service_and_operation(self) -> None:
+        assert all(ALLOWLIST[spec.key] is spec for spec in SPECS)
+        assert set(IAM_PREFIX) == {spec.service for spec in SPECS}
+        # The same operation name in two services is two specs
+        assert ("iam", "GetPolicy") in ALLOWLIST
+        assert ("secretsmanager", "GetResourcePolicy") in ALLOWLIST
+        assert ("dynamodb", "GetResourcePolicy") in ALLOWLIST
+        assert ("bedrock-agentcore-control", "GetResourcePolicy") in ALLOWLIST
+
+    @pytest.mark.parametrize("spec", SPECS, ids=IDS)
+    def test_iam_actions_are_those_the_vendored_reference_names(
+        self, spec: allowlist.OperationSpec
+    ) -> None:
+        operation = snapshots.iam_operation(IAM_PREFIX[spec.service], spec.operation)
+        assert operation is not None, "the IAM reference does not list the operation"
+        assert operation.actions_published
+        assert tuple(sorted(spec.iam_actions)) == operation.action_names
+
+    @pytest.mark.parametrize("spec", SPECS, ids=IDS)
+    def test_every_keep_entry_is_one_leaf_of_the_tree(self, spec: allowlist.OperationSpec) -> None:
+        paths = dict(leaf_paths(spec.tree))
+        assert sorted(paths) == sorted(entry.path for entry in spec.keep)
+        for entry in spec.keep:
+            assert paths[entry.path].kind is entry.kind
+
+    @pytest.mark.parametrize("spec", SPECS, ids=IDS)
+    def test_no_keep_path_crosses_a_member_that_can_hold_free_text(
+        self, spec: allowlist.OperationSpec
+    ) -> None:
+        for entry in spec.keep:
+            assert not set(segments(entry.path)) & NEVER_KEPT, entry.path
+            assert not set(segments(entry.path)) & PAGING_OUTPUT, entry.path
+
+    @pytest.mark.parametrize("spec", SPECS, ids=IDS)
+    def test_every_spec_says_why(self, spec: allowlist.OperationSpec) -> None:
+        assert len(spec.reason) > 20
+
+    def test_secret_bearing_operations_keep_no_environment(self) -> None:
+        assert SECRET_BEARING <= set(ALLOWLIST)
+        for key in SECRET_BEARING:
+            for entry in ALLOWLIST[key].keep:
+                assert "nvironment" not in entry.path.replace("environmentArtifact", "").replace(
+                    "environment.agentCoreRuntimeEnvironment", ""
+                )
+
+    def test_kept_sensitive_members_are_names_checked_against_their_arn(self) -> None:
+        for (service, operation, path), reason in KEPT_SENSITIVE.items():
+            (entry,) = [e for e in spec_for(service, operation).keep if e.path == path]
+            assert entry.kind is LeafKind.NAME_IN_ARN
+            assert entry.arn_sibling is not None
+            assert reason
+
+    def test_throttling_and_denied_codes_do_not_overlap(self) -> None:
+        assert not THROTTLING_CODES & DENIED_CODES
+
+    def test_the_users_and_groups_filter_is_fixed(self) -> None:
+        spec = spec_for("iam", "GetAccountAuthorizationDetails")
+        assert spec.parameters["Filter"] == Fixed(("Role", "LocalManagedPolicy"))
+
+    def test_an_operation_off_the_list_is_refused(self) -> None:
+        with pytest.raises(AllowlistError, match="not on the collector's allowlist"):
+            spec_for("secretsmanager", "GetSecretValue")
+        with pytest.raises(AllowlistError):
+            spec_for("bedrock-agentcore", "GetAgentRuntime")  # the data-plane service
+
+
+class TestParameters:
+    def test_fixed_values_are_required_and_exact(self) -> None:
+        spec = spec_for("iam", "GetAccountAuthorizationDetails")
+        spec.check_parameters({"Filter": ["Role", "LocalManagedPolicy"]})
+        spec.check_parameters(
+            {"Filter": ("Role", "LocalManagedPolicy"), "Marker": "m", "MaxItems": 100}
+        )
+        with pytest.raises(AllowlistError, match="'Filter' is required"):
+            spec.check_parameters({})
+        for wrong in (["Role", "LocalManagedPolicy", "User"], ["User"], "Role"):
+            with pytest.raises(AllowlistError, match="value of 'Filter'"):
+                spec.check_parameters({"Filter": wrong})
+
+    def test_a_parameter_off_the_spec_is_refused(self) -> None:
+        spec = spec_for("bedrock-agentcore-control", "ListBrowsers")
+        spec.check_parameters({"type": "CUSTOM"})
+        with pytest.raises(AllowlistError, match="'type' is required"):
+            spec.check_parameters({})
+        with pytest.raises(AllowlistError, match="value of 'type'"):
+            spec.check_parameters({"type": "SYSTEM"})
+        with pytest.raises(AllowlistError, match="'extra' is not allowed"):
+            spec.check_parameters({"type": "CUSTOM", "extra": 1})
+
+    def test_get_policy_reads_aws_managed_policies_only(self) -> None:
+        spec = spec_for("iam", "GetPolicy")
+        spec.check_parameters({"PolicyArn": "arn:aws:iam::aws:policy/ReadOnlyAccess"})
+        spec.check_parameters({"PolicyArn": "arn:aws-cn:iam::aws:policy/service-role/X"})
+        for wrong in (
+            "arn:aws:iam::123456789012:policy/Mine",
+            "arn:aws:iam::aws:policy/X and more",
+            "arn:aws:iam::aws:policy/",
+        ):
+            with pytest.raises(AllowlistError):
+                spec.check_parameters({"PolicyArn": wrong})
+
+    def test_resource_parameters_must_be_of_their_service(self) -> None:
+        cases = [
+            (
+                ("lambda", "GetFunctionConfiguration"),
+                "FunctionName",
+                "arn:aws:lambda:us-east-1:123456789012:function:fn:$LATEST",
+                "arn:aws:lambda:us-east-1:123456789012:layer:fn",
+            ),
+            (
+                ("dynamodb", "GetResourcePolicy"),
+                "ResourceArn",
+                "arn:aws:dynamodb:us-east-1:123456789012:table/orders",
+                "arn:aws:dynamodb:us-east-1:123456789012:table/orders/stream/x",
+            ),
+            (
+                ("secretsmanager", "GetResourcePolicy"),
+                "SecretId",
+                "arn:aws:secretsmanager:us-east-1:123456789012:secret:db-AbCdEf",
+                "db-AbCdEf",
+            ),
+            (
+                ("bedrock-agentcore-control", "GetResourcePolicy"),
+                "resourceArn",
+                "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/rt_1-abc/runtime-endpoint/DEFAULT",
+                "arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/m-1",
+            ),
+            (("s3", "GetBucketPolicy"), "Bucket", "my.bucket-1", "My_Bucket"),
+            (("ecr", "GetRepositoryPolicy"), "repositoryName", "team/app", "team//app"),
+        ]
+        for key, name, good, bad in cases:
+            spec = spec_for(*key)
+            spec.check_parameters({name: good})
+            with pytest.raises(AllowlistError):
+                spec.check_parameters({name: bad})
+
+    def test_paging_parameters_are_bounded(self) -> None:
+        spec = spec_for("bedrock-agentcore-control", "ListAgentRuntimes")
+        spec.check_parameters({})
+        spec.check_parameters({"nextToken": "t", "maxResults": 100})
+        for wrong in (
+            {"maxResults": 101},
+            {"maxResults": 0},
+            {"maxResults": True},
+            {"nextToken": ""},
+        ):
+            with pytest.raises(AllowlistError):
+                spec.check_parameters(wrong)
+        assert spec.page_parameters == {"nextToken", "maxResults"}
+
+    def test_no_message_holds_a_value(self) -> None:
+        spec = spec_for("bedrock-agentcore-control", "GetAgentRuntime")
+        for parameters in (
+            {"agentRuntimeId": CANARY + " x", "agentRuntimeVersion": "1"},
+            {"agentRuntimeId": "a", "agentRuntimeVersion": CANARY},
+            {"agentRuntimeId": "a", "agentRuntimeVersion": "1", "extra": CANARY},
+        ):
+            with pytest.raises(AllowlistError) as caught:
+                spec.check_parameters(parameters)
+            assert CANARY not in str(caught.value)
+
+
+class TestKeepTree:
+    def test_overlapping_entries_are_refused(self) -> None:
+        with pytest.raises(AllowlistError):
+            compile_keep([Keep("a.b", LeafKind.ID), Keep("a", LeafKind.ID)])
+        with pytest.raises(AllowlistError):
+            compile_keep([Keep("a", LeafKind.ID), Keep("a.b", LeafKind.ID)])
+        with pytest.raises(AllowlistError):
+            compile_keep([Keep("a[].b", LeafKind.ID), Keep("a.c", LeafKind.ID)])
+        with pytest.raises(AllowlistError):
+            compile_keep([Keep("a", LeafKind.ID), Keep("a", LeafKind.ARN)])
+        with pytest.raises(AllowlistError):
+            compile_keep([Keep("a.b-c", LeafKind.ID)])
+
+    def test_a_name_in_arn_needs_an_arn_beside_it(self) -> None:
+        with pytest.raises(AllowlistError):
+            Keep("name", LeafKind.NAME_IN_ARN)
+        with pytest.raises(AllowlistError):
+            Keep("name", LeafKind.ID, arn_sibling="arn")
+        with pytest.raises(AllowlistError):
+            compile_keep([Keep("name", LeafKind.NAME_IN_ARN, "arn")])
+        with pytest.raises(AllowlistError):
+            compile_keep([Keep("name", LeafKind.NAME_IN_ARN, "arn"), Keep("arn", LeafKind.ID)])
+        compile_keep([Keep("name", LeafKind.NAME_IN_ARN, "arn"), Keep("arn", LeafKind.ARN)])
+
+    def test_a_paged_spec_has_one_page_token(self) -> None:
+        with pytest.raises(AllowlistError):
+            allowlist.OperationSpec(
+                "s", "Op", ("s:Op",), {}, (), "a reason long enough", paginated=True
+            )
+        with pytest.raises(AllowlistError):
+            allowlist.OperationSpec("s", "Op", ("s:Op",), {"t": PageToken()}, (), "a reason here")
+
+
+# ---------------------------------------------------------------------------
+# Drift against botocore's model
+# ---------------------------------------------------------------------------
+
+STRING_KINDS = {
+    LeafKind.ARN,
+    LeafKind.ID,
+    LeafKind.ENUM,
+    LeafKind.NAME_IN_ARN,
+    LeafKind.CEDAR,
+    LeafKind.ECR_IMAGE,
+    LeafKind.POLICY_DOCUMENT,
+}
+
+
+def walk(shape: Any, path: str) -> list[tuple[str, Any]]:
+    """The member shapes along a keep path, each with its name."""
+    found: list[tuple[str, Any]] = []
+    for raw in path.split("."):
+        name, listed = (raw[:-2], True) if raw.endswith("[]") else (raw, False)
+        assert shape.type_name == "structure", f"{path}: {name} is under a {shape.type_name}"
+        assert name in shape.members, f"{path}: the model has no member {name}"
+        shape = shape.members[name]
+        found.append((name, shape))
+        if listed:
+            assert shape.type_name == "list", f"{path}: {name} is not a list"
+            shape = shape.member
+            found.append((f"{name}[]", shape))
+    return found
+
+
+@pytest.fixture(scope="module")
+def botocore_present() -> None:
+    require_botocore()
+
+
+@pytest.mark.usefixtures("botocore_present")
+class TestDrift:
+    @pytest.mark.parametrize("spec", SPECS, ids=IDS)
+    def test_the_operation_and_its_parameters_exist(self, spec: allowlist.OperationSpec) -> None:
+        model = service_model(spec.service)
+        assert spec.operation in model.operation_names
+        operation = model.operation_model(spec.operation)
+        inputs = operation.input_shape.members if operation.input_shape else {}
+        for name, rule in spec.parameters.items():
+            assert name in inputs, f"{name} is not a parameter of {spec.operation}"
+            shape = inputs[name]
+            if isinstance(rule, Fixed) and isinstance(rule.value, tuple):
+                assert shape.type_name == "list"
+                enum = shape.member.enum
+                assert not enum or set(rule.value) <= set(enum)
+            elif isinstance(rule, Fixed):
+                assert (
+                    shape.type_name
+                    == {str: "string", int: "integer", bool: "boolean"}[type(rule.value)]
+                )
+                assert not shape.enum or rule.value in shape.enum
+            elif isinstance(rule, (Matching, PageToken)):
+                assert shape.type_name == "string"
+            else:
+                assert isinstance(rule, PageSize)
+                assert shape.type_name == "integer"
+
+    @pytest.mark.parametrize("spec", SPECS, ids=IDS)
+    def test_paging_follows_the_paginator(self, spec: allowlist.OperationSpec) -> None:
+        paginator = paginators(spec.service).get(spec.operation)
+        assert spec.paginated == (paginator is not None)
+        if paginator is None:
+            return
+        tokens = {n for n, r in spec.parameters.items() if isinstance(r, PageToken)}
+        sizes = {n for n, r in spec.parameters.items() if isinstance(r, PageSize)}
+        assert tokens == {paginator["input_token"]}
+        assert sizes == {paginator["limit_key"]}
+        output = paginator["output_token"]
+        for entry in spec.keep:
+            assert segments(entry.path)[0] != output
+
+    @pytest.mark.parametrize("spec", SPECS, ids=IDS)
+    def test_every_keep_path_exists_with_its_kind(self, spec: allowlist.OperationSpec) -> None:
+        output = service_model(spec.service).operation_model(spec.operation).output_shape
+        for entry in spec.keep:
+            leaf = walk(output, entry.path)[-1][1]
+            kind = entry.kind
+            if kind in STRING_KINDS:
+                assert leaf.type_name == "string", entry.path
+                assert bool(leaf.enum) == (kind is LeafKind.ENUM), entry.path
+            elif kind is LeafKind.BOOL:
+                assert leaf.type_name == "boolean", entry.path
+            elif kind is LeafKind.INT:
+                assert leaf.type_name in ("integer", "long"), entry.path
+            else:
+                assert kind is LeafKind.PRESENCE
+                assert leaf.type_name in ("structure", "list"), entry.path
+            if kind is LeafKind.POLICY_DOCUMENT and spec.service == "iam":
+                assert leaf.name == "policyDocumentType"
+
+    @pytest.mark.parametrize("spec", SPECS, ids=IDS)
+    def test_every_sensitive_member_is_dropped_or_listed(
+        self, spec: allowlist.OperationSpec
+    ) -> None:
+        output = service_model(spec.service).operation_model(spec.operation).output_shape
+        for entry in spec.keep:
+            along = walk(output, entry.path)
+            # Presence of a sensitive block reveals nothing of its content
+            checked = along[:-1] if entry.kind is LeafKind.PRESENCE else along
+            if any(is_sensitive(shape) for _, shape in checked):
+                assert (spec.service, spec.operation, entry.path) in KEPT_SENSITIVE, entry.path
+
+    def test_every_kept_sensitive_path_is_one_the_model_marks(self) -> None:
+        for service, operation, path in KEPT_SENSITIVE:
+            output = service_model(service).operation_model(operation).output_shape
+            assert any(is_sensitive(shape) for _, shape in walk(output, path)), path
+
+    @pytest.mark.parametrize("spec", SPECS, ids=IDS)
+    def test_absent_codes_are_modeled_or_explained(self, spec: allowlist.OperationSpec) -> None:
+        operation = service_model(spec.service).operation_model(spec.operation)
+        modeled = {error.name for error in operation.error_shapes}
+        for code in spec.absent_codes:
+            assert code in modeled or (spec.service, spec.operation, code) in (
+                ABSENT_CODES_NOT_MODELED
+            ), code
+        if not any(isinstance(rule, Matching) for rule in spec.parameters.values()):
+            assert not spec.absent_codes, "a call that names nothing cannot miss it"
+
+    @pytest.mark.parametrize("spec", SPECS, ids=IDS)
+    def test_modeled_throttling_and_denial_codes_are_known(
+        self, spec: allowlist.OperationSpec
+    ) -> None:
+        operation = service_model(spec.service).operation_model(spec.operation)
+        for error in operation.error_shapes:
+            name = error.name
+            if "Throttl" in name or "TooManyRequests" in name:
+                assert name in THROTTLING_CODES
+            if "AccessDenied" in name or "Unauthorized" in name:
+                assert name in DENIED_CODES
+            assert not (name in spec.absent_codes and name in THROTTLING_CODES | DENIED_CODES)
+
+    def test_no_agentcore_spec_is_a_data_plane_operation(self) -> None:
+        assert all(service != "bedrock-agentcore" for service, _ in ALLOWLIST)
+        data_plane = service_model("bedrock-agentcore")
+        control = service_model("bedrock-agentcore-control")
+        for service, operation in ALLOWLIST:
+            if service == "bedrock-agentcore-control":
+                assert operation in control.operation_names
+                if operation in data_plane.operation_names:
+                    # Same name in both planes: the spec's IAM action is still a read
+                    action = snapshots.iam_action(f"bedrock-agentcore:{operation}")
+                    assert action is not None
+                    assert "IsDataPlane" not in action.annotations
