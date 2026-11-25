@@ -46,8 +46,9 @@ class NotEvaluableClass(str, Enum):
 
     # The input holds the resource or the role, and it could not be analyzed: its
     # properties cannot be read, a budget ran out, a limit of the evaluator was met,
-    # the analysis failed on it. Correcting the input, or ThreatCode, closes the gap,
-    # and until then "no finding" says nothing.
+    # the analysis failed on it, a read of the account it was collected from did not
+    # return. Correcting the input (collecting it again), or ThreatCode, closes the
+    # gap, and until then "no finding" says nothing.
     INPUT_NOT_ANALYZED = "input_not_analyzed"
     # The answer lies outside the input or beyond static analysis: a role or a policy
     # the input only names, a document that is computed when the plan is applied, what
@@ -120,6 +121,14 @@ class NotEvaluableReason(str, Enum):
     # that a defect in the analysis is a visible gap and not a role without findings.
     ANALYSIS_ERROR = "analysis_error"
 
+    # -- resources and roles of an input collected from a deployed account -------------
+    # A read of the account did not return its answer: it was refused, it failed, it
+    # was throttled or its pages were cut short. Said of a resource (or of a label for
+    # what a list would have named) whose part the input does not hold, and of a role
+    # whose policies it does not hold, which may then allow and deny anything. Reading
+    # the account again with the permissions the read needs closes the gap.
+    NOT_COLLECTED = "not_collected"
+
     @property
     def reason_class(self) -> NotEvaluableClass:
         """Which of the two classes the reason is of; see ``NotEvaluableClass``.
@@ -146,6 +155,7 @@ _REASON_CLASSES: Final[Mapping[NotEvaluableReason, NotEvaluableClass]] = Mapping
         NotEvaluableReason.EVALUATION_LIMIT: NotEvaluableClass.INPUT_NOT_ANALYZED,
         NotEvaluableReason.ANALYSIS_ERROR: NotEvaluableClass.INPUT_NOT_ANALYZED,
         NotEvaluableReason.POLICY_UNREADABLE: NotEvaluableClass.INPUT_NOT_ANALYZED,
+        NotEvaluableReason.NOT_COLLECTED: NotEvaluableClass.INPUT_NOT_ANALYZED,
         NotEvaluableReason.REWRITTEN_BY_TRANSFORM: NotEvaluableClass.OUTSIDE_THE_INPUT,
         NotEvaluableReason.ROLE_NOT_IN_INPUT: NotEvaluableClass.OUTSIDE_THE_INPUT,
         NotEvaluableReason.ROLE_REFERENCE_UNKNOWN: NotEvaluableClass.OUTSIDE_THE_INPUT,

@@ -61,7 +61,10 @@ a policy or an attachment that names a role of the input. Every role then holds 
 opaque policy that stands for them, which may allow and may deny anything, and says why
 it is not evaluated in full: what a transform generates lies outside the input
 (``REWRITTEN_BY_TRANSFORM``), a module that was not read is input that was not analyzed
-(``RESOLUTION_TRUNCATED``).
+(``RESOLUTION_TRUNCATED``). In an input collected from a deployed account, a read of
+what IAM holds about a role that did not return its answer does the same for the role it
+names, or for every role, with ``NOT_COLLECTED``, and leaves the facts that rest on the
+role's own documents unknown.
 
 A policy that cannot be read is filed under the reason of its part (``POLICY_OPAQUE``,
 ``TRUST_POLICY_OPAQUE``, ``BOUNDARY_OPAQUE``) when the input does not hold its text: a
@@ -1240,10 +1243,21 @@ class _Assembler:
         if not self.roles:
             return
         by_reason: dict[NotEvaluableReason, list[str]] = {}
+        # By role address, what a read of the account did not return about the role
+        uncollected: dict[str, list[str]] = {}
         for gap in self.graph.gaps:
             reason = _UNSEEN.get(gap.reason)
-            if reason is not None:
-                by_reason.setdefault(reason, []).append(gap.detail or gap.reason.value)
+            if reason is None:
+                continue
+            if gap.not_collected is not None:
+                about = gap.not_collected
+                for role in self.roles:
+                    if not about.subject or about.subject == role.id:
+                        uncollected.setdefault(role.id, []).append(about.detail)
+                continue
+            by_reason.setdefault(reason, []).append(gap.detail or gap.reason.value)
+        for address, details in sorted(uncollected.items()):
+            self._uncollected(address, sorted(set(details)))
         for reason, sources in sorted(by_reason.items(), key=lambda entry: entry[0].value):
             named = sorted(set(sources))
             shown = ", ".join(named[:3]) + (" and more" if len(named) > 3 else "")
@@ -1259,6 +1273,23 @@ class _Assembler:
                     label, PolicyProvenance.OPAQUE, OpaquePolicy(detail, label)
                 )
                 self.gap(role.id, reason, detail)
+
+    def _uncollected(self, role: str, details: Sequence[str]) -> None:
+        """A role whose policies a read of the account did not return; see ``_UNSEEN``.
+
+        It holds one policy that stands for what the read would have returned and that
+        may allow and may deny anything, and its own documents are not all known: the
+        facts that rest on them are unknown. It says, for each read, why it is not
+        evaluated in full.
+        """
+        label = policy_label(role, (_NOT_COLLECTED_LABEL,))
+        reason = "; ".join(details)
+        self.identity[role][label] = RolePolicy(
+            label, PolicyProvenance.OPAQUE, OpaquePolicy(reason, label)
+        )
+        self.incomplete.add(role)
+        for detail in details:
+            self.gap(role, NotEvaluableReason.NOT_COLLECTED, detail)
 
     def _binding(self, node: InfraNode) -> None:
         """A resource that runs as a role: bind it, or list it as unresolved."""
@@ -1475,15 +1506,21 @@ def _kind(node: InfraNode) -> str:
 # The gaps of a graph (``InfraGraph.gaps``) that say resources exist which the graph does
 # not hold, each with the reason it gives a role. What a transform generates is outside
 # the input: no scan of the template can read it. A module that was not read is input
-# that is there and was not analyzed.
+# that is there and was not analyzed. A read of what IAM holds about a role that did
+# not return its answer, in an input collected from a deployed account, is said of the
+# role it names or of every role (``Gap.role_policies_not_collected``), each with the
+# words of the read (``_uncollected``).
 _UNSEEN: Final[Mapping[ir.GapReason, NotEvaluableReason]] = MappingProxyType(
     {
         ir.GapReason.TEMPLATE_REWRITTEN: NotEvaluableReason.REWRITTEN_BY_TRANSFORM,
         ir.GapReason.SERVERLESS_GENERATED: NotEvaluableReason.REWRITTEN_BY_TRANSFORM,
         ir.GapReason.FOR_EACH_GENERATED: NotEvaluableReason.REWRITTEN_BY_TRANSFORM,
         ir.GapReason.MODULES_TOO_DEEP: NotEvaluableReason.RESOLUTION_TRUNCATED,
+        ir.GapReason.POLICIES_NOT_COLLECTED: NotEvaluableReason.NOT_COLLECTED,
     }
 )
+# The label of the policy that stands for what a read of the account did not return
+_NOT_COLLECTED_LABEL: Final = "policies the input does not show (not_collected)"
 _UNSEEN_WHY: Final[Mapping[NotEvaluableReason, str]] = MappingProxyType(
     {
         NotEvaluableReason.REWRITTEN_BY_TRANSFORM: (
@@ -2077,12 +2114,16 @@ def _attaches_full_access(role: RoleModel) -> FactValue:
     """``attaches_full_access_policy``: a full-access AWS managed policy is attached.
 
     True for one that is attached for certain; one that is attached only under a
-    condition of the template, or an attachment that cannot be resolved, leaves it
-    unknown.
+    condition of the template, an attachment that cannot be resolved, or attachments a
+    read of the account did not return, leaves it unknown.
     """
     unknown = any(
         reason
-        in (NotEvaluableReason.ATTACHMENT_UNRESOLVED, NotEvaluableReason.RESOLUTION_TRUNCATED)
+        in (
+            NotEvaluableReason.ATTACHMENT_UNRESOLVED,
+            NotEvaluableReason.RESOLUTION_TRUNCATED,
+            NotEvaluableReason.NOT_COLLECTED,
+        )
         for reason in role.reasons()
     )
     for text in (*role.managed_vendored, *role.managed_allow_only, *role.managed_capping):

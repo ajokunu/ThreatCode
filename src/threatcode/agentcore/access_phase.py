@@ -4,7 +4,9 @@
 threats of the access analysis, sets the blast radius of every agent, and lists what
 was not evaluated: the roles the analysis could not evaluate in full, every resource
 whose properties could not be read (the engine reports those as
-``RESOURCE_NOT_EVALUABLE``), and every resource the normalizer failed on.
+``RESOURCE_NOT_EVALUABLE``), every resource the normalizer failed on, and in an input
+collected from a deployed account every read that did not return its answer
+(``NotEvaluableReason.NOT_COLLECTED``).
 
 For a graph without an AgentCore entry point the analysis finds nothing and asks
 nothing, so the phase changes a report only where a resource was not evaluated.
@@ -49,6 +51,7 @@ from threatcode.agentcore.access_paths import merge_gaps
 from threatcode.engine.rules.matcher import could_not_be_read
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode
+from threatcode.ir.values import GapReason
 from threatcode.models.report import (
     AgentBlastRadius,
     EntryKind,
@@ -64,6 +67,8 @@ __all__ = ["resource_gaps", "run"]
 _DETAIL_LENGTH: Final = 200
 # What a gap is filed under when not even the agents of the input can be named
 _WHOLE_INPUT: Final = "(every agent of the input)"
+# What a gap about the policies of every role is filed under
+_EVERY_ROLE: Final = "(every role of the input)"
 _ENTRY_KINDS: Final[Mapping[str, EntryKind]] = {kind.value: kind for kind in EntryKind}
 
 
@@ -114,7 +119,8 @@ def resource_gaps(graph: InfraGraph) -> list[NotEvaluable]:
     ``RESOURCE_NOT_EVALUABLE``; a property that names one resource and holds a value of
     another type, such as a list (``access_adapters.misread_references``); and a
     resource that carries the problem fact of the normalizer. Each is input that is
-    there and was not analyzed. A resource on which the check itself fails was not evaluated either:
+    there and was not analyzed. Last, what a read of a deployed account did not return
+    (``_not_collected``). A resource on which the check itself fails was not evaluated either:
     it is listed with the reason ``PROPERTIES_UNREADABLE`` and the error. Never raises.
     """
     found: list[NotEvaluable] = []
@@ -130,6 +136,30 @@ def resource_gaps(graph: InfraGraph) -> list[NotEvaluable]:
                     f"the resource could not be checked: {_detail(error)}",
                 )
             )
+    found.extend(_not_collected(graph))
+    return found
+
+
+def _not_collected(graph: InfraGraph) -> list[NotEvaluable]:
+    """One entry for each read of a deployed account that did not return its answer.
+
+    Each gap of the graph that says so (``ir.Gap.not_collected``) is listed by its
+    subject, whether or not the graph holds a node of that address and whether or not
+    an agent reaches it: a resource or a label for what a list would have named, and a
+    role, or every role of the input for a read of the whole account. The role
+    assembly lists the same entry for each role it concerns (``threatcode.iam.assembly``),
+    with the same detail, so the two are one entry once merged.
+    """
+    found: list[NotEvaluable] = []
+    for gap in graph.gaps:
+        about = gap.not_collected
+        if about is None:
+            continue
+        if gap.reason is GapReason.POLICIES_NOT_COLLECTED:
+            address, kind = about.subject or _EVERY_ROLE, NotEvaluableKind.ROLE
+        else:
+            address, kind = about.subject, NotEvaluableKind.RESOURCE
+        found.append(NotEvaluable(address, kind, NotEvaluableReason.NOT_COLLECTED, about.detail))
     return found
 
 

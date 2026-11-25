@@ -100,6 +100,7 @@ __all__ = [
     "NodeAttribute",
     "NodeKey",
     "NodeScope",
+    "NotCollected",
     "Occurrence",
     "PathKey",
     "PathPart",
@@ -795,6 +796,45 @@ class GapReason(str, Enum):
     # Resources whose derived facts could not be worked out: they keep their kind and
     # are reported as not evaluated (threatcode.agentcore.normalize)
     FACTS_NOT_DERIVED = "facts_not_derived"
+    # The input was collected from a deployed account, and a read of what IAM holds about
+    # a role (its inline and managed policies, attachments, boundary and trust policy)
+    # was refused, failed or was cut short: the role, or every role, may hold policies
+    # the input does not show (``Gap.role_policies_not_collected``)
+    POLICIES_NOT_COLLECTED = "policies_not_collected"
+    # The input was collected from a deployed account, and a read of a resource, of an
+    # attribute of one or of a list of resources was refused, failed or was cut short:
+    # what it would have returned is not in the input (``Gap.resource_not_collected``)
+    NOT_COLLECTED = "not_collected"
+
+
+# The reasons of the gaps that say a read of a deployed account did not return its answer
+_NOT_COLLECTED_REASONS: Final = frozenset(
+    {GapReason.POLICIES_NOT_COLLECTED, GapReason.NOT_COLLECTED}
+)
+
+
+@dataclass(frozen=True)
+class NotCollected:
+    """What a read of a deployed account did not return, for a gap that says so.
+
+    The input holds no answer for it, so a consumer reads it as unknown: never as
+    absent, never as false. ``subject`` names what the gap is about, as a report lists
+    it: the node address of the resource or the role, or for a read that returned no
+    names at all (a list of resources that was refused) a label for what was listed.
+    It is empty only for a gap about the policies of every role. ``what`` says which
+    part was not collected ("the environment variables", "the targets of the gateway")
+    and ``because`` which read did not return it and how ("bedrock-agentcore:GetGateway
+    was denied"). Neither may hold a value the read was to return.
+    """
+
+    subject: str
+    what: str
+    because: str
+
+    @property
+    def detail(self) -> str:
+        """The clause a report gives for it: what was not collected, and why."""
+        return f"{self.what} was not collected: {self.because}"
 
 
 @dataclass(frozen=True)
@@ -805,6 +845,10 @@ class Gap:
     gap is about (a transform, a key, the first resource concerned); ``sentence`` says
     it in words, for a report. That the resolution budget ran out is not a gap of this
     kind: it is reported per resource (``truncated``) and as ``resolution_truncated``.
+
+    A parser over what was collected from a deployed account says that a read did not
+    return its answer with the two constructors ``role_policies_not_collected`` and
+    ``resource_not_collected``; such a gap, and only such a gap, carries ``not_collected``.
     """
 
     reason: GapReason
@@ -812,6 +856,59 @@ class Gap:
     detail: str = ""
     # How many resources or entries it concerns; 0 when it concerns the input as a whole
     count: int = 0
+    # What was not collected, for a gap of the two not-collected reasons and for no other
+    not_collected: NotCollected | None = None
+
+    def __post_init__(self) -> None:
+        about = self.not_collected
+        if (about is not None) is not (self.reason in _NOT_COLLECTED_REASONS):
+            raise ValueError(
+                f"a gap of the reason {self.reason.value} says what was not collected exactly "
+                "when the reason says that something was not collected"
+            )
+        if about is not None and not about.subject and self.reason is GapReason.NOT_COLLECTED:
+            raise ValueError("a gap about a resource that was not collected names its subject")
+        if about is not None and not (about.what and about.because):
+            raise ValueError("a gap that says something was not collected says what and why")
+
+    @classmethod
+    def role_policies_not_collected(cls, role: str, what: str, because: str) -> Gap:
+        """The gap of a read of what IAM holds about ``role`` that did not return it.
+
+        ``role`` is the node address of the role, or empty for every role of the input
+        (a read of the whole account that was refused, or one that was cut short and may
+        have held a policy attached to any role). Each role it concerns holds one policy
+        that may allow and may deny anything, is not evaluable in full and is listed with
+        ``NotEvaluableReason.NOT_COLLECTED``; see ``threatcode.iam.assembly``.
+        """
+        about = NotCollected(role, what, because)
+        whose = f"of {role}" if role else "of every role"
+        return cls(
+            GapReason.POLICIES_NOT_COLLECTED,
+            f"What IAM holds {whose} is not in the input: {about.detail}.",
+            role,
+            1 if role else 0,
+            about,
+        )
+
+    @classmethod
+    def resource_not_collected(cls, subject: str, what: str, because: str) -> Gap:
+        """The gap of a read of ``subject`` that did not return ``what``.
+
+        ``subject`` is required: the node address of the resource, or a label for what
+        a list that returned nothing would have named. The attributes the read would
+        have filled are for the parser to leave unknown; the gap makes the report list
+        the subject with ``NotEvaluableReason.NOT_COLLECTED`` (see
+        ``threatcode.agentcore.access_phase.resource_gaps``).
+        """
+        about = NotCollected(subject, what, because)
+        return cls(
+            GapReason.NOT_COLLECTED,
+            f"Part of {subject} is not in the input: {about.detail}.",
+            subject,
+            1,
+            about,
+        )
 
 
 # -- A value that stands for one node --------------------------------------------------------

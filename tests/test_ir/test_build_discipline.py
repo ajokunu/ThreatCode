@@ -194,7 +194,7 @@ class TestTheMakersAskForTheirProof:
 class TestThePublicNames:
     def test_values_exports_what_a_consumer_reads_and_nothing_that_builds(self) -> None:
         public = set(values.__all__)
-        assert len(values.__all__) == len(public) == 33
+        assert len(values.__all__) == len(public) == 34
         for name in public:
             assert hasattr(values, name), name
         builders = {
