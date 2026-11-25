@@ -91,19 +91,31 @@ def test_an_unresolved_role_takes_no_other_reason() -> None:
 
 
 @pytest.mark.parametrize(
-    ("reason", "kind"),
+    ("reason", "kind", "detail"),
     [
-        (NotEvaluableReason.NOT_COLLECTED, NotEvaluableKind.RESOURCE),
-        (NotEvaluableReason.ROLE_NOT_IN_INPUT, NotEvaluableKind.ROLE),
-        (NotEvaluableReason.ROLE_REFERENCE_UNKNOWN, NotEvaluableKind.ROLE),
+        (
+            NotEvaluableReason.NOT_COLLECTED,
+            NotEvaluableKind.RESOURCE,
+            "the role is named by role_arn, which was not collected",
+        ),
+        (
+            NotEvaluableReason.ROLE_NOT_IN_INPUT,
+            NotEvaluableKind.ROLE,
+            "the role is named by role_arn as a value",
+        ),
+        (
+            NotEvaluableReason.ROLE_REFERENCE_UNKNOWN,
+            NotEvaluableKind.ROLE,
+            "the role is named by role_arn as a value",
+        ),
     ],
 )
 def test_a_role_that_was_not_collected_is_a_gap_of_the_resource(
-    reason: NotEvaluableReason, kind: NotEvaluableKind
+    reason: NotEvaluableReason, kind: NotEvaluableKind, detail: str
 ) -> None:
     gap = _unresolved_gap(UnresolvedRole(BILLING, ("role_arn",), reason, "a value"))
     assert (gap.address, gap.kind, gap.reason) == (BILLING, kind, reason)
-    assert gap.detail == "the role is named by role_arn as a value"
+    assert gap.detail == detail
 
 
 def test_a_role_arn_withheld_alone_ends_the_scan_as_incomplete(tmp_path: Path) -> None:
@@ -115,3 +127,48 @@ def test_a_role_arn_withheld_alone_ends_the_scan_as_incomplete(tmp_path: Path) -
     entries = [item for item in report["not_evaluable"] if item["address"] == BILLING]
     assert [(item["kind"], item["reason"]) for item in entries] == [("resource", "not_collected")]
     assert "the role is named by role_arn" in entries[0]["detail"]
+
+
+def runtime_denied(tmp_path: Path) -> Path:
+    """The snapshot with the read of the billing runtime denied."""
+    data: dict[str, Any] = json.loads(SNAPSHOT.read_text())
+    (call,) = (
+        call
+        for call in data["calls"]
+        if call["operation"] == "GetAgentRuntime"
+        and call["parameters"]["agentRuntimeId"].startswith("billing_agent-")
+    )
+    call["result"] = {"outcome": "denied", "code": "AccessDeniedException"}
+    path = tmp_path / "snapshot.json"
+    path.write_text(json.dumps(data))
+    return path
+
+
+@pytest.mark.parametrize(
+    ("variant", "why"),
+    [
+        (
+            role_withheld,
+            "AWS answered a value that did not fit the form the collector keeps, so it was "
+            "withheld",
+        ),
+        (runtime_denied, "bedrock-agentcore:GetAgentRuntime was denied (AccessDeniedException)"),
+    ],
+    ids=["role-withheld", "runtime-denied"],
+)
+def test_the_merged_gap_of_a_role_not_collected_says_each_sentence_once(
+    tmp_path: Path, variant: Any, why: str
+) -> None:
+    """Review of ACCESS-12: the merged gap said why the value was not collected twice, once
+    in the resource's own sentence and again, cut short, in the role's."""
+    result = CliRunner().invoke(
+        cli, ["scan", str(variant(tmp_path)), "--no-llm", "--format", "json"]
+    )
+    assert result.exit_code == 3, result.output
+    report = json.loads(result.stdout)
+    (entry,) = (item for item in report["not_evaluable"] if item["address"] == BILLING)
+    parts = entry["detail"].split("; ")
+    assert len(parts) == len(set(parts)) == 2, parts
+    assert entry["detail"].count(why) == 1, entry["detail"]
+    assert "the role is named by role_arn, which was not collected" in parts
+    assert "..." not in entry["detail"]

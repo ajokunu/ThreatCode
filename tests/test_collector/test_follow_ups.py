@@ -37,10 +37,10 @@ import datetime
 import functools
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Final, cast
+from typing import Any, Final, Protocol, cast
 
 import pytest
 
@@ -110,15 +110,30 @@ class Unfit:
     """A value of no kind the keep-list keeps: redaction withholds whatever stands here."""
 
 
+class Withholding(Protocol):
+    """What ``collect`` puts in place of the collector's redaction: it may withhold
+    values of a raw answer before redaction sees it, and says which of the positions it
+    was given it found no value at."""
+
+    def __call__(self, spec: Any, answer: Any, **kwargs: Any) -> RedactedAnswer: ...
+
+    def not_withheld(self) -> tuple[Position, ...]:
+        """The positions it was given that no raw answer held a value at."""
+        ...
+
+
 @dataclass
 class Withhold:
     """Puts a value that fits no kind at the first place that holds one at ``position``'s
     keep path, in the first raw answer of its operation that holds one, so that the
     collector's own redaction withholds it (and whatever its checks tie to it, such as a
-    name that must end its ARN)."""
+    name that must end its ARN). With no position it withholds nothing."""
 
     position: Position | None
     done: str = ""
+
+    def not_withheld(self) -> tuple[Position, ...]:
+        return () if self.position is None or self.done else (self.position,)
 
     def __call__(self, spec: Any, answer: Any, **kwargs: Any) -> RedactedAnswer:
         position = self.position
@@ -171,15 +186,20 @@ def collect(
     out: Path,
     case: str,
     position: Position | None,
-    withhold: Withhold | None = None,
+    withhold: Withholding | None = None,
 ) -> Run:
+    """Run the collector over the case's raw answers, with ``position`` withheld
+    (``Withhold``), or with the values ``withhold`` withholds, which is then given
+    without a position; with neither, nothing is withheld. Every position given is
+    withheld, or the run fails."""
     require_botocore()
+    if withhold is None:
+        withhold = Withhold(position)
+    elif position is not None:
+        raise ValueError("a position or a withholding, not both")
     raw = cases.CASES[case]().raw_answers()
     answers = Answers([answer for answer in raw if not answer.not_made])
     answers.install(monkeypatch)
-    if withhold is None:
-        withhold = Withhold(position)
-    position = withhold.position
     monkeypatch.setattr(aws, "redact_answer", withhold)
     said: list[str] = []
     target = out / f"{case}-{len(list(out.iterdir()))}.json"
@@ -199,7 +219,7 @@ def collect(
         if call["result"].get("code") in (*STUB_ERRORS, "ParamValidationError")
     ]
     assert not failed, failed
-    assert position is None or withhold.done, position
+    assert not withhold.not_withheld(), withhold.not_withheld()
     return Run(result.complete, written, tuple(said))
 
 
@@ -411,6 +431,57 @@ def baseline(
     return _BASELINES[case]
 
 
+def hold_to_the_lists(
+    run: Run,
+    report: ThreatReport,
+    case: str,
+    withheld: tuple[Position, ...],
+    *,
+    exact: bool,
+    also: Mapping[str, Gain] | None = None,
+) -> None:
+    """(b) and (d) for a run of ``case`` with the values of ``withheld`` withheld, against
+    the complete snapshot's scan (``baseline``, made before): no finding is gone unless
+    the collection is incomplete and the scan names something new as not collected; no
+    finding is surer or more severe; and the rules of the findings gained are those
+    ``GAINS`` and ``DEFECTS`` list for the positions, all of them (``exact``, for one
+    position) or some (for several, where one value withheld may take away the finding
+    that withholding another adds). ``also`` lists more gains, by position, for the
+    positions of a case this test does not try one at a time (``positions`` tries each
+    in the first case that holds it). A path gained may be definite only where a listed
+    gain says so. A finding of a role that is not evaluable is no claim: it is never
+    counted as gained, and the report lists its gap."""
+    before, before_certain, before_gaps = _BASELINES[case]
+    lost = before - findings(report)
+    if lost:
+        assert not run.complete, sorted(lost)
+        assert gaps(report) - before_gaps, sorted(lost)
+    gained = gained_findings(report, before)
+    assert not risen(before_certain, certain(report))
+    more = also or {}
+    listed = [
+        gain
+        for position in withheld
+        for gain in (GAINS.get(position.name), DEFECTS.get(position.name), more.get(position.name))
+        if gain is not None
+    ]
+    rules = {threat.rule_id for threat in gained}
+    allowed = {rule for gain in listed for rule in gain.rules}
+    if exact:
+        assert rules == allowed, gained
+    else:
+        assert rules <= allowed, gained
+    assert any(gain.definite for gain in listed) or not [
+        threat
+        for threat in gained
+        if threat.path is not None and threat.path.certainty.value == "definite"
+    ], gained
+    listed_gaps = {item.address for item in report.not_evaluable}
+    for threat in report.threats:
+        if threat.rule_id in NO_CLAIM:
+            assert threat.resource_address in listed_gaps, threat.resource_address
+
+
 @pytest.fixture
 def directories(tmp_path: Path) -> tuple[Path, Path]:
     out = tmp_path / "out"
@@ -431,28 +502,8 @@ def test_a_withheld_value_leaves_the_collection_and_its_scan_in_agreement(
     report, parsed = scan(run.raw, scans)
     # (a) the collection and the scan agree
     assert run.complete is not report.incomplete, (run.complete, report.incomplete)
-    # (b) a finding gone is a finding the scan says it could not evaluate
-    lost = before - findings(report)
-    if lost:
-        assert not run.complete, sorted(lost)
-        assert gaps(report) - before_gaps, sorted(lost)
-    # (d) nothing is gained, and nothing is surer or more severe
-    gained = gained_findings(report, before)
-    assert not risen(before_certain, certain(report))
-    listed = [gain for gain in (GAINS.get(position.name), DEFECTS.get(position.name)) if gain]
-    assert {threat.rule_id for threat in gained} == {
-        rule for gain in listed for rule in gain.rules
-    }, gained
-    assert any(gain.definite for gain in listed) or not [
-        threat
-        for threat in gained
-        if threat.path is not None and threat.path.certainty.value == "definite"
-    ], gained
-    # What is not counted as gained is a gap the report lists
-    listed_gaps = {item.address for item in report.not_evaluable}
-    for threat in report.threats:
-        if threat.rule_id in NO_CLAIM:
-            assert threat.resource_address in listed_gaps, threat.resource_address
+    # (b) and (d)
+    hold_to_the_lists(run, report, position.case, (position,), exact=True)
     # (c) no unknown value carries a plan's reason
     reasons = {
         part.reason
