@@ -45,9 +45,10 @@ No message of an exception raised here holds a value of the snapshot.
 
 from __future__ import annotations
 
+import bisect
 import json
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Final
@@ -55,6 +56,7 @@ from typing import Final
 from threatcode.agentcore import snapshots as vendored
 from threatcode.agentcore.collector.allowlist import (
     ALLOWLIST,
+    NAMING,
     AllowlistError,
     Fixed,
     ListOf,
@@ -64,6 +66,7 @@ from threatcode.agentcore.collector.allowlist import (
     Struct,
 )
 from threatcode.agentcore.collector.snapshot import (
+    VALUE_NOT_KNOWN,
     VERSION_UNKNOWN,
     Absent,
     Call,
@@ -730,6 +733,11 @@ _NOT_MADE: Final[Mapping[str, str]] = MappingProxyType(
             "with a request, that the collector's guard does not send"
         ),
         VERSION_UNKNOWN: _NO_VERSION_NAMED,
+        "value_withheld": (
+            "the value of an earlier answer it would carry was withheld, as AWS answered a "
+            "value that did not fit the form the collector keeps"
+        ),
+        "value_missing": "an earlier answer does not hold the value it would carry",
     }
 )
 
@@ -737,11 +745,16 @@ _NOT_MADE: Final[Mapping[str, str]] = MappingProxyType(
 class _Converter:
     def __init__(self, snapshot: Snapshot) -> None:
         self.source = snapshot.source
+        self.snapshot = snapshot
         self.calls: dict[tuple[str, str, tuple[tuple[str, str], ...]], Call] = {}
         for call in snapshot.calls:
-            if isinstance(call.result, NotMade) and not call.parameters:
-                # Not made for a value it could not carry: no answer is looked up by it,
-                # and the read that named the value finds no answer either
+            result = call.result
+            if isinstance(result, NotMade) and (
+                not call.parameters or result.reason in VALUE_NOT_KNOWN
+            ):
+                # Not made for a value it could not carry, or did not know: no answer is
+                # looked up by it, and the read that named the value finds none either.
+                # The gap of one not known is stated by ``not_known``
                 continue
             key = (call.service, call.operation, _parameter_key(call.parameters))
             if key in self.calls:
@@ -794,7 +807,14 @@ class _Converter:
 
     # -- instances ----------------------------------------------------------------------
 
-    def add(self, kind: str, key: str, values: dict[str, object]) -> _Instance:
+    def add(self, kind: str, key: str | Unknown, values: dict[str, object]) -> _Instance:
+        """An instance of ``kind`` named after ``key``.
+
+        A key that is known text becomes a name of letters, digits and ``_`` only
+        (``_local_name``). A key that is not known (its name was withheld) becomes
+        ``withheld-<n>``, numbered per kind: the ``-`` keeps it apart from every name of
+        a known key, and the number from every other one not known (review V1, W-6).
+        """
         if kind not in ATTRIBUTES:
             raise AssertionError(f"no attribute list for {kind}")
         unexpected = set(values) - ATTRIBUTES[kind]
@@ -805,13 +825,21 @@ class _Converter:
         if "region" in ATTRIBUTES[kind] and "region" not in values:
             completed["region"] = self.source.region
         used = self.names.setdefault(kind, set())
-        base = _local_name(key)
-        name, number = base, 1
-        while name in used:
-            number += 1
-            name = f"{base}__{number}"
+        if isinstance(key, Unknown):
+            number = 1
+            while f"withheld-{number}" in used:
+                number += 1
+            name = f"withheld-{number}"
+        else:
+            base = _local_name(key)
+            name, number = base, 1
+            while name in used:
+                number += 1
+                name = f"{base}__{number}"
         used.add(name)
-        instance = _Instance(kind, key, completed, f"{kind}.{name}")
+        instance = _Instance(
+            kind, name if isinstance(key, Unknown) else key, completed, f"{kind}.{name}"
+        )
         self.instances.append(instance)
         return instance
 
@@ -914,19 +942,57 @@ class _Converter:
         self.tables(roots[("dynamodb", "ListTables")])
         self.lambda_functions()
         self.iam(roots[("iam", "GetAccountAuthorizationDetails")])
+        self.not_known()
         self.within_budget(NODE_BUDGET)
         return Converted(self.plan(), tuple(self.gaps), tuple(self.unknown))
+
+    def not_known(self) -> None:
+        """A gap for every value the collection did not get that no part above states.
+
+        Two kinds, each total over the snapshot, so that the scan is incomplete whenever
+        the collection is (review V1, W-2):
+
+        - every needed value an answer withholds (``Call.needed_withheld``) that neither is
+          nor holds one of ``allowlist.NAMING``, whose gaps the parts above state where
+          they write the value: one gap per call and path, about the answer;
+        - every read not made because a value it would carry is not known
+          (``value_withheld``, ``value_missing``), which the collector derived from an
+          earlier answer (``allowlist.FOLLOW_UPS``): one gap per read.
+
+        The value itself is unknown at its place in the plan already: a withheld value
+        is written as unknown, and a read not made is one whose answer is not there.
+        """
+        for call in self.snapshot.calls:
+            action = call.spec.iam_actions[0]
+            label = _call_label(call)
+            naming = NAMING.get(call.spec.key, frozenset())
+            for path in call.needed_withheld:
+                if any(
+                    named == path or named.startswith((f"{path}.", f"{path}[")) for named in naming
+                ):
+                    # The value is, or holds, one whose gap the part that writes it states
+                    continue
+                self.not_collected(label, f"its value at {path}", WITHHELD)
+            result = call.result
+            if isinstance(result, NotMade) and result.reason in VALUE_NOT_KNOWN:
+                self.not_collected(
+                    label,
+                    "what the read would have returned",
+                    f"{action} was not called: {_NOT_MADE[result.reason]}",
+                )
 
     def within_budget(self, budget: int) -> None:
         """Leave out what one scan cannot take, with one gap per kind for it (review U-6).
 
         The graph of a scan holds at most ``ir.graph.MAX_NODES`` nodes, and each instance
         is one. When the snapshot holds more than ``budget`` instances, the converter keeps
-        first the agents (every AgentCore resource), the roles they name and the policies
-        those roles attach, then every resource a collected policy names by text (its
-        ARN, or a path under it), then the rest in a stable order (type, then address),
-        each resource with its policy. Each kind it leaves out is a not-collected gap with
-        the counts, so the scan ends as incomplete.
+        first what an agent's configuration leads to (review V1, W-4): every agent (every
+        AgentCore resource), the Lambda functions its gateway targets name, every role
+        those name (a runtime's, a gateway's, a function's, a code interpreter's or a
+        browser's, a memory's) with the policies the roles attach, then every resource
+        those documents name by text (its ARN, or a path under it), then the rest in a
+        stable order (type, then address), each resource with its policy. Each kind it
+        leaves out is a not-collected gap with the counts, so the scan ends as incomplete.
         """
         units: list[list[_Instance]] = []
         by_owner: dict[int, list[_Instance]] = {}
@@ -938,27 +1004,41 @@ class _Converter:
                 units.append([instance, *by_owner.get(id(instance), [])])
         if sum(len(unit) for unit in units) <= budget:
             return
-        roles = {arn for unit in units for i in unit if _is_agentcore(i) for arn in _named_roles(i)}
+        functions = {
+            arn
+            for instance in self.instances
+            if instance.type == "aws_bedrockagentcore_gateway_target"
+            and isinstance(arn := _at(instance.values, _TARGET_FUNCTION), str)
+        }
+
+        def configures(instance: _Instance) -> bool:
+            """An agent, or a function a gateway target of an agent names."""
+            return _is_agentcore(instance) or (
+                instance.type == "aws_lambda_function" and instance.values.get("arn") in functions
+            )
+
+        roles = {arn for i in self.instances if configures(i) for arn in _named_roles(i)}
         attached = {
             arn
-            for unit in units
-            for i in unit
+            for i in self.instances
             if i.type == "aws_iam_role" and i.values.get("arn") in roles
             for arn in _texts(i.values.get("managed_policy_arns"))
         }
-        named = _policy_texts(self.instances)
+
+        def first(unit: list[_Instance]) -> bool:
+            head = unit[0]
+            arn = head.values.get("arn")
+            return (
+                configures(head)
+                or (head.type == "aws_iam_role" and arn in roles)
+                or (head.type == "aws_iam_policy" and arn in attached)
+            )
+
+        named = _policy_texts([i for unit in units if first(unit) for i in unit])
 
         def rank(unit: list[_Instance]) -> tuple[int, str, str]:
             head = unit[0]
-            arn = head.values.get("arn") or head.values.get("agent_runtime_arn")
-            if _is_agentcore(head) or (head.type == "aws_iam_role" and arn in roles):
-                tier = 0
-            elif head.type == "aws_iam_policy" and arn in attached:
-                tier = 0
-            elif _named_by(head, named):
-                tier = 1
-            else:
-                tier = 2
+            tier = 0 if first(unit) else 1 if _named_by(head, named) else 2
             return (tier, head.type, head.address)
 
         kept: list[_Instance] = []
@@ -1414,9 +1494,11 @@ class _Converter:
         name = endpoint.text("name")
         arn = endpoint.text("agentRuntimeEndpointArn")
         live = endpoint.text("liveVersion")
+        part = name if isinstance(name, str) else endpoint.text("id")
+        key: str | Unknown = f"{runtime_name}__{part}" if isinstance(part, str) else UNKNOWN
         instance = self.add(
             "aws_bedrockagentcore_agent_runtime_endpoint",
-            f"{runtime_name}__{name if isinstance(name, str) else endpoint.text('id')}",
+            key,
             {
                 "name": name if name is not None else UNKNOWN,
                 "agent_runtime_id": runtime_id,
@@ -1441,10 +1523,12 @@ class _Converter:
                 arn,
                 "aws_bedrockagentcore_agent_runtime_endpoint",
                 "agent_runtime_endpoint_arn",
-                f"{runtime_name}__{name}",
+                key,
             )
 
-    def resource_policy(self, arn: str, target_type: str, target_attribute: str, key: str) -> None:
+    def resource_policy(
+        self, arn: str, target_type: str, target_attribute: str, key: str | Unknown
+    ) -> None:
         """The resource policy of a runtime, an endpoint or a gateway."""
         answer = self.answer(_AC, "GetResourcePolicy", resourceArn=arn)
         if answer.absent:
@@ -1842,9 +1926,7 @@ class _Converter:
         for instance in self.instances:
             if instance.type != "aws_bedrockagentcore_gateway_target":
                 continue
-            found = _at(
-                instance.values, ("target_configuration", 0, "mcp", 0, "lambda", 0, "lambda_arn")
-            )
+            found = _at(instance.values, _TARGET_FUNCTION)
             if not isinstance(found, str):
                 continue
             try:
@@ -1882,7 +1964,12 @@ class _Converter:
                 values["role"] = got.text("Role")
                 self.name_role(values["role"])
                 values["environment"] = _function_environment(spec, got)
-            instance = self.add("aws_lambda_function", str(values["function_name"]), values)
+            function_name = values["function_name"]
+            instance = self.add(
+                "aws_lambda_function",
+                function_name if isinstance(function_name, str) else UNKNOWN,
+                values,
+            )
             if got is not None and answer.ok and got.is_withheld("Role"):
                 self.refused(instance, ("role",), "the role the function runs as")
             if got is None or not answer.ok:
@@ -2071,7 +2158,7 @@ class _Converter:
                 document = _document(version.value("Document")) or UNKNOWN
         instance = self.add(
             "aws_iam_policy",
-            str(policy.text("PolicyName") or arn.rsplit("/", 1)[-1]),
+            _known_or(policy.text("PolicyName"), arn.rsplit("/", 1)[-1]),
             {"arn": arn, "id": arn, "name": policy.text("PolicyName"), "policy": document},
         )
         if withheld and document is UNKNOWN:
@@ -2126,6 +2213,9 @@ _STUB_POLICIES: Final = (
 return, which a stub leaves unknown."""
 
 
+_TARGET_FUNCTION: Final = ("target_configuration", 0, "mcp", 0, "lambda", 0, "lambda_arn")
+"""Where a gateway target's values hold the ARN of the Lambda function it calls."""
+
 NODE_BUDGET: Final = MAX_NODES * 9 // 10
 """The most instances a converted plan holds, below the graph's limit (``MAX_NODES``)."""
 
@@ -2155,20 +2245,39 @@ def _named_roles(instance: _Instance) -> list[str]:
 _DOCUMENTS: Final = ("policy", "assume_role_policy")
 
 
-def _policy_texts(instances: Sequence[_Instance]) -> frozenset[str]:
-    """Every text of every policy document the converted instances hold."""
-    found: set[str] = set()
+class PolicyTexts:
+    """Every text of every policy document the converted instances hold, sorted once.
 
-    def strings(value: object) -> None:
-        if isinstance(value, str):
-            found.add(value)
-        elif isinstance(value, Mapping):
-            for item in value.values():
-                strings(item)
-        elif isinstance(value, list):
-            for item in value:
-                strings(item)
+    The budget asks of each resource whether a collected policy names it by text: as
+    its ARN, or as a path under it (``<arn>/...``). The texts are kept as they are,
+    distinct and sorted, and each question is two binary searches (``names``): every
+    text that starts with ``<arn>/`` sorts at or after it, and the first of them is
+    where a search for it lands. So the memory is the texts themselves and the time
+    grows with their total length times a logarithm, whatever their form: no prefix,
+    suffix or part of a text is ever stored (review V1, W-1), and no text is too long
+    to be looked at, so none is passed over.
+    """
 
+    def __init__(self, texts: Iterable[str]) -> None:
+        self._sorted: tuple[str, ...] = tuple(sorted(set(texts)))
+
+    def __len__(self) -> int:
+        return len(self._sorted)
+
+    def names(self, arn: str) -> bool:
+        """Whether a text is ``arn`` or a path under it."""
+        texts = self._sorted
+        index = bisect.bisect_left(texts, arn)
+        if index < len(texts) and texts[index] == arn:
+            return True
+        under = f"{arn}/"
+        index = bisect.bisect_left(texts, under, index)
+        return index < len(texts) and texts[index].startswith(under)
+
+
+def _policy_texts(instances: Sequence[_Instance]) -> PolicyTexts:
+    """The texts of every policy document the converted instances hold."""
+    found: list[str] = []
     for instance in instances:
         documents = [instance.values.get(name) for name in _DOCUMENTS]
         inline = instance.values.get("inline_policy")
@@ -2177,18 +2286,50 @@ def _policy_texts(instances: Sequence[_Instance]) -> frozenset[str]:
         for document in documents:
             if isinstance(document, str):
                 try:
-                    strings(json.loads(document))
+                    decoded = json.loads(document)
                 except ValueError:  # pragma: no cover - the converter writes JSON
                     continue
-    heads = {text[:index] for text in found for index, part in enumerate(text) if part == "/"}
-    return frozenset(found | heads)
+                found += _value_texts(decoded)
+    return PolicyTexts(found)
 
 
-def _named_by(instance: _Instance, texts: frozenset[str]) -> bool:
-    """Whether a policy text is the instance's ARN, or a path under it (``texts`` holds
-    every text of the policies and each of its parts before a ``/``)."""
+def _value_texts(value: object) -> list[str]:
+    """Every text value of a decoded document (not its keys), without recursion."""
+    texts: list[str] = []
+    stack = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, str):
+            texts.append(current)
+        elif isinstance(current, Mapping):
+            stack.extend(current.values())
+        elif isinstance(current, list):
+            stack.extend(current)
+    return texts
+
+
+def _named_by(instance: _Instance, texts: PolicyTexts) -> bool:
+    """Whether a policy text is the instance's ARN, or a path under it."""
     arn = instance.values.get("arn")
-    return isinstance(arn, str) and arn in texts
+    return isinstance(arn, str) and texts.names(arn)
+
+
+def _known_or(value: str | Unknown | None, otherwise: str) -> str | Unknown:
+    """``value`` when the answer holds it (text, or unknown when withheld), else
+    ``otherwise``."""
+    return otherwise if value is None else value
+
+
+def _call_label(call: Call) -> str:
+    """A call by its action and its parameters, for a gap about its answer."""
+    action = call.spec.iam_actions[0]
+    if not call.parameters:
+        return f"the answer of {action}"
+    given = ", ".join(
+        f"{name} {', '.join(value) if isinstance(value, tuple) else value}"
+        for name, value in sorted(call.parameters.items())
+    )
+    return f"the answer of {action} ({given})"
 
 
 def _reason(answer: _Answer) -> str:

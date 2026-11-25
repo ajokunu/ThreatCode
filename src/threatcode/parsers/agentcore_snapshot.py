@@ -20,7 +20,9 @@ plan (``threatcode.agentcore.collector.convert``), hands that plan to
   ``UnknownReason.NOT_COLLECTED``, with what it is and why, in place of the plan
   parser's "known only after apply": the value is unknown because the collector did
   not collect it, not because a plan leaves it to the provider. Each goes with a
-  not-collected gap, so the scan ends with code 3;
+  not-collected gap, so the scan ends with code 3. Every other unknown value, one the
+  snapshot does not hold by design, gets the same reason (``no_plan_reasons``), so that
+  no unknown value of a snapshot carries a plan's reason;
 - records under ``metadata["agentcore_snapshot"]`` what was collected: the Region, the
   partition, the collection time and whether account ids were replaced.
 
@@ -33,7 +35,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
-from typing import Any
+from typing import Any, Final
 
 from threatcode.agentcore.collector.convert import ConvertError, NotCollectedValue, convert
 from threatcode.agentcore.collector.snapshot import SnapshotError, load_snapshot
@@ -77,6 +79,7 @@ class AgentCoreSnapshotParser(BaseParser):
         # A value it cannot place keeps its gap, which is what makes the scan incomplete;
         # only its wording stays the plan parser's (the tests hold that none is left)
         mark_not_collected(parsed, converted.not_collected)
+        no_plan_reasons(parsed)
         parsed.format_type = FORMAT_TYPE
         parsed.gaps.extend(converted.gaps)
         if parsed.gaps:
@@ -90,6 +93,62 @@ class AgentCoreSnapshotParser(BaseParser):
             "complete": snapshot.complete and not converted.gaps,
         }
         return parsed
+
+
+PLAN_REASONS: Final = frozenset(
+    {
+        UnknownReason.COMPUTED,
+        UnknownReason.EXPRESSION_NOT_IN_PLAN,
+        UnknownReason.NO_UNKNOWN_MARKS,
+        UnknownReason.WRITE_ONLY,
+        UnknownReason.LOCAL_VALUE,
+        UnknownReason.DYNAMIC_BLOCK,
+        UnknownReason.HCL_NOT_EVALUATED,
+    }
+)
+"""The reasons the plan parser gives an unknown value that speak of a plan: none of them
+is true of a snapshot, whose plan the converter wrote."""
+NOT_HELD: Final = (
+    "a value the snapshot does not hold: the collector does not keep it, or AWS answered "
+    "one that did not fit the form the collector keeps"
+)
+"""The detail of an unknown value that no ``NotCollectedValue`` explains."""
+
+
+def no_plan_reasons(parsed: ParsedOutput) -> None:
+    """Give every unknown part of every resource that still has a plan's reason the
+    reason NOT_COLLECTED (review V1, W-3): in a snapshot every unknown value is unknown
+    because the collector did not collect it. The one place that makes that true; the
+    values ``mark_not_collected`` placed keep their own detail."""
+    for resource in parsed.resources:
+        if resource.resolved is not None:
+            relabelled = _relabel_plan_reasons(resource.resolved)
+            if isinstance(relabelled, MapValue):
+                resource.resolved = relabelled
+
+
+def _relabel_plan_scalar(value: Scalar) -> Scalar:
+    return Scalar(
+        tuple(
+            replace(segment, reason=UnknownReason.NOT_COLLECTED, detail=NOT_HELD)
+            if isinstance(segment, Unknown) and segment.reason in PLAN_REASONS
+            else segment
+            for segment in value.segments
+        )
+    )
+
+
+def _relabel_plan_reasons(value: Value) -> Value:
+    if isinstance(value, Scalar):
+        return _relabel_plan_scalar(value)
+    if isinstance(value, (ListValue, MapValue)):
+        rest = _relabel_plan_scalar(value.rest) if value.rest is not None else None
+        if isinstance(value, ListValue):
+            return ListValue(tuple(_relabel_plan_reasons(item) for item in value.items), rest)
+        return MapValue(
+            tuple((key, _relabel_plan_reasons(item)) for key, item in value.entries), rest
+        )
+    return value  # pragma: no cover - a plan holds no Choice
 
 
 def not_collected_detail(value: NotCollectedValue) -> str:

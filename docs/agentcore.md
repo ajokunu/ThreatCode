@@ -768,7 +768,10 @@ Resolving the profile's credentials reads more files when the profile asks for t
 | A `credential_source` anywhere in the profile's chain | No: it reads one of the sources above |
 
 A `credential_process` runs the program the profile names, as every AWS tool does.
+Before it runs, the command says so in one line that names the profile.
+The collector sets no time limit on that program: one that never returns keeps the command waiting, as it would keep any AWS tool waiting.
 No text that comes from resolving credentials is shown: not what that program prints, not botocore's messages, not the files.
+While a snapshot is taken, no record of the loggers of botocore, boto3, urllib3 and s3transfer reaches any handler, at any level, the root logger's included, because botocore logs what a failing `credential_process` printed when a refresh fails; their state is restored afterwards.
 A failure is named by fixed words and the class of the error only, because such text can hold a token.
 botocore's own clients for resolving the profile (an assumed role, IAM Identity Center) are the only other traffic.
 
@@ -779,26 +782,30 @@ When one is set, the command says so in one line before the first request, by na
 
 A read that was denied, throttled, failed or cut short at its cap, and a read the collector decided not to make, is recorded as such in the snapshot.
 A read is not made when what it would carry cannot be sent safely, for example a bucket whose Region botocore does not know or whose legacy name the call may not carry, or a function of another account or Region; that leaves that one answer unknown, and the run goes on.
+Wherever the collector derives a later read from an earlier answer (a policy from the ARN a listing gives, a target from its id, a function from the ARN a target names), the outcome is the read, or a record of a read not made with its reason: a value that was withheld (`value_withheld`), missing (`value_missing`), of a form the call may not carry, or of another account, Region or partition never ends as a read that silently did not happen.
 The same holds for an answer that AWS gives as a redirect to another endpoint, such as an S3 bucket that moved: the guard refuses the request that would follow it before it is sent, and nothing of that answer is kept.
 A runtime that no endpoint names a version of is read with the listing alone: an invoke without a qualifier goes to the runtime's default endpoint, so the collector cannot know which version is served, and records the read of its configuration as not made, with the reason `version_unknown`.
 The snapshot command then ends as incomplete, and the scan lists the runtime's configuration as not collected because no endpoint of the runtime names a version.
-A value that the analysis needs and that AWS answered in a form the collector does not keep is withheld, and that too makes the snapshot incomplete: a policy document or a trust policy that is no JSON document, a Cedar statement, the name or ARN of a role or of an attached policy, a permissions boundary, the default version of a customer managed policy, the role an agent or a target runs as, and the name or id by which a listing names a resource.
-The scan lists each as not collected, says what it is and that its form was refused, and never explains it as a value a plan leaves to apply.
-Any other withheld value, such as an environment value or a setting of an unknown form, stays unknown at its place.
-Every value that is unknown because a read did not return it, or because it was withheld, carries the reason `not_collected` with what it is and why, wherever a report explains an unknown value.
+A value that AWS answered in a form the collector does not keep is withheld, and that too makes the snapshot incomplete: a policy document or a trust policy that is no JSON document, a Cedar statement, the name or ARN of a role or of an attached policy, the network mode of an agent, the configuration of a gateway target, and every other kept value.
+The only kept values whose withholding leaves the snapshot complete are a short reviewed list that no part of the analysis reads, such as the state of a resource (creating, ready) and the model a harness calls; a test withholds each kept value in turn and holds that withholding one of those changes no finding.
+The scan lists each withheld value as not collected, says what it is and that its form was refused, and never explains it as a value a plan leaves to apply.
+A value of an environment map is withheld by design and leaves the snapshot complete: it stays unknown at its place.
+Every unknown value of a snapshot carries the reason `not_collected`, wherever a report explains an unknown value: with what it is and why when a read did not return it or redaction withheld it, and as a value the snapshot does not hold otherwise.
 A resource policy that was not collected, because its read was denied or its document withheld, is a policy that may deny: a path to that resource is conditional and names the policy.
 Only a policy that AWS answered is not there counts as no policy.
 A role whose policies were not collected is listed under its address with the reason `not_collected`, with each of its parts that was not collected (its trust policy, inline policies, managed policies and permissions boundary), not as policies that lie outside the input.
 That holds for a role an agent may gain through a hop as well: the trust policy of such a role is listed under `not_collected` too, with what it leaves open.
 `threatcode agentcore snapshot` then ends with exit code 3 and names each such call on stderr.
 A scan of the snapshot lists what it does not hold as not evaluated, with the reason `not_collected`, and ends with exit code 3 as well.
+The two agree for every snapshot the collector writes: the snapshot command ends as incomplete exactly when a scan of its file lists something as not collected, the case of an account larger than one scan included.
+A scan can still end with exit code 3 for a reason of the analysis alone, such as a policy it cannot evaluate, as it can for any template.
 Nothing that was not read is reported as absent: a role whose policies were not read allows what is unknown, not nothing.
 A snapshot in which every listing was denied holds no resource, because nothing was read that would have named one.
 Its scan is incomplete like any other: it lists every read that did not return its answer, reports no finding, and ends with exit code 3.
 Only a snapshot in which every read was answered and none named a resource is refused as holding nothing to analyze, as an empty template is.
 
 One scan takes at most 10,000 resources.
-A snapshot of a larger account is scanned all the same: the agents, the roles they run as and the policies those roles attach come first, then every resource a collected policy names by its ARN, then the rest in a stable order, up to 9,000.
+A snapshot of a larger account is scanned all the same: first what an agent's configuration leads to (every agent, the Lambda functions its gateway targets name, the roles of the runtimes, gateways, functions, code interpreters, browsers and memories, and the policies those roles attach), then every resource those policies name by its ARN, then the rest in a stable order, up to 9,000.
 Each kind of resource that was left out is listed as not collected with the counts, and the scan ends with exit code 3.
 
 ### Limits of the collector

@@ -49,12 +49,14 @@ need botocore:
   and says so; the exit code tells it apart.
 
 Nothing withheld from an answer is written, logged or put into an exception message:
-botocore's loggers are held at WARNING while a snapshot is taken, and the messages
-of this module name operations, parameters and error codes only.
+no record of botocore's loggers reaches a handler while a snapshot is taken
+(``quiet_loggers``), and the messages of this module name operations, parameters and
+error codes only, and quote a text of a file through ``allowlist.shown``.
 """
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import importlib
 import logging
@@ -73,7 +75,9 @@ from threatcode import __version__
 from threatcode.agentcore import snapshots as vendored
 from threatcode.agentcore.collector.allowlist import (
     DENIED_CODES,
+    FOLLOW_UPS,
     IAM_PREFIX,
+    OPTIONAL_SOURCES,
     THROTTLING_CODES,
     AllowlistError,
     Arn,
@@ -82,6 +86,7 @@ from threatcode.agentcore.collector.allowlist import (
     OperationSpec,
     Scope,
     needed_withheld,
+    shown,
     spec_for,
 )
 from threatcode.agentcore.collector.redact import (
@@ -93,10 +98,11 @@ from threatcode.agentcore.collector.redact import (
     redact_answer,
     resolve_environment,
     table_arn,
-    texts_at,
 )
 from threatcode.agentcore.collector.snapshot import (
+    MAX_SNAPSHOT_BYTES,
     NOT_MADE_REASONS,
+    VALUE_NOT_KNOWN,
     VERSION_UNKNOWN,
     Absent,
     Call,
@@ -216,11 +222,42 @@ def require_extra() -> _Botocore:
             f"threatcode agentcore snapshot needs the aws extra, which is not installed: "
             f"{INSTALL_HINT}"
         ) from None
-    for name in _QUIET_LOGGERS:
-        # botocore logs request and response bodies at DEBUG; an answer holds values
-        # that are withheld from the snapshot, so they must not reach a log either
-        logging.getLogger(name).setLevel(logging.WARNING)
     return loaded
+
+
+@contextlib.contextmanager
+def quiet_loggers() -> Iterator[None]:
+    """While a snapshot is taken, no record of botocore, boto3, urllib3 or s3transfer
+    reaches any handler, at any level (review V1, W-5).
+
+    botocore logs request and response bodies at DEBUG, and the error output of a
+    ``credential_process`` that fails on a refresh at WARNING with its traceback; either
+    can hold a value withheld from the snapshot or a token. Each of those loggers, and
+    each logger below one, is disabled, raised above CRITICAL and kept from passing a
+    record up, so neither its own handlers nor the root's see one; a logger made during
+    the run below one of them inherits the level. Their state is restored afterwards.
+    """
+    saved: list[tuple[logging.Logger, int, bool, bool]] = []
+
+    def quiet(logger: logging.Logger) -> None:
+        saved.append((logger, logger.level, logger.disabled, logger.propagate))
+        logger.setLevel(logging.CRITICAL + 1)
+        logger.disabled = True
+        logger.propagate = False
+
+    below = tuple(f"{name}." for name in _QUIET_LOGGERS)
+    for name in _QUIET_LOGGERS:
+        quiet(logging.getLogger(name))
+    for name, logger in list(logging.Logger.manager.loggerDict.items()):
+        if isinstance(logger, logging.Logger) and name.startswith(below):
+            quiet(logger)
+    try:
+        yield
+    finally:
+        for logger, level, disabled, propagate in reversed(saved):
+            logger.setLevel(level)
+            logger.disabled = disabled
+            logger.propagate = propagate
 
 
 def _builtin_loader(boto: _Botocore) -> Any:
@@ -395,10 +432,12 @@ def _profile_chain(profiles: Mapping[str, Any], profile: str) -> list[str]:
         chain.append(name)
         config = profiles.get(name)
         if not isinstance(config, Mapping):
-            raise RefusedError(f"the profile {name} is not in ~/.aws/config or ~/.aws/credentials")
+            raise RefusedError(
+                f"the profile {shown(name)} is not in ~/.aws/config or ~/.aws/credentials"
+            )
         if "credential_source" in config:
             raise RefusedError(
-                f"the profile {name} takes its credentials from credential_source, which "
+                f"the profile {shown(name)} takes its credentials from credential_source, which "
                 "reads the environment, a container or the instance; the collector uses "
                 "credentials that a profile holds or obtains only"
             )
@@ -478,10 +517,19 @@ def open_session(
             f"({type(exc).__name__}); nothing was asked of AWS"
         ) from None
     # Refuses a profile that neither file holds, and one that reaches past a profile
-    _profile_chain(profiles if isinstance(profiles, Mapping) else {}, settings.profile)
+    known = profiles if isinstance(profiles, Mapping) else {}
+    chain = _profile_chain(known, settings.profile)
     honoured = network_settings(session)
     if honoured:
         say(f"Honouring the network settings of this machine: {', '.join(honoured)}.")
+    for name in chain:
+        if "credential_process" in known[name]:
+            # The program may not return: say so before it runs, in fixed words
+            say(
+                f"Resolving the credentials of the profile {shown(name)}: the program its "
+                "credential_process names may run now, and the collector sets no time limit "
+                "on it."
+            )
 
     try:
         resolver = boto.credentials.create_credential_resolver(session)
@@ -773,6 +821,10 @@ class _Run:
         if reason == "parameter_refused":
             parameters = {}
         check_not_made(spec, reason, parameters)
+        for earlier in self.made if reason in VALUE_NOT_KNOWN else ():
+            if (earlier.spec, earlier.reason, earlier.parameters) == (spec, reason, parameters):
+                # The same read, not made for the same reason (two values of one item)
+                return earlier
         made = _Made(spec, dict(parameters))
         made.outcome, made.reason = "not_made", reason
         self.made.append(made)
@@ -800,13 +852,35 @@ class _Run:
 
     # -- what the answers name ---------------------------------------------
 
-    @staticmethod
-    def texts(made: _Made, path: str) -> list[str]:
-        """The distinct texts the kept pages of a call hold at a keep path, in order."""
+    def follow(self, made: _Made, path: str, **known: Any) -> list[str]:
+        """The values at ``path`` of the kept pages of ``made`` that a later read takes,
+        distinct and in order: the one way the collector derives a read from an answer.
+
+        ``path`` must be a source of ``allowlist.FOLLOW_UPS``, which names the reads it
+        leads to. Each value there that is not known is recorded here, for each of those
+        reads, as a call not made with the parameters that are known (``known``):
+        ``value_withheld`` for a value redaction withheld (or a list or a structure on
+        the way to it), ``value_missing`` for an item that does not hold it. The caller
+        makes one call for each value returned, and the call itself records a value
+        that does not fit (``parameter_refused``) or names another account, Region or
+        partition. So each value ends as a call or as a record of a call not made, and
+        no third outcome exists.
+        """
+        reads = FOLLOW_UPS.get(made.spec.key, {}).get(path)
+        if reads is None:
+            raise AssertionError(f"{made.spec.operation} {path}: not a source of a later read")
+        optional = path in OPTIONAL_SOURCES.get(made.spec.key, frozenset())
         found: dict[str, None] = {}
+        unknown: dict[str, None] = {}
         for page in made.pages:
-            for text in texts_at(page.data, path):
-                found[text] = None
+            for value in _values_at(page.data, frozenset(page.withheld), path, optional):
+                if isinstance(value, str):
+                    found[value] = None
+                else:
+                    unknown[value.reason] = None
+        for reason in unknown:
+            for read in reads:
+                self.not_made(read.service, read.operation, reason, **known)
         return list(found)
 
     @staticmethod
@@ -817,6 +891,61 @@ class _Run:
             for item in value if isinstance(value, list) else []:
                 if isinstance(item, Mapping):
                     yield item
+
+
+@dataclass(frozen=True)
+class _NotKnown:
+    reason: str
+    """``value_withheld`` or ``value_missing`` (``snapshot.NotMadeReason``)."""
+
+
+_WITHHELD_VALUE: Final = _NotKnown("value_withheld")
+_MISSING_VALUE: Final = _NotKnown("value_missing")
+
+
+def _values_at(
+    data: Mapping[str, object], withheld: frozenset[str], path: str, optional: bool
+) -> Iterator[str | _NotKnown]:
+    """Each value a kept page holds at a keep path, or why one is not known.
+
+    A structure or a list the page does not hold, and was not withheld, names nothing:
+    the resource has no such part. A value the page withheld, or a list or a structure
+    on the way to it, is ``value_withheld``; a value missing from a structure or an item
+    the page holds is ``value_missing``, unless the value is ``optional``.
+    """
+    yield from _walk_values(data, withheld, path.split("."), "", optional)
+
+
+def _walk_values(
+    value: object, withheld: frozenset[str], segments: list[str], at: str, optional: bool
+) -> Iterator[str | _NotKnown]:
+    head, rest = segments[0], segments[1:]
+    listed = head.endswith("[]")
+    name = head[:-2] if listed else head
+    where = f"{at}.{name}" if at else name
+    if not isinstance(value, Mapping):
+        yield _WITHHELD_VALUE
+        return
+    if name not in value:
+        if where in withheld:
+            yield _WITHHELD_VALUE
+        elif not rest and not listed and not optional:
+            yield _MISSING_VALUE
+        return
+    inner = value[name]
+    if not listed:
+        if rest:
+            yield from _walk_values(inner, withheld, rest, where, optional)
+        else:
+            yield inner if isinstance(inner, str) else _WITHHELD_VALUE
+        return
+    for index, item in enumerate(inner if isinstance(inner, list) else []):
+        if item is None:
+            yield _WITHHELD_VALUE
+        elif rest:
+            yield from _walk_values(item, withheld, rest, f"{where}[{index}]", optional)
+        else:
+            yield item if isinstance(item, str) else _WITHHELD_VALUE
 
 
 # ---------------------------------------------------------------------------
@@ -877,26 +1006,29 @@ def _collect_iam(run: _Run) -> None:
     details = run.call(
         "iam", "GetAccountAuthorizationDetails", Filter=["Role", "LocalManagedPolicy"]
     )
-    attached = run.texts(details, "RoleDetailList[].AttachedManagedPolicies[].PolicyArn")
-    boundaries = run.texts(details, "RoleDetailList[].PermissionsBoundary.PermissionsBoundaryArn")
+    attached = run.follow(details, "RoleDetailList[].AttachedManagedPolicies[].PolicyArn")
+    boundaries = run.follow(details, "RoleDetailList[].PermissionsBoundary.PermissionsBoundaryArn")
     for arn in dict.fromkeys([*attached, *boundaries]):
         if _AWS_MANAGED.fullmatch(arn) is None or vendored.managed_policy(arn).policy is not None:
             continue
         policy = run.call("iam", "GetPolicy", PolicyArn=arn)
-        for version in run.texts(policy, "Policy.DefaultVersionId"):
+        for version in run.follow(policy, "Policy.DefaultVersionId", PolicyArn=arn):
             run.call("iam", "GetPolicyVersion", PolicyArn=arn, VersionId=version)
 
 
 def _collect_runtimes(run: _Run) -> None:
     runtimes = run.call(_AC, "ListAgentRuntimes")
-    for runtime in run.items(runtimes, "agentRuntimes"):
-        runtime_id, runtime_arn = runtime.get("agentRuntimeId"), runtime.get("agentRuntimeArn")
-        if not isinstance(runtime_id, str):
-            continue
+    # Each runtime's policy is read after its versions, in the order of the listing; an
+    # ARN whose runtime's id is not known is read at the end
+    policies = {
+        arn.rsplit("/", 1)[-1]: arn
+        for arn in run.follow(runtimes, "agentRuntimes[].agentRuntimeArn")
+    }
+    for runtime_id in run.follow(runtimes, "agentRuntimes[].agentRuntimeId"):
         endpoints = run.call(_AC, "ListAgentRuntimeEndpoints", agentRuntimeId=runtime_id)
-        served = run.texts(endpoints, "runtimeEndpoints[].liveVersion") + run.texts(
-            endpoints, "runtimeEndpoints[].targetVersion"
-        )
+        served = run.follow(
+            endpoints, "runtimeEndpoints[].liveVersion", agentRuntimeId=runtime_id
+        ) + run.follow(endpoints, "runtimeEndpoints[].targetVersion", agentRuntimeId=runtime_id)
         for version in sorted(set(served), key=lambda text: (len(text), text)):
             run.call(_AC, "GetAgentRuntime", agentRuntimeId=runtime_id, agentRuntimeVersion=version)
         if endpoints.outcome == "ok" and not served:
@@ -904,46 +1036,49 @@ def _collect_runtimes(run: _Run) -> None:
             # default endpoint: which version is served is not known, so the read of the
             # runtime is not made, and the collection says so
             run.not_made(_AC, "GetAgentRuntime", VERSION_UNKNOWN, agentRuntimeId=runtime_id)
-        if isinstance(runtime_arn, str):
+        runtime_arn = policies.pop(runtime_id, None)
+        if runtime_arn is not None:
             run.call(_AC, "GetResourcePolicy", resourceArn=runtime_arn)
-        for endpoint_arn in run.texts(endpoints, "runtimeEndpoints[].agentRuntimeEndpointArn"):
+        for endpoint_arn in run.follow(endpoints, "runtimeEndpoints[].agentRuntimeEndpointArn"):
             run.call(_AC, "GetResourcePolicy", resourceArn=endpoint_arn)
+    for runtime_arn in policies.values():
+        run.call(_AC, "GetResourcePolicy", resourceArn=runtime_arn)
 
 
 def _collect_gateways(run: _Run) -> list[str]:
     """The gateways and their targets; returns the Lambda functions the targets name."""
     functions: list[str] = []
     gateways = run.call(_AC, "ListGateways")
-    for gateway_id in run.texts(gateways, "items[].gatewayId"):
+    for gateway_id in run.follow(gateways, "items[].gatewayId"):
         gateway = run.call(_AC, "GetGateway", gatewayIdentifier=gateway_id)
-        for gateway_arn in run.texts(gateway, "gatewayArn"):
+        for gateway_arn in run.follow(gateway, "gatewayArn"):
             run.call(_AC, "GetResourcePolicy", resourceArn=gateway_arn)
         targets = run.call(_AC, "ListGatewayTargets", gatewayIdentifier=gateway_id)
-        for target_id in run.texts(targets, "items[].targetId"):
+        for target_id in run.follow(targets, "items[].targetId", gatewayIdentifier=gateway_id):
             target = run.call(
                 _AC, "GetGatewayTarget", gatewayIdentifier=gateway_id, targetId=target_id
             )
-            functions += run.texts(target, "targetConfiguration.mcp.lambda.lambdaArn")
+            functions += run.follow(target, "targetConfiguration.mcp.lambda.lambdaArn")
     return list(dict.fromkeys(functions))
 
 
 def _collect_agentcore(run: _Run) -> list[str]:
     _collect_runtimes(run)
     harnesses = run.call(_AC, "ListHarnesses")
-    for harness_id in run.texts(harnesses, "harnesses[].harnessId"):
+    for harness_id in run.follow(harnesses, "harnesses[].harnessId"):
         run.call(_AC, "GetHarness", harnessId=harness_id)
     functions = _collect_gateways(run)
     interpreters = run.call(_AC, "ListCodeInterpreters", type="CUSTOM")
-    for interpreter_id in run.texts(interpreters, "codeInterpreterSummaries[].codeInterpreterId"):
+    for interpreter_id in run.follow(interpreters, "codeInterpreterSummaries[].codeInterpreterId"):
         run.call(_AC, "GetCodeInterpreter", codeInterpreterId=interpreter_id)
     browsers = run.call(_AC, "ListBrowsers", type="CUSTOM")
-    for browser_id in run.texts(browsers, "browserSummaries[].browserId"):
+    for browser_id in run.follow(browsers, "browserSummaries[].browserId"):
         run.call(_AC, "GetBrowser", browserId=browser_id)
     memories = run.call(_AC, "ListMemories")
-    for memory_id in run.texts(memories, "memories[].id"):
+    for memory_id in run.follow(memories, "memories[].id"):
         run.call(_AC, "GetMemory", memoryId=memory_id)
     engines = run.call(_AC, "ListPolicyEngines")
-    for engine_id in run.texts(engines, "policyEngines[].policyEngineId"):
+    for engine_id in run.follow(engines, "policyEngines[].policyEngineId"):
         run.call(_AC, "GetPolicyEngine", policyEngineId=engine_id)
         run.call(_AC, "ListPolicies", policyEngineId=engine_id)
     run.call(_AC, "ListWorkloadIdentities")
@@ -958,16 +1093,17 @@ def _table_arn(caller: Caller, region: str, name: str) -> str:
 
 def _collect_targets(run: _Run, caller: Caller, region: str, functions: Sequence[str]) -> None:
     secrets = run.call("secretsmanager", "ListSecrets")
-    for secret_arn in run.texts(secrets, "SecretList[].ARN"):
+    for secret_arn in run.follow(secrets, "SecretList[].ARN"):
         run.call("secretsmanager", "GetResourcePolicy", SecretId=secret_arn)
     repositories = run.call("ecr", "DescribeRepositories")
-    for name in run.texts(repositories, "repositories[].repositoryName"):
+    for name in run.follow(repositories, "repositories[].repositoryName"):
         run.call("ecr", "GetRepositoryPolicy", repositoryName=name)
     buckets = run.call("s3", "ListBuckets")
     policy = spec_for("s3", "GetBucketPolicy")
+    named = set(run.follow(buckets, "Buckets[].Name"))
     for bucket in run.items(buckets, "Buckets"):
         bucket_name, bucket_region = bucket.get("Name"), bucket.get("BucketRegion")
-        if not isinstance(bucket_name, str):
+        if not isinstance(bucket_name, str) or bucket_name not in named:
             continue
         try:
             policy.check_parameters({"Bucket": bucket_name})
@@ -984,7 +1120,7 @@ def _collect_targets(run: _Run, caller: Caller, region: str, functions: Sequence
             continue
         run.call("s3", "GetBucketPolicy", in_region=in_region, Bucket=bucket_name)
     tables = run.call("dynamodb", "ListTables")
-    for name in run.texts(tables, "TableNames[]"):
+    for name in run.follow(tables, "TableNames[]"):
         run.call("dynamodb", "GetResourcePolicy", ResourceArn=_table_arn(caller, region, name))
     for function_arn in functions:
         run.call("lambda", "GetFunctionConfiguration", FunctionName=function_arn)
@@ -1176,6 +1312,18 @@ def _withheld_line(call: Call) -> str:
     return f"{call.service} {call.operation}: withheld ({', '.join(call.needed_withheld)})"
 
 
+def _scan_gaps(snapshot: Snapshot) -> list[str]:
+    """The gaps a scan of a snapshot whose every call was answered would report: those
+    of the converter, which reads the file as the scan does."""
+    from threatcode.agentcore.collector.convert import convert
+
+    try:
+        converted = convert(snapshot)
+    except Exception as exc:  # noqa: BLE001 - its message may hold a value of the snapshot
+        return [f"the snapshot cannot be converted for a scan ({type(exc).__name__})"]
+    return [gap.sentence for gap in converted.gaps]
+
+
 def take_snapshot(
     *,
     profile: object,
@@ -1191,6 +1339,30 @@ def take_snapshot(
     Raises ``CollectorError`` (or ``RefusedError``) with the exit code to end with.
     """
     boto = require_extra()
+    with quiet_loggers():
+        return _take_snapshot(
+            boto,
+            profile=profile,
+            region=region,
+            output=output,
+            allow_inside_git=allow_inside_git,
+            keep_account_ids=keep_account_ids,
+            say=say,
+            now=now,
+        )
+
+
+def _take_snapshot(
+    boto: _Botocore,
+    *,
+    profile: object,
+    region: object,
+    output: Path | None,
+    allow_inside_git: bool,
+    keep_account_ids: bool,
+    say: Callable[[str], None],
+    now: datetime.datetime | None,
+) -> Result:
     moment = now or datetime.datetime.now(datetime.timezone.utc)
     settings = settle(
         profile=profile,
@@ -1206,9 +1378,14 @@ def take_snapshot(
         snapshot = collect(session, settings, boto, now=moment, say=say)
         if not settings.keep_account_ids:
             snapshot = replace_account_ids(snapshot)
-        write_snapshot(
-            settings.output, dump_snapshot(snapshot), create_directory=settings.create_directory
-        )
+        content = dump_snapshot(snapshot)
+        if len(content) > MAX_SNAPSHOT_BYTES:
+            # A file no scan would read (``load_snapshot``) is not written
+            raise CollectorError(
+                f"the snapshot would take {len(content)} bytes, more than the "
+                f"{MAX_SNAPSHOT_BYTES} a scan reads; nothing was written"
+            )
+        write_snapshot(settings.output, content, create_directory=settings.create_directory)
     except CollectorError:
         raise
     except (AllowlistError, RedactionError) as exc:
@@ -1225,9 +1402,14 @@ def take_snapshot(
             gaps.append(_gap_line(call))
         if call.needed_withheld:
             gaps.append(_withheld_line(call))
+    if not gaps:
+        # Every call answered in full: what a scan of the file can still leave out is
+        # what the converter cannot place, such as more resources than one scan takes.
+        # The collection ends as incomplete exactly when the scan of it does (W-2)
+        gaps += _scan_gaps(snapshot)
     return Result(
         path=settings.output,
-        complete=snapshot.complete,
+        complete=not gaps,
         calls=len(snapshot.calls),
         gaps=tuple(gaps),
         account_ids=snapshot.source.account_ids,

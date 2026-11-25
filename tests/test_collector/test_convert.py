@@ -864,7 +864,8 @@ def test_the_converter_writes_the_map_as_the_collector_keeps_it() -> None:
             name = str(page.data["agentRuntimeName"]).replace("_agent", "_memory")
             page = Page(
                 data={**page.data, "environmentVariables": {"MEMORY_NAME": name}},
-                withheld=(*page.withheld, "environmentVariables.API_TOKEN"),
+                # Each withheld path once: the loader refuses one listed twice
+                withheld=tuple(dict.fromkeys((*page.withheld, "environmentVariables.API_TOKEN"))),
             )
             call = Call(
                 service=call.service,

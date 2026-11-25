@@ -599,8 +599,10 @@ class TestCheckKept:
 
     def test_withheld_list_items_are_named_by_index(self) -> None:
         spec = spec_for("dynamodb", "ListTables")
-        check_kept(spec, {"TableNames": ["a"]}, ("TableNames[1]",))
         check_kept(spec, {"TableNames": ["a", None]}, ("TableNames[1]",))
+        # An index past the end of its list names no place redaction writes (W-6)
+        with pytest.raises(RedactionError, match="past the end of its list"):
+            check_kept(spec, {"TableNames": ["a"]}, ("TableNames[1]",))
         with pytest.raises(RedactionError, match="null but not withheld"):
             check_kept(spec, {"TableNames": ["a", None]}, ())
         with pytest.raises(RedactionError):

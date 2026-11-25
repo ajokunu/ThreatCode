@@ -26,7 +26,7 @@ import pytest
 from click.testing import CliRunner
 
 from tests.test_collector import snapshot_cases as cases
-from threatcode.agentcore.collector.allowlist import NEEDED, leaf_paths, spec_for
+from threatcode.agentcore.collector.allowlist import NAMING, leaf_paths, spec_for
 from threatcode.agentcore.collector.convert import WITHHELD, convert
 from threatcode.agentcore.collector.snapshot import load_snapshot
 from threatcode.cli import EXIT_INCOMPLETE_SCAN, cli
@@ -164,6 +164,17 @@ def _remove(data: Json, concrete: str) -> None:
         del current[last]
 
 
+def withhold(page: Json, concrete: str) -> None:
+    """Withhold the value at ``concrete`` of a kept page as redaction writes it: the value
+    goes, and so does every withheld path under it, which redaction never records."""
+    _remove(page["data"], concrete)
+    under = (f"{concrete}.", f"{concrete}[")
+    page["withheld"] = [
+        *(path for path in page["withheld"] if not path.startswith(under)),
+        concrete,
+    ]
+
+
 def withheld_case(service: str, operation: str, path: str) -> tuple[Json, str]:
     """A snapshot in which the value at ``path`` of one answer was withheld."""
     for snapshot in subjects():
@@ -174,13 +185,14 @@ def withheld_case(service: str, operation: str, path: str) -> tuple[Json, str]:
                 concrete = _first_at(page["data"], path.split("."), "")
                 if concrete is None:
                     continue
-                _remove(page["data"], concrete)
-                page["withheld"] = [*page["withheld"], concrete]
+                withhold(page, concrete)
                 return snapshot, concrete
     raise AssertionError(f"no fixture holds {operation} {path}")
 
 
-NEEDED_PATHS = sorted((key, path) for key, paths in NEEDED.items() for path in paths)
+NEEDED_PATHS = sorted((key, path) for key, paths in NAMING.items() for path in paths)
+"""The needed values whose gap the converter states where it writes them; every other
+needed value is held by ``test_follow_ups``, through the collector itself."""
 
 
 def unknowns(value: Value | None) -> Iterator[Unknown]:
@@ -227,20 +239,19 @@ def test_a_needed_value_withheld_is_a_first_class_gap_and_never_plan_wording(
         assert all(PLAN_WORDING not in part.explanation for part in found)
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
-        "environmentVariables.MEMORY_ID",
-        "agentRuntimeArtifact.containerConfiguration.containerUri",
-        "networkConfiguration.networkMode",
-    ],
-)
-def test_a_value_withheld_elsewhere_stays_unknown_and_the_collection_complete(path: str) -> None:
+def test_a_value_of_an_environment_map_withheld_leaves_the_collection_complete() -> None:
+    """A value of an environment map is withheld by design (amendment A4), so it is not
+    needed, while the map as a whole and every other kept value of the answer are."""
     spec = spec_for("bedrock-agentcore-control", "GetAgentRuntime")
-    assert path not in NEEDED.get(spec.key, frozenset())
     from threatcode.agentcore.collector.allowlist import needed_withheld
 
-    assert needed_withheld(spec, [path]) == ()
+    assert needed_withheld(spec, ["environmentVariables.MEMORY_ID"]) == ()
+    for path in (
+        "environmentVariables",
+        "agentRuntimeArtifact.containerConfiguration.containerUri",
+        "networkConfiguration.networkMode",
+    ):
+        assert needed_withheld(spec, [path]) == (path,)
 
 
 @pytest.mark.parametrize(
@@ -373,8 +384,7 @@ def test_the_collector_and_the_scan_agree_on_what_a_withheld_value_leaves_out(
     base = convert(load_snapshot(json.dumps(snapshot).encode()))
     entry = snapshot["calls"][call]
     kept = entry["result"]["pages"][page]
-    _remove(kept["data"], concrete)
-    kept["withheld"] = [*kept["withheld"], concrete]
+    withhold(kept, concrete)
     raw = json.dumps(snapshot).encode()
     try:
         loaded = load_snapshot(raw)

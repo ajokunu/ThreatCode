@@ -49,6 +49,7 @@ from threatcode.agentcore.collector.allowlist import (
     Node,
     OperationSpec,
     Struct,
+    shown,
 )
 from threatcode.exceptions import ThreatCodeError
 
@@ -387,11 +388,14 @@ def check_kept(spec: OperationSpec, data: Mapping[str, object], withheld: tuple[
     if not isinstance(withheld, tuple) or not all(isinstance(path, str) for path in withheld):
         raise RedactionError(f"{where}: the withheld paths are not a list of text")
     _check_struct(spec.tree, data, "", where, frozenset(withheld))
+    if len(set(withheld)) != len(withheld):
+        raise RedactionError(f"{where}: a withheld path is listed twice")
     for path in withheld:
         if not isinstance(path, str) or not _withheld_path_fits(spec.tree, path):
             raise RedactionError(f"{where}: a withheld path is not on the keep-list")
-        if _holds(data, path):
-            raise RedactionError(f"{where}: the withheld path {path} also holds a value")
+        problem = _withheld_place(data, path)
+        if problem is not None:
+            raise RedactionError(f"{where}: the withheld path {shown(path)} {problem}")
 
 
 def _check_struct(
@@ -402,7 +406,7 @@ def _check_struct(
     for name, value in data.items():
         node = tree.members.get(name) if isinstance(name, str) else None
         if node is None:
-            raise RedactionError(f"{where}: {path}{name} is not on the keep-list")
+            raise RedactionError(f"{where}: {shown(f'{path}{name}')} is not on the keep-list")
         _check_node(node, value, f"{path}{name}", where, data, withheld)
 
 
@@ -477,19 +481,42 @@ def _withheld_path_fits(tree: Struct, path: str) -> bool:
     return True
 
 
-def _holds(data: Mapping[str, object], path: str) -> bool:
+def _withheld_place(data: Mapping[str, object], path: str) -> str | None:
+    """What is wrong with a withheld path of a kept answer, or None.
+
+    ``redact_answer`` records a withheld value inside a structure or an item that it
+    keeps, and a withheld item of a list as ``null`` at its index (review V1, W-6). So
+    every structure and item on the way must be in the answer, an index must fall
+    inside its list and name a ``null`` there, and a withheld member must not hold a
+    value: a path under another withheld path, or past the end of its list, is not one
+    redaction writes.
+    """
     current: object = data
-    for segment in path.split("."):
+    segments = path.split(".")
+    for position, segment in enumerate(segments):
+        last = position == len(segments) - 1
         name, _, rest = segment.partition("[")
-        if not isinstance(current, Mapping) or name not in current:
-            return False
-        current = current[name]
-        if rest:
-            index = int(rest.rstrip("]"))
-            if not isinstance(current, list) or index >= len(current):
-                return False
-            current = current[index]
-    return current is not None
+        if not isinstance(current, Mapping):
+            return "lies under a value that is not a structure"
+        if not rest:
+            if last:
+                return "also holds a value" if name in current else None
+            if name not in current:
+                return "lies under a part the answer does not hold"
+            current = current[name]
+            continue
+        items = current.get(name)
+        if not isinstance(items, list):
+            return "names an item of a list the answer does not hold"
+        index = int(rest.rstrip("]"))
+        if index >= len(items):
+            return "names an item past the end of its list"
+        if last:
+            return None if items[index] is None else "also holds a value"
+        current = items[index]
+        if current is None:
+            return "lies under an item that is withheld"
+    return None  # pragma: no cover - the last segment returns
 
 
 # ---------------------------------------------------------------------------
