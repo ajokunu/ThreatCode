@@ -300,7 +300,8 @@ _FAMILY_SUMMARIES: Final[Mapping[str, str]] = MappingProxyType(
     {
         catalog.PASS_ROLE_CREATE: (
             "Create a runtime, a harness, a code interpreter or a browser that runs as a "
-            "role of the caller's choosing and read that role's credentials from inside it."
+            "role the cited iam:PassRole grant lets the caller pass, and read that role's "
+            "credentials from inside it."
         ),
     }
 )

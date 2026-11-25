@@ -1271,7 +1271,7 @@ _CREATE_CAVEAT = (
 
 
 PASS_ROLE_CREATE = "iam.pass_role_create"
-"""The family of the capabilities that create a resource with a role of the caller's choosing."""
+"""The family of the capabilities that create a resource with a role the caller may pass."""
 
 
 def _pass_role(
@@ -1281,8 +1281,8 @@ def _pass_role(
         id=f"{PASS_ROLE_CREATE}.{suffix}",
         family=PASS_ROLE_CREATE,
         summary=(
-            f"Create {what} that runs as a role of the caller's choosing and read that "
-            "role's credentials from inside it."
+            f"Create {what} that runs as a role the cited iam:PassRole grant lets the "
+            "caller pass, and read that role's credentials from inside it."
         ),
         hop=HopKind.ASSUME,
         gains=Gains.TARGET_ROLE,
