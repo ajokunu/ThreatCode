@@ -783,6 +783,11 @@ The same holds for an answer that AWS gives as a redirect to another endpoint, s
 A value that the analysis needs and that AWS answered in a form the collector does not keep is withheld, and that too makes the snapshot incomplete: a policy document or a trust policy that is no JSON document, a Cedar statement, the name or ARN of a role or of an attached policy, a permissions boundary, the default version of a customer managed policy, the role an agent or a target runs as, and the name or id by which a listing names a resource.
 The scan lists each as not collected, says what it is and that its form was refused, and never explains it as a value a plan leaves to apply.
 Any other withheld value, such as an environment value or a setting of an unknown form, stays unknown at its place.
+Every value that is unknown because a read did not return it, or because it was withheld, carries the reason `not_collected` with what it is and why, wherever a report explains an unknown value.
+A resource policy that was not collected, because its read was denied or its document withheld, is a policy that may deny: a path to that resource is conditional and names the policy.
+Only a policy that AWS answered is not there counts as no policy.
+A role whose policies were not collected is listed under its address with the reason `not_collected`, with each of its parts that was not collected (its trust policy, inline policies, managed policies and permissions boundary), not as policies that lie outside the input.
+The one exception left is the trust policy of a role that an agent may gain through a hop, which the access analysis still lists as `trust_policy_opaque` beside it.
 `threatcode agentcore snapshot` then ends with exit code 3 and names each such call on stderr.
 A scan of the snapshot lists what it does not hold as not evaluated, with the reason `not_collected`, and ends with exit code 3 as well.
 Nothing that was not read is reported as absent: a role whose policies were not read allows what is unknown, not nothing.
@@ -913,7 +918,9 @@ Some come from static analysis in general, and some from what has not been built
   The target is then not taken as the agent's own, and a grant that is not confined to it is reported.
 - A role that may create a role and then pass it is not followed: an update counts with `iam:PassRole` that the role holds, never with one it could give itself by creating a role first.
 - A resource policy that the input does not hold is not guessed at.
-  That covers a policy on a resource outside the input, a policy another stack attaches, and a policy argument that the provider computes and the plan leaves unknown because the configuration does not assign it.
+  That covers a policy on a resource outside the input, a policy another stack attaches, and a policy argument that the provider computes and the plan leaves unknown because the configuration does not assign it, on a resource the plan creates.
+- A resource policy that the input holds and does not show is a policy that may deny, and the path it governs is conditional and names it.
+  That covers a policy argument the configuration assigns and the plan leaves unknown, a template parameter, a policy the collector did not collect, and the computed policy argument of a resource that exists already (its ARN or id is known), which is the policy that resource has.
 - These resource policies are not read: the permissions of a Lambda function (they only ever allow), S3 access points, the ECR registry policy and the replicas of a DynamoDB global table.
 - A resource policy whose text is put together from references (`Fn::Sub`, `Fn::ToJsonString`, a `jsonencode` over a computed value) cannot be read, so the hop it governs is conditional.
 - A Deny that names one role by reference is known not to apply to another role only where both roles state their names.

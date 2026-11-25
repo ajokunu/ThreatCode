@@ -1761,6 +1761,8 @@ class TestTheReasonsAValueIsUnknownFor:
         UnknownReason.TOO_MANY_ALTERNATIVES,
         UnknownReason.TOO_DEEP,
         UnknownReason.BUDGET,
+        # A read of the account did not return it: whether anything is set is unknown
+        UnknownReason.NOT_COLLECTED,
     }
 
     def test_every_reason_is_in_exactly_one_group(self) -> None:

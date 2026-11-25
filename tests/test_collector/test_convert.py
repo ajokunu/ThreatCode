@@ -1466,7 +1466,7 @@ def test_under_a_budget_the_agents_and_their_roles_come_first_in_a_stable_order(
     )
     assert counted == total - len(changes)
     assert all(_about(gap) in kept or not _about(gap).startswith("aws_") for gap in first.gaps)
-    assert {value.address for value in first.withheld} <= kept
+    assert {value.address for value in first.not_collected} <= kept
 
 
 def _about(gap: Any) -> str:

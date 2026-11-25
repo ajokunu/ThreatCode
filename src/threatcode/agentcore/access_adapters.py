@@ -1552,15 +1552,20 @@ def _is_another(node: InfraNode, path: str, candidate: InfraNode, graph: InfraGr
     return not _could_be(text, named_by, names, arns)
 
 
-def _holds_no_policy(value: ir.Value | None) -> bool:
-    """Whether the policy property of a target shows that the input sets no policy there.
+def _holds_no_policy(node: InfraNode, value: ir.Value | None) -> bool:
+    """Whether the policy property of a target shows that the target has no policy there.
 
-    It is not set, or it is empty text, or the provider computes it in a plan whose
-    configuration does not assign it (``UnknownReason.COMPUTED``): that value is the
-    policy the resource has once it exists, which another resource of the input or
-    something outside it may set, and it is no document of the input. What the
-    configuration assigns and the plan leaves unknown is a document of the input that
-    cannot be read.
+    Only a position the input shows to be empty is no policy: it is not set, or it is
+    empty text, or it is the value the provider computes in a plan that creates the
+    resource and whose configuration does not assign it (``UnknownReason.COMPUTED``, on
+    a node whose ARN and id are not known yet). A resource the
+    plan creates has no policy at that place but what the input attaches, which is read
+    where the input writes it. Every other value that is not known text is a policy
+    that may deny: a value the configuration assigns and the plan leaves unknown, a
+    parameter of a template, a value the collector did not collect, and the computed
+    value of a resource that exists already (its ARN or id is known), which is the
+    policy the resource has, written by something the input does not show, the way the
+    role assembly reads the computed policies of a role that exists already.
     """
     if value is None:
         return True
@@ -1568,9 +1573,18 @@ def _holds_no_policy(value: ir.Value | None) -> bool:
         return False
     if value.text == "":
         return True
-    return bool(value.segments) and all(
+    computed = bool(value.segments) and all(
         isinstance(segment, ir.Unknown) and segment.reason is ir.UnknownReason.COMPUTED
         for segment in value.segments
+    )
+    return computed and not _exists_already(node)
+
+
+def _exists_already(node: InfraNode) -> bool:
+    """Whether the input states the ARN or the id of a node as text (``identifier_values_of``):
+    a resource that exists, such as one of a plan over deployed infrastructure."""
+    return any(
+        isinstance(value, ir.Scalar) and bool(value.text) for _, value in identifier_values_of(node)
     )
 
 
@@ -1600,7 +1614,7 @@ def _service_policies(graph: InfraGraph, found: _Attachments) -> None:
                 if node.resource_type != held_by:
                     continue
                 if not holder.names_target:
-                    if _holds_no_policy(node.attribute(attribute)):
+                    if _holds_no_policy(node, node.attribute(attribute)):
                         continue
                     policy = iam_assembly.read_policy(node, attribute, graph)
                     found.add(policy, node, (node.id,), ())

@@ -31,7 +31,10 @@ Unknown stays unknown, and nothing is dropped silently:
 - a call whose outcome is not ``ok`` or ``absent``, and a call the converter needs that
   the snapshot does not hold, becomes a gap (``Gap.resource_not_collected``, or for
   IAM ``Gap.role_policies_not_collected``), and the resource it was to describe is
-  still written with what the list call answered.
+  still written with what the list call answered;
+- every value written as unknown because a read did not return it, or because
+  redaction withheld it, is listed with what it is and why (``NotCollectedValue``), so
+  that the parser gives it the reason ``UnknownReason.NOT_COLLECTED``.
 
 When the read of IAM is not complete, every role that a collected resource names by
 ARN becomes a stub ``aws_iam_role`` whose policies are unknown, and the roles that were
@@ -608,26 +611,32 @@ WITHHELD: Final = (
 
 
 @dataclass(frozen=True)
-class WithheldValue:
-    """A value the analysis needs that redaction withheld: unknown at ``path`` of the
-    instance at ``address``, with a not-collected gap that says ``what`` it is.
+class NotCollectedValue:
+    """A value the converter writes as unknown because it was not collected: a read that
+    was denied, throttled, failed, cut short or not made, or a value redaction withheld
+    (``because`` is then ``WITHHELD``). It is unknown at ``path`` of the instance at
+    ``address``, every unknown part of the instance for an empty ``path``, and it goes
+    with a not-collected gap that says ``what`` it is (``_Converter.unread``,
+    ``_Converter.refused``).
 
-    ``threatcode.parsers.agentcore_snapshot`` gives the unknown value the reason that
-    the input did not have the documented shape, so that no report explains it with the
-    wording of a plan ("known only after apply")."""
+    ``threatcode.parsers.agentcore_snapshot`` gives each unknown part there the reason
+    ``UnknownReason.NOT_COLLECTED`` with what and why, so that no report explains it
+    with the wording of a plan ("known only after apply") and no analysis reads it as a
+    value a plan leaves to the provider."""
 
     address: str
     path: tuple[str | int, ...]
     what: str
+    because: str
 
 
 @dataclass(frozen=True)
 class Converted:
-    """The plan of a snapshot, what it could not show, and the values withheld."""
+    """The plan of a snapshot, what it could not show, and the values not collected."""
 
     plan: dict[str, object]
     gaps: tuple[Gap, ...]
-    withheld: tuple[WithheldValue, ...] = ()
+    not_collected: tuple[NotCollectedValue, ...] = ()
 
 
 _NAME = re.compile(r"[^A-Za-z0-9_]")
@@ -741,7 +750,8 @@ class _Converter:
         self.gaps: list[Gap] = []
         self.role_arns: dict[str, None] = {}
         """Every role ARN a collected resource names, in the order first named."""
-        self.withheld: list[WithheldValue] = []
+        self.unknown: list[NotCollectedValue] = []
+        """Every value written as unknown because it was not collected."""
 
     # -- calls --------------------------------------------------------------------------
 
@@ -815,18 +825,35 @@ class _Converter:
             )
 
     def not_collected(self, subject: str, what: str, because: str) -> None:
+        """A gap about something no value of an instance stands for (a list, a kind)."""
         self.gaps.append(Gap.resource_not_collected(subject, what, because))
+
+    def unread(
+        self,
+        instance: _Instance,
+        what: str,
+        because: str,
+        path: Sequence[str | int] = (),
+        *,
+        subject: _Instance | None = None,
+    ) -> None:
+        """A read the instance's values come from did not return its answer: a
+        not-collected gap about ``subject`` (the instance itself by default), and the
+        values the instance holds as unknown at ``path`` (all of them for an empty
+        path) marked as not collected."""
+        self.not_collected((subject or instance).address, what, because)
+        self.unknown.append(NotCollectedValue(instance.address, tuple(path), what, because))
 
     def refused(
         self, instance: _Instance, path: Sequence[str | int], what: str, *, role: bool = False
     ) -> None:
         """A value the analysis needs was withheld: a not-collected gap of the first class
-        (of the role's policies for an IAM role), and the value marked as withheld."""
+        (of the role's policies for an IAM role), and the value marked as not collected."""
         if role:
             self.gaps.append(Gap.role_policies_not_collected(instance.address, what, WITHHELD))
         else:
             self.not_collected(instance.address, what, WITHHELD)
-        self.withheld.append(WithheldValue(instance.address, tuple(path), what))
+        self.unknown.append(NotCollectedValue(instance.address, tuple(path), what, WITHHELD))
 
     def role_named(
         self, instance: _Instance, got: _View, name: str, attribute: str, what: str
@@ -882,7 +909,7 @@ class _Converter:
         self.lambda_functions()
         self.iam(roots[("iam", "GetAccountAuthorizationDetails")])
         self.within_budget(NODE_BUDGET)
-        return Converted(self.plan(), tuple(self.gaps), tuple(self.withheld))
+        return Converted(self.plan(), tuple(self.gaps), tuple(self.unknown))
 
     def within_budget(self, budget: int) -> None:
         """Leave out what one scan cannot take, with one gap per kind for it (review U-6).
@@ -947,7 +974,7 @@ class _Converter:
         self.gaps = [
             gap for gap in self.gaps if _about(gap) in addresses or not _is_address(_about(gap))
         ]
-        self.withheld = [value for value in self.withheld if value.address in addresses]
+        self.unknown = [value for value in self.unknown if value.address in addresses]
         for kind, count in sorted(left.items()):
             self.not_collected(
                 f"the {kind} resources of the snapshot ({self.region})",
@@ -1080,11 +1107,7 @@ class _Converter:
             }
             instance = self.add("aws_bedrockagentcore_memory", memory_id, values)
             if got is None or not answer.ok:
-                self.not_collected(
-                    instance.address,
-                    "the configuration of the memory",
-                    _reason(answer),
-                )
+                self.unread(instance, "the configuration of the memory", _reason(answer))
                 continue
             values = instance.values
             values["name"] = got.text("name")
@@ -1123,9 +1146,7 @@ class _Converter:
             )
             got = next(self.views(answer), None)
             if got is None or not answer.ok:
-                self.not_collected(
-                    instance.address, f"the configuration of the {what}", _reason(answer)
-                )
+                self.unread(instance, f"the configuration of the {what}", _reason(answer))
                 continue
             self.role_named(
                 instance,
@@ -1186,9 +1207,7 @@ class _Converter:
             if got is not None and answer.ok:
                 engine.values["encryption_key_arn"] = got.text("encryptionKeyArn")
             else:
-                self.not_collected(
-                    engine.address, "the configuration of the policy engine", _reason(answer)
-                )
+                self.unread(engine, "the configuration of the policy engine", _reason(answer))
             policies = self.answer(_AC, "ListPolicies", policyEngineId=engine_id)
             if not policies.complete:
                 self.not_collected(
@@ -1317,9 +1336,7 @@ class _Converter:
                         if answer is not None
                         else (endpoints.because or "no endpoint of the runtime names a version")
                     )
-                    self.not_collected(
-                        instance.address, "the configuration of the runtime", because
-                    )
+                    self.unread(instance, "the configuration of the runtime", because)
                     continue
                 self.runtime_configuration(instance, got, ALLOWLIST[(_AC, "GetAgentRuntime")])
             subject = created[0] if created else None
@@ -1439,7 +1456,7 @@ class _Converter:
         if answer.ok and got is not None and got.is_withheld("policy"):
             self.refused(instance, ("policy",), "the resource policy")
         elif policy is UNKNOWN:
-            self.not_collected(instance.address, "the resource policy", _reason(answer))
+            self.unread(instance, "the resource policy", _reason(answer), ("policy",))
 
     def harnesses(self, listed: _Answer) -> None:
         spec = ALLOWLIST[(_AC, "GetHarness")]
@@ -1461,9 +1478,7 @@ class _Converter:
             )
             got = next(self.views(answer, "harness"), None)
             if got is None or not answer.ok:
-                self.not_collected(
-                    instance.address, "the configuration of the harness", _reason(answer)
-                )
+                self.unread(instance, "the configuration of the harness", _reason(answer))
                 continue
             values = instance.values
             self.role_named(
@@ -1534,9 +1549,7 @@ class _Converter:
             )
             got = next(self.views(answer), None)
             if got is None or not answer.ok:
-                self.not_collected(
-                    gateway.address, "the configuration of the gateway", _reason(answer)
-                )
+                self.unread(gateway, "the configuration of the gateway", _reason(answer))
             else:
                 self.gateway_configuration(gateway, got)
             self.resource_policy(
@@ -1612,7 +1625,7 @@ class _Converter:
         self.link(instance, ("gateway_identifier",), "aws_bedrockagentcore_gateway", "gateway_id")
         got = next(self.views(answer), None)
         if got is None or not answer.ok:
-            self.not_collected(instance.address, "the configuration of the target", _reason(answer))
+            self.unread(instance, "the configuration of the target", _reason(answer))
             return
         configuration = got.child("targetConfiguration")
         instance.values["target_configuration"] = (
@@ -1699,8 +1712,8 @@ class _Converter:
             if answer.ok and got is not None and got.is_withheld("ResourcePolicy"):
                 self.refused(instance, ("policy",), "the resource policy of the secret")
             elif policy is UNKNOWN:
-                self.not_collected(
-                    instance.address, "the resource policy of the secret", _reason(answer)
+                self.unread(
+                    instance, "the resource policy of the secret", _reason(answer), ("policy",)
                 )
 
     def repositories(self, listed: _Answer) -> None:
@@ -1734,8 +1747,12 @@ class _Converter:
             if answer.ok and got is not None and got.is_withheld("policyText"):
                 self.refused(holder, ("policy",), "the policy of the repository")
             elif policy is UNKNOWN:
-                self.not_collected(
-                    repository.address, "the policy of the repository", _reason(answer)
+                self.unread(
+                    holder,
+                    "the policy of the repository",
+                    _reason(answer),
+                    ("policy",),
+                    subject=repository,
                 )
 
     def buckets(self, listed: _Answer) -> None:
@@ -1762,7 +1779,7 @@ class _Converter:
             if answer.ok and got is not None and got.is_withheld("Policy"):
                 self.refused(instance, ("policy",), "the policy of the bucket")
             elif policy is UNKNOWN:
-                self.not_collected(instance.address, "the policy of the bucket", _reason(answer))
+                self.unread(instance, "the policy of the bucket", _reason(answer), ("policy",))
 
     def tables(self, listed: _Answer) -> None:
         names: list[str] = []
@@ -1804,8 +1821,12 @@ class _Converter:
             if answer.ok and got is not None and got.is_withheld("Policy"):
                 self.refused(holder, ("policy",), "the resource policy of the table")
             elif policy is UNKNOWN:
-                self.not_collected(
-                    table.address, "the resource policy of the table", _reason(answer)
+                self.unread(
+                    holder,
+                    "the resource policy of the table",
+                    _reason(answer),
+                    ("policy",),
+                    subject=table,
                 )
 
     def lambda_functions(self) -> None:
@@ -1859,9 +1880,7 @@ class _Converter:
             if got is not None and answer.ok and got.is_withheld("Role"):
                 self.refused(instance, ("role",), "the role the function runs as")
             if got is None or not answer.ok:
-                self.not_collected(
-                    instance.address, "the configuration of the function", _reason(answer)
-                )
+                self.unread(instance, "the configuration of the function", _reason(answer))
 
     # -- IAM ----------------------------------------------------------------------------
 
@@ -1911,6 +1930,7 @@ class _Converter:
                         )
                     )
         complete = answer.complete and not withheld_roles
+        stubs: set[str] = set()
         for arn in self.role_arns:
             if arn in read:
                 continue
@@ -1922,11 +1942,14 @@ class _Converter:
                 name,
                 {"name": name, "id": name, "arn": arn},
             )
+            stubs.add(stub.address)
             if answer.complete:
                 # Every call answered: the role is unknown because an entry of the answer
                 # was withheld, and its policies are unknown for that reason
-                self.withheld.extend(
-                    WithheldValue(stub.address, (attribute,), f"{what} (the role's entry)")
+                self.unknown.extend(
+                    NotCollectedValue(
+                        stub.address, (attribute,), f"{what} (the role's entry)", WITHHELD
+                    )
                     for attribute, what in _STUB_POLICIES
                 )
         if not complete:
@@ -1940,6 +1963,14 @@ class _Converter:
                         role.address, "what IAM holds about the role", because
                     )
                 )
+                if role.address in stubs and not answer.complete:
+                    # A stub holds only what a collected resource names: every other
+                    # value of it is unknown because the read of IAM did not return it
+                    self.unknown.append(
+                        NotCollectedValue(
+                            role.address, (), "what IAM holds about the role", because
+                        )
+                    )
         for arn, roles in sorted(attached_aws.items()):
             self.aws_managed(arn, roles)
 
@@ -2038,8 +2069,10 @@ class _Converter:
             {"arn": arn, "id": arn, "name": policy.text("PolicyName"), "policy": document},
         )
         if withheld and document is UNKNOWN:
-            self.withheld.append(
-                WithheldValue(instance.address, ("policy",), "the document of the policy")
+            self.unknown.append(
+                NotCollectedValue(
+                    instance.address, ("policy",), "the document of the policy", WITHHELD
+                )
             )
         return instance, withheld
 

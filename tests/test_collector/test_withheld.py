@@ -31,7 +31,7 @@ from threatcode.agentcore.collector.convert import WITHHELD, convert
 from threatcode.agentcore.collector.snapshot import load_snapshot
 from threatcode.cli import EXIT_INCOMPLETE_SCAN, cli
 from threatcode.ir.values import ListValue, MapValue, Scalar, Unknown, UnknownReason, Value
-from threatcode.parsers.agentcore_snapshot import AgentCoreSnapshotParser, mark_withheld
+from threatcode.parsers.agentcore_snapshot import AgentCoreSnapshotParser, mark_not_collected
 from threatcode.parsers.terraform_plan import TerraformPlanParser
 
 ACCOUNT = cases.ACCOUNT
@@ -214,13 +214,16 @@ def test_a_needed_value_withheld_is_a_first_class_gap_and_never_plan_wording(
     assert call.needed_withheld == (path,)
     converted = convert(loaded)
     assert [gap for gap in converted.gaps if WITHHELD in gap.sentence], concrete
-    assert mark_withheld(TerraformPlanParser().parse(converted.plan), converted.withheld) == ()
+    assert (
+        mark_not_collected(TerraformPlanParser().parse(converted.plan), converted.not_collected)
+        == ()
+    )
     parsed = AgentCoreSnapshotParser().parse(raw)
     by_address = {resource.address: resource for resource in parsed.resources}
-    for value in converted.withheld:
+    for value in converted.not_collected:
         found = list(unknowns(by_address[value.address].attribute(value.path)))
         assert found, value
-        assert all(part.reason is UnknownReason.MALFORMED_INPUT for part in found), value
+        assert all(part.reason is UnknownReason.NOT_COLLECTED for part in found), value
         assert all(PLAN_WORDING not in part.explanation for part in found)
 
 
@@ -379,7 +382,7 @@ def test_the_collector_and_the_scan_agree_on_what_a_withheld_value_leaves_out(
         pytest.skip("not a position redaction withholds")
     converted = convert(loaded)
     plan = TerraformPlanParser().parse(converted.plan)
-    assert mark_withheld(plan, converted.withheld) == ()
+    assert mark_not_collected(plan, converted.not_collected) == ()
     added = [gap for gap in converted.gaps if gap not in base.gaps]
     key = (entry["service"], entry["operation"])
     if _environment_value(key, concrete):

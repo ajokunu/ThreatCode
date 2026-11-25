@@ -202,6 +202,7 @@ class UnknownReason(str, Enum):
     TOO_MANY_ALTERNATIVES = "too_many_alternatives"
     TOO_DEEP = "too_deep"
     BUDGET = "budget"
+    NOT_COLLECTED = "not_collected"
 
     @property
     def explanation(self) -> str:
@@ -269,6 +270,10 @@ _EXPLANATIONS: Final[Mapping[UnknownReason, str]] = {
     UnknownReason.TOO_MANY_ALTERNATIVES: "more Fn::If combinations than are followed",
     UnknownReason.TOO_DEEP: "nested more deeply than values are resolved",
     UnknownReason.BUDGET: "the input holds more values and references than are resolved",
+    UnknownReason.NOT_COLLECTED: (
+        "not collected from the account: the read that returns it was denied, throttled, "
+        "failed, cut short or not made, or the collector withheld what AWS answered"
+    ),
 }
 
 

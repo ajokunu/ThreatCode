@@ -71,7 +71,10 @@ A policy that cannot be read is filed under the reason of its part (``POLICY_OPA
 value known only after apply, text built around references, a document a condition of
 the template decides, one rebuilt from a data source. When the input holds the document
 itself and it cannot be read, the input is there and was not analyzed: that is
-``POLICY_UNREADABLE`` (``read_policy`` decides it, ``why_opaque`` files it).
+``POLICY_UNREADABLE`` (``read_policy`` decides it, ``why_opaque`` files it). A policy
+whose value a read of the account did not return (``UnknownReason.NOT_COLLECTED``) is
+filed as ``NOT_COLLECTED`` with what was not collected (``opaque_gap``), so that such a
+role has that reason and no second one that places its policies outside the input.
 
 A resource that exists only under a condition (``InfraNode.existence``, the ``Condition``
 of a CloudFormation resource) says what it says only while it is there. The policy such a
@@ -85,7 +88,7 @@ holds whenever the role exists, whatever its own condition.
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from types import MappingProxyType
@@ -554,11 +557,30 @@ class _Assembler:
         if present is None or (present.assumptions and not attached.assumptions):
             self.identity[role][policy.label] = attached
         if isinstance(policy.document, OpaquePolicy):
-            self.gap(
-                role,
-                why_opaque(policy, NotEvaluableReason.POLICY_OPAQUE),
-                f"{policy.label}: {policy.document.reason}",
-            )
+            self.opaque_gap(role, policy, NotEvaluableReason.POLICY_OPAQUE)
+
+    def opaque_gap(self, role: str, policy: RolePolicy, otherwise: NotEvaluableReason) -> None:
+        """File the gap an opaque policy of ``role`` leaves, under the reason of its part.
+
+        A policy whose value a read of the account did not return (every unknown part of
+        it has the reason ``UnknownReason.NOT_COLLECTED``) is filed as not collected, with
+        the label and what was not collected: the role has that reason, never a second
+        one that says the policy lies outside the input. Any other one is filed under
+        the reason ``why_opaque`` gives.
+        """
+        if not isinstance(policy.document, OpaquePolicy):
+            return
+        missing = self.not_collected(policy.holder, policy.attribute)
+        if missing:
+            self.gap(role, NotEvaluableReason.NOT_COLLECTED, f"{policy.label}: {missing}")
+            return
+        self.gap(role, why_opaque(policy, otherwise), f"{policy.label}: {policy.document.reason}")
+
+    def not_collected(self, holder: str, path: AttributePath) -> str:
+        """What was not collected of the value at ``path`` of the node ``holder``, as the
+        collector says it; empty for a value that is not one a read did not return."""
+        node = self.graph.get_node(holder) if holder and path else None
+        return _not_collected(node.attribute(path)) if node is not None else ""
 
     # -- naming roles and policies ---------------------------------------------------------
 
@@ -1072,11 +1094,7 @@ class _Assembler:
         policy = self._unread(role, path, reason or "the list is not known in full")
         self.identity[role.id][policy.label] = policy
         self.capping[role.id].add(policy.label)
-        self.gap(
-            role.id,
-            NotEvaluableReason.MANAGED_POLICY_UNKNOWN,
-            f"{policy.label}: {reason or 'the list is not known in full'}",
-        )
+        self.opaque_gap(role.id, policy, NotEvaluableReason.MANAGED_POLICY_UNKNOWN)
 
     def _managed_policy(
         self,
@@ -1116,11 +1134,12 @@ class _Assembler:
             reason = f"the ARN of the managed policy is not known: {named.why}"
         else:
             reason = f"the managed policy is named by {named.text or 'a value'} that is not known"
-        self.identity[role][label] = RolePolicy(
+        unread = RolePolicy(
             label, PolicyProvenance.OPAQUE, OpaquePolicy(reason, label), holder.id, path
         )
+        self.identity[role][label] = unread
         self.capping[role].add(named.text or label)
-        self.gap(role, NotEvaluableReason.MANAGED_POLICY_UNKNOWN, f"{label}: {reason}")
+        self.opaque_gap(role, unread, NotEvaluableReason.MANAGED_POLICY_UNKNOWN)
 
     def _aws_managed(self, role: str, arn: str, assumptions: Sequence[PathAssumption] = ()) -> None:
         """File a managed policy ARN that is known text; see ``RoleModel``."""
@@ -1315,9 +1334,11 @@ class _Assembler:
                 if named.outside
                 else NotEvaluableReason.ROLE_REFERENCE_UNKNOWN
             )
-            self.unresolved.append(
-                UnresolvedRole(node.id, path, reason, named.text, named.candidates)
-            )
+            # A value a read of the account did not return is said as such, never as
+            # the placeholder of an unknown value
+            missing = self.not_collected(node.id, path)
+            text = f"a value that was not collected ({missing})" if missing else named.text
+            self.unresolved.append(UnresolvedRole(node.id, path, reason, text, named.candidates))
 
     def _role_property(self, node: InfraNode) -> str:
         """The property of a node that names the role it runs as; empty when it has none."""
@@ -1335,12 +1356,7 @@ class _Assembler:
             trust_policy = self._unread(role, trust_path, cut)
         else:
             trust_policy = read_policy(role, trust_path, self.graph)
-        if isinstance(trust_policy.document, OpaquePolicy):
-            self.gap(
-                role.id,
-                why_opaque(trust_policy, NotEvaluableReason.TRUST_POLICY_OPAQUE),
-                f"{trust_policy.label}: {trust_policy.document.reason}",
-            )
+        self.opaque_gap(role.id, trust_policy, NotEvaluableReason.TRUST_POLICY_OPAQUE)
         boundary = None if cut else self._boundary(role)
         identity = self.identity[role.id]
         arn = node_arn(role)
@@ -1385,6 +1401,13 @@ class _Assembler:
             # Empty text is how a provider states a boundary that is not set
             return None
         label = policy_label(role.id, path)
+        missing = _not_collected(value)
+        if missing:
+            # A read of the account did not return it: say so, of the role by its address
+            reason = f"the permissions boundary of {role.id} is not known: {missing}"
+            self.gap(role.id, NotEvaluableReason.NOT_COLLECTED, f"{label}: {missing}")
+            unread = OpaquePolicy(reason, label)
+            return RolePolicy(label, PolicyProvenance.OPAQUE, unread, role.id, path)
         found = self.named(role, path, value, policy=True)
         reason = "the permissions boundary cannot be resolved to one policy"
         why = NotEvaluableReason.BOUNDARY_OPAQUE
@@ -1531,6 +1554,29 @@ _UNSEEN_WHY: Final[Mapping[NotEvaluableReason, str]] = MappingProxyType(
         ),
     }
 )
+
+
+def _not_collected(value: ir.Value | None) -> str:
+    """What was not collected of a value: the details of its unknown parts, when it has
+    some and each has the reason ``UnknownReason.NOT_COLLECTED``; else empty. Decided by
+    the reasons of the parts, never by their words."""
+    parts = list(_unknown_parts(value))
+    if not parts or any(part.reason is not ir.UnknownReason.NOT_COLLECTED for part in parts):
+        return ""
+    return "; ".join(dict.fromkeys(part.detail or part.reason.explanation for part in parts))
+
+
+def _unknown_parts(value: ir.Value | None) -> Iterator[ir.Unknown]:
+    if isinstance(value, ir.Scalar):
+        yield from (part for part in value.segments if isinstance(part, ir.Unknown))
+    elif isinstance(value, (ir.ListValue, ir.MapValue)):
+        items = value.items if isinstance(value, ir.ListValue) else [v for _, v in value.entries]
+        for item in items:
+            yield from _unknown_parts(item)
+        yield from _unknown_parts(value.rest)
+    elif isinstance(value, ir.Choice):
+        for option in value.options:
+            yield from _unknown_parts(option)
 
 
 def why_opaque(policy: RolePolicy, otherwise: NotEvaluableReason) -> NotEvaluableReason:
