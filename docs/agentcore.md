@@ -220,14 +220,22 @@ A value of that map that the input states in full, as a whole value, names a res
 Another resource could have it when it states that name, when its name has a part the input does not state (a parameter, `${AWS::StackName}`, a value known only after apply, an option of `Fn::If`) whose known parts match the value with any text in the unknown parts, or when it states no name at all, because AWS then makes one.
 A name whose known parts cannot match the value, such as one with another literal prefix or suffix, does not stand in the way.
 A value that is empty, a number, one of the words `true`, `false`, `yes`, `no`, `on`, `off`, `null` and `none` in any letter case, or longer than 2048 characters, which no AWS resource name is, never names a resource.
+A value that is exactly a resource's id or ARN, stated as text, names it as well, and a resource is never a rival to itself.
+Only a plan over infrastructure that exists already, such as a snapshot, states an id or an ARN as text: a template, and a plan that creates its resources, state none, so they name nothing by one.
+An id or ARN the input does not state rivals nothing.
+An unknown name rivals a match by id only where the kind's vendored name pattern admits the value, and it never rivals a match by ARN.
 The second is the container URI in the property that states the agent's artifact (`AgentRuntimeArtifact` of a runtime, `EnvironmentArtifact` of a harness, and their Terraform blocks).
 It names the repository it pulls from: the repository part of `<account>.dkr.ecr.<region>.<suffix>/<repository>`, with a tag or a digest after it, is exactly the repository's name, with the same account and Region wherever both sides state them, and no other repository could have that name in the sense above.
 A repository part longer than 2048 characters names no repository.
 That repository may be a resource of the input or one that a grant names by a literal ARN, such as the CDK assets repository.
 A pseudo parameter equals only the same pseudo parameter.
 No other property counts, whatever its name: not a tag or an environment variable called `ContainerUri`, not a description, a setting, an enum value, the Region of a plan, a policy document or the agent's own name.
-Never by a substring or a prefix, never from a parameter or a value with a part the input does not state, and never when another resource of the kind states the name or could have it.
+Never by a substring or a prefix, never from a parameter or a value with a part the input does not state, and never when another resource of the kind states the same text or could have it.
 This holds for every kind: no recorded fact says that two resources of a kind cannot share a name, so a second bucket whose name is a parameter keeps a value from naming the first.
+Where a value of the agent equals the name, id or ARN of a resource and another resource could carry the same text, whose resource it is cannot be told.
+The resource is then not taken as the agent's own, and what the agent can do to it is reported at conditional certainty at most, under a `not_own` assumption (see [Certainty](#certainty)).
+The assumption says which environment variable or container URI holds which identifier of the resource and which other resource could carry the same text, and the finding says that the agent reaches a resource that "may not be its own".
+A resource that another value names, or that the agent's properties refer to, is its own whatever a different value leaves open.
 The row of the blast radius says which literal made a target the agent's own: `own_named_by` in the JSON lists the environment variable by its name or the container URI, and the Markdown report says it beside "own resource".
 Where the value of the variable is the target's id or its ARN and not its name, the item also has `holds` set to `id` or `arn`, and the Markdown report says, for example, "named by environment variable `MEMORY_ID`, which holds its id".
 A target the agent's properties refer to has no such key, whatever else names it.
@@ -293,6 +301,7 @@ The kinds are:
 - `gate`: a configuration setting that the input does not show, such as the inbound authentication of a gateway.
 - `open_question`: a point that no source settles, such as whether the service authorizes a scoped grant of an action that lists no resource type.
 - `gateway_tool`: the role of an open gateway is reached through the tools the gateway offers, so what it reaches is an upper bound.
+- `not_own`: a value of the agent equals an identifier of the target and another resource could carry the same text, so the target is taken not to be the agent's own.
 
 A Deny that cannot be decided makes a definite answer conditional.
 A resource that the template creates only under a `Condition` makes the hops into it conditional.
@@ -385,6 +394,9 @@ The fixture `deployed_stack` is a plan of this kind, and its path is definite in
 A block has the entry and its kind, the roles it can act with, and a row of reach per capability and target: the certainty, the role that holds the grant, the number of hops, whether the target is the agent's own, and the id of the path finding if there is one.
 A row whose target is the agent's own only because a literal value names it has the key `own_named_by`, which lists the environment variable by its name or says that the container URI named it, and the Markdown report says the same beside "own resource"; the key is written only then.
 An item for a variable whose value is the target's id or its ARN has `holds` set to `id` or `arn`; an item for a value that is the target's name has no `holds`, so a row of an input that names its targets by name reads as before.
+A row whose target is taken not to be the agent's own, although a value of the agent equals an identifier of it and another resource could carry the same text, has the key `own_undetermined`, which holds the sentence of the `not_own` assumption of its path.
+Such a row is conditional at most, and the Markdown report says the sentence beside the finding of the row.
+The key is written only then, and never on a row of unknown certainty.
 Rows that are not findings are the inventory: they show what the agent can touch, so that a person can see the scope of each agent in one place.
 
 A block also has `set_aside` when a role it acts with holds an Allow that only a service can use (see [Certainty](#certainty)).
@@ -491,7 +503,7 @@ No severity filter hides it.
 A reason belongs to one of two classes.
 
 - **The input is there and could not be analyzed.**
-  Examples are `properties_unreadable` (a resource whose `Properties` are not a mapping, or whose property that names one resource, such as `RoleArn` or `GatewayIdentifier`, holds a list or another type), `policy_unreadable` (a policy document that the input holds and that cannot be read), `resolution_truncated` (modules nested too deep to follow), `normalization_failed`, `evaluation_limit` (the policies of a role are larger than the evaluator can take) and `analysis_error` (the analysis failed on a role).
+  Examples are `properties_unreadable` (a resource whose `Properties` are not a mapping, or whose property that names one resource, such as `RoleArn` or `GatewayIdentifier`, holds a list or another type), `policy_unreadable` (a policy document that the input holds and that cannot be read), `resolution_truncated` (modules nested too deep to follow), `normalization_failed`, `evaluation_limit` (the policies of a role are larger than the evaluator can take), `analysis_error` (the analysis failed on a role) and `not_collected` (a read of the account that did not return its answer, a value that redaction withheld, or resources left out past the budget of one scan; see [What a gap means](#what-a-gap-means)).
   This makes the scan incomplete.
 - **The answer is outside the input.**
   Examples are `role_not_in_input` (a resource runs as a role that the input does not create: a literal ARN, a parameter or an import), `role_reference_unknown` (the attribute that names the role cannot be resolved to one role, which is the case for every agent in a raw `.tf` file), `managed_policy_not_vendored`, `managed_policy_unknown`, `policy_opaque` (an identity policy that is computed when the plan is applied, or built around references), `boundary_opaque`, `attachment_unresolved` and `rewritten_by_transform`.
@@ -545,6 +557,10 @@ The scan is incomplete, so the exit code is 3. Pass --allow-unanalyzed to exit o
 With `--allow-unanalyzed` the second line is not written.
 
 `threatcode fs` and `threatcode repo` use the same codes for files they could not analyze.
+
+`threatcode agentcore snapshot` ends with the same four codes.
+It ends with 0 when the snapshot was written and is complete, with 1 when an error stopped it and nothing was written, and with 2 when it was refused, before any AWS call or for the root user.
+It ends with 3 when the snapshot was written and is incomplete, which is exactly when a scan of it lists something as not collected.
 
 ---
 
@@ -796,36 +812,50 @@ When one is set, the command says so in one line before the first request, by na
 A read that was denied, throttled, failed or cut short at its cap, and a read the collector decided not to make, is recorded as such in the snapshot.
 A read is not made when what it would carry cannot be sent safely, for example a bucket whose Region botocore does not know or whose legacy name the call may not carry, or a function of another account or Region; that leaves that one answer unknown, and the run goes on.
 Wherever the collector derives a later read from an earlier answer (a policy from the ARN a listing gives, a target from its id, a function from the ARN a target names), the outcome is the read, or a record of a read not made with its reason: a value that was withheld (`value_withheld`), missing (`value_missing`), of a form the call may not carry, or of another account, Region or partition never ends as a read that silently did not happen.
+The gap for a read not made names the item concerned, such as the endpoint or the gateway whose value was withheld.
 The same holds for an answer that AWS gives as a redirect to another endpoint, such as an S3 bucket that moved: the guard refuses the request that would follow it before it is sent, and nothing of that answer is kept.
 A runtime that no endpoint names a version of is read with the listing alone: an invoke without a qualifier goes to the runtime's default endpoint, so the collector cannot know which version is served, and records the read of its configuration as not made, with the reason `version_unknown`.
 The snapshot command then ends as incomplete, and the scan lists the runtime's configuration as not collected because no endpoint of the runtime names a version.
+Where an endpoint's version was withheld and no other endpoint names one, the read is recorded once, with the reason `value_withheld`, and the scan says that the version was withheld, not that no endpoint names a version.
 A value that AWS answered in a form the collector does not keep is withheld, and that too makes the snapshot incomplete: a policy document or a trust policy that is no JSON document, a Cedar statement, the name or ARN of a role or of an attached policy, the network mode of an agent, the configuration of a gateway target, and every other kept value.
 The only kept values whose withholding leaves the snapshot complete are a short reviewed list that no part of the analysis reads, such as the state of a resource (creating, ready) and the model a harness calls; a test withholds each kept value in turn and holds that withholding one of those changes no finding.
 The scan lists each withheld value as not collected, says what it is and that its form was refused, and never explains it as a value a plan leaves to apply.
+A structure or a list that was withheld is written as unknown, never as empty, so a gateway whose policy engine block was withheld is not reported as one without a policy engine.
+A withheld ARN stays unknown, it is not rebuilt from the id, and no resource policy is written for it: the policy that would have been read by it is a read not made.
 A value of an environment map is withheld by design and leaves the snapshot complete: it stays unknown at its place.
 Every unknown value of a snapshot carries the reason `not_collected`, wherever a report explains an unknown value: with what it is and why when a read did not return it or redaction withheld it, and as a value the snapshot does not hold otherwise.
 A resource policy that was not collected, because its read was denied or its document withheld, is a policy that may deny: a path to that resource is conditional and names the policy.
 Only a policy that AWS answered is not there counts as no policy.
 A role whose policies were not collected is listed under its address with the reason `not_collected`, with each of its parts that was not collected (its trust policy, inline policies, managed policies and permissions boundary), not as policies that lie outside the input.
 That holds for a role an agent may gain through a hop as well: the trust policy of such a role is listed under `not_collected` too, with what it leaves open.
+A runtime whose configuration was not collected is one entry, which says that its role was not collected as well, and not a second entry for a role that cannot be resolved.
 `threatcode agentcore snapshot` then ends with exit code 3 and names each such call on stderr.
 A scan of the snapshot lists what it does not hold as not evaluated, with the reason `not_collected`, and ends with exit code 3 as well.
-The two agree for every snapshot the collector writes: the snapshot command ends as incomplete exactly when a scan of its file lists something as not collected, the case of an account larger than one scan included.
+The two agree: the snapshot command ends as incomplete exactly when a scan of its file lists something as not collected, the case of an account larger than one scan included.
+A test holds this with each kept value withheld in turn.
 A scan can still end with exit code 3 for a reason of the analysis alone, such as a policy it cannot evaluate, as it can for any template.
-Nothing that was not read is reported as absent: a role whose policies were not read allows what is unknown, not nothing.
+No policy that was not read is taken as no policy: a role whose policies were not read allows what is unknown, not nothing.
 A snapshot in which every listing was denied holds no resource, because nothing was read that would have named one.
 Its scan is incomplete like any other: it lists every read that did not return its answer, reports no finding, and ends with exit code 3.
 Only a snapshot in which every read was answered and none named a resource is refused as holding nothing to analyze, as an empty template is.
 
 One scan takes at most 10,000 resources.
-A snapshot of a larger account is scanned all the same: first what an agent's configuration leads to (every agent, the Lambda functions its gateway targets name, the roles of the runtimes, gateways, functions, code interpreters, browsers and memories, and the policies those roles attach), then every resource those policies name by its ARN, then the rest in a stable order, up to 9,000.
+A snapshot of a larger account is scanned all the same, up to 9,000 resources.
+It keeps first the agents (every runtime, harness and gateway), what belongs to them (their endpoints, gateway targets, policy engines, policies and resource policies), the Lambda functions their gateway targets name, the roles of these and the policies those roles attach.
+It keeps next every resource that a policy document of these names, by its ARN or by a path below it, and then the rest in a stable order.
 Each kind of resource that was left out is listed as not collected with the counts, and the scan ends with exit code 3.
+A snapshot whose file would be larger than 256 MiB is not written, because a scan reads no file that large: the command ends with exit code 1.
 
 ### Limits of the collector
 
 - One account, the profile's, and one Region per run; the guard refuses every other one.
 - No tags, so a condition on tags stays conditional.
 - No KMS key policies.
+- None of the settings that the single-resource rules read on a bucket, a table or a function: not the encryption, the versioning, the logging or the ACL of a bucket, the encryption, the point-in-time recovery or the billing mode of a table, or the dead-letter queue or the VPC of a function.
+  The snapshot marks each of them unknown.
+  On a snapshot a rule fires only when its condition holds, and a setting the collector did not collect leaves it undecided, so a scan reports no missing encryption, versioning, logging, recovery, autoscaling, dead-letter queue or VPC on these resources, and the absence of such a finding says nothing about them.
+  On this version nothing in the report tells a reader that these rules were not evaluated on a snapshot.
+- No rotation setting of a secret, and `SM_NO_ROTATION` reads one that a snapshot never holds, so a scan of a snapshot reports `SM_NO_ROTATION` on every secret, whether it rotates or not.
 - Nothing behind a service's own actions: what an agent's code, tools or memory contents do is outside the snapshot, as it is outside a template.
 
 ---
@@ -936,11 +966,11 @@ Some come from static analysis in general, and some from what has not been built
   An agent whose role has no statement for an action is not reported as reaching a resource whose resource policy lets it in.
   `AGENTCORE_RESOURCE_POLICY_ANY_PRINCIPAL` still reports the open case as a single-resource finding.
 - The CDK assets repository holds every image that a CDK app of that account and Region publishes, so an agent's own repository can be shared with other images, and ThreatCode does not report that.
-- A value of an environment variable that equals a resource's name is read as naming that resource, even when the input means something else by it.
+- A value of an environment variable that equals a resource's name, id or ARN is read as naming that resource where no other resource could carry the same text, even when the input means something else by it.
   A stage called `prod` beside a memory called `prod` makes the memory the agent's own, and no path to it is reported.
   The blast radius says why it took the target as the agent's own (`own_named_by`), so such a case can be told apart.
-- A resource of the same kind whose name is unknown, or that has no name, keeps a literal value from naming any resource of that kind, because it could have the same name.
-  The target is then not taken as the agent's own, and a grant that is not confined to it is reported.
+- A resource of the same kind whose name is unknown, or that has no name, keeps a literal value from naming a resource of that kind by its name, and by its id where the kind's vendored name pattern admits the value, because it could have the same name; it never keeps one from naming a resource by its ARN.
+  The target is then not taken as the agent's own, and a grant that is not confined to it is reported, at conditional certainty at most, under a `not_own` assumption.
 - A role that may create a role and then pass it is not followed: an update counts with `iam:PassRole` that the role holds, never with one it could give itself by creating a role first.
 - A resource policy that the input does not hold is not guessed at.
   That covers a policy on a resource outside the input, a policy another stack attaches, and a policy argument that the provider computes and the plan leaves unknown because the configuration does not assign it, on a resource the plan creates.
