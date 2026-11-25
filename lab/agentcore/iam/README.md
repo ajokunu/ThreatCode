@@ -36,7 +36,9 @@ It is a single customer managed policy of 23 statements and fits the size limit 
 - CloudFormation: create, update and delete the one stack `tc-aclab-<run id>` through change sets, which is how `aws cloudformation deploy` works, and read it and its events.
 - IAM roles: create, change and delete roles named `tc_aclab_*`, with inline policies only, and only while the role carries the permissions boundary `tc_aclab_permissions_boundary`.
   The condition is on every action that makes a role or changes what a role may do or whom it trusts: `CreateRole`, `UpdateRole`, `UpdateAssumeRolePolicy`, `PutRolePolicy`, `DeleteRolePolicy`, `DetachRolePolicy` and `DeleteRole`.
-  Reading a lab role and tagging it are not held to the boundary; neither changes what the role may do.
+  Reading a lab role is not held to the boundary.
+  Tagging a lab role is not held to it either, although it changes something: the boundary keys one statement on the role's tag `RunId`, so the tag decides which run's code interpreters the role may create and tag.
+  Only the lab operator can tag a lab role, and it could give itself the same by creating a role with that tag, so the tag actions are not held to the boundary.
 - IAM, the rest: pass roles named `tc_aclab_*` to `bedrock-agentcore.amazonaws.com` and to nothing else, read the boundary policy, and create the one service-linked role AgentCore needs.
 - ECR: repositories named `tc_aclab_*`, including pushing the proof agent image.
 - Secrets Manager: secrets named `tc_aclab_*`, without `GetSecretValue`: the identity stores the marker text and never reads a secret back.
@@ -94,6 +96,9 @@ It is also the reason for a dedicated account that holds nothing else: a mistake
 ## What could not be confirmed without a deployment
 
 The action list was written from the AWS service reference and the provider documentation, not from a recorded run.
+The first thing a run confirmed, on 2026-11-24: AWS evaluates `ListWorkloadIdentities` on `workload-identity-directory/default/workload-identity/*`, as the access denied error of `bin/inventory.sh`, run with the lab identity, named it.
+The grant on the directory and on `workload-identity/tc_aclab_*` did not cover that, so the action is now in the statement `AgentCoreLists` on `*`, like the other AgentCore listings; the other workload identity actions keep the lab's names.
+The test of the operator policy records that pattern and its source, and holds every other listing of the inventory to `*`.
 If a deploy stops with an access denied error that names an action, stop, run `bin/panic-teardown.sh`, and add exactly that action for exactly the lab's resources.
 The statement `CreateTaggedLabAgentCoreResources` requires the request tag on create calls; if AgentCore does not present the tag at create time, that condition is the first thing to relax.
 The same holds for the boundary's statement `CreateCodeInterpretersTaggedForTheRun`, which also compares the request tag `RunId` with the tag of the role; if the pass-role proof ends with a denial that names the boundary, look there first, and do not relax it to a create without tags, because that is the hole it closes.

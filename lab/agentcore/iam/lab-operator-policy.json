@@ -181,7 +181,8 @@
         "bedrock-agentcore:ListAgentRuntimes",
         "bedrock-agentcore:ListAgentRuntimeEndpoints",
         "bedrock-agentcore:ListMemories",
-        "bedrock-agentcore:ListCodeInterpreters"
+        "bedrock-agentcore:ListCodeInterpreters",
+        "bedrock-agentcore:ListWorkloadIdentities"
       ],
       "Resource": "*"
     },
@@ -248,8 +249,7 @@
       "Action": [
         "bedrock-agentcore:CreateWorkloadIdentity",
         "bedrock-agentcore:GetWorkloadIdentity",
-        "bedrock-agentcore:DeleteWorkloadIdentity",
-        "bedrock-agentcore:ListWorkloadIdentities"
+        "bedrock-agentcore:DeleteWorkloadIdentity"
       ],
       "Resource": [
         "arn:aws:bedrock-agentcore:*:*:workload-identity-directory/default",

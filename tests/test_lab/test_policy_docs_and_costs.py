@@ -21,6 +21,7 @@ from labkit import cli, costs, guard, naming, proofs, runner
 
 from tests.test_lab.conftest import LAB_DIR, REPO_DIR
 from threatcode.agentcore import snapshots
+from threatcode.iam.match import Tri, match_arn
 
 POLICY_PATH = LAB_DIR / "iam" / "lab-operator-policy.json"
 BOUNDARY_PATH = LAB_DIR / "iam" / "lab-permissions-boundary.json"
@@ -265,8 +266,74 @@ def test_every_action_exists_and_sits_where_it_can_be_scoped() -> None:
         if action.split(":", 1)[0] not in UNVENDORED_SERVICES
         and snapshots.action_scope(action).scoping is snapshots.ActionScoping.RESOURCE_TYPES
     }
-    # Listing every repository is the one call on * that could name a resource
-    assert scopable == {"ecr:DescribeRepositories"}
+    # Listing every repository, and listing the workload identities (see the test below),
+    # are the calls on * that could name a resource
+    assert scopable == {"ecr:DescribeRepositories", "bedrock-agentcore:ListWorkloadIdentities"}
+
+
+# Options with which a call of the inventory names one resource instead of listing them
+NAMES_ONE_RESOURCE = {"--resource-arn", "--stack-name"}
+DOCUMENTATION_ACCOUNT = "123456789012"
+# The resource AWS evaluates a listing on, where that is known, and where it is known from.
+# A listing not named here must be granted on *: the service reference cannot tell what a
+# listing is evaluated on, and a pattern written from it was wrong once (below).
+LISTING_EVALUATED_ON: dict[tuple[str, str], tuple[str, str]] = {
+    ("bedrock-agentcore-control", "list-workload-identities"): (
+        f"arn:aws:bedrock-agentcore:us-east-1:{DOCUMENTATION_ACCOUNT}:"
+        "workload-identity-directory/default/workload-identity/*",
+        "the AccessDeniedException of ListWorkloadIdentities in the first preflight of the"
+        " lab identity, 2026-11-24 (iam/README.md); the policy granted it on the directory"
+        " and on workload-identity/tc_aclab_*, which do not cover this ARN",
+    ),
+}
+
+
+def _inventory_calls() -> set[tuple[str, str, tuple[str, ...]]]:
+    """Every AWS CLI call in the inventory: service, operation and its literal options."""
+    tree = ast.parse((LAB_DIR / "labkit" / "inventory.py").read_text(encoding="utf-8"))
+    calls = set()
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"run", "run_or_none", "_listed"}
+        ):
+            continue
+        texts = [arg.value for arg in node.args if isinstance(arg, ast.Constant)]
+        if len(texts) < 2:
+            continue  # the cache in _listed passes its own arguments on
+        assert all(isinstance(text, str) for text in texts), ast.unparse(node)
+        calls.add((texts[0], texts[1], tuple(texts[2:])))
+    return calls
+
+
+def test_every_listing_of_the_inventory_is_granted_on_what_aws_evaluates() -> None:
+    listings = {
+        (service, operation)
+        for service, operation, options in _inventory_calls()
+        if not NAMES_ONE_RESOURCE & set(options)
+    }
+    assert ("bedrock-agentcore-control", "list-workload-identities") in listings
+    assert len(listings) >= 10
+    assert set(LISTING_EVALUATED_ON) <= listings
+    assert all(source for _evaluated, source in LISTING_EVALUATED_ON.values())
+    statements = _policy()["Statement"]
+    for operation in sorted(listings):
+        evaluated = LISTING_EVALUATED_ON.get(operation, ("*", ""))[0]
+        for action in OPERATION_ACTIONS[operation]:
+            on = [
+                _resources(statement)
+                for statement in statements
+                if action in _actions(statement) and "Condition" not in statement
+            ]
+            if evaluated == "*":
+                assert ["*"] in on, f"{operation}: {action} is not granted on *"
+            else:
+                assert any(
+                    match_arn(resource, evaluated) is Tri.YES
+                    for resources in on
+                    for resource in resources
+                ), f"{operation}: {action} is not granted on {evaluated}"
 
 
 # A code interpreter that a lab role created carries the lab's tags under whatever name it
