@@ -19,6 +19,7 @@ from tests.test_agentcore.test_access_findings import (
     TOKEN,
     allow,
     get_att,
+    memory,
     repository,
     role,
     template,
@@ -26,6 +27,7 @@ from tests.test_agentcore.test_access_findings import (
 from threatcode.agentcore import access, access_adapters
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.iam.match import Tri
+from threatcode.iam.policy import MAX_PATTERN_LENGTH, Known, PolicyValue, Unresolved
 from threatcode.ir.graph import InfraGraph
 from threatcode.parsers.cloudformation import CloudFormationParser
 
@@ -265,3 +267,73 @@ class TestPartlyKnownNamesScale:
             monkeypatch.undo()
 
             assert calls["compared"] == per_agent * count, count
+
+
+class TestTheWindowsOfTheIndex:
+    """Review 14, item 14-2: finding the candidates slid one window per distinct piece
+    length over the value, so its cost grew with the length of the value times the sum
+    of the distinct piece lengths. A name is now filed under at most
+    ``access.FILED_PIECE_LENGTH`` characters of its longest known piece, so a value is
+    read in at most that many window lengths: at most ``FILED_PIECE_LENGTH`` windows per
+    character of the value. A value over the length cap slides none.
+    """
+
+    @staticmethod
+    def counted(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+        windows = [0]
+        pieces = access._pieces
+
+        def counting(text: str, length: int) -> dict[str, None]:
+            windows[0] += len(text) - length + 1
+            return pieces(text, length)
+
+        monkeypatch.setattr(access, "_pieces", counting)
+        return windows
+
+    @staticmethod
+    def names(count: int) -> access.OpenNames:
+        """``count`` names whose longest known pieces have ``count`` different lengths."""
+        indexed = access.OpenNames()
+        for length in range(1, count + 1):
+            piece = ("k" * length)[:-1] + "z"
+            indexed.add(PolicyValue((Unresolved(ref="P"), Known(piece), Unresolved(ref="Q"))))
+        return indexed
+
+    def test_2000_lengths_and_a_value_at_the_cap(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        indexed = self.names(2000)
+        windows = self.counted(monkeypatch)
+        for value in ("k" * MAX_PATTERN_LENGTH, "k" * (MAX_PATTERN_LENGTH - 1) + "z"):
+            assert indexed.could_be(value) is any(
+                access.name_could_be(form, value) for form in indexed.every_name
+            )
+
+        # Before, the first value alone slid 2,049,000 windows
+        assert windows[0] <= 2 * access.FILED_PIECE_LENGTH * MAX_PATTERN_LENGTH
+
+    def test_a_value_of_a_megabyte_slides_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        indexed = self.names(60)
+        windows = self.counted(monkeypatch)
+
+        assert indexed.could_be("k" * 1_000_000) is False
+        assert indexed.could_be("k" * 1_000_000 + "z") is True
+        assert windows == [0]
+
+    def test_through_the_stated_names_a_value_of_a_megabyte_names_nothing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The value is a stated name, and no other memory could have it: still nothing."""
+        megabyte = "n" * 1_000_000
+        notes = memory()
+        notes["Properties"]["Name"] = megabyte
+        resources: dict[str, Any] = {"Notes": notes}
+        for index in range(1, 61):
+            other = memory()
+            other["Properties"]["Name"] = {"Fn::Sub": "${MemoryName}" + "k" * index}
+            resources[f"Other{index}"] = other
+        data = template(**resources)
+        data["Parameters"] = {"MemoryName": {"Type": "String", "Default": "archive"}}
+        names = access.StatedNames(InfraGraph.from_parsed(CloudFormationParser().parse(data)))
+        windows = self.counted(monkeypatch)
+
+        assert names.named(megabyte) == ()
+        assert windows == [0]

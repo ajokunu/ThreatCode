@@ -1,0 +1,201 @@
+{
+  "schema_version": 1,
+  "corpus": {
+    "repositories": 59,
+    "units": 134,
+    "inputs_scanned": 141,
+    "inputs_not_scanned": 7,
+    "resources": 3966,
+    "agents": 97
+  },
+  "first_scan": {
+    "commit": "ec86b5c4",
+    "date": "2026-11-23",
+    "findings": 809,
+    "families": {
+      "attack_paths": {
+        "findings": 50,
+        "repositories": 8,
+        "true": 40,
+        "false": 10,
+        "cannot_tell": 0,
+        "precision": 0.8,
+        "interval": [
+          0.353,
+          0.906
+        ]
+      },
+      "unscoped": {
+        "findings": 415,
+        "repositories": 22,
+        "true": 385,
+        "false": 30,
+        "cannot_tell": 0,
+        "precision": 0.928,
+        "interval": [
+          0.917,
+          0.981
+        ]
+      },
+      "role": {
+        "findings": 173,
+        "repositories": 30,
+        "true": 173,
+        "false": 0,
+        "cannot_tell": 0,
+        "precision": 1.0,
+        "interval": [
+          1.0,
+          1.0
+        ]
+      },
+      "resource": {
+        "findings": 171,
+        "repositories": 31,
+        "true": 170,
+        "false": 0,
+        "cannot_tell": 1,
+        "precision": 1.0,
+        "interval": [
+          1.0,
+          1.0
+        ]
+      }
+    },
+    "undecided_counted_as_false": {
+      "family": "resource",
+      "precision": 0.994,
+      "interval": [
+        0.971,
+        1.0
+      ]
+    },
+    "weighted": {
+      "precision": 0.951,
+      "interval": [
+        0.917,
+        0.984
+      ]
+    },
+    "causes": [
+      {
+        "id": "own_image_repository",
+        "family": "attack_paths",
+        "findings": 6
+      },
+      {
+        "id": "own_memory_in_environment",
+        "family": "attack_paths",
+        "findings": 3
+      },
+      {
+        "id": "gateway_behind_enforcing_engine",
+        "family": "attack_paths",
+        "findings": 1
+      },
+      {
+        "id": "update_needs_passrole",
+        "family": "unscoped",
+        "findings": 22
+      },
+      {
+        "id": "delete_memory_as_self_modify",
+        "family": "unscoped",
+        "findings": 6
+      },
+      {
+        "id": "memory_arn_with_slash_star",
+        "family": "unscoped",
+        "findings": 2
+      }
+    ],
+    "second_look": {
+      "read": 100,
+      "agreed": 100
+    },
+    "attack_path_readings": {
+      "agreed": 49,
+      "read": 50,
+      "third_readings": 1,
+      "labels_of_the_three": [
+        "true",
+        "cannot_tell",
+        "false"
+      ],
+      "ruling": "false"
+    }
+  },
+  "second_scan": {
+    "commit": "665c6c7",
+    "date": "2026-11-24",
+    "findings": 792,
+    "families": {
+      "attack_paths": {
+        "findings": 41,
+        "repositories": 6,
+        "true": 41,
+        "false": 0,
+        "cannot_tell": 0
+      },
+      "unscoped": {
+        "findings": 407,
+        "repositories": 22,
+        "true": 407,
+        "false": 0,
+        "cannot_tell": 0
+      },
+      "role": {
+        "findings": 173,
+        "repositories": 30,
+        "true": 173,
+        "false": 0,
+        "cannot_tell": 0
+      },
+      "resource": {
+        "findings": 171,
+        "repositories": 31,
+        "true": 170,
+        "false": 0,
+        "cannot_tell": 1
+      }
+    },
+    "all_rules_findings": 4025,
+    "not_evaluable_notes": 15,
+    "relabelled": {
+      "role_level": 139,
+      "attack_paths": 3,
+      "sonnet_labellers": 6,
+      "second_look": {
+        "read": 40,
+        "agreed": 40
+      },
+      "wording_check": {
+        "read": 32,
+        "agreed": 32
+      }
+    }
+  },
+  "between_scans": {
+    "first": 809,
+    "second": 792,
+    "gone": {
+      "attack_paths": 9,
+      "unscoped": 8,
+      "total": 17
+    },
+    "kept_label": {
+      "unchanged": 352,
+      "description_wording": 161,
+      "catalog_sentences": 137,
+      "total": 650
+    },
+    "labelled_again": {
+      "was_false": 23,
+      "was_false_unscoped": 22,
+      "was_false_attack_paths": 1,
+      "was_true": 119,
+      "true_after": 142,
+      "total": 142
+    }
+  }
+}

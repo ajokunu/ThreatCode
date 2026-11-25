@@ -345,6 +345,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "EXTERNAL_TARGET_PREFIX",
+    "FILED_PIECE_LENGTH",
     "MAX_ASSUME_DEPTH",
     "MAX_LISTED_REACH_PER_ENTRY",
     "MAX_PATH_THREATS_PER_ENTRY",
@@ -643,8 +644,8 @@ class Capability(Protocol):
 
         Most capabilities have one way, and many an empty one. A capability that is
         one thing done several ways (create a runtime, a harness, a code interpreter or
-        a browser that runs as a role of the caller's choosing) has one set per way and
-        holds when one of them does; the surest is the one cited.
+        a browser that runs as a role the cited iam:PassRole grant lets the caller pass)
+        has one set per way and holds when one of them does; the surest is the one cited.
         """
         ...
 
@@ -999,6 +1000,17 @@ def _in_order(form: PolicyValue, text: str) -> bool:
     return True
 
 
+# How much of a name's longest known segment ``OpenNames`` files it under: the windows a
+# value is read in then have at most this many lengths
+FILED_PIECE_LENGTH: Final = 32
+
+
+def _pieces(text: str, length: int) -> dict[str, None]:
+    """Each distinct run of ``length`` characters of ``text`` once, in the order ``text``
+    holds them: one window for each position a run can start at."""
+    return dict.fromkeys(text[at : at + length] for at in range(len(text) - length + 1))
+
+
 class OpenNames:
     """The names of one kind that the input does not state all of as text.
 
@@ -1011,14 +1023,17 @@ class OpenNames:
     whose known text cannot all occur in a value cannot be that value: in literal text
     every known character stands for itself, so each known segment of a name is a run
     of the value's characters, the first one at its start and the last one at its end.
-    Each name is therefore filed under its longest known segment (the first of the
-    longest), and for a value only the names filed under a piece of text the value holds
-    are looked at, and of those only the ones whose known start and end the value has.
-    Finding the candidates slides a window of each length that a filed piece has over
-    the value: its cost grows with the length of the value and the number of distinct
-    lengths up to that length, never with the number of names whose pieces the value
-    does not hold. A name over the length cap is not filed and is compared with every
-    value.
+    Each name is therefore filed under the first ``FILED_PIECE_LENGTH`` characters of
+    its longest known segment (the first of the longest), a run of the value's
+    characters as well, and for a value only the names filed under a piece of text the
+    value holds are looked at, and of those only the ones whose known start and end the
+    value has. Finding the candidates slides a window of each length that a filed piece
+    has over the value (``_pieces``): at most ``FILED_PIECE_LENGTH`` lengths, so at most
+    ``FILED_PIECE_LENGTH`` windows for each character of the value, never more with the
+    number of names or the length of their pieces. A name over the length cap is not
+    filed and is compared with every value; a value over the cap, which names no
+    resource (``access_adapters.can_name_a_resource``), slides no window and is compared
+    with every name.
 
     The answers are those of comparing the value with every name (``every_name``),
     with one difference that only makes an answer more exact: where ``texts_equal``
@@ -1055,7 +1070,7 @@ class OpenNames:
         first, last = segments[0], segments[-1]
         start = first.text if isinstance(first, Known) else ""
         end = last.text if isinstance(last, Known) and len(segments) > 1 else ""
-        piece = max(pieces, key=len)
+        piece = max(pieces, key=len)[:FILED_PIECE_LENGTH]
         self._by_piece.setdefault(len(piece), {}).setdefault(piece, []).append((start, end, form))
 
     @property
@@ -1065,15 +1080,16 @@ class OpenNames:
 
     def candidates(self, text: str) -> list[PolicyValue]:
         """The names that could be ``text`` by their known start, end and filed piece,
-        and every name over the length cap."""
-        found: list[PolicyValue] = []
+        and every name over the length cap; every name for a value over the cap."""
         size = len(text)
+        if size > MAX_PATTERN_LENGTH:
+            return list(self._forms)
+        found: list[PolicyValue] = []
         for length in sorted(self._by_piece):
             if length > size:
                 break
             filed = self._by_piece[length]
-            # Each distinct piece once, in the order the value holds them
-            for piece in dict.fromkeys(text[at : at + length] for at in range(size - length + 1)):
+            for piece in _pieces(text, length):
                 for start, end, form in filed.get(piece, ()):
                     if text.startswith(start) and text.endswith(end):
                         found.append(form)
@@ -1178,7 +1194,10 @@ class StatedNames:
 
     def named(self, text: str) -> tuple[str, ...]:
         """The nodes a whole value names: of each kind, the one node that states the name,
-        where exactly one does and no other node of the kind could have it."""
+        where exactly one does and no other node of the kind could have it. None for a
+        value that names no resource (``access_adapters.can_name_a_resource``)."""
+        if not adapters.can_name_a_resource(text):
+            return ()
         return tuple(
             addresses[0]
             for kind, addresses in sorted(self.by_name.get(text, {}).items())
@@ -1187,7 +1206,10 @@ class StatedNames:
 
     def pulled(self, image: adapters.ImageRepository) -> str | None:
         """The one repository of the input an image names; None for none or several, and
-        None where another repository of the input could have its name."""
+        None where another repository of the input could have its name. None as well for
+        a repository name over the length cap, which no repository has."""
+        if len("".join(image.repository)) > MAX_PATTERN_LENGTH:
+            return None
         found = [
             (address, kind, repository)
             for address, kind, repository in self.repositories.get(image.repository, ())
@@ -1280,15 +1302,15 @@ def own_targets(
       of the same kind could have that name: none states it, and none whose name has a
       part the input does not state (a parameter, ``${AWS::StackName}``, a value known
       only after apply, an option of ``Fn::If``) or that states no name, which AWS then
-      makes, could be it (``StatedNames.could_be_named``). An empty value, a number and a
-      word such as ``true`` or ``none`` never name a resource
-      (``access_adapters.can_name_a_resource``);
+      makes, could be it (``StatedNames.could_be_named``). An empty value, a number, a
+      word such as ``true`` or ``none`` and a value over the length cap never name a
+      resource (``access_adapters.can_name_a_resource``);
       a tag, a description, a setting and every other property name nothing;
     - or the node is a repository that the entry's container URI, in the property that
       states its artifact, pulls from (``access_adapters.container_repositories``): the
       repository part of the URI is the node's name, with the same account and Region
       wherever both state them, and no other repository could have that name, in the
-      same sense.
+      same sense; a repository part over the length cap names none.
 
     Never by a substring or a prefix, and never from a value with a part the input
     does not state (a parameter, an unknown value). A literal that equals a name is

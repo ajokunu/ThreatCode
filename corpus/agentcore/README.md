@@ -12,6 +12,8 @@ No file of any sample is stored in this repository.
 | --- | --- |
 | `manifest.json` | The corpus: every repository with its URL, pinned commit, licence and date checked, every unit of IaC in it, and the state each unit ended in. |
 | `manifest.schema.json` | The JSON Schema of the manifest. |
+| `results.json` | The counts of the two scans and of the labels of their findings. |
+| `results.schema.json` | The JSON Schema of the results. |
 | `population.json` | Every repository the search found, and whether it is in the corpus, excluded or not drawn. |
 | `corpus_discover.py` | Repeats the search and the content test, and prints the units of a repository. |
 | `corpus_units.py` | The rules that say which units a repository holds. |
@@ -47,6 +49,15 @@ Checked on 2026-11-22.
 | Terraform root module | 23 | - | 8 | 12 | 3 |
 
 `python corpus/agentcore/corpus_synthesize.py status` prints the same table from the cache.
+
+## The results
+
+`results.json` holds the counts of two scans of this corpus and of the labels of their findings, and nothing else.
+`docs/agentcore.md`, in the section "What a run on public samples showed", says how they were made, by whom, and what they do not show.
+In short: every finding of the four rule families of the AgentCore work was labelled by AI models following `LABELLING.md`, first with the scanner at commit `ec86b5c4` and again, after the causes of the false labels were fixed, at commit `665c6c7`.
+The second scan is not a second measurement of precision, and a human review of the attack-path labels has not been done.
+The labels, the per-finding trail and the names of the samples' resources are not in the repository.
+`tests/test_corpus/test_results.py` keeps the page and the file equal.
 
 ## How the repositories were found
 

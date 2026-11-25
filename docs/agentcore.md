@@ -218,9 +218,10 @@ The first is the map of environment variables the agent passes to its code (`Env
 A value of that map that the input states in full, as a whole value, names a resource when it is exactly the name the resource's ARN is built from and no other resource of that kind could have the same name.
 Another resource could have it when it states that name, when its name has a part the input does not state (a parameter, `${AWS::StackName}`, a value known only after apply, an option of `Fn::If`) whose known parts match the value with any text in the unknown parts, or when it states no name at all, because AWS then makes one.
 A name whose known parts cannot match the value, such as one with another literal prefix or suffix, does not stand in the way.
-A value that is empty, a number, or one of the words `true`, `false`, `yes`, `no`, `on`, `off`, `null` and `none` in any letter case never names a resource.
+A value that is empty, a number, one of the words `true`, `false`, `yes`, `no`, `on`, `off`, `null` and `none` in any letter case, or longer than 2048 characters, which no AWS resource name is, never names a resource.
 The second is the container URI in the property that states the agent's artifact (`AgentRuntimeArtifact` of a runtime, `EnvironmentArtifact` of a harness, and their Terraform blocks).
 It names the repository it pulls from: the repository part of `<account>.dkr.ecr.<region>.<suffix>/<repository>`, with a tag or a digest after it, is exactly the repository's name, with the same account and Region wherever both sides state them, and no other repository could have that name in the sense above.
+A repository part longer than 2048 characters names no repository.
 That repository may be a resource of the input or one that a grant names by a literal ARN, such as the CDK assets repository.
 A pseudo parameter equals only the same pseudo parameter.
 No other property counts, whatever its name: not a tag or an environment variable called `ContainerUri`, not a description, a setting, an enum value, the Region of a plan, a policy document or the agent's own name.
@@ -574,6 +575,100 @@ The description of the ATT&CK layer and a line above the legend of the diagram s
 
 ---
 
+## What a run on public samples showed
+
+The scanner was run on public code that its authors had not written, to see how often its findings are right.
+This section says what was measured, on which version, by whom, and what the figures do not show.
+Where the results are kept: `corpus/agentcore/results.json` holds every count below and nothing else, and a test keeps this section equal to it.
+
+### What was done
+
+1. The corpus is 59 public repositories of AWS-owned GitHub organizations that hold Amazon Bedrock AgentCore infrastructure as code, pinned by commit, with 134 units of infrastructure as code.
+   `corpus/agentcore/README.md` says how they were found and synthesized.
+   141 scanner inputs were scanned and 7 could not be.
+   They hold 3966 resources and 97 agents (runtimes, harnesses and gateways open to anyone, the entry points of the analysis).
+2. The first scan used the scanner at commit `ec86b5c4`, on 2026-11-23.
+   The findings of the four rule families of this work were all labelled, not sampled: 809 findings.
+   Each was labelled true, false or cannot tell against the input, by the rubric `corpus/agentcore/LABELLING.md`.
+   The labels are those of AI models, not of people.
+   Claude Sonnet 5.5 gave the first label of the role-level findings and of the single-resource findings.
+   Two Claude Opus 5.5 labellers read every attack path independently of each other.
+   They agreed on 49 of the 50 attack paths.
+   The fiftieth, the gateway behind an enforcing policy engine, was read a third time by another Claude Opus 5.5 labeller, the three readings gave three different labels (true, cannot tell and false), and the orchestrating model ruled it false, because the finding stated a certainty the input does not prove.
+   A Claude Opus 5.5 labeller read a random 100 of the others a second time without seeing the first label and agreed on all 100.
+   Cases the rubric did not decide were ruled once per group by the orchestrating model, and the ruling was applied to every finding of the group.
+   A human review of the attack-path labels has not been done yet.
+3. Every false label was traced to a cause in the scanner, the causes were fixed, and the fixes were reviewed by independent reviewers.
+4. The second scan used the scanner at commit `665c6c7`, on 2026-11-24, over the same inputs.
+   Each finding was compared with its counterpart of the first scan.
+   A finding whose claim had not changed kept its label.
+   A finding whose claim had changed (its certainty, the statements it cites, or the agents it names) was labelled again, blind, without its earlier label: 142 findings.
+   Six Claude Sonnet 5.5 labellers read the 139 role-level ones, and two Claude Opus 5.5 labellers read the 3 attack paths independently.
+   A Claude Opus 5.5 labeller read 40 of the 139 a second time and agreed on all 40.
+   Another read 32 findings whose wording had changed and whose label had been kept, and agreed with all 32 kept labels.
+
+### The first scan
+
+Scanner at commit `ec86b5c4`.
+
+| Rule family | Findings | Repositories | True | False | Cannot tell | Precision | 95% interval |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Attack paths (`AGENTCORE_PATH_*`) | 50 | 8 | 40 | 10 | 0 | 0.800 | 0.353 to 0.906 |
+| Wildcard grants on an agent's role (`AGENTCORE_UNSCOPED_*`) | 415 | 22 | 385 | 30 | 0 | 0.928 | 0.917 to 0.981 |
+| Rules on an agent's role | 173 | 30 | 173 | 0 | 0 | 1.000 | 1.000 to 1.000 |
+| Rules on a single AgentCore resource | 171 | 31 | 170 | 0 | 1 | 1.000 | 1.000 to 1.000 |
+
+The precision is the true findings divided by the true and the false ones.
+With the one undecided finding counted as false, the last row is 0.994, interval 0.971 to 1.000.
+All four families weighted by their size: 0.951, interval 0.917 to 0.984.
+The interval of a family spans a Wilson interval and a bootstrap over repositories, as `corpus/agentcore/LABELLING.md` describes.
+Because every finding was labelled, the uncertainty that is left is about other repositories, not about a sample.
+Outside the four families and outside every figure are 15 notes that a role could not be evaluated, which claim no defect, and the findings of older features of the scanner, which this work does not assess.
+
+Why the 40 findings were false:
+
+| Cause | Family | Findings |
+| --- | --- | --- |
+| The agent's own image repository, named by its container URI, reported as not its own | Attack paths | 6 |
+| The agent's own memory, named in an environment variable, reported as not its own | Attack paths | 3 |
+| A gateway behind an enforcing policy engine reported as definite | Attack paths | 1 |
+| An update that needs `iam:PassRole` reported as definite where the input does not show that permission | Wildcard grants | 22 |
+| Deleting a memory counted as the agent changing its own controls | Wildcard grants | 6 |
+| One memory's ARN followed by `/*` reported as a wildcard | Wildcard grants | 2 |
+
+### The second scan
+
+Scanner at commit `665c6c7`.
+
+| Rule family | Findings | Repositories | True | False | Cannot tell |
+| --- | --- | --- | --- | --- | --- |
+| Attack paths | 41 | 6 | 41 | 0 | 0 |
+| Wildcard grants on an agent's role | 407 | 22 | 407 | 0 | 0 |
+| Rules on an agent's role | 173 | 30 | 173 | 0 | 0 |
+| Rules on a single AgentCore resource | 171 | 31 | 170 | 0 | 1 |
+
+Between the two scans, 809 findings became 792.
+17 are gone (9 attack paths and 8 wildcard grants), every one of them labelled false in the first scan.
+No finding labelled true or undecided is gone, and none is new.
+650 kept their label: 352 were unchanged, 161 differed in the fixed wording of the description, and 137 in sentences of the capability catalog that are the same for every finding of a capability.
+142 were labelled again and all came out true: 23 that had been false (22 wildcard grants and 1 attack path) and 119 that had been true.
+The totals of the second scan are 4025 findings of all rules of the scanner, of which 41 are attack paths and 15 are notes that a role could not be evaluated.
+
+### What the figures do not show
+
+- The second scan is not a second measurement of precision.
+  The fixes were written against the very findings of the first scan, so a clean result on the same inputs shows only that each known error is gone and that nothing labelled true was lost.
+  No precision figure and no interval is given for it, only counts.
+- The figure to quote for how the scanner did on code its authors had not seen is the first one: 0.800 for attack paths and 0.928 for wildcard grants, with their intervals.
+- The attack paths come from 8 repositories (6 in the second scan), so the path figure says little about other code.
+- The labels are those of AI models following a written rubric.
+  A human review of the attack-path labels has not been done.
+- Recall was not measured: nobody listed the paths the scanner should have found.
+- The labels, the per-finding trail and the names of the samples' resources stay outside the repository.
+  `results.json` holds counts only.
+
+---
+
 ## Known limits
 
 These are the limits of the analysis as it stands.
@@ -649,8 +744,8 @@ Some come from static analysis in general, and some from what has not been built
   `s3:DeleteObjectVersion` beside `s3:DeleteObject` is neither: AWS says a delete that names no version needs `s3:DeleteObject` alone, and also that an explicit Deny of `s3:DeleteObjectVersion` in a bucket policy makes deletes of unversioned objects fail.
   So the role is not asked to hold it, and a Deny of it is asked of the role's policies, its permissions boundary and the bucket policy: one that may apply makes the delete conditional under `no-deny-of-s3-deleteobjectversion`, naming the Deny.
   AWS's note shows that S3 checks `s3:DeleteObjectVersion` on such a delete, and that check is evaluated against every policy that applies, so a Deny in the role's own policies counts as one in the bucket policy does.
-  The note speaks of unversioned objects only, so a Deny that applies for certain leaves no delete only on a bucket the input shows to have never been versioned: a CloudFormation bucket without `VersioningConfiguration` and without Object Lock, which works only in a versioned bucket (fact `aws.s3.object-lock-needs-versioning`), in an input without a replication rule and without a separate Terraform resource that may version a bucket (`aws_s3_bucket_versioning`, `aws_s3_bucket_object_lock_configuration`, `aws_s3_bucket_replication_configuration`).
-  On any other bucket, in a Terraform plan (where the provider reports versioning only after apply) and in a finding on the role, it makes the delete conditional under `versioned-bucket-s3-deleteobjectversion`.
+  The note speaks of unversioned objects only, and no input shows that a bucket has never been versioned: a template states what is to be deployed, not the bucket's history, and versioning can be switched on outside it.
+  A Deny that applies for certain therefore never removes the delete either: it makes it conditional under `versioned-bucket-s3-deleteobjectversion` and `no-deny-of-s3-deleteobjectversion`, naming the Deny.
   So a plain S3 read, write or delete, a DynamoDB read or write and a plain `sts:AssumeRole` are definite where the role holds the action and no Deny takes it away.
   AWS's Service Authorization Reference was read as well (2026-11-24) for a statement of which actions a caller must hold beside the one it calls.
   Its actions table has no column of dependent actions, and its operations table maps each operation to the actions that authorize it, the same list as the service reference the catalog reads, so it settles none of the second permissions.
@@ -720,3 +815,5 @@ Some come from static analysis in general, and some from what has not been built
 
 - No live account was used.
   Whether each reported path can be exploited, and whether each fixed one is denied, has not been tested against AWS.
+- Recall has not been measured: the run on public samples labelled what the scanner reported and did not list the paths it should have found, and a human has not reviewed the attack-path labels.
+  The section "What a run on public samples showed" has the figures and what they do not show.

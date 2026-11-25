@@ -34,9 +34,9 @@ What becomes what:
   of the target as the policy on the resource.
 - A family (``capabilities.Capability.family``) is one capability of the analysis with
   the id of the family and one way per member (``access.Capability.ways``): creating a
-  runtime, a harness, a code interpreter or a browser that runs as a role of the
-  caller's choosing reaches the same role by the same grant on it, so a finding names
-  the family and cites the way that holds.
+  runtime, a harness, a code interpreter or a browser that runs as a role the cited
+  ``iam:PassRole`` grant lets the caller pass reaches the same role by the same grant on
+  it, so a finding names the family and cites the way that holds.
 
 ``adapted`` builds the catalog once. It raises ``CatalogShapeError`` for an entry the
 shape cannot carry, which a test holds against the catalog as it is.
