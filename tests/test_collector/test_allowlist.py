@@ -22,6 +22,7 @@ from threatcode.agentcore.collector.allowlist import (
     DENIED_CODES,
     IAM_PREFIX,
     KEPT_SENSITIVE,
+    LAMBDA_FUNCTION_ARN,
     NAMES_NEVER_KEPT,
     RESOURCE_NAMES,
     SECRET_BEARING,
@@ -644,3 +645,56 @@ class TestScope:
         assert self.SCOPE.arn_refusal(rule, "arn:aws:iam::123456789012:policy/p") == (
             "another_account"
         )
+
+
+FUNCTION = "arn:aws:lambda:us-east-1:123456789012:function:order-lookup"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        FUNCTION,
+        f"{FUNCTION}:$LATEST",
+        f"{FUNCTION}:7",
+        f"{FUNCTION}:live_alias",
+        "arn:aws-us-gov:lambda:us-gov-west-1:123456789012:function:f",
+    ],
+)
+def test_the_lambda_pattern_takes_a_function_arn_of_one_account(value: str) -> None:
+    """Review V1 (W-7): the pattern of ``GetFunctionConfiguration`` is tested on its own.
+
+    It is the first of two layers: the pattern says the value is the ARN of one function
+    of one account, and the scope check (``Scope.refusal``) that this account, Region and
+    partition are the run's. Both stay, since each refuses what the other lets through: a
+    function name alone or a partial ARN fits no scope rule, and an ARN of another account
+    fits the pattern."""
+    spec = spec_for("lambda", "GetFunctionConfiguration")
+    assert re.fullmatch(LAMBDA_FUNCTION_ARN, value)
+    spec.check_parameters({"FunctionName": value})
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "arn:aws:lambda:us-east-1::function:f",
+        "arn:aws:lambda:us-east-1:12345678901:function:f",
+        "arn:aws:lambda:us-east-1:1234567890123:function:f",
+        "arn:aws:lambda:us-east-1:*:function:f",
+        "arn:aws:lambda:us-east-1:aws:function:f",
+        "arn:aws:lambda::123456789012:function:f",
+        "arn:aws:lambda:us-east-1:123456789012:function:*",
+        "arn:aws:lambda:us-east-1:123456789012:function:",
+        "arn:aws:lambda:us-east-1:123456789012:function",
+        "arn:aws:lambda:us-east-1:123456789012:layer:f",
+        "arn:aws:lambda:us-east-1:123456789012:function:f:1:2",
+        "arn:aws:lambda:us-east-1:123456789012:function:f\n",
+        "arn:aws:s3:us-east-1:123456789012:function:f",
+        "order-lookup",
+        "123456789012:function:order-lookup",
+    ],
+)
+def test_the_lambda_pattern_refuses_any_other_value(value: str) -> None:
+    spec = spec_for("lambda", "GetFunctionConfiguration")
+    assert re.fullmatch(LAMBDA_FUNCTION_ARN, value) is None
+    with pytest.raises(AllowlistError):
+        spec.check_parameters({"FunctionName": value})

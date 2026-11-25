@@ -95,6 +95,28 @@ DENIED_CODES: Final = frozenset(
 """Error codes that mean the caller may not make the call."""
 
 
+MAX_SHOWN: Final = 80
+"""The most characters of a text from a file or from AWS that a message quotes."""
+
+
+def shown(text: object) -> str:
+    """A text from a file or from AWS as a message of the collector quotes it.
+
+    Every character that is not printable ASCII is written as its escape (``\\x1b``,
+    ``\\n``, ``\\u202e``), so that no control character, terminal escape sequence or
+    line break reaches a terminal or a log as itself, and the text is cut after
+    ``MAX_SHOWN`` characters (review V1, W-6). Every message of the collector and of
+    the snapshot loader that quotes such a text passes it through here.
+    """
+    raw = str(text)
+    cut = raw[:MAX_SHOWN]
+    escaped = "".join(
+        character if " " <= character <= "~" else character.encode("unicode_escape").decode()
+        for character in cut
+    )
+    return f"{escaped}..." if len(raw) > MAX_SHOWN else escaped
+
+
 class AllowlistError(ThreatCodeError):
     """A request that the allowlist does not permit, or an allowlist that is malformed.
 
@@ -410,7 +432,7 @@ class OperationSpec:
         where = f"{self.service} {self.operation}"
         for name in parameters:
             if name not in self.parameters or name in without:
-                raise AllowlistError(f"{where}: the parameter {name!r} is not allowed")
+                raise AllowlistError(f"{where}: the parameter {shown(name)!r} is not allowed")
         for name, rule in self.parameters.items():
             if name in without:
                 continue
@@ -1317,7 +1339,7 @@ _LISTED: Final[Mapping[tuple[str, str], tuple[str, ...]]] = MappingProxyType(
 and the versions the endpoints of a runtime serve, by which it reads the runtime."""
 
 
-def _needed() -> Mapping[tuple[str, str], frozenset[str]]:
+def _naming() -> Mapping[tuple[str, str], frozenset[str]]:
     found: dict[tuple[str, str], set[str]] = {
         key: set(paths) for table in (_ROLE_ARNS, _LISTED) for key, paths in table.items()
     }
@@ -1328,18 +1350,249 @@ def _needed() -> Mapping[tuple[str, str], frozenset[str]]:
     return MappingProxyType({key: frozenset(paths) for key, paths in found.items()})
 
 
+NAMING: Final[Mapping[tuple[str, str], frozenset[str]]] = _naming()
+"""The needed values that the converter states a gap for at the place it writes them:
+every policy document and Cedar statement, what names a role and its policies in the read
+of IAM (the role's name and ARN, an attached policy's ARN, the boundary, the ARN and
+default version of a customer managed policy), the execution role each entry and target
+names, and the identifiers by which a listing names each resource it lists. For every
+other needed value the converter states one gap per withheld value of an answer."""
+
+_STATE: Final = "the analysis does not read the state of a resource (creating, ready, failed)"
+_ECHO: Final = "the converter writes the value the listing or the call's own parameter gives"
+_UNREAD: Final = "no part of the analysis reads it"
+
+NOT_NEEDED: Final[Mapping[tuple[str, str], Mapping[str, str]]] = MappingProxyType(
+    {
+        key: MappingProxyType(paths)
+        for key, paths in {
+            ("iam", "GetAccountAuthorizationDetails"): {
+                "RoleDetailList[].PermissionsBoundary.PermissionsBoundaryType": (
+                    "the boundary is read by its ARN; its type is always Policy"
+                ),
+            },
+            (_AC, "ListAgentRuntimes"): {
+                "agentRuntimes[].agentRuntimeVersion": (
+                    "the versions read are those the endpoints serve, never the latest"
+                ),
+                "agentRuntimes[].status": _STATE,
+            },
+            (_AC, "GetAgentRuntime"): {"agentRuntimeVersion": _ECHO, "status": _STATE},
+            (_AC, "ListAgentRuntimeEndpoints"): {"runtimeEndpoints[].status": _STATE},
+            (_AC, "ListHarnesses"): {
+                "harnesses[].status": _STATE,
+                "harnesses[].harnessVersion": _UNREAD,
+            },
+            (_AC, "GetHarness"): {
+                f"{_H}status": _STATE,
+                f"{_H}harnessVersion": _UNREAD,
+                **{
+                    f"{_H}model.{config}.modelId": (
+                        "the model a harness calls is not a resource of the account that the "
+                        "analysis follows"
+                    )
+                    for config in (
+                        "bedrockModelConfig",
+                        "openAiModelConfig",
+                        "geminiModelConfig",
+                        "liteLlmModelConfig",
+                    )
+                },
+                **{
+                    f"{_H}model.{config}.apiKeyArn": _UNREAD
+                    for config in ("openAiModelConfig", "geminiModelConfig", "liteLlmModelConfig")
+                },
+            },
+            (_AC, "ListGateways"): {"items[].status": _STATE},
+            (_AC, "GetGateway"): {"status": _STATE},
+            (_AC, "ListGatewayTargets"): {
+                "items[].status": _STATE,
+                "items[].targetType": "the converter reads the kind of a target from its read",
+            },
+            (_AC, "GetGatewayTarget"): {"status": _STATE},
+            (_AC, "ListCodeInterpreters"): {"codeInterpreterSummaries[].status": _STATE},
+            (_AC, "GetCodeInterpreter"): {"status": _STATE},
+            (_AC, "ListBrowsers"): {"browserSummaries[].status": _STATE},
+            (_AC, "GetBrowser"): {"status": _STATE},
+            (_AC, "ListMemories"): {"memories[].status": _STATE},
+            (_AC, "GetMemory"): {"memory.status": _STATE},
+            (_AC, "ListPolicyEngines"): {"policyEngines[].status": _STATE},
+            (_AC, "GetPolicyEngine"): {"status": _STATE},
+            (_AC, "ListPolicies"): {"policies[].status": _STATE},
+            (_AC, "ListOauth2CredentialProviders"): {
+                "credentialProviders[].credentialProviderVendor": _UNREAD,
+            },
+        }.items()
+    }
+)
+"""The kept values whose withholding changes no finding, each with the reason: a value
+withheld here leaves the collection complete (``tests/test_collector/test_follow_ups.py``
+holds that withholding one changes no finding). Every other kept value is needed."""
+
+
+def _needed() -> Mapping[tuple[str, str], frozenset[str]]:
+    found: dict[tuple[str, str], frozenset[str]] = {}
+    for spec in _SPECS:
+        exempt = NOT_NEEDED.get(spec.key, {})
+        paths = frozenset(path for path, _ in leaf_paths(spec.tree) if path not in exempt)
+        if paths:
+            found[spec.key] = paths
+    return MappingProxyType(found)
+
+
 NEEDED: Final[Mapping[tuple[str, str], frozenset[str]]] = _needed()
-"""The kept values the analysis cannot do without, by keep path: every policy document
-and Cedar statement, what names a role and its policies in the read of IAM (the role's
-name and ARN, an attached policy's ARN, the boundary, the ARN and default version of a
-customer managed policy), the execution role each entry and target names, and the
-identifiers by which a listing names each resource it lists (and so the list itself,
-and each of its items).
+"""The kept values the analysis cannot do without, by keep path: every kept value but
+those of ``NOT_NEEDED``, so that a field added to a keep-list is needed until a review
+says otherwise. Among them are every value a later read is derived from
+(``FOLLOW_UPS``) and the values that ``NAMING`` lists.
 
 When redaction withholds one of them (AWS answered a value that does not fit its kind),
-the collection is incomplete, as for a read that was denied: ``needed_withheld``. A
-withheld value anywhere else (an environment value, which is withheld by design; a name,
-an id, a setting) stays unknown at its place, which the analysis reads as unknown."""
+the collection is incomplete, as for a read that was denied: ``needed_withheld``. A value
+of an environment map is withheld by design and is not needed (the map as a whole is):
+it stays unknown at its place, which the analysis reads as unknown."""
+
+
+@dataclass(frozen=True)
+class FollowUp:
+    """A later read whose parameter is a value of an earlier answer."""
+
+    service: str
+    operation: str
+    parameter: str
+
+
+_FOLLOW_UPS: Final[dict[tuple[str, str], dict[str, tuple[FollowUp, ...]]]] = {
+    ("iam", "GetAccountAuthorizationDetails"): {
+        "RoleDetailList[].AttachedManagedPolicies[].PolicyArn": (
+            FollowUp("iam", "GetPolicy", "PolicyArn"),
+        ),
+        "RoleDetailList[].PermissionsBoundary.PermissionsBoundaryArn": (
+            FollowUp("iam", "GetPolicy", "PolicyArn"),
+        ),
+    },
+    ("iam", "GetPolicy"): {
+        "Policy.DefaultVersionId": (FollowUp("iam", "GetPolicyVersion", "VersionId"),),
+    },
+    (_AC, "ListAgentRuntimes"): {
+        "agentRuntimes[].agentRuntimeId": (
+            FollowUp(_AC, "ListAgentRuntimeEndpoints", "agentRuntimeId"),
+        ),
+        "agentRuntimes[].agentRuntimeArn": (FollowUp(_AC, "GetResourcePolicy", "resourceArn"),),
+    },
+    (_AC, "ListAgentRuntimeEndpoints"): {
+        "runtimeEndpoints[].liveVersion": (
+            FollowUp(_AC, "GetAgentRuntime", "agentRuntimeVersion"),
+        ),
+        "runtimeEndpoints[].targetVersion": (
+            FollowUp(_AC, "GetAgentRuntime", "agentRuntimeVersion"),
+        ),
+        "runtimeEndpoints[].agentRuntimeEndpointArn": (
+            FollowUp(_AC, "GetResourcePolicy", "resourceArn"),
+        ),
+    },
+    (_AC, "ListHarnesses"): {
+        "harnesses[].harnessId": (FollowUp(_AC, "GetHarness", "harnessId"),),
+    },
+    (_AC, "ListGateways"): {
+        "items[].gatewayId": (
+            FollowUp(_AC, "GetGateway", "gatewayIdentifier"),
+            FollowUp(_AC, "ListGatewayTargets", "gatewayIdentifier"),
+        ),
+    },
+    (_AC, "GetGateway"): {
+        "gatewayArn": (FollowUp(_AC, "GetResourcePolicy", "resourceArn"),),
+    },
+    (_AC, "ListGatewayTargets"): {
+        "items[].targetId": (FollowUp(_AC, "GetGatewayTarget", "targetId"),),
+    },
+    (_AC, "GetGatewayTarget"): {
+        "targetConfiguration.mcp.lambda.lambdaArn": (
+            FollowUp("lambda", "GetFunctionConfiguration", "FunctionName"),
+        ),
+    },
+    (_AC, "ListCodeInterpreters"): {
+        "codeInterpreterSummaries[].codeInterpreterId": (
+            FollowUp(_AC, "GetCodeInterpreter", "codeInterpreterId"),
+        ),
+    },
+    (_AC, "ListBrowsers"): {
+        "browserSummaries[].browserId": (FollowUp(_AC, "GetBrowser", "browserId"),),
+    },
+    (_AC, "ListMemories"): {
+        "memories[].id": (FollowUp(_AC, "GetMemory", "memoryId"),),
+    },
+    (_AC, "ListPolicyEngines"): {
+        "policyEngines[].policyEngineId": (
+            FollowUp(_AC, "GetPolicyEngine", "policyEngineId"),
+            FollowUp(_AC, "ListPolicies", "policyEngineId"),
+        ),
+    },
+    ("secretsmanager", "ListSecrets"): {
+        "SecretList[].ARN": (FollowUp("secretsmanager", "GetResourcePolicy", "SecretId"),),
+    },
+    ("ecr", "DescribeRepositories"): {
+        "repositories[].repositoryName": (
+            FollowUp("ecr", "GetRepositoryPolicy", "repositoryName"),
+        ),
+    },
+    ("s3", "ListBuckets"): {
+        "Buckets[].Name": (FollowUp("s3", "GetBucketPolicy", "Bucket"),),
+    },
+    ("dynamodb", "ListTables"): {
+        "TableNames[]": (FollowUp("dynamodb", "GetResourcePolicy", "ResourceArn"),),
+    },
+}
+
+FOLLOW_UPS: Final[Mapping[tuple[str, str], Mapping[str, tuple[FollowUp, ...]]]] = MappingProxyType(
+    {key: MappingProxyType(paths) for key, paths in _FOLLOW_UPS.items()}
+)
+"""Every read the collector derives from an earlier answer, by the keep path of the value
+it takes (``aws._Run.follow`` reads no other path). For each item of that path the
+outcome is the call, or a call not made with its reason (``snapshot.NotMadeReason``):
+``value_withheld`` or ``value_missing`` when the value is not known, the reason of the
+scope or of the parameter's pattern when it does not fit. Each value is needed."""
+
+
+OPTIONAL_SOURCES: Final[Mapping[tuple[str, str], frozenset[str]]] = MappingProxyType(
+    {
+        (_AC, "ListAgentRuntimeEndpoints"): frozenset(
+            {"runtimeEndpoints[].liveVersion", "runtimeEndpoints[].targetVersion"}
+        ),
+    }
+)
+"""The sources of ``FOLLOW_UPS`` that an item may leave out: an endpoint names the version
+it serves and, while it is updated, the version it is updated to. Any other value of
+which a read is derived and that the answer leaves out is ``value_missing``."""
+
+
+def _check_needed() -> None:
+    for key, paths in (*_ROLE_ARNS.items(), *_LISTED.items()):
+        spec = ALLOWLIST.get(key)
+        if spec is None:
+            raise AllowlistError(f"{key}: names an operation that is not on the allowlist")
+        leaves = dict(leaf_paths(spec.tree))
+        for path in paths:
+            if path not in leaves:
+                raise AllowlistError(f"{key}: {path} is not on the keep-list")
+    for key, exempt in NOT_NEEDED.items():
+        leaves = dict(leaf_paths(ALLOWLIST[key].tree))
+        for path in exempt:
+            if path not in leaves or path in NAMING.get(key, frozenset()):
+                raise AllowlistError(f"{key}: {path} is not a kept value that can be exempt")
+    for key, follow in FOLLOW_UPS.items():
+        for path, reads in follow.items():
+            if path not in NEEDED.get(key, frozenset()):
+                raise AllowlistError(f"{key}: {path}, of which a read is derived, is not needed")
+            for read in reads:
+                rule = ALLOWLIST[(read.service, read.operation)].parameters.get(read.parameter)
+                if not isinstance(rule, Matching) or not rule.required:
+                    raise AllowlistError(f"{key}: {read.operation} requires no {read.parameter}")
+    for key, optional in OPTIONAL_SOURCES.items():
+        if not optional <= set(FOLLOW_UPS.get(key, {})):
+            raise AllowlistError(f"{key}: an optional source that is not a source")
+
+
+_check_needed()
 
 _INDEX: Final = re.compile(r"\[[0-9]+\]")
 
@@ -1357,19 +1610,6 @@ def needed_withheld(spec: OperationSpec, withheld: Iterable[str]) -> tuple[str, 
             found[general] = None
     return tuple(found)
 
-
-def _check_needed() -> None:
-    for key, paths in (*_ROLE_ARNS.items(), *_LISTED.items()):
-        spec = ALLOWLIST.get(key)
-        if spec is None:
-            raise AllowlistError(f"{key}: names an operation that is not on the allowlist")
-        leaves = dict(leaf_paths(spec.tree))
-        for path in paths:
-            if path not in leaves:
-                raise AllowlistError(f"{key}: {path} is not on the keep-list")
-
-
-_check_needed()
 
 _NAME_KINDS: Final = frozenset({LeafKind.ARN, LeafKind.ID, LeafKind.NAME_IN_ARN})
 
@@ -1405,7 +1645,9 @@ def spec_for(service: str, operation: str) -> OperationSpec:
     """The spec of one operation; raises ``AllowlistError`` when it is not allowed."""
     spec = ALLOWLIST.get((service, operation))
     if spec is None:
-        raise AllowlistError(f"{service} {operation} is not on the collector's allowlist")
+        raise AllowlistError(
+            f"{shown(service)} {shown(operation)} is not on the collector's allowlist"
+        )
     return spec
 
 

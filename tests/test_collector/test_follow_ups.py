@@ -1,0 +1,606 @@
+"""Every kept value withheld, one at a time, through the real collector and a scan.
+
+Review V1 (W-2) found reads the collector derives from an earlier answer that it skipped
+without a trace when the value they need was withheld: the resource policy of an
+endpoint whose ARN was withheld, the Lambda function of a gateway target. The collection
+then reported itself complete while a finding was gone.
+
+The rule: wherever the collector derives a later read from an earlier answer, the result
+is the call, or a record of a call that is not made with its reason; and the collection
+ends as incomplete exactly when the scan of what it wrote does.
+
+The test is total rather than a list of cases. For each complete case of
+``snapshot_cases``, it runs the real collector over the case's raw answers through
+botocore's Stubber (``test_end_to_end.Answers``), and for each value of each operation's
+keep-list that the case's answers hold, it runs it again with that one value withheld,
+as redaction withholds a value that does not fit its kind. Then:
+
+(a) the collection is incomplete if and only if the scan of its snapshot is;
+(b) no finding of the complete snapshot is gone unless the scan names, as not collected,
+    what was withheld or the read that was not made because of it;
+(c) no unknown value of the parsed snapshot carries a plan's reason.
+
+A value whose withholding cannot change any finding is named in ``IRRELEVANT`` with the
+reason, and the test holds that withholding it changes no finding.
+"""
+
+from __future__ import annotations
+
+import ast
+import copy
+import datetime
+import functools
+import json
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+
+from tests.test_collector import snapshot_cases as cases
+from tests.test_collector.botocore_support import require_botocore
+from tests.test_collector.test_aws import (  # noqa: F401 - fixtures, used by name
+    PROFILE,
+    STUB_ERRORS,
+    home,
+    no_network,
+    quiet_loggers_reset,
+)
+from tests.test_collector.test_end_to_end import Answers
+from tests.test_collector.test_withheld import _first_at, _positions, unknowns
+from threatcode.agentcore.collector import aws
+from threatcode.agentcore.collector.allowlist import (
+    ALLOWLIST,
+    FOLLOW_UPS,
+    NEEDED,
+    NOT_NEEDED,
+    LeafKind,
+    leaf_paths,
+)
+from threatcode.agentcore.collector.convert import convert
+from threatcode.agentcore.collector.redact import RedactedAnswer
+from threatcode.agentcore.collector.snapshot import load_snapshot
+from threatcode.engine.hybrid import HybridEngine
+from threatcode.ir.graph import InfraGraph
+from threatcode.ir.values import UnknownReason
+from threatcode.models.report import ThreatReport
+from threatcode.parsers import detect_and_parse
+
+Json = dict[str, Any]
+
+NOW = datetime.datetime(2026, 11, 24, 12, 0, 0, tzinfo=datetime.timezone.utc)
+SUBJECTS = (
+    "deployed_stack",
+    "shared_wildcard_role",
+    "anonymous_gateway",
+    "lambda_target_modify",
+    "resource_policy_deny",
+    "harness_engine_browser",
+)
+"""The cases whose collection is complete and whose answers Stubber can give."""
+
+pytestmark = pytest.mark.usefixtures("home")
+
+
+@dataclass(frozen=True)
+class Position:
+    case: str
+    service: str
+    operation: str
+    path: str
+    """The keep path, indexes as ``[]``."""
+
+    @property
+    def name(self) -> str:
+        return f"{self.case}:{self.operation}:{self.path}"
+
+
+def _general(concrete: str) -> str:
+    return re.sub(r"\[[0-9]+\]", "[]", concrete)
+
+
+class Unfit:
+    """A value of no kind the keep-list keeps: redaction withholds whatever stands here."""
+
+
+@dataclass
+class Withhold:
+    """Puts a value that fits no kind at the first place that holds one at ``position``'s
+    keep path, in the first raw answer of its operation that holds one, so that the
+    collector's own redaction withholds it (and whatever its checks tie to it, such as a
+    name that must end its ARN)."""
+
+    position: Position | None
+    done: str = ""
+
+    def __call__(self, spec: Any, answer: Any, **kwargs: Any) -> RedactedAnswer:
+        position = self.position
+        if (
+            position is not None
+            and not self.done
+            and spec.key
+            == (
+                position.service,
+                position.operation,
+            )
+        ):
+            concrete = _first_at(answer, position.path.split("."), "")
+            if concrete is not None:
+                answer = copy.deepcopy(answer)
+                *heads, last = re.findall(r"[^.\[\]]+|\[[0-9]+\]", concrete)
+                current: Any = answer
+                for part in heads:
+                    current = current[int(part[1:-1])] if part.startswith("[") else current[part]
+                current[int(last[1:-1]) if last.startswith("[") else last] = Unfit()
+                self.done = concrete
+        return aws_redact(spec, answer, **kwargs)
+
+
+aws_redact = aws.redact_answer
+
+
+@dataclass(frozen=True)
+class Run:
+    complete: bool
+    raw: bytes
+    said: tuple[str, ...]
+
+
+def collect(
+    monkeypatch: pytest.MonkeyPatch, out: Path, case: str, position: Position | None
+) -> Run:
+    require_botocore()
+    raw = cases.CASES[case]().raw_answers()
+    answers = Answers([answer for answer in raw if not answer.not_made])
+    answers.install(monkeypatch)
+    withhold = Withhold(position)
+    monkeypatch.setattr(aws, "redact_answer", withhold)
+    said: list[str] = []
+    target = out / f"{case}-{len(list(out.iterdir()))}.json"
+    result = aws.take_snapshot(
+        profile=PROFILE,
+        region=cases.REGION,
+        output=target,
+        allow_inside_git=False,
+        keep_account_ids=True,
+        say=said.append,
+        now=NOW,
+    )
+    written = result.path.read_bytes()
+    failed = [
+        call["operation"]
+        for call in json.loads(written)["calls"]
+        if call["result"].get("code") in (*STUB_ERRORS, "ParamValidationError")
+    ]
+    assert not failed, failed
+    assert position is None or withhold.done, position
+    return Run(result.complete, written, tuple(said))
+
+
+@functools.cache
+def _engine() -> HybridEngine:
+    return HybridEngine()
+
+
+def scan(raw: bytes, directory: Path) -> tuple[ThreatReport, Any]:
+    path = directory / f"scan-{len(list(directory.iterdir()))}.json"
+    path.write_bytes(raw)
+    parsed = detect_and_parse(path)
+    return _engine().analyze(InfraGraph.from_parsed(parsed), input_file=str(path)), parsed
+
+
+Finding = tuple[str, str, str, str, tuple[tuple[str, str, str, str], ...]]
+
+
+def _key(threat: Any) -> Finding:
+    path = threat.path
+    hops = (
+        tuple(
+            (hop.source, hop.destination, hop.kind.value, str(hop.capability)) for hop in path.hops
+        )
+        if path is not None
+        else ()
+    )
+    return (
+        threat.rule_id,
+        threat.resource_address,
+        path.entry if path is not None else "",
+        path.target if path is not None else "",
+        hops,
+    )
+
+
+def findings(report: ThreatReport) -> set[Finding]:
+    """Each finding by rule, resource and path, without its certainty or wording."""
+    return {_key(threat) for threat in report.threats}
+
+
+def positions() -> Iterator[Position]:
+    """Every keep path that a complete case's kept answers hold, once per operation."""
+    seen: set[tuple[str, str, str]] = set()
+    for case in SUBJECTS:
+        snapshot = cases.build(case)
+        assert snapshot.complete, case
+        for call in snapshot.calls:
+            kinds = dict(leaf_paths(call.spec.tree))
+            leaves = frozenset(kinds)
+            for page in getattr(call.result, "pages", ()):
+                for concrete in _positions(page.data, leaves):
+                    key = (call.service, call.operation, _general(concrete))
+                    leaf = kinds.get(key[2])
+                    if leaf is not None and leaf.kind is LeafKind.PRESENCE:
+                        # Any value there is kept as "set": redaction never withholds one
+                        continue
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    yield Position(case, *key)
+
+
+POSITIONS = list(positions())
+
+
+_BASELINES: dict[str, tuple[set[Finding], set[FindingAt], frozenset[tuple[str, str]]]] = {}
+
+
+FindingAt = tuple[Finding, str]
+
+
+def certain(report: ThreatReport) -> set[FindingAt]:
+    """Each finding with its certainty and severity."""
+    return {
+        (
+            _key(threat),
+            f"{threat.path.certainty.value if threat.path is not None else ''} {threat.severity}",
+        )
+        for threat in report.threats
+    }
+
+
+def gaps(report: ThreatReport) -> frozenset[tuple[str, str]]:
+    return frozenset(
+        (item.address, item.detail)
+        for item in report.not_evaluable
+        if item.reason.value == "not_collected"
+    )
+
+
+def baseline(
+    monkeypatch: pytest.MonkeyPatch, out: Path, scans: Path, case: str
+) -> tuple[set[Finding], set[FindingAt], frozenset[tuple[str, str]]]:
+    if case not in _BASELINES:
+        with monkeypatch.context() as patch:
+            run = collect(patch, out, case, None)
+        report, _ = scan(run.raw, scans)
+        assert run.complete and not report.incomplete, case
+        _BASELINES[case] = (findings(report), certain(report), gaps(report))
+    return _BASELINES[case]
+
+
+@pytest.fixture
+def directories(tmp_path: Path) -> tuple[Path, Path]:
+    out = tmp_path / "out"
+    out.mkdir(mode=0o700)
+    out.chmod(0o700)
+    scans = tmp_path / "scans"
+    scans.mkdir()
+    return out, scans
+
+
+@pytest.mark.parametrize("position", POSITIONS, ids=[position.name for position in POSITIONS])
+def test_a_withheld_value_leaves_the_collection_and_its_scan_in_agreement(
+    monkeypatch: pytest.MonkeyPatch, directories: tuple[Path, Path], position: Position
+) -> None:
+    out, scans = directories
+    before, before_certain, before_gaps = baseline(monkeypatch, out, scans, position.case)
+    run = collect(monkeypatch, out, position.case, position)
+    report, parsed = scan(run.raw, scans)
+    # (a) the collection and the scan agree
+    assert run.complete is not report.incomplete, (run.complete, report.incomplete)
+    # (b) a finding gone is a finding the scan says it could not evaluate
+    lost = before - findings(report)
+    if lost:
+        assert not run.complete, sorted(lost)
+        assert gaps(report) - before_gaps, sorted(lost)
+    # (c) no unknown value carries a plan's reason
+    reasons = {
+        part.reason
+        for resource in parsed.resources
+        for part in unknowns(resource.resolved)
+        if part.reason is not UnknownReason.NOT_COLLECTED
+    }
+    assert not reasons, reasons
+    # A value whose withholding leaves the collection complete is one a review exempted,
+    # and withholding it changes no finding at all
+    if run.complete:
+        exempt = NOT_NEEDED.get((position.service, position.operation), {})
+        under = [
+            path
+            for path, _ in leaf_paths(ALLOWLIST[(position.service, position.operation)].tree)
+            if path == position.path or path.startswith((f"{position.path}.", f"{position.path}["))
+        ]
+        assert under and all(path in exempt for path in under), under
+        assert certain(report) == before_certain
+    else:
+        added = gaps(report) - before_gaps
+        assert added, "an incomplete collection whose scan names nothing new"
+        assert any(line for line in run.said if "withheld" in line or "not made" in line)
+
+
+def test_every_value_a_review_exempted_is_on_the_keep_list_and_named_by_no_part() -> None:
+    """An exempt value is a kept leaf that the converter never reads by name, so that
+    withholding it cannot change the plan (the test above shows it for those the cases
+    hold)."""
+    source = (Path(aws.__file__).parent / "convert.py").read_text()
+    for key, exempt in NOT_NEEDED.items():
+        leaves = {path for path, _ in leaf_paths(ALLOWLIST[key].tree)}
+        for path, reason in exempt.items():
+            assert path in leaves and reason, (key, path)
+            member = re.split(r"[.\[\]]+", path.rstrip("[]"))[-1]
+            assert f'"{member}"' not in source or member in ("agentRuntimeVersion",), (key, path)
+
+
+def test_the_collector_derives_a_read_from_no_value_but_those_of_follow_ups() -> None:
+    """Every ``follow`` of the collector names a source of ``FOLLOW_UPS``, and every source
+    is followed: the table and the code say the same."""
+    tree = ast.parse(Path(aws.__file__).read_text())
+    followed: set[str] = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "follow"
+        ):
+            path = node.args[1]
+            assert isinstance(path, ast.Constant) and isinstance(path.value, str)
+            followed.add(path.value)
+    sources = {path for paths in FOLLOW_UPS.values() for path in paths}
+    assert followed == sources
+    for key, paths in FOLLOW_UPS.items():
+        assert set(paths) <= NEEDED[key], key
+
+
+def test_a_source_that_is_not_in_the_table_is_refused() -> None:
+    spec = ALLOWLIST[("bedrock-agentcore-control", "GetGateway")]
+    made = aws._Made(spec, {})
+    with pytest.raises(AssertionError):
+        aws._Run.follow(cast(Any, None), made, "roleArn")
+
+
+def _public(arn: str) -> Json:
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Principal": "*",
+                "Action": "bedrock-agentcore:InvokeAgentRuntime",
+                "Resource": arn,
+            }
+        ],
+    }
+
+
+def test_an_endpoint_whose_arn_is_withheld_is_a_read_not_made_and_a_gap(
+    monkeypatch: pytest.MonkeyPatch, directories: tuple[Path, Path]
+) -> None:
+    """The reviewer's case: an endpoint with a public resource policy whose ARN AWS
+    answers in a form the collector withholds. The policy is not read, the collection
+    and the scan are incomplete, and the scan says what was not read."""
+    out, scans = directories
+    endpoint = f"{cases.LEDGER.arn}/runtime-endpoint/DEFAULT"
+    original = cases.CASES["deployed_stack"]
+
+    def public() -> cases.Recorder:
+        recorder = original()
+        recorder.calls = [
+            call
+            for call in recorder.calls
+            if not (
+                call.operation == "GetResourcePolicy"
+                and call.parameters.get("resourceArn") == endpoint
+            )
+        ]
+        recorder.ok(
+            cases.AC,
+            "GetResourcePolicy",
+            {"policy": json.dumps(_public(endpoint))},
+            resourceArn=endpoint,
+        )
+        return recorder
+
+    monkeypatch.setitem(cases.CASES, "public_endpoint", public)
+    with monkeypatch.context() as patch:
+        whole = collect(patch, out, "public_endpoint", None)
+    report, _ = scan(whole.raw, scans)
+    rule = "AGENTCORE_RESOURCE_POLICY_ANY_PRINCIPAL"
+    assert whole.complete, whole.said
+    assert any(
+        threat.rule_id == rule and "DEFAULT" in threat.resource_address for threat in report.threats
+    ), [(threat.rule_id, threat.resource_address) for threat in report.threats]
+    position = Position(
+        "public_endpoint",
+        "bedrock-agentcore-control",
+        "ListAgentRuntimeEndpoints",
+        "runtimeEndpoints[].agentRuntimeEndpointArn",
+    )
+    run = collect(monkeypatch, out, "public_endpoint", position)
+    assert not run.complete
+    assert "  bedrock-agentcore-control GetResourcePolicy: not made (value_withheld)" in run.said
+    written = json.loads(run.raw)
+    assert {
+        "service": "bedrock-agentcore-control",
+        "operation": "GetResourcePolicy",
+        "parameters": {},
+        "result": {"outcome": "not_made", "reason": "value_withheld"},
+    } in written["calls"]
+    withheld, _ = scan(run.raw, scans)
+    assert withheld.incomplete
+    details = [item.detail for item in withheld.not_evaluable]
+    assert any("agentRuntimeEndpointArn" in detail for detail in details), details
+    assert any("GetResourcePolicy was not called" in detail for detail in details), details
+
+
+def test_a_value_missing_from_an_item_is_a_read_not_made_and_a_gap() -> None:
+    """A gateway target whose Lambda block holds no ARN: the collector records the read
+    of the function as not made (``value_missing``), and the converter states its gap."""
+    snapshot = json.loads(cases.path_of("lambda_target_modify").read_text())
+    calls = []
+    for call in snapshot["calls"]:
+        if call["operation"] == "GetFunctionConfiguration":
+            continue
+        if call["operation"] == "GetGatewayTarget":
+            for page in call["result"]["pages"]:
+                lambda_block = page["data"]["targetConfiguration"]["mcp"].get("lambda")
+                if lambda_block is not None:
+                    lambda_block.pop("lambdaArn", None)
+        calls.append(call)
+    calls.append(
+        {
+            "service": "lambda",
+            "operation": "GetFunctionConfiguration",
+            "parameters": {},
+            "result": {"outcome": "not_made", "reason": "value_missing"},
+        }
+    )
+    snapshot["calls"] = calls
+    loaded = load_snapshot(json.dumps(snapshot).encode())
+    assert not loaded.complete
+    sentences = [gap.sentence for gap in convert(loaded).gaps]
+    assert any(
+        "lambda:GetFunctionConfiguration was not called: an earlier answer does not hold"
+        in sentence
+        for sentence in sentences
+    ), sentences
+
+
+@pytest.mark.parametrize(
+    ("reason", "parameters"),
+    [
+        ("value_withheld", {"agentRuntimeId": "a", "agentRuntimeVersion": "1"}),
+        ("value_missing", {"x": "y"}),
+    ],
+)
+def test_a_call_not_made_for_a_value_not_known_lacks_that_value(
+    reason: str, parameters: dict[str, str]
+) -> None:
+    from threatcode.agentcore.collector.snapshot import Call
+
+    with pytest.raises(ValueError):
+        Call.model_validate(
+            {
+                "service": "bedrock-agentcore-control",
+                "operation": "GetAgentRuntime",
+                "parameters": parameters,
+                "result": {"outcome": "not_made", "reason": reason},
+            }
+        )
+
+
+def test_a_collection_larger_than_a_scan_ends_as_incomplete_as_its_scan_does(
+    monkeypatch: pytest.MonkeyPatch, directories: tuple[Path, Path]
+) -> None:
+    """Every call answered, and more resources than one scan takes: the scan of the file
+    is incomplete, so the collection is too, and it names why."""
+    from threatcode.agentcore.collector import convert as converter
+
+    out, scans = directories
+    monkeypatch.setattr(converter, "NODE_BUDGET", 3)
+    run = collect(monkeypatch, out, "deployed_stack", None)
+    report, _ = scan(run.raw, scans)
+    assert report.incomplete
+    assert not run.complete
+    assert load_snapshot(run.raw).complete  # every call was answered
+
+
+def test_a_snapshot_larger_than_a_scan_reads_is_not_written(
+    monkeypatch: pytest.MonkeyPatch, directories: tuple[Path, Path]
+) -> None:
+    """The loader refuses a file larger than ``MAX_SNAPSHOT_BYTES``; a legal account can
+    fill one (10,000 secrets and tables with policies of 20 KB each), so the collector
+    says so and writes nothing, rather than a file no scan reads."""
+    out, _ = directories
+    monkeypatch.setattr(aws, "MAX_SNAPSHOT_BYTES", 1000)
+    with pytest.raises(aws.CollectorError, match="more than the 1000 a scan reads"):
+        collect(monkeypatch, out, "deployed_stack", None)
+    assert list(out.iterdir()) == []
+
+
+def test_the_help_of_the_snapshot_command_names_every_way_a_collection_is_incomplete() -> None:
+    from click.testing import CliRunner
+
+    from threatcode.cli import cli
+
+    done = CliRunner().invoke(cli, ["agentcore", "snapshot", "--help"])
+    text = " ".join(done.output.split())
+    for case in (
+        "denied, throttled, failed or cut short at a cap",
+        "a bucket of an unknown Region or of another partition",
+        "an ARN of another account, Region or partition",
+        "a redirect",
+        "no endpoint names the runtime's version",
+        "a value of an earlier answer was withheld or missing",
+        "a value the analysis needs in a form the collector withholds",
+        "more resources than one scan takes",
+        "exactly when a scan of it lists something as not collected",
+    ):
+        assert case in text, case
+
+
+@pytest.mark.parametrize(
+    ("data", "withheld", "path", "optional", "expected"),
+    [
+        (
+            {"items": [{"gatewayId": "g1"}, {"name": "n"}]},
+            (),
+            "items[].gatewayId",
+            False,
+            ["g1", "value_missing"],
+        ),
+        (
+            {"runtimeEndpoints": [{"liveVersion": "1"}]},
+            (),
+            "runtimeEndpoints[].targetVersion",
+            True,
+            [],
+        ),
+        ({}, ("items",), "items[].gatewayId", False, ["value_withheld"]),
+        (
+            {"items": [None, {"gatewayId": "g2"}]},
+            ("items[0]",),
+            "items[].gatewayId",
+            False,
+            ["value_withheld", "g2"],
+        ),
+        ({}, ("gatewayArn",), "gatewayArn", False, ["value_withheld"]),
+        ({}, (), "gatewayArn", False, ["value_missing"]),
+        ({}, (), "targetConfiguration.mcp.lambda.lambdaArn", False, []),
+        (
+            {"targetConfiguration": {"mcp": {"lambda": {}}}},
+            (),
+            "targetConfiguration.mcp.lambda.lambdaArn",
+            False,
+            ["value_missing"],
+        ),
+    ],
+    ids=[
+        "missing",
+        "optional",
+        "list-withheld",
+        "null-item",
+        "withheld",
+        "missing-top",
+        "no-block",
+        "missing-in-block",
+    ],
+)
+def test_each_value_a_read_is_derived_from_is_a_value_or_why_it_is_not_known(
+    data: Json, withheld: tuple[str, ...], path: str, optional: bool, expected: list[str]
+) -> None:
+    found = [
+        value if isinstance(value, str) else value.reason
+        for value in aws._values_at(data, frozenset(withheld), path, optional)
+    ]
+    assert found == expected

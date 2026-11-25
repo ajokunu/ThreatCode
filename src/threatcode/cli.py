@@ -1272,12 +1272,19 @@ Exit codes:
      credentials from the environment, a container or the
      instance, a path inside git, an existing file, a missing
      aws extra) or for the root user; nothing was written
-  {EXIT_INCOMPLETE_SCAN}  the snapshot was written and is incomplete: a call was
-     denied, throttled, failed or truncated, or not made because
-     what it would carry could not be sent safely (a bucket of
-     an unknown Region, a name the call may not carry); each is
-     named on stderr, and a scan of the file reports it as not
-     evaluated
+  {EXIT_INCOMPLETE_SCAN}  the snapshot was written and is incomplete, exactly when a
+     scan of it lists something as not collected: a call was denied, throttled, failed or cut
+     short at a cap; a call was not made because what it would
+     carry could not be sent safely (a bucket of an unknown
+     Region or of another partition, a value the call may not
+     carry, an ARN of another account, Region or partition, a
+     redirect or a request botocore would send after it), or not
+     known (no endpoint names the runtime's version, a value of
+     an earlier answer was withheld or missing); AWS answered a
+     value the analysis needs in a form the collector withholds;
+     or the account holds more resources than one scan takes.
+     Each is named on stderr, and a scan of the file reports it
+     as not evaluated
 """
 
 
@@ -1356,8 +1363,8 @@ def agentcore_snapshot(
     click.echo(f"Wrote {result.path} ({result.calls} calls, account ids {ids}).", err=True)
     if not result.complete:
         click.echo(
-            f"The snapshot is incomplete: {len(result.gaps)} calls were not answered in "
-            f"full or not made, so the exit code is {EXIT_INCOMPLETE_SCAN}:",
+            f"The snapshot is incomplete, as a scan of it will be ({len(result.gaps)} "
+            f"gaps), so the exit code is {EXIT_INCOMPLETE_SCAN}:",
             err=True,
         )
         for line in result.gaps:

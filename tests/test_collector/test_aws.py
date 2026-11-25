@@ -1388,17 +1388,19 @@ class TestCollection:
 
         caplog.set_level(logging.DEBUG)
         boto = aws.require_extra()
-        session = aws.open_session(settings(out_dir), boto)
-        run_ = aws._Run(session, settings(out_dir), boto, lambda line: None)
-        run_.scope = SCOPE
-        client = run_._client("lambda")
-        transport = Transport(answer=answer)
-        client._endpoint.http_session = transport
-        made = run_.call(
-            "lambda",
-            "GetFunctionConfiguration",
-            FunctionName=f"arn:aws:lambda:{REGION}:{ACCOUNT}:function:tool-fn",
-        )
+        # As take_snapshot does for the whole run
+        with aws.quiet_loggers():
+            session = aws.open_session(settings(out_dir), boto)
+            run_ = aws._Run(session, settings(out_dir), boto, lambda line: None)
+            run_.scope = SCOPE
+            client = run_._client("lambda")
+            transport = Transport(answer=answer)
+            client._endpoint.http_session = transport
+            made = run_.call(
+                "lambda",
+                "GetFunctionConfiguration",
+                FunctionName=f"arn:aws:lambda:{REGION}:{ACCOUNT}:function:tool-fn",
+            )
         assert transport.sent == [
             f"https://lambda.{REGION}.amazonaws.com/2015-03-31/functions/"
             f"arn%3Aaws%3Alambda%3A{REGION}%3A{ACCOUNT}%3Afunction%3Atool-fn/configuration"
@@ -1670,11 +1672,14 @@ class TestCollection:
     ) -> None:
         require_botocore()
         # AWS's model allows an ARN only; a name is no ARN, so the kept answer withholds
-        # it, and nothing names a function to read
+        # it, and the read of the function is a call not made with that reason (W-2)
         result, stubs, _ = run(monkeypatch, out_dir, self.target_naming("tool-fn"))
         stubs.assert_done()
         assert "lambda" not in stubs.clients
-        assert by_operation(result.path, "GetFunctionConfiguration") == []
+        assert by_operation(result.path, "GetFunctionConfiguration") == [
+            {"outcome": "not_made", "reason": "value_withheld"}
+        ]
+        assert result.exit_code == aws.EXIT_INCOMPLETE
         (target,) = by_operation(result.path, "GetGatewayTarget")
         assert target["pages"][0]["withheld"] == ["targetConfiguration.mcp.lambda.lambdaArn"]
 

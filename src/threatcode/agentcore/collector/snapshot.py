@@ -28,14 +28,24 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Annotated, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from threatcode.agentcore.collector.allowlist import (
     SCOPE_REFUSALS,
     AllowlistError,
+    Matching,
     OperationSpec,
     Scope,
     needed_withheld,
+    shown,
     spec_for,
 )
 from threatcode.agentcore.collector.redact import (
@@ -154,6 +164,8 @@ NotMadeReason = Literal[
     "another_region",
     "follow_up_refused",
     "version_unknown",
+    "value_withheld",
+    "value_missing",
 ]
 """Why the collector did not make a call it would have made:
 
@@ -171,10 +183,17 @@ NotMadeReason = Literal[
 - ``version_unknown``: the version of a runtime that GetAgentRuntime must carry is not
   known, because no endpoint of the runtime names one, and an invoke without a qualifier
   goes to the runtime's default endpoint, so the collector cannot know which version is
-  served. The call holds the runtime's id and no version (``check_not_made``).
+  served. The call holds the runtime's id and no version (``check_not_made``);
+- ``value_withheld``: a value of an earlier answer that the call would carry was withheld
+  by redaction, or a list or a structure on the way to it was (``allowlist.FOLLOW_UPS``);
+- ``value_missing``: an item of an earlier answer does not hold the value the call would
+  carry. For both, the call holds the parameters that are known and not the one that is
+  not (``check_not_made``).
 """
 NOT_MADE_REASONS: Final[tuple[str, ...]] = typing.get_args(NotMadeReason)
 VERSION_UNKNOWN: Final = "version_unknown"
+VALUE_NOT_KNOWN: Final = frozenset({"value_withheld", "value_missing"})
+"""The reasons of a call not made because a value it would carry is not known."""
 
 _NOT_KNOWN: Final[Mapping[str, tuple[str, str, str]]] = MappingProxyType(
     {VERSION_UNKNOWN: ("bedrock-agentcore-control", "GetAgentRuntime", "agentRuntimeVersion")}
@@ -190,6 +209,8 @@ def check_not_made(spec: OperationSpec, reason: str, parameters: Mapping[str, ob
     - ``parameter_refused``: none, since the value that does not fit is not written;
     - a reason that a value is not known (``version_unknown``): only for its operation,
       with every parameter the spec requires but that one, which is not there;
+    - ``value_withheld`` or ``value_missing``: the parameters that are known, which fit the
+      spec, and at least one parameter the spec requires that is not there;
     - any other reason: the parameters the call would have carried, which fit the spec
       as for a call that is made.
     """
@@ -199,6 +220,18 @@ def check_not_made(spec: OperationSpec, reason: str, parameters: Mapping[str, ob
             raise AllowlistError(
                 f"{where}: a call not made for a parameter it could not carry holds no parameters"
             )
+        return
+    if reason in VALUE_NOT_KNOWN:
+        missing = frozenset(
+            name
+            for name, rule in spec.parameters.items()
+            if isinstance(rule, Matching) and rule.required and name not in parameters
+        )
+        if not missing:
+            raise AllowlistError(
+                f"{where}: a call not made for a value not known lacks the parameter it names"
+            )
+        spec.check_parameters(parameters, without=missing)
         return
     not_known = _NOT_KNOWN.get(reason)
     if not_known is None:
@@ -296,6 +329,14 @@ class Snapshot(BaseModel):
     version: Literal[1]
     source: Source
     calls: tuple[Call, ...]
+
+    @field_validator("version", mode="before")
+    @classmethod
+    def _a_number(cls, value: object) -> object:
+        """A ``Literal[1]`` takes ``true`` and ``1.0`` too, which equal 1 in Python."""
+        if type(value) is not int:
+            raise ValueError("the version is a whole number")
+        return value
 
     @model_validator(mode="after")
     def _within_the_scope_of_the_run(self) -> Snapshot:
@@ -414,13 +455,15 @@ def load_snapshot(raw: bytes) -> Snapshot:
         raise SnapshotError(f"the snapshot file is not UTF-8 JSON ({type(exc).__name__})") from None
     if not isinstance(decoded, dict):
         raise SnapshotError("the snapshot file does not hold a JSON object")
-    if decoded.get("format") != FORMAT or decoded.get("version") != VERSION:
+    version = decoded.get("version")
+    if decoded.get("format") != FORMAT or type(version) is not int or version != VERSION:
+        # ``type`` and not ``==``: in Python ``True == 1`` and ``1.0 == 1``
         raise SnapshotError(f"not a {FORMAT} file of version {VERSION}")
     try:
         return Snapshot.model_validate_json(bytes(raw))
     except ValidationError as exc:
         problems = "; ".join(
-            f"{'.'.join(str(part) for part in error['loc'])}: {error['type']}"
+            f"{shown('.'.join(str(part) for part in error['loc']))}: {error['type']}"
             + (f" ({error['msg']})" if error["type"] == "value_error" else "")
             for error in exc.errors(include_input=False, include_url=False)[:10]
         )
