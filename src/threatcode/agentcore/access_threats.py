@@ -43,6 +43,7 @@ from threatcode.models.report import (
 from threatcode.models.threat import (
     NO_TARGET,
     ROLE_NOT_EVALUABLE_RULE_ID,
+    AssumptionKind,
     AttackPath,
     GrantEvidence,
     HopKind,
@@ -186,11 +187,23 @@ def _path_threat(
         assumptions.extend(hop.assumptions)
         for entry in hop.evidence:
             assumptions.extend(entry.assumptions)
-    whose = "" if kinds.get(path.entry) is EntryKind.GATEWAY else ", which is not its own"
+    # Whose the target is: not the agent's own, or not known, where a value of the agent
+    # equals an identifier of the target and another resource could carry the same text
+    # (``Ownership.undetermined``), which an assumption of the last hop then says
+    undetermined = any(
+        assumption.kind is AssumptionKind.NOT_OWN for assumption in path.hops[-1].assumptions
+    )
+    if kinds.get(path.entry) is EntryKind.GATEWAY:
+        whose = ""
+    elif undetermined:
+        whose = ", which may not be its own"
+    else:
+        whose = ", which is not its own"
     description = (
         f"{start} Whoever controls it can use {path.capability} on {path.target}{whose}."
         f"{_summary(metadata)} Hops: {' '.join(steps)}{_conditions(assumptions)}"
     )
+    reaches = "may not be its own" if undetermined else "is not its own"
     techniques, tactics = _mitre(metadata)
     metadata.update(
         {
@@ -201,7 +214,7 @@ def _path_threat(
     )
     return Threat(
         id=path_threat_id(rule_id, path.entry, path.target, path.capability),
-        title=f"Agent reaches a resource that is not its own ({path.capability})",
+        title=f"Agent reaches a resource that {reaches} ({path.capability})",
         description=description,
         stride_category=_stride(metadata, path.hops[-1].kind),
         severity=path_severity(base, certainty),

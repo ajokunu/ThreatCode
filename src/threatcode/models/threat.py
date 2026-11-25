@@ -259,6 +259,10 @@ class AssumptionKind(str, Enum):
     # the gateway and not with its role: the role bounds what a tool can do, and the
     # reach holds where a tool makes the request for its caller.
     GATEWAY_TOOL = "gateway_tool"
+    # A value of the entry's configuration equals an identifier of the target, and another
+    # resource could carry the same text: whether the target is the entry's own cannot be
+    # told, and it is taken not to be. The subject is the address of the target.
+    NOT_OWN = "not_own"
 
 
 @dataclass(frozen=True)

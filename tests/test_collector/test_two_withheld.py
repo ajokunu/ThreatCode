@@ -9,7 +9,10 @@ The rule is the same as for one value, and so are the assertions:
 (b) no finding of the complete snapshot is gone unless the scan names, as not collected,
     what was withheld or the read that was not made because of it, and the collection is
     incomplete;
-(c) no unknown value of the parsed snapshot carries a plan's reason.
+(c) no unknown value of the parsed snapshot carries a plan's reason;
+(d) no finding is gained but those whose rules ``test_follow_ups.GAINS`` and ``DEFECTS``
+    list for one of the two positions, and none of the complete snapshot's is surer or
+    more severe (``test_follow_ups.hold_to_the_lists``, which holds (b) as well).
 
 The pairs are every source of the table ``FOLLOW_UPS`` that a case holds, with every other
 kept value of the same operation in the same case (an unordered pair is tried once),
@@ -34,18 +37,21 @@ from tests.test_collector import test_follow_ups as follow_ups
 from tests.test_collector.test_aws import home  # noqa: F401 - fixture, used by name
 from tests.test_collector.test_follow_ups import (
     SUBJECTS,
+    Gain,
     Position,
+    Run,
     Unfit,
     aws_redact,
     baseline,
     certain,
     collect,
-    findings,
     gaps,
+    hold_to_the_lists,
     scan,
 )
 from tests.test_collector.test_withheld import _first_at, _positions, unknowns
 from threatcode.agentcore.collector.allowlist import FOLLOW_UPS, LeafKind, leaf_paths
+from threatcode.agentcore.collector.redact import RedactedAnswer
 from threatcode.ir.values import UnknownReason
 
 pytestmark = pytest.mark.usefixtures("home")
@@ -65,7 +71,10 @@ class WithholdAll:
     positions: tuple[Position, ...]
     done: dict[str, str] = field(default_factory=dict)
 
-    def __call__(self, spec: Any, answer: Any, **kwargs: Any) -> Any:
+    def not_withheld(self) -> tuple[Position, ...]:
+        return tuple(position for position in self.positions if position.path not in self.done)
+
+    def __call__(self, spec: Any, answer: Any, **kwargs: Any) -> RedactedAnswer:
         for position in self.positions:
             if position.path in self.done or spec.key != (position.service, position.operation):
                 continue
@@ -115,6 +124,37 @@ def pairs() -> list[tuple[Position, Position]]:
 
 PAIRS = pairs()
 
+# The positions of a pair that ``test_follow_ups`` does not try one at a time, because it
+# tries each keep path in the first case that holds it, and whose withholding alone adds
+# a finding: each is held to its entry alone as well
+# (``test_a_value_of_a_pair_withheld_alone_gains_what_its_list_says``), and a pair gains
+# nothing that neither of its values gains alone.
+ELSEWHERE_GAINS: dict[str, Gain] = {
+    **{
+        f"{case}:ListSecrets:{path}": follow_ups._SECRET_BY_ARN
+        for case in ("shared_wildcard_role", "lambda_target_modify")
+        for path in ("SecretList", "SecretList[]", "SecretList[].ARN", "SecretList[].Name")
+    },
+    "lambda_target_modify:GetGateway:authorizerType": Gain(
+        "the inbound auth of the gateway is not collected: the gateway is taken to accept "
+        "anyone, conditional on that, with a gap that names authorizerType",
+        frozenset({"AGENTCORE_PATH_GATEWAY_INVOKE"}),
+    ),
+}
+"""Reviewed, as ``test_follow_ups.GAINS``."""
+
+ELSEWHERE_DEFECTS: dict[str, Gain] = {
+    **{
+        f"{case}:ListAgentRuntimes:agentRuntimes[].agentRuntimeArn": follow_ups._ZONE
+        for case in ("shared_wildcard_role", "lambda_target_modify", "resource_policy_deny")
+    },
+    "lambda_target_modify:GetGateway:gatewayArn": follow_ups._ZONE,
+}
+"""The same defect as ``test_follow_ups.DEFECTS`` names for the zones, in other cases;
+held exactly, so that the test fails once it is fixed and the entry is to be removed."""
+
+ELSEWHERE: dict[str, Gain] = {**ELSEWHERE_GAINS, **ELSEWHERE_DEFECTS}
+
 
 def name_of(pair: tuple[Position, Position]) -> str:
     first, second = pair
@@ -133,15 +173,9 @@ def directories(tmp_path: Path) -> tuple[Path, Path]:
 
 def collect_two(
     monkeypatch: pytest.MonkeyPatch, out: Path, case: str, positions: tuple[Position, ...]
-) -> Any:
+) -> Run:
     """``test_follow_ups.collect`` with every position withheld, not the first only."""
-    withhold = WithholdAll(positions)
-    # ``collect`` makes its own withholding of the one position it is given; it is given
-    # none, and the one it makes is this one
-    monkeypatch.setattr(follow_ups, "Withhold", lambda position: withhold)
-    run = collect(monkeypatch, out, case, None)
-    assert set(withhold.done) == {position.path for position in positions}, withhold.done
-    return run
+    return collect(monkeypatch, out, case, None, WithholdAll(positions))
 
 
 def check(
@@ -149,19 +183,18 @@ def check(
     directories: tuple[Path, Path],
     case: str,
     positions: tuple[Position, ...],
-) -> Any:
+) -> Run:
     out, scans = directories
-    before, before_certain, before_gaps = baseline(monkeypatch, out, scans, case)
+    _, before_certain, before_gaps = baseline(monkeypatch, out, scans, case)
     run = collect_two(monkeypatch, out, case, positions)
     report, parsed = scan(run.raw, scans)
     # (a) the collection and the scan agree
     assert run.complete is not report.incomplete, (run.complete, report.incomplete)
-    # (b) a finding gone is a finding the scan says it could not evaluate
-    lost = before - findings(report)
+    # (b) a finding gone is a finding the scan says it could not evaluate, and (d) none
+    # is gained beyond what the lists name for one of the positions, and none is surer
+    # or more severe
+    hold_to_the_lists(run, report, case, positions, exact=False, also=ELSEWHERE)
     added = gaps(report) - before_gaps
-    if lost:
-        assert not run.complete, sorted(lost)
-        assert added, sorted(lost)
     if not run.complete:
         assert added, "an incomplete collection whose scan names nothing new"
         assert any(line for line in run.said if "withheld" in line or "not made" in line)
@@ -241,3 +274,49 @@ def test_two_gateway_targets_that_name_one_function_withheld_in_one(
     reads = [call["result"] for call in written if call["operation"] == "GetFunctionConfiguration"]
     assert sorted(result["outcome"] for result in reads) == ["not_made", "ok"]
     assert {"outcome": "not_made", "reason": "value_withheld"} in reads
+
+
+def _elsewhere() -> list[Position]:
+    by_name = {position.name: position for pair in PAIRS for position in pair}
+    return [by_name[name] for name in sorted(ELSEWHERE)]
+
+
+@pytest.mark.parametrize("position", _elsewhere(), ids=lambda position: position.name)
+def test_a_value_of_a_pair_withheld_alone_gains_what_its_list_says(
+    monkeypatch: pytest.MonkeyPatch, directories: tuple[Path, Path], position: Position
+) -> None:
+    """Each position of ``ELSEWHERE``, withheld alone in its case, gains exactly the rules
+    its entry names, with a gap."""
+    out, scans = directories
+    baseline(monkeypatch, out, scans, position.case)
+    run = collect(monkeypatch, out, position.case, position)
+    report, _ = scan(run.raw, scans)
+    assert run.complete is not report.incomplete
+    assert not run.complete
+    hold_to_the_lists(run, report, position.case, (position,), exact=True, also=ELSEWHERE)
+
+
+def test_every_position_listed_elsewhere_is_one_the_single_test_does_not_try() -> None:
+    tried = {position.name for position in follow_ups.POSITIONS}
+    assert len(_elsewhere()) == len(ELSEWHERE)
+    assert not tried & set(ELSEWHERE)
+
+
+def test_a_position_that_no_answer_holds_fails_the_collection(
+    monkeypatch: pytest.MonkeyPatch, directories: tuple[Path, Path]
+) -> None:
+    """``collect`` holds that every position it was given was withheld."""
+    out, _ = directories
+    (first, _) = PAIRS[0]
+    absent = Position(first.case, first.service, first.operation, "no.such.value")
+    with pytest.raises(AssertionError, match="no.such.value"):
+        collect(monkeypatch, out, first.case, None, WithholdAll((first, absent)))
+
+
+def test_a_position_and_a_withholding_together_are_refused(
+    monkeypatch: pytest.MonkeyPatch, directories: tuple[Path, Path]
+) -> None:
+    out, _ = directories
+    (first, _) = PAIRS[0]
+    with pytest.raises(ValueError, match="not both"):
+        collect(monkeypatch, out, first.case, first, WithholdAll((first,)))

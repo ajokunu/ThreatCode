@@ -319,7 +319,7 @@ from threatcode.iam.roles import (
     deployment_partition,
     policy_value,
 )
-from threatcode.ir.values import Choice, NodeAttribute, Scalar, Value
+from threatcode.ir.values import Choice, NodeAttribute, PseudoParameter, Scalar, Unknown, Value
 from threatcode.models.report import (
     AgentBlastRadius,
     EntryKind,
@@ -863,6 +863,13 @@ class Ownership:
     variable what of the node its value equals: its name, its id or its ARN
     (``OwnNamedBy.holds``). A node the entry's properties refer to has no entry,
     whatever else names it.
+
+    ``undetermined`` holds, for each node that is not the entry's own although a value of
+    its configuration equals the node's name, id or ARN, because another node could
+    carry the same text (``StatedNames.matched_with``), the assumption under which it is
+    taken not to be the entry's own (``AssumptionKind.NOT_OWN``). Whose it is cannot be
+    told, so what the entry can do to it is reported, as to a node that is not its own,
+    at conditional certainty at most and under that assumption (``doubt``).
     """
 
     nodes: frozenset[str]
@@ -870,6 +877,11 @@ class Ownership:
     named_by: Mapping[str, tuple[OwnNamedBy, ...]] = field(
         default_factory=lambda: MappingProxyType({})
     )
+    undetermined: Mapping[str, PathAssumption] = field(default_factory=lambda: MappingProxyType({}))
+
+    def __post_init__(self) -> None:
+        if not self.nodes.isdisjoint(self.undetermined):
+            raise ValueError("a node that is the entry's own is not of undetermined owner")
 
     def owns(self, target: Target) -> bool:
         """Whether a target is the entry's own.
@@ -894,6 +906,13 @@ class Ownership:
         if target.kind is TargetKind.NODE:
             return self.named_by.get(target.address, ())
         return _CONTAINER_URI if self.owns(target) else ()
+
+    def doubt(self, target: Target) -> PathAssumption | None:
+        """The assumption under which a target that is not the entry's own is taken not to
+        be (``undetermined``); None for every other target, own or not."""
+        if target.kind is not TargetKind.NODE:
+            return None
+        return self.undetermined.get(target.address)
 
 
 def name_could_be(form: PolicyValue, text: str) -> bool:
@@ -1125,13 +1144,19 @@ class OpenNames:
         ``besides`` is the address of a node whose own name does not count: a node is
         never a rival to its own match. A name of no node in particular always counts.
         """
-        if any(owner != besides or not owner for owner in self._anything):
-            return True
-        return any(
-            name_could_be(form, text)
-            for form, owner in self.owned_candidates(text)
-            if owner != besides or not owner
-        )
+        return self.rival(text, besides) is not None
+
+    def rival(self, text: str, besides: str | None = None) -> str | None:
+        """The node of the first of the names that could be ``text``, other than the node
+        at ``besides`` (``could_be``): empty for a name of no node in particular, and None
+        where none could be."""
+        for owner in self._anything:
+            if owner != besides or not owner:
+                return owner
+        for form, owner in self.owned_candidates(text):
+            if (owner != besides or not owner) and name_could_be(form, text):
+                return owner
+        return None
 
 
 class StatedNames:
@@ -1158,9 +1183,10 @@ class StatedNames:
     compared only with the names whose piece it holds.
     """
 
-    __slots__ = ("_asked", "_open", "by_identifier", "by_name", "repositories")
+    __slots__ = ("_asked", "_graph", "_open", "by_identifier", "by_name", "repositories")
 
     def __init__(self, graph: InfraGraph) -> None:
+        self._graph = graph
         by_name: dict[str, dict[str, list[str]]] = {}
         by_identifier: dict[str, dict[str, dict[str, OwnNamedWith]]] = {}
         repositories: dict[tuple[str, ...], list[tuple[str, str, adapters.ImageRepository]]] = {}
@@ -1260,6 +1286,20 @@ class StatedNames:
             return False
         return self.could_be_named(kind, text, matched)
 
+    def rival_of(self, kind: str, text: str, matched: str) -> str:
+        """Which node of ``kind`` other than ``matched`` could have ``text`` as its name,
+        and why, as a clause of ``not_own_assumption``; for a match that ``rivalled``
+        holds rivalled."""
+        names = self._open.get(kind)
+        owner = names.rival(text, matched) if names is not None else None
+        node = self._graph.nodes.get(owner) if owner else None
+        if node is None:
+            return (
+                "a resource of the same kind whose name the input does not state could "
+                "have that text as its name"
+            )
+        return f"{owner} could have that text as its name, {_why_not_stated(node)}"
+
     def named(self, text: str) -> tuple[str, ...]:
         """The nodes a whole value names (``named_with``), without what it names them by."""
         return tuple(address for address, _ in self.named_with(text))
@@ -1285,42 +1325,81 @@ class StatedNames:
         and an ARN of another account or Region, are other texts. Empty for a value that
         names no resource (``access_adapters.can_name_a_resource``).
         """
+        return tuple(
+            (address, what) for address, what, rival in self.matched_with(text) if rival is None
+        )
+
+    def matched_with(self, text: str) -> tuple[tuple[str, OwnNamedWith, str | None], ...]:
+        """Every node whose stated name, id or ARN a whole value equals, each with what of
+        it the value equals, and with None where the value names it (``named_with``).
+
+        Where the value does not name it because another node of the kind states the same
+        text, or could have it as its name (``rivalled``), the third is the clause that
+        says which node and why, for ``not_own_assumption``: whose node the value means
+        cannot be told. Empty for a value that names no resource.
+        """
         if not adapters.can_name_a_resource(text):
             return ()
         by_name = self.by_name.get(text, {})
         by_identifier = self.by_identifier.get(text, {})
-        found: list[tuple[str, OwnNamedWith]] = []
+        found: list[tuple[str, OwnNamedWith, str | None]] = []
         for kind in sorted(set(by_name) | set(by_identifier)):
             named = by_name.get(kind, [])
             identified = by_identifier.get(kind, {})
-            if len(set(named) | set(identified)) != 1 or len(named) > 1:
+            stated = {
+                **{address: OwnNamedWith.NAME for address in named},
+                **{address: what for address, what in identified.items() if address not in named},
+            }
+            if len(stated) > 1:
+                # Two nodes of one kind state the same text: the value names neither
+                for address, what in stated.items():
+                    other, holds = next(
+                        (other, holds) for other, holds in stated.items() if other != address
+                    )
+                    rival = f"{other} states the same text as its {_HOLDS_WORD[holds]}"
+                    found.append((address, what, rival))
                 continue
-            if named:
-                address, what = named[0], OwnNamedWith.NAME
-            else:
-                ((address, what),) = identified.items()
+            ((address, what),) = stated.items()
             if self.rivalled(kind, text, address, what):
+                found.append((address, what, self.rival_of(kind, text, address)))
                 continue
-            found.append((address, what))
+            found.append((address, what, None))
         return tuple(found)
 
     def pulled(self, image: adapters.ImageRepository) -> str | None:
         """The one repository of the input an image names; None for none or several, and
         None where another repository of the input could have its name. None as well for
         a repository name over the length cap, which no repository has."""
+        found = self.pulled_with(image)
+        return found[0][0] if len(found) == 1 and found[0][1] is None else None
+
+    def pulled_with(self, image: adapters.ImageRepository) -> tuple[tuple[str, str | None], ...]:
+        """Every repository of the input whose name an image's repository part is, each
+        with None where the image names it (``pulled``), and otherwise the clause that
+        says which other repository could be the one it means, and why
+        (``matched_with``). Empty for a repository name over the length cap."""
         if len("".join(image.repository)) > MAX_PATTERN_LENGTH:
-            return None
+            return ()
         found = [
             (address, kind, repository)
             for address, kind, repository in self.repositories.get(image.repository, ())
             if image.is_named_by(repository)
         ]
-        if len(found) != 1:
-            return None
+        if len(found) > 1:
+            return tuple(
+                (
+                    address,
+                    f"{next(other for other, _, _ in found if other != address)} has the same name",
+                )
+                for address, _, _ in found
+            )
+        if not found:
+            return ()
         address, kind, repository = found[0]
-        if self.rivalled(kind, "".join(repository.repository), address, OwnNamedWith.NAME):
-            return None
-        return address
+        text = "".join(repository.repository)
+        if self.rivalled(kind, text, address, OwnNamedWith.NAME):
+            return ((address, self.rival_of(kind, text, address)),)
+        return ((address, None),)
 
 
 def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = None) -> Ownership:
@@ -1348,15 +1427,23 @@ def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = 
     if names is None:
         names = StatedNames(graph)
     reasons: dict[str, list[OwnNamedBy]] = {}
+    # The nodes a value equals an identifier of and does not name: by what, and the rival
+    doubts: dict[str, dict[OwnNamedBy, str]] = {}
     for text, variables in texts.items():
-        for address, what in names.named_with(text):
-            reasons.setdefault(address, []).extend(
+        for address, what, rival in names.matched_with(text):
+            named = [
                 OwnNamedBy(OwnNamedByKind.ENVIRONMENT_VARIABLE, name, what) for name in variables
-            )
+            ]
+            if rival is None:
+                reasons.setdefault(address, []).extend(named)
+            else:
+                doubts.setdefault(address, {}).update(dict.fromkeys(named, rival))
     for image in images:
-        pulled = names.pulled(image)
-        if pulled is not None:
-            reasons.setdefault(pulled, []).extend(_CONTAINER_URI)
+        for address, rival in names.pulled_with(image):
+            if rival is None:
+                reasons.setdefault(address, []).extend(_CONTAINER_URI)
+            else:
+                doubts.setdefault(address, {}).update(dict.fromkeys(_CONTAINER_URI, rival))
     reasons = {
         address: found
         for address, found in reasons.items()
@@ -1365,7 +1452,77 @@ def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = 
     named_by = MappingProxyType(
         {address: tuple(dict.fromkeys(found)) for address, found in sorted(reasons.items())}
     )
-    return Ownership(frozenset(own | set(named_by)), images, named_by)
+    nodes = frozenset(own | set(named_by))
+    # A node that a value names, or that the entry refers to, is its own, whatever
+    # another value leaves open
+    undetermined = MappingProxyType(
+        {
+            address: not_own_assumption(entry.address, address, found)
+            for address, found in sorted(doubts.items())
+            if address not in nodes
+        }
+    )
+    return Ownership(nodes, images, named_by, undetermined)
+
+
+# What of a node a value equals, in words (``OwnNamedWith``)
+_HOLDS_WORD: Final[Mapping[OwnNamedWith, str]] = {
+    OwnNamedWith.NAME: "name",
+    OwnNamedWith.ID: "id",
+    OwnNamedWith.ARN: "ARN",
+}
+
+
+def _why_not_stated(node: InfraNode) -> str:
+    """Why the input does not state the name of a node, as a clause that starts with
+    ``which``: the first part of its name that is not text, or that none is set."""
+    values = [value for value in adapters.name_values_of(node) or () if value is not None]
+    if not values:
+        return "which the input does not set, so AWS makes one when it creates the resource"
+    pending: list[Value | None] = list(values)
+    while pending:
+        value = pending.pop(0)
+        if isinstance(value, Choice):
+            return "which is one of several, chosen when the input is deployed"
+        if not isinstance(value, Scalar):
+            return "which the input does not state as text"
+        for segment in value.segments:
+            if isinstance(segment, Unknown):
+                return f"which is not known ({segment.explanation})"
+            if isinstance(segment, PseudoParameter):
+                return f"which holds {segment.name}, set when the stack is deployed"
+            if isinstance(segment, NodeAttribute):
+                return f"which is read from {segment.address}, and the input does not state it"
+    return "which the input does not state as text"
+
+
+def not_own_assumption(entry: str, target: str, found: Mapping[OwnNamedBy, str]) -> PathAssumption:
+    """The assumption under which a node that a value of an entry equals an identifier
+    of, and does not name, is taken not to be the entry's own (``Ownership.undetermined``).
+
+    One sentence: which values of the entry hold which identifier of the node, which
+    other node could carry the same text and why (``found``, by value, as
+    ``StatedNames.matched_with`` gives it), and that whose it is cannot be told.
+    """
+    held = []
+    for named in found:
+        if named.by is OwnNamedByKind.CONTAINER_URI:
+            held.append(f"the container URI of {entry} pulls from {target}")
+        else:
+            held.append(
+                f"the environment variable {named.name} of {entry} holds the "
+                f"{_HOLDS_WORD[named.holds]} of {target}"
+            )
+    rivals = " and ".join(dict.fromkeys(found.values()))
+    text = (
+        f"{_first_upper(' and '.join(held))}, and {rivals}, so whether {target} is the "
+        "agent's own cannot be told, and it is taken not to be."
+    )
+    return PathAssumption(AssumptionKind.NOT_OWN, target, text)
+
+
+def _first_upper(text: str) -> str:
+    return text[:1].upper() + text[1:]
 
 
 def own_targets(

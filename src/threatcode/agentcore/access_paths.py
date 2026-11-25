@@ -157,9 +157,26 @@ class _Candidate:
     ``key`` is the order key of the path that ends in it. One is made for everything a
     role holds, for every entry that acts with the role, so it is a plain object with
     slots and the certainties are worked out by rank where it is made.
+
+    ``doubt`` is the assumption under which a target whose owner cannot be told is
+    taken not to be the entry's own (``Ownership.doubt``), and None otherwise. It bounds
+    the path that ends in the target and the hop it ends with, which are conditional at
+    most: ``hop_certainty`` and ``path_certainty`` are so bounded, and ``through`` is the
+    certainty of the hop without it, which a path that goes on from the target has, for
+    what lies beyond it does not rest on whose the target is.
     """
 
-    __slots__ = ("held", "hop_certainty", "hops", "key", "own", "path_certainty", "state")
+    __slots__ = (
+        "doubt",
+        "held",
+        "hop_certainty",
+        "hops",
+        "key",
+        "own",
+        "path_certainty",
+        "state",
+        "through",
+    )
 
     def __init__(
         self,
@@ -170,6 +187,8 @@ class _Candidate:
         path_certainty: ReachCertainty,
         own: bool,
         hops: int,
+        doubt: PathAssumption | None = None,
+        through: ReachCertainty | None = None,
     ) -> None:
         self.key = key
         self.held = held
@@ -178,6 +197,8 @@ class _Candidate:
         self.path_certainty = path_certainty
         self.own = own
         self.hops = hops
+        self.doubt = doubt
+        self.through = hop_certainty if through is None else through
 
     @property
     def row(self) -> tuple[str, str, str]:
@@ -378,10 +399,18 @@ _PART_SEPARATOR: Final = "; "
 
 
 def _unresolved_gap(unresolved: UnresolvedRole) -> NotEvaluable:
-    """The gap of a resource that runs as a role the graph cannot name."""
+    """The gap of a resource that runs as a role the graph cannot name.
+
+    For a role property a read of the account did not return, the detail says only
+    that: why it was not collected is the sentence of the resource's own gap, which the
+    snapshot states for every value it did not collect and with which this one merges
+    (``merge_gaps``), and each sentence of a gap is said once.
+    """
     attribute = ".".join(str(part) for part in unresolved.attribute)
     detail = f"the role is named by {attribute}" if attribute else "the role cannot be named"
-    if unresolved.text:
+    if unresolved.reason is NotEvaluableReason.NOT_COLLECTED:
+        detail += ", which was not collected"
+    elif unresolved.text:
         detail += f" as {unresolved.text}"
     if unresolved.candidates:
         detail += f"; it may be one of {', '.join(unresolved.candidates)}"
@@ -620,21 +649,27 @@ class _Walker:
         radius = AgentBlastRadius(entry.address, entry.kind, truncated=True, not_evaluable=(gap,))
         return _EntryResult(radius, gaps=[gap])
 
-    def _hop(self, entry: EntryPoint, candidate: _Candidate) -> PathHop:
-        """The hop of a candidate, with everything its certainty rests on."""
+    def _hop(self, entry: EntryPoint, candidate: _Candidate, *, last: bool = True) -> PathHop:
+        """The hop of a candidate, with everything its certainty rests on.
+
+        ``last`` for the hop a path ends with, which whose the target is bounds
+        (``_Candidate.doubt``); not for one that a path goes on from."""
         state, held = candidate.state, candidate.held
+        certainty = candidate.hop_certainty if last else candidate.through
         assumptions: list[PathAssumption] = []
-        if candidate.hop_certainty is not ReachCertainty.DEFINITE:
+        if certainty is not ReachCertainty.DEFINITE:
             if not state.prefix:
                 assumptions.extend(entry.assumptions)
             assumptions.extend(state.assumptions)
             assumptions.extend(held.assumptions)
+            if last and candidate.doubt is not None:
+                assumptions.append(candidate.doubt)
         return PathHop(
             source=state.source,
             destination=held.target.address,
             kind=held.capability.hop,
             capability=held.capability.id,
-            certainty=candidate.hop_certainty,
+            certainty=certainty,
             evidence=held.evidence,
             assumptions=tuple(dict.fromkeys(assumptions)),
             set_aside=held.set_aside,
@@ -740,6 +775,9 @@ class _Walker:
                 is_own = own.owns(held.target)
                 if is_own:
                     own_named_by[target] = own.reason(held.target)
+                # A target whose owner cannot be told is taken not to be the entry's own,
+                # under an assumption that bounds what ends in it at conditional
+                doubt = None if is_own else own.doubt(held.target)
                 only_own, only_others = self._whose(held)
                 if (only_own and not is_own) or (only_others and is_own):
                     continue
@@ -774,6 +812,9 @@ class _Walker:
                             f"whether {entry.address} may use {held.capability.id} on {target}, "
                             "which is reported as conditional"
                         )
+                through_rank = min(held_rank, hop_limit)
+                if doubt is not None:
+                    held_rank = min(held_rank, _rank(ReachCertainty.CONDITIONAL))
                 path_rank = min(held_rank, path_limit)
                 key = (
                     -path_rank,
@@ -791,6 +832,8 @@ class _Walker:
                     _BY_RANK[path_rank],
                     is_own,
                     depth + 1,
+                    doubt,
+                    _BY_RANK[through_rank],
                 )
                 candidates.append(candidate)
                 if held.capability.hop is not HopKind.ASSUME:
@@ -802,7 +845,7 @@ class _Walker:
                 if depth + 1 > MAX_ASSUME_DEPTH:
                     cut.update(role.address for role, _, _ in gained)
                     continue
-                prefix = (*state.prefix, self._hop(entry, candidate))
+                prefix = (*state.prefix, self._hop(entry, candidate, last=False))
                 for role, certainty, assumptions in gained:
                     if role.address not in settled:
                         # A hop that gains the role itself is made by the role it starts
