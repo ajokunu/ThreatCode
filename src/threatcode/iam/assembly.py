@@ -1350,14 +1350,16 @@ class _Assembler:
                 )
             if named.links:
                 continue
-            reason = (
-                NotEvaluableReason.ROLE_NOT_IN_INPUT
-                if named.outside
-                else NotEvaluableReason.ROLE_REFERENCE_UNKNOWN
-            )
             # A value a read of the account did not return is said as such, never as
-            # the placeholder of an unknown value
+            # the placeholder of an unknown value, and is filed as not collected: the
+            # input holds the resource, and collecting it again closes the gap
             missing = self.not_collected(node.id, path)
+            if missing:
+                reason = NotEvaluableReason.NOT_COLLECTED
+            elif named.outside:
+                reason = NotEvaluableReason.ROLE_NOT_IN_INPUT
+            else:
+                reason = NotEvaluableReason.ROLE_REFERENCE_UNKNOWN
             text = f"a value that was not collected ({missing})" if missing else named.text
             self.unresolved.append(UnresolvedRole(node.id, path, reason, text, named.candidates))
 

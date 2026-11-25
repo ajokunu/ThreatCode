@@ -1122,10 +1122,12 @@ class UnresolvedRole:
     ``resource`` and ``attribute`` say where the role is named and ``text`` what the
     input holds there, for a report (``str`` of the converted value). ``reason`` is
     ``ROLE_NOT_IN_INPUT`` when the value names a role the input does not create (a
-    literal ARN, a parameter, an import) and ``ROLE_REFERENCE_UNKNOWN`` when it cannot
-    be resolved to one role. ``candidates`` are the addresses of the roles it may be,
-    as far as the input says (an ``AnyInstance`` read); the resource is bound to none
-    of them.
+    literal ARN, a parameter, an import), ``ROLE_REFERENCE_UNKNOWN`` when it cannot be
+    resolved to one role, and ``NOT_COLLECTED`` when the value is one a read of the
+    account did not return (``threatcode.iam.assembly.not_collected_detail``): the
+    resource is in the input and was not collected. ``candidates`` are the addresses
+    of the roles it may be, as far as the input says (an ``AnyInstance`` read); the
+    resource is bound to none of them.
     """
 
     resource: str
@@ -1135,9 +1137,16 @@ class UnresolvedRole:
     candidates: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        allowed = (NotEvaluableReason.ROLE_NOT_IN_INPUT, NotEvaluableReason.ROLE_REFERENCE_UNKNOWN)
+        allowed = (
+            NotEvaluableReason.ROLE_NOT_IN_INPUT,
+            NotEvaluableReason.ROLE_REFERENCE_UNKNOWN,
+            NotEvaluableReason.NOT_COLLECTED,
+        )
         if self.reason not in allowed:
-            raise ValueError("a role that cannot be named is not in the input or not resolved")
+            raise ValueError(
+                "a role that cannot be named is not in the input or not resolved, "
+                "or was not collected"
+            )
 
 
 @dataclass(frozen=True)

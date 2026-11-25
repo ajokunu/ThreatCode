@@ -387,7 +387,14 @@ def _unresolved_gap(unresolved: UnresolvedRole) -> NotEvaluable:
         detail += f"; it may be one of {', '.join(unresolved.candidates)}"
     if len(detail) > _DETAIL_LENGTH:
         detail = detail[: _DETAIL_LENGTH - 3] + "..."
-    return NotEvaluable(unresolved.resource, NotEvaluableKind.ROLE, unresolved.reason, detail)
+    # A role property a read of the account did not return is a gap of the resource,
+    # which the input holds and did not collect in full, not of a role
+    kind = (
+        NotEvaluableKind.RESOURCE
+        if unresolved.reason is NotEvaluableReason.NOT_COLLECTED
+        else NotEvaluableKind.ROLE
+    )
+    return NotEvaluable(unresolved.resource, kind, unresolved.reason, detail)
 
 
 class _Walker:

@@ -93,9 +93,9 @@ def count_windows(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     return windows
 
 
-def index_off(names: OpenNames, text: str) -> list[PolicyValue]:
-    """``OpenNames.candidates`` with the index switched off: every name."""
-    return list(names.every_name)
+def index_off(names: OpenNames, text: str) -> list[tuple[PolicyValue, str]]:
+    """``OpenNames.owned_candidates`` with the index switched off: every name."""
+    return list(names.every_owned_name)
 
 
 # -- Generated names and values -----------------------------------------------------------------
@@ -511,7 +511,7 @@ class TestTheIndexSwitchedOff:
         plan: bool,
     ) -> None:
         indexed = report_of(engine, data, plan=plan)
-        monkeypatch.setattr(OpenNames, "candidates", index_off)
+        monkeypatch.setattr(OpenNames, "owned_candidates", index_off)
         everything = report_of(engine, data, plan=plan)
 
         assert indexed == everything
@@ -533,7 +533,7 @@ class TestTheIndexSwitchedOff:
         data["Parameters"] = {"Env": {"Type": "String"}}
         names = StatedNames(InfraGraph.from_parsed(CloudFormationParser().parse(data)))
         monkeypatch.setattr(access, "texts_equal", counting)
-        monkeypatch.setattr(OpenNames, "candidates", index_off)
+        monkeypatch.setattr(OpenNames, "owned_candidates", index_off)
 
         assert names.named("notes-m1-x") == ("Notes",)
         assert calls["compared"] == 5
