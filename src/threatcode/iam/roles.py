@@ -846,13 +846,14 @@ class RolePolicy:
     False, which keeps the reason of a document the input does not hold.
 
     ``not_collected`` says of a policy that could not be read that a read of the account
-    did not return it: every unknown part of its value has the reason
-    ``UnknownReason.NOT_COLLECTED``. It holds what was not collected, in the words the
-    role assembly files the gap of the policy with (``threatcode.iam.assembly``), and is
-    empty for every other policy. ``role_policy`` sets it, so that whoever decides the
-    reason of an opaque policy, the access analysis as well, files it as not collected
-    first and never as a policy that lies outside the input. It is never set for a
-    policy that was read, nor for one whose document the input holds (``stated``).
+    did not return it: an unknown part of its value has the reason
+    ``UnknownReason.NOT_COLLECTED``, whatever the reasons of its other parts are. It
+    holds what was not collected, in the words the role assembly files the gap of the
+    policy with (``threatcode.iam.assembly``), and is empty for every other policy.
+    ``role_policy`` sets it, so that whoever decides the reason of an opaque policy, the
+    access analysis as well, files it as not collected first and never as a policy that
+    lies outside the input. It is never set for a policy that was read, nor for one
+    whose document the input holds (``stated``).
 
     ``assumptions`` are what the policy rests on. Some are about the policy as a whole:
     that a recovered document is the one deployed, that an attachment made through a
