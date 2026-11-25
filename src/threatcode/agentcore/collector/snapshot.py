@@ -24,7 +24,8 @@ from __future__ import annotations
 
 import json
 import typing
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Annotated, Final, Literal
 
@@ -241,6 +242,64 @@ def check_not_made(spec: OperationSpec, reason: str, parameters: Mapping[str, ob
     if (spec.service, spec.operation) != (service, operation):
         raise AllowlistError(f"{where}: a call not made for {reason} is one of {operation}")
     spec.check_parameters(parameters, without=frozenset({parameter}))
+
+
+@dataclass(frozen=True)
+class NotKnown:
+    """A value an earlier answer was to give that the kept page does not hold."""
+
+    reason: Literal["value_withheld", "value_missing"]
+    where: str
+    """The concrete path of the place of the value, or of what holds it when that was
+    withheld: ``runtimeEndpoints[1].agentRuntimeEndpointArn``."""
+
+
+def values_at(
+    data: Mapping[str, object], withheld: frozenset[str], path: str, optional: bool
+) -> Iterator[str | NotKnown]:
+    """Each value a kept page holds at a keep path, or why one is not known.
+
+    A structure or a list the page does not hold, and was not withheld, names nothing:
+    the resource has no such part. A value the page withheld, or a list or a structure
+    on the way to it, is ``value_withheld``; a value missing from a structure or an item
+    the page holds is ``value_missing``, unless the value is ``optional``. The one
+    walk the collector derives its reads by (``aws._Run.follow``) and the converter
+    names the unknown values by (``convert._Converter.not_known``).
+    """
+    yield from _walk_values(data, withheld, path.split("."), "", optional)
+
+
+def _walk_values(
+    value: object, withheld: frozenset[str], segments: list[str], at: str, optional: bool
+) -> Iterator[str | NotKnown]:
+    head, rest = segments[0], segments[1:]
+    listed = head.endswith("[]")
+    name = head[:-2] if listed else head
+    where = f"{at}.{name}" if at else name
+    if not isinstance(value, Mapping):
+        yield NotKnown("value_withheld", at)
+        return
+    if name not in value:
+        if where in withheld:
+            yield NotKnown("value_withheld", where)
+        elif not rest and not listed and not optional:
+            yield NotKnown("value_missing", where)
+        return
+    inner = value[name]
+    if not listed:
+        if rest:
+            yield from _walk_values(inner, withheld, rest, where, optional)
+        else:
+            yield inner if isinstance(inner, str) else NotKnown("value_withheld", where)
+        return
+    for index, item in enumerate(inner if isinstance(inner, list) else []):
+        here = f"{where}[{index}]"
+        if item is None:
+            yield NotKnown("value_withheld", here)
+        elif rest:
+            yield from _walk_values(item, withheld, rest, here, optional)
+        else:
+            yield item if isinstance(item, str) else NotKnown("value_withheld", here)
 
 
 class NotMade(BaseModel):

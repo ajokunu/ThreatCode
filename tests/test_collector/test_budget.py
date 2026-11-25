@@ -251,3 +251,126 @@ def test_a_flood_keeps_the_role_of_the_function_a_gateway_target_names(
     roles, paths = _function_path(raw)
     assert function_role in roles
     assert ("AGENTCORE_PATH_SECRETS_READ", "definite") in paths
+
+
+# -- C-1: the first tier holds the agents, not every AgentCore resource --------------------
+
+
+def _with_flood(kind: str, count: int, case: str = "lambda_target_modify") -> bytes:
+    """``lambda_target_modify`` with ``count`` more resources of an AgentCore kind that is
+    no agent: workload identities, memories or credential providers."""
+    snapshot: Json = json.loads(cases.path_of(case).read_text())
+    arn = f"arn:aws:bedrock-agentcore:{cases.REGION}:{cases.ACCOUNT}:"
+    added: list[Json] = []
+    for index in range(count):
+        name = f"flood_{index:03d}"
+        if kind == "memories":
+            memory_id = f"{name}-AbCdEf1234"
+            added.append(
+                {
+                    "service": "bedrock-agentcore-control",
+                    "operation": "GetMemory",
+                    "parameters": {"memoryId": memory_id},
+                    "result": {
+                        "outcome": "ok",
+                        "pages": [
+                            {
+                                "data": {
+                                    "memory": {
+                                        "arn": f"{arn}memory/{memory_id}",
+                                        "id": memory_id,
+                                        "name": name,
+                                        "status": "ACTIVE",
+                                    }
+                                },
+                                "withheld": [],
+                            }
+                        ],
+                    },
+                }
+            )
+    for call in snapshot["calls"]:
+        operation = call["operation"]
+        data = call["result"]["pages"][0]["data"] if call["result"].get("pages") else None
+        if kind == "memories" and operation == "ListMemories" and data is not None:
+            data["memories"] += [
+                {
+                    "arn": f"{arn}memory/flood_{i:03d}-AbCdEf1234",
+                    "id": f"flood_{i:03d}-AbCdEf1234",
+                    "status": "ACTIVE",
+                }
+                for i in range(count)
+            ]
+        if kind == "workload identities" and operation == "ListWorkloadIdentities":
+            assert data is not None
+            data["workloadIdentities"] += [
+                {"name": f"flood_{i:03d}", "workloadIdentityArn": f"{arn}workload-identity/f{i}"}
+                for i in range(count)
+            ]
+        if kind == "credential providers" and operation == "ListApiKeyCredentialProviders":
+            assert data is not None
+            data["credentialProviders"] += [
+                {
+                    "name": f"flood_{i:03d}",
+                    "credentialProviderArn": f"{arn}token-vault/default/apikey/f{i}",
+                }
+                for i in range(count)
+            ]
+    snapshot["calls"] += added
+    return json.dumps(snapshot).encode()
+
+
+@pytest.mark.parametrize("kind", ["workload identities", "memories", "credential providers"])
+def test_a_flood_of_a_kind_that_is_no_agent_keeps_the_roles_the_function_and_the_path(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Review V3 (W-4): 60 resources of an AgentCore kind that is no agent pushed out the
+    three roles, the function and the secret, and the definite path through them."""
+    original = cases.path_of("lambda_target_modify").read_bytes()
+    whole = convert(load_snapshot(original))
+    raw = _with_flood(kind, 60)
+    flooded = convert(load_snapshot(raw))
+    monkeypatch.setattr(
+        converter,
+        "NODE_BUDGET",
+        len(whole.plan["resource_changes"]),  # type: ignore[arg-type]
+    )
+    roles_before, paths_before = _function_path(original)
+    assert len(roles_before) == 3
+    assert ("AGENTCORE_PATH_SECRETS_READ", "definite") in paths_before
+    assert len(flooded.plan["resource_changes"]) > len(whole.plan["resource_changes"])  # type: ignore[arg-type]
+    converted = convert(load_snapshot(raw))
+    gaps = [gap for gap in converted.gaps if "more resources than one scan takes" in gap.sentence]
+    assert gaps
+    assert "after the agents, what belongs to them, the functions" in gaps[0].sentence
+    kept = {
+        change["type"]
+        for change in converted.plan["resource_changes"]  # type: ignore[union-attr]
+    }
+    assert {"aws_lambda_function", "aws_secretsmanager_secret"} <= kept
+    roles, paths = _function_path(raw)
+    assert roles >= roles_before
+    assert ("AGENTCORE_PATH_SECRETS_READ", "definite") in paths
+
+
+def test_what_belongs_to_an_agent_is_kept_before_a_flood_of_a_kind_that_is_no_agent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The endpoints and resource policies of the runtimes of ``deployed_stack``, and the
+    roles of the runtimes, are kept before 60 workload identities."""
+    original = cases.path_of("deployed_stack").read_bytes()
+    whole = convert(load_snapshot(original))
+    monkeypatch.setattr(
+        converter,
+        "NODE_BUDGET",
+        len(whole.plan["resource_changes"]),  # type: ignore[arg-type]
+    )
+    converted = convert(load_snapshot(_with_flood("workload identities", 60, "deployed_stack")))
+    kept = [change["type"] for change in converted.plan["resource_changes"]]  # type: ignore[union-attr]
+    expected = [change["type"] for change in whole.plan["resource_changes"]]  # type: ignore[union-attr]
+    for kind in (
+        "aws_bedrockagentcore_agent_runtime_endpoint",
+        "aws_bedrockagentcore_resource_policy",
+        "aws_iam_role",
+    ):
+        assert kept.count(kind) == expected.count(kind), kind

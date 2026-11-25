@@ -119,6 +119,7 @@ from threatcode.agentcore.collector.snapshot import (
     check_not_made,
     dump_snapshot,
     replace_account_ids,
+    values_at,
 )
 from threatcode.exceptions import ThreatCodeError
 
@@ -831,6 +832,15 @@ class _Run:
         self._say(f"  {service} {operation}: not made ({reason})")
         return made
 
+    def was_not_made(self, service: str, operation: str, **parameters: Any) -> bool:
+        """Whether a call of the operation with these parameters was recorded as not made
+        for a value that is not known (``VALUE_NOT_KNOWN``)."""
+        spec = spec_for(service, operation)
+        return any(
+            made.spec == spec and made.reason in VALUE_NOT_KNOWN and made.parameters == parameters
+            for made in self.made
+        )
+
     def _redact(self, spec: OperationSpec, answer: object) -> RedactedAnswer:
         if not isinstance(answer, Mapping):
             raise RedactionError(f"{spec.service} {spec.operation}: the answer is not a map")
@@ -893,59 +903,9 @@ class _Run:
                     yield item
 
 
-@dataclass(frozen=True)
-class _NotKnown:
-    reason: str
-    """``value_withheld`` or ``value_missing`` (``snapshot.NotMadeReason``)."""
-
-
-_WITHHELD_VALUE: Final = _NotKnown("value_withheld")
-_MISSING_VALUE: Final = _NotKnown("value_missing")
-
-
-def _values_at(
-    data: Mapping[str, object], withheld: frozenset[str], path: str, optional: bool
-) -> Iterator[str | _NotKnown]:
-    """Each value a kept page holds at a keep path, or why one is not known.
-
-    A structure or a list the page does not hold, and was not withheld, names nothing:
-    the resource has no such part. A value the page withheld, or a list or a structure
-    on the way to it, is ``value_withheld``; a value missing from a structure or an item
-    the page holds is ``value_missing``, unless the value is ``optional``.
-    """
-    yield from _walk_values(data, withheld, path.split("."), "", optional)
-
-
-def _walk_values(
-    value: object, withheld: frozenset[str], segments: list[str], at: str, optional: bool
-) -> Iterator[str | _NotKnown]:
-    head, rest = segments[0], segments[1:]
-    listed = head.endswith("[]")
-    name = head[:-2] if listed else head
-    where = f"{at}.{name}" if at else name
-    if not isinstance(value, Mapping):
-        yield _WITHHELD_VALUE
-        return
-    if name not in value:
-        if where in withheld:
-            yield _WITHHELD_VALUE
-        elif not rest and not listed and not optional:
-            yield _MISSING_VALUE
-        return
-    inner = value[name]
-    if not listed:
-        if rest:
-            yield from _walk_values(inner, withheld, rest, where, optional)
-        else:
-            yield inner if isinstance(inner, str) else _WITHHELD_VALUE
-        return
-    for index, item in enumerate(inner if isinstance(inner, list) else []):
-        if item is None:
-            yield _WITHHELD_VALUE
-        elif rest:
-            yield from _walk_values(item, withheld, rest, f"{where}[{index}]", optional)
-        else:
-            yield item if isinstance(item, str) else _WITHHELD_VALUE
+_values_at: Final = values_at
+"""Each value a kept page holds at a keep path, or why one is not known
+(``snapshot.values_at``)."""
 
 
 # ---------------------------------------------------------------------------
@@ -1031,10 +991,15 @@ def _collect_runtimes(run: _Run) -> None:
         ) + run.follow(endpoints, "runtimeEndpoints[].targetVersion", agentRuntimeId=runtime_id)
         for version in sorted(set(served), key=lambda text: (len(text), text)):
             run.call(_AC, "GetAgentRuntime", agentRuntimeId=runtime_id, agentRuntimeVersion=version)
-        if endpoints.outcome == "ok" and not served:
-            # No endpoint names a version, and an invoke without a qualifier goes to the
-            # default endpoint: which version is served is not known, so the read of the
-            # runtime is not made, and the collection says so
+        if (
+            endpoints.outcome == "ok"
+            and not served
+            and not run.was_not_made(_AC, "GetAgentRuntime", agentRuntimeId=runtime_id)
+        ):
+            # The listing is fine and no endpoint names a version, and an invoke without a
+            # qualifier goes to the default endpoint: which version is served is not known,
+            # so the read of the runtime is not made, and the collection says so. When a
+            # version was withheld, that is the one reason, recorded by ``follow`` (C-3)
             run.not_made(_AC, "GetAgentRuntime", VERSION_UNKNOWN, agentRuntimeId=runtime_id)
         runtime_arn = policies.pop(runtime_id, None)
         if runtime_arn is not None:

@@ -56,7 +56,9 @@ from typing import Final
 from threatcode.agentcore import snapshots as vendored
 from threatcode.agentcore.collector.allowlist import (
     ALLOWLIST,
+    FOLLOW_UPS,
     NAMING,
+    OPTIONAL_SOURCES,
     AllowlistError,
     Fixed,
     ListOf,
@@ -78,6 +80,7 @@ from threatcode.agentcore.collector.snapshot import (
     Snapshot,
     Throttled,
     Truncated,
+    values_at,
 )
 from threatcode.exceptions import ThreatCodeError
 from threatcode.ir.graph import MAX_NODES
@@ -711,11 +714,18 @@ def _because(call: Call | None, spec: OperationSpec) -> str:
     return ""
 
 
+_MOST_NAMED: Final = 3
+"""How many places a gap for a read not made names before it says how many more."""
+_IDENTIFIERS: Final = ("name", "Name", "id", "Id", "arn", "Arn")
+"""The members that name an item, in order of preference, matched by the end of the key."""
+_MOST_TEXT: Final = 200
+"""How many characters of an identifier a gap names."""
 _REFUSED: Final = "parameter_refused"
 _NO_VERSION_NAMED: Final = "no endpoint of the runtime names a version"
 """Why the configuration of a runtime was not collected when no endpoint names a version
 of it: the collector records the read as not made (``version_unknown``), and the scan
 says it in these words."""
+_VERSION_WITHHELD: Final = "the version an endpoint of the runtime serves was withheld"
 _OUTSIDE: Final = (
     "an ARN it would carry names another {what} than the run's, and the collector reads "
     "one account and one Region per run"
@@ -977,20 +987,57 @@ class _Converter:
             if isinstance(result, NotMade) and result.reason in VALUE_NOT_KNOWN:
                 self.not_collected(
                     label,
-                    "what the read would have returned",
+                    f"what the read would have returned{self._for_values(call, result.reason)}",
                     f"{action} was not called: {_NOT_MADE[result.reason]}",
                 )
+
+    def _for_values(self, call: Call, reason: str) -> str:
+        """For a read not made because a value is not known: the places of the answers it
+        was to be derived from at which the value is not known, so that the gap says which
+        endpoint, gateway or other resource it is about (review V3, C-2).
+
+        The read carries the parameters that were known; the collector derived it from
+        the answers of ``allowlist.FOLLOW_UPS`` whose parameters agree with them. Each
+        such answer is searched for the values not known with ``reason``, and each is
+        named by the best identifier its item holds (``_identify``). Empty when the
+        snapshot holds no such answer (a hand-written file).
+        """
+        found: list[str] = []
+        for source in self.snapshot.calls:
+            result = source.result
+            if not isinstance(result, (Ok, Truncated)):
+                continue
+            follow = FOLLOW_UPS.get(source.spec.key, {})
+            if any(source.parameters.get(name) != value for name, value in call.parameters.items()):
+                continue
+            for path, reads in follow.items():
+                if not any(
+                    (r.service, r.operation) == (call.service, call.operation) for r in reads
+                ):
+                    continue
+                optional = path in OPTIONAL_SOURCES.get(source.spec.key, frozenset())
+                for page in result.pages:
+                    for value in values_at(page.data, frozenset(page.withheld), path, optional):
+                        if not isinstance(value, str) and value.reason == reason:
+                            found.append(_identify(source, page.data, value.where))
+        shown_here = list(dict.fromkeys(found))
+        if not shown_here:
+            return ""
+        more = len(shown_here) - _MOST_NAMED
+        text = "; ".join(shown_here[:_MOST_NAMED]) + (f"; and {more} more" if more > 0 else "")
+        return f" for {text}"
 
     def within_budget(self, budget: int) -> None:
         """Leave out what one scan cannot take, with one gap per kind for it (review U-6).
 
         The graph of a scan holds at most ``ir.graph.MAX_NODES`` nodes, and each instance
         is one. When the snapshot holds more than ``budget`` instances, the converter keeps
-        first what an agent's configuration leads to (review V1, W-4): every agent (every
-        AgentCore resource), the Lambda functions its gateway targets name, every role
-        those name (a runtime's, a gateway's, a function's, a code interpreter's or a
-        browser's, a memory's) with the policies the roles attach, then every resource
-        those documents name by text (its ARN, or a path under it), then the rest in a
+        first what an agent's configuration leads to (review V1, W-4; review V3, C-1): the
+        agents (the kinds the analysis takes as entry points: runtimes, harnesses and
+        gateways), the Lambda functions their gateway targets name, every role of these
+        with the policies the roles attach, and the gateway targets, endpoints, policy
+        engines and policies that belong to an agent; then every resource those documents
+        name by text (its ARN, or a path under it); then the rest, AgentCore or not, in a
         stable order (type, then address), each resource with its policy. Each kind it
         leaves out is a not-collected gap with the counts, so the scan ends as incomplete.
         """
@@ -1004,19 +1051,22 @@ class _Converter:
                 units.append([instance, *by_owner.get(id(instance), [])])
         if sum(len(unit) for unit in units) <= budget:
             return
+        agents = [i for i in self.instances if i.type in _AGENT_TYPES]
+        belonging = self._belonging(agents)
         functions = {
             arn
-            for instance in self.instances
+            for instance in belonging
             if instance.type == "aws_bedrockagentcore_gateway_target"
             and isinstance(arn := _at(instance.values, _TARGET_FUNCTION), str)
         }
 
         def configures(instance: _Instance) -> bool:
-            """An agent, or a function a gateway target of an agent names."""
-            return _is_agentcore(instance) or (
+            """An agent, what belongs to one, or a function a gateway target of an agent names."""
+            return id(instance) in belonging_ids or (
                 instance.type == "aws_lambda_function" and instance.values.get("arn") in functions
             )
 
+        belonging_ids = {id(instance) for instance in belonging}
         roles = {arn for i in self.instances if configures(i) for arn in _named_roles(i)}
         attached = {
             arn
@@ -1066,9 +1116,36 @@ class _Converter:
                 f"the {kind} resources of the snapshot ({self.region})",
                 f"a part of its {totals[kind]} {kind} resources ({count} left out)",
                 f"the snapshot holds more resources than one scan takes ({budget}); these "
-                "were left out, after the agents, their roles and what a collected policy "
-                "names, in a stable order",
+                "were left out, after the agents, what belongs to them, the functions "
+                "their gateway targets name, the roles of these and what a collected "
+                "policy names, in a stable order",
             )
+
+    def _belonging(self, agents: Sequence[_Instance]) -> list[_Instance]:
+        """The agents, and what belongs to them: the gateway targets, endpoints, policy
+        engines, policies and resource policies reached from an agent along the references
+        the converter wrote (``self.links``), through no other kind of resource."""
+        by_text: dict[tuple[str, str, str], list[_Instance]] = {}
+        for instance in self.instances:
+            for attribute, value in instance.values.items():
+                if isinstance(value, str):
+                    by_text.setdefault((instance.type, attribute, value), []).append(instance)
+        neighbours: dict[int, list[_Instance]] = {}
+        for link in self.links:
+            targets = by_text.get((link.target_type, link.target_attribute, link.text), [])
+            if link.target is not None:
+                targets = [link.target]
+            for target in targets:
+                neighbours.setdefault(id(link.source), []).append(target)
+                neighbours.setdefault(id(target), []).append(link.source)
+        found = {id(agent): agent for agent in agents}
+        queue = list(agents)
+        while queue:
+            for other in neighbours.get(id(queue.pop()), []):
+                if other.type in _DEPENDENTS and id(other) not in found:
+                    found[id(other)] = other
+                    queue.append(other)
+        return list(found.values())
 
     def plan(self) -> dict[str, object]:
         by_text: dict[tuple[str, str, str], list[_Instance]] = {}
@@ -1420,7 +1497,10 @@ class _Converter:
                     because = (
                         answer.because
                         if answer is not None
-                        else (endpoints.because or _NO_VERSION_NAMED)
+                        else (
+                            endpoints.because
+                            or (_VERSION_WITHHELD if withheld_endpoints else _NO_VERSION_NAMED)
+                        )
                     )
                     self.unread(instance, "the configuration of the runtime", because)
                     continue
@@ -1429,7 +1509,9 @@ class _Converter:
             if withheld_endpoints:
                 self.not_collected(
                     subject.address if subject else f"the runtime {name}",
-                    f"what {withheld_endpoints} endpoints of the runtime are and serve",
+                    f"what {withheld_endpoints} endpoint of the runtime is and serves"
+                    if withheld_endpoints == 1
+                    else f"what {withheld_endpoints} endpoints of the runtime are and serve",
                     WITHHELD,
                 )
             if not endpoints.complete:
@@ -2220,8 +2302,25 @@ NODE_BUDGET: Final = MAX_NODES * 9 // 10
 """The most instances a converted plan holds, below the graph's limit (``MAX_NODES``)."""
 
 
-def _is_agentcore(instance: _Instance) -> bool:
-    return instance.type.startswith("aws_bedrockagentcore_")
+_AGENT_TYPES: Final = frozenset(
+    {
+        "aws_bedrockagentcore_agent_runtime",
+        "aws_bedrockagentcore_harness",
+        "aws_bedrockagentcore_gateway",
+    }
+)
+"""The kinds the analysis takes as entry points (``access.entry_points``)."""
+
+_DEPENDENTS: Final = frozenset(
+    {
+        "aws_bedrockagentcore_agent_runtime_endpoint",
+        "aws_bedrockagentcore_gateway_target",
+        "aws_bedrockagentcore_policy_engine",
+        "aws_bedrockagentcore_policy",
+        "aws_bedrockagentcore_resource_policy",
+    }
+)
+"""The kinds that belong to an agent when a reference ties them to one."""
 
 
 def _about(gap: Gap) -> str:
@@ -2318,6 +2417,55 @@ def _known_or(value: str | Unknown | None, otherwise: str) -> str | Unknown:
     """``value`` when the answer holds it (text, or unknown when withheld), else
     ``otherwise``."""
     return otherwise if value is None else value
+
+
+_ITEM: Final = re.compile(r"\[[0-9]+\]")
+
+
+def _item_at(data: object, path: str) -> object:
+    """The value of a kept page at a concrete path (``a[1].b``), or ``None``."""
+    current = data
+    for part in re.findall(r"[^.\[\]]+|\[[0-9]+\]", path):
+        if part.startswith("["):
+            current = current[int(part[1:-1])] if isinstance(current, list) else None
+        else:
+            current = current.get(part) if isinstance(current, Mapping) else None
+    return current
+
+
+def _identify(source: Call, data: Mapping[str, object], where: str) -> str:
+    """The place ``where`` of the answer ``source`` gave, by the best identifier it holds.
+
+    The item of a list that holds the place is named by its text members that name it (a
+    name, an id, an ARN), and when it holds none, the item that holds it is named by those,
+    and so on outwards; a place in no list is named by the parameters of the answer.
+    """
+    items = [where[: found.end()] for found in _ITEM.finditer(where)]
+    place = f"the item {items[-1]}" if items else f"the value {where}"
+    for holder in reversed(items):
+        item = _item_at(data, holder)
+        named = _named_by_text(item) if isinstance(item, Mapping) else []
+        if named:
+            of = "" if holder == items[-1] else f" of {holder}"
+            place += f"{of} ({', '.join(named)})"
+            break
+    action = source.spec.iam_actions[0]
+    given = ", ".join(
+        f"{name} {', '.join(value) if isinstance(value, tuple) else value}"
+        for name, value in sorted(source.parameters.items())
+    )
+    return f"{place} of the answer of {action}" + (f" ({given})" if given else "")
+
+
+def _named_by_text(item: Mapping[str, object]) -> list[str]:
+    """At most two text members of an item that name it, a name before an id."""
+    named: list[str] = []
+    for suffix in _IDENTIFIERS:
+        for key, value in item.items():
+            text = f"{key} {value[:_MOST_TEXT]}" if isinstance(value, str) else ""
+            if text and key.endswith(suffix) and text not in named and len(named) < 2:
+                named.append(text)
+    return named
 
 
 def _call_label(call: Call) -> str:
