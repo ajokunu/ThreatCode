@@ -2237,6 +2237,25 @@
    ]
   },
   {
+   "id": "aws.s3.object-lock-needs-versioning",
+   "claim": "Object Lock works only in a bucket that has S3 Versioning enabled, so a bucket with Object Lock enabled is versioned.",
+   "status": "verified",
+   "source": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html",
+   "evidence": "section Locking objects with Object Lock: \"Object Lock works only in buckets that have S3 Versioning enabled.\"",
+   "checked": "2026-11-24",
+   "used_by": [
+    "access_reach: a bucket with Object Lock is not shown to be unversioned (_shows_unversioned), so a Deny of s3:DeleteObjectVersion leaves its delete conditional, under the open point versioned-bucket-s3-deleteobjectversion"
+   ],
+   "references": [
+    {
+     "source": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-managing.html",
+     "evidence": "section Object Lock considerations, Important: \"After you enable Object Lock on a bucket, you can't disable Object Lock or suspend versioning for that bucket.\"",
+     "checked": "2026-11-24"
+    }
+   ],
+   "note": "Object Lock is stated on the bucket (CloudFormation's ObjectLockEnabled and ObjectLockConfiguration, Terraform's object_lock_enabled and object_lock_configuration) or by Terraform's separate aws_s3_bucket_object_lock_configuration. No page read for the project says whether a replication rule needs a versioned bucket; a replication rule in the input keeps every bucket from being shown unversioned all the same, because that is the cautious reading."
+  },
+  {
    "id": "iam.s3-object-lambda.access-points",
    "claim": "The S3 Object Lambda actions are what an identity needs to work with Object Lambda Access Points, which a request uses by going to an Object Lambda access point hostname.",
    "status": "verified",

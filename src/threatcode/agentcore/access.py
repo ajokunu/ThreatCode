@@ -309,8 +309,8 @@ from threatcode.agentcore.access_iam import (
     shape_of,
 )
 from threatcode.iam.evaluate import Binding, Premises
-from threatcode.iam.match import MatchLimitError, Tri, texts_equal
-from threatcode.iam.policy import MAX_PATTERN_LENGTH, Known, PolicyValue
+from threatcode.iam.match import MATCH_STEP_BUDGET, MatchLimitError, Tri, texts_equal
+from threatcode.iam.policy import MAX_PATTERN_LENGTH, Known, PolicyValue, Unresolved
 from threatcode.iam.roles import (
     PARTITION_REFERENCE,
     RoleAssembly,
@@ -892,16 +892,122 @@ class Ownership:
         return _CONTAINER_URI if self.owns(target) else ()
 
 
+def name_could_be(form: PolicyValue, text: str) -> bool:
+    """Whether a name with unknown parts could be ``text``, for a name and text of any length.
+
+    Within the length cap this is ``iam.texts_equal`` of the two, not ``Tri.NO``, with a
+    comparison that runs out of steps counted as a match. Past the cap the matcher
+    cannot compare at all, and the same question is answered by ``_could_spell``, which
+    reads the name as ``texts_equal`` reads literal text: each known character stands
+    for itself and each unknown part for any run of characters, one that holds no
+    colon where the part says it holds none. A name over the cap is never taken to be
+    any name, nor a value over the cap to be any name of its kind.
+    """
+    if form.size <= MAX_PATTERN_LENGTH and len(text) <= MAX_PATTERN_LENGTH:
+        try:
+            return texts_equal(form, text) is not Tri.NO
+        except MatchLimitError:
+            return True
+    return _could_spell(form, text)
+
+
+def _could_spell(form: PolicyValue, text: str) -> bool:
+    """Whether the segments of ``form`` can spell ``text`` exactly; see ``name_could_be``.
+
+    First what proves no at no cost: the known start and end of the name must be the
+    start and end of the text, apart, and each known segment must occur in order
+    between them (``_in_order``). Then the positions of ``text`` that the segments read
+    so far can end at are kept as a set, one byte per position: a known segment moves
+    each to the end of an occurrence of its text that starts there, an unknown part
+    spreads each over what follows, up to the next colon for a part that holds none.
+    Each step of those loops counts against ``MATCH_STEP_BUDGET``; past it the
+    comparison is counted as a match, as the matcher's is (``name_could_be``). Only a
+    name whose known segments all occur in order and where a part that holds no colon
+    decides can reach that limit.
+    """
+    if not _in_order(form, text):
+        return False
+    size = len(text)
+    reach = bytearray(size + 1)
+    reach[0] = 1
+    steps = 0
+    for segment in form.segments:
+        if isinstance(segment, Known):
+            moved = bytearray(size + 1)
+            piece = segment.text
+            at = text.find(piece)
+            while at >= 0:
+                steps += 1
+                if steps > MATCH_STEP_BUDGET:
+                    return True
+                if reach[at]:
+                    moved[at + len(piece)] = 1
+                at = text.find(piece, at + 1)
+            reach = moved
+        elif isinstance(segment, Unresolved) and segment.colons == 0:
+            # Within each run of text between two colons, from the first position
+            # reached to the colon that ends it
+            start = 0
+            while start <= size:
+                steps += 1
+                if steps > MATCH_STEP_BUDGET:
+                    return True
+                colon = text.find(":", start)
+                stop = size if colon < 0 else colon
+                first = reach.find(1, start, stop + 1)
+                if first >= 0:
+                    reach[first : stop + 1] = b"\x01" * (stop + 1 - first)
+                start = stop + 1
+        else:
+            first = reach.find(1)
+            if first >= 0:
+                reach[first:] = b"\x01" * (size + 1 - first)
+        if not any(reach):
+            return False
+    return bool(reach[size])
+
+
+def _in_order(form: PolicyValue, text: str) -> bool:
+    """Whether the known segments of ``form`` occur in ``text`` in order, the first at its
+    start and the last at its end where the name starts and ends with known text.
+
+    What any part of the name holds is not looked at, so False proves that the name
+    cannot be the text, and True proves nothing.
+    """
+    segments = form.segments
+    if not segments:
+        return not text
+    start, stop = 0, len(text)
+    first, last = segments[0], segments[-1]
+    if isinstance(first, Known):
+        if not text.startswith(first.text):
+            return False
+        if len(segments) == 1:
+            return text == first.text
+        start = len(first.text)
+    if isinstance(last, Known):
+        if len(last.text) > stop - start or not text.endswith(last.text):
+            return False
+        stop -= len(last.text)
+    inner = segments[1 if isinstance(first, Known) else 0 : -1 if isinstance(last, Known) else None]
+    for segment in inner:
+        if isinstance(segment, Known):
+            found = text.find(segment.text, start, stop)
+            if found < 0:
+                return False
+            start = found + len(segment.text)
+    return True
+
+
 class OpenNames:
     """The names of one kind that the input does not state all of as text.
 
     A name is a ``PolicyValue`` with unknown parts (a parameter, ``${AWS::StackName}``, a
     value known only after apply), or no name at all (``add_anything``), which could be
-    any name. ``could_be(text)`` says whether one of them could be ``text``: whether
-    ``iam.texts_equal`` of a name and the text is not ``Tri.NO``, with a comparison past
-    its limit counted as a match.
+    any name. ``could_be(text)`` says whether one of them could be ``text``
+    (``name_could_be``, for a name and text of any length).
 
-    The index only narrows which names are compared; ``texts_equal`` decides. A name
+    The index only narrows which names are compared; ``name_could_be`` decides. A name
     whose known text cannot all occur in a value cannot be that value: in literal text
     every known character stands for itself, so each known segment of a name is a run
     of the value's characters, the first one at its start and the last one at its end.
@@ -911,24 +1017,25 @@ class OpenNames:
     Finding the candidates slides a window of each length that a filed piece has over
     the value: its cost grows with the length of the value and the number of distinct
     lengths up to that length, never with the number of names whose pieces the value
-    does not hold.
+    does not hold. A name over the length cap is not filed and is compared with every
+    value.
 
     The answers are those of comparing the value with every name (``every_name``),
     with one difference that only makes an answer more exact: where ``texts_equal``
     would run out of steps on a name whose filed piece the value does not hold, the
     absent piece already proves that the name is not the value, so no match is
-    assumed. Over the length cap the comparison cannot be made at all and is a match,
-    as it is for every name: a name over the cap could be any name, and a value over
-    the cap could be any name of a kind that has one.
+    assumed.
     """
 
-    __slots__ = ("_anything", "_by_piece", "_forms")
+    __slots__ = ("_anything", "_by_piece", "_forms", "_long")
 
     def __init__(self) -> None:
         # By the length of the filed piece, by the piece: the known start and end of each
         # name and the name
         self._by_piece: dict[int, dict[str, list[tuple[str, str, PolicyValue]]]] = {}
         self._forms: list[PolicyValue] = []
+        # The names over the length cap, compared with every value
+        self._long: list[PolicyValue] = []
         self._anything = False
 
     def add_anything(self) -> None:
@@ -943,8 +1050,7 @@ class OpenNames:
             raise ValueError("a name with no known text could be any name: add_anything")
         self._forms.append(form)
         if form.size > MAX_PATTERN_LENGTH:
-            # Never compared: past the cap every comparison is a match
-            self._anything = True
+            self._long.append(form)
             return
         first, last = segments[0], segments[-1]
         start = first.text if isinstance(first, Known) else ""
@@ -958,7 +1064,8 @@ class OpenNames:
         return tuple(self._forms)
 
     def candidates(self, text: str) -> list[PolicyValue]:
-        """The names that could be ``text`` by their known start, end and filed piece."""
+        """The names that could be ``text`` by their known start, end and filed piece,
+        and every name over the length cap."""
         found: list[PolicyValue] = []
         size = len(text)
         for length in sorted(self._by_piece):
@@ -970,24 +1077,14 @@ class OpenNames:
                 for start, end, form in filed.get(piece, ()):
                     if text.startswith(start) and text.endswith(end):
                         found.append(form)
+        found.extend(self._long)
         return found
 
     def could_be(self, text: str) -> bool:
         """Whether one of the names could be ``text``."""
         if self._anything:
             return True
-        if not self._forms:
-            return False
-        if len(text) > MAX_PATTERN_LENGTH:
-            # Every comparison of the text would be past the cap
-            return True
-        for form in self.candidates(text):
-            try:
-                if texts_equal(form, text) is not Tri.NO:
-                    return True
-            except MatchLimitError:
-                return True
-        return False
+        return any(name_could_be(form, text) for form in self.candidates(text))
 
 
 class StatedNames:
