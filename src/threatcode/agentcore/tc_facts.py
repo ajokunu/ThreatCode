@@ -761,8 +761,9 @@ def _refers(kind: Kind, cloudformation: str, terraform: str, target: str) -> Der
 
 _REFERENCE_UNKNOWN = (
     "The property is not set, is a literal, comes from a parameter, an import or another "
-    "stack, or reads none or several resources of the same input. The resource it names, if "
-    "any, is outside what the scan can see."
+    "stack, or reads none or several resources of the same input; under a condition "
+    "(Fn::If), a branch that sets it is one of these or cannot be read. The resource it "
+    "names, if any, is outside what the scan can see."
 )
 _REFERENCE_NOTE = (
     "A reference fact says which resource the property reads. How certain the reading is "
