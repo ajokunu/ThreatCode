@@ -37,6 +37,10 @@ class ParserEntry:
     extensions: frozenset[str] = field(default_factory=frozenset)
     priority: int = 100
     text_detector: Callable[[Path, str], bool] | None = None
+    # The parser is given the text of the file, not the tree it was loaded into, so that
+    # it decodes the file itself (the AgentCore snapshot refuses duplicate keys, which
+    # the loader here would have merged)
+    raw: bool = False
 
 
 _REGISTRY: list[ParserEntry] = []
@@ -49,6 +53,7 @@ def register_parser(
     extensions: frozenset[str] | set[str] | None = None,
     priority: int = 100,
     text_detector: Callable[[Path, str], bool] | None = None,
+    raw: bool = False,
 ) -> None:
     """Register a custom parser.
 
@@ -69,6 +74,8 @@ def register_parser(
             `threatcode fs`; one that no parser claims is passed over as unrelated.
             It should err on the side of claiming; one that raises claims the file
             when no other text detector does.
+        raw: The parser's ``parse`` is given the text of the file instead of the
+            loaded tree; the detector still sees the tree.
     """
     entry = ParserEntry(
         name=name,
@@ -77,6 +84,7 @@ def register_parser(
         extensions=frozenset(extensions or set()),
         priority=priority,
         text_detector=text_detector,
+        raw=raw,
     )
     _REGISTRY.append(entry)
     _REGISTRY.sort(key=lambda e: e.priority)
@@ -142,7 +150,7 @@ def detect_and_parse(path: str | Path) -> ParsedOutput:
             parser = entry.factory()
             if hasattr(parser, "parse_file") and parsed_data is None:
                 return parser.parse_file(path)  # type: ignore[no-any-return]
-            data = parsed_data if parsed_data is not None else content
+            data = parsed_data if parsed_data is not None and not entry.raw else content
             return parser.parse(data, source_path=str(path))
         except UnsupportedFormatError as exc:
             # The detector recognized the file, so this must not end as "no format
@@ -289,6 +297,7 @@ _FORMAT_LABELS: dict[str, str] = {
     "dockerfile": "a Dockerfile",
     "mcp_config": "an MCP client config",
     "lockfile": "a lockfile",
+    "agentcore_snapshot": "an AgentCore snapshot",
 }
 
 
@@ -494,6 +503,36 @@ def _factory_terraform_state() -> BaseParser:
 
     return TerraformStateParser()
 
+
+def _detect_agentcore_snapshot(path: Path, content: str, data: Any) -> bool:
+    from threatcode.agentcore.collector.snapshot import FORMAT
+
+    return isinstance(data, dict) and data.get("format") == FORMAT
+
+
+def _text_looks_like_agentcore_snapshot(path: Path, content: str) -> bool:
+    from threatcode.agentcore.collector.snapshot import FORMAT
+
+    return re.search(rf'"format"\s*:\s*"{re.escape(FORMAT)}"', content) is not None
+
+
+def _factory_agentcore_snapshot() -> BaseParser:
+    from threatcode.parsers.agentcore_snapshot import AgentCoreSnapshotParser
+
+    return AgentCoreSnapshotParser()
+
+
+# A snapshot names its format in a key no other input has; checked first, and given the
+# text of the file, which its own loader reads
+register_parser(
+    name="agentcore_snapshot",
+    detector=_detect_agentcore_snapshot,
+    factory=_factory_agentcore_snapshot,
+    extensions=frozenset({".json"}),
+    priority=4,
+    text_detector=_text_looks_like_agentcore_snapshot,
+    raw=True,
+)
 
 # Checked before the plan detector, which would otherwise claim the output of
 # `terraform show -json` for a state by its format_version key

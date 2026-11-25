@@ -1,0 +1,1937 @@
+"""Turning a snapshot into a no-op Terraform plan over the deployed account.
+
+``convert`` reads the kept answers of a ``Snapshot`` and writes, in memory, the plan
+that ``terraform show -json`` would print for a configuration that manages exactly
+what was collected and changes nothing: every instance is ``no-op`` with ``before``
+equal to ``after``, every value AWS answered is known text, and the plan holds no
+``configuration`` but the references that link one collected resource to another.
+``threatcode.parsers.agentcore_snapshot`` hands that plan to the Terraform plan
+parser, so the existing analysis reads the deployed account as it reads any plan.
+
+The shapes are the ones ``tests/test_collector/test_plan_binding.py`` proves bind
+without ``configuration``: inline policies on the role, customer managed policies in
+``managed_policy_arns`` with an ``aws_iam_policy`` that holds the default version's
+document, an AWS managed policy by its ARN alone when it is vendored and with its
+document otherwise, and a role named by its ARN text. The links that a plan binds
+only through ``configuration`` (a resource policy to its resource, a gateway target to
+its gateway, its Lambda function and its runtime, an endpoint to its runtime, a policy
+and a gateway to their policy engine) get a ``configuration`` that holds only the
+references, with the text equal to the attribute named. Each such reference is true
+by construction: the collector asked AWS for the policy, the target, the endpoint or
+the policies by the id or ARN of the resource they belong to, or AWS answered that ARN.
+
+Unknown stays unknown, and nothing is dropped silently:
+
+- every attribute of ``ATTRIBUTES`` that the converter does not fill is marked unknown
+  (``after_unknown``), never left out, so that a value the snapshot does not hold is
+  never read as "not set";
+- a value that redaction withheld is unknown at its place;
+- a kept field that holds only whether it is set (``LeafKind.PRESENCE``) is a block or
+  a list of one element that is there, with unknown contents;
+- a call whose outcome is not ``ok`` or ``absent``, and a call the converter needs that
+  the snapshot does not hold, becomes a gap (``Gap.resource_not_collected``, or for
+  IAM ``Gap.role_policies_not_collected``), and the resource it was to describe is
+  still written with what the list call answered.
+
+When the read of IAM is not complete, every role that a collected resource names by
+ARN becomes a stub ``aws_iam_role`` whose policies are unknown, and the roles that were
+read carry the gap too.
+
+No message of an exception raised here holds a value of the snapshot.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Final
+
+from threatcode.agentcore import snapshots as vendored
+from threatcode.agentcore.collector.allowlist import (
+    ALLOWLIST,
+    AllowlistError,
+    Fixed,
+    ListOf,
+    Node,
+    OperationSpec,
+    Struct,
+)
+from threatcode.agentcore.collector.snapshot import (
+    Absent,
+    Call,
+    Denied,
+    Failed,
+    Ok,
+    Page,
+    Snapshot,
+    Throttled,
+    Truncated,
+)
+from threatcode.exceptions import ThreatCodeError
+from threatcode.ir.values import Gap
+
+__all__ = [
+    "ATTRIBUTES",
+    "UNKNOWN",
+    "ConvertError",
+    "Converted",
+    "Unknown",
+    "convert",
+    "environment_map",
+]
+
+PROVIDER: Final = "registry.terraform.io/hashicorp/aws"
+TERRAFORM_VERSION: Final = "1.14.0"
+
+
+class ConvertError(ThreatCodeError):
+    """A snapshot that holds no consistent account; the message holds no value of it."""
+
+
+class Unknown:
+    """A value the snapshot does not hold: unknown to the analysis, never absent."""
+
+    _instance: Unknown | None = None
+
+    def __new__(cls) -> Unknown:
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
+
+    def __repr__(self) -> str:
+        return "UNKNOWN"
+
+
+UNKNOWN: Final = Unknown()
+
+# The attributes of each type that the converter writes, from the provider's schema as
+# Terraform prints it (the plans of tests/fixtures; the drift tests hold the two
+# together). Each one the converter does not fill is marked unknown.
+_TAGGED: Final = ("tags", "tags_all")
+ATTRIBUTES: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
+    {
+        name: frozenset(attributes)
+        for name, attributes in {
+            "aws_iam_role": (
+                "arn",
+                "assume_role_policy",
+                "create_date",
+                "description",
+                "id",
+                "inline_policy",
+                "managed_policy_arns",
+                "max_session_duration",
+                "name",
+                "path",
+                "permissions_boundary",
+                "unique_id",
+                *_TAGGED,
+            ),
+            "aws_iam_policy": (
+                "arn",
+                "attachment_count",
+                "description",
+                "id",
+                "name",
+                "path",
+                "policy",
+                "policy_id",
+                *_TAGGED,
+            ),
+            "aws_bedrockagentcore_agent_runtime": (
+                "agent_runtime_arn",
+                "agent_runtime_artifact",
+                "agent_runtime_id",
+                "agent_runtime_name",
+                "agent_runtime_version",
+                "authorizer_configuration",
+                "description",
+                "environment_variables",
+                "filesystem_configuration",
+                "lifecycle_configuration",
+                "network_configuration",
+                "platform_version",
+                "protocol_configuration",
+                "region",
+                "request_header_configuration",
+                "role_arn",
+                "workload_identity_details",
+                *_TAGGED,
+            ),
+            "aws_bedrockagentcore_agent_runtime_endpoint": (
+                "agent_runtime_arn",
+                "agent_runtime_endpoint_arn",
+                "agent_runtime_id",
+                "agent_runtime_version",
+                "description",
+                "name",
+                "region",
+                *_TAGGED,
+            ),
+            "aws_bedrockagentcore_harness": (
+                "allowed_tools",
+                "arn",
+                "authorizer_configuration",
+                "environment",
+                "environment_artifact",
+                "environment_variables",
+                "execution_role_arn",
+                "harness_id",
+                "harness_name",
+                "max_iterations",
+                "max_tokens",
+                "memory",
+                "model",
+                "region",
+                "skill",
+                "system_prompt",
+                "timeout_seconds",
+                "tool",
+                "truncation",
+                *_TAGGED,
+            ),
+            "aws_bedrockagentcore_gateway": (
+                "authorizer_configuration",
+                "authorizer_type",
+                "description",
+                "exception_level",
+                "gateway_arn",
+                "gateway_id",
+                "gateway_url",
+                "interceptor_configuration",
+                "kms_key_arn",
+                "name",
+                "policy_engine_configuration",
+                "protocol_configuration",
+                "protocol_type",
+                "region",
+                "role_arn",
+                "workload_identity_details",
+                *_TAGGED,
+            ),
+            "aws_bedrockagentcore_gateway_target": (
+                "credential_provider_configuration",
+                "description",
+                "gateway_identifier",
+                "metadata_configuration",
+                "name",
+                "private_endpoint",
+                "region",
+                "target_configuration",
+                "target_id",
+            ),
+            "aws_bedrockagentcore_code_interpreter": (
+                "certificate",
+                "code_interpreter_arn",
+                "code_interpreter_id",
+                "description",
+                "execution_role_arn",
+                "name",
+                "network_configuration",
+                "region",
+                *_TAGGED,
+            ),
+            "aws_bedrockagentcore_browser": (
+                "browser_arn",
+                "browser_id",
+                "browser_signing",
+                "certificate",
+                "description",
+                "enterprise_policy",
+                "execution_role_arn",
+                "name",
+                "network_configuration",
+                "recording",
+                "region",
+                *_TAGGED,
+            ),
+            "aws_bedrockagentcore_memory": (
+                "arn",
+                "description",
+                "encryption_key_arn",
+                "event_expiry_duration",
+                "id",
+                "indexed_key",
+                "memory_execution_role_arn",
+                "name",
+                "region",
+                "stream_delivery_resources",
+                *_TAGGED,
+            ),
+            "aws_bedrockagentcore_policy_engine": (
+                "description",
+                "encryption_key_arn",
+                "name",
+                "policy_engine_arn",
+                "policy_engine_id",
+                "region",
+                *_TAGGED,
+            ),
+            "aws_bedrockagentcore_policy": (
+                "definition",
+                "description",
+                "name",
+                "policy_arn",
+                "policy_engine_id",
+                "policy_id",
+                "region",
+                "validation_mode",
+            ),
+            "aws_bedrockagentcore_resource_policy": ("policy", "region", "resource_arn"),
+            "aws_bedrockagentcore_workload_identity": (
+                "allowed_resource_oauth2_return_urls",
+                "name",
+                "region",
+                "workload_identity_arn",
+                *_TAGGED,
+            ),
+            "aws_bedrockagentcore_oauth2_credential_provider": (
+                "credential_provider_arn",
+                "name",
+                "region",
+            ),
+            "aws_bedrockagentcore_api_key_credential_provider": (
+                "credential_provider_arn",
+                "name",
+                "region",
+            ),
+            "aws_secretsmanager_secret": (
+                "arn",
+                "description",
+                "id",
+                "kms_key_id",
+                "name",
+                "policy",
+                "region",
+                "replica",
+                *_TAGGED,
+            ),
+            "aws_ecr_repository": (
+                "arn",
+                "encryption_configuration",
+                "id",
+                "image_scanning_configuration",
+                "image_tag_mutability",
+                "name",
+                "region",
+                "registry_id",
+                "repository_url",
+                *_TAGGED,
+            ),
+            "aws_ecr_repository_policy": ("id", "policy", "region", "registry_id", "repository"),
+            "aws_s3_bucket": ("arn", "bucket", "bucket_region", "id", "policy", "region", *_TAGGED),
+            "aws_dynamodb_table": ("arn", "id", "name", "region", *_TAGGED),
+            "aws_dynamodb_resource_policy": ("id", "policy", "region", "resource_arn"),
+            "aws_lambda_function": (
+                "arn",
+                "environment",
+                "function_name",
+                "id",
+                "image_uri",
+                "kms_key_arn",
+                "package_type",
+                "qualified_arn",
+                "region",
+                "role",
+                *_TAGGED,
+            ),
+        }.items()
+    }
+)
+"""The attributes the converter states or marks unknown, by Terraform type."""
+
+
+# -- Values with unknown parts ---------------------------------------------------------------
+
+
+def _split(value: object) -> tuple[object, object]:
+    """A value with ``UNKNOWN`` parts as Terraform prints it: the known part and the marks.
+
+    In an object an unknown attribute is left out of the known part and marked ``true``;
+    in a list an unknown element is ``null`` and marked ``true``. A container's marks
+    hold only what is unknown in it, and ``False`` stands for "nothing unknown here".
+    """
+    if value is UNKNOWN:
+        return None, True
+    if isinstance(value, Mapping):
+        known: dict[str, object] = {}
+        marks: dict[str, object] = {}
+        for name, item in value.items():
+            part, mark = _split(item)
+            if item is not UNKNOWN:
+                known[name] = part
+            if mark is not False and mark != {} and mark != []:
+                marks[name] = mark
+        return known, marks
+    if isinstance(value, (list, tuple)):
+        parts = [_split(item) for item in value]
+        return [part for part, _ in parts], [
+            mark if mark is not False else ({} if isinstance(part, dict) else False)
+            for part, mark in parts
+        ]
+    return value, False
+
+
+def _present() -> list[object]:
+    """A list that holds at least one value, of which the snapshot holds none."""
+    return [UNKNOWN]
+
+
+# The attributes of the nested blocks that the snapshot keeps only as "set", as the plans
+# of tests/fixtures name them. A block that is set holds each of them as unknown. A block
+# of a kind no fixture shows is written set with nothing in it: no analysis reads into it.
+BLOCK_ATTRIBUTES: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
+    {
+        "mcp_server": ("endpoint", "listing_mode", "mcp_tool_schema", "resource_priority"),
+        "open_api_schema": ("inline_payload", "s3"),
+        "api_key": (
+            "credential_location",
+            "credential_parameter_name",
+            "credential_prefix",
+            "provider_arn",
+        ),
+    }
+)
+
+
+def _block(name: str) -> list[object]:
+    """A nested block that is set, with every attribute of it unknown."""
+    return [{attribute: UNKNOWN for attribute in BLOCK_ATTRIBUTES.get(name, ())}]
+
+
+def _presence(view: _View, name: str, block: str) -> object:
+    """The block ``block`` as a kept ``LeafKind.PRESENCE`` field ``name`` says it is."""
+    present = view.present(name)
+    if present is UNKNOWN:
+        return UNKNOWN
+    return _block(block) if present else []
+
+
+# -- Reading a kept page ---------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _View:
+    """One structure of a kept answer, with the withheld paths of its page."""
+
+    data: Mapping[str, object]
+    where: str
+    withheld: frozenset[str]
+
+    @classmethod
+    def of(cls, page: Page, prefix: str = "") -> _View | None:
+        view = _View(page.data, "", frozenset(page.withheld))
+        return view.child(prefix) if prefix else view
+
+    def _path(self, name: str) -> str:
+        return f"{self.where}{name}"
+
+    def is_withheld(self, name: str) -> bool:
+        return self._path(name) in self.withheld
+
+    def value(self, name: str) -> object:
+        """The kept value: ``UNKNOWN`` when withheld, None when the answer does not hold it."""
+        if self.is_withheld(name):
+            return UNKNOWN
+        return self.data.get(name)
+
+    def text(self, name: str) -> str | Unknown | None:
+        found = self.value(name)
+        if found is None or found is UNKNOWN:
+            return found
+        if not isinstance(found, str):
+            raise ConvertError(f"{self._path(name)} is not text")
+        return found
+
+    def present(self, name: str) -> bool | Unknown:
+        found = self.value(name)
+        if found is UNKNOWN:
+            return UNKNOWN
+        return found is not None
+
+    def child(self, name: str) -> _View | None:
+        """The structure at ``name``; None when the answer does not hold it."""
+        found = self.data.get(name)
+        if found is None:
+            return None
+        if not isinstance(found, Mapping):
+            raise ConvertError(f"{self._path(name)} is not a structure")
+        return _View(found, f"{self._path(name)}.", self.withheld)
+
+    def items(self, name: str) -> list[_View | None]:
+        """The structures of the list at ``name``; None for an item that was withheld."""
+        found = self.data.get(name)
+        if found is None:
+            return []
+        if not isinstance(found, list):
+            raise ConvertError(f"{self._path(name)} is not a list")
+        views: list[_View | None] = []
+        for index, item in enumerate(found):
+            at = f"{self._path(name)}[{index}]"
+            if item is None:
+                views.append(None)
+            elif isinstance(item, Mapping):
+                views.append(_View(item, f"{at}.", self.withheld))
+            else:
+                raise ConvertError(f"{at} is not a structure")
+        return views
+
+    def texts(self, name: str) -> list[str | Unknown]:
+        """The text items of the list at ``name``; ``UNKNOWN`` for one that was withheld."""
+        found = self.data.get(name)
+        if found is None:
+            return []
+        if not isinstance(found, list):
+            raise ConvertError(f"{self._path(name)} is not a list")
+        texts: list[str | Unknown] = []
+        for index, item in enumerate(found):
+            if item is None:
+                texts.append(UNKNOWN)
+            elif isinstance(item, str):
+                texts.append(item)
+            else:
+                raise ConvertError(f"{self._path(name)}[{index}] is not text")
+        return texts
+
+
+def _document(value: object) -> str | Unknown | None:
+    """A kept policy document as the text a plan holds."""
+    if value is None or value is UNKNOWN:
+        return value
+    if not isinstance(value, Mapping):
+        raise ConvertError("a policy document is not a structure")
+    return json.dumps(value, separators=(",", ":"), sort_keys=True)
+
+
+def environment_map(
+    spec: OperationSpec, view: _View, name: str
+) -> dict[str, object] | Unknown | None:
+    """The environment variables of an answer, as the plan states them.
+
+    The collector keeps, of an environment map, the name of every variable and only
+    the values that equal the name, the id or the ARN of a resource collected in the
+    same run (amendment A4 of the plan). In the kept page a kept variable is its name
+    with its text value, and one whose value was withheld is only the withheld path
+    ``<map>.<NAME>``. The first is known text and the second is unknown at that key; no
+    variable's name is dropped. An operation whose keep-list does not hold the map
+    keeps none of it, so the map is unknown as a whole, never absent.
+    """
+    if name not in spec_member_names(spec, view.where):
+        return UNKNOWN
+    if view.is_withheld(name):
+        return UNKNOWN
+    found = view.data.get(name)
+    if found is not None and not isinstance(found, Mapping):
+        raise ConvertError(f"{view.where}{name} is not a map")
+    prefix = f"{view.where}{name}."
+    withheld = sorted(path[len(prefix) :] for path in view.withheld if path.startswith(prefix))
+    if found is None and not withheld:
+        return None
+    variables: dict[str, object] = {}
+    for key, value in (found or {}).items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            raise ConvertError(f"{view.where}{name} holds a value that is not text")
+        variables[key] = value
+    for key in withheld:
+        if not key or key in variables:
+            raise ConvertError(f"{view.where}{name}: a withheld variable also holds a value")
+        variables[key] = UNKNOWN
+    return variables
+
+
+def spec_member_names(spec: OperationSpec, where: str) -> frozenset[str]:
+    """The members the keep-list of ``spec`` holds at the structure ``where``."""
+    node: Node = spec.tree
+    for segment in [part for part in where.split(".") if part]:
+        name = segment.split("[", 1)[0]
+        if not isinstance(node, Struct) or name not in node.members:
+            return frozenset()
+        node = node.members[name]
+        if "[" in segment and isinstance(node, ListOf):
+            node = node.item
+    return frozenset(node.members) if isinstance(node, Struct) else frozenset()
+
+
+# -- The plan being written ------------------------------------------------------------------
+
+
+@dataclass
+class _Instance:
+    type: str
+    key: str
+    values: dict[str, object]
+    address: str = ""
+    reads: dict[str, object] = field(default_factory=dict)
+    """The references of ``configuration``, by attribute, as the plan writes them."""
+
+
+@dataclass(frozen=True)
+class _Link:
+    """A reference to write: an attribute of one instance reads one of another."""
+
+    source: _Instance
+    path: tuple[str | int, ...]
+    target_type: str
+    target_attribute: str
+    text: str
+    target: _Instance | None = None
+    """The node read, when it is known; else the one node of the type that holds the text."""
+
+
+@dataclass(frozen=True)
+class Converted:
+    """The plan of a snapshot and what it could not show."""
+
+    plan: dict[str, object]
+    gaps: tuple[Gap, ...]
+
+    @property
+    def plan_has_resources(self) -> bool:
+        changes = self.plan.get("resource_changes")
+        return isinstance(changes, list) and bool(changes)
+
+
+_NAME = re.compile(r"[^A-Za-z0-9_]")
+
+
+def _local_name(text: str) -> str:
+    name = _NAME.sub("_", text) or "_"
+    return name if name[0].isalpha() or name[0] == "_" else f"_{name}"
+
+
+_AC: Final = "bedrock-agentcore-control"
+_ROOT_LISTS: Final[tuple[tuple[str, str, str], ...]] = (
+    ("iam", "GetAccountAuthorizationDetails", "the roles and policies of the account"),
+    (_AC, "ListAgentRuntimes", "the runtimes of the Region"),
+    (_AC, "ListHarnesses", "the harnesses of the Region"),
+    (_AC, "ListGateways", "the gateways of the Region"),
+    (_AC, "ListCodeInterpreters", "the code interpreters of the Region"),
+    (_AC, "ListBrowsers", "the browsers of the Region"),
+    (_AC, "ListMemories", "the memories of the Region"),
+    (_AC, "ListPolicyEngines", "the policy engines of the Region"),
+    (_AC, "ListWorkloadIdentities", "the workload identities of the Region"),
+    (_AC, "ListOauth2CredentialProviders", "the OAuth2 credential providers of the Region"),
+    (_AC, "ListApiKeyCredentialProviders", "the API key credential providers of the Region"),
+    ("secretsmanager", "ListSecrets", "the secrets of the Region"),
+    ("ecr", "DescribeRepositories", "the repositories of the Region"),
+    ("s3", "ListBuckets", "the buckets of the account"),
+    ("dynamodb", "ListTables", "the tables of the Region"),
+)
+"""The calls without a subject that every snapshot must hold, with what each lists."""
+
+ROOT_CALLS: Final = tuple((service, operation) for service, operation, _ in _ROOT_LISTS)
+
+
+def _parameter_key(parameters: Mapping[str, object]) -> tuple[tuple[str, str], ...]:
+    return tuple(sorted((name, json.dumps(value)) for name, value in parameters.items()))
+
+
+@dataclass(frozen=True)
+class _Answer:
+    """What the snapshot holds for one call: its pages, or why it holds none."""
+
+    pages: tuple[Page, ...]
+    complete: bool
+    because: str
+    """Empty when the call is ``ok``; else which read did not return its answer and how."""
+    absent: bool = False
+
+    @property
+    def ok(self) -> bool:
+        return self.complete and not self.absent
+
+
+def _because(call: Call | None, spec: OperationSpec) -> str:
+    action = spec.iam_actions[0]
+    if call is None:
+        return f"the snapshot holds no answer of {action}"
+    result = call.result
+    if isinstance(result, Denied):
+        return f"{action} was denied ({result.code})"
+    if isinstance(result, Throttled):
+        return f"{action} was throttled ({result.code})"
+    if isinstance(result, Failed):
+        return f"{action} failed ({result.code})"
+    if isinstance(result, Truncated):
+        return f"{action} was cut short at its cap on the {result.cap} read"
+    return ""
+
+
+class _Converter:
+    def __init__(self, snapshot: Snapshot) -> None:
+        self.source = snapshot.source
+        self.calls: dict[tuple[str, str, tuple[tuple[str, str], ...]], Call] = {}
+        for call in snapshot.calls:
+            key = (call.service, call.operation, _parameter_key(call.parameters))
+            if key in self.calls:
+                raise ConvertError(
+                    f"the snapshot holds two answers of {call.service} {call.operation} "
+                    "with the same parameters"
+                )
+            self.calls[key] = call
+        self.instances: list[_Instance] = []
+        self.names: dict[str, set[str]] = {}
+        self.links: list[_Link] = []
+        self.gaps: list[Gap] = []
+        self.role_arns: dict[str, None] = {}
+        """Every role ARN a collected resource names, in the order first named."""
+
+    # -- calls --------------------------------------------------------------------------
+
+    def answer(self, service: str, operation: str, **parameters: object) -> _Answer:
+        spec = ALLOWLIST[(service, operation)]
+        # A parameter the spec fixes is always sent with that value
+        fixed = {
+            name: rule.value for name, rule in spec.parameters.items() if isinstance(rule, Fixed)
+        }
+        try:
+            spec.check_parameters({**fixed, **parameters})
+        except AllowlistError:
+            return _Answer(
+                (), False, f"{spec.iam_actions[0]} is not called with what the snapshot names"
+            )
+        call = self.calls.get((service, operation, _parameter_key({**fixed, **parameters})))
+        result = call.result if call is not None else None
+        if isinstance(result, Ok):
+            return _Answer(result.pages, True, "")
+        if isinstance(result, Absent):
+            return _Answer((), True, "", absent=True)
+        pages = result.pages if isinstance(result, Truncated) else ()
+        return _Answer(pages, False, _because(call, spec))
+
+    def views(self, answer: _Answer, prefix: str = "") -> Iterator[_View]:
+        for page in answer.pages:
+            view = _View.of(page, prefix)
+            if view is not None:
+                yield view
+
+    def listed(self, answer: _Answer, name: str) -> Iterator[_View | None]:
+        for view in self.views(answer):
+            yield from view.items(name)
+
+    # -- instances ----------------------------------------------------------------------
+
+    def add(self, kind: str, key: str, values: dict[str, object]) -> _Instance:
+        if kind not in ATTRIBUTES:
+            raise AssertionError(f"no attribute list for {kind}")
+        unexpected = set(values) - ATTRIBUTES[kind]
+        if unexpected:
+            raise AssertionError(f"{kind} written with attributes it does not have")
+        completed: dict[str, object] = {name: UNKNOWN for name in sorted(ATTRIBUTES[kind])}
+        completed.update(values)
+        if "region" in ATTRIBUTES[kind] and "region" not in values:
+            completed["region"] = self.source.region
+        used = self.names.setdefault(kind, set())
+        base = _local_name(key)
+        name, number = base, 1
+        while name in used:
+            number += 1
+            name = f"{base}__{number}"
+        used.add(name)
+        instance = _Instance(kind, key, completed, f"{kind}.{name}")
+        self.instances.append(instance)
+        return instance
+
+    def link(
+        self,
+        source: _Instance,
+        path: Sequence[str | int],
+        target_type: str,
+        target_attribute: str,
+        target: _Instance | None = None,
+    ) -> None:
+        """Write a reference at ``path`` when the value there is text a node holds."""
+        value = _at(source.values, path)
+        if isinstance(value, str):
+            self.links.append(
+                _Link(source, tuple(path), target_type, target_attribute, value, target)
+            )
+
+    def not_collected(self, subject: str, what: str, because: str) -> None:
+        self.gaps.append(Gap.resource_not_collected(subject, what, because))
+
+    def name_role(self, arn: object) -> None:
+        if isinstance(arn, str):
+            self.role_arns.setdefault(arn, None)
+
+    @property
+    def partition(self) -> str:
+        return self.source.partition
+
+    @property
+    def account(self) -> str:
+        return self.source.account
+
+    @property
+    def region(self) -> str:
+        return self.source.region
+
+    # -- the plan -----------------------------------------------------------------------
+
+    def run(self) -> Converted:
+        roots = {key: self.answer(*key) for key in ROOT_CALLS}
+        for (service, operation), label in zip(ROOT_CALLS, (row[2] for row in _ROOT_LISTS)):
+            answer = roots[(service, operation)]
+            if not answer.complete and operation != "GetAccountAuthorizationDetails":
+                self.not_collected(
+                    f"{label} ({self.region})", f"the list of {label}", answer.because
+                )
+        self.memories(roots[(_AC, "ListMemories")])
+        self.code_interpreters(roots[(_AC, "ListCodeInterpreters")])
+        self.browsers(roots[(_AC, "ListBrowsers")])
+        self.policy_engines(roots[(_AC, "ListPolicyEngines")])
+        self.runtimes(roots[(_AC, "ListAgentRuntimes")])
+        self.harnesses(roots[(_AC, "ListHarnesses")])
+        self.gateways(roots[(_AC, "ListGateways")])
+        self.identities(roots)
+        self.secrets(roots[("secretsmanager", "ListSecrets")])
+        self.repositories(roots[("ecr", "DescribeRepositories")])
+        self.buckets(roots[("s3", "ListBuckets")])
+        self.tables(roots[("dynamodb", "ListTables")])
+        self.lambda_functions()
+        self.iam(roots[("iam", "GetAccountAuthorizationDetails")])
+        return Converted(self.plan(), tuple(self.gaps))
+
+    def plan(self) -> dict[str, object]:
+        by_text: dict[tuple[str, str, str], list[_Instance]] = {}
+        for instance in self.instances:
+            for attribute, value in instance.values.items():
+                if isinstance(value, str):
+                    by_text.setdefault((instance.type, attribute, value), []).append(instance)
+        for link in self.links:
+            targets = by_text.get((link.target_type, link.target_attribute, link.text), [])
+            if link.target is not None:
+                targets = [link.target] if link.target in targets else []
+            if len(targets) != 1:
+                continue
+            target = targets[0]
+            expression = {
+                "references": [f"{target.address}.{link.target_attribute}", target.address]
+            }
+            _set_read(link.source.reads, link.path, expression)
+        resources: list[dict[str, object]] = []
+        changes: list[dict[str, object]] = []
+        configured: list[dict[str, object]] = []
+        for instance in self.instances:
+            kind, name = instance.address.split(".", 1)
+            head = {
+                "address": instance.address,
+                "mode": "managed",
+                "type": kind,
+                "name": name,
+                "provider_name": PROVIDER,
+            }
+            known, marks = _split(instance.values)
+            resources.append({**head, "schema_version": 0, "values": known, "sensitive_values": {}})
+            changes.append(
+                {
+                    **head,
+                    "change": {
+                        "actions": ["no-op"],
+                        "before": known,
+                        "after": known,
+                        "after_unknown": marks,
+                        "before_sensitive": {},
+                        "after_sensitive": {},
+                    },
+                }
+            )
+            if instance.reads:
+                configured.append(
+                    {
+                        "address": instance.address,
+                        "mode": "managed",
+                        "type": kind,
+                        "name": name,
+                        "provider_config_key": "aws",
+                        "expressions": instance.reads,
+                        "schema_version": 0,
+                    }
+                )
+        state = [dict(resource) for resource in resources]
+        plan: dict[str, object] = {
+            "format_version": "1.2",
+            "terraform_version": TERRAFORM_VERSION,
+            "planned_values": {"root_module": {"resources": resources}},
+            "resource_changes": changes,
+            "prior_state": {
+                "format_version": "1.0",
+                "terraform_version": TERRAFORM_VERSION,
+                "values": {"root_module": {"resources": state}},
+            },
+            "applyable": False,
+            "complete": True,
+            "errored": False,
+        }
+        if configured:
+            plan["configuration"] = {"root_module": {"resources": configured}}
+        return plan
+
+    # -- AgentCore ----------------------------------------------------------------------
+
+    def _arn(self, service: str, resource: str) -> str:
+        return f"arn:{self.partition}:{service}:{self.region}:{self.account}:{resource}"
+
+    def _identity(
+        self,
+        listed: _Answer,
+        name: str,
+        label: str,
+        *identifiers: str,
+    ) -> list[_View]:
+        """The listed items of a list answer, sorted by the first of ``identifiers``.
+
+        An item that was withheld, or whose identifiers are not all kept as text, names
+        nothing that can be written: it is a gap about the list, never left out quietly.
+        """
+        items: list[tuple[str, _View]] = []
+        unnamed = 0
+        for item in self.listed(listed, name):
+            found = [item.text(part) for part in identifiers] if item is not None else []
+            if item is None or not all(isinstance(text, str) for text in found):
+                unnamed += 1
+                continue
+            items.append((str(found[0]), item))
+        if unnamed:
+            self.not_collected(
+                f"{label} ({self.region})",
+                f"the identifiers of {unnamed} of {label}",
+                "they did not fit the kept form and were withheld",
+            )
+        return [view for _, view in sorted(items, key=lambda entry: entry[0])]
+
+    def memories(self, listed: _Answer) -> None:
+        for item in self._identity(listed, "memories", "the memories of the Region", "id"):
+            memory_id = str(item.text("id"))
+            answer = self.answer(_AC, "GetMemory", memoryId=memory_id)
+            if answer.absent:
+                continue
+            got = next(self.views(answer, "memory"), None)
+            values: dict[str, object] = {
+                "id": memory_id,
+                "arn": item.text("arn") or self._arn("bedrock-agentcore", f"memory/{memory_id}"),
+            }
+            instance = self.add("aws_bedrockagentcore_memory", memory_id, values)
+            if got is None or not answer.ok:
+                self.not_collected(
+                    instance.address,
+                    "the configuration of the memory",
+                    _reason(answer),
+                )
+                continue
+            values = instance.values
+            values["encryption_key_arn"] = got.text("encryptionKeyArn")
+            values["memory_execution_role_arn"] = got.text("memoryExecutionRoleArn")
+            self.name_role(values["memory_execution_role_arn"])
+
+    def _sandbox(
+        self,
+        listed: _Answer,
+        list_name: str,
+        operation: str,
+        parameter: str,
+        kind: str,
+        prefix: str,
+        label: str,
+        what: str,
+    ) -> None:
+        """Code interpreters and browsers: the same shape under other names."""
+        id_name, arn_name = f"{prefix}Id", f"{prefix}Arn"
+        tf_id, tf_arn = f"{_snake(prefix)}_id", f"{_snake(prefix)}_arn"
+        for item in self._identity(listed, list_name, label, "name", id_name):
+            identifier = str(item.text(id_name))
+            answer = self.answer(_AC, operation, **{parameter: identifier})
+            if answer.absent:
+                continue
+            instance = self.add(
+                kind,
+                str(item.text("name")),
+                {"name": item.text("name"), tf_id: identifier, tf_arn: item.text(arn_name)},
+            )
+            got = next(self.views(answer), None)
+            if got is None or not answer.ok:
+                self.not_collected(
+                    instance.address, f"the configuration of the {what}", _reason(answer)
+                )
+                continue
+            role = got.text("executionRoleArn")
+            instance.values["execution_role_arn"] = role
+            self.name_role(role)
+            network = got.child("networkConfiguration")
+            instance.values["network_configuration"] = (
+                [{"network_mode": network.text("networkMode"), "vpc_config": UNKNOWN}]
+                if network is not None
+                else UNKNOWN
+            )
+
+    def code_interpreters(self, listed: _Answer) -> None:
+        self._sandbox(
+            listed,
+            "codeInterpreterSummaries",
+            "GetCodeInterpreter",
+            "codeInterpreterId",
+            "aws_bedrockagentcore_code_interpreter",
+            "codeInterpreter",
+            "the code interpreters of the Region",
+            "code interpreter",
+        )
+
+    def browsers(self, listed: _Answer) -> None:
+        self._sandbox(
+            listed,
+            "browserSummaries",
+            "GetBrowser",
+            "browserId",
+            "aws_bedrockagentcore_browser",
+            "browser",
+            "the browsers of the Region",
+            "browser",
+        )
+
+    def policy_engines(self, listed: _Answer) -> None:
+        for item in self._identity(
+            listed, "policyEngines", "the policy engines of the Region", "policyEngineId"
+        ):
+            engine_id = str(item.text("policyEngineId"))
+            answer = self.answer(_AC, "GetPolicyEngine", policyEngineId=engine_id)
+            if answer.absent:
+                continue
+            engine = self.add(
+                "aws_bedrockagentcore_policy_engine",
+                engine_id,
+                {
+                    "policy_engine_id": engine_id,
+                    "policy_engine_arn": item.text("policyEngineArn"),
+                    "encryption_key_arn": item.text("encryptionKeyArn"),
+                },
+            )
+            got = next(self.views(answer), None)
+            if got is not None and answer.ok:
+                engine.values["encryption_key_arn"] = got.text("encryptionKeyArn")
+            else:
+                self.not_collected(
+                    engine.address, "the configuration of the policy engine", _reason(answer)
+                )
+            policies = self.answer(_AC, "ListPolicies", policyEngineId=engine_id)
+            if not policies.complete:
+                self.not_collected(
+                    engine.address, "the list of the policies of the engine", policies.because
+                )
+            for policy in self.listed(policies, "policies"):
+                if policy is None:
+                    self.not_collected(
+                        engine.address,
+                        "a policy of the engine",
+                        "its identifiers did not fit the kept form and were withheld",
+                    )
+                    continue
+                self.policy(engine_id, policy)
+
+    def policy(self, engine_id: str, policy: _View) -> None:
+        policy_id = policy.text("policyId")
+        if not isinstance(policy_id, str):
+            raise ConvertError("a kept policy has no id")
+        definition = policy.child("definition")
+        statement: object = UNKNOWN
+        if definition is not None:
+            cedar = definition.child("cedar")
+            if cedar is not None and definition.child("policy") is None:
+                statement = (
+                    cedar.text("statement") if cedar.text("statement") is not None else UNKNOWN
+                )
+        instance = self.add(
+            "aws_bedrockagentcore_policy",
+            policy_id,
+            {
+                "policy_id": policy_id,
+                "policy_arn": policy.text("policyArn"),
+                "policy_engine_id": engine_id,
+                "definition": [{"cedar": [{"statement": statement}]}],
+            },
+        )
+        self.link(
+            instance,
+            ("policy_engine_id",),
+            "aws_bedrockagentcore_policy_engine",
+            "policy_engine_id",
+        )
+
+    def runtimes(self, listed: _Answer) -> None:
+        for item in self._identity(
+            listed,
+            "agentRuntimes",
+            "the runtimes of the Region",
+            "agentRuntimeName",
+            "agentRuntimeId",
+        ):
+            name = str(item.text("agentRuntimeName"))
+            runtime_id = str(item.text("agentRuntimeId"))
+            arn = item.text("agentRuntimeArn")
+            arn = (
+                arn
+                if isinstance(arn, str)
+                else self._arn("bedrock-agentcore", f"runtime/{runtime_id}")
+            )
+            endpoints = self.answer(_AC, "ListAgentRuntimeEndpoints", agentRuntimeId=runtime_id)
+            served: dict[str, None] = {}
+            endpoint_views: list[_View] = []
+            withheld_endpoints = 0
+            for endpoint in self.listed(endpoints, "runtimeEndpoints"):
+                if endpoint is None:
+                    withheld_endpoints += 1
+                    continue
+                endpoint_views.append(endpoint)
+                for field_name in ("liveVersion", "targetVersion"):
+                    version = endpoint.text(field_name)
+                    if isinstance(version, str):
+                        served.setdefault(version, None)
+            versions = sorted(served, key=lambda text: (len(text), text))
+            several = len(versions) > 1
+            made: dict[str, _Instance] = {}
+            created: list[_Instance] = []
+            choices: list[str | None] = list(versions) or [None]
+            for version in choices:
+                key = f"{name}__v{version}" if several else name
+                values: dict[str, object] = {
+                    "agent_runtime_name": name,
+                    "agent_runtime_id": runtime_id,
+                    "agent_runtime_arn": arn,
+                    "agent_runtime_version": version if version is not None else UNKNOWN,
+                }
+                answer = (
+                    self.answer(
+                        _AC,
+                        "GetAgentRuntime",
+                        agentRuntimeId=runtime_id,
+                        agentRuntimeVersion=version,
+                    )
+                    if version is not None
+                    else None
+                )
+                if answer is not None and answer.absent:
+                    continue
+                instance = self.add("aws_bedrockagentcore_agent_runtime", key, values)
+                created.append(instance)
+                if version is not None:
+                    made[version] = instance
+                got = next(self.views(answer), None) if answer is not None else None
+                if answer is None or got is None or not answer.ok:
+                    because = (
+                        answer.because
+                        if answer is not None
+                        else (endpoints.because or "no endpoint of the runtime names a version")
+                    )
+                    self.not_collected(
+                        instance.address, "the configuration of the runtime", because
+                    )
+                    continue
+                self.runtime_configuration(instance, got, ALLOWLIST[(_AC, "GetAgentRuntime")])
+            subject = created[0] if created else None
+            if withheld_endpoints:
+                self.not_collected(
+                    subject.address if subject else f"the runtime {name}",
+                    f"the identifiers of {withheld_endpoints} endpoints of the runtime",
+                    "they did not fit the kept form and were withheld",
+                )
+            if not endpoints.complete:
+                self.not_collected(
+                    subject.address if subject else f"the runtime {name}",
+                    "the list of the endpoints of the runtime",
+                    endpoints.because,
+                )
+            self.resource_policy(
+                arn, "aws_bedrockagentcore_agent_runtime", "agent_runtime_arn", name
+            )
+            for endpoint in sorted(endpoint_views, key=lambda view: str(view.text("name"))):
+                self.endpoint(name, runtime_id, arn, endpoint, made)
+
+    def runtime_configuration(self, instance: _Instance, got: _View, spec: OperationSpec) -> None:
+        values = instance.values
+        values["role_arn"] = got.text("roleArn")
+        self.name_role(values["role_arn"])
+        network = got.child("networkConfiguration")
+        values["network_configuration"] = (
+            [{"network_mode": network.text("networkMode"), "network_mode_config": UNKNOWN}]
+            if network is not None
+            else []
+        )
+        values["authorizer_configuration"] = _authorizer(got)
+        protocol = got.child("protocolConfiguration")
+        values["protocol_configuration"] = (
+            [{"server_protocol": protocol.text("serverProtocol")}] if protocol is not None else []
+        )
+        artifact = got.child("agentRuntimeArtifact")
+        if artifact is None:
+            values["agent_runtime_artifact"] = UNKNOWN
+        else:
+            container = artifact.child("containerConfiguration")
+            values["agent_runtime_artifact"] = [
+                {
+                    "container_configuration": (
+                        [{"container_uri": container.text("containerUri")}]
+                        if container is not None
+                        else []
+                    ),
+                    "code_configuration": (
+                        _presence(artifact, "codeConfiguration", "code_configuration")
+                    ),
+                }
+            ]
+        identity = got.child("workloadIdentityDetails")
+        values["workload_identity_details"] = (
+            [{"workload_identity_arn": identity.text("workloadIdentityArn")}]
+            if identity is not None
+            else []
+        )
+        values["environment_variables"] = environment_map(spec, got, "environmentVariables")
+
+    def endpoint(
+        self,
+        runtime_name: str,
+        runtime_id: str,
+        runtime_arn: str,
+        endpoint: _View,
+        made: Mapping[str, _Instance],
+    ) -> None:
+        name = endpoint.text("name")
+        arn = endpoint.text("agentRuntimeEndpointArn")
+        live = endpoint.text("liveVersion")
+        instance = self.add(
+            "aws_bedrockagentcore_agent_runtime_endpoint",
+            f"{runtime_name}__{name if isinstance(name, str) else endpoint.text('id')}",
+            {
+                "name": name if name is not None else UNKNOWN,
+                "agent_runtime_id": runtime_id,
+                "agent_runtime_arn": endpoint.text("agentRuntimeArn") or runtime_arn,
+                "agent_runtime_endpoint_arn": arn,
+                "agent_runtime_version": live if live is not None else UNKNOWN,
+            },
+        )
+        # The endpoint reads the runtime version it serves: when several versions are
+        # served, each is a node of its own with the same id
+        target = made.get(live) if isinstance(live, str) else None
+        if target is not None or len(made) <= 1:
+            self.link(
+                instance,
+                ("agent_runtime_id",),
+                "aws_bedrockagentcore_agent_runtime",
+                "agent_runtime_id",
+                target,
+            )
+        if isinstance(arn, str):
+            self.resource_policy(
+                arn,
+                "aws_bedrockagentcore_agent_runtime_endpoint",
+                "agent_runtime_endpoint_arn",
+                f"{runtime_name}__{name}",
+            )
+
+    def resource_policy(self, arn: str, target_type: str, target_attribute: str, key: str) -> None:
+        """The resource policy of a runtime, an endpoint or a gateway."""
+        answer = self.answer(_AC, "GetResourcePolicy", resourceArn=arn)
+        if answer.absent:
+            return
+        got = next(self.views(answer), None)
+        policy: object = UNKNOWN
+        if answer.ok and got is not None:
+            policy = _document(got.value("policy"))
+            if policy is None:
+                return
+        instance = self.add(
+            "aws_bedrockagentcore_resource_policy", key, {"resource_arn": arn, "policy": policy}
+        )
+        self.link(instance, ("resource_arn",), target_type, target_attribute)
+        if policy is UNKNOWN:
+            self.not_collected(
+                instance.address,
+                "the resource policy",
+                answer.because or "the kept policy document was withheld",
+            )
+
+    def harnesses(self, listed: _Answer) -> None:
+        spec = ALLOWLIST[(_AC, "GetHarness")]
+        for item in self._identity(
+            listed, "harnesses", "the harnesses of the Region", "harnessName", "harnessId"
+        ):
+            harness_id = str(item.text("harnessId"))
+            answer = self.answer(_AC, "GetHarness", harnessId=harness_id)
+            if answer.absent:
+                continue
+            instance = self.add(
+                "aws_bedrockagentcore_harness",
+                str(item.text("harnessName")),
+                {
+                    "harness_name": item.text("harnessName"),
+                    "harness_id": harness_id,
+                    "arn": item.text("arn"),
+                },
+            )
+            got = next(self.views(answer, "harness"), None)
+            if got is None or not answer.ok:
+                self.not_collected(
+                    instance.address, "the configuration of the harness", _reason(answer)
+                )
+                continue
+            values = instance.values
+            values["execution_role_arn"] = got.text("executionRoleArn")
+            self.name_role(values["execution_role_arn"])
+            values["authorizer_configuration"] = _authorizer(got)
+            environment = got.child("environment")
+            runtime = environment.child("agentCoreRuntimeEnvironment") if environment else None
+            network = runtime.child("networkConfiguration") if runtime else None
+            values["environment"] = (
+                [
+                    {
+                        "agentcore_runtime_environment": [
+                            {
+                                "network_configuration": (
+                                    [{"network_mode": network.text("networkMode")}]
+                                    if network is not None
+                                    else []
+                                )
+                            }
+                        ]
+                    }
+                ]
+                if runtime is not None
+                else []
+            )
+            artifact = got.child("environmentArtifact")
+            container = artifact.child("containerConfiguration") if artifact else None
+            values["environment_artifact"] = (
+                [
+                    {
+                        "container_configuration": (
+                            [{"container_uri": container.text("containerUri")}]
+                            if container is not None
+                            else []
+                        )
+                    }
+                ]
+                if artifact is not None
+                else []
+            )
+            values["environment_variables"] = environment_map(spec, got, "environmentVariables")
+
+    def gateways(self, listed: _Answer) -> None:
+        for item in self._identity(
+            listed, "items", "the gateways of the Region", "name", "gatewayId"
+        ):
+            gateway_id = str(item.text("gatewayId"))
+            answer = self.answer(_AC, "GetGateway", gatewayIdentifier=gateway_id)
+            if answer.absent:
+                continue
+            arn = self._arn("bedrock-agentcore", f"gateway/{gateway_id}")
+            name = str(item.text("name"))
+            gateway = self.add(
+                "aws_bedrockagentcore_gateway",
+                name,
+                {
+                    "name": name,
+                    "gateway_id": gateway_id,
+                    "gateway_arn": arn,
+                    "authorizer_type": item.text("authorizerType"),
+                    "protocol_type": item.text("protocolType"),
+                },
+            )
+            got = next(self.views(answer), None)
+            if got is None or not answer.ok:
+                self.not_collected(
+                    gateway.address, "the configuration of the gateway", _reason(answer)
+                )
+            else:
+                self.gateway_configuration(gateway, got)
+            self.resource_policy(
+                str(gateway.values["gateway_arn"]),
+                "aws_bedrockagentcore_gateway",
+                "gateway_arn",
+                name,
+            )
+            targets = self.answer(_AC, "ListGatewayTargets", gatewayIdentifier=gateway_id)
+            if not targets.complete:
+                self.not_collected(
+                    gateway.address, "the list of the targets of the gateway", targets.because
+                )
+            for target in sorted(
+                (view for view in self.listed(targets, "items") if view is not None),
+                key=lambda view: str(view.text("targetId")),
+            ):
+                self.gateway_target(gateway, name, gateway_id, target)
+            if any(view is None for view in self.listed(targets, "items")):
+                self.not_collected(
+                    gateway.address,
+                    "a target of the gateway",
+                    "its identifiers did not fit the kept form and were withheld",
+                )
+
+    def gateway_configuration(self, gateway: _Instance, got: _View) -> None:
+        values = gateway.values
+        arn = got.text("gatewayArn")
+        if isinstance(arn, str):
+            values["gateway_arn"] = arn
+        values["role_arn"] = got.text("roleArn")
+        self.name_role(values["role_arn"])
+        for name, tf in (
+            ("authorizerType", "authorizer_type"),
+            ("protocolType", "protocol_type"),
+            ("kmsKeyArn", "kms_key_arn"),
+            ("exceptionLevel", "exception_level"),
+        ):
+            values[tf] = got.text(name)
+        values["authorizer_configuration"] = _authorizer(got)
+        engine = got.child("policyEngineConfiguration")
+        values["policy_engine_configuration"] = (
+            [{"arn": engine.text("arn"), "mode": engine.text("mode")}] if engine is not None else []
+        )
+        if engine is not None:
+            self.link(
+                gateway,
+                ("policy_engine_configuration", 0, "arn"),
+                "aws_bedrockagentcore_policy_engine",
+                "policy_engine_arn",
+            )
+        identity = got.child("workloadIdentityDetails")
+        values["workload_identity_details"] = (
+            [{"workload_identity_arn": identity.text("workloadIdentityArn")}]
+            if identity is not None
+            else []
+        )
+
+    def gateway_target(
+        self, gateway: _Instance, gateway_name: str, gateway_id: str, item: _View
+    ) -> None:
+        target_id = item.text("targetId")
+        if not isinstance(target_id, str):
+            return
+        answer = self.answer(
+            _AC, "GetGatewayTarget", gatewayIdentifier=gateway_id, targetId=target_id
+        )
+        if answer.absent:
+            return
+        instance = self.add(
+            "aws_bedrockagentcore_gateway_target",
+            f"{gateway_name}__{target_id}",
+            {"target_id": target_id, "gateway_identifier": gateway_id},
+        )
+        self.link(instance, ("gateway_identifier",), "aws_bedrockagentcore_gateway", "gateway_id")
+        got = next(self.views(answer), None)
+        if got is None or not answer.ok:
+            self.not_collected(instance.address, "the configuration of the target", _reason(answer))
+            return
+        configuration = got.child("targetConfiguration")
+        instance.values["target_configuration"] = (
+            [_target_configuration(configuration)] if configuration is not None else UNKNOWN
+        )
+        instance.values["credential_provider_configuration"] = [
+            _credential_provider(view) for view in got.items("credentialProviderConfigurations")
+        ]
+        mcp = configuration.child("mcp") if configuration else None
+        function = mcp.child("lambda") if mcp else None
+        if function is not None:
+            self.link(
+                instance,
+                ("target_configuration", 0, "mcp", 0, "lambda", 0, "lambda_arn"),
+                "aws_lambda_function",
+                "arn",
+            )
+        http = configuration.child("http") if configuration else None
+        runtime = http.child("agentcoreRuntime") if http else None
+        if runtime is not None:
+            self.link(
+                instance,
+                ("target_configuration", 0, "http", 0, "agentcore_runtime", 0, "arn"),
+                "aws_bedrockagentcore_agent_runtime",
+                "agent_runtime_arn",
+            )
+
+    def identities(self, roots: Mapping[tuple[str, str], _Answer]) -> None:
+        for operation, list_name, kind, arn_name, tf_arn in (
+            (
+                "ListWorkloadIdentities",
+                "workloadIdentities",
+                "aws_bedrockagentcore_workload_identity",
+                "workloadIdentityArn",
+                "workload_identity_arn",
+            ),
+            (
+                "ListOauth2CredentialProviders",
+                "credentialProviders",
+                "aws_bedrockagentcore_oauth2_credential_provider",
+                "credentialProviderArn",
+                "credential_provider_arn",
+            ),
+            (
+                "ListApiKeyCredentialProviders",
+                "credentialProviders",
+                "aws_bedrockagentcore_api_key_credential_provider",
+                "credentialProviderArn",
+                "credential_provider_arn",
+            ),
+        ):
+            listed = roots[(_AC, operation)]
+            label = next(row[2] for row in _ROOT_LISTS if row[1] == operation)
+            for item in self._identity(listed, list_name, label, "name"):
+                self.add(
+                    kind,
+                    str(item.text("name")),
+                    {"name": item.text("name"), tf_arn: item.text(arn_name)},
+                )
+
+    # -- Targets in other services ------------------------------------------------------
+
+    def secrets(self, listed: _Answer) -> None:
+        for item in self._identity(
+            listed, "SecretList", "the secrets of the Region", "Name", "ARN"
+        ):
+            arn = str(item.text("ARN"))
+            answer = self.answer("secretsmanager", "GetResourcePolicy", SecretId=arn)
+            if answer.absent:
+                continue
+            got = next(self.views(answer), None)
+            policy = _document(got.value("ResourcePolicy")) if answer.ok and got else UNKNOWN
+            instance = self.add(
+                "aws_secretsmanager_secret",
+                str(item.text("Name")),
+                {
+                    "name": item.text("Name"),
+                    "arn": arn,
+                    "id": arn,
+                    "kms_key_id": item.text("KmsKeyId"),
+                    "policy": policy,
+                },
+            )
+            if policy is UNKNOWN:
+                self.not_collected(
+                    instance.address,
+                    "the resource policy of the secret",
+                    answer.because or "the kept policy document was withheld",
+                )
+
+    def repositories(self, listed: _Answer) -> None:
+        for item in self._identity(
+            listed, "repositories", "the repositories of the Region", "repositoryName"
+        ):
+            name = str(item.text("repositoryName"))
+            repository = self.add(
+                "aws_ecr_repository",
+                name,
+                {
+                    "name": name,
+                    "id": name,
+                    "arn": item.text("repositoryArn"),
+                    "registry_id": self.account,
+                },
+            )
+            answer = self.answer("ecr", "GetRepositoryPolicy", repositoryName=name)
+            if answer.absent:
+                continue
+            got = next(self.views(answer), None)
+            policy = _document(got.value("policyText")) if answer.ok and got else UNKNOWN
+            if policy is None:
+                continue
+            self.add(
+                "aws_ecr_repository_policy",
+                name,
+                {"repository": name, "id": name, "registry_id": self.account, "policy": policy},
+            )
+            if policy is UNKNOWN:
+                self.not_collected(
+                    repository.address,
+                    "the policy of the repository",
+                    answer.because or "the kept policy document was withheld",
+                )
+
+    def buckets(self, listed: _Answer) -> None:
+        for item in self._identity(listed, "Buckets", "the buckets of the account", "Name"):
+            name = str(item.text("Name"))
+            answer = self.answer("s3", "GetBucketPolicy", Bucket=name)
+            got = next(self.views(answer), None)
+            policy: object = None
+            if answer.ok and got is not None:
+                policy = _document(got.value("Policy"))
+            elif not answer.complete:
+                policy = UNKNOWN
+            instance = self.add(
+                "aws_s3_bucket",
+                name,
+                {
+                    "bucket": name,
+                    "id": name,
+                    "arn": f"arn:{self.partition}:s3:::{name}",
+                    "bucket_region": item.text("BucketRegion"),
+                    "policy": policy,
+                },
+            )
+            if policy is UNKNOWN:
+                self.not_collected(
+                    instance.address,
+                    "the policy of the bucket",
+                    answer.because or "the kept policy document was withheld",
+                )
+
+    def tables(self, listed: _Answer) -> None:
+        names: list[str] = []
+        for view in self.views(listed):
+            names.extend(name for name in view.texts("TableNames") if isinstance(name, str))
+        for name in sorted(names):
+            arn = self._arn("dynamodb", f"table/{name}")
+            table = self.add("aws_dynamodb_table", name, {"name": name, "id": name, "arn": arn})
+            answer = self.answer("dynamodb", "GetResourcePolicy", ResourceArn=arn)
+            if answer.absent:
+                continue
+            got = next(self.views(answer), None)
+            policy = _document(got.value("Policy")) if answer.ok and got else UNKNOWN
+            if policy is None:
+                continue
+            self.add(
+                "aws_dynamodb_resource_policy",
+                name,
+                {"resource_arn": arn, "id": arn, "policy": policy},
+            )
+            if policy is UNKNOWN:
+                self.not_collected(
+                    table.address,
+                    "the resource policy of the table",
+                    answer.because or "the kept policy document was withheld",
+                )
+
+    def lambda_functions(self) -> None:
+        """The Lambda functions that a gateway target names, each read on its own."""
+        named: dict[str, None] = {}
+        spec = ALLOWLIST[("lambda", "GetFunctionConfiguration")]
+        for instance in self.instances:
+            if instance.type != "aws_bedrockagentcore_gateway_target":
+                continue
+            found = _at(
+                instance.values, ("target_configuration", 0, "mcp", 0, "lambda", 0, "lambda_arn")
+            )
+            if not isinstance(found, str):
+                continue
+            try:
+                spec.check_parameters({"FunctionName": found})
+            except AllowlistError:
+                # Not a function ARN of this Region and account: nothing the collector reads
+                self.not_collected(
+                    instance.address,
+                    "the Lambda function the target calls",
+                    "its ARN is not one of a function the collector reads",
+                )
+                continue
+            named.setdefault(found, None)
+        for arn in sorted(named):
+            answer = self.answer("lambda", "GetFunctionConfiguration", FunctionName=arn)
+            if answer.absent:
+                continue
+            got = next(self.views(answer), None)
+            name = arn.split(":")[6]
+            values: dict[str, object] = {"arn": arn, "function_name": name, "id": name}
+            if got is not None and answer.ok:
+                values["arn"] = got.text("FunctionArn") or arn
+                values["function_name"] = got.text("FunctionName") or name
+                values["id"] = values["function_name"]
+                values["role"] = got.text("Role")
+                self.name_role(values["role"])
+            instance = self.add("aws_lambda_function", str(values["function_name"]), values)
+            if got is None or not answer.ok:
+                self.not_collected(
+                    instance.address, "the configuration of the function", _reason(answer)
+                )
+
+    # -- IAM ----------------------------------------------------------------------------
+
+    def iam(self, answer: _Answer) -> None:
+        """Roles and policies; stubs for what an incomplete read leaves out."""
+        read: dict[str, _Instance] = {}
+        withheld_roles = False
+        customer: dict[str, _Instance] = {}
+        policies: list[tuple[str, _View]] = []
+        for view in self.views(answer):
+            for policy in view.items("Policies"):
+                arn = policy.text("Arn") if policy is not None else None
+                if policy is None or not isinstance(arn, str):
+                    withheld_roles = True
+                    continue
+                policies.append((arn, policy))
+        for arn, policy in sorted(policies, key=lambda entry: entry[0]):
+            customer[arn] = self.customer_policy(policy, arn)
+        attached_aws: dict[str, list[_Instance]] = {}
+        details: list[tuple[str, str, _View]] = []
+        for view in self.views(answer):
+            for item in view.items("RoleDetailList"):
+                arn = item.text("Arn") if item is not None else None
+                name = item.text("RoleName") if item is not None else None
+                if item is None or not isinstance(arn, str) or not isinstance(name, str):
+                    withheld_roles = True
+                    continue
+                details.append((name, arn, item))
+        # In the order of their names, so that the addresses do not depend on the pages
+        for name, arn, item in sorted(details, key=lambda entry: (entry[0], entry[1])):
+            role = self.role(item, arn, name)
+            read[arn] = role
+            for managed in _texts(role.values.get("managed_policy_arns")):
+                if ":iam::aws:policy/" in managed and managed not in customer:
+                    attached_aws.setdefault(managed, []).append(role)
+        complete = answer.complete and not withheld_roles
+        for arn in self.role_arns:
+            if arn in read:
+                continue
+            if complete:
+                continue  # a role outside the account, or deleted: the analysis says so
+            name = arn.rsplit("/", 1)[-1]
+            read[arn] = self.add(
+                "aws_iam_role",
+                name,
+                {"name": name, "id": name, "arn": arn},
+            )
+        if not complete:
+            because = answer.because or (
+                "a role or a policy of the answer did not fit the kept form and was withheld"
+            )
+            self.gaps.append(
+                Gap.role_policies_not_collected("", "what IAM holds about the roles", because)
+            )
+            for role in read.values():
+                self.gaps.append(
+                    Gap.role_policies_not_collected(
+                        role.address, "what IAM holds about the role", because
+                    )
+                )
+        for arn, roles in sorted(attached_aws.items()):
+            self.aws_managed(arn, roles)
+
+    def role(self, item: _View, arn: str, name: str) -> _Instance:
+        inline: list[object] = []
+        for policy in item.items("RolePolicyList"):
+            if policy is None:
+                inline.append(UNKNOWN)
+                continue
+            inline.append(
+                {
+                    "name": policy.text("PolicyName")
+                    if policy.text("PolicyName") is not None
+                    else UNKNOWN,
+                    "policy": _document(policy.value("PolicyDocument")) or UNKNOWN,
+                }
+            )
+        managed: list[object] = []
+        for policy in item.items("AttachedManagedPolicies"):
+            managed.append(UNKNOWN if policy is None else (policy.text("PolicyArn") or UNKNOWN))
+        boundary = item.child("PermissionsBoundary")
+        return self.add(
+            "aws_iam_role",
+            name,
+            {
+                "name": name,
+                "id": name,
+                "arn": arn,
+                "assume_role_policy": _document(item.value("AssumeRolePolicyDocument")) or UNKNOWN,
+                "inline_policy": inline,
+                "managed_policy_arns": managed,
+                "permissions_boundary": (
+                    (boundary.text("PermissionsBoundaryArn") or UNKNOWN)
+                    if boundary is not None
+                    else None
+                ),
+            },
+        )
+
+    def customer_policy(self, policy: _View, arn: str) -> _Instance:
+        default = policy.text("DefaultVersionId")
+        document: object = UNKNOWN
+        for version in policy.items("PolicyVersionList"):
+            if version is None:
+                continue
+            if version.value("IsDefaultVersion") is True or (
+                isinstance(default, str) and version.text("VersionId") == default
+            ):
+                document = _document(version.value("Document")) or UNKNOWN
+        return self.add(
+            "aws_iam_policy",
+            str(policy.text("PolicyName") or arn.rsplit("/", 1)[-1]),
+            {"arn": arn, "id": arn, "name": policy.text("PolicyName"), "policy": document},
+        )
+
+    def aws_managed(self, arn: str, roles: Sequence[_Instance]) -> None:
+        """An AWS managed policy: by its ARN when vendored, else with the collected document."""
+        if vendored.managed_policy(arn).status is vendored.ManagedPolicyStatus.VENDORED:
+            return
+        head = self.answer("iam", "GetPolicy", PolicyArn=arn)
+        got = next(self.views(head, "Policy"), None)
+        default = got.text("DefaultVersionId") if got is not None and head.ok else None
+        because = head.because
+        document: object = UNKNOWN
+        if isinstance(default, str):
+            version = self.answer("iam", "GetPolicyVersion", PolicyArn=arn, VersionId=default)
+            kept = next(self.views(version, "PolicyVersion"), None)
+            if version.ok and kept is not None:
+                document = _document(kept.value("Document")) or UNKNOWN
+            because = version.because or "the kept policy document was withheld"
+        elif head.ok:
+            because = "the default version of the policy was withheld"
+        if head.absent:
+            return
+        if document is not UNKNOWN:
+            self.add(
+                "aws_iam_policy",
+                arn.rsplit("/", 1)[-1],
+                {"arn": arn, "id": arn, "name": arn.rsplit("/", 1)[-1], "policy": document},
+            )
+            return
+        for role in roles:
+            self.gaps.append(
+                Gap.role_policies_not_collected(
+                    role.address, "the document of an AWS managed policy the role attaches", because
+                )
+            )
+
+
+def _reason(answer: _Answer) -> str:
+    """Why an answer gave no configuration: the outcome of its call, or an empty answer."""
+    return answer.because or "the kept answer holds no configuration"
+
+
+def _snake(name: str) -> str:
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+
+
+def _texts(value: object) -> list[str]:
+    return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+
+def _at(value: object, path: Sequence[str | int]) -> object:
+    for part in path:
+        if isinstance(part, int):
+            value = value[part] if isinstance(value, list) and part < len(value) else None
+        else:
+            value = value.get(part) if isinstance(value, Mapping) else None
+    return value
+
+
+def _set_read(reads: dict[str, object], path: Sequence[str | int], expression: object) -> None:
+    """Put an expression at ``path`` of a resource's expressions, as Terraform nests them.
+
+    A nested block is a list of objects in ``configuration`` as in the values; every
+    index on the way is 0, since the converter links only the first block.
+    """
+    current: object = reads
+    for index, part in enumerate(path):
+        last = index == len(path) - 1
+        if isinstance(part, int):
+            assert isinstance(current, list)
+            while len(current) <= part:
+                current.append({})
+            if last:
+                current[part] = expression
+            else:
+                current = current[part]
+            continue
+        assert isinstance(current, dict)
+        if last:
+            current[part] = expression
+        else:
+            following = path[index + 1]
+            current = current.setdefault(part, [] if isinstance(following, int) else {})
+
+
+def _authorizer(got: _View) -> object:
+    """The inbound JWT authorizer: which checks are set, never their values."""
+    configuration = got.child("authorizerConfiguration")
+    if configuration is None:
+        return []
+    jwt = configuration.child("customJWTAuthorizer")
+    if jwt is None:
+        return [{"custom_jwt_authorizer": []}]
+    block: dict[str, object] = {"discovery_url": UNKNOWN}
+    for name, tf in (
+        ("allowedAudience", "allowed_audience"),
+        ("allowedClients", "allowed_clients"),
+        ("allowedScopes", "allowed_scopes"),
+        ("customClaims", "custom_claim"),
+        ("allowedWorkloadConfiguration", "allowed_workload_configuration"),
+    ):
+        if tf in ("custom_claim", "allowed_workload_configuration"):
+            block[tf] = _presence(jwt, name, tf)
+            continue
+        present = jwt.present(name)
+        block[tf] = UNKNOWN if present is UNKNOWN else (_present() if present else [])
+    return [{"custom_jwt_authorizer": [block]}]
+
+
+_MCP_KINDS: Final = (
+    ("openApiSchema", "open_api_schema"),
+    ("smithyModel", "smithy_model"),
+    ("mcpServer", "mcp_server"),
+    ("apiGateway", "api_gateway"),
+    ("connector", "connector"),
+)
+
+
+def _target_configuration(configuration: _View) -> dict[str, object]:
+    """The kind of a target and the function or runtime it calls; nothing else."""
+    mcp = configuration.child("mcp")
+    http = configuration.child("http")
+    inference = configuration.child("inference")
+    result: dict[str, object] = {"mcp": [], "http": [], "inference": []}
+    if mcp is not None:
+        block: dict[str, object] = {tf: _presence(mcp, name, tf) for name, tf in _MCP_KINDS}
+        function = mcp.child("lambda")
+        block["lambda"] = (
+            [{"lambda_arn": function.text("lambdaArn"), "tool_schema": UNKNOWN}]
+            if function is not None
+            else ([] if not mcp.is_withheld("lambda") else UNKNOWN)
+        )
+        result["mcp"] = [block]
+    if http is not None:
+        runtime = http.child("agentcoreRuntime")
+        result["http"] = [
+            {
+                "agentcore_runtime": (
+                    [{"arn": runtime.text("arn"), "qualifier": runtime.text("qualifier")}]
+                    if runtime is not None
+                    else []
+                ),
+                "passthrough": _presence(http, "passthrough", "passthrough"),
+            }
+        ]
+    if inference is not None:
+        result["inference"] = [
+            {name: _presence(inference, name, name) for name in ("connector", "provider")}
+        ]
+    return result
+
+
+_CREDENTIAL_BLOCKS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "GATEWAY_IAM_ROLE": "gateway_iam_role",
+        "OAUTH": "oauth",
+        "API_KEY": "api_key",
+        "CALLER_IAM_CREDENTIALS": "caller_iam_credentials",
+        "JWT_PASSTHROUGH": "jwt_passthrough",
+    }
+)
+
+
+def _credential_provider(view: _View | None) -> object:
+    """One credential provider of a target as the block of its type, its contents unknown."""
+    if view is None:
+        return UNKNOWN
+    kind = view.text("credentialProviderType")
+    block = _CREDENTIAL_BLOCKS.get(kind) if isinstance(kind, str) else None
+    if block is None:
+        return UNKNOWN
+    result: dict[str, object] = {name: [] for name in _CREDENTIAL_BLOCKS.values()}
+    if block == "gateway_iam_role":
+        provider = view.child("credentialProvider")
+        role = provider.child("iamCredentialProvider") if provider else None
+        result[block] = [{"service": role.text("service") if role else None, "region": UNKNOWN}]
+    else:
+        result[block] = _block(block)
+    return result
+
+
+def convert(snapshot: Snapshot) -> Converted:
+    """The no-op Terraform plan of a snapshot, and the gaps of what it could not show."""
+    return _Converter(snapshot).run()
