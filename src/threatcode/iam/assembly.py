@@ -562,8 +562,8 @@ class _Assembler:
     def opaque_gap(self, role: str, policy: RolePolicy, otherwise: NotEvaluableReason) -> None:
         """File the gap an opaque policy of ``role`` leaves, under the reason of its part.
 
-        A policy whose value a read of the account did not return (every unknown part of
-        it has the reason ``UnknownReason.NOT_COLLECTED``) is filed as not collected, with
+        A policy whose value a read of the account did not return (an unknown part of it
+        has the reason ``UnknownReason.NOT_COLLECTED``) is filed as not collected, with
         the label and what was not collected (``RolePolicy.not_collected``): the role has
         that reason, never a second one that says the policy lies outside the input.
         ``why_opaque`` decides the reason in every case.
@@ -1200,7 +1200,7 @@ class _Assembler:
         policies_path: AttributePath = (attachment.policies,)
         roles = self.named(node, roles_path, node.attribute(roles_path))
         policies = node.attribute(policies_path)
-        open_ended = isinstance(policies, ir.ListValue) and policies.rest is not None
+        rest = policies.rest if isinstance(policies, ir.ListValue) else None
         members = self.named(node, policies_path, policies, policy=True)
         for role in roles:
             targets = [(link.address, link.assumptions) for link in role.links]
@@ -1227,17 +1227,29 @@ class _Assembler:
             for address, assumptions in targets:
                 for named in members:
                     self._managed_policy(address, node, policies_path, named, assumptions)
-                if open_ended:
-                    self._more_attached(address, node, policies_path)
+                if rest is not None:
+                    self._more_attached(address, node, policies_path, rest)
 
-    def _more_attached(self, role: str, node: InfraNode, path: AttributePath) -> None:
+    def _more_attached(
+        self, role: str, node: InfraNode, path: AttributePath, rest: ir.Scalar
+    ) -> None:
+        """What a list of policies may hold past its items (``rest``), as one policy.
+
+        It is not collected when a read of the account did not return the rest.
+        """
         label = policy_label(node.id, path)
         reason = "the list of policies may hold more than the input shows"
-        self.identity[role][label] = RolePolicy(
-            label, PolicyProvenance.OPAQUE, OpaquePolicy(reason, label), node.id, path
+        more = RolePolicy(
+            label,
+            PolicyProvenance.OPAQUE,
+            OpaquePolicy(reason, label),
+            node.id,
+            path,
+            not_collected=not_collected_detail(rest),
         )
+        self.identity[role][label] = more
         self.capping[role].add(label)
-        self.gap(role, NotEvaluableReason.MANAGED_POLICY_UNKNOWN, f"{label}: {reason}")
+        self.opaque_gap(role, more, NotEvaluableReason.MANAGED_POLICY_UNKNOWN)
 
     def _strays(self) -> None:
         """Give every role the one policy that stands for what may be attached to any."""
@@ -1313,7 +1325,7 @@ class _Assembler:
         label = policy_label(role, (_NOT_COLLECTED_LABEL,))
         reason = "; ".join(details)
         self.identity[role][label] = RolePolicy(
-            label, PolicyProvenance.OPAQUE, OpaquePolicy(reason, label)
+            label, PolicyProvenance.OPAQUE, OpaquePolicy(reason, label), not_collected=reason
         )
         self.incomplete.add(role)
         for detail in details:
@@ -1423,6 +1435,8 @@ class _Assembler:
         reason = "the permissions boundary cannot be resolved to one policy"
         why = NotEvaluableReason.BOUNDARY_OPAQUE
         over_limit = stated = False
+        # What a read of the account did not return of the policy the boundary names
+        missing = ""
         if len(found) == 1 and len(found[0].links) == 1:
             link = found[0].links[0]
             node = self.graph.get_node(link.address)
@@ -1430,9 +1444,10 @@ class _Assembler:
             if node is not None and shape is not None and not self._cut_short(node):
                 read = self.policy(node, (shape.document,))
                 if isinstance(read.document, OpaquePolicy):
-                    reason = f"{read.label}: {read.document.reason}"
+                    reason = f"{read.label}: {read.not_collected or read.document.reason}"
                     why = why_opaque(read, why)
                     over_limit, stated = read.document.over_limit, read.stated
+                    missing = read.not_collected
                 elif link.assumptions or read.assumptions:
                     # A boundary that is assumed must not take away what the one that is
                     # deployed may allow: it only caps
@@ -1465,7 +1480,15 @@ class _Assembler:
             )
         self.gap(role.id, why, reason)
         unread = OpaquePolicy(reason, label, over_limit=over_limit)
-        return RolePolicy(label, PolicyProvenance.OPAQUE, unread, role.id, path, stated=stated)
+        return RolePolicy(
+            label,
+            PolicyProvenance.OPAQUE,
+            unread,
+            role.id,
+            path,
+            stated=stated,
+            not_collected=missing,
+        )
 
 
 def _holds_no_deny(policy: RolePolicy | None) -> bool:
@@ -1568,18 +1591,25 @@ _UNSEEN_WHY: Final[Mapping[NotEvaluableReason, str]] = MappingProxyType(
 
 
 def not_collected_detail(value: ir.Value | None) -> str:
-    """What was not collected of a value: the details of its unknown parts, when it has
-    some and each has the reason ``UnknownReason.NOT_COLLECTED``; else empty. Decided by
-    the reasons of the parts, never by their words.
+    """What was not collected of a value: the details of its unknown parts that have the
+    reason ``UnknownReason.NOT_COLLECTED``, when it has any; else empty. Decided by the
+    reasons of the parts, never by their words.
+
+    A value of which any part was not collected is one that was not collected, whatever
+    the reasons of its other unknown parts are (a budget of the resolver, a parameter):
+    that is the reason that makes the scan incomplete, and a value is filed under one
+    reason. The detail names only the parts that were not collected.
 
     This is the one rule of what a read of the account did not return: the role assembly
     files its gaps by it and ``threatcode.iam.roles.role_policy`` records it in
     ``RolePolicy.not_collected``.
     """
-    parts = list(_unknown_parts(value))
-    if not parts or any(part.reason is not ir.UnknownReason.NOT_COLLECTED for part in parts):
-        return ""
-    return "; ".join(dict.fromkeys(part.detail or part.reason.explanation for part in parts))
+    missing = (
+        part.detail or part.reason.explanation
+        for part in _unknown_parts(value)
+        if part.reason is ir.UnknownReason.NOT_COLLECTED
+    )
+    return "; ".join(dict.fromkeys(missing))
 
 
 def _unknown_parts(value: ir.Value | None) -> Iterator[ir.Unknown]:
@@ -1626,9 +1656,12 @@ def read_policy(node: InfraNode, attribute: AttributePath, graph: InfraGraph) ->
     is no JSON or no policy (``MALFORMED_POLICY``), or a document the input states that
     AWS refuses whatever the values the input leaves open turn out to be
     (``_refused_as_stated``). A document over a size cap of the evaluator has a reason
-    of its own and is not marked. The decision is read from the kinds of document the
-    resolver tells apart (``threatcode.ir.policy_documents``) and from the shape of the
-    document, never from the words of a reason. Every policy the role assembly reads
+    of its own and is not marked, and so is one of which a part was not collected
+    (``RolePolicy.not_collected``): what a read of the account did not return is the
+    reason of such a document, also where what it states is refused as well. The
+    decision is read from the kinds of document the resolver tells apart
+    (``threatcode.ir.policy_documents``) and from the shape of the document, never from
+    the words of a reason. Every policy the role assembly reads
     from a node is read here, and so is every resource policy the access analysis
     reads; an opaque policy that stands for what the input does not show is made
     elsewhere and is never marked.
@@ -1639,6 +1672,7 @@ def read_policy(node: InfraNode, attribute: AttributePath, graph: InfraGraph) ->
         isinstance(document, OpaquePolicy)
         and not document.over_limit
         and not document.allow_only
+        and not policy.not_collected
         and _stated(node.policy_document(attribute))
     ):
         return replace(policy, stated=True)

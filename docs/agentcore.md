@@ -408,8 +408,21 @@ The whole walk looks at no more than one million hops over all entries; past tha
 ## The single-resource rules
 
 `src/threatcode/engine/rules/builtin/aws/bedrock_agentcore.yml` holds 26 rules.
-This table was generated from that file.
+The table below was generated from that file.
 Each rule fires only on a definite value of a derived fact, so a property that cannot be determined fires nothing.
+Such a rule is silent: nothing in the report names the rule, and the unknown fact adds no entry, not even under `not_evaluable`, and does not change the exit code.
+Where the fact is unknown because input was not analyzed, such as properties that cannot be read or a read of the account that the collector did not complete, the resource is listed under `not_evaluable` for that cause, which ends the scan with exit code 3.
+This resource policy allows every principal, and it is attached to the runtime `Runtime` of the same template whenever the condition `On` holds.
+
+```yaml
+  Open:
+    Type: AWS::BedrockAgentCore::ResourcePolicy
+    Properties: {ResourceArn: !If [On, !GetAtt Runtime.AgentRuntimeArn, "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/other-AbCdEf1234"], Policy: '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"bedrock-agentcore:InvokeAgentRuntime","Resource":"*"}]}'}
+```
+
+The fact `allows_any_principal` of `Open` is true, but `attached_to` is unknown, because the other branch names a runtime outside the input, and so is `attached_to_inbound_auth`, which `AGENTCORE_RESOURCE_POLICY_ANY_PRINCIPAL` reads.
+A scan of a template that holds `Open` beside a runtime `Runtime` without an authorizer reports nothing about `Open`, and it ends with the exit code that the same template without `Open` ends with.
+With `ResourceArn: !GetAtt Runtime.AgentRuntimeArn` the same scan reports `AGENTCORE_RESOURCE_POLICY_ANY_PRINCIPAL` on `Open`.
 
 | Rule id | What it means | Severity |
 |---------|---------------|----------|
@@ -831,6 +844,9 @@ Some come from static analysis in general, and some from what has not been built
 - Anything outside the input.
   A role, a policy or a resource in another stack or another file is an external target, or unknown.
   A cross-stack import is unknown.
+- A single-resource rule that reads a fact the scan cannot determine is silent: nothing in the report names the rule, and the unknown fact neither adds an entry nor changes the exit code ([The single-resource rules](#the-single-resource-rules) has an example).
+  The cases met most are a value given by a parameter, one imported with `Fn::ImportValue`, and one chosen by `Fn::If` whose branches do not give one definite value, such as a reference whose other branch names a resource outside the input or cannot be read.
+  A fact that is unknown because input was not analyzed is the exception: the resource is listed under `not_evaluable` for that cause.
 - Service control policies, session policies and service-side session scoping are not modeled.
   They can only narrow what a role can do, so a path may be blocked by one that ThreatCode does not see.
 - Cross-account evaluation is not modeled.

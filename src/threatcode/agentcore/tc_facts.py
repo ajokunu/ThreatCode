@@ -1105,7 +1105,12 @@ FACTS: tuple[DerivedFact, ...] = (
     DerivedFact(
         name="execution_role",
         type=FactType.REFERENCE,
-        meaning="The IAM role of the same input that the resource runs as.",
+        meaning=(
+            "The IAM role of the same input that the resource runs as, named where its role "
+            "property is set: on a code interpreter and on a browser that property is optional "
+            "and the fact must be read together with has_execution_role, which says whether it "
+            "is set, and on a memory it is optional and no fact says whether it is set."
+        ),
         derivations=(
             _refers(Kind.RUNTIME, "RoleArn", "role_arn", "IAM role"),
             _refers(Kind.HARNESS, "ExecutionRoleArn", "execution_role_arn", "IAM role"),
@@ -1179,7 +1184,12 @@ FACTS: tuple[DerivedFact, ...] = (
     DerivedFact(
         name="policy_engine",
         type=FactType.REFERENCE,
-        meaning="The policy engine of the same input that the gateway uses or the policy is in.",
+        meaning=(
+            "The policy engine of the same input that the gateway uses or the policy is in, "
+            "named where the property is set: the policy engine configuration of a gateway is "
+            "optional, and on a gateway the fact must be read together with "
+            "policy_engine_mode, which says whether it is set (none when it is not)."
+        ),
         derivations=(
             _refers(
                 Kind.GATEWAY,
@@ -1349,7 +1359,11 @@ FACTS: tuple[DerivedFact, ...] = (
     DerivedFact(
         name="gateway",
         type=FactType.REFERENCE,
-        meaning="The gateway of the same input that the target belongs to.",
+        meaning=(
+            "The gateway of the same input that the target belongs to, named where "
+            "GatewayIdentifier is set: the vendored CloudFormation schema lists that property "
+            "as optional, and no fact says whether it is set."
+        ),
         derivations=(
             _refers(Kind.GATEWAY_TARGET, "GatewayIdentifier", "gateway_identifier", "gateway"),
         ),
@@ -1359,7 +1373,14 @@ FACTS: tuple[DerivedFact, ...] = (
     DerivedFact(
         name="lambda_function",
         type=FactType.REFERENCE,
-        meaning="The Lambda function of the same input that an mcp_lambda target invokes.",
+        meaning=(
+            "The Lambda function of the same input that an mcp_lambda target invokes, named "
+            "where the target configuration sets its Lambda member: only one member of the "
+            "target configuration can be set, so the fact must be read together with "
+            "target_kind, which says which one is (a condition that chooses the whole "
+            "configuration can leave this fact and runtime both definite on a target whose "
+            "target_kind is unknown)."
+        ),
         derivations=(
             _refers(
                 Kind.GATEWAY_TARGET,
@@ -1376,7 +1397,10 @@ FACTS: tuple[DerivedFact, ...] = (
         type=FactType.REFERENCE,
         meaning=(
             "The runtime of the same input that the endpoint belongs to or that an "
-            "http_agentcore_runtime target forwards to."
+            "http_agentcore_runtime target forwards to; on a target it is named where the "
+            "target configuration sets its AgentcoreRuntime member, and as only one member of "
+            "the target configuration can be set, it must be read together with target_kind, "
+            "which says which one is."
         ),
         derivations=(
             _refers(Kind.RUNTIME_ENDPOINT, "AgentRuntimeId", "agent_runtime_id", "runtime"),
