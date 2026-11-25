@@ -30,15 +30,19 @@ aws iam create-policy --policy-name tc_aclab_operator_agentcore --policy-documen
 aws iam attach-role-policy --role-name <lab identity role> --policy-arn arn:aws:iam::<account id>:policy/tc_aclab_operator_agentcore
 aws iam list-policy-versions --policy-arn arn:aws:iam::<account id>:policy/tc_aclab_operator
 aws iam create-policy-version --policy-arn arn:aws:iam::<account id>:policy/tc_aclab_operator --policy-document file://lab-operator-policy.json --set-as-default
+aws iam list-policy-versions --policy-arn arn:aws:iam::<account id>:policy/tc_aclab_permissions_boundary
 aws iam create-policy-version --policy-arn arn:aws:iam::<account id>:policy/tc_aclab_permissions_boundary --policy-document file://lab-permissions-boundary.json --set-as-default
 ```
 
+For a lab identity that is a user, the second line is `aws iam attach-user-policy --user-name <lab identity user> --policy-arn arn:aws:iam::<account id>:policy/tc_aclab_operator_agentcore`.
+If the account holds `tc_aclab_operator_agentcore` already, replace it in place of the first two lines, with `list-policy-versions` and `create-policy-version ... --set-as-default` on its ARN as for the other two.
 A managed policy keeps at most five versions.
-If `list-policy-versions` shows five, delete the oldest one that is not the default first, with `aws iam delete-policy-version --policy-arn <the same ARN> --version-id <its id>`, and do the same for the boundary.
+Run `list-policy-versions` before each `create-policy-version`, as above.
+If it shows five, delete the oldest one that is not the default first, with `aws iam delete-policy-version --policy-arn <the same ARN> --version-id <its id>`.
 Wait a minute before the next deploy: a changed policy took about a minute to reach the service on 2026-11-24, and a retry sooner was still refused.
 The lab identity can read the boundary and cannot create, change or delete it.
 A deploy reads it and refuses to start unless it is word for word the file in this directory.
-If you change the file, an administrator has to set the policy in the account to the new text before the next deploy, with `create-policy-version ... --set-as-default` as shown below.
+If you change the file, an administrator has to set the policy in the account to the new text before the next deploy, with `create-policy-version ... --set-as-default` as shown above.
 
 ## Why root or an administrator is not needed to run the lab
 
@@ -67,12 +71,11 @@ A statement is in exactly one of them, and `tests/test_lab` checks both the line
 - ECR: repositories named `tc_aclab_*`, including pushing the proof agent image.
 - Secrets Manager: secrets named `tc_aclab_*`, without `GetSecretValue`: the identity stores the marker text and never reads a secret back.
 - AgentCore: create runtimes, memories and code interpreters only when the request carries the tag `Project=threatcode-agentcore-lab`, and manage only resources whose ids start with `tc_aclab_`.
-- AgentCore tags at create time: `TagResource` on `runtime/*`, `memory/*` and `code-interpreter-custom/*`, only when the request carries the tag `Project=threatcode-agentcore-lab` (statement `TagLabAgentCoreResourcesAsTheyAreCreated`).
+- AgentCore tags at create time: `TagResource` on exactly `runtime/${*}`, `memory/${*}` and `code-interpreter-custom/${*}`, only when the request carries the tag `Project=threatcode-agentcore-lab` (statement `TagLabAgentCoreResourcesAsTheyAreCreated`).
   A create that carries tags also needs `TagResource`, and AWS evaluates it on the kind's ARN with a literal `*` for the id, which a pattern such as `code-interpreter-custom/tc_aclab_*` does not match (see the last section).
-  The grants of `TagResource` on the lab's names stay as they were.
-  What this adds: the lab identity may now add tags to any AgentCore runtime, memory or custom code interpreter of the account, as long as the same request sets `Project=threatcode-agentcore-lab`.
-  Together with `TaggedInterpreters` that means it could mark a code interpreter that is not the lab's and then delete it, and the inventory and the teardown would count it as the lab's.
-  That is acceptable only in an account that holds nothing else, which the deploy checks before it changes anything.
+  IAM reads `${*}` in a policy of `"Version": "2012-10-17"` as that literal asterisk and not as a wildcard, so the statement names the one ARN AWS checks at create time and no resource that exists, as no AgentCore id is `*`.
+  A pattern such as `runtime/*` would also match every resource of the kind that exists: the lab identity could tag a code interpreter that is not the lab's and then delete it through `TaggedInterpreters`.
+  The grants of `TagResource` on the lab's names stay as they were, so after the create the lab identity can tag only what is named `tc_aclab_*`.
   The statement does not limit the tag keys, because CloudFormation adds its own `aws:cloudformation:*` tags to the create, as the CloudTrail record of run `r1a` showed.
 - AgentCore code interpreters of any name: read their tags, list and stop their sessions and delete them, only when they carry the tag `Project=threatcode-agentcore-lab` (statement `TaggedInterpreters`).
   A lab role may create a code interpreter under any name, so the teardown finds one by its tags and must be able to delete it; by its name alone, without the tag, a lab code interpreter can only be read and tagged.
@@ -94,18 +97,18 @@ The boundary allows what the proofs and a runtime need, and no more:
 - the memory actions of the toolkit's statement on memories named `tc_aclab_*`, without `DeleteEvent` and `DeleteMemoryRecord`;
 - invoke, and run commands in, runtimes named `tc_aclab_*`;
 - start, use and stop sessions on code interpreters named `tc_aclab_*`, without `DeleteCodeInterpreter`;
-- tag a custom code interpreter of any name, but only with `Project=threatcode-agentcore-lab` and `RunId` with the run id the role itself is tagged with, and with no other tag key (statement `TagLabCodeInterpretersForTheRun`).
-  The pass-role proof creates a code interpreter with the tags of its run, and by the first run's denial that create also needs `TagResource` on `code-interpreter-custom/*`, which a pattern with the lab's prefix does not match.
-  What this adds: a lab role, and so a prompt-injected agent, may put the tags of its own run on a code interpreter that is not the lab's, and the teardown of that run would then delete it.
-  That is acceptable only in an account that holds nothing else, which the deploy checks; in such an account the only code interpreters to mark are the lab's own.
-  It cannot remove a tag or add any other key, so whatever a lab role tags carries the lab's `Project` tag and the run id of a lab role, and the inventory finds it;
+- tag a custom code interpreter named `tc_aclab_*`, and one as it is created, but only with `Project=threatcode-agentcore-lab` and `RunId` with the run id the role itself is tagged with, and with no other tag key (statement `TagLabCodeInterpretersForTheRun`).
+  The pass-role proof creates a code interpreter with the tags of its run, and by the first run's denial that create also needs `TagResource` on `code-interpreter-custom/*` with a literal `*`, which the statement names as `code-interpreter-custom/${*}` and which a pattern with the lab's prefix does not match.
+  A code interpreter that exists and is not named `tc_aclab_*` cannot be tagged by a lab role.
+  A lab role cannot remove a tag, as the boundary has no `UntagResource`, and it can add no key but `Project` and `RunId`.
+  It can still overwrite the `RunId` of a lab code interpreter of another run with its own run id, so that the teardown of its own run deletes that interpreter; what it tags still carries the lab's `Project` tag and the run id of a lab role, and the inventory finds it;
 - create a code interpreter only when the request carries the tags `Project=threatcode-agentcore-lab` and `RunId` with the run id the role itself is tagged with (`${aws:PrincipalTag/RunId}`).
   `CreateCodeInterpreter` takes no resource, so the name of a new code interpreter cannot be held to `tc_aclab_*`; the tags can, and the inventory and the teardown of the run find a code interpreter by them whatever its name.
   The service authorization reference lists `aws:RequestTag/${TagKey}` and `aws:TagKeys` for the action and no resource type: https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonbedrockagentcore.html;
 - pass a role named `tc_aclab_*` to AgentCore;
 - read the value of a secret named `tc_aclab_*`.
 
-So the shared role of the vulnerable stack, whose statements name every memory, runtime, code interpreter and repository of the account, in effect reaches only those of the lab, but for tagging a code interpreter of any name with the tags of its own run, and cannot delete anything.
+So the shared role of the vulnerable stack, whose statements name every memory, runtime, code interpreter and repository of the account, in effect reaches only those of the lab, and cannot delete anything.
 The proofs only ever touch lab resources, so they show the same thing with the boundary as without it.
 `tests/test_lab` checks that every call a proof makes is inside the boundary, and that the only actions of the lab roles outside it are the three deletes and the three workload access token actions.
 
@@ -128,6 +131,8 @@ Each of the two operator policies holds a little over half of the 6,144 characte
 The lab identity can still do, in that account, whatever the boundary allows a lab role to do, by writing a role for itself: use the lab's own resources, and read the lab's marker secrets.
 That is all the lab is, which is the point of the boundary.
 It is also the reason for a dedicated account that holds nothing else: a mistake in the boundary should have nothing to reach.
+A deploy checks that the account holds no AgentCore runtime, memory, custom code interpreter or ECR repository in the Region that is not the lab's, and stops if it does.
+The flag `--i-accept-that-this-account-holds-other-resources` overrides that check; the statements in this directory were written for an account in which the check passed.
 
 ## What could not be confirmed without a deployment
 
@@ -138,9 +143,11 @@ The test of the operator policy records that pattern and its source, and holds e
 If a deploy stops with an access denied error that names an action, stop, run `bin/panic-teardown.sh`, and add exactly that action for exactly the lab's resources.
 The statement `CreateTaggedLabAgentCoreResources` requires the request tag on create calls; if AgentCore does not present the tag at create time, that condition is the first thing to relax.
 The first deploy, on 2026-11-24, showed that AgentCore does present it to `CreateCodeInterpreter`: that create passed with the condition in place.
-It also showed that a create that carries tags is then refused on `bedrock-agentcore:TagResource`, evaluated on `code-interpreter-custom/*`, so the operator policy now has `TagLabAgentCoreResourcesAsTheyAreCreated` and the boundary's `TagLabCodeInterpretersForTheRun` names `code-interpreter-custom/*`.
-Whether AWS presents the request tags to that second check as well is not known yet, and it is the next thing a run has to confirm: both statements require them.
-If a create is still refused on `TagResource` with the statement in place, relax first the condition of `TagLabAgentCoreResourcesAsTheyAreCreated`, and keep its three ARNs.
+It also showed that a create that carries tags is then refused on `bedrock-agentcore:TagResource`, evaluated on `code-interpreter-custom/*` with a literal `*`, so the operator policy now has `TagLabAgentCoreResourcesAsTheyAreCreated` and the boundary's `TagLabCodeInterpretersForTheRun` names that one ARN, written `code-interpreter-custom/${*}`.
+The first thing the next run has to confirm is that a create passes that check with the ARN written so, for runtimes and memories as well: what AWS evaluates is known for a code interpreter only, and the repository's evaluator reads `${*}` as unknown and cannot confirm the match.
+If a create is refused on `TagResource`, read the resource the refusal names and name exactly that resource, with `${*}` for each literal `*`, in the statement of the policy the refusal points to; do not go back to a pattern such as `runtime/*`, which also matches every resource of the kind that exists.
+Whether AWS presents the request tags to that second check as well is not known yet either, and it is the next thing to confirm: both statements require them.
+If a create is still refused on `TagResource` with the ARN it names in place, relax first the condition of `TagLabAgentCoreResourcesAsTheyAreCreated`, and keep its three ARNs.
 For the boundary, relax only the `StringEquals` of `TagLabCodeInterpretersForTheRun` and keep its `aws:TagKeys`; the create itself stays held to the tags of the run by `CreateCodeInterpretersTaggedForTheRun`, which is evaluated with the request tags as the operator's create was.
 The same holds for the boundary's statement `CreateCodeInterpretersTaggedForTheRun`, which also compares the request tag `RunId` with the tag of the role; if the pass-role proof ends with a denial that names the boundary, look there first, and do not relax it to a create without tags, because that is the hole it closes.
 The statement `TaggedInterpreters` relies on AgentCore evaluating `aws:ResourceTag/Project` for code interpreters, as the service authorization reference says it does; if the teardown cannot delete the lab's own code interpreter, look there first.

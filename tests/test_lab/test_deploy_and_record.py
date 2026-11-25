@@ -389,6 +389,82 @@ def test_a_stack_the_account_refused_says_so_once(tools: Tools) -> None:
     assert "no policy change will help" in deploy.ACCOUNT_REFUSAL_LINE
 
 
+def test_the_account_refusal_line_needs_one_such_reason_only(tools: Tools) -> None:
+    """One memory refused by the account and one other failure still say it, once."""
+    other = 'Resource handler returned message: "Invalid request provided: name is too long"'
+    events = _attempt(
+        [
+            _event("AgentBRepository", "AWS::ECR::Repository", "CREATE_FAILED", other),
+            _event("AgentAMemory", MEMORY, "CREATE_FAILED", ACCOUNT_REFUSED),
+        ]
+    )
+    session = _failed_deploy(tools, events)
+    assert [line for line in session.lines if line.startswith("  ") and "AWS::" in line] == [
+        f"  AgentAMemory  {MEMORY}",
+        "  AgentBRepository  AWS::ECR::Repository",
+    ]
+    assert session.lines.count(deploy.ACCOUNT_REFUSAL_LINE) == 1
+
+
+def test_the_account_refusal_is_the_phrase_the_run_showed(tools: Tools) -> None:
+    # Run r1a, 2026-11-24: "Contact customer support for assistance."; a reason that only
+    # mentions customer support is not the account's refusal
+    assert deploy.ACCOUNT_REFUSAL == "Contact customer support"
+    assert deploy.ACCOUNT_REFUSAL in ACCOUNT_REFUSED
+    other = 'Resource handler returned message: "Ask customer support to raise the quota"'
+    session = _failed_deploy(
+        tools, _attempt([_event("AgentAMemory", MEMORY, "CREATE_FAILED", other)])
+    )
+    assert "Ask customer support" in session.text
+    assert deploy.ACCOUNT_REFUSAL_LINE not in session.text
+
+
+def test_a_hostile_event_cannot_start_a_line_of_its_own(tools: Tools) -> None:
+    """A line break or a control character in any field is one space on the shown line."""
+    breaks = "\n\r\x0b\x0c\x1c\x85\u2028\u2029\x00\x1b\x7f\t"
+    forged = "DEPLOY SUCCEEDED: nothing to tear down"
+    events = _attempt(
+        [
+            _event(
+                "Agent" + breaks + forged,
+                "AWS::ECR::Repository" + breaks + forged,
+                "CREATE_FAILED",
+                "denied" + breaks + forged,
+            )
+        ]
+    )
+    session = _failed_deploy(tools, events)
+    shown = [line for line in session.lines if forged in line]
+    assert len(shown) == 2
+    for line in shown:
+        assert not line.lstrip().startswith(forged), line
+        assert not any(character in line for character in breaks), repr(line)
+    assert f"  Agent {forged}  AWS::ECR::Repository {forged}" in session.lines
+    assert f"    denied {forged}" in session.lines
+
+
+def test_a_very_long_reason_is_cut_before_it_is_scrubbed(
+    tools: Tools, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scrubber is slow on a long run without a space: it is never given one."""
+    from labkit import scrub
+
+    given: list[int] = []
+    real = scrub.free_text
+
+    def measured(value: str) -> str:
+        given.append(len(value))
+        return real(value)
+
+    monkeypatch.setattr(scrub, "free_text", measured)
+    reason = "denied " + "A" * 160_000 + " and more"
+    session = _failed_deploy(
+        tools, _attempt([_event("AgentAMemory", MEMORY, "CREATE_FAILED", reason)])
+    )
+    assert given and max(given) <= 8 * 600
+    assert "    denied [cut]" in session.lines
+
+
 def test_a_failed_stack_without_a_failed_resource_says_so(tools: Tools) -> None:
     events = _attempt([_event("SharedAgentRole", "AWS::IAM::Role", "CREATE_FAILED", CANCELLED)])
     session = _failed_deploy(tools, events)

@@ -83,7 +83,10 @@
       "Sid": "TagLabCodeInterpretersForTheRun",
       "Effect": "Allow",
       "Action": "bedrock-agentcore:TagResource",
-      "Resource": "arn:aws:bedrock-agentcore:*:*:code-interpreter-custom/*",
+      "Resource": [
+        "arn:aws:bedrock-agentcore:*:*:code-interpreter-custom/tc_aclab_*",
+        "arn:aws:bedrock-agentcore:*:*:code-interpreter-custom/${*}"
+      ],
       "Condition": {
         "StringEquals": {
           "aws:RequestTag/Project": "threatcode-agentcore-lab",

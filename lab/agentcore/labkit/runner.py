@@ -123,6 +123,9 @@ class ToolMissingError(Exception):
 
 _SAFE_CODE = re.compile(r"[A-Za-z][A-Za-z0-9._]{1,63}")
 _MAX_SHOWN_MESSAGE_CHARS: Final = 600
+# What a message is cut to before it is scrubbed: far more than is shown, and short enough
+# that the scrubber, which is slow on a long run of characters without a space, stays quick
+_MAX_SCRUBBED_MESSAGE_CHARS: Final = 8 * _MAX_SHOWN_MESSAGE_CHARS
 
 
 @dataclass
@@ -170,16 +173,34 @@ class CommandFailedError(Exception):
         return self.code in DENIED_CODES
 
 
+def _breaks_a_line(character: str) -> bool:
+    # The control characters (Unicode category Cc) and every white space, which holds the
+    # line and paragraph separators (Zl, Zp)
+    code = ord(character)
+    return code < 0x20 or 0x7F <= code < 0xA0 or character.isspace()
+
+
+def one_line(text: str) -> str:
+    """``text`` with every control character, line break and run of white space as one space."""
+    return " ".join("".join(" " if _breaks_a_line(c) else c for c in text).split())
+
+
 def shown_text(message: str) -> str:
     """A message of AWS through the allowlist for free text, on one line and cut; safe to show.
 
-    The whole message is scrubbed before it is cut: cutting first could shorten an
-    identifier into something that passes.
+    A long message is first cut to a few times what is shown, at the last space, so that
+    no word is shortened into something that passes the scrubber; what is left is
+    scrubbed whole, and only then cut to what is shown.
     """
-    text = scrub.free_text(" ".join(message.split()))
+    text = one_line(message)
+    cut = len(text) > _MAX_SCRUBBED_MESSAGE_CHARS
+    if cut:
+        text = text[: _MAX_SCRUBBED_MESSAGE_CHARS + 1].rpartition(" ")[0]
+    text = scrub.free_text(text)
     if len(text) > _MAX_SHOWN_MESSAGE_CHARS:
-        text = text[:_MAX_SHOWN_MESSAGE_CHARS].rsplit(" ", 1)[0] + " [cut]"
-    return text
+        text = text[:_MAX_SHOWN_MESSAGE_CHARS].rsplit(" ", 1)[0]
+        cut = True
+    return f"{text} [cut]".lstrip() if cut else text
 
 
 def require_tool(name: str) -> str:

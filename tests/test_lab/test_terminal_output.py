@@ -241,6 +241,28 @@ def test_a_long_message_is_scrubbed_before_it_is_cut() -> None:
         assert shown.endswith("[cut]")
 
 
+def test_a_very_long_message_is_cut_at_a_space_before_it_is_scrubbed() -> None:
+    """The cut before the scrubber drops the word it falls in, as the cut after it does."""
+    cap = 8 * 600
+    for shift in range(13):
+        filler = "w" * (cap - 12 + shift - 1) + " "
+        message = filler + fake_tools.FOREIGN_ACCOUNT + " and more words"
+        assert len(message) > cap
+        shown = runner.shown_text(message)
+        assert not re.search(r"[0-9]{6,}", shown), (shift, shown[-60:])
+        assert shown.endswith("[cut]")
+    # A run without a space longer than the cap shows nothing of it
+    assert runner.shown_text("x" * (cap + 1)) == "[cut]"
+    assert len(runner.shown_text("x" * cap)) <= 600 + len(" [cut]")
+
+
+def test_every_control_character_and_line_break_is_one_space() -> None:
+    assert runner.one_line("a\nb\r\nc\x00d\x1b[2Je\u2028f\u2029g\x85h\x7fi\t  j") == (
+        "a b c d [2Je f g h i j"
+    )
+    assert runner.shown_text(" \n ") == ""
+
+
 def test_an_error_nobody_foresaw_is_scrubbed_too(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

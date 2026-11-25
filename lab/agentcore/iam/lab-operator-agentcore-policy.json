@@ -21,9 +21,9 @@
       "Effect": "Allow",
       "Action": "bedrock-agentcore:TagResource",
       "Resource": [
-        "arn:aws:bedrock-agentcore:*:*:runtime/*",
-        "arn:aws:bedrock-agentcore:*:*:memory/*",
-        "arn:aws:bedrock-agentcore:*:*:code-interpreter-custom/*"
+        "arn:aws:bedrock-agentcore:*:*:runtime/${*}",
+        "arn:aws:bedrock-agentcore:*:*:memory/${*}",
+        "arn:aws:bedrock-agentcore:*:*:code-interpreter-custom/${*}"
       ],
       "Condition": {
         "StringEquals": {

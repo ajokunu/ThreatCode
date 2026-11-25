@@ -399,7 +399,9 @@ def explain_stack_failure(aws: Aws, settings: guard.Settings, say: Say) -> None:
         return
     say("What failed in the stack, as its events say:")
     for logical, kind, reason in failed:
-        say(f"  {scrub.free_text(logical)}  {scrub.free_text(kind)}")
+        # Every field on one line and cut: a line break in any of them would start a line
+        # that does not come from the kit
+        say(f"  {runner.shown_text(logical)}  {runner.shown_text(kind)}")
         say(f"    {runner.shown_text(reason)}")
     if any(ACCOUNT_REFUSAL in reason for _, _, reason in failed):
         say(ACCOUNT_REFUSAL_LINE)

@@ -515,11 +515,11 @@ TAGGED_AT_CREATE_ON = f"{AGENTCORE}:code-interpreter-custom/*"
 def test_the_tags_of_the_create_request_meet_the_tagging_statement_of_the_boundary() -> None:
     """A create with tags also needs TagResource, and the boundary must allow exactly that.
 
-    The boundary lets a lab role tag a code interpreter of any name, as AWS evaluates the
-    tags of a create on ``code-interpreter-custom/*``, but only with the lab's Project tag,
-    its own run id and no other tag key.
+    The boundary lets a lab role tag a lab code interpreter, and the one ARN AWS checks when
+    a create carries tags (``code-interpreter-custom/*`` with a literal ``*``), but only
+    with the lab's Project tag, its own run id and no other tag key.
     """
-    from threatcode.iam.match import Tri, match_arn
+    from tests.test_lab.conftest import iam_resource_matches
 
     (statement,) = [
         statement
@@ -528,8 +528,18 @@ def test_the_tags_of_the_create_request_meet_the_tagging_statement_of_the_bounda
     ]
     resources = statement["Resource"]
     resources = [resources] if isinstance(resources, str) else resources
-    assert any(match_arn(pattern, TAGGED_AT_CREATE_ON) is Tri.YES for pattern in resources)
     created = proof_agent.plan(VALID["bedrock-agentcore:CreateCodeInterpreter"], ENV)
+    created_name = created.arguments["name"]
+    assert created_name.startswith("tc_aclab_")
+    for granted in (
+        TAGGED_AT_CREATE_ON,
+        # The code interpreter the create makes, after the create, under its id
+        f"{AGENTCORE}:code-interpreter-custom/{created_name}-AbC12dEf34",
+    ):
+        assert any(iam_resource_matches(pattern, granted) for pattern in resources), granted
+    # A code interpreter that exists and is not the lab's
+    foreign = f"{AGENTCORE}:code-interpreter-custom/other_interpreter-AbC12dEf34"
+    assert not any(iam_resource_matches(pattern, foreign) for pattern in resources)
     tags = created.arguments["tags"]
     role_tags = fake_tools.lab_tags(RUN)
     conditions = statement["Condition"]

@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 from labkit import cli, costs, guard, naming, proofs, runner
 
-from tests.test_lab.conftest import LAB_DIR, REPO_DIR
+from tests.test_lab.conftest import LAB_DIR, REPO_DIR, iam_resource_matches
 from threatcode.agentcore import snapshots
 from threatcode.iam.match import Tri, match_arn
 
@@ -391,18 +391,23 @@ BY_TAG_ONLY = {
 # AccessDeniedException of a CreateCodeInterpreter with the tags Project and RunId, by the
 # lab identity, in the lab account on 2026-11-24 (iam/README.md); runtimes and memories are
 # created with tags the same way and are held to the same.
+AGENTCORE_KINDS = ("runtime", "memory", "code-interpreter-custom")
 TAGGED_AT_CREATE_ON = tuple(
     f"arn:aws:bedrock-agentcore:us-east-1:{DOCUMENTATION_ACCOUNT}:{kind}/*"
-    for kind in ("runtime", "memory", "code-interpreter-custom")
+    for kind in AGENTCORE_KINDS
 )
+# A resource of each kind that exists and is not the lab's
+FOREIGN_AGENTCORE_RESOURCES = tuple(
+    f"arn:aws:bedrock-agentcore:us-east-1:{DOCUMENTATION_ACCOUNT}:{kind}/other_{kind[:3]}-AbC12dEf34"
+    for kind in AGENTCORE_KINDS
+)
+# IAM writes the literal asterisk as ${*}: the statement names the ARN AWS checks and no
+# resource that exists
+CREATE_TIME_ARNS = [f"arn:aws:bedrock-agentcore:*:*:{kind}/${{*}}" for kind in AGENTCORE_KINDS]
 BY_REQUEST_TAG = {
     "TagLabAgentCoreResourcesAsTheyAreCreated": (
         ["bedrock-agentcore:TagResource"],
-        [
-            "arn:aws:bedrock-agentcore:*:*:runtime/*",
-            "arn:aws:bedrock-agentcore:*:*:memory/*",
-            ANY_CODE_INTERPRETER,
-        ],
+        CREATE_TIME_ARNS,
         {"StringEquals": {f"aws:RequestTag/{naming.PROJECT_TAG_KEY}": naming.PROJECT_TAG_VALUE}},
     ),
 }
@@ -425,13 +430,40 @@ def test_a_create_with_tags_may_tag_what_it_creates() -> None:
             statement
             for statement in _policy()["Statement"]
             if "bedrock-agentcore:TagResource" in _actions(statement)
-            and any(match_arn(resource, evaluated) is Tri.YES for resource in _resources(statement))
+            and any(iam_resource_matches(resource, evaluated) for resource in _resources(statement))
         ]
         assert [statement["Sid"] for statement in granting] == list(BY_REQUEST_TAG), evaluated
     # The grants on the lab's names stay as they were
     for sid in ("LabRuntimesAndTheirEndpoints", "LabMemories", "LabInterpreters"):
         assert "bedrock-agentcore:TagResource" in _actions(by_sid[sid]), sid
         assert "Condition" not in by_sid[sid], sid
+
+
+def test_no_tagging_statement_names_a_resource_that_is_not_the_labs() -> None:
+    """Tagging at create time is granted on the ARN AWS checks, never on a pattern.
+
+    A pattern such as ``code-interpreter-custom/*`` also matches every code interpreter of
+    the account: with it the lab identity could tag one that is not the lab's and then
+    delete it through ``TaggedInterpreters``, and a lab role could put its run's tags on it.
+    """
+    # The matcher tells the two apart, so a matcher that never matches cannot pass this
+    for kind, evaluated, foreign in zip(
+        AGENTCORE_KINDS, TAGGED_AT_CREATE_ON, FOREIGN_AGENTCORE_RESOURCES
+    ):
+        wide = f"arn:aws:bedrock-agentcore:*:*:{kind}/*"
+        literal = f"arn:aws:bedrock-agentcore:*:*:{kind}/${{*}}"
+        assert iam_resource_matches(wide, foreign) and iam_resource_matches(wide, evaluated)
+        assert iam_resource_matches(literal, evaluated)
+        assert not iam_resource_matches(literal, foreign)
+        assert not iam_resource_matches(f"arn:aws:bedrock-agentcore:*:*:{kind}/tc_aclab_*", foreign)
+    for path in (*POLICY_PATHS, BOUNDARY_PATH):
+        for statement in _policy_file(path)["Statement"]:
+            if "bedrock-agentcore:TagResource" not in _actions(statement):
+                continue
+            for foreign in FOREIGN_AGENTCORE_RESOURCES:
+                assert not any(
+                    iam_resource_matches(resource, foreign) for resource in _resources(statement)
+                ), (path.name, statement["Sid"], foreign)
 
 
 def test_code_interpreters_of_any_name_are_reached_by_their_tags_only() -> None:
@@ -624,6 +656,9 @@ BOUNDARY_ON_EVERYTHING = {
 }
 
 
+BOUNDARY_TAGGED_AT_CREATE = "arn:aws:bedrock-agentcore:*:*:code-interpreter-custom/${*}"
+
+
 def _boundary() -> dict[str, Any]:
     loaded: dict[str, Any] = json.loads(BOUNDARY_PATH.read_text(encoding="utf-8"))
     return loaded
@@ -654,10 +689,10 @@ def test_the_boundary_is_a_policy_that_confines_a_role_to_the_lab() -> None:
         for resource in _resources(statement):
             if resource == "*":
                 everywhere |= set(_actions(statement))
-            elif statement["Sid"] == "TagLabCodeInterpretersForTheRun":
+            elif statement["Sid"] == "TagLabCodeInterpretersForTheRun" and "$" in resource:
                 # Held to its action and condition below: AWS evaluates the tags of a create
-                # on code-interpreter-custom/*, which no pattern with the lab's prefix matches
-                assert resource == ANY_CODE_INTERPRETER, resource
+                # on code-interpreter-custom/* with a literal *, written ${*}
+                assert resource == BOUNDARY_TAGGED_AT_CREATE, resource
             else:
                 assert re.search(r"[:/]tc_aclab_\*$", resource), (statement["Sid"], resource)
     # Only what takes no resource, or what AWS documents on * for any runtime, is on *
@@ -706,13 +741,18 @@ def test_the_boundary_is_a_policy_that_confines_a_role_to_the_lab() -> None:
     ]
     assert [statement["Sid"] for statement in tagging] == ["TagLabCodeInterpretersForTheRun"]
     assert _actions(tagging[0]) == ["bedrock-agentcore:TagResource"]
-    # The tags of the run and no other key: a lab role may tag any code interpreter, as a
-    # create with tags needs, but only so that the teardown of its own run finds it
+    # The tags of the run and no other key, on a lab code interpreter and on the one ARN AWS
+    # checks when a create carries tags: no code interpreter that exists and is not the
+    # lab's can be tagged, and what is tagged is found by the teardown of the role's run
     assert tagging[0]["Condition"] == {
         **tagged_for_the_run,
         "ForAllValues:StringEquals": {"aws:TagKeys": [naming.PROJECT_TAG_KEY, naming.RUN_TAG_KEY]},
     }
-    assert _resources(tagging[0]) == [ANY_CODE_INTERPRETER]
+    assert _resources(tagging[0]) == [
+        "arn:aws:bedrock-agentcore:*:*:code-interpreter-custom/tc_aclab_*",
+        BOUNDARY_TAGGED_AT_CREATE,
+    ]
+    assert iam_resource_matches(BOUNDARY_TAGGED_AT_CREATE, TAGGED_AT_CREATE_ON[2])
     documented = snapshots.iam_action("bedrock-agentcore:TagResource")
     assert documented is not None and "aws:TagKeys" in documented.condition_keys
     # Every lab role carries the tag the condition reads; test_terraform holds the same for

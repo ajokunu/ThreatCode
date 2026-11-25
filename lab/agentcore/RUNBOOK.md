@@ -303,7 +303,7 @@ What the proof shows is the command running inside the other agent's container, 
 
 Every lab role names the permissions boundary, because the lab identity may only create and change roles that carry it; without it that identity could give a role any policy and hand it to AgentCore.
 The boundary allows what the proofs and a runtime need, on resources with the lab's names, and withholds the three delete actions and the workload access token actions.
-The one statement on resources of any name is `TagLabCodeInterpretersForTheRun`: a lab role may tag a code interpreter of any name, with the tags of its own run and no other key, because a create with tags needs it (see `iam/README.md`).
+The one statement on more than the lab's names is `TagLabCodeInterpretersForTheRun`: a lab role may tag a code interpreter as it is created, on the one ARN AWS checks then (`code-interpreter-custom/${*}`, a literal `*`), with the tags of its own run and no other key, because a create with tags needs it (see `iam/README.md`).
 It allows every call a proof makes, on both stacks, so a denial on the fixed stack comes from the fixed role and not from the boundary.
 
 The boundary is not part of the templates: an administrator creates it.
@@ -376,7 +376,7 @@ What it confirmed:
 - The preflight, the inventory and the teardown scripts work against AWS with the lab identity: the half-created stack was torn down with them.
 - `ListWorkloadIdentities` is evaluated on `workload-identity-directory/default/workload-identity/*`, and is now granted on `*`.
 - `CreateMemory` is evaluated on the memory's name followed by `-*`, and is refused in AWS's ordinary words when the operator policy does not allow it.
-- `CreateCodeInterpreter` with the tags `Project` and `RunId` passes the request tag condition of the operator policy, and is then refused on `bedrock-agentcore:TagResource`, evaluated on `code-interpreter-custom/*`; the operator policy and the boundary now allow that, held to the lab's tags.
+- `CreateCodeInterpreter` with the tags `Project` and `RunId` passes the request tag condition of the operator policy, and is then refused on `bedrock-agentcore:TagResource`, evaluated on `code-interpreter-custom/*` with a literal `*`; the operator policy and the boundary now allow that on exactly that ARN, written `${*}`, held to the lab's tags.
 - Both memories failed with an access denied error of `CreateMemory` that said "Contact customer support for assistance"; the administrator of the account got the same answer, so it was the account, which was too new, and not the kit.
 - A changed managed policy took about a minute to reach the service.
 - A failed `aws cloudformation deploy` prints only "Failed to create/update the stack"; the reason was in the stack's events, which the deploy script now prints itself.
@@ -390,6 +390,7 @@ These could only be read about, not tried.
 The first run settles them; note the answers.
 
 - Whether the Terraform configurations pass `terraform validate`: Terraform was never run on them; the deploy script runs `init`, `validate` and `plan` before it asks for the confirmation, so a mistake shows up before anything is created.
+- Whether a create with tags passes the `TagResource` check on the ARN written with `${*}`, for runtimes and memories as well as code interpreters (`iam/README.md` says what to do if not).
 - Whether the two operator policies are sufficient beyond the first step of a deploy, and whether AWS presents the request tags to the `TagResource` check of a create, which `TagLabAgentCoreResourcesAsTheyAreCreated` and the boundary's `TagLabCodeInterpretersForTheRun` require.
 - Whether CloudFormation and Terraform create and delete the lab roles with nothing but the role actions the operator policy holds under the boundary condition.
 - Whether the permissions boundary is wide enough for a runtime to start and log; a boundary denial in a proof is reported as an error that names the boundary.
