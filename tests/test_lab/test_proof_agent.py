@@ -503,3 +503,41 @@ def test_the_create_request_meets_the_condition_of_the_permissions_boundary() ->
         ).arguments["tags"]["RunId"]
         != role_tags["RunId"]
     )
+
+
+# What AWS evaluates bedrock-agentcore:TagResource on when a create carries tags: the
+# kind's ARN with a literal * for the id, which no pattern with the lab's prefix matches.
+# Source: the AccessDeniedException of a CreateCodeInterpreter with the tags Project and
+# RunId, by the lab identity, in the lab account on 2026-11-24 (iam/README.md)
+TAGGED_AT_CREATE_ON = f"{AGENTCORE}:code-interpreter-custom/*"
+
+
+def test_the_tags_of_the_create_request_meet_the_tagging_statement_of_the_boundary() -> None:
+    """A create with tags also needs TagResource, and the boundary must allow exactly that.
+
+    The boundary lets a lab role tag a code interpreter of any name, as AWS evaluates the
+    tags of a create on ``code-interpreter-custom/*``, but only with the lab's Project tag,
+    its own run id and no other tag key.
+    """
+    from threatcode.iam.match import Tri, match_arn
+
+    (statement,) = [
+        statement
+        for statement in fake_tools.shipped_boundary()["Statement"]
+        if "bedrock-agentcore:TagResource" in statement["Action"]
+    ]
+    resources = statement["Resource"]
+    resources = [resources] if isinstance(resources, str) else resources
+    assert any(match_arn(pattern, TAGGED_AT_CREATE_ON) is Tri.YES for pattern in resources)
+    created = proof_agent.plan(VALID["bedrock-agentcore:CreateCodeInterpreter"], ENV)
+    tags = created.arguments["tags"]
+    role_tags = fake_tools.lab_tags(RUN)
+    conditions = statement["Condition"]
+    assert set(conditions) == {"StringEquals", "ForAllValues:StringEquals"}
+    for key, wanted in conditions["StringEquals"].items():
+        principal = re.fullmatch(r"\$\{aws:PrincipalTag/([A-Za-z]+)\}", wanted)
+        expected = role_tags[principal.group(1)] if principal else wanted
+        assert tags.get(key.split("/", 1)[1]) == expected, key
+    allowed_keys = conditions["ForAllValues:StringEquals"]["aws:TagKeys"]
+    # The request sends the keys the condition names and no other
+    assert sorted(tags) == sorted(allowed_keys) == ["Project", "RunId"]

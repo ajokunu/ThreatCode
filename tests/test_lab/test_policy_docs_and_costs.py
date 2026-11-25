@@ -23,7 +23,13 @@ from tests.test_lab.conftest import LAB_DIR, REPO_DIR
 from threatcode.agentcore import snapshots
 from threatcode.iam.match import Tri, match_arn
 
+# The operator policy, in two managed policies attached to the lab identity: one managed
+# policy may hold no more than 6,144 characters. The second holds every statement on
+# AgentCore and on the log groups AgentCore makes; the first holds all the rest.
 POLICY_PATH = LAB_DIR / "iam" / "lab-operator-policy.json"
+AGENTCORE_POLICY_PATH = LAB_DIR / "iam" / "lab-operator-agentcore-policy.json"
+POLICY_PATHS = (POLICY_PATH, AGENTCORE_POLICY_PATH)
+AGENTCORE_SERVICES = ("bedrock-agentcore:", "logs:")
 BOUNDARY_PATH = LAB_DIR / "iam" / "lab-permissions-boundary.json"
 BOUNDARY_ARN = f"arn:aws:iam::*:policy/{naming.BOUNDARY_POLICY_NAME}"
 SERVICE_LINKED_ROLE_ARN = (
@@ -34,9 +40,17 @@ DOCUMENTS = (LAB_DIR / "RUNBOOK.md", LAB_DIR / "COSTS.md", LAB_DIR / "iam" / "RE
 TEST_DIR = Path(__file__).resolve().parent
 
 
-def _policy() -> dict[str, Any]:
-    loaded: dict[str, Any] = json.loads(POLICY_PATH.read_text(encoding="utf-8"))
+def _policy_file(path: Path) -> dict[str, Any]:
+    loaded: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     return loaded
+
+
+def _policy() -> dict[str, Any]:
+    """The operator policy as the lab identity holds it: the statements of both files."""
+    statements = [
+        statement for path in POLICY_PATHS for statement in _policy_file(path)["Statement"]
+    ]
+    return {"Version": "2012-10-17", "Statement": statements}
 
 
 def _actions(statement: dict[str, Any]) -> list[str]:
@@ -58,6 +72,7 @@ def _granted() -> set[str]:
 OPERATION_ACTIONS: dict[tuple[str, str], set[str]] = {
     ("sts", "get-caller-identity"): {"sts:GetCallerIdentity"},
     ("cloudformation", "describe-stacks"): {"cloudformation:DescribeStacks"},
+    ("cloudformation", "describe-stack-events"): {"cloudformation:DescribeStackEvents"},
     ("cloudformation", "wait"): {"cloudformation:DescribeStacks"},
     ("cloudformation", "deploy"): {
         "cloudformation:CreateChangeSet",
@@ -129,7 +144,6 @@ OPERATION_ACTIONS: dict[tuple[str, str], set[str]] = {
 # been confirmed by a deployment (see iam/README.md).
 INFRASTRUCTURE_ACTIONS = {
     "cloudformation:DeleteChangeSet",
-    "cloudformation:DescribeStackEvents",
     "cloudformation:ValidateTemplate",
     "cloudformation:TagResource",
     "cloudformation:UntagResource",
@@ -190,16 +204,35 @@ UNVENDORED_SERVICES = {"cloudformation", "logs", "tag"}
 
 
 def test_the_policy_is_a_policy() -> None:
+    for path in POLICY_PATHS:
+        assert _policy_file(path)["Version"] == "2012-10-17", path.name
+        # A customer managed policy holds at most 6,144 characters without white space
+        assert len(re.sub(r"\s", "", path.read_text(encoding="utf-8"))) <= 6144, path.name
     policy = _policy()
-    assert policy["Version"] == "2012-10-17"
+    # No statement is in both files, and a Sid names one statement of the two
     sids = [statement["Sid"] for statement in policy["Statement"]]
-    assert len(sids) == len(set(sids)) == 23
+    assert len(sids) == len(set(sids)) == 24
     for statement in policy["Statement"]:
         assert set(statement) <= {"Sid", "Effect", "Action", "Resource", "Condition"}
         assert statement["Effect"] == "Allow"
         assert re.fullmatch(r"[A-Za-z0-9]+", statement["Sid"])
-    # A customer managed policy holds at most 6,144 characters without white space
-    assert len(re.sub(r"\s", "", POLICY_PATH.read_text(encoding="utf-8"))) <= 6144
+
+
+def test_the_two_operator_policies_split_along_the_service() -> None:
+    """A reader finds a statement by its service: AgentCore and its log groups, or the rest."""
+    for statement in _policy_file(AGENTCORE_POLICY_PATH)["Statement"]:
+        for action in _actions(statement):
+            assert action.startswith(AGENTCORE_SERVICES), (statement["Sid"], action)
+    for statement in _policy_file(POLICY_PATH)["Statement"]:
+        for action in _actions(statement):
+            assert not action.startswith(AGENTCORE_SERVICES), (statement["Sid"], action)
+    # The names the administrator gives them, as iam/README.md has them
+    readme = (LAB_DIR / "iam" / "README.md").read_text(encoding="utf-8")
+    for name, path in (
+        ("tc_aclab_operator", POLICY_PATH),
+        ("tc_aclab_operator_agentcore", AGENTCORE_POLICY_PATH),
+    ):
+        assert f"--policy-name {name} --policy-document file://{path.name}" in readme
 
 
 def test_every_operation_the_scripts_can_start_is_covered_by_the_policy() -> None:
@@ -353,6 +386,54 @@ BY_TAG_ONLY = {
 }
 
 
+# The tags of a create are evaluated as bedrock-agentcore:TagResource on the kind's ARN with
+# a literal * for the id, which no pattern with the lab's prefix matches. Source: the
+# AccessDeniedException of a CreateCodeInterpreter with the tags Project and RunId, by the
+# lab identity, in the lab account on 2026-11-24 (iam/README.md); runtimes and memories are
+# created with tags the same way and are held to the same.
+TAGGED_AT_CREATE_ON = tuple(
+    f"arn:aws:bedrock-agentcore:us-east-1:{DOCUMENTATION_ACCOUNT}:{kind}/*"
+    for kind in ("runtime", "memory", "code-interpreter-custom")
+)
+BY_REQUEST_TAG = {
+    "TagLabAgentCoreResourcesAsTheyAreCreated": (
+        ["bedrock-agentcore:TagResource"],
+        [
+            "arn:aws:bedrock-agentcore:*:*:runtime/*",
+            "arn:aws:bedrock-agentcore:*:*:memory/*",
+            ANY_CODE_INTERPRETER,
+        ],
+        {"StringEquals": {f"aws:RequestTag/{naming.PROJECT_TAG_KEY}": naming.PROJECT_TAG_VALUE}},
+    ),
+}
+
+
+def test_a_create_with_tags_may_tag_what_it_creates() -> None:
+    by_sid = {statement["Sid"]: statement for statement in _policy()["Statement"]}
+    for sid, (actions, resources, condition) in BY_REQUEST_TAG.items():
+        statement = by_sid[sid]
+        assert _actions(statement) == actions, sid
+        assert _resources(statement) == resources, sid
+        assert statement.get("Condition") == condition, sid
+    documented = snapshots.iam_action("bedrock-agentcore:TagResource")
+    assert documented is not None
+    assert "aws:RequestTag/${TagKey}" in documented.condition_keys
+    # Every create the stack makes with tags passes the tag check on what AWS evaluates,
+    # held to the lab's Project tag that every resource of the stack carries
+    for evaluated in TAGGED_AT_CREATE_ON:
+        granting = [
+            statement
+            for statement in _policy()["Statement"]
+            if "bedrock-agentcore:TagResource" in _actions(statement)
+            and any(match_arn(resource, evaluated) is Tri.YES for resource in _resources(statement))
+        ]
+        assert [statement["Sid"] for statement in granting] == list(BY_REQUEST_TAG), evaluated
+    # The grants on the lab's names stay as they were
+    for sid in ("LabRuntimesAndTheirEndpoints", "LabMemories", "LabInterpreters"):
+        assert "bedrock-agentcore:TagResource" in _actions(by_sid[sid]), sid
+        assert "Condition" not in by_sid[sid], sid
+
+
 def test_code_interpreters_of_any_name_are_reached_by_their_tags_only() -> None:
     by_sid = {statement["Sid"]: statement for statement in _policy()["Statement"]}
     for sid, (actions, condition) in BY_TAG_ONLY.items():
@@ -386,6 +467,11 @@ def test_what_can_be_scoped_is_scoped_to_the_lab() -> None:
                 continue
             if statement["Sid"] in BY_TAG_ONLY and resource == ANY_CODE_INTERPRETER:
                 continue  # held to its actions and condition just above
+            if (
+                statement["Sid"] in BY_REQUEST_TAG
+                and resource in BY_REQUEST_TAG[statement["Sid"]][1]
+            ):
+                continue  # held to its action and condition just above
             assert (
                 re.search(r"[:/]tc[_-]aclab[_-]\*", resource)
                 or resource.endswith("workload-identity-directory/default")
@@ -436,8 +522,9 @@ def test_the_policy_withholds_what_an_administrator_would_have() -> None:
         "bedrock-agentcore:ListEvents",
     ):
         assert forbidden not in granted, forbidden
-    text = POLICY_PATH.read_text(encoding="utf-8")
-    assert "NotAction" not in text and "NotResource" not in text and '"Deny"' not in text
+    for path in POLICY_PATHS:
+        text = path.read_text(encoding="utf-8")
+        assert "NotAction" not in text and "NotResource" not in text and '"Deny"' not in text
 
 
 def _iam_reference() -> dict[str, dict[str, Any]]:
@@ -567,6 +654,10 @@ def test_the_boundary_is_a_policy_that_confines_a_role_to_the_lab() -> None:
         for resource in _resources(statement):
             if resource == "*":
                 everywhere |= set(_actions(statement))
+            elif statement["Sid"] == "TagLabCodeInterpretersForTheRun":
+                # Held to its action and condition below: AWS evaluates the tags of a create
+                # on code-interpreter-custom/*, which no pattern with the lab's prefix matches
+                assert resource == ANY_CODE_INTERPRETER, resource
             else:
                 assert re.search(r"[:/]tc_aclab_\*$", resource), (statement["Sid"], resource)
     # Only what takes no resource, or what AWS documents on * for any runtime, is on *
@@ -615,7 +706,15 @@ def test_the_boundary_is_a_policy_that_confines_a_role_to_the_lab() -> None:
     ]
     assert [statement["Sid"] for statement in tagging] == ["TagLabCodeInterpretersForTheRun"]
     assert _actions(tagging[0]) == ["bedrock-agentcore:TagResource"]
-    assert tagging[0]["Condition"] == tagged_for_the_run
+    # The tags of the run and no other key: a lab role may tag any code interpreter, as a
+    # create with tags needs, but only so that the teardown of its own run finds it
+    assert tagging[0]["Condition"] == {
+        **tagged_for_the_run,
+        "ForAllValues:StringEquals": {"aws:TagKeys": [naming.PROJECT_TAG_KEY, naming.RUN_TAG_KEY]},
+    }
+    assert _resources(tagging[0]) == [ANY_CODE_INTERPRETER]
+    documented = snapshots.iam_action("bedrock-agentcore:TagResource")
+    assert documented is not None and "aws:TagKeys" in documented.condition_keys
     # Every lab role carries the tag the condition reads; test_terraform holds the same for
     # every resource of the Terraform configurations
     from tests.test_lab.test_templates import _resources as template_resources

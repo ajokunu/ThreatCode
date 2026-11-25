@@ -4,7 +4,7 @@ Every AWS CLI operation the lab uses is listed here, as read-only or as
 changing. A script that only reads builds its ``Aws`` with
 ``allow_changes=False`` and then cannot start a changing operation at all; an
 operation that is in neither list cannot be started by anyone. The lists are
-also what ``iam/lab-operator-policy.json`` is checked against.
+also what the two operator policies in ``iam/`` are checked against.
 
 No command is ever given to a shell: arguments are lists, the profile and the
 Region are on every command line, and the environment comes from
@@ -40,6 +40,7 @@ READ_ONLY: Final[frozenset[Operation]] = frozenset(
     {
         ("sts", "get-caller-identity"),
         ("cloudformation", "describe-stacks"),
+        ("cloudformation", "describe-stack-events"),
         ("cloudformation", "wait"),
         ("bedrock-agentcore-control", "list-agent-runtimes"),
         ("bedrock-agentcore-control", "get-agent-runtime"),
@@ -155,15 +156,8 @@ class CommandFailedError(Exception):
 
     @property
     def shown_message(self) -> str:
-        """The message through the allowlist for free text; safe to show.
-
-        The whole message is scrubbed before it is cut: cutting first could
-        shorten an identifier into something that passes.
-        """
-        text = scrub.free_text(" ".join(self.message.split()))
-        if len(text) > _MAX_SHOWN_MESSAGE_CHARS:
-            text = text[:_MAX_SHOWN_MESSAGE_CHARS].rsplit(" ", 1)[0] + " [cut]"
-        return text
+        """The message through the allowlist for free text; safe to show (``shown_text``)."""
+        return shown_text(self.message)
 
     @property
     def not_found(self) -> bool:
@@ -174,6 +168,18 @@ class CommandFailedError(Exception):
     @property
     def denied(self) -> bool:
         return self.code in DENIED_CODES
+
+
+def shown_text(message: str) -> str:
+    """A message of AWS through the allowlist for free text, on one line and cut; safe to show.
+
+    The whole message is scrubbed before it is cut: cutting first could shorten an
+    identifier into something that passes.
+    """
+    text = scrub.free_text(" ".join(message.split()))
+    if len(text) > _MAX_SHOWN_MESSAGE_CHARS:
+        text = text[:_MAX_SHOWN_MESSAGE_CHARS].rsplit(" ", 1)[0] + " [cut]"
+    return text
 
 
 def require_tool(name: str) -> str:
