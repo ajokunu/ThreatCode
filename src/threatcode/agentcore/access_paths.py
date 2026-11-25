@@ -270,14 +270,14 @@ def _own_part(role: RoleModel, slot: str, policy: RolePolicy) -> _Part:
     the two ever differ, both are listed, which says the same thing twice and hides
     nothing.
 
-    A policy that a read of the account did not return (``RolePolicy.not_collected``) is
-    looked at first, in every slot: the assembly files it as not collected, with the
-    label and what was not collected, and so does this gap, so that the role has that
-    one reason wherever it is listed.
+    A policy that a read of the account did not return (``RolePolicy.not_collected``)
+    gets ``NOT_COLLECTED`` from ``why_opaque`` in every slot, and its detail is the label
+    and what was not collected, as the assembly files it, so that the role has that one
+    reason wherever it is listed.
     """
     if policy.not_collected:
         detail = f"{policy.label}: {policy.not_collected}"
-        reason = NotEvaluableReason.NOT_COLLECTED
+        reason = iam_assembly.why_opaque(policy, _PART_REASONS[slot])
         filed_as = NotEvaluable(role.address, NotEvaluableKind.ROLE, reason, detail)
         return _Part(role.address, reason, detail, filed_as)
     document = policy.document

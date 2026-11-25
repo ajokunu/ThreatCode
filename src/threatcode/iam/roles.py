@@ -1225,13 +1225,13 @@ def role_policy(node: InfraNode, attribute: AttributePath, graph: InfraGraph) ->
     policy too, with that reason: the caller decides what an absent document means.
     """
     from threatcode.iam import documents
-    from threatcode.iam.assembly import _not_collected
+    from threatcode.iam.assembly import not_collected_detail
 
     policy = documents.read_policy(node, attribute, graph)
     if not isinstance(policy.document, OpaquePolicy):
         return policy
     # The one rule of what was not collected, which the role assembly files its gap by
-    missing = _not_collected(node.attribute(attribute))
+    missing = not_collected_detail(node.attribute(attribute))
     return replace(policy, not_collected=missing) if missing else policy
 
 

@@ -564,23 +564,20 @@ class _Assembler:
 
         A policy whose value a read of the account did not return (every unknown part of
         it has the reason ``UnknownReason.NOT_COLLECTED``) is filed as not collected, with
-        the label and what was not collected: the role has that reason, never a second
-        one that says the policy lies outside the input. Any other one is filed under
-        the reason ``why_opaque`` gives.
+        the label and what was not collected (``RolePolicy.not_collected``): the role has
+        that reason, never a second one that says the policy lies outside the input.
+        ``why_opaque`` decides the reason in every case.
         """
         if not isinstance(policy.document, OpaquePolicy):
             return
-        missing = self.not_collected(policy.holder, policy.attribute)
-        if missing:
-            self.gap(role, NotEvaluableReason.NOT_COLLECTED, f"{policy.label}: {missing}")
-            return
-        self.gap(role, why_opaque(policy, otherwise), f"{policy.label}: {policy.document.reason}")
+        detail = policy.not_collected or policy.document.reason
+        self.gap(role, why_opaque(policy, otherwise), f"{policy.label}: {detail}")
 
     def not_collected(self, holder: str, path: AttributePath) -> str:
         """What was not collected of the value at ``path`` of the node ``holder``, as the
         collector says it; empty for a value that is not one a read did not return."""
         node = self.graph.get_node(holder) if holder and path else None
-        return _not_collected(node.attribute(path)) if node is not None else ""
+        return not_collected_detail(node.attribute(path)) if node is not None else ""
 
     # -- naming roles and policies ---------------------------------------------------------
 
@@ -1006,7 +1003,14 @@ class _Assembler:
         """An opaque policy for policies of ``node`` that the input does not show."""
         label = policy_label(node.id, path)
         why = reason or "the input does not show what is set here"
-        return RolePolicy(label, PolicyProvenance.OPAQUE, OpaquePolicy(why, label), node.id, path)
+        return RolePolicy(
+            label,
+            PolicyProvenance.OPAQUE,
+            OpaquePolicy(why, label),
+            node.id,
+            path,
+            not_collected=self.not_collected(node.id, path),
+        )
 
     def _inline(self, role: InfraNode) -> None:
         """The role itself: trust, inline policies and what a cut-short node hides."""
@@ -1135,7 +1139,12 @@ class _Assembler:
         else:
             reason = f"the managed policy is named by {named.text or 'a value'} that is not known"
         unread = RolePolicy(
-            label, PolicyProvenance.OPAQUE, OpaquePolicy(reason, label), holder.id, path
+            label,
+            PolicyProvenance.OPAQUE,
+            OpaquePolicy(reason, label),
+            holder.id,
+            path,
+            not_collected=self.not_collected(holder.id, path),
         )
         self.identity[role][label] = unread
         self.capping[role].add(named.text or label)
@@ -1401,13 +1410,15 @@ class _Assembler:
             # Empty text is how a provider states a boundary that is not set
             return None
         label = policy_label(role.id, path)
-        missing = _not_collected(value)
+        missing = not_collected_detail(value)
         if missing:
             # A read of the account did not return it: say so, of the role by its address
             reason = f"the permissions boundary of {role.id} is not known: {missing}"
             self.gap(role.id, NotEvaluableReason.NOT_COLLECTED, f"{label}: {missing}")
             unread = OpaquePolicy(reason, label)
-            return RolePolicy(label, PolicyProvenance.OPAQUE, unread, role.id, path)
+            return RolePolicy(
+                label, PolicyProvenance.OPAQUE, unread, role.id, path, not_collected=missing
+            )
         found = self.named(role, path, value, policy=True)
         reason = "the permissions boundary cannot be resolved to one policy"
         why = NotEvaluableReason.BOUNDARY_OPAQUE
@@ -1556,10 +1567,15 @@ _UNSEEN_WHY: Final[Mapping[NotEvaluableReason, str]] = MappingProxyType(
 )
 
 
-def _not_collected(value: ir.Value | None) -> str:
+def not_collected_detail(value: ir.Value | None) -> str:
     """What was not collected of a value: the details of its unknown parts, when it has
     some and each has the reason ``UnknownReason.NOT_COLLECTED``; else empty. Decided by
-    the reasons of the parts, never by their words."""
+    the reasons of the parts, never by their words.
+
+    This is the one rule of what a read of the account did not return: the role assembly
+    files its gaps by it and ``threatcode.iam.roles.role_policy`` records it in
+    ``RolePolicy.not_collected``.
+    """
     parts = list(_unknown_parts(value))
     if not parts or any(part.reason is not ir.UnknownReason.NOT_COLLECTED for part in parts):
         return ""
@@ -1582,6 +1598,8 @@ def _unknown_parts(value: ir.Value | None) -> Iterator[ir.Unknown]:
 def why_opaque(policy: RolePolicy, otherwise: NotEvaluableReason) -> NotEvaluableReason:
     """Why a policy that could not be read leaves its role not evaluable.
 
+    A policy that a read of the account did not return (``RolePolicy.not_collected``)
+    is looked at first: it is ``NOT_COLLECTED``, whatever the reason of its part is.
     A policy over a size cap of the evaluator is there in full and was not analyzed:
     that is a limit of the evaluation. A document the input holds itself and that
     cannot be read (``RolePolicy.stated``, which ``read_policy`` decides) is input that
@@ -1590,6 +1608,8 @@ def why_opaque(policy: RolePolicy, otherwise: NotEvaluableReason) -> NotEvaluabl
     the choice; the access analysis asks it as well, for the entry it writes in place
     of the one filed here.
     """
+    if policy.not_collected:
+        return NotEvaluableReason.NOT_COLLECTED
     document = policy.document
     if isinstance(document, OpaquePolicy) and document.over_limit:
         return NotEvaluableReason.EVALUATION_LIMIT
