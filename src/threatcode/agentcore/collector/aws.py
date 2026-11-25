@@ -67,6 +67,8 @@ from threatcode.agentcore.collector.allowlist import (
     IAM_PREFIX,
     THROTTLING_CODES,
     AllowlistError,
+    Fixed,
+    Matching,
     OperationSpec,
     spec_for,
 )
@@ -74,17 +76,20 @@ from threatcode.agentcore.collector.redact import (
     Fingerprint,
     RedactedAnswer,
     RedactionError,
+    collected_names,
     known_digests,
     redact_answer,
     resolve_environment,
-    resource_names,
+    table_arn,
     texts_at,
 )
 from threatcode.agentcore.collector.snapshot import (
+    NOT_MADE_REASONS,
     Absent,
     Call,
     Denied,
     Failed,
+    NotMade,
     Ok,
     Outcome,
     Page,
@@ -531,6 +536,8 @@ class _Made:
     outcome: str = "ok"
     code: str = ""
     cap: str = ""
+    reason: str = ""
+    """For ``not_made``: why the call was not made (``snapshot.NotMadeReason``)."""
 
     @property
     def answered(self) -> bool:
@@ -573,9 +580,12 @@ class _Run:
         try:
             spec.check_parameters(parameters)
         except AllowlistError as exc:
-            # A value of an earlier answer that the call may not carry: stop rather
-            # than leave a gap that the snapshot could not show
-            raise CollectorError(f"{exc}; nothing was written") from None
+            if not _only_a_value_refused(spec, parameters):
+                # A call the collector's own code gets wrong: stop
+                raise CollectorError(f"{exc}; nothing was written") from None
+            # A value of an earlier answer that the call may not carry (a bucket's
+            # legacy name): that one read is not made, and the snapshot says so
+            return self.not_made(service, operation, "parameter_refused")
         made = _Made(spec, dict(parameters))
         self.made.append(made)
         client = self._client(service, in_region)
@@ -606,6 +616,23 @@ class _Run:
             made.outcome, made.code = "failed", "UnreadableAnswer"
         if made.outcome not in ("ok", "absent"):
             self._say(f"  {service} {operation}: {made.outcome} ({made.code or made.cap})")
+        return made
+
+    def not_made(self, service: str, operation: str, reason: str, **parameters: Any) -> _Made:
+        """Record a call the collector decided not to make, with the reason.
+
+        Its parameters must fit the spec as for a call that is made, except for a call
+        not made because a value it would carry does not fit: that one holds none.
+        """
+        spec = spec_for(service, operation)
+        if reason not in NOT_MADE_REASONS:
+            raise AssertionError(f"{service} {operation}: not a reason a call is not made")
+        if reason != "parameter_refused":
+            spec.check_parameters(parameters)
+        made = _Made(spec, dict(parameters) if reason != "parameter_refused" else {})
+        made.outcome, made.reason = "not_made", reason
+        self.made.append(made)
+        self._say(f"  {service} {operation}: not made ({reason})")
         return made
 
     def _redact(self, spec: OperationSpec, answer: object) -> RedactedAnswer:
@@ -776,11 +803,7 @@ def _collect_agentcore(run: _Run) -> list[str]:
 
 
 def _table_arn(caller: Caller, region: str, name: str) -> str:
-    return f"arn:{caller.partition}:dynamodb:{region}:{caller.account}:table/{name}"
-
-
-def _bucket_arn(caller: Caller, name: str) -> str:
-    return f"arn:{caller.partition}:s3:::{name}"
+    return table_arn(caller.partition, region, caller.account, name)
 
 
 def _collect_targets(run: _Run, caller: Caller, region: str, functions: Sequence[str]) -> None:
@@ -791,19 +814,25 @@ def _collect_targets(run: _Run, caller: Caller, region: str, functions: Sequence
     for name in run.texts(repositories, "repositories[].repositoryName"):
         run.call("ecr", "GetRepositoryPolicy", repositoryName=name)
     buckets = run.call("s3", "ListBuckets")
+    policy = spec_for("s3", "GetBucketPolicy")
     for bucket in run.items(buckets, "Buckets"):
         bucket_name, bucket_region = bucket.get("Name"), bucket.get("BucketRegion")
         if not isinstance(bucket_name, str):
             continue
+        try:
+            policy.check_parameters({"Bucket": bucket_name})
+        except AllowlistError:
+            # A name the call may not carry, whatever its Region: not made
+            run.not_made("s3", "GetBucketPolicy", "parameter_refused")
+            continue
         # Each policy is read from the endpoint of the bucket's own Region: asked
         # elsewhere, S3 redirects, and botocore follows with a HeadBucket that the
         # guard refuses
-        run.call(
-            "s3",
-            "GetBucketPolicy",
-            in_region=_bucket_region(run, bucket_region),
-            Bucket=bucket_name,
-        )
+        in_region = _bucket_region(run, bucket_region)
+        if in_region in NOT_MADE_REASONS:
+            run.not_made("s3", "GetBucketPolicy", in_region, Bucket=bucket_name)
+            continue
+        run.call("s3", "GetBucketPolicy", in_region=in_region, Bucket=bucket_name)
     tables = run.call("dynamodb", "ListTables")
     for name in run.texts(tables, "TableNames[]"):
         run.call("dynamodb", "GetResourcePolicy", ResourceArn=_table_arn(caller, region, name))
@@ -811,32 +840,48 @@ def _collect_targets(run: _Run, caller: Caller, region: str, functions: Sequence
         run.call("lambda", "GetFunctionConfiguration", FunctionName=function_arn)
 
 
+def _only_a_value_refused(spec: OperationSpec, parameters: Mapping[str, Any]) -> bool:
+    """Whether the spec refuses ``parameters`` only for the value of a ``Matching`` one.
+
+    True when every name is the spec's, every required one is given and every fixed one
+    holds its value: the value refused came from an earlier answer. Anything else is a
+    mistake of the collector's own code.
+    """
+    if any(name not in spec.parameters for name in parameters):
+        return False
+    for name, rule in spec.parameters.items():
+        if isinstance(rule, Fixed):
+            given = parameters.get(name)
+            if isinstance(rule.value, tuple):
+                given = tuple(given) if isinstance(given, (list, tuple)) else given
+            if given != rule.value:
+                return False
+        elif isinstance(rule, Matching) and rule.required and name not in parameters:
+            return False
+    return True
+
+
 def _bucket_region(run: _Run, bucket_region: object) -> str:
-    """The Region of a bucket as ListBuckets gives it, in the partition of the run."""
+    """The Region of a bucket as ListBuckets gives it, in the partition of the run; else
+    the reason its policy is not read (``region_unknown``, ``region_of_another_partition``),
+    which leaves that one bucket's policy unknown and the run going on."""
     try:
         known, partition = partition_of(bucket_region, run._boto)
     except RefusedError:
-        raise CollectorError(
-            "s3 ListBuckets gave a bucket without a Region that botocore knows, so its "
-            "policy cannot be read; "
-            "nothing was written"
-        ) from None
+        return "region_unknown"
     if partition != run._settings.partition:
-        raise CollectorError("s3 ListBuckets gave a bucket of another partition")
+        return "region_of_another_partition"
     return known
 
 
 def _known_names(run: _Run, caller: Caller, region: str) -> list[str]:
     """Every name, id and ARN of a resource collected, and the ARNs built from names."""
-    names: list[str] = []
-    for made in run.made:
-        for page in made.pages:
-            names += resource_names(made.spec, page.data)
-        if made.spec.key == ("s3", "ListBuckets"):
-            names += [_bucket_arn(caller, name) for name in run.texts(made, "Buckets[].Name")]
-        if made.spec.key == ("dynamodb", "ListTables"):
-            names += [_table_arn(caller, region, name) for name in run.texts(made, "TableNames[]")]
-    return names
+    return collected_names(
+        ((made.spec, page.data) for made in run.made for page in made.pages),
+        partition=caller.partition,
+        region=region,
+        account=caller.account,
+    )
 
 
 def _outcome(made: _Made) -> Outcome:
@@ -845,6 +890,8 @@ def _outcome(made: _Made) -> Outcome:
         return Ok(outcome="ok", pages=pages)
     if made.outcome == "truncated":
         return Truncated(outcome="truncated", pages=pages, cap=cast(Any, made.cap))
+    if made.outcome == "not_made":
+        return NotMade(outcome="not_made", reason=cast(Any, made.reason))
     kinds: dict[str, type[Absent | Denied | Throttled | Failed]] = {
         "absent": Absent,
         "denied": Denied,
@@ -964,7 +1011,13 @@ class Result:
 
 def _gap_line(call: Call) -> str:
     result = call.result
-    detail = result.cap if isinstance(result, Truncated) else getattr(result, "code", "")
+    detail: str
+    if isinstance(result, Truncated):
+        detail = result.cap
+    elif isinstance(result, NotMade):
+        detail = result.reason
+    else:
+        detail = getattr(result, "code", "")
     return f"{call.service} {call.operation}: {result.outcome} ({detail})"
 
 

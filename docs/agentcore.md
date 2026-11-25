@@ -34,6 +34,7 @@ The path analysis follows the roles from one resource to the next, such as an ag
 | Terraform plan JSON (`terraform show -json plan.tfplan`) | Single-resource findings and path findings. A plan that creates the resources gives conditional paths at most, and a plan over infrastructure that exists already can give definite ones (see [Certainty](#certainty)). |
 | Raw `.tf` files | Single-resource findings. No path findings, because a raw `.tf` file follows no reference: the role of every agent is reported as not known. Scan the plan JSON instead. |
 | Terraform state | Refused with a message that says to scan the plan JSON. State is not an input yet. |
+| A snapshot of a deployed account (`threatcode agentcore snapshot`) | Single-resource findings and path findings over what one account holds in one Region, read with the optional collector (see [Scanning a deployed account](#scanning-a-deployed-account)). |
 
 The AgentCore types are the `AWS::BedrockAgentCore::*` resources of CloudFormation and the `aws_bedrockagentcore_*` resources of the Terraform AWS provider.
 Both spellings are mapped to one internal shape, so the same rules and the same analysis run on either.
@@ -666,6 +667,88 @@ The totals of the second scan are 4025 findings of all rules of the scanner, of 
 - Recall was not measured: nobody listed the paths the scanner should have found.
 - The labels, the per-finding trail and the names of the samples' resources stay outside the repository.
   `results.json` holds counts only.
+
+---
+
+## Scanning a deployed account
+
+The optional collector reads the AgentCore configuration of one AWS account and one Region into a snapshot file, and `threatcode scan` reads that file like a template or a plan.
+It is a separate install, because the base install has no AWS SDK:
+
+```bash
+pip install 'threatcode[aws]'
+threatcode agentcore policy > collector-policy.json
+threatcode agentcore snapshot --profile audit --region us-west-2
+threatcode scan ~/threatcode-snapshots/agentcore-us-west-2-20261124T120000Z.json --no-llm
+```
+
+The collector has not yet been run against a real AWS account by its authors.
+Every call it makes, every answer it keeps and every file it writes has been tested only against answers written by hand and checked by botocore's own Stubber against the service models.
+Treat the first run in your account as a test of the collector, and read the snapshot before you share it.
+
+### What it reads
+
+It makes read calls from a fixed list and no other call: a guard on each client refuses any other operation, and any parameter that is not on the list, before the request is signed.
+`threatcode agentcore policy` prints an IAM policy that allows exactly those actions and denies the ones in the list of what it never reads, so the collector can run under a role that holds nothing else.
+
+- AWS STS `GetCallerIdentity`, to refuse the root user and to learn the account; its answer is not written.
+- IAM `GetAccountAuthorizationDetails` for roles and customer managed policies only, and `GetPolicy` and `GetPolicyVersion` for an AWS managed policy that a role attaches and that ThreatCode does not ship.
+- The AgentCore control plane: the list and get calls of runtimes (the versions an endpoint serves), runtime endpoints, harnesses, gateways and their targets, custom code interpreters and browsers, memories, policy engines and their policies, workload identities and the two kinds of credential provider, and the resource policies of runtimes, endpoints and gateways.
+- The targets an agent can reach: the secrets of Secrets Manager, the repositories of Amazon ECR, the buckets of Amazon S3 and the tables of DynamoDB, each with its resource policy, and the configuration of each Lambda function a gateway target calls.
+
+### What it never reads
+
+- Secret values and tokens: `GetSecretValue`, `GetResourceApiKey`, `GetResourceOauth2Token`, `GetResourcePaymentToken` and the `GetWorkloadAccessToken` calls.
+- What users and agents said and did: memory events and records, and the sessions of runtimes, code interpreters and browsers.
+- Registry credentials and image content, the code of a Lambda function (`GetFunction`) and the environment of every function (`ListFunctions`).
+- Objects in buckets and items in tables, IAM users, groups and their credentials, tags of any resource, and KMS.
+
+### The three answers that can hold secret values
+
+`GetAgentRuntime`, `GetHarness` and `GetFunctionConfiguration` return the environment variables of an agent or a function, and those can hold credentials.
+Each answer is cut down in memory, before anything is written, logged or put into an error message, to the fields on the keep-list of its operation; a field that is not on the list is never copied, so a field a newer AWS SDK adds is dropped too.
+Descriptions, prompts, tool schemas, URLs and headers are dropped.
+
+Of an environment map, the snapshot keeps the name of every variable and the value of a variable only when it equals exactly the name, the id or the ARN of a resource the same run collected.
+Such a value is no secret, because the snapshot holds that name already, and the analysis needs it: it is how an agent's configuration names its own memory, so that the memory's reach is listed as the agent's own and not reported as a path.
+The comparison is made through keyed digests with a key that is new for each run, so no other value outlives the call that returned it.
+Every other value is written as withheld, and the scan reads it as unknown: never as absent, and never as a literal secret.
+
+### What else the snapshot holds
+
+Account ids are replaced one to one by `000000000000` and the ids that follow, and organization and organizational unit ids the same way, so equal ids stay equal and the analysis is unchanged.
+`--keep-account-ids` keeps them.
+The snapshot holds no caller identity, request ids, error messages or tags.
+
+Policy documents and Cedar policies are kept as written, apart from the account ids and the values of `aws:Referer` and `aws:UserAgent` conditions, which some bucket policies use as shared secrets and which are replaced.
+That is a residual risk: a policy can name people, addresses, external accounts or anything else its author wrote into it, and the snapshot then holds it too.
+Read a snapshot before you share it.
+
+The file goes to `~/threatcode-snapshots/` by default, in a directory of mode 0700, as a new file of mode 0600 that is never overwritten.
+A path inside a git work tree is refused unless `--allow-inside-git` is given.
+
+### Credentials
+
+`--profile` is required and `default` is refused.
+The collector reads only `~/.aws/config` and `~/.aws/credentials` and ignores configured endpoint URLs.
+Credentials from environment variables, a container or the instance are never used, and a profile whose chain takes them from there is refused.
+botocore's own clients for resolving the profile (an assumed role, SSO) are the only other traffic.
+
+### What a gap means
+
+A read that was denied, throttled, failed or cut short at its cap, and a read the collector decided not to make, is recorded as such in the snapshot.
+A read is not made when what it would carry cannot be sent safely, for example a bucket whose Region botocore does not know or whose legacy name the call may not carry; that leaves that one bucket's policy unknown, and the run goes on.
+`threatcode agentcore snapshot` then ends with exit code 3 and names each such call on stderr.
+A scan of the snapshot lists what it does not hold as not evaluated, with the reason `not_collected`, and ends with exit code 3 as well.
+Nothing that was not read is reported as absent: a role whose policies were not read allows what is unknown, not nothing.
+A snapshot in which every listing was denied holds no resource, and the scan of it ends with an error that says the reads did not return their answers.
+
+### Limits of the collector
+
+- One account, the profile's, and one Region per run.
+- No tags, so a condition on tags stays conditional.
+- No KMS key policies.
+- Nothing behind a service's own actions: what an agent's code, tools or memory contents do is outside the snapshot, as it is outside a template.
 
 ---
 

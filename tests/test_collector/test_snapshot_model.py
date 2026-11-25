@@ -422,3 +422,53 @@ class TestAccountIds:
         )
         with pytest.raises(RedactionError, match="keep-account-ids"):
             replace_account_ids(clash)
+
+
+# -- A call the collector decided not to make (plan amendment J-5) -------------------------------
+
+
+def _not_made(reason: str, **parameters: Any) -> dict[str, Any]:
+    return {
+        "service": "s3",
+        "operation": "GetBucketPolicy",
+        "parameters": parameters,
+        "result": {"outcome": "not_made", "reason": reason},
+    }
+
+
+@pytest.mark.parametrize(
+    ("reason", "parameters"),
+    [
+        ("region_unknown", {"Bucket": "reports-bucket"}),
+        ("region_of_another_partition", {"Bucket": "reports-bucket"}),
+        ("parameter_refused", {}),
+    ],
+)
+def test_a_call_not_made_is_kept_with_its_reason_and_leaves_the_snapshot_incomplete(
+    reason: str, parameters: dict[str, Any]
+) -> None:
+    call = Call.model_validate_json(json.dumps(_not_made(reason, **parameters)))
+    assert call.result.outcome == "not_made"
+    snapshot = Snapshot(
+        format="threatcode.agentcore.snapshot", version=1, source=source(), calls=(call,)
+    )
+    assert snapshot.complete is False
+    assert load_snapshot(dump_snapshot(snapshot)) == snapshot
+
+
+@pytest.mark.parametrize(
+    ("reason", "parameters"),
+    [
+        ("region_unknown", {}),
+        ("region_unknown", {"Bucket": "Legacy_Bucket"}),
+        ("region_unknown", {"Bucket": "reports-bucket", "Extra": "x"}),
+        ("parameter_refused", {"Bucket": "Legacy_Bucket"}),
+        ("parameter_refused", {"Bucket": "reports-bucket"}),
+        ("some_other_reason", {"Bucket": "reports-bucket"}),
+    ],
+)
+def test_a_call_not_made_is_checked_as_strictly_as_any_call(
+    reason: str, parameters: dict[str, Any]
+) -> None:
+    with pytest.raises(ValueError):
+        Call.model_validate_json(json.dumps(_not_made(reason, **parameters)))

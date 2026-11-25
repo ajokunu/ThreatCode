@@ -77,6 +77,7 @@ __all__ = [
     "SEALED_KINDS",
     "AttachedPolicies",
     "ENTRY_CONFIGURATION",
+    "IDENTIFIERS",
     "NEVER_A_NAME",
     "EmptyCatalog",
     "EntryConfiguration",
@@ -96,6 +97,7 @@ __all__ = [
     "default_catalog",
     "facts_of",
     "graph_roles",
+    "identifier_values_of",
     "is_repository_type",
     "identifier_admits_slash",
     "identifier_pattern",
@@ -1681,6 +1683,31 @@ def stated_name_of(node: InfraNode) -> str | None:
         if text:
             return text
     return None
+
+
+IDENTIFIERS: Final = (identity.ARN, identity.ID)
+"""The two identifiers besides its name that a value can name a node by."""
+
+
+def identifier_values_of(node: InfraNode) -> tuple[tuple[str, ir.Value | None], ...]:
+    """The values of the attributes that state a node's ARN or id, with which each is.
+
+    The attributes are those the identity table lists for a plan
+    (``identity.plan_identity``) as the canonical ARN or id of the type, each as the
+    input holds it: None for one that is not set, a value with unknown parts for one the
+    input does not state all of. A plan that creates a resource knows neither; a plan
+    over deployed infrastructure, such as a converted snapshot, states both as text.
+    Empty for a node of a type the table does not list for a plan, which is every node
+    of a template: a template states no id or ARN as text.
+    """
+    row = identity.plan_identity(node.resource_type)
+    if row is None:
+        return ()
+    return tuple(
+        (canonical, node.attribute((name,)))
+        for name, canonical in row.attributes
+        if canonical in IDENTIFIERS
+    )
 
 
 @dataclass(frozen=True)

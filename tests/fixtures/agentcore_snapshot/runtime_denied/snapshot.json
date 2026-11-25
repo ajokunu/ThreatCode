@@ -12,6 +12,20 @@
  },
  "calls": [
   {
+   "service": "sts",
+   "operation": "GetCallerIdentity",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {},
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
    "service": "iam",
    "operation": "GetAccountAuthorizationDetails",
    "parameters": {
@@ -286,9 +300,12 @@
         "containerConfiguration": {
          "containerUri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/ops:latest"
         }
-       }
+       },
+       "environmentVariables": {}
       },
-      "withheld": []
+      "withheld": [
+       "environmentVariables.API_TOKEN"
+      ]
      }
     ]
    }

@@ -1273,8 +1273,11 @@ Exit codes:
      instance, a path inside git, an existing file, a missing
      aws extra) or for the root user; nothing was written
   {EXIT_INCOMPLETE_SCAN}  the snapshot was written and is incomplete: a call was
-     denied, throttled, failed or truncated; each is named on
-     stderr, and a scan of the file reports it as not evaluated
+     denied, throttled, failed or truncated, or not made because
+     what it would carry could not be sent safely (a bucket of
+     an unknown Region, a name the call may not carry); each is
+     named on stderr, and a scan of the file reports it as not
+     evaluated
 """
 
 
@@ -1354,7 +1357,7 @@ def agentcore_snapshot(
     if not result.complete:
         click.echo(
             f"The snapshot is incomplete: {len(result.gaps)} calls were not answered in "
-            f"full, so the exit code is {EXIT_INCOMPLETE_SCAN}:",
+            f"full or not made, so the exit code is {EXIT_INCOMPLETE_SCAN}:",
             err=True,
         )
         for line in result.gaps:

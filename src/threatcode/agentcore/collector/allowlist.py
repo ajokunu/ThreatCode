@@ -865,14 +865,16 @@ _SPECS: tuple[OperationSpec, ...] = (
         _keep(
             ("memory.arn", A.ARN),
             ("memory.id", A.ID),
+            ("memory.name", A.ID),
             ("memory.encryptionKeyArn", A.ARN),
             ("memory.memoryExecutionRoleArn", A.ARN),
             ("memory.status", A.ENUM),
         ),
         (
-            "A memory: its KMS key and execution role. The strategies, which hold prompts "
-            "and extraction instructions, the name, the description and failure reasons "
-            "are dropped."
+            "A memory: its name, KMS key and execution role. The name, which the model "
+            "does not mark sensitive and which the id begins with, is what an agent's "
+            "configuration names its own memory by. The strategies, which hold prompts "
+            "and extraction instructions, the description and failure reasons are dropped."
         ),
         parameters={"memoryId": Matching(AGENTCORE_ID)},
         absent=_NOT_FOUND,
@@ -1143,7 +1145,7 @@ RESOURCE_NAMES: Final[Mapping[tuple[str, str], frozenset[str]]] = MappingProxyTy
             ),
             (_AC, "GetBrowser"): ("browserId", "browserArn", "name"),
             (_AC, "ListMemories"): ("memories[].arn", "memories[].id"),
-            (_AC, "GetMemory"): ("memory.arn", "memory.id"),
+            (_AC, "GetMemory"): ("memory.arn", "memory.id", "memory.name"),
             (_AC, "ListPolicyEngines"): (
                 "policyEngines[].policyEngineId",
                 "policyEngines[].policyEngineArn",

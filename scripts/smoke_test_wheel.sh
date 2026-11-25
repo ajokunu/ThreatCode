@@ -62,13 +62,15 @@ prefix = "threatcode/agentcore/data/"
 names = {name for name in wheel.namelist() if name.startswith(prefix)}
 facts = prefix + "facts.json"
 manifest_name = prefix + "snapshots/manifest.json"
+policy = prefix + "collector-iam-policy.json"
 assert facts in names, "the wheel ships no AgentCore fact registry"
 assert manifest_name in names, "the wheel ships no AgentCore snapshot manifest"
+assert policy in names, "the wheel ships no IAM policy of the collector"
 manifest = json.loads(wheel.read(manifest_name))
 listed = {prefix + "snapshots/" + entry["path"]: entry for entry in manifest["files"]}
 missing = sorted(set(listed) - names)
 assert not missing, f"listed in the manifest but not in the wheel: {missing[:5]}"
-extra = sorted(names - set(listed) - {facts, manifest_name})
+extra = sorted(names - set(listed) - {facts, manifest_name, policy})
 assert not extra, f"in the wheel but not in the manifest: {extra[:5]}"
 for name, entry in listed.items():
     digest = hashlib.sha256(wheel.read(name)).hexdigest()
@@ -173,5 +175,39 @@ print(
     f"summary line: {summary.group(0)}"
 )
 PY
+
+# The collector's two commands, without the aws extra: the policy is printed, and the snapshot
+# command refuses with exit code 2 and the install command before it reads any profile. It runs
+# with an empty HOME and no AWS variables, so no profile of this machine is even looked at.
+if "$WORK/venv/bin/python" -c "import botocore" 2>/dev/null; then
+  echo "FAIL: botocore is installed in the smoke venv; the base install must not pull it in" >&2
+  exit 1
+fi
+mkdir "$WORK/home"
+"$WORK/venv/bin/threatcode" agentcore policy >"$WORK/collector-policy.json"
+"$WORK/venv/bin/python" - "$WORK/collector-policy.json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as fh:
+    policy = json.load(fh)
+effects = {statement["Effect"] for statement in policy["Statement"]}
+assert effects == {"Allow", "Deny"}, effects
+allowed = [action for s in policy["Statement"] if s["Effect"] == "Allow" for action in s["Action"]]
+assert allowed and not any("*" in action for action in allowed), "the policy allows a wildcard"
+assert "secretsmanager:GetSecretValue" not in allowed
+print(f"Collector policy: {len(allowed)} actions allowed")
+PY
+set +e
+env -i PATH="$PATH" HOME="$WORK/home" "$WORK/venv/bin/threatcode" agentcore snapshot \
+  --profile threatcode-smoke-no-such-profile --region us-west-2 >"$WORK/snapshot.out" 2>&1
+code=$?
+set -e
+if [ "$code" -ne 2 ] || ! grep -q "pip install 'threatcode\[aws\]'" "$WORK/snapshot.out"; then
+  echo "FAIL: agentcore snapshot without the aws extra exited $code:" >&2
+  cat "$WORK/snapshot.out" >&2
+  exit 1
+fi
+echo "Collector without the aws extra: snapshot refused with exit code 2 and the install command"
 
 echo "Wheel smoke test passed"

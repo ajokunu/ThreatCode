@@ -12,6 +12,20 @@
  },
  "calls": [
   {
+   "service": "sts",
+   "operation": "GetCallerIdentity",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {},
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
    "service": "iam",
    "operation": "GetAccountAuthorizationDetails",
    "parameters": {

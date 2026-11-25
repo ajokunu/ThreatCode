@@ -12,6 +12,20 @@
  },
  "calls": [
   {
+   "service": "sts",
+   "operation": "GetCallerIdentity",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {},
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
    "service": "iam",
    "operation": "GetAccountAuthorizationDetails",
    "parameters": {
@@ -207,9 +221,14 @@
         "containerConfiguration": {
          "containerUri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/ledger:latest"
         }
+       },
+       "environmentVariables": {
+        "LEDGER_SECRET_ARN": "arn:aws:secretsmanager:us-east-1:123456789012:secret:finance/ledger-credentials-Q2v8Lm"
        }
       },
-      "withheld": []
+      "withheld": [
+       "environmentVariables.API_TOKEN"
+      ]
      }
     ]
    }
@@ -309,9 +328,12 @@
         "containerConfiguration": {
          "containerUri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/ops:latest"
         }
-       }
+       },
+       "environmentVariables": {}
       },
-      "withheld": []
+      "withheld": [
+       "environmentVariables.API_TOKEN"
+      ]
      }
     ]
    }

@@ -64,6 +64,7 @@ from threatcode.agentcore.collector.snapshot import (
     Call,
     Denied,
     Failed,
+    NotMade,
     Ok,
     Page,
     Snapshot,
@@ -542,6 +543,20 @@ def environment_map(
     return variables
 
 
+def _function_environment(spec: OperationSpec, view: _View) -> list[object] | Unknown:
+    """The ``environment`` block of a Lambda function: its variables as the collector
+    keeps them (``environment_map``), an empty list when the function has none."""
+    if view.is_withheld("Environment"):
+        return UNKNOWN
+    block = view.child("Environment")
+    if block is None:
+        return []
+    variables = environment_map(spec, block, "Variables")
+    if variables is None:
+        return []
+    return [{"variables": variables}]
+
+
 def spec_member_names(spec: OperationSpec, where: str) -> frozenset[str]:
     """The members the keep-list of ``spec`` holds at the structure ``where``."""
     node: Node = spec.tree
@@ -657,7 +672,19 @@ def _because(call: Call | None, spec: OperationSpec) -> str:
         return f"{action} failed ({result.code})"
     if isinstance(result, Truncated):
         return f"{action} was cut short at its cap on the {result.cap} read"
+    if isinstance(result, NotMade):
+        return f"{action} was not called: {_NOT_MADE[result.reason]}"
     return ""
+
+
+_REFUSED: Final = "parameter_refused"
+_NOT_MADE: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "region_unknown": "the Region it must be sent to is not one botocore knows",
+        "region_of_another_partition": "the Region it must be sent to is of another partition",
+        "parameter_refused": "a value it would carry is not one the allowlist lets it send",
+    }
+)
 
 
 class _Converter:
@@ -665,6 +692,10 @@ class _Converter:
         self.source = snapshot.source
         self.calls: dict[tuple[str, str, tuple[tuple[str, str], ...]], Call] = {}
         for call in snapshot.calls:
+            if isinstance(call.result, NotMade) and not call.parameters:
+                # Not made for a value it could not carry: no answer is looked up by it,
+                # and the read that named the value finds no answer either
+                continue
             key = (call.service, call.operation, _parameter_key(call.parameters))
             if key in self.calls:
                 raise ConvertError(
@@ -691,7 +722,7 @@ class _Converter:
             spec.check_parameters({**fixed, **parameters})
         except AllowlistError:
             return _Answer(
-                (), False, f"{spec.iam_actions[0]} is not called with what the snapshot names"
+                (), False, f"{spec.iam_actions[0]} was not called: {_NOT_MADE[_REFUSED]}"
             )
         call = self.calls.get((service, operation, _parameter_key({**fixed, **parameters})))
         result = call.result if call is not None else None
@@ -923,6 +954,7 @@ class _Converter:
                 )
                 continue
             values = instance.values
+            values["name"] = got.text("name")
             values["encryption_key_arn"] = got.text("encryptionKeyArn")
             values["memory_execution_role_arn"] = got.text("memoryExecutionRoleArn")
             self.name_role(values["memory_execution_role_arn"])
@@ -1634,6 +1666,7 @@ class _Converter:
                 values["id"] = values["function_name"]
                 values["role"] = got.text("Role")
                 self.name_role(values["role"])
+                values["environment"] = _function_environment(spec, got)
             instance = self.add("aws_lambda_function", str(values["function_name"]), values)
             if got is None or not answer.ok:
                 self.not_collected(

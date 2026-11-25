@@ -21,7 +21,6 @@ import os
 import re
 from collections.abc import Iterator, Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import Any
 
 import pytest
@@ -33,10 +32,10 @@ from tests.test_collector.test_plan_binding import (
     outcome,
     terraform_form,
 )
-from threatcode.agentcore import access_adapters, capabilities, tc_facts
+from threatcode.agentcore import access_adapters, capabilities, model, tc_facts
 from threatcode.agentcore.collector import convert as converter
 from threatcode.agentcore.collector import snapshot as snapshot_model
-from threatcode.agentcore.collector.allowlist import ALLOWLIST, Keep, LeafKind, spec_for
+from threatcode.agentcore.collector.allowlist import ALLOWLIST, LeafKind, spec_for
 from threatcode.agentcore.collector.convert import (
     ATTRIBUTES,
     ROOT_CALLS,
@@ -204,19 +203,6 @@ def facts_of(plan: dict[str, Any], address: str) -> Mapping[str, Any]:
     return facts
 
 
-def own_memory_paths(fixture: str) -> set[tuple[str, str, str]]:
-    """The paths from each agent of shared_wildcard_role to its own memory."""
-    return {
-        (
-            rule,
-            f"aws_bedrockagentcore_agent_runtime.{agent}",
-            f"aws_bedrockagentcore_memory.{agent}",
-        )
-        for rule in ("AGENTCORE_PATH_MEMORY_READ", "AGENTCORE_PATH_MEMORY_WRITE")
-        for agent in ("billing", "support")
-    }
-
-
 # -- The fixture files ---------------------------------------------------------------------------
 
 
@@ -240,17 +226,17 @@ def test_no_fixture_file_holds_a_value_the_keep_lists_drop() -> None:
 def test_the_canary_is_in_the_raw_answers() -> None:
     """The check above means something: the raw answers of a case do hold the canary."""
     held: list[str] = []
-    original = cases.page_from_answer
+    original = cases.redact_answer
 
-    def spy(spec: Any, answer: Mapping[str, object]) -> Page:
+    def spy(spec: Any, answer: Mapping[str, object], **options: Any) -> Any:
         held.append(json.dumps(answer))
-        return original(spec, answer)
+        return original(spec, answer, **options)
 
-    cases.page_from_answer = spy  # type: ignore[assignment]
+    cases.redact_answer = spy  # type: ignore[assignment]
     try:
         cases.build("lambda_target_modify")
     finally:
-        cases.page_from_answer = original
+        cases.redact_answer = original
     assert any(cases.CANARY in text for text in held)
 
 
@@ -271,10 +257,14 @@ def test_a_snapshot_reports_what_the_fixture_s_terraform_form_reports(
         (rule, entry, target) for rule, entry, target, _ in set(got.paths) - set(expected.paths)
     }
     assert not set(expected.paths) - set(got.paths)
-    # The keep-lists of step 3 drop a runtime's environment map and a memory's name,
-    # which are what make an agent's memory its own (amendment A4 is step 5's): each
-    # agent of shared_wildcard_role then reaches its own memory, as step 1 found
-    assert extra == (own_memory_paths(case) if case == "shared_wildcard_role" else set())
+    # Step 4 pinned four paths here, from each agent of shared_wildcard_role to its own
+    # memory: the snapshot kept no memory name and the analysis took a memory as an
+    # agent's own only by its name. The collector now keeps the memory's name and the
+    # value of the agent's environment that equals the memory's id (amendment A4), and
+    # a value equal to an id or an ARN stated as text names the memory as the agent's
+    # own (test_own_by_identifier.py), so the paths are gone and the snapshot reports
+    # what the Terraform form reports
+    assert not extra
     assert got.identity()[1:] == expected.identity()[1:]
     assert not got.not_evaluable
 
@@ -773,17 +763,17 @@ def test_a_presence_only_field_is_a_block_that_is_set_with_unknown_contents() ->
     assert facts["target_kind"] == "mcp_server"
 
 
-# -- The environment map (amendment A4: the interface with step 5) -----------------------------
+# -- The environment map (amendment A4: the interface step 5 built) -------------------------
 
 _RUNTIME = ("bedrock-agentcore-control", "GetAgentRuntime")
 
 
-def _keeping_the_map() -> Any:
-    """GetAgentRuntime's spec as step 5 will make it: the environment map is kept."""
+def _without_the_map() -> Any:
+    """GetAgentRuntime's spec with the environment map left off the keep-list."""
     spec = ALLOWLIST[_RUNTIME]
-    return dataclasses.replace(
-        spec, keep=(*spec.keep, Keep("environmentVariables.placeholder", LeafKind.ID))
-    )
+    keep = tuple(entry for entry in spec.keep if entry.kind is not LeafKind.ENVIRONMENT)
+    assert len(keep) == len(spec.keep) - 1
+    return dataclasses.replace(spec, keep=keep)
 
 
 def _view(data: dict[str, Any], withheld: tuple[str, ...] = ()) -> Any:
@@ -792,9 +782,14 @@ def _view(data: dict[str, Any], withheld: tuple[str, ...] = ()) -> Any:
     return view
 
 
+def test_the_runtime_keep_list_holds_the_map_as_an_environment_leaf() -> None:
+    kinds = {entry.path: entry.kind for entry in ALLOWLIST[_RUNTIME].keep}
+    assert kinds["environmentVariables"] is LeafKind.ENVIRONMENT
+
+
 def test_a_kept_variable_is_known_text_and_a_withheld_one_is_unknown_at_its_name() -> None:
     found = environment_map(
-        _keeping_the_map(),
+        ALLOWLIST[_RUNTIME],
         _view(
             {"environmentVariables": {"MEMORY_ID": "billing_memory"}},
             ("environmentVariables.API_TOKEN",),
@@ -806,19 +801,26 @@ def test_a_kept_variable_is_known_text_and_a_withheld_one_is_unknown_at_its_name
 
 def test_a_map_of_withheld_values_only_keeps_every_name() -> None:
     found = environment_map(
-        _keeping_the_map(),
-        _view({}, ("environmentVariables.A", "environmentVariables.B")),
+        ALLOWLIST[_RUNTIME],
+        _view({"environmentVariables": {}}, ("environmentVariables.A", "environmentVariables.B")),
         "environmentVariables",
     )
     assert found == {"A": UNKNOWN, "B": UNKNOWN}
 
 
-def test_no_map_in_a_kept_answer_is_no_variable_and_no_keep_list_is_unknown() -> None:
-    assert environment_map(_keeping_the_map(), _view({}), "environmentVariables") is None
-    assert environment_map(ALLOWLIST[_RUNTIME], _view({}), "environmentVariables") is UNKNOWN
+def test_an_empty_map_is_known_and_empty() -> None:
+    found = environment_map(
+        ALLOWLIST[_RUNTIME], _view({"environmentVariables": {}}), "environmentVariables"
+    )
+    assert found == {}
+
+
+def test_no_map_is_no_variable_a_withheld_map_and_no_keep_list_are_unknown() -> None:
+    assert environment_map(ALLOWLIST[_RUNTIME], _view({}), "environmentVariables") is None
+    assert environment_map(_without_the_map(), _view({}), "environmentVariables") is UNKNOWN
     assert (
         environment_map(
-            _keeping_the_map(), _view({}, ("environmentVariables",)), "environmentVariables"
+            ALLOWLIST[_RUNTIME], _view({}, ("environmentVariables",)), "environmentVariables"
         )
         is UNKNOWN
     )
@@ -835,18 +837,24 @@ def test_no_map_in_a_kept_answer_is_no_variable_and_no_keep_list_is_unknown() ->
 def test_a_map_that_is_not_a_kept_one_is_refused(
     data: dict[str, Any], withheld: tuple[str, ...]
 ) -> None:
+    view = converter._View.of(Page.model_construct(data=data, withheld=withheld))
+    assert view is not None
     with pytest.raises(ConvertError) as raised:
-        environment_map(_keeping_the_map(), _view(data, withheld), "environmentVariables")
+        environment_map(ALLOWLIST[_RUNTIME], view, "environmentVariables")
     assert cases.CANARY not in str(raised.value)
 
 
-def test_the_converter_writes_the_map_as_step_5_will_keep_it(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """End to end through the converter, with the keep-list step 5 will write."""
-    monkeypatch.setattr(
-        converter, "ALLOWLIST", MappingProxyType({**ALLOWLIST, _RUNTIME: _keeping_the_map()})
-    )
+def test_a_function_s_variables_keep_their_names_and_withheld_values_are_unknown() -> None:
+    plan = plan_of("lambda_target_modify")
+    (function,) = (c for c in changes(plan) if c["type"] == "aws_lambda_function")
+    assert function["change"]["after"]["environment"] == [{"variables": {}}]
+    assert function["change"]["after_unknown"]["environment"] == [
+        {"variables": {"DATABASE_PASSWORD": True}}
+    ]
+
+
+def test_the_converter_writes_the_map_as_the_collector_keeps_it() -> None:
+    """End to end through the snapshot model and the converter, with the real keep-list."""
     snapshot = cases.build("shared_wildcard_role")
     calls = []
     for call in snapshot.calls:
@@ -856,17 +864,17 @@ def test_the_converter_writes_the_map_as_step_5_will_keep_it(
             name = str(page.data["agentRuntimeName"]).replace("_agent", "_memory")
             page = Page(
                 data={**page.data, "environmentVariables": {"MEMORY_NAME": name}},
-                withheld=("environmentVariables.API_TOKEN",),
+                withheld=(*page.withheld, "environmentVariables.API_TOKEN"),
             )
-            # The model of step 3 does not keep the map yet, so the call is built unchecked
-            call = Call.model_construct(
+            call = Call(
                 service=call.service,
                 operation=call.operation,
                 parameters=call.parameters,
-                result=Ok.model_construct(outcome="ok", pages=(page,)),
+                result=Ok(outcome="ok", pages=(page,)),
             )
         calls.append(call)
-    plan = convert(Snapshot.model_construct(**{**dict(snapshot), "calls": tuple(calls)})).plan
+    rebuilt = load_snapshot(dump_snapshot(snapshot.model_copy(update={"calls": tuple(calls)})))
+    plan = convert(rebuilt).plan
     (billing,) = (
         c
         for c in changes(plan)
@@ -1183,7 +1191,9 @@ def test_a_harness_is_written_with_its_role_network_and_image() -> None:
     assert converted.gaps == ()
     address = "aws_bedrockagentcore_harness.research_harness"
     (harness,) = (c for c in changes(converted.plan) if c["address"] == address)
-    assert harness["change"]["after_unknown"]["environment_variables"] is True
+    # The name of the variable is kept and its value, which names no resource, is withheld
+    assert harness["change"]["after"]["environment_variables"] == {}
+    assert harness["change"]["after_unknown"]["environment_variables"] == {"TOKEN": True}
     image = harness["change"]["after"]["environment_artifact"][0]["container_configuration"][0]
     assert image == {"container_uri": f"{cases.ECR_HOST}/agents/research:1"}
     facts = facts_of(converted.plan, address)
@@ -1245,6 +1255,8 @@ UNVERIFIED_NESTED: Mapping[str, frozenset[str]] = {
     "aws_bedrockagentcore_gateway_target": frozenset(
         {"target_configuration.http.agentcore_runtime.qualifier"}
     ),
+    # The provider's ``environment { variables = {...} }`` block of a function
+    "aws_lambda_function": frozenset({"environment.variables"}),
 }
 
 
@@ -1270,6 +1282,17 @@ def test_every_nested_attribute_the_converter_writes_is_printed_read_or_listed()
         read.setdefault(reading.type_name, set()).update(
             ".".join(parts[: index + 1]) for index in range(len(parts))
         )
+    # What the access analysis reads of an entry's configuration, at its exact paths
+    for kind, by_dialect in access_adapters.ENTRY_CONFIGURATION.items():
+        where = by_dialect.get(tc_facts.Dialect.TERRAFORM)
+        if where is None:
+            continue
+        type_name = model.resource_type(model.Kind(kind)).terraform
+        for path in (where.environment, where.container_uri):
+            parts = [part for part in path if not part.isdigit()]
+            read.setdefault(type_name, set()).update(
+                ".".join(parts[: index + 1]) for index in range(len(parts))
+            )
     written: dict[str, set[str]] = {}
     for case in cases.CASES:
         for change in changes(plan_of(case)):
@@ -1278,7 +1301,11 @@ def test_every_nested_attribute_the_converter_writes_is_printed_read_or_listed()
     for kind, paths in sorted(written.items()):
         # The keys of an environment map are the names of variables, not attributes
         nested = {
-            path for path in paths if "." in path and path.split(".")[0] != "environment_variables"
+            path
+            for path in paths
+            if "." in path
+            and path.split(".")[0] != "environment_variables"
+            and not path.startswith("environment.variables.")
         }
         unchecked = nested - printed.get(kind, set()) - read.get(kind, set())
         assert unchecked <= UNVERIFIED_NESTED.get(kind, frozenset()), (kind, sorted(unchecked))

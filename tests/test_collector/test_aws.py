@@ -992,9 +992,20 @@ class TestCollection:
             "https://s3.eu-west-1.amazonaws.com"
         )
 
-    @pytest.mark.parametrize("bucket_region", [None, "xx-nowhere-9", "cn-north-1"])
-    def test_a_bucket_of_no_known_region_of_the_partition_stops_the_run(
-        self, out_dir: Path, monkeypatch: pytest.MonkeyPatch, bucket_region: str | None
+    @pytest.mark.parametrize(
+        ("bucket_region", "reason"),
+        [
+            (None, "region_unknown"),
+            ("xx-nowhere-9", "region_unknown"),
+            ("cn-north-1", "region_of_another_partition"),
+        ],
+    )
+    def test_a_bucket_of_no_known_region_of_the_partition_is_not_read_and_the_run_goes_on(
+        self,
+        out_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        bucket_region: str | None,
+        reason: str,
     ) -> None:
         require_botocore()
 
@@ -1004,11 +1015,25 @@ class TestCollection:
             if bucket_region is not None:
                 bucket["BucketRegion"] = bucket_region
 
-        entries = edit(recording(), "list-buckets", change)
-        with pytest.raises(aws.CollectorError, match="ListBuckets") as raised:
-            run(monkeypatch, out_dir, entries)
-        assert raised.value.exit_code == aws.EXIT_FAILED
-        assert list(out_dir.iterdir()) == []
+        entries = [
+            entry
+            for entry in edit(recording(), "list-buckets", change)
+            if entry.get("region") != "eu-west-1"
+        ]
+        result, stubs, said = run(monkeypatch, out_dir, entries)
+        stubs.assert_done()
+        assert result.exit_code == aws.EXIT_INCOMPLETE
+        assert f"s3 GetBucketPolicy: not_made ({reason})" in result.gaps
+        policies = calls_of(result.path)
+        not_made = [
+            (parameters, outcome)
+            for _, operation, parameters, outcome in policies
+            if operation == "GetBucketPolicy" and outcome["outcome"] == "not_made"
+        ]
+        assert not_made == [
+            ({"Bucket": "agent-data-elsewhere"}, {"outcome": "not_made", "reason": reason})
+        ]
+        assert [line for line in said if "not made" in line]
 
     def test_an_environment_keeps_names_and_only_values_that_name_a_resource_of_the_run(
         self, out_dir: Path, monkeypatch: pytest.MonkeyPatch
@@ -1292,20 +1317,58 @@ class TestCollection:
         assert result.exit_code == aws.EXIT_INCOMPLETE
         assert f"  bedrock-agentcore-control ListAgentRuntimes: truncated ({cap})" in said
 
-    def test_a_value_an_answer_gives_that_a_call_may_not_carry_stops_the_run(
-        self, out_dir: Path, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        ("listing", "change", "reading"),
+        [
+            (
+                "list-buckets",
+                lambda entry: entry["response"]["Buckets"][0].update(Name="Legacy_Bucket"),
+                "get-bucket-policy",
+            ),
+            (
+                "list-memories",
+                lambda entry: entry["response"]["memories"][0].update(id="agent.memory"),
+                "get-memory",
+            ),
+        ],
+        ids=["legacy-bucket-name", "memory-id-off-the-pattern"],
+    )
+    def test_a_value_an_answer_gives_that_a_call_may_not_carry_is_a_call_not_made(
+        self,
+        out_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        listing: str,
+        change: Callable[[dict[str, Any]], None],
+        reading: str,
     ) -> None:
         require_botocore()
-        entries = edit(
-            recording(),
-            "list-buckets",
-            lambda entry: entry["response"]["Buckets"][0].update(Name="Legacy_Bucket"),
+        entries = edit(recording(), listing, change)
+        first = next(
+            index
+            for index, entry in enumerate(entries)
+            if entry["operation"] == reading and "region" not in entry
         )
-        with pytest.raises(aws.CollectorError, match="Bucket") as raised:
-            run(monkeypatch, out_dir, entries)
-        assert raised.value.exit_code == aws.EXIT_FAILED
-        assert "Legacy_Bucket" not in str(raised.value)
-        assert list(out_dir.iterdir()) == []
+        del entries[first]
+        result, stubs, _ = run(monkeypatch, out_dir, entries)
+        stubs.assert_done()
+        assert result.exit_code == aws.EXIT_INCOMPLETE
+        (not_made,) = [
+            (parameters, outcome)
+            for _, _, parameters, outcome in calls_of(result.path)
+            if outcome["outcome"] == "not_made"
+        ]
+        # The call holds none of the value it could not carry
+        assert not_made == ({}, {"outcome": "not_made", "reason": "parameter_refused"})
+
+    def test_a_parameter_the_collector_s_own_code_gets_wrong_stops_the_run(self) -> None:
+        spec = spec_for("bedrock-agentcore-control", "ListCodeInterpreters")
+        assert aws._only_a_value_refused(spec, {"type": "CUSTOM"})
+        assert not aws._only_a_value_refused(spec, {"type": "SYSTEM"})
+        assert not aws._only_a_value_refused(spec, {})
+        assert not aws._only_a_value_refused(spec, {"type": "CUSTOM", "extra": "x"})
+        memory = spec_for("bedrock-agentcore-control", "GetMemory")
+        assert aws._only_a_value_refused(memory, {"memoryId": "agent.memory"})
+        assert not aws._only_a_value_refused(memory, {})
 
     def test_account_ids_are_kept_when_asked(
         self, out_dir: Path, monkeypatch: pytest.MonkeyPatch

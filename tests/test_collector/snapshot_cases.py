@@ -3,7 +3,8 @@
 Each case is the deployed form of a fixture of ``tests/fixtures/agentcore``: the
 answers AWS would give to the collector's calls for that stack, written by hand in
 the shapes botocore returns, and kept through the collector's own path
-(``page_from_answer``, which redacts by the keep-list, and the strict ``Snapshot``
+(``redact_answer`` with a ``Fingerprint``, which redacts by the keep-list, then
+``resolve_environment`` over the names the run collected, and the strict ``Snapshot``
 model). So a fixture file is exactly what the collector would write for that stack.
 The raw answers hold canary values in fields the keep-lists drop; no file may hold
 one.
@@ -21,12 +22,21 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from threatcode.agentcore.collector.allowlist import spec_for
+from threatcode.agentcore.collector.allowlist import OperationSpec, spec_for
+from threatcode.agentcore.collector.redact import (
+    Fingerprint,
+    RedactedAnswer,
+    collected_names,
+    known_digests,
+    redact_answer,
+    resolve_environment,
+)
 from threatcode.agentcore.collector.snapshot import (
     Absent,
     Call,
     Denied,
     Failed,
+    NotMade,
     Ok,
     Page,
     Snapshot,
@@ -34,7 +44,6 @@ from threatcode.agentcore.collector.snapshot import (
     Throttled,
     Truncated,
     dump_snapshot,
-    page_from_answer,
 )
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "agentcore_snapshot"
@@ -46,6 +55,8 @@ ECR_HOST = f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com"
 AC = "bedrock-agentcore-control"
 CANARY = "CANARY-7f3c1e-secret-value"
 """Planted in fields the keep-lists drop; it must never reach a snapshot file."""
+CREATED = "2026-10-01T00:00:00Z"
+"""The time stamps the model requires of an answer; every keep-list drops them."""
 
 Json = dict[str, Any]
 
@@ -75,40 +86,146 @@ LAMBDA_TRUST = document(
 )
 
 
+@dataclass(frozen=True)
+class RawAnswer:
+    """What AWS answered to one call of a case, before anything was kept.
+
+    ``parameters`` are the call's parameters as the API takes them; ``pages`` the raw
+    answers of an answered call; ``error`` the error code of one that failed. The end to
+    end test (``test_end_to_end.py``) hands these to botocore's Stubber.
+    """
+
+    service: str
+    operation: str
+    parameters: Mapping[str, Any]
+    pages: tuple[Json, ...] = ()
+    error: str = ""
+    truncated: bool = False
+    region: str = REGION
+    """The Region whose endpoint the call goes to: a bucket's own for its policy."""
+    not_made: bool = False
+    """A call the collector decides not to make: Stubber holds no answer for it."""
+
+
+def caller_identity(account: str) -> Json:
+    """The answer of sts GetCallerIdentity for the collector's own profile."""
+    return {
+        "UserId": "AIDAEXAMPLECOLLECTOR0",
+        "Account": account,
+        "Arn": f"arn:aws:iam::{account}:user/collector",
+    }
+
+
 @dataclass
 class Recorder:
-    """The calls of one collection, in order, each kept as the collector keeps it."""
+    """The calls of one collection, in order, each kept as the collector keeps it.
+
+    The first call is sts GetCallerIdentity, whose answer the collector reads and never
+    writes: the snapshot keeps its outcome with an empty page.
+    """
 
     region: str = REGION
     account: str = ACCOUNT
     calls: list[Call] = field(default_factory=list)
+    _fingerprint: Fingerprint = field(default_factory=Fingerprint)
+    _pending: dict[int, tuple[Call, tuple[RedactedAnswer, ...]]] = field(default_factory=dict)
+    """The redacted pages of each answered call, with environment values still pending,
+    by the identity of the call; ``snapshot`` resolves them as the collector does."""
+    _raw: dict[int, tuple[Call, RawAnswer]] = field(default_factory=dict)
 
-    def ok(self, service: str, operation: str, *pages: Json, **parameters: Any) -> None:
-        spec = spec_for(service, operation)
-        kept = tuple(page_from_answer(spec, page) for page in pages or ({},))
-        self.calls.append(
-            Call(
-                service=service,
-                operation=operation,
-                parameters=_parameters(parameters),
-                result=Ok(outcome="ok", pages=kept),
-            )
+    def __post_init__(self) -> None:
+        self.ok("sts", "GetCallerIdentity", caller_identity(self.account))
+
+    def _redact(self, spec: OperationSpec, pages: Sequence[Json]) -> tuple[RedactedAnswer, ...]:
+        return tuple(redact_answer(spec, page, fingerprint=self._fingerprint) for page in pages)
+
+    def _record(self, call: Call, raw: RawAnswer) -> None:
+        self.calls.append(call)
+        self._raw[id(call)] = (call, raw)
+
+    def _answered(self, call: Call, redacted: tuple[RedactedAnswer, ...], raw: RawAnswer) -> None:
+        self._record(call, raw)
+        self._pending[id(call)] = (call, redacted)
+
+    def ok(
+        self,
+        service: str,
+        operation: str,
+        *pages: Json,
+        in_region: str = REGION,
+        **parameters: Any,
+    ) -> None:
+        answers = pages or ({},)
+        redacted = self._redact(spec_for(service, operation), answers)
+        kept = tuple(Page.from_redacted(page) for page in redacted)
+        call = Call(
+            service=service,
+            operation=operation,
+            parameters=_parameters(parameters),
+            result=Ok(outcome="ok", pages=kept),
         )
+        raw = RawAnswer(service, operation, parameters, answers, region=in_region)
+        self._answered(call, redacted, raw)
 
     def truncated(self, service: str, operation: str, *pages: Json, **parameters: Any) -> None:
-        spec = spec_for(service, operation)
-        kept = tuple(page_from_answer(spec, page) for page in pages)
-        self.calls.append(
-            Call(
-                service=service,
-                operation=operation,
-                parameters=_parameters(parameters),
-                result=Truncated(outcome="truncated", pages=kept, cap="pages"),
-            )
+        redacted = self._redact(spec_for(service, operation), pages)
+        kept = tuple(Page.from_redacted(page) for page in redacted)
+        call = Call(
+            service=service,
+            operation=operation,
+            parameters=_parameters(parameters),
+            result=Truncated(outcome="truncated", pages=kept, cap="pages"),
         )
+        raw = RawAnswer(service, operation, parameters, pages, truncated=True)
+        self._answered(call, redacted, raw)
+
+    def fail_instead(self, operation: str, outcome: str, code: str) -> None:
+        """Replace every call of ``operation`` by one that failed with ``code``."""
+        result = {"denied": Denied, "throttled": Throttled, "failed": Failed}[outcome]
+        for index, call in enumerate(self.calls):
+            if call.operation != operation:
+                continue
+            raw = self._raw.pop(id(call))[1]
+            self._pending.pop(id(call), None)
+            failed = Call(
+                service=call.service,
+                operation=operation,
+                parameters=dict(call.parameters),
+                result=result(outcome=outcome, code=code),  # type: ignore[arg-type]
+            )
+            self.calls[index] = failed
+            self._raw[id(failed)] = (
+                failed,
+                RawAnswer(call.service, operation, raw.parameters, error=code),
+            )
+
+    def raw_answers(self) -> list[RawAnswer]:
+        """The raw answer of every call, in order; a call a case replaced has none."""
+        found: list[RawAnswer] = []
+        for call in self.calls:
+            entry = self._raw.get(id(call))
+            if entry is None or entry[0] is not call:
+                raise ValueError(f"{call.operation}: changed after it was recorded")
+            found.append(entry[1])
+        return found
+
+    def not_made(self, reason: str, service: str, operation: str, **parameters: Any) -> None:
+        call = Call(
+            service=service,
+            operation=operation,
+            parameters=_parameters(parameters),
+            result=NotMade(outcome="not_made", reason=reason),  # type: ignore[arg-type]
+        )
+        self._record(call, RawAnswer(service, operation, parameters, not_made=True))
 
     def failed(
-        self, outcome: str, code: str, service: str, operation: str, **parameters: Any
+        self,
+        outcome: str,
+        code: str,
+        service: str,
+        operation: str,
+        in_region: str = REGION,
+        **parameters: Any,
     ) -> None:
         result = {
             "absent": Absent,
@@ -116,17 +233,57 @@ class Recorder:
             "throttled": Throttled,
             "failed": Failed,
         }[outcome](outcome=outcome, code=code)
-        self.calls.append(
-            Call(
-                service=service,
-                operation=operation,
-                parameters=_parameters(parameters),
-                result=result,  # type: ignore[arg-type]
-            )
+        call = Call(
+            service=service,
+            operation=operation,
+            parameters=_parameters(parameters),
+            result=result,  # type: ignore[arg-type]
         )
+        self._record(call, RawAnswer(service, operation, parameters, error=code, region=in_region))
 
-    def absent(self, code: str, service: str, operation: str, **parameters: Any) -> None:
-        self.failed("absent", code, service, operation, **parameters)
+    def absent(
+        self, code: str, service: str, operation: str, in_region: str = REGION, **parameters: Any
+    ) -> None:
+        self.failed("absent", code, service, operation, in_region, **parameters)
+
+    def _resolved(self) -> tuple[Call, ...]:
+        """The calls, each environment value kept only when it names a collected resource.
+
+        A call a case replaced after recording it (``model_copy``) is taken as it is.
+        """
+        answered = [
+            (call, self._pending[id(call)][1])
+            for call in self.calls
+            if id(call) in self._pending and self._pending[id(call)][0] is call
+        ]
+        names = collected_names(
+            ((call.spec, page.data) for call, pages in answered for page in pages),
+            partition="aws",
+            region=self.region,
+            account=self.account,
+        )
+        known = known_digests(names, self._fingerprint)
+        resolved = {
+            id(call): tuple(Page.from_redacted(resolve_environment(page, known)) for page in pages)
+            for call, pages in answered
+        }
+        calls: list[Call] = []
+        for call in self.calls:
+            pages = resolved.get(id(call))
+            result = call.result
+            if pages is not None and isinstance(result, Ok):
+                result = Ok(outcome="ok", pages=pages)
+            elif pages is not None and isinstance(result, Truncated):
+                result = Truncated(outcome="truncated", pages=pages, cap=result.cap)
+            calls.append(
+                Call(
+                    service=call.service,
+                    operation=call.operation,
+                    parameters=call.parameters,
+                    result=result,
+                )
+            )
+        return tuple(calls)
 
     def snapshot(self) -> Snapshot:
         return Snapshot(
@@ -141,7 +298,7 @@ class Recorder:
                 botocore_version="1.44.11",
                 collected_utc="2026-11-24T12:00:00Z",
             ),
-            calls=tuple(self.calls),
+            calls=self._resolved(),
         )
 
 
@@ -224,6 +381,9 @@ class Runtime:
             "roleArn": ROLES + self.role,
             "networkConfiguration": {"networkMode": "PUBLIC"},
             "status": "READY",
+            "createdAt": CREATED,
+            "lastUpdatedAt": CREATED,
+            "lifecycleConfiguration": {"idleRuntimeSessionTimeout": 900, "maxLifetime": 28800},
             "description": CANARY,
             "agentRuntimeArtifact": {"containerConfiguration": {"containerUri": self.image}},
             "environmentVariables": {**self.environment, "API_TOKEN": CANARY},
@@ -246,6 +406,8 @@ class Runtime:
                     "agentRuntimeEndpointArn": f"{self.arn}/runtime-endpoint/DEFAULT",
                     "agentRuntimeArn": self.arn,
                     "status": "READY",
+                    "createdAt": CREATED,
+                    "lastUpdatedAt": CREATED,
                     "id": "DEFAULT",
                     "description": CANARY,
                 }
@@ -360,6 +522,8 @@ def record_memories(recorder: Recorder, memories: Sequence[tuple[str, str]]) -> 
                     "arn": f"{AGENTCORE}memory/{name}-{suffix}",
                     "id": f"{name}-{suffix}",
                     "status": "ACTIVE",
+                    "createdAt": CREATED,
+                    "updatedAt": CREATED,
                 }
                 for name, suffix in memories
             ]
@@ -378,7 +542,18 @@ def record_memories(recorder: Recorder, memories: Sequence[tuple[str, str]]) -> 
                     "description": CANARY,
                     "eventExpiryDuration": 30,
                     "status": "ACTIVE",
-                    "strategies": [{"name": CANARY, "description": CANARY}],
+                    "createdAt": CREATED,
+                    "updatedAt": CREATED,
+                    "strategies": [
+                        {
+                            "strategyId": "summary-AbCdEf1234",
+                            "name": CANARY,
+                            "description": CANARY,
+                            "type": "SUMMARIZATION",
+                            "namespaces": [CANARY],
+                            "namespaceTemplates": [CANARY],
+                        }
+                    ],
                 }
             },
             memoryId=memory_id,
@@ -479,6 +654,7 @@ def shared_wildcard_role() -> Recorder:
                     "name": "reports_interpreter",
                     "description": CANARY,
                     "status": "READY",
+                    "createdAt": CREATED,
                 }
             ]
         },
@@ -495,6 +671,8 @@ def shared_wildcard_role() -> Recorder:
             "executionRoleArn": ROLES + INTERPRETER_ROLE,
             "networkConfiguration": {"networkMode": "SANDBOX"},
             "status": "READY",
+            "createdAt": CREATED,
+            "lastUpdatedAt": CREATED,
         },
         codeInterpreterId=interpreter_id,
     )
@@ -615,6 +793,8 @@ def record_gateway(
                     "gatewayId": GATEWAY_ID,
                     "name": "tools-gateway",
                     "status": "READY",
+                    "createdAt": CREATED,
+                    "updatedAt": CREATED,
                     "description": CANARY,
                     "authorizerType": authorizer,
                     "protocolType": "MCP",
@@ -631,6 +811,8 @@ def record_gateway(
             "gatewayUrl": f"https://{GATEWAY_ID}.gateway.example.com/mcp?token={CANARY}",
             "name": "tools-gateway",
             "status": "READY",
+            "createdAt": CREATED,
+            "updatedAt": CREATED,
             "description": CANARY,
             "roleArn": ROLES + "tools-gateway",
             "protocolType": "MCP",
@@ -653,7 +835,13 @@ def record_gateway(
         "ListGatewayTargets",
         {
             "items": [
-                {"targetId": target_id, "name": CANARY, "status": "READY"}
+                {
+                    "targetId": target_id,
+                    "name": CANARY,
+                    "status": "READY",
+                    "createdAt": CREATED,
+                    "updatedAt": CREATED,
+                }
                 for target_id, _, _ in targets
             ]
         },
@@ -668,6 +856,8 @@ def record_gateway(
                 "targetId": target_id,
                 "name": CANARY,
                 "status": "READY",
+                "createdAt": CREATED,
+                "updatedAt": CREATED,
                 "targetConfiguration": configuration,
                 "credentialProviderConfigurations": [credentials],
                 "authorizationData": {"oauth2": {"authorizationUrl": CANARY}},
@@ -768,7 +958,15 @@ def _lambda_target_modify(*, throttled_targets: bool = False) -> Recorder:
                     "mcp": {
                         "lambda": {
                             "lambdaArn": FUNCTION_ARN,
-                            "toolSchema": {"inlinePayload": [{"name": CANARY}]},
+                            "toolSchema": {
+                                "inlinePayload": [
+                                    {
+                                        "name": CANARY,
+                                        "description": CANARY,
+                                        "inputSchema": {"type": "object"},
+                                    }
+                                ]
+                            },
                         }
                     }
                 },
@@ -964,23 +1162,242 @@ def resource_policy_deny() -> Recorder:
     return complete(recorder)
 
 
+# -- harness_engine_browser ----------------------------------------------------------------------
+# No fixture of tests/fixtures/agentcore: the reads no mirror case makes (a harness, a custom
+# browser, a policy engine and its policies, an AWS managed policy that is not vendored), so
+# that the end to end test runs every operation of the allowlist.
+
+UNVENDORED_POLICY = "arn:aws:iam::aws:policy/ExampleAgentCoreSharedAccess"
+HARNESS_ROLE = "research-harness"
+BROWSER_ROLE = "research-browser"
+HARNESS_ID = "research_harness-Hr4Ns5Ss6T"
+BROWSER_ID = "research_browser-Br0Ws3rAb1"
+ENGINE_ID = "research_engine-a1b2c3d4e5"
+
+
+def harness_engine_browser() -> Recorder:
+    recorder = Recorder()
+    record_iam(
+        recorder,
+        [Role(HARNESS_ROLE, managed=[UNVENDORED_POLICY]), Role(BROWSER_ROLE)],
+    )
+    recorder.ok(
+        "iam",
+        "GetPolicy",
+        {"Policy": {"Arn": UNVENDORED_POLICY, "DefaultVersionId": "v3", "Description": CANARY}},
+        PolicyArn=UNVENDORED_POLICY,
+    )
+    recorder.ok(
+        "iam",
+        "GetPolicyVersion",
+        {
+            "PolicyVersion": {
+                "VersionId": "v3",
+                "IsDefaultVersion": True,
+                "Document": document(
+                    {"Effect": "Allow", "Action": "secretsmanager:ListSecrets", "Resource": "*"}
+                ),
+            }
+        },
+        PolicyArn=UNVENDORED_POLICY,
+        VersionId="v3",
+    )
+    harness_arn = f"{AGENTCORE}harness/{HARNESS_ID}"
+    recorder.ok(
+        AC,
+        "ListHarnesses",
+        {
+            "harnesses": [
+                {
+                    "harnessId": HARNESS_ID,
+                    "harnessName": "research_harness",
+                    "arn": harness_arn,
+                    "status": "READY",
+                    "createdAt": CREATED,
+                    "updatedAt": CREATED,
+                }
+            ]
+        },
+    )
+    recorder.ok(
+        AC,
+        "GetHarness",
+        {
+            "harness": {
+                "harnessId": HARNESS_ID,
+                "harnessName": "research_harness",
+                "arn": harness_arn,
+                "status": "READY",
+                "executionRoleArn": ROLES + HARNESS_ROLE,
+                "createdAt": CREATED,
+                "updatedAt": CREATED,
+                "model": {"bedrockModelConfig": {"modelId": "anthropic.claude-sonnet-4-5"}},
+                "systemPrompt": [{"text": CANARY}],
+                "tools": [],
+                "skills": [],
+                "allowedTools": [],
+                "truncation": {"strategy": "none"},
+                "environment": {
+                    "agentCoreRuntimeEnvironment": {
+                        "agentRuntimeArn": f"{AGENTCORE}runtime/research_harness_rt-Hr4Ns5Ss6T",
+                        "agentRuntimeName": "research_harness_rt",
+                        "agentRuntimeId": "research_harness_rt-Hr4Ns5Ss6T",
+                        "lifecycleConfiguration": {"idleRuntimeSessionTimeout": 900},
+                        "networkConfiguration": {"networkMode": "PUBLIC"},
+                    }
+                },
+                "environmentArtifact": {
+                    "containerConfiguration": {"containerUri": f"{ECR_HOST}/agents/research:1"}
+                },
+                "environmentVariables": {
+                    "BROWSER_ID": BROWSER_ID,
+                    "TOKEN": CANARY,
+                },
+            }
+        },
+        harnessId=HARNESS_ID,
+    )
+    browser_arn = f"{AGENTCORE}browser-custom/{BROWSER_ID}"
+    recorder.ok(
+        AC,
+        "ListBrowsers",
+        {
+            "browserSummaries": [
+                {
+                    "browserId": BROWSER_ID,
+                    "browserArn": browser_arn,
+                    "name": "research_browser",
+                    "description": CANARY,
+                    "status": "READY",
+                    "createdAt": CREATED,
+                }
+            ]
+        },
+        type="CUSTOM",
+    )
+    recorder.ok(
+        AC,
+        "GetBrowser",
+        {
+            "browserId": BROWSER_ID,
+            "browserArn": browser_arn,
+            "name": "research_browser",
+            "description": CANARY,
+            "executionRoleArn": ROLES + BROWSER_ROLE,
+            "networkConfiguration": {"networkMode": "PUBLIC"},
+            "status": "READY",
+            "createdAt": CREATED,
+            "lastUpdatedAt": CREATED,
+        },
+        browserId=BROWSER_ID,
+    )
+    engine_arn = f"{AGENTCORE}policy-engine/{ENGINE_ID}"
+    engine = {
+        "policyEngineId": ENGINE_ID,
+        "name": "research_engine",
+        "description": CANARY,
+        "createdAt": CREATED,
+        "updatedAt": CREATED,
+        "policyEngineArn": engine_arn,
+        "status": "ACTIVE",
+        "statusReasons": [CANARY],
+    }
+    recorder.ok(AC, "ListPolicyEngines", {"policyEngines": [engine]})
+    recorder.ok(AC, "GetPolicyEngine", engine, policyEngineId=ENGINE_ID)
+    policy_id = "allow_everything-0a1b2c3d4e"
+    recorder.ok(
+        AC,
+        "ListPolicies",
+        {
+            "policies": [
+                {
+                    "policyId": policy_id,
+                    "name": "allow_everything",
+                    "policyEngineId": ENGINE_ID,
+                    "description": CANARY,
+                    "createdAt": CREATED,
+                    "updatedAt": CREATED,
+                    "policyArn": f"{engine_arn}/policy/{policy_id}",
+                    "status": "ACTIVE",
+                    "definition": {"cedar": {"statement": "permit(principal, action, resource);"}},
+                    "statusReasons": [CANARY],
+                }
+            ]
+        },
+        policyEngineId=ENGINE_ID,
+    )
+    return complete(recorder)
+
+
+# -- buckets_not_read ----------------------------------------------------------------------------
+# No fixture of tests/fixtures/agentcore: the buckets whose policy the collector reads
+# from another Region's endpoint, or decides not to read (plan amendment J-5).
+
+OTHER_REGION = "eu-west-1"
+BUCKETS: Mapping[str, str | None] = {
+    "agentcore-fixture-here": REGION,
+    "agentcore-fixture-elsewhere": OTHER_REGION,
+    "agentcore-fixture-unknown-region": "mars-north-1",
+    "agentcore-fixture-no-region": None,
+    "agentcore-fixture-china": "cn-north-1",
+    "Legacy_Agent_Reports": REGION,
+    "Legacy_Agent_Archive": OTHER_REGION,
+}
+
+
+def buckets_not_read() -> Recorder:
+    recorder = Recorder()
+    record_iam(recorder, [])
+    recorder.ok(
+        "s3",
+        "ListBuckets",
+        {
+            "Buckets": [
+                {"Name": name, "CreationDate": CREATED}
+                | ({"BucketRegion": region} if region is not None else {})
+                for name, region in BUCKETS.items()
+            ],
+            "Owner": {"DisplayName": CANARY, "ID": CANARY},
+        },
+    )
+    policy = document(
+        {
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:*",
+            "Resource": "arn:aws:s3:::agentcore-fixture-elsewhere/*",
+            "Condition": {"Bool": {"aws:SecureTransport": "false"}},
+        }
+    )
+    recorder.absent("NoSuchBucketPolicy", "s3", "GetBucketPolicy", Bucket="agentcore-fixture-here")
+    recorder.ok(
+        "s3",
+        "GetBucketPolicy",
+        {"Policy": json.dumps(policy)},
+        in_region=OTHER_REGION,
+        Bucket="agentcore-fixture-elsewhere",
+    )
+    recorder.not_made(
+        "region_unknown", "s3", "GetBucketPolicy", Bucket="agentcore-fixture-unknown-region"
+    )
+    recorder.not_made(
+        "region_unknown", "s3", "GetBucketPolicy", Bucket="agentcore-fixture-no-region"
+    )
+    recorder.not_made(
+        "region_of_another_partition", "s3", "GetBucketPolicy", Bucket="agentcore-fixture-china"
+    )
+    recorder.not_made("parameter_refused", "s3", "GetBucketPolicy")
+    recorder.not_made("parameter_refused", "s3", "GetBucketPolicy")
+    return complete(recorder)
+
+
 # -- What the collector did not read -------------------------------------------------------------
 
 
 def iam_denied() -> Recorder:
     """shared_wildcard_role, with the read of IAM denied."""
     recorder = shared_wildcard_role()
-    recorder.calls = [
-        call
-        if call.operation != "GetAccountAuthorizationDetails"
-        else Call(
-            service="iam",
-            operation="GetAccountAuthorizationDetails",
-            parameters=dict(call.parameters),
-            result=Denied(outcome="denied", code="AccessDenied"),
-        )
-        for call in recorder.calls
-    ]
+    recorder.fail_instead("GetAccountAuthorizationDetails", "denied", "AccessDenied")
     return recorder
 
 
@@ -1011,6 +1428,8 @@ CASES: Mapping[str, Callable[[], Recorder]] = {
     "anonymous_gateway": anonymous_gateway,
     "lambda_target_modify": lambda_target_modify,
     "resource_policy_deny": resource_policy_deny,
+    "harness_engine_browser": harness_engine_browser,
+    "buckets_not_read": buckets_not_read,
     "iam_denied": iam_denied,
     "runtime_denied": runtime_denied,
     "targets_throttled": targets_throttled,

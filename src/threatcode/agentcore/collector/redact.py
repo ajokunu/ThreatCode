@@ -526,6 +526,42 @@ def _texts_at(value: object, segments: list[str]) -> Iterator[str]:
         yield from _texts_at(inner, rest)
 
 
+def bucket_arn(partition: str, name: str) -> str:
+    """The ARN of a bucket, built from its name as ListBuckets gives it."""
+    return f"arn:{partition}:s3:::{name}"
+
+
+def table_arn(partition: str, region: str, account: str, name: str) -> str:
+    """The ARN of a table, built from its name as ListTables gives it."""
+    return f"arn:{partition}:dynamodb:{region}:{account}:table/{name}"
+
+
+def collected_names(
+    answers: Iterable[tuple[OperationSpec, Mapping[str, object]]],
+    *,
+    partition: str,
+    region: str,
+    account: str,
+) -> list[str]:
+    """Every name, id and ARN of a resource the kept answers collect.
+
+    The ARNs of buckets and tables, which their listings name only, are built from
+    the names, as the collector builds them for the next call. An environment value
+    is kept only when it equals one of these (amendment A4 of the plan).
+    """
+    names: list[str] = []
+    for spec, data in answers:
+        names += resource_names(spec, data)
+        if spec.key == ("s3", "ListBuckets"):
+            names += [bucket_arn(partition, name) for name in texts_at(data, "Buckets[].Name")]
+        if spec.key == ("dynamodb", "ListTables"):
+            names += [
+                table_arn(partition, region, account, name)
+                for name in texts_at(data, "TableNames[]")
+            ]
+    return names
+
+
 def known_digests(names: Iterable[str], fingerprint: Fingerprint) -> dict[bytes, str]:
     """The digest of each resource name, mapped back to the name."""
     return {fingerprint(name): name for name in names if _could_name_a_resource(name)}

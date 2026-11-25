@@ -7,7 +7,8 @@ A snapshot holds:
   replaced);
 - ``calls``: one entry per call, in the order they were made, each with its
   parameters and one outcome: ``ok`` or ``truncated`` with the kept pages, or
-  ``absent``, ``denied``, ``throttled`` or ``failed`` with an error code.
+  ``absent``, ``denied``, ``throttled`` or ``failed`` with an error code, or
+  ``not_made`` with the reason the collector did not make a call it would have made.
 
 It holds no caller identity, no request ids, no error messages and no tags.
 
@@ -22,6 +23,7 @@ executes anything and never opens a path the file names.
 from __future__ import annotations
 
 import json
+import typing
 from collections.abc import Mapping
 from typing import Annotated, Final, Literal
 
@@ -139,8 +141,34 @@ class Failed(BaseModel):
     code: ErrorCode
 
 
+NotMadeReason = Literal["region_unknown", "region_of_another_partition", "parameter_refused"]
+"""Why the collector did not make a call it would have made:
+
+- ``region_unknown``: the Region the call must go to (a bucket's) is not one botocore
+  knows;
+- ``region_of_another_partition``: that Region is of another partition than the run's;
+- ``parameter_refused``: a value the call would carry (a bucket's name) is not one its
+  spec allows.
+"""
+NOT_MADE_REASONS: Final[tuple[str, ...]] = typing.get_args(NotMadeReason)
+
+
+class NotMade(BaseModel):
+    """A call the collector decided not to make: what it would have read is unknown.
+
+    The call's parameters are those it would have carried, which must fit the spec as
+    for any call, except for ``parameter_refused``, whose call holds none: the value
+    that does not fit is not written."""
+
+    model_config = _STRICT
+
+    outcome: Literal["not_made"]
+    reason: NotMadeReason
+
+
 Outcome = Annotated[
-    Ok | Truncated | Absent | Denied | Throttled | Failed, Field(discriminator="outcome")
+    Ok | Truncated | Absent | Denied | Throttled | Failed | NotMade,
+    Field(discriminator="outcome"),
 ]
 
 
@@ -167,8 +195,15 @@ class Call(BaseModel):
                 raise AllowlistError(
                     f"{self.service} {self.operation}: paging parameters are not recorded"
                 )
-            spec.check_parameters(self.parameters)
             result = self.result
+            refused = isinstance(result, NotMade) and result.reason == "parameter_refused"
+            if refused and self.parameters:
+                raise AllowlistError(
+                    f"{self.service} {self.operation}: a call not made for a parameter it "
+                    "could not carry holds no parameters"
+                )
+            if not refused:
+                spec.check_parameters(self.parameters)
             if isinstance(result, (Ok, Truncated)):
                 if not spec.paginated and (isinstance(result, Truncated) or len(result.pages) != 1):
                     raise AllowlistError(
@@ -198,7 +233,8 @@ class Snapshot(BaseModel):
 
     @property
     def complete(self) -> bool:
-        """True when every call is ``ok`` or ``absent``: nothing is left unknown."""
+        """True when every call is ``ok`` or ``absent``: nothing is left unknown. A call
+        that was ``not_made`` leaves what it would have read unknown."""
         return all(isinstance(call.result, (Ok, Absent)) for call in self.calls)
 
 

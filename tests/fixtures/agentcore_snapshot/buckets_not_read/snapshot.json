@@ -1,0 +1,402 @@
+{
+ "format": "threatcode.agentcore.snapshot",
+ "version": 1,
+ "source": {
+  "region": "us-east-1",
+  "partition": "aws",
+  "account": "123456789012",
+  "account_ids": "kept",
+  "threatcode_version": "0.0.0",
+  "botocore_version": "1.44.11",
+  "collected_utc": "2026-11-24T12:00:00Z"
+ },
+ "calls": [
+  {
+   "service": "sts",
+   "operation": "GetCallerIdentity",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {},
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "iam",
+   "operation": "GetAccountAuthorizationDetails",
+   "parameters": {
+    "Filter": [
+     "Role",
+     "LocalManagedPolicy"
+    ]
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "RoleDetailList": [],
+       "Policies": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "s3",
+   "operation": "ListBuckets",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "Buckets": [
+        {
+         "Name": "agentcore-fixture-here",
+         "BucketRegion": "us-east-1"
+        },
+        {
+         "Name": "agentcore-fixture-elsewhere",
+         "BucketRegion": "eu-west-1"
+        },
+        {
+         "Name": "agentcore-fixture-unknown-region",
+         "BucketRegion": "mars-north-1"
+        },
+        {
+         "Name": "agentcore-fixture-no-region"
+        },
+        {
+         "Name": "agentcore-fixture-china",
+         "BucketRegion": "cn-north-1"
+        },
+        {
+         "Name": "Legacy_Agent_Reports",
+         "BucketRegion": "us-east-1"
+        },
+        {
+         "Name": "Legacy_Agent_Archive",
+         "BucketRegion": "eu-west-1"
+        }
+       ]
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "s3",
+   "operation": "GetBucketPolicy",
+   "parameters": {
+    "Bucket": "agentcore-fixture-here"
+   },
+   "result": {
+    "outcome": "absent",
+    "code": "NoSuchBucketPolicy"
+   }
+  },
+  {
+   "service": "s3",
+   "operation": "GetBucketPolicy",
+   "parameters": {
+    "Bucket": "agentcore-fixture-elsewhere"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "Policy": {
+        "Version": "2012-10-17",
+        "Statement": [
+         {
+          "Effect": "Deny",
+          "Principal": "*",
+          "Action": "s3:*",
+          "Resource": "arn:aws:s3:::agentcore-fixture-elsewhere/*",
+          "Condition": {
+           "Bool": {
+            "aws:SecureTransport": "false"
+           }
+          }
+         }
+        ]
+       }
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "s3",
+   "operation": "GetBucketPolicy",
+   "parameters": {
+    "Bucket": "agentcore-fixture-unknown-region"
+   },
+   "result": {
+    "outcome": "not_made",
+    "reason": "region_unknown"
+   }
+  },
+  {
+   "service": "s3",
+   "operation": "GetBucketPolicy",
+   "parameters": {
+    "Bucket": "agentcore-fixture-no-region"
+   },
+   "result": {
+    "outcome": "not_made",
+    "reason": "region_unknown"
+   }
+  },
+  {
+   "service": "s3",
+   "operation": "GetBucketPolicy",
+   "parameters": {
+    "Bucket": "agentcore-fixture-china"
+   },
+   "result": {
+    "outcome": "not_made",
+    "reason": "region_of_another_partition"
+   }
+  },
+  {
+   "service": "s3",
+   "operation": "GetBucketPolicy",
+   "parameters": {},
+   "result": {
+    "outcome": "not_made",
+    "reason": "parameter_refused"
+   }
+  },
+  {
+   "service": "s3",
+   "operation": "GetBucketPolicy",
+   "parameters": {},
+   "result": {
+    "outcome": "not_made",
+    "reason": "parameter_refused"
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListAgentRuntimes",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "agentRuntimes": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListHarnesses",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "harnesses": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListGateways",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "items": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListCodeInterpreters",
+   "parameters": {
+    "type": "CUSTOM"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "codeInterpreterSummaries": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListBrowsers",
+   "parameters": {
+    "type": "CUSTOM"
+   },
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "browserSummaries": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListMemories",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "memories": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListPolicyEngines",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "policyEngines": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListWorkloadIdentities",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "workloadIdentities": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListOauth2CredentialProviders",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "credentialProviders": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "bedrock-agentcore-control",
+   "operation": "ListApiKeyCredentialProviders",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "credentialProviders": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "secretsmanager",
+   "operation": "ListSecrets",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "SecretList": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "ecr",
+   "operation": "DescribeRepositories",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "repositories": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
+   "service": "dynamodb",
+   "operation": "ListTables",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {
+       "TableNames": []
+      },
+      "withheld": []
+     }
+    ]
+   }
+  }
+ ]
+}

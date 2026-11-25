@@ -1,0 +1,261 @@
+"""An agent's own resource on a deployed account: named by its id or its ARN.
+
+On a deployed account an agent's environment usually holds the id or the ARN of its
+memory, not its name. ``access.StatedNames.named_with`` takes a whole value of the
+environment as naming a node also when it equals the node's id or ARN, where the input
+states that identifier as text and every other node of the kind states its own, so
+that none could have it. Every other part of the rule is the rule for names.
+
+The cases are built from the snapshot of ``shared_wildcard_role``, whose two agents
+share a role with a wildcard grant on every memory and whose environments name their
+memories by id, converted to the plan the scan reads; the reverse cases edit that plan.
+A template and a plan that creates its resources state no id or ARN as text, so the
+rule names nothing in them (the recordings under ``tests/fixtures/golden`` hold that
+nothing changed).
+"""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.test_collector import snapshot_cases as cases
+from threatcode.agentcore import access_adapters
+from threatcode.agentcore.access import NamedWith, StatedNames
+from threatcode.agentcore.collector.convert import convert
+from threatcode.engine.hybrid import HybridEngine
+from threatcode.ir.graph import InfraGraph
+from threatcode.ir.values import Scalar
+from threatcode.models.report import OwnNamedBy, OwnNamedByKind, Reach, ThreatReport
+from threatcode.parsers import detect_and_parse
+from threatcode.parsers.terraform_plan import TerraformPlanParser
+
+AGENT = "aws_bedrockagentcore_agent_runtime.billing_agent"
+MEMORY = "aws_bedrockagentcore_memory.billing_memory_AbCdEf1234"
+OTHER = "aws_bedrockagentcore_memory.support_memory_GhIjKl5678"
+MEMORY_ID = "billing_memory-AbCdEf1234"
+MEMORY_ARN = f"{cases.AGENTCORE}memory/{MEMORY_ID}"
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "agentcore"
+
+
+@pytest.fixture(scope="module")
+def engine() -> HybridEngine:
+    return HybridEngine()
+
+
+def deployed() -> dict[str, Any]:
+    plan: dict[str, Any] = convert(cases.build("shared_wildcard_role")).plan
+    return copy.deepcopy(plan)
+
+
+def change_of(plan: dict[str, Any], address: str) -> dict[str, Any]:
+    (found,) = (c for c in plan["resource_changes"] if c["address"] == address)
+    change: dict[str, Any] = found["change"]
+    return change
+
+
+def with_environment(value: str, plan: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The plan with the billing agent's one known variable holding ``value``."""
+    plan = deployed() if plan is None else plan
+    change_of(plan, AGENT)["after"]["environment_variables"] = {"MEMORY_ID": value}
+    return plan
+
+
+def graph_of(plan: dict[str, Any]) -> InfraGraph:
+    return InfraGraph.from_parsed(TerraformPlanParser().parse(plan))
+
+
+def scan(engine: HybridEngine, plan: dict[str, Any]) -> ThreatReport:
+    return engine.analyze(graph_of(plan), input_file="snapshot.json")
+
+
+def memory_rows(report: ThreatReport) -> Iterator[Reach]:
+    (radius,) = (r for r in report.agent_blast_radius if r.agent == AGENT)
+    yield from (row for row in radius.reach if row.capability == "memory.read")
+
+
+def own_row(report: ThreatReport) -> Reach:
+    (row,) = (row for row in memory_rows(report) if row.target == MEMORY)
+    return row
+
+
+def memory_paths(report: ThreatReport) -> set[str]:
+    return {
+        threat.path.target
+        for threat in report.threats
+        if threat.path is not None
+        and threat.path.entry == AGENT
+        and threat.path.capability == "memory.read"
+    }
+
+
+BY_MEMORY_ID = (OwnNamedBy(OwnNamedByKind.ENVIRONMENT_VARIABLE, "MEMORY_ID"),)
+
+
+# -- What names the memory ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "what"),
+    [(MEMORY_ID, NamedWith.ID), (MEMORY_ARN, NamedWith.ARN), ("billing_memory", NamedWith.NAME)],
+    ids=["id", "arn", "name"],
+)
+def test_a_value_equal_to_the_memory_s_id_arn_or_name_makes_it_the_agent_s_own(
+    engine: HybridEngine, value: str, what: NamedWith
+) -> None:
+    plan = with_environment(value)
+    assert StatedNames(graph_of(plan)).named_with(value) == ((MEMORY, what),)
+    report = scan(engine, plan)
+    row = own_row(report)
+    assert (row.own, row.own_named_by) == (True, BY_MEMORY_ID)
+    assert memory_paths(report) == {OTHER}
+
+
+def test_the_snapshot_as_collected_names_each_agent_s_memory_by_its_id(
+    engine: HybridEngine,
+) -> None:
+    """The four paths to an agent's own memory that step 4 pinned are gone."""
+    parsed = detect_and_parse(cases.path_of("shared_wildcard_role"))
+    report = engine.analyze(InfraGraph.from_parsed(parsed), input_file="snapshot.json")
+    targets = {
+        (threat.path.entry, threat.path.target)
+        for threat in report.threats
+        if threat.path is not None and threat.path.capability.startswith("memory.")
+    }
+    assert targets == {
+        (AGENT, OTHER),
+        ("aws_bedrockagentcore_agent_runtime.support_agent", MEMORY),
+    }
+    assert own_row(report).own_named_by == BY_MEMORY_ID
+
+
+# -- What does not name it ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        MEMORY_ID[:-1],
+        f"{MEMORY_ID}0",
+        "billing_memory-AbCdEf",
+        MEMORY_ARN.replace(cases.ACCOUNT, "210987654321"),
+        MEMORY_ARN.replace(cases.REGION, "us-west-2"),
+        f"{MEMORY_ARN}/",
+        MEMORY_ARN.upper(),
+    ],
+    ids=[
+        "prefix-of-the-id",
+        "the-id-and-more",
+        "the-name-and-part-of-the-suffix",
+        "arn-of-another-account",
+        "arn-of-another-region",
+        "arn-and-more",
+        "arn-in-other-case",
+    ],
+)
+def test_a_value_that_is_not_the_whole_id_or_arn_names_nothing(
+    engine: HybridEngine, value: str
+) -> None:
+    plan = with_environment(value)
+    assert StatedNames(graph_of(plan)).named_with(value) == ()
+    report = scan(engine, plan)
+    assert (own_row(report).own, own_row(report).own_named_by) == (False, ())
+    assert memory_paths(report) == {MEMORY, OTHER}
+
+
+def _unknown(attribute: str) -> Callable[[dict[str, Any]], None]:
+    def change(found: dict[str, Any]) -> None:
+        found["after"].pop(attribute, None)
+        found["after_unknown"][attribute] = True
+
+    return change
+
+
+def _the_same(attribute: str, value: str) -> Callable[[dict[str, Any]], None]:
+    def change(found: dict[str, Any]) -> None:
+        found["after"][attribute] = value
+
+    return change
+
+
+@pytest.mark.parametrize(
+    ("value", "change"),
+    [
+        (MEMORY_ID, _unknown("id")),
+        (MEMORY_ARN, _unknown("arn")),
+        (MEMORY_ID, _the_same("id", MEMORY_ID)),
+        (MEMORY_ARN, _the_same("arn", MEMORY_ARN)),
+        (MEMORY_ID, _unknown("name")),
+    ],
+    ids=[
+        "second-memory-id-unknown",
+        "second-memory-arn-unknown",
+        "second-memory-states-the-same-id",
+        "second-memory-states-the-same-arn",
+        "second-memory-name-unknown",
+    ],
+)
+def test_a_second_memory_that_could_have_the_identifier_keeps_it_from_naming(
+    engine: HybridEngine, value: str, change: Callable[[dict[str, Any]], None]
+) -> None:
+    plan = with_environment(value)
+    change(change_of(plan, OTHER))
+    assert StatedNames(graph_of(plan)).named_with(value) == ()
+    report = scan(engine, plan)
+    assert own_row(report).own is False
+
+
+@pytest.mark.parametrize(
+    ("value", "attribute", "what"),
+    [(MEMORY_ID, "arn", NamedWith.ID), (MEMORY_ARN, "id", NamedWith.ARN)],
+    ids=["id-while-arns-are-unknown", "arn-while-ids-are-unknown"],
+)
+def test_an_unknown_identifier_of_the_other_kind_does_not_block(
+    value: str, attribute: str, what: NamedWith
+) -> None:
+    """An id never holds a colon and an ARN always does: neither could be the other."""
+    plan = with_environment(value)
+    _unknown(attribute)(change_of(plan, OTHER))
+    assert StatedNames(graph_of(plan)).named_with(value) == ((MEMORY, what),)
+
+
+def test_an_agent_and_another_agent_s_memory_are_never_own_by_identifier() -> None:
+    plan = with_environment(f"{cases.AGENTCORE}runtime/support_agent-Ui56Op78As")
+    assert (
+        StatedNames(graph_of(plan)).named_with(f"{cases.AGENTCORE}runtime/support_agent-Ui56Op78As")
+        == ()
+    )
+    assert StatedNames(graph_of(plan)).named_with("support_memory-GhIjKl5678") == (
+        (OTHER, NamedWith.ID),
+    )
+
+
+# -- Inputs that state no id or ARN as text ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path",
+    sorted(FIXTURES.glob("*/template.json")) + sorted(FIXTURES.glob("*/template.yaml")),
+    ids=lambda path: f"{path.parent.name}/{path.name}",
+)
+def test_a_template_states_no_identifier(path: Path) -> None:
+    graph = InfraGraph.from_parsed(detect_and_parse(path))
+    for node in graph.nodes.values():
+        for _, value in access_adapters.identifier_values_of(node):
+            assert not isinstance(value, Scalar) or not value.text, node.address
+    assert StatedNames(graph).by_identifier == {}
+
+
+def test_a_plan_that_creates_its_resources_states_no_identifier_of_an_agentcore_target() -> None:
+    graph = InfraGraph.from_parsed(
+        detect_and_parse(FIXTURES / "shared_wildcard_role" / "plan.json")
+    )
+    names = StatedNames(graph)
+    memories = [a for a in graph.nodes if a.startswith("aws_bedrockagentcore_memory.")]
+    assert memories
+    for address in memories:
+        assert not any(address in kinds.get("memory", {}) for kinds in names.by_identifier.values())

@@ -12,6 +12,20 @@
  },
  "calls": [
   {
+   "service": "sts",
+   "operation": "GetCallerIdentity",
+   "parameters": {},
+   "result": {
+    "outcome": "ok",
+    "pages": [
+     {
+      "data": {},
+      "withheld": []
+     }
+    ]
+   }
+  },
+  {
    "service": "iam",
    "operation": "GetAccountAuthorizationDetails",
    "parameters": {
@@ -215,6 +229,7 @@
        "memory": {
         "arn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/billing_memory-AbCdEf1234",
         "id": "billing_memory-AbCdEf1234",
+        "name": "billing_memory",
         "status": "ACTIVE"
        }
       },
@@ -237,6 +252,7 @@
        "memory": {
         "arn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:memory/support_memory-GhIjKl5678",
         "id": "support_memory-GhIjKl5678",
+        "name": "support_memory",
         "status": "ACTIVE"
        }
       },
@@ -331,9 +347,14 @@
         "containerConfiguration": {
          "containerUri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/billing:latest"
         }
+       },
+       "environmentVariables": {
+        "MEMORY_ID": "billing_memory-AbCdEf1234"
        }
       },
-      "withheld": []
+      "withheld": [
+       "environmentVariables.API_TOKEN"
+      ]
      }
     ]
    }
@@ -415,9 +436,14 @@
         "containerConfiguration": {
          "containerUri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/agents/support:latest"
         }
+       },
+       "environmentVariables": {
+        "MEMORY_ID": "support_memory-GhIjKl5678"
        }
       },
-      "withheld": []
+      "withheld": [
+       "environmentVariables.API_TOKEN"
+      ]
      }
     ]
    }
