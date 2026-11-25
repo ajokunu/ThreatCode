@@ -15,6 +15,7 @@ from threatcode.agentcore.collector.snapshot import (
     Call,
     Denied,
     Failed,
+    NotMade,
     Ok,
     Page,
     Snapshot,
@@ -161,7 +162,7 @@ def sample() -> Snapshot:
             service="lambda",
             operation="GetFunctionConfiguration",
             parameters={"FunctionName": f"arn:aws:lambda:us-east-1:{OTHER}:function:tool"},
-            result=Denied(outcome="denied", code="AccessDeniedException"),
+            result=NotMade(outcome="not_made", reason="another_account"),
         ),
         Call(
             service="s3",
@@ -472,3 +473,70 @@ def test_a_call_not_made_is_checked_as_strictly_as_any_call(
 ) -> None:
     with pytest.raises(ValueError):
         Call.model_validate_json(json.dumps(_not_made(reason, **parameters)))
+
+
+# -- One account and one Region per run (review U-1) ------------------------------------------
+
+
+def _function(arn: str, result: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "service": "lambda",
+        "operation": "GetFunctionConfiguration",
+        "parameters": {"FunctionName": arn},
+        "result": result,
+    }
+
+
+def _snapshot_of(*calls: dict[str, Any]) -> bytes:
+    return raw(
+        {
+            "format": "threatcode.agentcore.snapshot",
+            "version": 1,
+            "source": source().model_dump(mode="json"),
+            "calls": list(calls),
+        }
+    )
+
+
+OWN_FUNCTION = f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:tool"
+FOREIGN = {
+    "another_account": f"arn:aws:lambda:us-east-1:{OTHER}:function:tool",
+    "another_region": f"arn:aws:lambda:eu-west-1:{ACCOUNT}:function:tool",
+    "another_partition": f"arn:aws-cn:lambda:cn-north-1:{ACCOUNT}:function:tool",
+}
+
+
+@pytest.mark.parametrize("reason", sorted(FOREIGN))
+def test_an_answer_for_an_arn_outside_the_source_s_scope_is_refused(reason: str) -> None:
+    denied = {"outcome": "denied", "code": "AccessDeniedException"}
+    with pytest.raises(SnapshotError, match="not of the account, Region and partition"):
+        load_snapshot(_snapshot_of(_function(FOREIGN[reason], denied)))
+    not_made = {"outcome": "not_made", "reason": reason}
+    loaded = load_snapshot(_snapshot_of(_function(FOREIGN[reason], not_made)))
+    assert not loaded.complete
+
+
+@pytest.mark.parametrize(
+    ("arn", "reason"),
+    [
+        (OWN_FUNCTION, "another_account"),
+        (FOREIGN["another_region"], "another_account"),
+        (FOREIGN["another_account"], "another_region"),
+    ],
+)
+def test_a_call_not_made_for_its_scope_must_name_an_arn_of_that_scope(
+    arn: str, reason: str
+) -> None:
+    with pytest.raises(SnapshotError, match="carries no ARN of that scope"):
+        load_snapshot(_snapshot_of(_function(arn, {"outcome": "not_made", "reason": reason})))
+
+
+def test_with_account_ids_replaced_the_scope_still_holds() -> None:
+    snapshot = sample()
+    replaced = replace_account_ids(snapshot)
+    (function,) = [call for call in replaced.calls if call.operation == "GetFunctionConfiguration"]
+    assert function.parameters["FunctionName"] == (
+        "arn:aws:lambda:us-east-1:000000000001:function:tool"
+    )
+    assert replaced.source.account == "000000000000"
+    assert load_snapshot(dump_snapshot(replaced)) == replaced

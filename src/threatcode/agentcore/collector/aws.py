@@ -18,19 +18,27 @@ need botocore:
   the files of older tools are taken out before the resolver runs. A profile whose
   chain names a ``credential_source`` (which would reach those providers through
   AssumeRole) is refused, and so is a resolved credential of any other method.
-  Credential resolution (AssumeRole, SSO, ``aws login``, a credential process) runs
-  on botocore's own internal clients; it is the only traffic besides the calls below.
+  Credential resolution (AssumeRole, SSO, ``aws login``, a credential process, which
+  runs the program the profile names) runs on botocore's own internal clients; it is
+  the only traffic besides the calls below. No text of it is relayed: a failure is
+  named by fixed words and its class, since what a program prints can hold a token.
+  The proxy and CA settings of the machine are honoured, and named before any request.
 - **The guard** (``_guard``). Every client gets two handlers on its own events,
   registered first: one that raises before the request is built unless the
-  operation is on the allowlist and every parameter fits its spec (so the Filter of
-  ``GetAccountAuthorizationDetails`` and the ARN pattern of the IAM policy reads are
-  enforced here, not by the IAM policy), and one that raises before the request is
-  sent unless it goes over HTTPS to exactly the AWS host the client resolved. No
-  client object leaves this module; ``_new_client`` is its only constructor.
+  operation is on the allowlist, every parameter fits its spec and every ARN among
+  them is of the run's partition, account and Region (so the Filter of
+  ``GetAccountAuthorizationDetails``, the ARN pattern of the IAM policy reads and the
+  one account and Region of a run are enforced here, not by the IAM policy), and one
+  that raises before the request is sent unless it goes over HTTPS to exactly the AWS
+  host the client resolved. No client object leaves this module; ``_new_client`` is
+  its only constructor.
 - **Paging and outcomes** (``_Run.call``). botocore's paginators, capped at
   ``max_pages`` pages and ``max_items`` items; past a cap the outcome is
   ``truncated``. An error becomes ``absent``, ``denied``, ``throttled`` or
-  ``failed``, with its code only: no message of AWS is kept or shown.
+  ``failed``, with its code only: no message of AWS is kept or shown. A call whose ARN
+  is of another account, Region or partition, and one whose answer botocore would
+  follow with a request the guard refuses (an S3 redirect), is ``not_made``, and the
+  run goes on.
 - **Environment maps** (amendment A4). The secret-bearing reads keep only keyed
   digests of their environment values until every call is made; then a value whose
   digest equals that of a resource name collected in the run is kept, and every
@@ -53,6 +61,7 @@ import logging
 import os
 import re
 import stat
+import urllib.request
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -67,9 +76,12 @@ from threatcode.agentcore.collector.allowlist import (
     IAM_PREFIX,
     THROTTLING_CODES,
     AllowlistError,
+    Arn,
     Fixed,
     Matching,
     OperationSpec,
+    Scope,
+    needed_withheld,
     spec_for,
 )
 from threatcode.agentcore.collector.redact import (
@@ -362,6 +374,8 @@ class _Session(Protocol):
 
     def get_credentials(self) -> _Credentials | None: ...
 
+    def get_config_variable(self, name: str) -> object: ...
+
     def create_client(self, service_name: str, **kwargs: Any) -> Any: ...
 
 
@@ -391,12 +405,53 @@ def _profile_chain(profiles: Mapping[str, Any], profile: str) -> list[str]:
     return chain
 
 
-def open_session(settings: Settings, boto: _Botocore) -> _Session:
+_PROXY_VARIABLES: Final = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY")
+_CA_VARIABLES: Final = ("AWS_CA_BUNDLE", "REQUESTS_CA_BUNDLE")
+
+
+def network_settings(session: _Session) -> list[str]:
+    """The settings of this machine that change where or how requests go, by name only.
+
+    botocore honours them, as every AWS tool does: a proxy from the environment (any
+    spelling of case) or, where the environment names none, from the system's own
+    settings (``urllib.request.getproxies``, which on macOS reads the network
+    configuration); a CA bundle from ``AWS_CA_BUNDLE``, ``REQUESTS_CA_BUNDLE`` or the
+    profile's ``ca_bundle``. Values are never named: a proxy URL can hold a password.
+    """
+    found: list[str] = []
+    environment = {name.upper() for name, value in os.environ.items() if value}
+    found += [name for name in _PROXY_VARIABLES if name in environment]
+    if not found and urllib.request.getproxies():
+        found.append("the system's proxy settings")
+    found += [name for name in _CA_VARIABLES if name in environment]
+    try:
+        profile_bundle = session.get_config_variable("ca_bundle")
+    except Exception:  # noqa: BLE001 - the setting is reported, never a reason to stop
+        profile_bundle = None
+    if profile_bundle and "AWS_CA_BUNDLE" not in found:
+        found.append("ca_bundle of the profile")
+    return found
+
+
+def _ignore(_: str) -> None:
+    return None
+
+
+def open_session(
+    settings: Settings, boto: _Botocore, say: Callable[[str], None] = _ignore
+) -> _Session:
     """A botocore session pinned to the profile, with its credentials resolved.
 
     Raises ``RefusedError`` for a profile that is not configured, that takes credentials
     from the environment, a container or the instance, or whose credentials resolve
-    through any provider that does not read a profile.
+    through any provider that does not read a profile, and for files under ``~/.aws``
+    that cannot be read. Before credentials are resolved, which may send requests (an
+    AssumeRole, IAM Identity Center) or run the program a ``credential_process`` names,
+    it says which network settings of the machine are honoured (``network_settings``).
+
+    No text of botocore's exceptions, of the files or of a credential process is ever
+    relayed: a failure is named by fixed words and the class of the exception, since a
+    message can hold what a program printed, a token among it.
     """
     session = cast(_Session, boto.session.Session())
     session.register_component("data_loader", _builtin_loader(boto))
@@ -413,22 +468,39 @@ def open_session(settings: Settings, boto: _Botocore) -> _Session:
     }
     for name, value in pinned.items():
         session.set_config_variable(name, value)
-    # Refuses a profile that neither file holds, and one that reaches past a profile
-    _profile_chain(session.full_config.get("profiles", {}), settings.profile)
-
-    resolver = boto.credentials.create_credential_resolver(session)
-    resolver.providers = [p for p in resolver.providers if p.METHOD in PROFILE_METHODS]
-    if not resolver.providers:  # pragma: no cover - botocore without profile providers
-        raise RefusedError(f"botocore {boto.version} offers no credential provider of a profile")
-    session.register_component("credential_provider", resolver)
     try:
+        profiles = session.full_config.get("profiles", {})
+    except Exception as exc:  # noqa: BLE001 - its message can quote the files
+        raise RefusedError(
+            "~/.aws/config or ~/.aws/credentials cannot be read "
+            f"({type(exc).__name__}); nothing was asked of AWS"
+        ) from None
+    # Refuses a profile that neither file holds, and one that reaches past a profile
+    _profile_chain(profiles if isinstance(profiles, Mapping) else {}, settings.profile)
+    honoured = network_settings(session)
+    if honoured:
+        say(f"Honouring the network settings of this machine: {', '.join(honoured)}.")
+
+    try:
+        resolver = boto.credentials.create_credential_resolver(session)
+        resolver.providers = [p for p in resolver.providers if p.METHOD in PROFILE_METHODS]
+        if not resolver.providers:  # pragma: no cover - botocore without profile providers
+            raise RefusedError(
+                f"botocore {boto.version} offers no credential provider of a profile"
+            )
+        session.register_component("credential_provider", resolver)
         credentials = session.get_credentials()
-    except boto.exceptions.BotoCoreError as exc:
-        # botocore's own messages name the profile and the step, never a key
-        raise CollectorError(f"the credentials of the profile could not be read: {exc}") from None
+    except CollectorError:
+        raise
     except boto.exceptions.ClientError as exc:
         raise CollectorError(
-            f"the credentials of the profile could not be obtained ({_error_code(exc)})"
+            f"the credentials of the profile could not be obtained ({_error_code(exc)}); "
+            "nothing was written"
+        ) from None
+    except Exception as exc:  # noqa: BLE001 - its message can hold what a program printed
+        raise CollectorError(
+            f"the credentials of the profile could not be read ({type(exc).__name__}); "
+            "nothing was written"
         ) from None
     if credentials is None:
         raise RefusedError(
@@ -466,27 +538,60 @@ def _aws_host(host: object) -> bool:
     return isinstance(host, str) and _AWS_HOST.fullmatch(host) is not None
 
 
-def _guard(client: Any, service: str) -> None:
+class FollowUpRefusedError(AllowlistError):
+    """A request that goes to another host than its client's: the request of a redirect,
+    or one a handler rewrote. The guard refuses it before it is sent.
+
+    ``_Run.call`` takes every ``AllowlistError`` raised inside a call as such a follow-up
+    and records the call as not made: it checks the call's own operation, parameters and
+    scope before it makes it, as the guard does, so what the guard refuses there is a
+    request botocore sends on its own (a redirect, or another operation such as the
+    ``HeadBucket`` it makes to learn a bucket's Region)."""
+
+
+def _guard(client: Any, service: str, scope_of: Callable[[], Scope | None]) -> None:
     """Make the client refuse every request the allowlist does not permit.
+
+    The client must be one of ``service``: each client has an event emitter of its own,
+    copied from the session's when it is made, so the handlers registered here see the
+    operations of this client and of no other.
 
     The first handler runs when a call starts, before its parameters are built and
     long before anything is signed: the operation must be on the allowlist for this
-    client's service, and its parameters (paging tokens included) must fit the spec.
-    The second runs right before a request is sent, retries included: it must go
-    over HTTPS to exactly the host the client resolved when it was made.
+    client's service, its parameters (paging tokens included) must fit the spec, and
+    every ARN among them must be of the run's partition, account and Region
+    (``scope_of``, which is None until ``GetCallerIdentity`` has answered; until then no
+    ARN is sent). The second runs right before a request is sent, retries and redirects
+    included: it must go over HTTPS to exactly the host the client resolved when it
+    was made.
     """
+    if getattr(client.meta.service_model, "service_name", None) != service:
+        raise AllowlistError(f"{service}: the client made is of another service")
     endpoint = urlsplit(str(client.meta.endpoint_url))
     host = endpoint.hostname
     if endpoint.scheme != "https" or not _aws_host(host):
         raise AllowlistError(f"{service}: the client did not resolve an AWS endpoint")
 
     def check_call(params: object, model: Any, **_: object) -> None:
-        if model.service_model.service_name != service:
-            raise AllowlistError(f"{service}: a call of another service")
         spec = spec_for(service, str(model.name))
         if not isinstance(params, Mapping):
             raise AllowlistError(f"{service} {model.name}: the parameters are not a map")
         spec.check_parameters(params)
+        if not any(
+            isinstance(rule, Arn) and name in params for name, rule in spec.parameters.items()
+        ):
+            return
+        scope = scope_of()
+        if scope is None:
+            raise AllowlistError(
+                f"{service} {model.name}: an ARN is sent before the caller's account is known"
+            )
+        refused = scope.refusal(spec, params)
+        if refused is not None:
+            raise AllowlistError(
+                f"{service} {model.name}: a parameter names {refused.replace('_', ' ')} "
+                "than the run's"
+            )
 
     def check_send(request: Any, **_: object) -> None:
         sent = urlsplit(str(request.url))
@@ -497,18 +602,26 @@ def _guard(client: Any, service: str) -> None:
             or sent.username is not None
             or sent.password is not None
         ):
-            raise AllowlistError(f"{service}: a request to a host other than its AWS endpoint")
+            raise FollowUpRefusedError(
+                f"{service}: a request to a host other than its AWS endpoint"
+            )
 
     client.meta.events.register_first("provide-client-params", check_call)
     client.meta.events.register_first("before-send", check_send)
 
 
-def _new_client(session: _Session, service: str, region: str, boto: _Botocore) -> Any:
+def _new_client(
+    session: _Session,
+    service: str,
+    region: str,
+    boto: _Botocore,
+    scope_of: Callable[[], Scope | None],
+) -> Any:
     """The only place a client is made; each gets the guard before it is used."""
     if service not in IAM_PREFIX:
         raise AllowlistError(f"{service} is not a service the collector calls")
     client = session.create_client(service, region_name=region, config=_client_config(boto))
-    _guard(client, service)
+    _guard(client, service, scope_of)
     return client
 
 
@@ -561,11 +674,15 @@ class _Run:
         self._fingerprint = Fingerprint()
         self._say = say
         self.made: list[_Made] = []
+        self.scope: Scope | None = None
+        """The run's partition, Region and account, once ``identify`` has read them."""
 
     def _client(self, service: str, region: str | None = None) -> Any:
         key = (service, region or self._settings.region)
         if key not in self._clients:
-            self._clients[key] = _new_client(self._session, service, key[1], self._boto)
+            self._clients[key] = _new_client(
+                self._session, service, key[1], self._boto, lambda: self.scope
+            )
         return self._clients[key]
 
     def call(
@@ -586,6 +703,14 @@ class _Run:
             # A value of an earlier answer that the call may not carry (a bucket's
             # legacy name): that one read is not made, and the snapshot says so
             return self.not_made(service, operation, "parameter_refused")
+        if self.scope is None:
+            raise CollectorError(f"{service} {operation}: called before the caller is known")
+        refused = self.scope.refusal(spec, parameters)
+        if refused is not None:
+            # An ARN of an earlier answer that names another account, Region or
+            # partition (a gateway target's Lambda function): one account and one
+            # Region per run, so that one read is not made
+            return self.not_made(service, operation, refused, **parameters)
         made = _Made(spec, dict(parameters))
         self.made.append(made)
         client = self._client(service, in_region)
@@ -614,7 +739,21 @@ class _Run:
         except RedactionError:
             made.pages.clear()
             made.outcome, made.code = "failed", "UnreadableAnswer"
-        if made.outcome not in ("ok", "absent"):
+        except AllowlistError:
+            # The call itself fits its spec and the run's scope (checked above, as the
+            # guard checks it): what the guard refused is a request botocore would have
+            # sent on its own after it, such as the redirect of an S3 answer. Nothing of
+            # the answer is kept, and the run goes on
+            made.pages.clear()
+            made.outcome, made.reason = "not_made", "follow_up_refused"
+        withheld = {
+            path: None for page in made.pages for path in needed_withheld(spec, page.withheld)
+        }
+        if withheld:
+            self._say(f"  {service} {operation}: withheld ({', '.join(withheld)})")
+        if made.outcome == "not_made":
+            self._say(f"  {service} {operation}: not made ({made.reason})")
+        elif made.outcome not in ("ok", "absent"):
             self._say(f"  {service} {operation}: {made.outcome} ({made.code or made.cap})")
         return made
 
@@ -725,6 +864,7 @@ def identify(run: _Run, partition: str) -> Caller:
             f"of {partition}"
         )
     run.made.append(_Made(spec, {}, [redact_answer(spec, {})]))
+    run.scope = Scope(partition=partition, region=run._settings.region, account=found.group(2))
     return Caller(account=found.group(2), partition=partition)
 
 
@@ -1001,7 +1141,8 @@ class Result:
     complete: bool
     calls: int
     gaps: tuple[str, ...]
-    """One line per call that is not ``ok`` or ``absent``: service, operation, outcome."""
+    """One line per call that is not ``ok`` or ``absent`` (service, operation, outcome), and
+    one per call whose kept answer withholds a value the analysis needs (its paths)."""
     account_ids: str
 
     @property
@@ -1019,6 +1160,10 @@ def _gap_line(call: Call) -> str:
     else:
         detail = getattr(result, "code", "")
     return f"{call.service} {call.operation}: {result.outcome} ({detail})"
+
+
+def _withheld_line(call: Call) -> str:
+    return f"{call.service} {call.operation}: withheld ({', '.join(call.needed_withheld)})"
 
 
 def take_snapshot(
@@ -1046,7 +1191,7 @@ def take_snapshot(
         now=moment,
         boto=boto,
     )
-    session = open_session(settings, boto)
+    session = open_session(settings, boto, say)
     try:
         snapshot = collect(session, settings, boto, now=moment, say=say)
         if not settings.keep_account_ids:
@@ -1064,13 +1209,16 @@ def take_snapshot(
         raise CollectorError(
             f"the collection stopped ({type(exc).__name__}); nothing was written"
         ) from None
-    gaps = tuple(
-        _gap_line(call) for call in snapshot.calls if not isinstance(call.result, (Ok, Absent))
-    )
+    gaps: list[str] = []
+    for call in snapshot.calls:
+        if not isinstance(call.result, (Ok, Absent)):
+            gaps.append(_gap_line(call))
+        if call.needed_withheld:
+            gaps.append(_withheld_line(call))
     return Result(
         path=settings.output,
         complete=snapshot.complete,
         calls=len(snapshot.calls),
-        gaps=gaps,
+        gaps=tuple(gaps),
         account_ids=snapshot.source.account_ids,
     )

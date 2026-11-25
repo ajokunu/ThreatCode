@@ -60,7 +60,7 @@ from threatcode.cli import EXIT_INCOMPLETE_SCAN, cli
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.exceptions import ParseError
 from threatcode.iam import identity
-from threatcode.ir.graph import InfraGraph
+from threatcode.ir.graph import MAX_NODES, InfraGraph
 from threatcode.models.report import NotEvaluableReason, ThreatReport
 from threatcode.parsers import detect_and_parse
 from threatcode.parsers.agentcore_snapshot import FORMAT_TYPE, AgentCoreSnapshotParser
@@ -1354,3 +1354,120 @@ def test_every_nested_attribute_the_converter_writes_is_printed_read_or_listed()
         }
         unchecked = nested - printed.get(kind, set()) - read.get(kind, set())
         assert unchecked <= UNVERIFIED_NESTED.get(kind, frozenset()), (kind, sorted(unchecked))
+
+
+# -- A snapshot larger than one scan takes (review U-6) ---------------------------------------
+
+SECRETS = 12_000
+
+
+def many_secrets(tmp_path: Path) -> tuple[Path, str]:
+    """``deployed_stack`` with 12,000 secrets, the last of which a role's policy names."""
+    snapshot = json.loads(cases.path_of("deployed_stack").read_text())
+    calls = [call for call in snapshot["calls"] if call["service"] != "secretsmanager"]
+    arn = f"arn:aws:secretsmanager:{cases.REGION}:{cases.ACCOUNT}:secret:s{{:05d}}-AbCdEf"
+    pages = [
+        {
+            "data": {
+                "SecretList": [
+                    {"ARN": arn.format(index), "Name": f"s{index:05d}"}
+                    for index in range(start, min(SECRETS, start + 100))
+                ]
+            },
+            "withheld": [],
+        }
+        for start in range(0, SECRETS, 100)
+    ]
+    policies = [
+        {
+            "service": "secretsmanager",
+            "operation": "GetResourcePolicy",
+            "parameters": {"SecretId": arn.format(index)},
+            "result": {"outcome": "ok", "pages": [{"data": {"ARN": arn.format(index)}}]},
+        }
+        for index in range(SECRETS)
+    ]
+    named = arn.format(SECRETS - 1)
+    for call in calls:
+        if call["operation"] == "GetAccountAuthorizationDetails":
+            role = call["result"]["pages"][0]["data"]["RoleDetailList"][0]
+            role["RolePolicyList"][0]["PolicyDocument"]["Statement"].append(
+                {"Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": named}
+            )
+    listing = {
+        "service": "secretsmanager",
+        "operation": "ListSecrets",
+        "parameters": {},
+        "result": {"outcome": "ok", "pages": pages},
+    }
+    snapshot["calls"] = [*calls, listing, *policies]
+    path = tmp_path / "many.json"
+    path.write_text(json.dumps(snapshot))
+    return path, named
+
+
+def test_a_snapshot_larger_than_a_scan_keeps_agents_roles_and_named_resources_first(
+    tmp_path: Path,
+) -> None:
+    path, named = many_secrets(tmp_path)
+    parsed = detect_and_parse(path)
+    graph = InfraGraph.from_parsed(parsed)
+    assert len(graph.nodes) == converter.NODE_BUDGET < MAX_NODES
+    full = convert(load_snapshot(cases.path_of("deployed_stack").read_bytes()))
+    for change in full.plan["resource_changes"]:  # type: ignore[union-attr]
+        if not change["type"].startswith("aws_secretsmanager"):
+            assert change["address"] in graph.nodes, change["address"]
+    arns = {node.properties.get("arn") for node in graph.nodes.values()}
+    assert named in arns
+    (gap,) = [g for g in parsed.gaps if "more resources than one scan takes" in g.sentence]
+    assert gap.not_collected is not None
+    assert gap.not_collected.subject == (
+        f"the aws_secretsmanager_secret resources of the snapshot ({cases.REGION})"
+    )
+    kept = sum(1 for node in graph.nodes.values() if node.resource_type.endswith("_secret"))
+    assert f"its {SECRETS} aws_secretsmanager_secret resources ({SECRETS - kept} left out)" in (
+        gap.sentence
+    )
+
+
+def test_a_scan_of_a_snapshot_larger_than_a_scan_is_incomplete_not_an_error(
+    tmp_path: Path,
+) -> None:
+    path, _ = many_secrets(tmp_path)
+    done = CliRunner().invoke(cli, ["scan", str(path), "--no-llm", "-o", str(tmp_path / "r")])
+    assert done.exit_code == EXIT_INCOMPLETE_SCAN, done.output
+    assert "node limit" not in done.output
+
+
+@pytest.mark.parametrize("budget", [4, 9, 13])
+def test_under_a_budget_the_agents_and_their_roles_come_first_in_a_stable_order(
+    monkeypatch: pytest.MonkeyPatch, budget: int
+) -> None:
+    snapshot = cases.build("resource_policy_deny")
+    full = convert(snapshot)
+    total = len(full.plan["resource_changes"])  # type: ignore[arg-type]
+    assert budget < total
+    monkeypatch.setattr(converter, "NODE_BUDGET", budget)
+    first, second = convert(snapshot), convert(snapshot)
+    assert first == second
+    changes = first.plan["resource_changes"]
+    assert isinstance(changes, list) and len(changes) <= budget
+    kept = {change["address"] for change in changes}
+    agents = {
+        change["address"]
+        for change in full.plan["resource_changes"]  # type: ignore[union-attr]
+        if change["type"].startswith("aws_bedrockagentcore_")
+    }
+    assert agents <= kept or len(kept) == budget
+    left = [g for g in first.gaps if "more resources than one scan takes" in g.sentence]
+    counted = sum(
+        int(re.search(r"\(([0-9]+) left out\)", gap.sentence).group(1))  # type: ignore[union-attr]
+        for gap in left
+    )
+    assert counted == total - len(changes)
+    assert all(_about(gap) in kept or not _about(gap).startswith("aws_") for gap in first.gaps)
+    assert {value.address for value in first.withheld} <= kept
+
+
+def _about(gap: Any) -> str:
+    return gap.not_collected.subject if gap.not_collected is not None else ""

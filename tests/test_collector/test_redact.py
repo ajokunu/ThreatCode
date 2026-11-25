@@ -874,16 +874,47 @@ class TestEnvironment:
         # Before resolution every value is withheld and none is in the data
         assert before.data["environmentVariables"] == {}
         assert set(before.withheld) == {f"environmentVariables.{name}" for name in environment}
+        # The runtime's own name is no name of a resource an agent can own (review U-4)
         assert done.data["environmentVariables"] == {
             "MEMORY_ID": MEMORY_ID,
             "MEMORY_ARN": MEMORY_ARN,
-            "SELF": "agent_one",
         }
-        assert done.withheld == ("environmentVariables.API_KEY",)
+        assert set(done.withheld) == {
+            "environmentVariables.API_KEY",
+            "environmentVariables.SELF",
+        }
         assert done.pending == ()
         for result in (before, done):
             assert_no_canary(json.dumps({"d": result.data, "w": result.withheld}))
             assert_no_canary(repr(result))
+
+    def test_a_value_equal_to_a_role_name_is_withheld_one_equal_to_a_memory_id_kept(
+        self,
+    ) -> None:
+        """Review U-4: only names of what an agent can own make a value kept."""
+        iam = spec_for("iam", "GetAccountAuthorizationDetails")
+        details = redact_answer(
+            iam,
+            {
+                "RoleDetailList": [{"RoleName": "agent-role", "Arn": ROLE_ARN}],
+                "Policies": [{"PolicyName": "agent-policy", "Arn": f"{ROLE_ARN}-policy"}],
+            },
+        )
+        names = [*resource_names(iam, details.data), *memory_names()]
+        assert "agent-role" not in names and ROLE_ARN not in names
+        environment = {
+            "DB_PASSWORD": "agent-role",
+            "POLICY": "agent-policy",
+            "ROLE_ARN": ROLE_ARN,
+            "MEMORY_ID": MEMORY_ID,
+        }
+        _, done = self.resolved(environment, names)
+        assert done.data["environmentVariables"] == {"MEMORY_ID": MEMORY_ID}
+        assert set(done.withheld) == {
+            "environmentVariables.DB_PASSWORD",
+            "environmentVariables.POLICY",
+            "environmentVariables.ROLE_ARN",
+        }
 
     def test_versions_regions_named_roles_and_partial_matches_are_withheld(self) -> None:
         environment = {

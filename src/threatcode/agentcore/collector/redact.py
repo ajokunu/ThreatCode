@@ -543,7 +543,9 @@ def collected_names(
     region: str,
     account: str,
 ) -> list[str]:
-    """Every name, id and ARN of a resource the kept answers collect.
+    """Every name, id and ARN of a resource the kept answers collect, of the kinds an
+    agent can own (``RESOURCE_NAMES``): never of a role, a policy, a runtime, a harness
+    or a gateway.
 
     The ARNs of buckets and tables, which their listings name only, are built from
     the names, as the collector builds them for the next call. An environment value

@@ -45,9 +45,11 @@ from threatcode.agentcore.collector.allowlist import (
     ALLOWLIST,
     AllowlistError,
     OperationSpec,
+    Scope,
     shipped_policy_text,
     spec_for,
 )
+from threatcode.agentcore.collector.convert import convert
 from threatcode.agentcore.collector.snapshot import load_snapshot
 from threatcode.cli import cli
 
@@ -62,6 +64,7 @@ CLI_SERVICES = {"s3api": "s3"}
 FAKE_KEY = "AKIAFAKEFAKEFAKEFAKE"
 FAKE_SECRET = "fake-secret-key-not-real-0000000000000000"
 SNAPSHOT = ["agentcore", "snapshot", "--profile", PROFILE, "--region", REGION]
+SCOPE = Scope(partition="aws", region=REGION, account=ACCOUNT)
 
 
 # ---------------------------------------------------------------------------
@@ -151,8 +154,13 @@ aws_secret_access_key = {FAKE_SECRET}
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for name in list(os.environ):
-        if name.startswith("AWS_") or name in ("BOTO_CONFIG",):
+        upper = name.upper()
+        if upper.startswith("AWS_") or upper in ("BOTO_CONFIG", "REQUESTS_CA_BUNDLE"):
             monkeypatch.delenv(name)
+        elif upper.endswith("_PROXY"):
+            monkeypatch.delenv(name)
+    # Neither the developer's shell nor the system's settings decide what a test says
+    monkeypatch.setattr(aws.urllib.request, "getproxies", lambda: {})
     home = tmp_path / "home"
     (home / ".aws").mkdir(parents=True)
     (home / ".aws" / "config").write_text(CONFIG)
@@ -250,8 +258,8 @@ class Stubs:
         require_botocore()
         stub = importlib.import_module("botocore.stub")
 
-        def stubbed(session: Any, service: str, region: str, boto: Any) -> Any:
-            client = original(session, service, region, boto)
+        def stubbed(session: Any, service: str, region: str, boto: Any, scope_of: Any) -> Any:
+            client = original(session, service, region, boto, scope_of)
             transport = Transport()
             client._endpoint.http_session = transport
             stubber = stub.Stubber(client)
@@ -370,7 +378,7 @@ def guarded(home: Path, out_dir: Path, boto: aws._Botocore) -> Callable[..., tup
     session = aws.open_session(settings(out_dir), boto)
 
     def make(service: str, region: str = REGION) -> tuple[Any, Transport]:
-        client = aws._new_client(session, service, region, boto)
+        client = aws._new_client(session, service, region, boto, lambda: SCOPE)
         transport = Transport()
         client._endpoint.http_session = transport
         return client, transport
@@ -524,7 +532,7 @@ class TestGuard:
         stubs = Stubs({"iam": []})
         stubs.install(monkeypatch)
         session = aws.open_session(settings(out_dir), boto)
-        iam = aws._new_client(session, "iam", REGION, boto)
+        iam = aws._new_client(session, "iam", REGION, boto, lambda: SCOPE)
         with pytest.raises(AllowlistError):
             iam.list_roles()
 
@@ -533,17 +541,118 @@ class TestGuard:
     ) -> None:
         session = aws.open_session(settings(out_dir), boto)
         with pytest.raises(AllowlistError):
-            aws._new_client(session, "ec2", REGION, boto)
+            aws._new_client(session, "ec2", REGION, boto, lambda: SCOPE)
 
-    def test_a_client_whose_endpoint_is_not_aws_is_refused(self) -> None:
+    @staticmethod
+    def fake_client(service: str, endpoint: str) -> Any:
+        class Model:
+            service_name = service
+
         class Meta:
-            endpoint_url = "https://localhost:4566"
+            endpoint_url = endpoint
+            service_model = Model()
 
         class Client:
             meta = Meta()
 
+        return Client()
+
+    def test_a_client_whose_endpoint_is_not_aws_is_refused(self) -> None:
+        client = self.fake_client("iam", "https://localhost:4566")
         with pytest.raises(AllowlistError, match="did not resolve an AWS endpoint"):
-            aws._guard(Client(), "iam")
+            aws._guard(client, "iam", lambda: SCOPE)
+
+    def test_a_client_of_another_service_than_asked_for_is_refused(self) -> None:
+        # The guard of a client sees that client's calls only, so the service is
+        # checked once, when the client is made
+        client = self.fake_client("secretsmanager", "https://iam.amazonaws.com")
+        with pytest.raises(AllowlistError, match="of another service"):
+            aws._guard(client, "iam", lambda: SCOPE)
+
+    def test_each_client_s_guard_sees_its_own_calls_only(
+        self, guarded: Callable[..., tuple[Any, Transport]]
+    ) -> None:
+        iam, _ = guarded("iam")
+        sts, _ = guarded("sts")
+        assert iam.meta.events is not sts.meta.events
+        seen: list[str] = []
+        iam.meta.events.register("provide-client-params", lambda **kw: seen.append("iam"))
+        with pytest.raises(NetworkUsedError):
+            sts.get_caller_identity()
+        assert seen == []
+
+    @pytest.mark.parametrize(
+        ("service", "method", "parameters", "refused"),
+        [
+            (
+                "lambda",
+                "get_function_configuration",
+                {"FunctionName": "arn:aws:lambda:us-west-2:999988887777:function:tool"},
+                "another account",
+            ),
+            (
+                "lambda",
+                "get_function_configuration",
+                {"FunctionName": f"arn:aws:lambda:eu-west-1:{ACCOUNT}:function:tool"},
+                "another region",
+            ),
+            (
+                "lambda",
+                "get_function_configuration",
+                {"FunctionName": f"arn:aws-cn:lambda:cn-north-1:{ACCOUNT}:function:tool"},
+                "another partition",
+            ),
+            (
+                "secretsmanager",
+                "get_resource_policy",
+                {"SecretId": "arn:aws:secretsmanager:us-west-2:999988887777:secret:s-AbCdEf"},
+                "another account",
+            ),
+            (
+                "bedrock-agentcore-control",
+                "get_resource_policy",
+                {"resourceArn": f"arn:aws:bedrock-agentcore:us-east-1:{ACCOUNT}:gateway/g-1"},
+                "another region",
+            ),
+            (
+                "dynamodb",
+                "get_resource_policy",
+                {"ResourceArn": "arn:aws:dynamodb:us-west-2:999988887777:table/orders"},
+                "another account",
+            ),
+            (
+                "iam",
+                "get_policy",
+                {"PolicyArn": "arn:aws-us-gov:iam::aws:policy/ReadOnlyAccess"},
+                "another partition",
+            ),
+        ],
+    )
+    def test_an_arn_outside_the_run_s_scope_raises_before_anything_is_sent(
+        self,
+        guarded: Callable[..., tuple[Any, Transport]],
+        service: str,
+        method: str,
+        parameters: dict[str, Any],
+        refused: str,
+    ) -> None:
+        client, transport = guarded(service)
+        with pytest.raises(AllowlistError, match=f"names {refused} than the run's") as raised:
+            getattr(client, method)(**parameters)
+        assert transport.sent == []
+        assert "999988887777" not in str(raised.value)
+
+    def test_no_arn_is_sent_before_the_caller_is_known(
+        self, home: Path, out_dir: Path, boto: aws._Botocore
+    ) -> None:
+        session = aws.open_session(settings(out_dir), boto)
+        client = aws._new_client(session, "lambda", REGION, boto, lambda: None)
+        client._endpoint.http_session = transport = Transport()
+        with pytest.raises(AllowlistError, match="before the caller's account is known"):
+            client.get_function_configuration(
+                FunctionName=f"arn:aws:lambda:{REGION}:{ACCOUNT}:function:tool"
+            )
+        assert transport.sent == []
 
     def test_configured_endpoint_urls_are_ignored(
         self, home: Path, out_dir: Path, boto: aws._Botocore, monkeypatch: pytest.MonkeyPatch
@@ -553,7 +662,7 @@ class TestGuard:
         with (home / ".aws" / "config").open("a") as config:
             config.write("endpoint_url = https://evil.example.com\n")
         session = aws.open_session(settings(out_dir), boto)
-        client = aws._new_client(session, "iam", REGION, boto)
+        client = aws._new_client(session, "iam", REGION, boto, lambda: SCOPE)
         assert client.meta.endpoint_url == "https://iam.amazonaws.com"
 
 
@@ -731,7 +840,7 @@ class TestCredentials:
             )
         session = aws.open_session(settings(out_dir, profile="auto"), boto)
         for service in ("sts", "iam", "s3", "bedrock-agentcore-control"):
-            aws._new_client(session, service, REGION, boto)
+            aws._new_client(session, service, REGION, boto, lambda: SCOPE)
         # As botocore makes its own clients for AssumeRole and SSO
         cast(Any, session).create_client("sts", region_name=REGION)
         assert no_network == []
@@ -754,6 +863,149 @@ class TestCredentials:
         assert session.get_config_variable("config_file") == str(home / ".aws" / "config")
         assert session.get_config_variable("profile") == PROFILE
         assert session.get_credentials().method == "shared-credentials-file"
+
+    @staticmethod
+    def helper(directory: Path, script: str) -> Path:
+        path = directory / "credential-helper"
+        path.write_text(f"#!{sys.executable}\n{script}\n")
+        path.chmod(0o700)
+        return path
+
+    @pytest.mark.parametrize(
+        "script",
+        [
+            # Fails and prints a token to its error output
+            f"import sys; sys.stderr.write('{CANARY}-token AKIA{CANARY}'); sys.exit(1)",
+            # Succeeds with output that is no credential document, holding the token
+            f'print(\'{{"Version": 1, "AccessKeyId": "{CANARY}-token"\')',
+            f'print(\'{{"Version": 1, "SessionToken": "{CANARY}-token"}}\')',
+        ],
+        ids=["fails", "not-json", "missing-keys"],
+    )
+    def test_nothing_a_credential_process_prints_reaches_the_terminal(
+        self,
+        home: Path,
+        out_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        caplog: pytest.LogCaptureFixture,
+        script: str,
+    ) -> None:
+        require_botocore()
+        caplog.set_level(logging.DEBUG)
+        helper = self.helper(home, script)
+        with (home / ".aws" / "config").open("a") as config:
+            config.write(f"\n[profile process]\ncredential_process = {helper}\n")
+        done = CliRunner().invoke(
+            cli,
+            [
+                "agentcore",
+                "snapshot",
+                "--profile",
+                "process",
+                "--region",
+                REGION,
+                "--output",
+                str(out_dir / "snap.json"),
+            ],
+        )
+        captured = capsys.readouterr()
+        assert done.exit_code == aws.EXIT_FAILED, done.output
+        assert "the credentials of the profile could not be read (" in done.output
+        for text in (done.output, captured.out, captured.err, caplog.text):
+            assert CANARY not in text
+        assert list(out_dir.iterdir()) == []
+
+    def test_a_credential_process_that_succeeds_is_a_source_of_the_profile(
+        self, home: Path, out_dir: Path, boto: aws._Botocore
+    ) -> None:
+        document = json.dumps(
+            {"Version": 1, "AccessKeyId": FAKE_KEY, "SecretAccessKey": FAKE_SECRET}
+        )
+        helper = self.helper(home, f"print({document!r})")
+        with (home / ".aws" / "config").open("a") as config:
+            config.write(f"\n[profile process]\ncredential_process = {helper}\n")
+        session = aws.open_session(settings(out_dir, profile="process"), boto)
+        credentials = session.get_credentials()
+        assert credentials is not None and credentials.method == "custom-process"
+
+    def test_a_config_file_that_does_not_parse_is_refused_with_code_2(
+        self, home: Path, out_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        require_botocore()
+        (home / ".aws" / "config").write_text(f"[profile {PROFILE}\nregion = {CANARY}\n= x\n")
+        done = CliRunner().invoke(cli, [*SNAPSHOT, "--output", str(out_dir / "snap.json")])
+        assert done.exit_code == aws.EXIT_REFUSED, done.output
+        assert "~/.aws/config or ~/.aws/credentials cannot be read" in done.output
+        assert CANARY not in done.output
+        assert done.exception is None or isinstance(done.exception, SystemExit)
+
+    def test_a_source_profile_named_default_is_followed(
+        self, home: Path, out_dir: Path, boto: aws._Botocore
+    ) -> None:
+        # Only the profile on the command line may not be default; a chain the user
+        # wrote may start from it
+        with (home / ".aws" / "config").open("a") as config:
+            config.write(
+                f"\n[profile from-default]\nrole_arn = arn:aws:iam::{ACCOUNT}:role/c\n"
+                "source_profile = default\n"
+            )
+        session = aws.open_session(settings(out_dir, profile="from-default"), boto)
+        credentials = session.get_credentials()
+        assert credentials is not None and credentials.method == "assume-role"
+
+    @pytest.mark.parametrize(
+        ("variables", "system", "expected"),
+        [
+            ({}, {}, None),
+            (
+                {"HTTPS_PROXY": f"http://user:{CANARY}@proxy:3128"},
+                {},
+                "Honouring the network settings of this machine: HTTPS_PROXY.",
+            ),
+            (
+                {"https_proxy": "http://proxy:3128", "AWS_CA_BUNDLE": f"/{CANARY}.pem"},
+                {},
+                "Honouring the network settings of this machine: HTTPS_PROXY, AWS_CA_BUNDLE.",
+            ),
+            (
+                {},
+                {"https": f"http://{CANARY}:3128"},
+                "Honouring the network settings of this machine: the system's proxy settings.",
+            ),
+        ],
+    )
+    def test_the_network_settings_honoured_are_said_by_name_before_any_request(
+        self,
+        home: Path,
+        out_dir: Path,
+        boto: aws._Botocore,
+        monkeypatch: pytest.MonkeyPatch,
+        variables: dict[str, str],
+        system: dict[str, str],
+        expected: str | None,
+    ) -> None:
+        for name, value in variables.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.setattr(aws.urllib.request, "getproxies", lambda: system)
+        said: list[str] = []
+        aws.open_session(settings(out_dir), boto, said.append)
+        assert said == ([] if expected is None else [expected])
+        assert all(CANARY not in line for line in said)
+
+    def test_a_ca_bundle_of_the_profile_is_said(
+        self, home: Path, out_dir: Path, boto: aws._Botocore
+    ) -> None:
+        with (home / ".aws" / "config").open("a") as config:
+            config.write(f"\n[profile bundled]\nca_bundle = {home}/ca.pem\n")
+        with (home / ".aws" / "credentials").open("a") as credentials:
+            credentials.write(
+                f"\n[bundled]\naws_access_key_id = {FAKE_KEY}\n"
+                f"aws_secret_access_key = {FAKE_SECRET}\n"
+            )
+        said: list[str] = []
+        aws.open_session(settings(out_dir, profile="bundled"), boto, said.append)
+        assert said == ["Honouring the network settings of this machine: ca_bundle of the profile."]
 
     def test_the_root_user_is_refused_and_nothing_is_written(
         self, home: Path, out_dir: Path, monkeypatch: pytest.MonkeyPatch
@@ -1138,6 +1390,7 @@ class TestCollection:
         boto = aws.require_extra()
         session = aws.open_session(settings(out_dir), boto)
         run_ = aws._Run(session, settings(out_dir), boto, lambda line: None)
+        run_.scope = SCOPE
         client = run_._client("lambda")
         transport = Transport(answer=answer)
         client._endpoint.http_session = transport
@@ -1370,6 +1623,164 @@ class TestCollection:
         assert aws._only_a_value_refused(memory, {"memoryId": "agent.memory"})
         assert not aws._only_a_value_refused(memory, {})
 
+    @staticmethod
+    def target_naming(arn: str) -> list[dict[str, Any]]:
+        def change(entry: dict[str, Any]) -> None:
+            entry["response"]["targetConfiguration"]["mcp"]["lambda"]["lambdaArn"] = arn
+
+        entries = edit(recording(), "get-gateway-target", change)
+        return [e for e in entries if e["operation"] != "get-function-configuration"]
+
+    @pytest.mark.parametrize(
+        ("arn", "reason"),
+        [
+            # Review U's case: a function of another account, whose environment holds
+            # the name of a role of this one
+            ("arn:aws:lambda:us-west-2:999988887777:function:tool-fn", "another_account"),
+            (f"arn:aws:lambda:eu-west-1:{ACCOUNT}:function:tool-fn", "another_region"),
+            (f"arn:aws-cn:lambda:cn-north-1:{ACCOUNT}:function:tool-fn", "another_partition"),
+        ],
+    )
+    def test_a_function_outside_the_run_s_account_or_region_is_never_called(
+        self, out_dir: Path, monkeypatch: pytest.MonkeyPatch, arn: str, reason: str
+    ) -> None:
+        require_botocore()
+        result, stubs, said = run(monkeypatch, out_dir, self.target_naming(arn))
+        stubs.assert_done()
+        assert "lambda" not in stubs.clients
+        assert result.exit_code == aws.EXIT_INCOMPLETE
+        assert f"lambda GetFunctionConfiguration: not_made ({reason})" in result.gaps
+        assert f"  lambda GetFunctionConfiguration: not made ({reason})" in said
+        snapshot = load_snapshot(result.path.read_bytes())
+        (function,) = [c for c in snapshot.calls if c.operation == "GetFunctionConfiguration"]
+        assert function.result.outcome == "not_made"
+        assert function.result.reason == reason  # type: ignore[union-attr]
+        # Ids replaced one to one: the account of the ARN is still another than the run's
+        account = str(function.parameters["FunctionName"]).split(":")[4]
+        assert account != ACCOUNT
+        assert (account == snapshot.source.account) is (reason != "another_account")
+        converted = convert(snapshot)
+        types = {change["type"] for change in converted.plan["resource_changes"]}  # type: ignore[union-attr]
+        assert "aws_lambda_function" not in types
+        (gap,) = [g for g in converted.gaps if "Lambda function the target calls" in g.sentence]
+        assert "one account and one Region per run" in gap.sentence
+
+    def test_a_function_named_without_an_arn_is_never_called(
+        self, out_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        require_botocore()
+        # AWS's model allows an ARN only; a name is no ARN, so the kept answer withholds
+        # it, and nothing names a function to read
+        result, stubs, _ = run(monkeypatch, out_dir, self.target_naming("tool-fn"))
+        stubs.assert_done()
+        assert "lambda" not in stubs.clients
+        assert by_operation(result.path, "GetFunctionConfiguration") == []
+        (target,) = by_operation(result.path, "GetGatewayTarget")
+        assert target["pages"][0]["withheld"] == ["targetConfiguration.mcp.lambda.lambdaArn"]
+
+    def test_without_the_lambda_action_each_function_is_a_gap_and_the_run_is_incomplete(
+        self, out_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A user who removes lambda:GetFunctionConfiguration from the shipped policy."""
+        require_botocore()
+        entries = edit(
+            recording(),
+            "get-function-configuration",
+            lambda entry: entry.update(error_code="AccessDeniedException"),
+        )
+        result, stubs, _ = run(monkeypatch, out_dir, entries)
+        stubs.assert_done()
+        assert result.exit_code == aws.EXIT_INCOMPLETE
+        assert result.gaps == ("lambda GetFunctionConfiguration: denied (AccessDeniedException)",)
+        converted = convert(load_snapshot(result.path.read_bytes()))
+        assert [g for g in converted.gaps if "configuration of the function" in g.sentence]
+
+    def test_an_s3_answer_that_redirects_is_a_call_not_made_and_the_run_goes_on(
+        self, out_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Review U-5: S3 answers 301 with another Region; botocore would follow it."""
+        require_botocore()
+        awsrequest = importlib.import_module("botocore.awsrequest")
+        body = (
+            b'<?xml version="1.0" encoding="UTF-8"?><Error><Code>PermanentRedirect</Code>'
+            b"<Message>CANARY</Message><Endpoint>s3.eu-central-1.amazonaws.com</Endpoint>"
+            b"</Error>"
+        )
+
+        class Raw:
+            def stream(self, **_: object) -> Iterator[bytes]:
+                yield body
+
+        def moved(request: Any) -> Any:
+            return awsrequest.AWSResponse(
+                request.url, 301, {"x-amz-bucket-region": "eu-central-1"}, Raw()
+            )
+
+        def on_client(service: str, client: Any) -> None:
+            if service == "s3" and client.meta.region_name == REGION:
+
+                def unstub(**_: object) -> None:
+                    # Every call after the listing goes through the guard to the transport
+                    stubs.stubbers["s3"].deactivate()
+                    stubs.transports["s3"].answer = moved
+
+                client.meta.events.register("after-call.s3.ListBuckets", unstub)
+
+        entries = [
+            e
+            for e in recording()
+            if not (e["operation"] == "get-bucket-policy" and "region" not in e)
+        ]
+        stubs = Stubs(queues(entries), on_client=on_client)
+        stubs.install(monkeypatch)
+        said: list[str] = []
+        result = aws.take_snapshot(
+            profile=PROFILE,
+            region=REGION,
+            output=out_dir / "snap.json",
+            allow_inside_git=False,
+            keep_account_ids=False,
+            say=said.append,
+            now=NOW,
+        )
+        assert not stubs.queues
+        for stubber in stubs.stubbers.values():
+            stubber.assert_no_pending_responses()
+        sent = stubs.transports["s3"].sent
+        assert [urlsplit(url).hostname for url in sent] == [f"s3.{REGION}.amazonaws.com"]
+        assert result.exit_code == aws.EXIT_INCOMPLETE
+        assert by_operation(result.path, "GetBucketPolicy") == [
+            {"outcome": "not_made", "reason": "follow_up_refused"},
+            {"outcome": "absent", "code": "NoSuchBucketPolicy"},
+        ]
+        assert "  s3 GetBucketPolicy: not made (follow_up_refused)" in said
+        assert by_operation(result.path, "ListTables")[0]["outcome"] == "ok"
+        assert all(CANARY not in line for line in said)
+        assert CANARY not in result.path.read_text()
+
+    def test_a_trust_policy_that_is_no_document_is_withheld_and_the_run_incomplete(
+        self, out_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Review U-3: a value the analysis needs that does not fit its kind."""
+        require_botocore()
+
+        def change(entry: dict[str, Any]) -> None:
+            entry["response"]["RoleDetailList"][0]["AssumeRolePolicyDocument"] = f"{CANARY} x"
+
+        result, stubs, said = run(
+            monkeypatch, out_dir, edit(recording(), "get-account-authorization-details", change)
+        )
+        stubs.assert_done()
+        assert not result.complete and result.exit_code == aws.EXIT_INCOMPLETE
+        line = (
+            "iam GetAccountAuthorizationDetails: withheld "
+            "(RoleDetailList[].AssumeRolePolicyDocument)"
+        )
+        assert result.gaps == (line,)
+        assert f"  {line}" in said
+        assert not load_snapshot(result.path.read_bytes()).complete
+        assert CANARY not in result.path.read_text()
+
     def test_account_ids_are_kept_when_asked(
         self, out_dir: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1460,6 +1871,34 @@ class TestCommandLine:
         assert done.returncode in (0, 1), done.stderr
         assert json.loads(done.stdout)
 
+    @pytest.mark.parametrize(("case", "code"), [("deployed_stack", 1), ("runtime_denied", 3)])
+    def test_a_snapshot_scans_alike_without_the_extra(
+        self, tmp_path: Path, case: str, code: int
+    ) -> None:
+        """Review U-7: scanning a snapshot needs no botocore, and loses no check of it.
+
+        ``runtime_denied`` ends with code 3 with or without botocore because a read of it
+        was denied; a complete snapshot ends on its findings, with the same report."""
+        snapshot = ROOT / "tests" / "fixtures" / "agentcore_snapshot" / case / "snapshot.json"
+        arguments = ("scan", str(snapshot), "--no-llm", "--format", "json")
+        blocked = without_extra(tmp_path, *arguments)
+        assert blocked.returncode == code, blocked.stderr
+        with_extra = subprocess.run(
+            [sys.executable, "-I", "-m", "threatcode", *arguments],
+            capture_output=True,
+            text=True,
+            cwd=tmp_path,
+            env={**clean_environment(), "HOME": str(tmp_path), "PYTHONPATH": str(ROOT / "src")},
+            timeout=300,
+        )
+        assert with_extra.returncode == code, with_extra.stderr
+
+        def findings(text: str) -> object:
+            report = json.loads(text)
+            return [report["threats"], report.get("not_evaluable")]
+
+        assert findings(blocked.stdout) == findings(with_extra.stdout)
+
     def test_a_refusal_ends_with_code_2_before_any_call(
         self, home: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1476,7 +1915,7 @@ class TestCommandLine:
             assert done.output.startswith("Error: ")
         assert stubs.clients == {}
 
-    def test_a_guard_that_trips_mid_run_ends_with_code_1_and_no_file(
+    def test_a_request_the_guard_refuses_mid_call_is_a_call_not_made_and_the_run_goes_on(
         self, home: Path, out_dir: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         require_botocore()
@@ -1501,11 +1940,16 @@ class TestCommandLine:
             cli,
             [*SNAPSHOT, "--output", str(path)],
         )
-        assert done.exit_code == aws.EXIT_FAILED, done.output
-        assert "host other than its AWS endpoint" in done.output
+        # A handler that rewrites the URL after signing, as a redirect does: the guard
+        # refuses the request before it is sent, and that one call is not made
+        assert done.exit_code == aws.EXIT_INCOMPLETE, done.output
+        assert "ecr DescribeRepositories: not made (follow_up_refused)" in done.output
         assert done.exception is None or isinstance(done.exception, SystemExit)
-        assert not path.exists()
         assert stubs.transports["ecr"].sent == []
+        assert by_operation(path, "DescribeRepositories") == [
+            {"outcome": "not_made", "reason": "follow_up_refused"}
+        ]
+        assert by_operation(path, "ListTables")[0]["outcome"] == "ok"
 
     def test_an_unexpected_error_ends_with_code_1_naming_its_class_only(
         self, home: Path, out_dir: Path, monkeypatch: pytest.MonkeyPatch

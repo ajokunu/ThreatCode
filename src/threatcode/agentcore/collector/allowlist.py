@@ -39,11 +39,12 @@ from __future__ import annotations
 
 import json
 import re
+import typing
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType
-from typing import Final, TypeAlias
+from typing import Final, Literal, TypeAlias
 
 from threatcode.agentcore._data import read_bytes
 from threatcode.exceptions import ThreatCodeError
@@ -131,8 +132,9 @@ class LeafKind(str, Enum):
     """A map of environment variable names to values (amendment A4 of the plan).
 
     The names are kept. A value is kept only when it equals exactly the name, the id
-    or the ARN of a resource collected in the same run (``RESOURCE_NAMES``); the
-    collector compares in memory, through keyed digests, before anything is written.
+    or the ARN of a resource an agent can own, collected in the same run
+    (``RESOURCE_NAMES``); the collector compares in memory, through keyed digests,
+    before anything is written.
     Every other value is withheld, as the path of the map, a dot and the name. A map
     that holds a name that is not a plain identifier is withheld whole."""
 
@@ -203,6 +205,66 @@ class Matching:
 
 
 @dataclass(frozen=True)
+class Arn(Matching):
+    """The parameter is an ARN that matches ``pattern`` in full and that lies in the run's
+    scope (``Scope.refusal``): its partition is the run's, and so are its account and,
+    where the ARN has one, its Region. ``owner`` is ``aws`` for an AWS managed policy,
+    whose ARN names the account ``aws`` and no Region; else ``run``.
+
+    Every parameter that holds an ARN is of this rule, and no plain ``Matching``
+    pattern matches a text that starts with ``arn:``, so no ARN reaches a request
+    without the check of its scope.
+    """
+
+    owner: Literal["run", "aws"] = "run"
+
+
+@dataclass(frozen=True)
+class Scope:
+    """The partition, the Region and the account of one run.
+
+    The account is the caller's, from ``GetCallerIdentity``; the Region is the one the
+    command line names. A call that names an ARN of another partition, account or
+    Region is not made: the collector reads one account and one Region per run.
+    """
+
+    partition: str
+    region: str
+    account: str
+
+    def refusal(self, spec: OperationSpec, parameters: Mapping[str, object]) -> ScopeRefusal | None:
+        """Why the call may not be made in this run (``another_partition``,
+        ``another_account``, ``another_region``), or None when every ARN it carries is
+        of the run's scope. The parameters must fit the spec already."""
+        for name, rule in spec.parameters.items():
+            value = parameters.get(name)
+            if isinstance(rule, Arn) and isinstance(value, str):
+                found = self.arn_refusal(rule, value)
+                if found is not None:
+                    return found
+        return None
+
+    def arn_refusal(self, rule: Arn, arn: str) -> ScopeRefusal | None:
+        parts = arn.split(":", 5)
+        if len(parts) != 6 or parts[0] != "arn":
+            raise AllowlistError("a parameter of an ARN rule does not hold an ARN")
+        _, partition, _, region, account, _ = parts
+        if partition != self.partition:
+            return "another_partition"
+        if rule.owner == "aws":
+            return None if account == "aws" and not region else "another_account"
+        if account != self.account:
+            return "another_account"
+        if region != self.region:
+            return "another_region"
+        return None
+
+
+ScopeRefusal = Literal["another_partition", "another_account", "another_region"]
+SCOPE_REFUSALS: Final[tuple[str, ...]] = typing.get_args(ScopeRefusal)
+
+
+@dataclass(frozen=True)
 class PageToken:
     """The paging token of the operation's paginator, which the paginator sets."""
 
@@ -214,7 +276,7 @@ class PageSize:
     maximum: int = 1000
 
 
-ParameterRule: TypeAlias = "Fixed | Matching | PageToken | PageSize"
+ParameterRule: TypeAlias = "Fixed | Matching | Arn | PageToken | PageSize"
 
 
 def _split(path: str) -> list[tuple[str, bool]]:
@@ -510,7 +572,7 @@ _SPECS: tuple[OperationSpec, ...] = (
         service="iam",
         operation="GetPolicy",
         iam_actions=("iam:GetPolicy",),
-        parameters={"PolicyArn": Matching(AWS_MANAGED_POLICY_ARN)},
+        parameters={"PolicyArn": Arn(AWS_MANAGED_POLICY_ARN, owner="aws")},
         keep=_keep(("Policy.Arn", A.ARN), ("Policy.DefaultVersionId", A.ID)),
         reason="The default version of an AWS managed policy that is attached and not vendored.",
         absent_codes=frozenset({"NoSuchEntityException"}),
@@ -520,7 +582,7 @@ _SPECS: tuple[OperationSpec, ...] = (
         operation="GetPolicyVersion",
         iam_actions=("iam:GetPolicyVersion",),
         parameters={
-            "PolicyArn": Matching(AWS_MANAGED_POLICY_ARN),
+            "PolicyArn": Arn(AWS_MANAGED_POLICY_ARN, owner="aws"),
             "VersionId": Matching(POLICY_VERSION),
         },
         keep=_keep(
@@ -567,9 +629,9 @@ _SPECS: tuple[OperationSpec, ...] = (
             "A runtime version that an endpoint serves: its role, network mode, image, "
             "protocol and inbound authorizer. The raw answer carries the environment "
             "variables, which can hold secret values: their names are kept, and a value only "
-            "when it equals the name, id or ARN of a resource collected in the same run, "
-            "which the snapshot holds anyway; every other value is withheld in memory and "
-            "the converter marks it unknown. Descriptions, failure "
+            "when it equals the name, id or ARN of a resource an agent can own, collected "
+            "in the same run, which the snapshot holds anyway; every other value is "
+            "withheld in memory and the converter marks it unknown. Descriptions, failure "
             "reasons, lifecycle, hooks, file systems, request headers and the network's "
             "subnets and security groups are dropped."
         ),
@@ -604,7 +666,7 @@ _SPECS: tuple[OperationSpec, ...] = (
         "GetResourcePolicy",
         _keep(("policy", A.POLICY_DOCUMENT)),
         "The resource policy of a runtime, an endpoint or a gateway: a policy document.",
-        parameters={"resourceArn": Matching(AGENTCORE_POLICY_ARN)},
+        parameters={"resourceArn": Arn(AGENTCORE_POLICY_ARN)},
         absent=_NOT_FOUND,
     ),
     # --- Harnesses --------------------------------------------------------
@@ -667,9 +729,9 @@ _SPECS: tuple[OperationSpec, ...] = (
             "browsers, gateways and interpreters they name, memory, network mode, image "
             "and inbound authorizer. The raw answer carries the environment variables, of "
             "which the names are kept and a value only when it equals the name, id or ARN of "
-            "a resource collected in the same run. The system prompt, remote MCP URLs and "
-            "headers, OAuth custom parameters and inline function schemas are not on the "
-            "keep-list. Also dropped: the model "
+            "a resource an agent can own, collected in the same run. The system prompt, "
+            "remote MCP URLs and headers, OAuth custom parameters and inline function "
+            "schemas are not on the keep-list. Also dropped: the model "
             "API base URLs and additional parameters, tool names, skills (git URLs and "
             "user names), the summarization prompt, the memory actor id and hooks."
         ),
@@ -975,7 +1037,7 @@ _SPECS: tuple[OperationSpec, ...] = (
         service="secretsmanager",
         operation="GetResourcePolicy",
         iam_actions=("secretsmanager:GetResourcePolicy",),
-        parameters={"SecretId": Matching(SECRET_ARN)},
+        parameters={"SecretId": Arn(SECRET_ARN)},
         keep=_keep(("ARN", A.ARN), ("ResourcePolicy", A.POLICY_DOCUMENT)),
         reason="The resource policy of a secret: a policy document.",
         absent_codes=_NOT_FOUND,
@@ -1034,7 +1096,7 @@ _SPECS: tuple[OperationSpec, ...] = (
         service="dynamodb",
         operation="GetResourcePolicy",
         iam_actions=("dynamodb:GetResourcePolicy",),
-        parameters={"ResourceArn": Matching(DYNAMODB_TABLE_ARN)},
+        parameters={"ResourceArn": Arn(DYNAMODB_TABLE_ARN)},
         keep=_keep(("Policy", A.POLICY_DOCUMENT)),
         reason="The resource policy of a table: a policy document.",
         absent_codes=frozenset({"PolicyNotFoundException", "ResourceNotFoundException"}),
@@ -1043,7 +1105,7 @@ _SPECS: tuple[OperationSpec, ...] = (
         service="lambda",
         operation="GetFunctionConfiguration",
         iam_actions=("lambda:GetFunctionConfiguration",),
-        parameters={"FunctionName": Matching(LAMBDA_FUNCTION_ARN)},
+        parameters={"FunctionName": Arn(LAMBDA_FUNCTION_ARN)},
         keep=_keep(
             ("FunctionArn", A.ARN),
             ("FunctionName", A.ID),
@@ -1055,7 +1117,8 @@ _SPECS: tuple[OperationSpec, ...] = (
             "carries the environment variables, which can hold secret values, and the "
             "image command and entry point. The ARN, name and role are kept, and of the "
             "environment the names and a value only when it equals the name, id or ARN of a "
-            "resource collected in the same run; the rest is dropped in memory."
+            "resource an agent can own, collected in the same run; the rest is dropped in "
+            "memory."
         ),
         absent_codes=_NOT_FOUND,
     ),
@@ -1082,8 +1145,8 @@ Each returns an environment map, kept only as ``LeafKind.ENVIRONMENT`` says."""
 
 _ENVIRONMENT_KEPT: Final = (
     "The names of the environment variables, and a value only when it equals exactly "
-    "the name, the id or the ARN of a resource collected in the same run (ENVIRONMENT), "
-    "which the snapshot holds already; every other value is withheld in memory."
+    "the name, the id or the ARN of a resource an agent can own, collected in the same "
+    "run (ENVIRONMENT), which the snapshot holds already; every other value is withheld in memory."
 )
 
 KEPT_SENSITIVE: Final[Mapping[tuple[str, str, str], str]] = MappingProxyType(
@@ -1101,37 +1164,10 @@ KEPT_SENSITIVE: Final[Mapping[tuple[str, str, str], str]] = MappingProxyType(
 
 Each is a ``NAME_IN_ARN`` leaf or an ``ENVIRONMENT`` map."""
 
-_LIST_NAMES: Final = ("Arn", "Id", "Name")
 RESOURCE_NAMES: Final[Mapping[tuple[str, str], frozenset[str]]] = MappingProxyType(
     {
         key: frozenset(paths)
         for key, paths in {
-            ("iam", "GetAccountAuthorizationDetails"): (
-                "RoleDetailList[].RoleName",
-                "RoleDetailList[].Arn",
-                "Policies[].PolicyName",
-                "Policies[].Arn",
-            ),
-            ("iam", "GetPolicy"): ("Policy.Arn",),
-            (_AC, "ListAgentRuntimes"): tuple(
-                f"agentRuntimes[].agentRuntime{name}" for name in _LIST_NAMES
-            ),
-            (_AC, "GetAgentRuntime"): tuple(f"agentRuntime{name}" for name in _LIST_NAMES),
-            (_AC, "ListAgentRuntimeEndpoints"): (
-                "runtimeEndpoints[].name",
-                "runtimeEndpoints[].agentRuntimeEndpointArn",
-                "runtimeEndpoints[].id",
-            ),
-            (_AC, "ListHarnesses"): (
-                "harnesses[].harnessId",
-                "harnesses[].harnessName",
-                "harnesses[].arn",
-            ),
-            (_AC, "GetHarness"): (f"{_H}harnessId", f"{_H}harnessName", f"{_H}arn"),
-            (_AC, "ListGateways"): ("items[].gatewayId", "items[].name"),
-            (_AC, "GetGateway"): ("gatewayArn", "gatewayId", "name"),
-            (_AC, "ListGatewayTargets"): ("items[].targetId",),
-            (_AC, "GetGatewayTarget"): ("targetId",),
             (_AC, "ListCodeInterpreters"): (
                 "codeInterpreterSummaries[].codeInterpreterId",
                 "codeInterpreterSummaries[].codeInterpreterArn",
@@ -1176,10 +1212,158 @@ RESOURCE_NAMES: Final[Mapping[tuple[str, str], frozenset[str]]] = MappingProxyTy
     }
 )
 """The kept paths of each operation that hold the name, the id or the ARN of a resource
-the call collects. An environment value is kept only when it equals one of them (or an
-ARN the collector builds from one: a bucket's, a table's). Versions, Regions, model ids,
-qualifiers, roles that a resource names and policy version ids are not names of a
-resource collected, so a value equal to one of them is withheld."""
+of a kind the analysis can take as an agent's own (``access.own_targets``): a target of
+the capability catalog that is no runtime, harness or gateway (``NOT_OWNED_KINDS``)
+and no IAM role. An environment value is kept only when it equals one of them (or an
+ARN the collector builds from one: a bucket's, a table's), since only such a value can
+change what the analysis reports; ``NAMES_NEVER_KEPT`` says why the others do not
+count. Versions, Regions, model ids, qualifiers, roles that a resource names and policy
+version ids are no names of a resource collected either, so a value equal to one of
+them is withheld.
+
+What a kept value discloses: that the variable holds that resource's name, id or ARN.
+A secret value that happens to equal one is written."""
+
+NAMES_NEVER_KEPT: Final[Mapping[tuple[str, str], str]] = MappingProxyType(
+    {
+        ("iam", "GetAccountAuthorizationDetails"): (
+            "Roles and IAM policies: the analysis binds an agent to its role by the role's "
+            "ARN, never by an environment value, and a policy is no target."
+        ),
+        ("iam", "GetPolicy"): "An AWS managed policy is no target.",
+        **{
+            (_AC, operation): (
+                "Runtimes, their endpoints, harnesses, gateways and their targets are never "
+                "another agent's own (access.NOT_OWNED_KINDS), however an agent names them."
+            )
+            for operation in (
+                "ListAgentRuntimes",
+                "GetAgentRuntime",
+                "ListAgentRuntimeEndpoints",
+                "ListHarnesses",
+                "GetHarness",
+                "ListGateways",
+                "GetGateway",
+                "ListGatewayTargets",
+                "GetGatewayTarget",
+            )
+        },
+    }
+)
+"""The operations that collect a resource by name, id or ARN whose names never make an
+environment value kept, with the reason."""
+
+_ROLE_ARNS: Final[Mapping[tuple[str, str], tuple[str, ...]]] = MappingProxyType(
+    {
+        ("iam", "GetAccountAuthorizationDetails"): (
+            "RoleDetailList[].RoleName",
+            "RoleDetailList[].Arn",
+            "RoleDetailList[].AttachedManagedPolicies[].PolicyArn",
+            "RoleDetailList[].PermissionsBoundary.PermissionsBoundaryArn",
+            "Policies[].Arn",
+            "Policies[].DefaultVersionId",
+            "Policies[].PolicyVersionList[].VersionId",
+            "Policies[].PolicyVersionList[].IsDefaultVersion",
+        ),
+        ("iam", "GetPolicy"): ("Policy.DefaultVersionId",),
+        (_AC, "GetAgentRuntime"): ("roleArn",),
+        (_AC, "GetHarness"): (f"{_H}executionRoleArn",),
+        (_AC, "GetGateway"): ("roleArn",),
+        (_AC, "GetCodeInterpreter"): ("executionRoleArn",),
+        (_AC, "GetBrowser"): ("executionRoleArn",),
+        (_AC, "GetMemory"): ("memory.memoryExecutionRoleArn",),
+        ("lambda", "GetFunctionConfiguration"): ("Role",),
+    }
+)
+
+
+_LISTED: Final[Mapping[tuple[str, str], tuple[str, ...]]] = MappingProxyType(
+    {
+        (_AC, "ListAgentRuntimes"): (
+            "agentRuntimes[].agentRuntimeName",
+            "agentRuntimes[].agentRuntimeId",
+        ),
+        (_AC, "ListHarnesses"): ("harnesses[].harnessName", "harnesses[].harnessId"),
+        (_AC, "ListGateways"): ("items[].name", "items[].gatewayId"),
+        (_AC, "ListGatewayTargets"): ("items[].targetId",),
+        (_AC, "ListAgentRuntimeEndpoints"): (
+            "runtimeEndpoints[].liveVersion",
+            "runtimeEndpoints[].targetVersion",
+        ),
+        (_AC, "ListPolicies"): ("policies[].policyId",),
+        (_AC, "ListCodeInterpreters"): (
+            "codeInterpreterSummaries[].name",
+            "codeInterpreterSummaries[].codeInterpreterId",
+        ),
+        (_AC, "ListBrowsers"): ("browserSummaries[].name", "browserSummaries[].browserId"),
+        (_AC, "ListMemories"): ("memories[].id",),
+        (_AC, "ListPolicyEngines"): ("policyEngines[].policyEngineId",),
+        (_AC, "ListWorkloadIdentities"): ("workloadIdentities[].name",),
+        (_AC, "ListOauth2CredentialProviders"): ("credentialProviders[].name",),
+        (_AC, "ListApiKeyCredentialProviders"): ("credentialProviders[].name",),
+        ("secretsmanager", "ListSecrets"): ("SecretList[].Name", "SecretList[].ARN"),
+        ("ecr", "DescribeRepositories"): ("repositories[].repositoryName",),
+        ("s3", "ListBuckets"): ("Buckets[].Name",),
+        ("dynamodb", "ListTables"): ("TableNames[]",),
+    }
+)
+"""The identifiers by which a listing names each resource, as the converter writes it,
+and the versions the endpoints of a runtime serve, by which it reads the runtime."""
+
+
+def _needed() -> Mapping[tuple[str, str], frozenset[str]]:
+    found: dict[tuple[str, str], set[str]] = {
+        key: set(paths) for table in (_ROLE_ARNS, _LISTED) for key, paths in table.items()
+    }
+    for spec in _SPECS:
+        for path, leaf in leaf_paths(spec.tree):
+            if leaf.kind in (LeafKind.POLICY_DOCUMENT, LeafKind.CEDAR):
+                found.setdefault(spec.key, set()).add(path)
+    return MappingProxyType({key: frozenset(paths) for key, paths in found.items()})
+
+
+NEEDED: Final[Mapping[tuple[str, str], frozenset[str]]] = _needed()
+"""The kept values the analysis cannot do without, by keep path: every policy document
+and Cedar statement, what names a role and its policies in the read of IAM (the role's
+name and ARN, an attached policy's ARN, the boundary, the ARN and default version of a
+customer managed policy), the execution role each entry and target names, and the
+identifiers by which a listing names each resource it lists (and so the list itself,
+and each of its items).
+
+When redaction withholds one of them (AWS answered a value that does not fit its kind),
+the collection is incomplete, as for a read that was denied: ``needed_withheld``. A
+withheld value anywhere else (an environment value, which is withheld by design; a name,
+an id, a setting) stays unknown at its place, which the analysis reads as unknown."""
+
+_INDEX: Final = re.compile(r"\[[0-9]+\]")
+
+
+def needed_withheld(spec: OperationSpec, withheld: Iterable[str]) -> tuple[str, ...]:
+    """The withheld paths of a page that are, or hold, a value of ``NEEDED``, each as its
+    keep path (indexes as ``[]``), in order and once."""
+    needed = NEEDED.get(spec.key, frozenset())
+    found: dict[str, None] = {}
+    for path in withheld:
+        general = _INDEX.sub("[]", path)
+        if any(
+            kept == general or kept.startswith((f"{general}.", f"{general}[")) for kept in needed
+        ):
+            found[general] = None
+    return tuple(found)
+
+
+def _check_needed() -> None:
+    for key, paths in (*_ROLE_ARNS.items(), *_LISTED.items()):
+        spec = ALLOWLIST.get(key)
+        if spec is None:
+            raise AllowlistError(f"{key}: names an operation that is not on the allowlist")
+        leaves = dict(leaf_paths(spec.tree))
+        for path in paths:
+            if path not in leaves:
+                raise AllowlistError(f"{key}: {path} is not on the keep-list")
+
+
+_check_needed()
 
 _NAME_KINDS: Final = frozenset({LeafKind.ARN, LeafKind.ID, LeafKind.NAME_IN_ARN})
 

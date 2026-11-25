@@ -30,8 +30,11 @@ from typing import Annotated, Final, Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 
 from threatcode.agentcore.collector.allowlist import (
+    SCOPE_REFUSALS,
     AllowlistError,
     OperationSpec,
+    Scope,
+    needed_withheld,
     spec_for,
 )
 from threatcode.agentcore.collector.redact import (
@@ -141,14 +144,28 @@ class Failed(BaseModel):
     code: ErrorCode
 
 
-NotMadeReason = Literal["region_unknown", "region_of_another_partition", "parameter_refused"]
+NotMadeReason = Literal[
+    "region_unknown",
+    "region_of_another_partition",
+    "parameter_refused",
+    "another_partition",
+    "another_account",
+    "another_region",
+    "follow_up_refused",
+]
 """Why the collector did not make a call it would have made:
 
 - ``region_unknown``: the Region the call must go to (a bucket's) is not one botocore
   knows;
 - ``region_of_another_partition``: that Region is of another partition than the run's;
 - ``parameter_refused``: a value the call would carry (a bucket's name) is not one its
-  spec allows.
+  spec allows;
+- ``another_partition``, ``another_account``, ``another_region``: an ARN the call would
+  carry (a Lambda function's, which a gateway target names) is of another partition,
+  account or Region than the run's (``allowlist.Scope``);
+- ``follow_up_refused``: AWS answered the call with a redirect, or botocore would have
+  followed its answer with a request, that the guard does not permit; nothing of the
+  answer is kept.
 """
 NOT_MADE_REASONS: Final[tuple[str, ...]] = typing.get_args(NotMadeReason)
 
@@ -185,6 +202,18 @@ class Call(BaseModel):
     @property
     def spec(self) -> OperationSpec:
         return spec_for(self.service, self.operation)
+
+    @property
+    def needed_withheld(self) -> tuple[str, ...]:
+        """The values the analysis needs that redaction withheld from the kept pages, by
+        keep path (``allowlist.NEEDED``): each leaves the collection incomplete."""
+        result = self.result
+        if not isinstance(result, (Ok, Truncated)):
+            return ()
+        found: dict[str, None] = {}
+        for page in result.pages:
+            found.update(dict.fromkeys(needed_withheld(self.spec, page.withheld)))
+        return tuple(found)
 
     @model_validator(mode="after")
     def _fits_the_allowlist(self) -> Call:
@@ -231,11 +260,37 @@ class Snapshot(BaseModel):
     source: Source
     calls: tuple[Call, ...]
 
+    @model_validator(mode="after")
+    def _within_the_scope_of_the_run(self) -> Snapshot:
+        """Every ARN a call carries is of the source's partition, account and Region,
+        but for a call not made because it is not; that one says so truly."""
+        scope = Scope(self.source.partition, self.source.region, self.source.account)
+        for call in self.calls:
+            result = call.result
+            if isinstance(result, NotMade) and result.reason == "parameter_refused":
+                continue
+            refused = scope.refusal(call.spec, call.parameters)
+            expected = result.reason if isinstance(result, NotMade) else None
+            if expected in SCOPE_REFUSALS or refused is not None:
+                if refused != expected:
+                    raise ValueError(
+                        f"{call.service} {call.operation}: an ARN a call carries is "
+                        "not of the account, Region and partition of the snapshot"
+                        if expected is None
+                        else f"{call.service} {call.operation}: a call not made for its "
+                        "scope carries no ARN of that scope"
+                    )
+        return self
+
     @property
     def complete(self) -> bool:
-        """True when every call is ``ok`` or ``absent``: nothing is left unknown. A call
-        that was ``not_made`` leaves what it would have read unknown."""
-        return all(isinstance(call.result, (Ok, Absent)) for call in self.calls)
+        """True when every call is ``ok`` or ``absent`` and no page withholds a value the
+        analysis needs (``Call.needed_withheld``). A call that was ``not_made`` leaves what
+        it would have read unknown."""
+        return all(
+            isinstance(call.result, (Ok, Absent)) and not call.needed_withheld
+            for call in self.calls
+        )
 
 
 def page_from_answer(spec: OperationSpec, answer: Mapping[str, object]) -> Page:

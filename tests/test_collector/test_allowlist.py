@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping
 from typing import Any
 
 import pytest
@@ -20,16 +22,19 @@ from threatcode.agentcore.collector.allowlist import (
     DENIED_CODES,
     IAM_PREFIX,
     KEPT_SENSITIVE,
+    NAMES_NEVER_KEPT,
     RESOURCE_NAMES,
     SECRET_BEARING,
     THROTTLING_CODES,
     AllowlistError,
+    Arn,
     Fixed,
     Keep,
     LeafKind,
     Matching,
     PageSize,
     PageToken,
+    Scope,
     compile_keep,
     leaf_paths,
     spec_for,
@@ -193,11 +198,60 @@ class TestTable:
                 assert not any(last.endswith(word) or last == word for word in not_names), path
                 assert not last.lower().endswith("rolearn"), path
 
-    def test_every_operation_that_lists_or_gets_a_resource_names_it(self) -> None:
+    def test_every_operation_that_lists_or_gets_a_resource_names_it_or_says_why_not(
+        self,
+    ) -> None:
+        assert not set(RESOURCE_NAMES) & set(NAMES_NEVER_KEPT)
         for spec in SPECS:
             ids = [p for p, leaf in leaf_paths(spec.tree) if leaf.kind is LeafKind.ARN]
             if spec.operation.startswith(("List", "Describe")) and ids:
-                assert spec.key in RESOURCE_NAMES, spec.key
+                assert spec.key in RESOURCE_NAMES or spec.key in NAMES_NEVER_KEPT, spec.key
+        assert all(reason for reason in NAMES_NEVER_KEPT.values())
+
+    # What each operation of RESOURCE_NAMES collects, as the capability catalog names it
+    OWN_KIND: Mapping[tuple[str, str], str] = {
+        ("bedrock-agentcore-control", "ListCodeInterpreters"): "code_interpreter",
+        ("bedrock-agentcore-control", "GetCodeInterpreter"): "code_interpreter",
+        ("bedrock-agentcore-control", "ListBrowsers"): "browser",
+        ("bedrock-agentcore-control", "GetBrowser"): "browser",
+        ("bedrock-agentcore-control", "ListMemories"): "memory",
+        ("bedrock-agentcore-control", "GetMemory"): "memory",
+        ("bedrock-agentcore-control", "ListPolicyEngines"): "policy_engine",
+        ("bedrock-agentcore-control", "GetPolicyEngine"): "policy_engine",
+        ("bedrock-agentcore-control", "ListPolicies"): "policy",
+        ("bedrock-agentcore-control", "ListWorkloadIdentities"): "workload_identity",
+        ("bedrock-agentcore-control", "ListOauth2CredentialProviders"): (
+            "oauth2_credential_provider"
+        ),
+        ("bedrock-agentcore-control", "ListApiKeyCredentialProviders"): (
+            "api_key_credential_provider"
+        ),
+        ("secretsmanager", "ListSecrets"): "aws_secretsmanager_secret",
+        ("ecr", "DescribeRepositories"): "aws_ecr_repository",
+        ("s3", "ListBuckets"): "aws_s3_bucket",
+        ("dynamodb", "ListTables"): "aws_dynamodb_table",
+        ("lambda", "GetFunctionConfiguration"): "aws_lambda_function",
+    }
+
+    def test_only_kinds_an_agent_can_own_make_an_environment_value_kept(self) -> None:
+        """Review U-4: the kinds of the catalog's targets, without the kinds that are never
+        another agent's own and without IAM roles."""
+        from threatcode.agentcore import capabilities
+        from threatcode.agentcore.access import NOT_OWNED_KINDS
+
+        ownable = (
+            {
+                target.kind.value if target.kind is not None else target.terraform_type
+                for capability in capabilities.CAPABILITIES
+                for target in capability.targets
+            }
+            - set(NOT_OWNED_KINDS)
+            - {"aws_iam_role", ""}
+        )
+        assert set(RESOURCE_NAMES) == set(self.OWN_KIND)
+        assert set(self.OWN_KIND.values()) <= ownable
+        # Every ownable kind the collector reads makes a value kept
+        assert ownable - set(self.OWN_KIND.values()) == set()
 
     def test_a_resource_name_that_is_no_kept_name_is_refused(
         self, monkeypatch: pytest.MonkeyPatch
@@ -506,3 +560,87 @@ class TestDrift:
                     action = snapshots.iam_action(f"bedrock-agentcore:{operation}")
                     assert action is not None
                     assert "IsDataPlane" not in action.annotations
+
+
+class TestScope:
+    """One account and one Region per run (review U-1)."""
+
+    SCOPE = Scope(partition="aws", region="us-east-1", account="123456789012")
+
+    def test_every_parameter_that_can_hold_an_arn_is_an_arn_rule(self) -> None:
+        arnlike = (
+            "arn:aws:lambda:us-east-1:123456789012:function:f",
+            "arn:aws:iam::aws:policy/ReadOnlyAccess",
+            "arn:",
+        )
+        for spec in SPECS:
+            for name, rule in spec.parameters.items():
+                if isinstance(rule, Arn):
+                    assert rule.pattern.startswith("arn:"), (spec.key, name)
+                elif isinstance(rule, Matching):
+                    assert not rule.pattern.startswith("arn"), (spec.key, name)
+                    for text in arnlike:
+                        assert re.fullmatch(rule.pattern, text) is None, (spec.key, name)
+
+    @pytest.mark.parametrize(
+        ("service", "operation", "parameters", "refused"),
+        [
+            (
+                "lambda",
+                "GetFunctionConfiguration",
+                {"FunctionName": "arn:aws:lambda:us-east-1:123456789012:function:f"},
+                None,
+            ),
+            (
+                "lambda",
+                "GetFunctionConfiguration",
+                {"FunctionName": "arn:aws:lambda:us-east-1:999988887777:function:f"},
+                "another_account",
+            ),
+            (
+                "lambda",
+                "GetFunctionConfiguration",
+                {"FunctionName": "arn:aws:lambda:us-west-2:123456789012:function:f"},
+                "another_region",
+            ),
+            (
+                "lambda",
+                "GetFunctionConfiguration",
+                {"FunctionName": "arn:aws-cn:lambda:us-east-1:123456789012:function:f"},
+                "another_partition",
+            ),
+            ("iam", "GetPolicy", {"PolicyArn": "arn:aws:iam::aws:policy/ReadOnlyAccess"}, None),
+            (
+                "iam",
+                "GetPolicy",
+                {"PolicyArn": "arn:aws-us-gov:iam::aws:policy/ReadOnlyAccess"},
+                "another_partition",
+            ),
+            (
+                "dynamodb",
+                "GetResourcePolicy",
+                {"ResourceArn": "arn:aws:dynamodb:us-east-1:123456789012:table/t1x"},
+                None,
+            ),
+            (
+                "dynamodb",
+                "GetResourcePolicy",
+                {"ResourceArn": "arn:aws:dynamodb:eu-west-1:123456789012:table/t1x"},
+                "another_region",
+            ),
+            ("s3", "GetBucketPolicy", {"Bucket": "any-bucket"}, None),
+        ],
+    )
+    def test_the_scope_refuses_an_arn_of_another_partition_account_or_region(
+        self, service: str, operation: str, parameters: dict[str, str], refused: str | None
+    ) -> None:
+        spec = spec_for(service, operation)
+        spec.check_parameters(parameters)
+        assert self.SCOPE.refusal(spec, parameters) == refused
+
+    def test_an_aws_managed_policy_names_the_account_aws_only(self) -> None:
+        rule = spec_for("iam", "GetPolicy").parameters["PolicyArn"]
+        assert isinstance(rule, Arn) and rule.owner == "aws"
+        assert self.SCOPE.arn_refusal(rule, "arn:aws:iam::123456789012:policy/p") == (
+            "another_account"
+        )

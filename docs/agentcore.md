@@ -698,6 +698,17 @@ It makes read calls from a fixed list and no other call: a guard on each client 
 - The AgentCore control plane: the list and get calls of runtimes (the versions an endpoint serves), runtime endpoints, harnesses, gateways and their targets, custom code interpreters and browsers, memories, policy engines and their policies, workload identities and the two kinds of credential provider, and the resource policies of runtimes, endpoints and gateways.
 - The targets an agent can reach: the secrets of Secrets Manager, the repositories of Amazon ECR, the buckets of Amazon S3 and the tables of DynamoDB, each with its resource policy, and the configuration of each Lambda function a gateway target calls.
 
+Every call stays in one account and one Region: the account of the profile's credentials, as `GetCallerIdentity` answers it, and the Region of `--region`.
+The one exception is the policy of a bucket of another Region of the same account, which S3 lists with the others and which is read from that Region's own endpoint, so that no redirect is followed.
+Before a request is signed, the guard checks every parameter that holds an ARN, and an ARN the collector builds from a name: its partition, its account and, where the ARN has one, its Region must be the run's.
+A call that would name another account, Region or partition is not made, and the snapshot records it with the reason; a gateway target that calls a Lambda function of another account is then scanned with that function as a target outside the input, and the gap says why.
+The guard is the control here, not the IAM policy: the policy cannot say for every action which account a resource must be in.
+
+The policy allows `lambda:GetFunctionConfiguration` on `*`.
+That lets the identity read the configuration of every function of the account, environment variables included, and not only of the functions the collector asks for.
+The collector asks only for the functions that a gateway target names, and drops their environment values in memory as described below.
+If you do not want the identity to hold that action, remove it from the policy: each such function is then a gap, and the run ends as incomplete, not with an error.
+
 ### What it never reads
 
 - Secret values and tokens: `GetSecretValue`, `GetResourceApiKey`, `GetResourceOauth2Token`, `GetResourcePaymentToken` and the `GetWorkloadAccessToken` calls.
@@ -711,10 +722,15 @@ It makes read calls from a fixed list and no other call: a guard on each client 
 Each answer is cut down in memory, before anything is written, logged or put into an error message, to the fields on the keep-list of its operation; a field that is not on the list is never copied, so a field a newer AWS SDK adds is dropped too.
 Descriptions, prompts, tool schemas, URLs and headers are dropped.
 
-Of an environment map, the snapshot keeps the name of every variable and the value of a variable only when it equals exactly the name, the id or the ARN of a resource the same run collected.
-Such a value is no secret, because the snapshot holds that name already, and the analysis needs it: it is how an agent's configuration names its own memory, so that the memory's reach is listed as the agent's own and not reported as a path.
+Of an environment map, the snapshot keeps the name of every variable and the value of a variable only when it equals exactly the name, the id or the ARN of a resource the same run collected, and only of a resource of a kind the analysis can take as an agent's own: a memory, a code interpreter, a browser, a policy engine or policy, a workload identity, a credential provider, a secret, a repository, a bucket, a table or a Lambda function.
+The analysis needs such a value: it is how an agent's configuration names its own memory, so that the memory's reach is listed as the agent's own and not reported as a path.
+The name of a role, of an IAM policy, of a runtime, an endpoint, a harness, a gateway or a gateway target never makes a value kept, since the analysis never takes one of them as an agent's own.
 The comparison is made through keyed digests with a key that is new for each run, so no other value outlives the call that returned it.
 Every other value is written as withheld, and the scan reads it as unknown: never as absent, and never as a literal secret.
+
+A value that is kept discloses that the variable holds that resource's name, id or ARN.
+A secret that happens to equal one is written.
+Someone who can create a resource in the account and later read a snapshot can so learn whether a value equals the name they chose.
 
 ### What else the snapshot holds
 
@@ -731,15 +747,42 @@ A path inside a git work tree is refused unless `--allow-inside-git` is given.
 
 ### Credentials
 
-`--profile` is required and `default` is refused.
-The collector reads only `~/.aws/config` and `~/.aws/credentials` and ignores configured endpoint URLs.
-Credentials from environment variables, a container or the instance are never used, and a profile whose chain takes them from there is refused.
-botocore's own clients for resolving the profile (an assumed role, SSO) are the only other traffic.
+`--profile` is required, and the profile given on the command line may not be `default`.
+A profile chain may name `default` as its `source_profile`, because that is what you wrote.
+The collector takes the profile from `~/.aws/config` and `~/.aws/credentials`, whatever `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE` or `AWS_PROFILE` say, and ignores configured endpoint URLs.
+A config file that cannot be parsed is refused with exit code 2.
+Resolving the profile's credentials reads more files when the profile asks for them, as every AWS tool does: the token cache of IAM Identity Center (`~/.aws/sso/cache`, which botocore also writes when it refreshes a token), the cache of `aws login` (`~/.aws/login/cache`, or the directory `AWS_LOGIN_CACHE_DIRECTORY` names), the token file a `web_identity_token_file` in the profile names, a CA bundle, and the output of a `credential_process` program.
+
+| Source of credentials | Used |
+|---|---|
+| Keys in the profile (`~/.aws/credentials` or `~/.aws/config`) | Yes |
+| A role with a `source_profile` | Yes |
+| IAM Identity Center (SSO) | Yes |
+| `aws login` | Yes |
+| `credential_process` | Yes: it runs the program the profile names |
+| Web identity named in the profile (`role_arn` with `web_identity_token_file`) | Yes |
+| Credentials in the environment (`AWS_ACCESS_KEY_ID` and the rest) | No |
+| The container credentials provider | No |
+| The instance metadata service | No |
+| Web identity from the environment (`AWS_WEB_IDENTITY_TOKEN_FILE`) | No |
+| A `credential_source` anywhere in the profile's chain | No: it reads one of the sources above |
+
+A `credential_process` runs the program the profile names, as every AWS tool does.
+No text that comes from resolving credentials is shown: not what that program prints, not botocore's messages, not the files.
+A failure is named by fixed words and the class of the error only, because such text can hold a token.
+botocore's own clients for resolving the profile (an assumed role, IAM Identity Center) are the only other traffic.
+
+The settings of the machine that every AWS tool honours are honoured here too: a proxy (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY`, in either case, or where the environment names none, the system's proxy settings, which on macOS come from the network configuration) and a CA bundle (`AWS_CA_BUNDLE`, `REQUESTS_CA_BUNDLE` or `ca_bundle` in the profile).
+When one is set, the command says so in one line before the first request, by name only and never by value, since a proxy URL can hold a password.
 
 ### What a gap means
 
 A read that was denied, throttled, failed or cut short at its cap, and a read the collector decided not to make, is recorded as such in the snapshot.
-A read is not made when what it would carry cannot be sent safely, for example a bucket whose Region botocore does not know or whose legacy name the call may not carry; that leaves that one bucket's policy unknown, and the run goes on.
+A read is not made when what it would carry cannot be sent safely, for example a bucket whose Region botocore does not know or whose legacy name the call may not carry, or a function of another account or Region; that leaves that one answer unknown, and the run goes on.
+The same holds for an answer that AWS gives as a redirect to another endpoint, such as an S3 bucket that moved: the guard refuses the request that would follow it before it is sent, and nothing of that answer is kept.
+A value that the analysis needs and that AWS answered in a form the collector does not keep is withheld, and that too makes the snapshot incomplete: a policy document or a trust policy that is no JSON document, a Cedar statement, the name or ARN of a role or of an attached policy, a permissions boundary, the default version of a customer managed policy, the role an agent or a target runs as, and the name or id by which a listing names a resource.
+The scan lists each as not collected, says what it is and that its form was refused, and never explains it as a value a plan leaves to apply.
+Any other withheld value, such as an environment value or a setting of an unknown form, stays unknown at its place.
 `threatcode agentcore snapshot` then ends with exit code 3 and names each such call on stderr.
 A scan of the snapshot lists what it does not hold as not evaluated, with the reason `not_collected`, and ends with exit code 3 as well.
 Nothing that was not read is reported as absent: a role whose policies were not read allows what is unknown, not nothing.
@@ -747,9 +790,13 @@ A snapshot in which every listing was denied holds no resource, because nothing 
 Its scan is incomplete like any other: it lists every read that did not return its answer, reports no finding, and ends with exit code 3.
 Only a snapshot in which every read was answered and none named a resource is refused as holding nothing to analyze, as an empty template is.
 
+One scan takes at most 10,000 resources.
+A snapshot of a larger account is scanned all the same: the agents, the roles they run as and the policies those roles attach come first, then every resource a collected policy names by its ARN, then the rest in a stable order, up to 9,000.
+Each kind of resource that was left out is listed as not collected with the counts, and the scan ends with exit code 3.
+
 ### Limits of the collector
 
-- One account, the profile's, and one Region per run.
+- One account, the profile's, and one Region per run; the guard refuses every other one.
 - No tags, so a condition on tags stays conditional.
 - No KMS key policies.
 - Nothing behind a service's own actions: what an agent's code, tools or memory contents do is outside the snapshot, as it is outside a template.

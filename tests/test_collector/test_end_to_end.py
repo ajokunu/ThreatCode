@@ -120,8 +120,8 @@ class Answers:
         botocore = require_botocore()
         stub = importlib.import_module("botocore.stub")
 
-        def stubbed(session: Any, service: str, region: str, extra: Any) -> Any:
-            client = original(session, service, region, extra)
+        def stubbed(session: Any, service: str, region: str, extra: Any, scope_of: Any) -> Any:
+            client = original(session, service, region, extra, scope_of)
             transport = Transport()
             client._endpoint.http_session = transport
             self.transports.append(transport)

@@ -57,6 +57,7 @@ from threatcode.agentcore.collector.allowlist import (
     ListOf,
     Node,
     OperationSpec,
+    Scope,
     Struct,
 )
 from threatcode.agentcore.collector.snapshot import (
@@ -72,6 +73,7 @@ from threatcode.agentcore.collector.snapshot import (
     Truncated,
 )
 from threatcode.exceptions import ThreatCodeError
+from threatcode.ir.graph import MAX_NODES
 from threatcode.ir.values import Gap
 
 __all__ = [
@@ -581,6 +583,9 @@ class _Instance:
     address: str = ""
     reads: dict[str, object] = field(default_factory=dict)
     """The references of ``configuration``, by attribute, as the plan writes them."""
+    owner: _Instance | None = None
+    """For the policy of a repository or a table: the resource it belongs to, with which
+    it is kept or left out (``_Converter.within_budget``)."""
 
 
 @dataclass(frozen=True)
@@ -596,17 +601,33 @@ class _Link:
     """The node read, when it is known; else the one node of the type that holds the text."""
 
 
+WITHHELD: Final = (
+    "AWS answered a value that did not fit the form the collector keeps, so it was withheld"
+)
+"""Why a value the analysis needs is not in the snapshot when redaction withheld it."""
+
+
+@dataclass(frozen=True)
+class WithheldValue:
+    """A value the analysis needs that redaction withheld: unknown at ``path`` of the
+    instance at ``address``, with a not-collected gap that says ``what`` it is.
+
+    ``threatcode.parsers.agentcore_snapshot`` gives the unknown value the reason that
+    the input did not have the documented shape, so that no report explains it with the
+    wording of a plan ("known only after apply")."""
+
+    address: str
+    path: tuple[str | int, ...]
+    what: str
+
+
 @dataclass(frozen=True)
 class Converted:
-    """The plan of a snapshot and what it could not show."""
+    """The plan of a snapshot, what it could not show, and the values withheld."""
 
     plan: dict[str, object]
     gaps: tuple[Gap, ...]
-
-    @property
-    def plan_has_resources(self) -> bool:
-        changes = self.plan.get("resource_changes")
-        return isinstance(changes, list) and bool(changes)
+    withheld: tuple[WithheldValue, ...] = ()
 
 
 _NAME = re.compile(r"[^A-Za-z0-9_]")
@@ -678,11 +699,22 @@ def _because(call: Call | None, spec: OperationSpec) -> str:
 
 
 _REFUSED: Final = "parameter_refused"
+_OUTSIDE: Final = (
+    "an ARN it would carry names another {what} than the run's, and the collector reads "
+    "one account and one Region per run"
+)
 _NOT_MADE: Final[Mapping[str, str]] = MappingProxyType(
     {
         "region_unknown": "the Region it must be sent to is not one botocore knows",
         "region_of_another_partition": "the Region it must be sent to is of another partition",
         "parameter_refused": "a value it would carry is not one the allowlist lets it send",
+        "another_partition": _OUTSIDE.format(what="partition"),
+        "another_account": _OUTSIDE.format(what="account"),
+        "another_region": _OUTSIDE.format(what="Region"),
+        "follow_up_refused": (
+            "AWS answered with a redirect, or botocore would have followed the answer "
+            "with a request, that the collector's guard does not send"
+        ),
     }
 )
 
@@ -709,6 +741,7 @@ class _Converter:
         self.gaps: list[Gap] = []
         self.role_arns: dict[str, None] = {}
         """Every role ARN a collected resource names, in the order first named."""
+        self.withheld: list[WithheldValue] = []
 
     # -- calls --------------------------------------------------------------------------
 
@@ -784,6 +817,26 @@ class _Converter:
     def not_collected(self, subject: str, what: str, because: str) -> None:
         self.gaps.append(Gap.resource_not_collected(subject, what, because))
 
+    def refused(
+        self, instance: _Instance, path: Sequence[str | int], what: str, *, role: bool = False
+    ) -> None:
+        """A value the analysis needs was withheld: a not-collected gap of the first class
+        (of the role's policies for an IAM role), and the value marked as withheld."""
+        if role:
+            self.gaps.append(Gap.role_policies_not_collected(instance.address, what, WITHHELD))
+        else:
+            self.not_collected(instance.address, what, WITHHELD)
+        self.withheld.append(WithheldValue(instance.address, tuple(path), what))
+
+    def role_named(
+        self, instance: _Instance, got: _View, name: str, attribute: str, what: str
+    ) -> None:
+        """The execution role an entry or a target names, by its ARN."""
+        instance.values[attribute] = got.text(name)
+        self.name_role(instance.values[attribute])
+        if got.is_withheld(name):
+            self.refused(instance, (attribute,), what)
+
     def name_role(self, arn: object) -> None:
         if isinstance(arn, str):
             self.role_arns.setdefault(arn, None)
@@ -791,6 +844,10 @@ class _Converter:
     @property
     def partition(self) -> str:
         return self.source.partition
+
+    @property
+    def scope(self) -> Scope:
+        return Scope(self.source.partition, self.source.region, self.source.account)
 
     @property
     def account(self) -> str:
@@ -824,7 +881,81 @@ class _Converter:
         self.tables(roots[("dynamodb", "ListTables")])
         self.lambda_functions()
         self.iam(roots[("iam", "GetAccountAuthorizationDetails")])
-        return Converted(self.plan(), tuple(self.gaps))
+        self.within_budget(NODE_BUDGET)
+        return Converted(self.plan(), tuple(self.gaps), tuple(self.withheld))
+
+    def within_budget(self, budget: int) -> None:
+        """Leave out what one scan cannot take, with one gap per kind for it (review U-6).
+
+        The graph of a scan holds at most ``ir.graph.MAX_NODES`` nodes, and each instance
+        is one. When the snapshot holds more than ``budget`` instances, the converter keeps
+        first the agents (every AgentCore resource), the roles they name and the policies
+        those roles attach, then every resource a collected policy names by text (its
+        ARN, or a path under it), then the rest in a stable order (type, then address),
+        each resource with its policy. Each kind it leaves out is a not-collected gap with
+        the counts, so the scan ends as incomplete.
+        """
+        units: list[list[_Instance]] = []
+        by_owner: dict[int, list[_Instance]] = {}
+        for instance in self.instances:
+            if instance.owner is not None:
+                by_owner.setdefault(id(instance.owner), []).append(instance)
+        for instance in self.instances:
+            if instance.owner is None:
+                units.append([instance, *by_owner.get(id(instance), [])])
+        if sum(len(unit) for unit in units) <= budget:
+            return
+        roles = {arn for unit in units for i in unit if _is_agentcore(i) for arn in _named_roles(i)}
+        attached = {
+            arn
+            for unit in units
+            for i in unit
+            if i.type == "aws_iam_role" and i.values.get("arn") in roles
+            for arn in _texts(i.values.get("managed_policy_arns"))
+        }
+        named = _policy_texts(self.instances)
+
+        def rank(unit: list[_Instance]) -> tuple[int, str, str]:
+            head = unit[0]
+            arn = head.values.get("arn") or head.values.get("agent_runtime_arn")
+            if _is_agentcore(head) or (head.type == "aws_iam_role" and arn in roles):
+                tier = 0
+            elif head.type == "aws_iam_policy" and arn in attached:
+                tier = 0
+            elif _named_by(head, named):
+                tier = 1
+            else:
+                tier = 2
+            return (tier, head.type, head.address)
+
+        kept: list[_Instance] = []
+        left: dict[str, int] = {}
+        for unit in sorted(units, key=rank):
+            if len(kept) + len(unit) <= budget:
+                kept.extend(unit)
+            else:
+                for instance in unit:
+                    left[instance.type] = left.get(instance.type, 0) + 1
+        totals: dict[str, int] = {}
+        for instance in self.instances:
+            totals[instance.type] = totals.get(instance.type, 0) + 1
+        addresses = {instance.address for instance in kept}
+        order = {id(instance): index for index, instance in enumerate(self.instances)}
+        self.instances = sorted(kept, key=lambda instance: order[id(instance)])
+        self.links = [link for link in self.links if link.source.address in addresses]
+        # A gap about an instance left out goes with it: the gap of its kind says more
+        self.gaps = [
+            gap for gap in self.gaps if _about(gap) in addresses or not _is_address(_about(gap))
+        ]
+        self.withheld = [value for value in self.withheld if value.address in addresses]
+        for kind, count in sorted(left.items()):
+            self.not_collected(
+                f"the {kind} resources of the snapshot ({self.region})",
+                f"a part of its {totals[kind]} {kind} resources ({count} left out)",
+                f"the snapshot holds more resources than one scan takes ({budget}); these "
+                "were left out, after the agents, their roles and what a collected policy "
+                "names, in a stable order",
+            )
 
     def plan(self) -> dict[str, object]:
         by_text: dict[tuple[str, str, str], list[_Instance]] = {}
@@ -919,6 +1050,8 @@ class _Converter:
         nothing that can be written: it is a gap about the list, never left out quietly.
         """
         items: list[tuple[str, _View]] = []
+        if any(view.is_withheld(name) for view in self.views(listed)):
+            self.not_collected(f"{label} ({self.region})", f"the list of {label}", WITHHELD)
         unnamed = 0
         for item in self.listed(listed, name):
             found = [item.text(part) for part in identifiers] if item is not None else []
@@ -930,7 +1063,7 @@ class _Converter:
             self.not_collected(
                 f"{label} ({self.region})",
                 f"the identifiers of {unnamed} of {label}",
-                "they did not fit the kept form and were withheld",
+                WITHHELD,
             )
         return [view for _, view in sorted(items, key=lambda entry: entry[0])]
 
@@ -956,8 +1089,13 @@ class _Converter:
             values = instance.values
             values["name"] = got.text("name")
             values["encryption_key_arn"] = got.text("encryptionKeyArn")
-            values["memory_execution_role_arn"] = got.text("memoryExecutionRoleArn")
-            self.name_role(values["memory_execution_role_arn"])
+            self.role_named(
+                instance,
+                got,
+                "memoryExecutionRoleArn",
+                "memory_execution_role_arn",
+                "the role the memory runs as",
+            )
 
     def _sandbox(
         self,
@@ -989,9 +1127,13 @@ class _Converter:
                     instance.address, f"the configuration of the {what}", _reason(answer)
                 )
                 continue
-            role = got.text("executionRoleArn")
-            instance.values["execution_role_arn"] = role
-            self.name_role(role)
+            self.role_named(
+                instance,
+                got,
+                "executionRoleArn",
+                "execution_role_arn",
+                f"the role the {what} runs as",
+            )
             network = got.child("networkConfiguration")
             instance.values["network_configuration"] = (
                 [{"network_mode": network.text("networkMode"), "vpc_config": UNKNOWN}]
@@ -1052,12 +1194,16 @@ class _Converter:
                 self.not_collected(
                     engine.address, "the list of the policies of the engine", policies.because
                 )
+            if any(view.is_withheld("policies") for view in self.views(policies)):
+                self.not_collected(
+                    engine.address, "the list of the policies of the engine", WITHHELD
+                )
             for policy in self.listed(policies, "policies"):
-                if policy is None:
+                if policy is None or not isinstance(policy.text("policyId"), str):
                     self.not_collected(
                         engine.address,
                         "a policy of the engine",
-                        "its identifiers did not fit the kept form and were withheld",
+                        WITHHELD,
                     )
                     continue
                 self.policy(engine_id, policy)
@@ -1068,12 +1214,9 @@ class _Converter:
             raise ConvertError("a kept policy has no id")
         definition = policy.child("definition")
         statement: object = UNKNOWN
-        if definition is not None:
-            cedar = definition.child("cedar")
-            if cedar is not None and definition.child("policy") is None:
-                statement = (
-                    cedar.text("statement") if cedar.text("statement") is not None else UNKNOWN
-                )
+        cedar = definition.child("cedar") if definition is not None else None
+        if definition is not None and cedar is not None and definition.child("policy") is None:
+            statement = cedar.text("statement") if cedar.text("statement") is not None else UNKNOWN
         instance = self.add(
             "aws_bedrockagentcore_policy",
             policy_id,
@@ -1090,6 +1233,20 @@ class _Converter:
             "aws_bedrockagentcore_policy_engine",
             "policy_engine_id",
         )
+        other = definition.child("policy") if definition is not None else None
+        if (
+            policy.is_withheld("definition")
+            or (
+                definition is not None
+                and (definition.is_withheld("cedar") or definition.is_withheld("policy"))
+            )
+            or any(part is not None and part.is_withheld("statement") for part in (cedar, other))
+        ):
+            self.refused(
+                instance,
+                ("definition", 0, "cedar", 0, "statement"),
+                "the Cedar statement of the policy",
+            )
 
     def runtimes(self, listed: _Answer) -> None:
         for item in self._identity(
@@ -1111,10 +1268,14 @@ class _Converter:
             served: dict[str, None] = {}
             endpoint_views: list[_View] = []
             withheld_endpoints = 0
+            if any(view.is_withheld("runtimeEndpoints") for view in self.views(endpoints)):
+                withheld_endpoints += 1
             for endpoint in self.listed(endpoints, "runtimeEndpoints"):
                 if endpoint is None:
                     withheld_endpoints += 1
                     continue
+                if endpoint.is_withheld("liveVersion") or endpoint.is_withheld("targetVersion"):
+                    withheld_endpoints += 1
                 endpoint_views.append(endpoint)
                 for field_name in ("liveVersion", "targetVersion"):
                     version = endpoint.text(field_name)
@@ -1165,8 +1326,8 @@ class _Converter:
             if withheld_endpoints:
                 self.not_collected(
                     subject.address if subject else f"the runtime {name}",
-                    f"the identifiers of {withheld_endpoints} endpoints of the runtime",
-                    "they did not fit the kept form and were withheld",
+                    f"what {withheld_endpoints} endpoints of the runtime are and serve",
+                    WITHHELD,
                 )
             if not endpoints.complete:
                 self.not_collected(
@@ -1182,8 +1343,7 @@ class _Converter:
 
     def runtime_configuration(self, instance: _Instance, got: _View, spec: OperationSpec) -> None:
         values = instance.values
-        values["role_arn"] = got.text("roleArn")
-        self.name_role(values["role_arn"])
+        self.role_named(instance, got, "roleArn", "role_arn", "the role the runtime runs as")
         network = got.child("networkConfiguration")
         values["network_configuration"] = (
             [{"network_mode": network.text("networkMode"), "network_mode_config": UNKNOWN}]
@@ -1276,12 +1436,10 @@ class _Converter:
             "aws_bedrockagentcore_resource_policy", key, {"resource_arn": arn, "policy": policy}
         )
         self.link(instance, ("resource_arn",), target_type, target_attribute)
-        if policy is UNKNOWN:
-            self.not_collected(
-                instance.address,
-                "the resource policy",
-                answer.because or "the kept policy document was withheld",
-            )
+        if answer.ok and got is not None and got.is_withheld("policy"):
+            self.refused(instance, ("policy",), "the resource policy")
+        elif policy is UNKNOWN:
+            self.not_collected(instance.address, "the resource policy", _reason(answer))
 
     def harnesses(self, listed: _Answer) -> None:
         spec = ALLOWLIST[(_AC, "GetHarness")]
@@ -1308,8 +1466,13 @@ class _Converter:
                 )
                 continue
             values = instance.values
-            values["execution_role_arn"] = got.text("executionRoleArn")
-            self.name_role(values["execution_role_arn"])
+            self.role_named(
+                instance,
+                got,
+                "executionRoleArn",
+                "execution_role_arn",
+                "the role the harness runs as",
+            )
             values["authorizer_configuration"] = _authorizer(got)
             environment = got.child("environment")
             runtime = environment.child("agentCoreRuntimeEnvironment") if environment else None
@@ -1392,20 +1555,18 @@ class _Converter:
                 key=lambda view: str(view.text("targetId")),
             ):
                 self.gateway_target(gateway, name, gateway_id, target)
-            if any(view is None for view in self.listed(targets, "items")):
-                self.not_collected(
-                    gateway.address,
-                    "a target of the gateway",
-                    "its identifiers did not fit the kept form and were withheld",
-                )
+            if any(
+                view is None or not isinstance(view.text("targetId"), str)
+                for view in self.listed(targets, "items")
+            ) or any(view.is_withheld("items") for view in self.views(targets)):
+                self.not_collected(gateway.address, "a target of the gateway", WITHHELD)
 
     def gateway_configuration(self, gateway: _Instance, got: _View) -> None:
         values = gateway.values
         arn = got.text("gatewayArn")
         if isinstance(arn, str):
             values["gateway_arn"] = arn
-        values["role_arn"] = got.text("roleArn")
-        self.name_role(values["role_arn"])
+        self.role_named(gateway, got, "roleArn", "role_arn", "the role the gateway runs as")
         for name, tf in (
             ("authorizerType", "authorizer_type"),
             ("protocolType", "protocol_type"),
@@ -1535,11 +1696,11 @@ class _Converter:
                     "policy": policy,
                 },
             )
-            if policy is UNKNOWN:
+            if answer.ok and got is not None and got.is_withheld("ResourcePolicy"):
+                self.refused(instance, ("policy",), "the resource policy of the secret")
+            elif policy is UNKNOWN:
                 self.not_collected(
-                    instance.address,
-                    "the resource policy of the secret",
-                    answer.because or "the kept policy document was withheld",
+                    instance.address, "the resource policy of the secret", _reason(answer)
                 )
 
     def repositories(self, listed: _Answer) -> None:
@@ -1564,16 +1725,17 @@ class _Converter:
             policy = _document(got.value("policyText")) if answer.ok and got else UNKNOWN
             if policy is None:
                 continue
-            self.add(
+            holder = self.add(
                 "aws_ecr_repository_policy",
                 name,
                 {"repository": name, "id": name, "registry_id": self.account, "policy": policy},
             )
-            if policy is UNKNOWN:
+            holder.owner = repository
+            if answer.ok and got is not None and got.is_withheld("policyText"):
+                self.refused(holder, ("policy",), "the policy of the repository")
+            elif policy is UNKNOWN:
                 self.not_collected(
-                    repository.address,
-                    "the policy of the repository",
-                    answer.because or "the kept policy document was withheld",
+                    repository.address, "the policy of the repository", _reason(answer)
                 )
 
     def buckets(self, listed: _Answer) -> None:
@@ -1597,17 +1759,32 @@ class _Converter:
                     "policy": policy,
                 },
             )
-            if policy is UNKNOWN:
-                self.not_collected(
-                    instance.address,
-                    "the policy of the bucket",
-                    answer.because or "the kept policy document was withheld",
-                )
+            if answer.ok and got is not None and got.is_withheld("Policy"):
+                self.refused(instance, ("policy",), "the policy of the bucket")
+            elif policy is UNKNOWN:
+                self.not_collected(instance.address, "the policy of the bucket", _reason(answer))
 
     def tables(self, listed: _Answer) -> None:
         names: list[str] = []
+        unnamed = 0
         for view in self.views(listed):
-            names.extend(name for name in view.texts("TableNames") if isinstance(name, str))
+            if view.is_withheld("TableNames"):
+                self.not_collected(
+                    f"the tables of the Region ({self.region})",
+                    "the list of the tables of the Region",
+                    WITHHELD,
+                )
+            for name in view.texts("TableNames"):
+                if isinstance(name, str):
+                    names.append(name)
+                else:
+                    unnamed += 1
+        if unnamed:
+            self.not_collected(
+                f"the tables of the Region ({self.region})",
+                f"the names of {unnamed} of the tables of the Region",
+                WITHHELD,
+            )
         for name in sorted(names):
             arn = self._arn("dynamodb", f"table/{name}")
             table = self.add("aws_dynamodb_table", name, {"name": name, "id": name, "arn": arn})
@@ -1618,16 +1795,17 @@ class _Converter:
             policy = _document(got.value("Policy")) if answer.ok and got else UNKNOWN
             if policy is None:
                 continue
-            self.add(
+            holder = self.add(
                 "aws_dynamodb_resource_policy",
                 name,
                 {"resource_arn": arn, "id": arn, "policy": policy},
             )
-            if policy is UNKNOWN:
+            holder.owner = table
+            if answer.ok and got is not None and got.is_withheld("Policy"):
+                self.refused(holder, ("policy",), "the resource policy of the table")
+            elif policy is UNKNOWN:
                 self.not_collected(
-                    table.address,
-                    "the resource policy of the table",
-                    answer.because or "the kept policy document was withheld",
+                    table.address, "the resource policy of the table", _reason(answer)
                 )
 
     def lambda_functions(self) -> None:
@@ -1645,11 +1823,21 @@ class _Converter:
             try:
                 spec.check_parameters({"FunctionName": found})
             except AllowlistError:
-                # Not a function ARN of this Region and account: nothing the collector reads
+                # Not a function ARN the collector may send: nothing it reads
                 self.not_collected(
                     instance.address,
                     "the Lambda function the target calls",
                     "its ARN is not one of a function the collector reads",
+                )
+                continue
+            refused = self.scope.refusal(spec, {"FunctionName": found})
+            if refused is not None:
+                # A function of another account, Region or partition: never read, so
+                # it stays a target outside the input, and the gap says why
+                self.not_collected(
+                    instance.address,
+                    "the Lambda function the target calls",
+                    f"{spec.iam_actions[0]} was not called: {_NOT_MADE[refused]}",
                 )
                 continue
             named.setdefault(found, None)
@@ -1668,6 +1856,8 @@ class _Converter:
                 self.name_role(values["role"])
                 values["environment"] = _function_environment(spec, got)
             instance = self.add("aws_lambda_function", str(values["function_name"]), values)
+            if got is not None and answer.ok and got.is_withheld("Role"):
+                self.refused(instance, ("role",), "the role the function runs as")
             if got is None or not answer.ok:
                 self.not_collected(
                     instance.address, "the configuration of the function", _reason(answer)
@@ -1682,14 +1872,19 @@ class _Converter:
         customer: dict[str, _Instance] = {}
         policies: list[tuple[str, _View]] = []
         for view in self.views(answer):
+            if view.is_withheld("Policies") or view.is_withheld("RoleDetailList"):
+                withheld_roles = True
             for policy in view.items("Policies"):
                 arn = policy.text("Arn") if policy is not None else None
                 if policy is None or not isinstance(arn, str):
                     withheld_roles = True
                     continue
                 policies.append((arn, policy))
+        refused_policies: set[str] = set()
         for arn, policy in sorted(policies, key=lambda entry: entry[0]):
-            customer[arn] = self.customer_policy(policy, arn)
+            customer[arn], refused = self.customer_policy(policy, arn)
+            if refused:
+                refused_policies.add(arn)
         attached_aws: dict[str, list[_Instance]] = {}
         details: list[tuple[str, str, _View]] = []
         for view in self.views(answer):
@@ -1707,6 +1902,14 @@ class _Converter:
             for managed in _texts(role.values.get("managed_policy_arns")):
                 if ":iam::aws:policy/" in managed and managed not in customer:
                     attached_aws.setdefault(managed, []).append(role)
+                if managed in refused_policies:
+                    self.gaps.append(
+                        Gap.role_policies_not_collected(
+                            role.address,
+                            f"the document of the customer managed policy {managed}",
+                            WITHHELD,
+                        )
+                    )
         complete = answer.complete and not withheld_roles
         for arn in self.role_arns:
             if arn in read:
@@ -1714,15 +1917,20 @@ class _Converter:
             if complete:
                 continue  # a role outside the account, or deleted: the analysis says so
             name = arn.rsplit("/", 1)[-1]
-            read[arn] = self.add(
+            read[arn] = stub = self.add(
                 "aws_iam_role",
                 name,
                 {"name": name, "id": name, "arn": arn},
             )
+            if answer.complete:
+                # Every call answered: the role is unknown because an entry of the answer
+                # was withheld, and its policies are unknown for that reason
+                self.withheld.extend(
+                    WithheldValue(stub.address, (attribute,), f"{what} (the role's entry)")
+                    for attribute, what in _STUB_POLICIES
+                )
         if not complete:
-            because = answer.because or (
-                "a role or a policy of the answer did not fit the kept form and was withheld"
-            )
+            because = answer.because or f"a role or a policy of the answer: {WITHHELD}"
             self.gaps.append(
                 Gap.role_policies_not_collected("", "what IAM holds about the roles", because)
             )
@@ -1736,24 +1944,61 @@ class _Converter:
             self.aws_managed(arn, roles)
 
     def role(self, item: _View, arn: str, name: str) -> _Instance:
-        inline: list[object] = []
-        for policy in item.items("RolePolicyList"):
-            if policy is None:
-                inline.append(UNKNOWN)
-                continue
-            inline.append(
-                {
-                    "name": policy.text("PolicyName")
-                    if policy.text("PolicyName") is not None
-                    else UNKNOWN,
-                    "policy": _document(policy.value("PolicyDocument")) or UNKNOWN,
-                }
-            )
-        managed: list[object] = []
-        for policy in item.items("AttachedManagedPolicies"):
-            managed.append(UNKNOWN if policy is None else (policy.text("PolicyArn") or UNKNOWN))
+        """A role of the read of IAM. Every value of it that redaction withheld is a gap of
+        the role's policies (``refused``): the trust policy, an inline policy or the whole
+        list of them, an attached policy's ARN or the whole list, the boundary."""
+        refused: list[tuple[tuple[str | int, ...], str]] = []
+        inline: object = []
+        if item.is_withheld("RolePolicyList"):
+            inline = UNKNOWN
+            refused.append((("inline_policy",), "the inline policies of the role"))
+        else:
+            policies: list[object] = []
+            for index, policy in enumerate(item.items("RolePolicyList")):
+                if policy is None:
+                    policies.append(UNKNOWN)
+                    refused.append((("inline_policy", index), "an inline policy of the role"))
+                    continue
+                if policy.is_withheld("PolicyDocument"):
+                    refused.append(
+                        (("inline_policy", index, "policy"), "an inline policy of the role")
+                    )
+                policies.append(
+                    {
+                        "name": policy.text("PolicyName")
+                        if policy.text("PolicyName") is not None
+                        else UNKNOWN,
+                        "policy": _document(policy.value("PolicyDocument")) or UNKNOWN,
+                    }
+                )
+            inline = policies
+        managed: object = []
+        if item.is_withheld("AttachedManagedPolicies"):
+            managed = UNKNOWN
+            refused.append((("managed_policy_arns",), "the managed policies the role attaches"))
+        else:
+            attached: list[object] = []
+            for index, policy in enumerate(item.items("AttachedManagedPolicies")):
+                if policy is None or policy.is_withheld("PolicyArn"):
+                    refused.append(
+                        (("managed_policy_arns", index), "a managed policy the role attaches")
+                    )
+                attached.append(
+                    UNKNOWN if policy is None else (policy.text("PolicyArn") or UNKNOWN)
+                )
+            managed = attached
         boundary = item.child("PermissionsBoundary")
-        return self.add(
+        boundary_arn: object = None
+        if item.is_withheld("PermissionsBoundary") or (
+            boundary is not None and boundary.is_withheld("PermissionsBoundaryArn")
+        ):
+            boundary_arn = UNKNOWN
+            refused.append((("permissions_boundary",), "the permissions boundary of the role"))
+        elif boundary is not None:
+            boundary_arn = boundary.text("PermissionsBoundaryArn") or UNKNOWN
+        if item.is_withheld("AssumeRolePolicyDocument"):
+            refused.append((("assume_role_policy",), "the trust policy of the role"))
+        role = self.add(
             "aws_iam_role",
             name,
             {
@@ -1763,29 +2008,40 @@ class _Converter:
                 "assume_role_policy": _document(item.value("AssumeRolePolicyDocument")) or UNKNOWN,
                 "inline_policy": inline,
                 "managed_policy_arns": managed,
-                "permissions_boundary": (
-                    (boundary.text("PermissionsBoundaryArn") or UNKNOWN)
-                    if boundary is not None
-                    else None
-                ),
+                "permissions_boundary": boundary_arn,
             },
         )
+        for path, what in refused:
+            self.refused(role, path, what, role=True)
+        return role
 
-    def customer_policy(self, policy: _View, arn: str) -> _Instance:
+    def customer_policy(self, policy: _View, arn: str) -> tuple[_Instance, bool]:
+        """A customer managed policy with the document of its default version, and whether
+        redaction withheld a value that holds or picks out that document (``NEEDED``)."""
         default = policy.text("DefaultVersionId")
         document: object = UNKNOWN
+        withheld = policy.is_withheld("DefaultVersionId") or policy.is_withheld("PolicyVersionList")
         for version in policy.items("PolicyVersionList"):
             if version is None:
+                withheld = True
                 continue
+            withheld = withheld or any(
+                version.is_withheld(name) for name in ("VersionId", "IsDefaultVersion", "Document")
+            )
             if version.value("IsDefaultVersion") is True or (
                 isinstance(default, str) and version.text("VersionId") == default
             ):
                 document = _document(version.value("Document")) or UNKNOWN
-        return self.add(
+        instance = self.add(
             "aws_iam_policy",
             str(policy.text("PolicyName") or arn.rsplit("/", 1)[-1]),
             {"arn": arn, "id": arn, "name": policy.text("PolicyName"), "policy": document},
         )
+        if withheld and document is UNKNOWN:
+            self.withheld.append(
+                WithheldValue(instance.address, ("policy",), "the document of the policy")
+            )
+        return instance, withheld
 
     def aws_managed(self, arn: str, roles: Sequence[_Instance]) -> None:
         """An AWS managed policy: by its ARN when vendored, else with the collected document."""
@@ -1801,9 +2057,9 @@ class _Converter:
             kept = next(self.views(version, "PolicyVersion"), None)
             if version.ok and kept is not None:
                 document = _document(kept.value("Document")) or UNKNOWN
-            because = version.because or "the kept policy document was withheld"
+            because = version.because or WITHHELD
         elif head.ok:
-            because = "the default version of the policy was withheld"
+            because = WITHHELD
         if head.absent:
             return
         if document is not UNKNOWN:
@@ -1819,6 +2075,81 @@ class _Converter:
                     role.address, "the document of an AWS managed policy the role attaches", because
                 )
             )
+
+
+_STUB_POLICIES: Final = (
+    ("assume_role_policy", "the trust policy of the role"),
+    ("inline_policy", "the inline policies of the role"),
+    ("managed_policy_arns", "the managed policies the role attaches"),
+    ("permissions_boundary", "the permissions boundary of the role"),
+)
+"""The policies of a role that a collected resource names and the read of IAM did not
+return, which a stub leaves unknown."""
+
+
+NODE_BUDGET: Final = MAX_NODES * 9 // 10
+"""The most instances a converted plan holds, below the graph's limit (``MAX_NODES``)."""
+
+
+def _is_agentcore(instance: _Instance) -> bool:
+    return instance.type.startswith("aws_bedrockagentcore_")
+
+
+def _about(gap: Gap) -> str:
+    """The subject of a not-collected gap: a node address, a label, or empty."""
+    return gap.not_collected.subject if gap.not_collected is not None else ""
+
+
+def _is_address(subject: str) -> bool:
+    kind, _, name = subject.partition(".")
+    return bool(name) and kind in ATTRIBUTES
+
+
+def _named_roles(instance: _Instance) -> list[str]:
+    return [
+        value
+        for name in ("role_arn", "execution_role_arn", "memory_execution_role_arn", "role")
+        if isinstance(value := instance.values.get(name), str)
+    ]
+
+
+_DOCUMENTS: Final = ("policy", "assume_role_policy")
+
+
+def _policy_texts(instances: Sequence[_Instance]) -> frozenset[str]:
+    """Every text of every policy document the converted instances hold."""
+    found: set[str] = set()
+
+    def strings(value: object) -> None:
+        if isinstance(value, str):
+            found.add(value)
+        elif isinstance(value, Mapping):
+            for item in value.values():
+                strings(item)
+        elif isinstance(value, list):
+            for item in value:
+                strings(item)
+
+    for instance in instances:
+        documents = [instance.values.get(name) for name in _DOCUMENTS]
+        inline = instance.values.get("inline_policy")
+        if isinstance(inline, list):
+            documents += [item.get("policy") for item in inline if isinstance(item, Mapping)]
+        for document in documents:
+            if isinstance(document, str):
+                try:
+                    strings(json.loads(document))
+                except ValueError:  # pragma: no cover - the converter writes JSON
+                    continue
+    heads = {text[:index] for text in found for index, part in enumerate(text) if part == "/"}
+    return frozenset(found | heads)
+
+
+def _named_by(instance: _Instance, texts: frozenset[str]) -> bool:
+    """Whether a policy text is the instance's ARN, or a path under it (``texts`` holds
+    every text of the policies and each of its parts before a ``/``)."""
+    arn = instance.values.get("arn")
+    return isinstance(arn, str) and arn in texts
 
 
 def _reason(answer: _Answer) -> str:
