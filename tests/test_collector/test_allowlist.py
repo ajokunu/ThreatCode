@@ -20,6 +20,7 @@ from threatcode.agentcore.collector.allowlist import (
     DENIED_CODES,
     IAM_PREFIX,
     KEPT_SENSITIVE,
+    RESOURCE_NAMES,
     SECRET_BEARING,
     THROTTLING_CODES,
     AllowlistError,
@@ -44,9 +45,6 @@ NEVER_KEPT = frozenset(
     {
         "description",
         "Description",
-        "environmentVariables",
-        "Environment",
-        "Variables",
         "systemPrompt",
         "summarizationSystemPrompt",
         "inlinePayload",
@@ -87,6 +85,10 @@ NEVER_KEPT = frozenset(
         "ExternalSecretRotationMetadata",
     }
 )
+# The environment maps (amendment A4): reached only by an ENVIRONMENT entry that ends at
+# the map, whose values are kept only when they equal a resource name of the run
+ENVIRONMENT_MEMBERS = frozenset({"environmentVariables", "Environment", "Variables"})
+ENVIRONMENT_MAPS = frozenset({"environmentVariables", "Variables"})
 PAGING_OUTPUT = frozenset(
     {"nextToken", "NextToken", "Marker", "ContinuationToken", "LastEvaluatedTableName"}
 )
@@ -131,23 +133,82 @@ class TestTable:
             assert not set(segments(entry.path)) & PAGING_OUTPUT, entry.path
 
     @pytest.mark.parametrize("spec", SPECS, ids=IDS)
+    def test_an_environment_is_reached_only_as_a_map_of_its_own_kind(
+        self, spec: allowlist.OperationSpec
+    ) -> None:
+        for entry in spec.keep:
+            crossed = set(segments(entry.path)) & ENVIRONMENT_MEMBERS
+            if entry.kind is LeafKind.ENVIRONMENT or crossed:
+                assert entry.kind is LeafKind.ENVIRONMENT, entry.path
+                assert segments(entry.path)[-1] in ENVIRONMENT_MAPS, entry.path
+                assert "[]" not in entry.path, entry.path
+                assert spec.key in SECRET_BEARING, entry.path
+
+    @pytest.mark.parametrize("spec", SPECS, ids=IDS)
     def test_every_spec_says_why(self, spec: allowlist.OperationSpec) -> None:
         assert len(spec.reason) > 20
 
-    def test_secret_bearing_operations_keep_no_environment(self) -> None:
+    def test_secret_bearing_operations_keep_their_environment_only_as_a_map(self) -> None:
         assert SECRET_BEARING <= set(ALLOWLIST)
         for key in SECRET_BEARING:
+            maps = [e for e in ALLOWLIST[key].keep if e.kind is LeafKind.ENVIRONMENT]
+            assert len(maps) == 1, key
             for entry in ALLOWLIST[key].keep:
+                if entry.kind is LeafKind.ENVIRONMENT:
+                    continue
                 assert "nvironment" not in entry.path.replace("environmentArtifact", "").replace(
                     "environment.agentCoreRuntimeEnvironment", ""
                 )
 
-    def test_kept_sensitive_members_are_names_checked_against_their_arn(self) -> None:
+    def test_kept_sensitive_members_are_checked_names_or_environment_maps(self) -> None:
         for (service, operation, path), reason in KEPT_SENSITIVE.items():
             (entry,) = [e for e in spec_for(service, operation).keep if e.path == path]
-            assert entry.kind is LeafKind.NAME_IN_ARN
-            assert entry.arn_sibling is not None
+            if entry.kind is LeafKind.ENVIRONMENT:
+                assert (service, operation) in SECRET_BEARING
+            else:
+                assert entry.kind is LeafKind.NAME_IN_ARN
+                assert entry.arn_sibling is not None
             assert reason
+        maps = {
+            (spec.service, spec.operation, entry.path)
+            for spec in SPECS
+            for entry in spec.keep
+            if entry.kind is LeafKind.ENVIRONMENT
+        }
+        assert maps <= set(KEPT_SENSITIVE)
+
+    def test_resource_names_are_kept_names_ids_and_arns(self) -> None:
+        for key, paths in RESOURCE_NAMES.items():
+            leaves = dict(leaf_paths(ALLOWLIST[key].tree))
+            for path in paths:
+                assert leaves[path].kind in (LeafKind.ARN, LeafKind.ID, LeafKind.NAME_IN_ARN)
+
+    def test_versions_regions_models_and_named_roles_are_no_resource_names(self) -> None:
+        # A value equal to one of these is no name of a resource collected: "1", a
+        # Region, a model id, the role a resource names
+        not_names = ("Version", "VersionId", "Region", "modelId", "qualifier", "Role", "RoleArn")
+        for paths in RESOURCE_NAMES.values():
+            for path in paths:
+                last = segments(path)[-1]
+                assert not any(last.endswith(word) or last == word for word in not_names), path
+                assert not last.lower().endswith("rolearn"), path
+
+    def test_every_operation_that_lists_or_gets_a_resource_names_it(self) -> None:
+        for spec in SPECS:
+            ids = [p for p, leaf in leaf_paths(spec.tree) if leaf.kind is LeafKind.ARN]
+            if spec.operation.startswith(("List", "Describe")) and ids:
+                assert spec.key in RESOURCE_NAMES, spec.key
+
+    def test_a_resource_name_that_is_no_kept_name_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        key = ("bedrock-agentcore-control", "GetAgentRuntime")
+        for bad in ("status", "environmentVariables", "nothing"):
+            monkeypatch.setattr(
+                allowlist, "RESOURCE_NAMES", {**RESOURCE_NAMES, key: frozenset({bad})}
+            )
+            with pytest.raises(AllowlistError):
+                allowlist._check_resource_names()
 
     def test_throttling_and_denied_codes_do_not_overlap(self) -> None:
         assert not THROTTLING_CODES & DENIED_CODES
@@ -382,6 +443,10 @@ class TestDrift:
                 assert leaf.type_name == "boolean", entry.path
             elif kind is LeafKind.INT:
                 assert leaf.type_name in ("integer", "long"), entry.path
+            elif kind is LeafKind.ENVIRONMENT:
+                assert leaf.type_name == "map", entry.path
+                assert leaf.key.type_name == "string", entry.path
+                assert leaf.value.type_name == "string", entry.path
             else:
                 assert kind is LeafKind.PRESENCE
                 assert leaf.type_name in ("structure", "list"), entry.path

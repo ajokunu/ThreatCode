@@ -20,11 +20,15 @@ from threatcode.agentcore.collector.allowlist import (
 from threatcode.agentcore.collector.redact import (
     MAX_DOCUMENT_DEPTH,
     REPLACED,
+    Fingerprint,
     IdReplacer,
     RedactionError,
     check_kept,
+    known_digests,
     redact_answer,
     replace_strings,
+    resolve_environment,
+    resource_names,
     strings,
 )
 
@@ -255,7 +259,9 @@ class TestCanaries:
                 "apiKeyArn": harness["model"]["openAiModelConfig"]["apiKeyArn"],
             }
         }
-        assert "environmentVariables" not in kept
+        # The names are kept as withheld paths; no value without a run's resource names
+        assert kept["environmentVariables"] == {}
+        assert "harness.environmentVariables.DB_PASSWORD" in redact_answer(spec, answer).withheld
 
     def test_get_function_configuration(self) -> None:
         spec = spec_for("lambda", "GetFunctionConfiguration")
@@ -275,11 +281,14 @@ class TestCanaries:
             **future("lambda"),
         }
         assert_no_canary(dumped(spec, answer))
-        assert redact_answer(spec, answer).data == {
+        redacted = redact_answer(spec, answer)
+        assert redacted.data == {
             "FunctionName": "tool",
             "FunctionArn": arn,
             "Role": ROLE_ARN,
+            "Environment": {"Variables": {}},
         }
+        assert redacted.withheld == ("Environment.Variables.TOKEN",)
 
     def test_get_gateway_target(self) -> None:
         spec = spec_for(AC, "GetGatewayTarget")
@@ -785,7 +794,9 @@ def test_generated_canaries_survive_exactly_on_the_keep_list(spec: OperationSpec
     answer = generator.answer(output) if output is not None else {}
     fix_names_in_arns(spec, answer, generator)
     redacted = redact_answer(spec, answer)
-    assert redacted.withheld == ()
+    # Only environment values are withheld: one per map, named by the map and the variable
+    maps = [entry.path for entry in spec.keep if entry.kind is LeafKind.ENVIRONMENT]
+    assert [path.rpartition(".")[0] for path in redacted.withheld] == maps
     check_kept(spec, redacted.data, redacted.withheld)
 
     replacer = IdReplacer()
@@ -815,3 +826,169 @@ def test_botocore_s_decoded_iam_documents_are_kept_alike() -> None:
         as_text = redact_answer(spec, answer).data
         handlers.json_decode_policies(answer, model)
         assert redact_answer(spec, answer).data == as_text
+
+
+# ---------------------------------------------------------------------------
+# Environment maps (amendment A4)
+# ---------------------------------------------------------------------------
+
+MEMORY_ID = "agent_memory-AbCdEf1234"
+MEMORY_ARN = ac_arn(f"memory/{MEMORY_ID}")
+
+
+def runtime_with(environment: object) -> dict[str, Any]:
+    return {
+        "agentRuntimeArn": RUNTIME_ARN,
+        "agentRuntimeName": "agent_one",
+        "agentRuntimeId": "agent_one-AbCdEf1234",
+        "agentRuntimeVersion": "3",
+        "roleArn": ROLE_ARN,
+        "environmentVariables": environment,
+    }
+
+
+def memory_names() -> list[str]:
+    spec = spec_for(AC, "GetMemory")
+    page = redact_answer(spec, {"memory": {"arn": MEMORY_ARN, "id": MEMORY_ID}})
+    return list(resource_names(spec, page.data))
+
+
+class TestEnvironment:
+    def resolved(self, environment: object, names: list[str]) -> Any:
+        fingerprint = Fingerprint()
+        spec = spec_for(AC, "GetAgentRuntime")
+        redacted = redact_answer(spec, runtime_with(environment), fingerprint=fingerprint)
+        own = list(resource_names(spec, redacted.data))
+        done = resolve_environment(redacted, known_digests([*names, *own], fingerprint))
+        check_kept(spec, done.data, done.withheld)
+        return redacted, done
+
+    def test_a_value_that_names_a_resource_of_the_run_is_kept(self) -> None:
+        environment = {
+            "MEMORY_ID": MEMORY_ID,
+            "MEMORY_ARN": MEMORY_ARN,
+            "SELF": "agent_one",
+            "API_KEY": canary("env"),
+        }
+        before, done = self.resolved(environment, memory_names())
+        # Before resolution every value is withheld and none is in the data
+        assert before.data["environmentVariables"] == {}
+        assert set(before.withheld) == {f"environmentVariables.{name}" for name in environment}
+        assert done.data["environmentVariables"] == {
+            "MEMORY_ID": MEMORY_ID,
+            "MEMORY_ARN": MEMORY_ARN,
+            "SELF": "agent_one",
+        }
+        assert done.withheld == ("environmentVariables.API_KEY",)
+        assert done.pending == ()
+        for result in (before, done):
+            assert_no_canary(json.dumps({"d": result.data, "w": result.withheld}))
+            assert_no_canary(repr(result))
+
+    def test_versions_regions_named_roles_and_partial_matches_are_withheld(self) -> None:
+        environment = {
+            "VERSION": "3",
+            "REGION": "us-east-1",
+            "ROLE": ROLE_ARN,
+            "PREFIX": MEMORY_ID[:-1],
+            "LONGER": f"{MEMORY_ID}x",
+            "CASE": MEMORY_ID.upper(),
+            "EMPTY": "",
+            "NUMBER": 7,
+        }
+        _, done = self.resolved(environment, memory_names())
+        assert done.data["environmentVariables"] == {}
+        assert len(done.withheld) == len(environment)
+
+    def test_without_a_fingerprint_every_value_is_withheld(self) -> None:
+        spec = spec_for(AC, "GetAgentRuntime")
+        redacted = redact_answer(spec, runtime_with({"MEMORY_ID": MEMORY_ID}))
+        assert redacted.pending == ()
+        assert redacted.withheld == ("environmentVariables.MEMORY_ID",)
+
+    @pytest.mark.parametrize(
+        "environment",
+        [
+            {"OK": "x", "has-dash": "y"},
+            {"OK": "x", "a.b": "y"},
+            {"OK": "x", "a[0]": "y"},
+            {"1ST": "x"},
+            {f"A{'B' * 200}": "x"},
+            {f"V{index}": "x" for index in range(300)},
+            ["not", "a", "map"],
+            "text",
+        ],
+    )
+    def test_a_map_with_a_name_that_is_not_plain_is_withheld_whole(
+        self, environment: object
+    ) -> None:
+        before, done = self.resolved(environment, [MEMORY_ID])
+        assert "environmentVariables" not in done.data
+        assert done.withheld == ("environmentVariables",)
+        assert before.pending == ()
+
+    def test_only_digests_are_pending(self) -> None:
+        fingerprint = Fingerprint()
+        spec = spec_for(AC, "GetAgentRuntime")
+        redacted = redact_answer(
+            spec, runtime_with({"API_KEY": canary("env")}), fingerprint=fingerprint
+        )
+        (pending,) = redacted.pending
+        assert pending.path == "environmentVariables.API_KEY"
+        assert pending.digest == fingerprint(canary("env"))
+        assert canary("env").encode() not in pending.digest
+        assert_no_canary(repr(redacted.pending) + repr(fingerprint))
+        # Another run's key gives another digest: a digest is no lookup table
+        assert Fingerprint()(canary("env")) != pending.digest
+
+    def test_lambda_and_harness_maps_resolve_alike(self) -> None:
+        fingerprint = Fingerprint()
+        known = known_digests(memory_names(), fingerprint)
+        lambda_spec = spec_for("lambda", "GetFunctionConfiguration")
+        answer = {"FunctionName": "tool", "Environment": {"Variables": {"M": MEMORY_ID, "K": "s"}}}
+        done = resolve_environment(
+            redact_answer(lambda_spec, answer, fingerprint=fingerprint), known
+        )
+        assert done.data["Environment"] == {"Variables": {"M": MEMORY_ID}}
+        assert done.withheld == ("Environment.Variables.K",)
+        harness_spec = spec_for(AC, "GetHarness")
+        answer = {"harness": {"environmentVariables": {"M": MEMORY_ARN, "K": canary("h")}}}
+        done = resolve_environment(
+            redact_answer(harness_spec, answer, fingerprint=fingerprint), known
+        )
+        assert done.data["harness"]["environmentVariables"] == {"M": MEMORY_ARN}
+        assert done.withheld == ("harness.environmentVariables.K",)
+        assert_no_canary(json.dumps(done.data) + repr(done))
+
+    def test_a_kept_map_is_checked_for_its_form(self) -> None:
+        spec = spec_for(AC, "GetAgentRuntime")
+        good = {"environmentVariables": {"MEMORY_ID": MEMORY_ID}}
+        check_kept(spec, good, ())
+        check_kept(spec, {"environmentVariables": {}}, ("environmentVariables.K",))
+        check_kept(spec, {}, ("environmentVariables",))
+        bad: list[tuple[dict[str, Any], tuple[str, ...]]] = [
+            ({"environmentVariables": {"has-dash": MEMORY_ID}}, ()),
+            ({"environmentVariables": {"K": "two words"}}, ()),
+            ({"environmentVariables": {"K": 7}}, ()),
+            ({"environmentVariables": {"K": ""}}, ()),
+            ({"environmentVariables": ["K"]}, ()),
+            ({"environmentVariables": {"K": MEMORY_ID}}, ("environmentVariables.K",)),
+            ({"environmentVariables": {"K": MEMORY_ID}}, ("environmentVariables",)),
+            ({"environmentVariables": {}}, ("environmentVariables.K.L",)),
+            ({"environmentVariables": {}}, ("environmentVariables.has-dash",)),
+            ({"environmentVariables": {}}, ("environmentVariables[0]",)),
+        ]
+        for data, withheld in bad:
+            with pytest.raises(RedactionError) as raised:
+                check_kept(spec, data, withheld)
+            assert MEMORY_ID not in str(raised.value)
+            assert "two words" not in str(raised.value)
+
+    def test_account_ids_in_kept_values_and_names_are_replaced_alike(self) -> None:
+        _, done = self.resolved({"MEMORY_ARN": MEMORY_ARN, f"K_{ACCOUNT}": "s"}, memory_names())
+        replacer = IdReplacer()
+        for text in strings({"d": done.data, "w": list(done.withheld)}):
+            replacer.collect(text)
+        replaced = replace_strings({"d": done.data, "w": list(done.withheld)}, replacer.replace)
+        assert ACCOUNT not in json.dumps(replaced)
+        assert replaced["w"] == ["environmentVariables.K_000000000000"]

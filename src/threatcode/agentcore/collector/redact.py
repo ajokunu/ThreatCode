@@ -8,6 +8,14 @@ its path is recorded, so the analysis sees an unknown and never an absence; a
 withheld item of a list is written as ``null`` so that the other items keep their
 index. A field the answer does not hold is simply not there.
 
+An environment map (``LeafKind.ENVIRONMENT``) is built in two steps, because a value
+may name a resource that a later call collects. ``redact_answer`` keeps the names and,
+for each value that could be a name, an id or an ARN, only a keyed digest
+(``Fingerprint``); every value starts out withheld. Once every call is made,
+``resolve_environment`` keeps the values whose digest equals the digest of a resource
+name collected in the run (``resource_names``) and leaves the others withheld. No raw
+value outlives the call that returned it.
+
 ``check_kept`` is the same walk over an answer that was already kept, as a snapshot
 file holds it: it raises unless every field is on the keep-list and every value is
 in the form ``redact_answer`` writes.
@@ -22,14 +30,19 @@ kinds and operation names.
 
 from __future__ import annotations
 
+import copy
+import hashlib
+import hmac
 import json
 import re
-from collections.abc import Callable, Iterator, Mapping
+import secrets
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Final
 from urllib.parse import unquote
 
 from threatcode.agentcore.collector.allowlist import (
+    RESOURCE_NAMES,
     Leaf,
     LeafKind,
     ListOf,
@@ -48,6 +61,9 @@ MAX_DOCUMENT_DEPTH: Final = 32
 SECRET_CONDITION_KEYS: Final = frozenset({"aws:referer", "aws:useragent"})
 """Condition keys whose values are used as shared secrets in bucket policies."""
 REPLACED: Final = "REDACTED"
+MAX_ENVIRONMENT_VARIABLES: Final = 256
+ENVIRONMENT_NAME: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
+"""A variable name kept in an environment map; a map with any other name is withheld."""
 
 JsonValue = object
 """A value decoded from JSON: dict, list, str, int, float, bool or None."""
@@ -78,30 +94,81 @@ WITHHELD: Final = _Withheld()
 _ABSENT: Final = object()
 
 
+class Fingerprint:
+    """Keyed digests of text, under a key drawn for one run that is never written.
+
+    Two texts have the same digest only when they are equal, so an environment value
+    can be compared with the resource names of the run after the value is gone. The
+    key lives in this object only; without it a digest says nothing of its text.
+    """
+
+    def __init__(self) -> None:
+        self._key = secrets.token_bytes(32)
+
+    def __call__(self, text: str) -> bytes:
+        return hmac.new(self._key, text.encode("utf-8"), hashlib.sha256).digest()
+
+    def __repr__(self) -> str:
+        return "Fingerprint()"
+
+
+@dataclass(frozen=True)
+class PendingValue:
+    """An environment value that may be kept: where it goes, and its digest only."""
+
+    path: str
+    """The withheld path of the value: the map's path, a dot and the variable name."""
+    digest: bytes
+
+    def __repr__(self) -> str:
+        return f"PendingValue({self.path!r})"
+
+
 @dataclass(frozen=True)
 class RedactedAnswer:
     """The kept answer of one call, or of one page of a paged call."""
 
     data: dict[str, JsonValue]
     withheld: tuple[str, ...] = ()
-    """The paths of values the answer held that did not fit their kind."""
+    """The paths of values the answer held that did not fit their kind. An environment
+    value that ``resolve_environment`` has not yet kept is withheld too, so that an
+    answer written before that step loses the value and never shows it absent."""
+    pending: tuple[PendingValue, ...] = ()
+    """Environment values that ``resolve_environment`` may still keep; each path is
+    also in ``withheld``."""
 
 
-def redact_answer(spec: OperationSpec, answer: Mapping[str, object]) -> RedactedAnswer:
+def redact_answer(
+    spec: OperationSpec,
+    answer: Mapping[str, object],
+    *,
+    fingerprint: Fingerprint | None = None,
+) -> RedactedAnswer:
     """Build the kept answer of ``spec``'s operation from the raw ``answer``.
 
     ``answer`` is what botocore returned. Policy documents may come as JSON text,
-    URL-encoded JSON text or, after botocore's IAM handler, already decoded.
+    URL-encoded JSON text or, after botocore's IAM handler, already decoded. Without
+    a ``fingerprint`` every environment value is withheld for good; with one, the
+    values that could name a resource become ``pending`` (see the module's text).
     """
     if not isinstance(answer, Mapping):
         raise RedactionError(f"{spec.service} {spec.operation}: the answer is not a structure")
-    withheld: list[str] = []
-    data = _struct(spec.tree, answer, "", withheld)
-    return RedactedAnswer(data, tuple(withheld))
+    walk = _Walk(fingerprint)
+    data = _struct(spec.tree, answer, "", walk)
+    return RedactedAnswer(data, tuple(walk.withheld), tuple(walk.pending))
+
+
+class _Walk:
+    """What one walk of an answer collects besides the kept data."""
+
+    def __init__(self, fingerprint: Fingerprint | None) -> None:
+        self.fingerprint = fingerprint
+        self.withheld: list[str] = []
+        self.pending: list[PendingValue] = []
 
 
 def _struct(
-    tree: Struct, value: Mapping[str, object], where: str, withheld: list[str]
+    tree: Struct, value: Mapping[str, object], where: str, walk: _Walk
 ) -> dict[str, JsonValue]:
     kept: dict[str, JsonValue] = {}
     for name, node in tree.members.items():
@@ -110,44 +177,76 @@ def _struct(
             continue
         path = f"{where}{name}"
         siblings = value
-        result = _node(node, raw, path, withheld, siblings)
+        result = _node(node, raw, path, walk, siblings)
         if result is WITHHELD:
-            withheld.append(path)
+            walk.withheld.append(path)
         elif result is not _ABSENT:
             kept[name] = result
     return kept
 
 
 def _node(
-    node: Node, raw: object, path: str, withheld: list[str], siblings: Mapping[str, object]
+    node: Node, raw: object, path: str, walk: _Walk, siblings: Mapping[str, object]
 ) -> object:
     if isinstance(node, Struct):
         if not isinstance(raw, Mapping):
             return WITHHELD
-        return _struct(node, raw, f"{path}.", withheld)
+        return _struct(node, raw, f"{path}.", walk)
     if isinstance(node, ListOf):
         if not isinstance(raw, (list, tuple)) or len(raw) > MAX_LIST_ITEMS:
             return WITHHELD
         items: list[JsonValue] = []
         for index, item in enumerate(raw):
             where = f"{path}[{index}]"
-            if isinstance(node.item, Leaf):
+            if isinstance(node.item, Leaf) and node.item.kind is not LeafKind.ENVIRONMENT:
                 result = _leaf(node.item, item, {})
             else:
-                result = _node(node.item, item, where, withheld, {})
+                result = _node(node.item, item, where, walk, {})
             if result is WITHHELD:
                 # Hold the place, so that every index names the item it named in the answer
-                withheld.append(where)
+                walk.withheld.append(where)
                 items.append(None)
             elif result is not _ABSENT:
                 items.append(result)
         return items
+    if node.kind is LeafKind.ENVIRONMENT:
+        return _environment(raw, path, walk)
     return _leaf(node, raw, siblings)
+
+
+def _could_name_a_resource(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= MAX_TEXT
+        and (_ARN.fullmatch(value) is not None or _ID.fullmatch(value) is not None)
+    )
+
+
+def _environment(raw: object, path: str, walk: _Walk) -> object:
+    """An environment map: the names kept, every value withheld or pending.
+
+    The map is withheld whole when it is not a map of text, is too long, or holds a
+    name that is not a plain identifier, so that no withheld path is ambiguous. No
+    value is kept here: a value is kept only by ``resolve_environment``.
+    """
+    if not isinstance(raw, Mapping) or len(raw) > MAX_ENVIRONMENT_VARIABLES:
+        return WITHHELD
+    if not all(isinstance(name, str) and ENVIRONMENT_NAME.fullmatch(name) for name in raw):
+        return WITHHELD
+    for name, value in raw.items():
+        where = f"{path}.{name}"
+        walk.withheld.append(where)
+        if walk.fingerprint is not None and _could_name_a_resource(value):
+            assert isinstance(value, str)
+            walk.pending.append(PendingValue(where, walk.fingerprint(value)))
+    return {}
 
 
 def _leaf(leaf: Leaf, raw: object, siblings: Mapping[str, object]) -> object:
     """The kept form of one leaf: a value, ``WITHHELD`` or ``_ABSENT``."""
     kind = leaf.kind
+    if kind is LeafKind.ENVIRONMENT:  # pragma: no cover - _node handles every map
+        return WITHHELD
     if kind is LeafKind.PRESENCE:
         if raw is None or (isinstance(raw, (list, tuple, str)) and len(raw) == 0):
             return _ABSENT
@@ -329,9 +428,27 @@ def _check_node(
                 continue
             _check_node(node.item, item, at, where, {}, withheld)
         return
+    if node.kind is LeafKind.ENVIRONMENT:
+        _check_environment(value, path, where)
+        return
     kept = _leaf(node, value, siblings)
     if kept is WITHHELD or kept is _ABSENT or kept != value or type(kept) is not type(value):
         raise RedactionError(f"{where}: {path} does not hold a kept {node.kind.value} value")
+
+
+def _check_environment(value: object, path: str, where: str) -> None:
+    """A kept environment map: plain names, each value one that could name a resource.
+
+    Whether a value equals a resource name of the run is checked when the snapshot is
+    written (``resolve_environment``); a file read later is checked for its form.
+    """
+    if not isinstance(value, dict) or len(value) > MAX_ENVIRONMENT_VARIABLES:
+        raise RedactionError(f"{where}: {path} is not an environment map")
+    for name, item in value.items():
+        if not isinstance(name, str) or ENVIRONMENT_NAME.fullmatch(name) is None:
+            raise RedactionError(f"{where}: {path} holds a name that is not kept")
+        if not _could_name_a_resource(item):
+            raise RedactionError(f"{where}: {path} holds a value that is not kept")
 
 
 _INDEX = re.compile(r"\[[0-9]{1,6}\]")
@@ -339,7 +456,11 @@ _INDEX = re.compile(r"\[[0-9]{1,6}\]")
 
 def _withheld_path_fits(tree: Struct, path: str) -> bool:
     node: Node = tree
-    for segment in path.split("."):
+    segments = path.split(".")
+    for position, segment in enumerate(segments):
+        if isinstance(node, Leaf) and node.kind is LeafKind.ENVIRONMENT:
+            # One variable of a map: its name, and nothing below it
+            return position == len(segments) - 1 and ENVIRONMENT_NAME.fullmatch(segment) is not None
         name, _, rest = segment.partition("[")
         if not isinstance(node, Struct) or name not in node.members:
             return False
@@ -369,6 +490,85 @@ def _holds(data: Mapping[str, object], path: str) -> bool:
                 return False
             current = current[index]
     return current is not None
+
+
+# ---------------------------------------------------------------------------
+# Environment values that name a resource of the run
+# ---------------------------------------------------------------------------
+
+
+def resource_names(spec: OperationSpec, data: Mapping[str, object]) -> Iterator[str]:
+    """The names, ids and ARNs of the resources a kept answer of ``spec`` collects."""
+    paths = RESOURCE_NAMES.get(spec.key, frozenset())
+    for path in sorted(paths):
+        yield from texts_at(data, path)
+
+
+def texts_at(data: Mapping[str, object], path: str) -> Iterator[str]:
+    """Every text a kept answer holds at a keep path (``a[].b``), in order."""
+    yield from _texts_at(data, path.split("."))
+
+
+def _texts_at(value: object, segments: list[str]) -> Iterator[str]:
+    if not segments:
+        if isinstance(value, str):
+            yield value
+        return
+    head, rest = segments[0], segments[1:]
+    name, listed = (head[:-2], True) if head.endswith("[]") else (head, False)
+    if not isinstance(value, Mapping) or name not in value:
+        return
+    inner = value[name]
+    if listed:
+        for item in inner if isinstance(inner, list) else []:
+            yield from _texts_at(item, rest)
+    else:
+        yield from _texts_at(inner, rest)
+
+
+def known_digests(names: Iterable[str], fingerprint: Fingerprint) -> dict[bytes, str]:
+    """The digest of each resource name, mapped back to the name."""
+    return {fingerprint(name): name for name in names if _could_name_a_resource(name)}
+
+
+def resolve_environment(redacted: RedactedAnswer, known: Mapping[bytes, str]) -> RedactedAnswer:
+    """Keep each pending environment value whose digest is that of a resource name.
+
+    ``known`` maps digests to the resource names of the run (``known_digests``). A
+    kept value is written as the resource name it equals; every other pending value
+    stays withheld. The answer that comes back has nothing pending.
+    """
+    if not redacted.pending:
+        return redacted
+    data = copy.deepcopy(redacted.data)
+    kept: set[str] = set()
+    for value in redacted.pending:
+        name = known.get(value.digest)
+        if name is None:
+            continue
+        map_path, _, variable = value.path.rpartition(".")
+        target = _map_at(data, map_path)
+        if target is None:  # pragma: no cover - redact_answer writes every map it names
+            continue
+        target[variable] = name
+        kept.add(value.path)
+    withheld = tuple(path for path in redacted.withheld if path not in kept)
+    return RedactedAnswer(data, withheld)
+
+
+def _map_at(data: dict[str, JsonValue], path: str) -> dict[str, JsonValue] | None:
+    current: object = data
+    for segment in path.split("."):
+        name, _, rest = segment.partition("[")
+        if not isinstance(current, dict) or name not in current:
+            return None
+        current = current[name]
+        if rest:
+            index = int(rest.rstrip("]"))
+            if not isinstance(current, list) or index >= len(current):
+                return None
+            current = current[index]
+    return current if isinstance(current, dict) else None
 
 
 # ---------------------------------------------------------------------------

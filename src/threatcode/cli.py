@@ -1262,6 +1262,108 @@ def _apply_ignore_to_result(result: dict[str, Any], ignore_ids: frozenset[str]) 
             section["suppressed"] = suppressed
 
 
+# Printed at the end of the help of `agentcore snapshot`
+_SNAPSHOT_EXIT_CODES_HELP = f"""\b
+Exit codes:
+  0  the snapshot was written, and every call was answered
+  1  nothing was written: an error, such as a failed caller
+     identity or a directory that cannot be opened
+  2  refused before any AWS call (a missing or default profile,
+     credentials from the environment, a container or the
+     instance, a path inside git, an existing file, a missing
+     aws extra) or for the root user; nothing was written
+  {EXIT_INCOMPLETE_SCAN}  the snapshot was written and is incomplete: a call was
+     denied, throttled, failed or truncated; each is named on
+     stderr, and a scan of the file reports it as not evaluated
+"""
+
+
+@cli.group()
+def agentcore() -> None:
+    """Amazon Bedrock AgentCore: read a deployed account into a snapshot to scan."""
+
+
+@agentcore.command("policy")
+def agentcore_policy() -> None:
+    """Print the IAM policy that lets `agentcore snapshot` make its calls and no other."""
+    from threatcode.agentcore.collector.allowlist import shipped_policy_text
+
+    click.echo(shipped_policy_text(), nl=False)
+
+
+@agentcore.command("snapshot", epilog=_SNAPSHOT_EXIT_CODES_HELP)
+@click.option(
+    "--profile",
+    required=True,
+    help="The named profile to read the account with; 'default' is refused, and credentials "
+    "in the environment, of a container or of the instance are never used.",
+)
+@click.option("--region", required=True, help="The one Region to read, for example us-west-2.")
+# No -o: unlike the report a scan writes to -o, a snapshot is a new private file that
+# is never overwritten
+@click.option(
+    "--output",
+    "output_path",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="The file to write; it must not exist. Default: "
+    "~/threatcode-snapshots/agentcore-REGION-UTC.json, in a directory of mode 0700.",
+)
+@click.option(
+    "--allow-inside-git",
+    is_flag=True,
+    default=False,
+    help="Write the snapshot even if the path lies inside a git work tree.",
+)
+@click.option(
+    "--keep-account-ids",
+    is_flag=True,
+    default=False,
+    help="Keep account and organization ids as they are; by default each is replaced one to "
+    "one by 000000000000 and the ids that follow, which leaves the analysis unchanged.",
+)
+def agentcore_snapshot(
+    profile: str,
+    region: str,
+    output_path: Path | None,
+    allow_inside_git: bool,
+    keep_account_ids: bool,
+) -> None:
+    """Read the AgentCore configuration of one account and Region into a snapshot file.
+
+    Makes only the read calls that `threatcode agentcore policy` allows, keeps only the
+    fields that the analysis needs and that hold no secret, and writes one file (mode
+    0600) that `threatcode scan` reads. Needs the aws extra: pip install 'threatcode[aws]'.
+    """
+    from threatcode.agentcore.collector.aws import CollectorError, take_snapshot
+
+    try:
+        result = take_snapshot(
+            profile=profile,
+            region=region,
+            output=output_path,
+            allow_inside_git=allow_inside_git,
+            keep_account_ids=keep_account_ids,
+            say=lambda line: click.echo(line, err=True),
+        )
+    except CollectorError as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(e.exit_code)
+    ids = "kept" if result.account_ids == "kept" else "replaced"
+    click.echo(f"Wrote {result.path} ({result.calls} calls, account ids {ids}).", err=True)
+    if not result.complete:
+        click.echo(
+            f"The snapshot is incomplete: {len(result.gaps)} calls were not answered in "
+            f"full, so the exit code is {EXIT_INCOMPLETE_SCAN}:",
+            err=True,
+        )
+        for line in result.gaps:
+            click.echo(f"  {line}", err=True)
+    click.echo(str(result.path))
+    if result.exit_code:
+        sys.exit(result.exit_code)
+
+
 @cli.group()
 def db() -> None:
     """Manage the vulnerability database."""

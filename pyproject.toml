@@ -47,6 +47,10 @@ dev = [
     "types-PyYAML>=6.0",
     "hypothesis>=6.100",
 ]
+aws = [
+    "boto3>=1.44.9,<2",
+    "botocore>=1.44.9,<2",
+]
 docs = [
     "mkdocs-material>=9.0",
     "mkdocs-autorefs",

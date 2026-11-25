@@ -127,6 +127,14 @@ class LeafKind(str, Enum):
     """A Cedar policy statement, kept as written."""
     ECR_IMAGE = "ecr-image"
     """The URI of an image in an Amazon ECR repository."""
+    ENVIRONMENT = "environment"
+    """A map of environment variable names to values (amendment A4 of the plan).
+
+    The names are kept. A value is kept only when it equals exactly the name, the id
+    or the ARN of a resource collected in the same run (``RESOURCE_NAMES``); the
+    collector compares in memory, through keyed digests, before anything is written.
+    Every other value is withheld, as the path of the map, a dot and the name. A map
+    that holds a name that is not a plain identifier is withheld whole."""
 
 
 TEXT_KINDS: Final = frozenset(
@@ -549,6 +557,7 @@ _SPECS: tuple[OperationSpec, ...] = (
                 ("status", A.ENUM),
                 ("workloadIdentityDetails.workloadIdentityArn", A.ARN),
                 ("agentRuntimeArtifact.containerConfiguration.containerUri", A.ECR_IMAGE),
+                ("environmentVariables", A.ENVIRONMENT),
                 ("agentRuntimeArtifact.codeConfiguration", A.PRESENCE),
                 ("protocolConfiguration.serverProtocol", A.ENUM),
             ),
@@ -557,8 +566,10 @@ _SPECS: tuple[OperationSpec, ...] = (
         (
             "A runtime version that an endpoint serves: its role, network mode, image, "
             "protocol and inbound authorizer. The raw answer carries the environment "
-            "variables, which can hold secret values; they are not on the keep-list and are "
-            "dropped in memory, and the converter marks them unknown. Descriptions, failure "
+            "variables, which can hold secret values: their names are kept, and a value only "
+            "when it equals the name, id or ARN of a resource collected in the same run, "
+            "which the snapshot holds anyway; every other value is withheld in memory and "
+            "the converter marks it unknown. Descriptions, failure "
             "reasons, lifecycle, hooks, file systems, request headers and the network's "
             "subnets and security groups are dropped."
         ),
@@ -643,6 +654,7 @@ _SPECS: tuple[OperationSpec, ...] = (
                     A.ENUM,
                 ),
                 (f"{_H}environmentArtifact.containerConfiguration.containerUri", A.ECR_IMAGE),
+                (f"{_H}environmentVariables", A.ENVIRONMENT),
                 (f"{_H}memory.agentCoreMemoryConfiguration.arn", A.ARN),
                 (f"{_H}memory.managedMemoryConfiguration.arn", A.ARN),
                 (f"{_H}memory.managedMemoryConfiguration.encryptionKeyArn", A.ARN),
@@ -653,9 +665,11 @@ _SPECS: tuple[OperationSpec, ...] = (
         (
             "A harness: its role, model provider and credential, tool kinds with the "
             "browsers, gateways and interpreters they name, memory, network mode, image "
-            "and inbound authorizer. The raw answer carries the environment variables, the "
-            "system prompt, remote MCP URLs and headers, OAuth custom parameters and "
-            "inline function schemas; none is on the keep-list. Also dropped: the model "
+            "and inbound authorizer. The raw answer carries the environment variables, of "
+            "which the names are kept and a value only when it equals the name, id or ARN of "
+            "a resource collected in the same run. The system prompt, remote MCP URLs and "
+            "headers, OAuth custom parameters and inline function schemas are not on the "
+            "keep-list. Also dropped: the model "
             "API base URLs and additional parameters, tool names, skills (git URLs and "
             "user names), the summarization prompt, the memory actor id and hooks."
         ),
@@ -1028,12 +1042,18 @@ _SPECS: tuple[OperationSpec, ...] = (
         operation="GetFunctionConfiguration",
         iam_actions=("lambda:GetFunctionConfiguration",),
         parameters={"FunctionName": Matching(LAMBDA_FUNCTION_ARN)},
-        keep=_keep(("FunctionArn", A.ARN), ("FunctionName", A.ID), ("Role", A.ARN)),
+        keep=_keep(
+            ("FunctionArn", A.ARN),
+            ("FunctionName", A.ID),
+            ("Role", A.ARN),
+            ("Environment.Variables", A.ENVIRONMENT),
+        ),
         reason=(
             "The role of a Lambda function that a gateway target names. The raw answer "
             "carries the environment variables, which can hold secret values, and the "
-            "image command and entry point; only the ARN, name and role are kept and the "
-            "rest is dropped in memory."
+            "image command and entry point. The ARN, name and role are kept, and of the "
+            "environment the names and a value only when it equals the name, id or ARN of a "
+            "resource collected in the same run; the rest is dropped in memory."
         ),
         absent_codes=_NOT_FOUND,
     ),
@@ -1054,7 +1074,15 @@ SECRET_BEARING: Final = frozenset(
         ("lambda", "GetFunctionConfiguration"),
     }
 )
-"""The operations whose raw answer can carry secret values, all dropped in memory."""
+"""The operations whose raw answer can carry secret values, all dropped in memory.
+
+Each returns an environment map, kept only as ``LeafKind.ENVIRONMENT`` says."""
+
+_ENVIRONMENT_KEPT: Final = (
+    "The names of the environment variables, and a value only when it equals exactly "
+    "the name, the id or the ARN of a resource collected in the same run (ENVIRONMENT), "
+    "which the snapshot holds already; every other value is withheld in memory."
+)
 
 KEPT_SENSITIVE: Final[Mapping[tuple[str, str, str], str]] = MappingProxyType(
     {
@@ -1062,9 +1090,111 @@ KEPT_SENSITIVE: Final[Mapping[tuple[str, str, str], str]] = MappingProxyType(
             "The endpoint name, which the endpoint ARN in the same item ends with; kept "
             "only when it does (NAME_IN_ARN), so it reveals nothing the ARN does not."
         ),
+        (_AC, "GetAgentRuntime", "environmentVariables"): _ENVIRONMENT_KEPT,
+        (_AC, "GetHarness", "harness.environmentVariables"): _ENVIRONMENT_KEPT,
+        ("lambda", "GetFunctionConfiguration", "Environment.Variables"): _ENVIRONMENT_KEPT,
     }
 )
-"""Members the botocore model marks sensitive that are kept anyway, with the reason."""
+"""Members the botocore model marks sensitive that are kept anyway, with the reason.
+
+Each is a ``NAME_IN_ARN`` leaf or an ``ENVIRONMENT`` map."""
+
+_LIST_NAMES: Final = ("Arn", "Id", "Name")
+RESOURCE_NAMES: Final[Mapping[tuple[str, str], frozenset[str]]] = MappingProxyType(
+    {
+        key: frozenset(paths)
+        for key, paths in {
+            ("iam", "GetAccountAuthorizationDetails"): (
+                "RoleDetailList[].RoleName",
+                "RoleDetailList[].Arn",
+                "Policies[].PolicyName",
+                "Policies[].Arn",
+            ),
+            ("iam", "GetPolicy"): ("Policy.Arn",),
+            (_AC, "ListAgentRuntimes"): tuple(
+                f"agentRuntimes[].agentRuntime{name}" for name in _LIST_NAMES
+            ),
+            (_AC, "GetAgentRuntime"): tuple(f"agentRuntime{name}" for name in _LIST_NAMES),
+            (_AC, "ListAgentRuntimeEndpoints"): (
+                "runtimeEndpoints[].name",
+                "runtimeEndpoints[].agentRuntimeEndpointArn",
+                "runtimeEndpoints[].id",
+            ),
+            (_AC, "ListHarnesses"): (
+                "harnesses[].harnessId",
+                "harnesses[].harnessName",
+                "harnesses[].arn",
+            ),
+            (_AC, "GetHarness"): (f"{_H}harnessId", f"{_H}harnessName", f"{_H}arn"),
+            (_AC, "ListGateways"): ("items[].gatewayId", "items[].name"),
+            (_AC, "GetGateway"): ("gatewayArn", "gatewayId", "name"),
+            (_AC, "ListGatewayTargets"): ("items[].targetId",),
+            (_AC, "GetGatewayTarget"): ("targetId",),
+            (_AC, "ListCodeInterpreters"): (
+                "codeInterpreterSummaries[].codeInterpreterId",
+                "codeInterpreterSummaries[].codeInterpreterArn",
+                "codeInterpreterSummaries[].name",
+            ),
+            (_AC, "GetCodeInterpreter"): ("codeInterpreterId", "codeInterpreterArn", "name"),
+            (_AC, "ListBrowsers"): (
+                "browserSummaries[].browserId",
+                "browserSummaries[].browserArn",
+                "browserSummaries[].name",
+            ),
+            (_AC, "GetBrowser"): ("browserId", "browserArn", "name"),
+            (_AC, "ListMemories"): ("memories[].arn", "memories[].id"),
+            (_AC, "GetMemory"): ("memory.arn", "memory.id"),
+            (_AC, "ListPolicyEngines"): (
+                "policyEngines[].policyEngineId",
+                "policyEngines[].policyEngineArn",
+            ),
+            (_AC, "GetPolicyEngine"): ("policyEngineId", "policyEngineArn"),
+            (_AC, "ListPolicies"): ("policies[].policyId", "policies[].policyArn"),
+            (_AC, "ListWorkloadIdentities"): (
+                "workloadIdentities[].name",
+                "workloadIdentities[].workloadIdentityArn",
+            ),
+            (_AC, "ListOauth2CredentialProviders"): (
+                "credentialProviders[].name",
+                "credentialProviders[].credentialProviderArn",
+            ),
+            (_AC, "ListApiKeyCredentialProviders"): (
+                "credentialProviders[].name",
+                "credentialProviders[].credentialProviderArn",
+            ),
+            ("secretsmanager", "ListSecrets"): ("SecretList[].ARN", "SecretList[].Name"),
+            ("ecr", "DescribeRepositories"): (
+                "repositories[].repositoryArn",
+                "repositories[].repositoryName",
+            ),
+            ("s3", "ListBuckets"): ("Buckets[].Name",),
+            ("dynamodb", "ListTables"): ("TableNames[]",),
+            ("lambda", "GetFunctionConfiguration"): ("FunctionArn", "FunctionName"),
+        }.items()
+    }
+)
+"""The kept paths of each operation that hold the name, the id or the ARN of a resource
+the call collects. An environment value is kept only when it equals one of them (or an
+ARN the collector builds from one: a bucket's, a table's). Versions, Regions, model ids,
+qualifiers, roles that a resource names and policy version ids are not names of a
+resource collected, so a value equal to one of them is withheld."""
+
+_NAME_KINDS: Final = frozenset({LeafKind.ARN, LeafKind.ID, LeafKind.NAME_IN_ARN})
+
+
+def _check_resource_names() -> None:
+    for key, paths in RESOURCE_NAMES.items():
+        spec = ALLOWLIST.get(key)
+        if spec is None:
+            raise AllowlistError(f"{key}: names an operation that is not on the allowlist")
+        leaves = dict(leaf_paths(spec.tree))
+        for path in paths:
+            leaf = leaves.get(path)
+            if leaf is None or leaf.kind not in _NAME_KINDS:
+                raise AllowlistError(f"{key}: {path} is not a kept ARN, id or name")
+
+
+_check_resource_names()
 
 ABSENT_CODES_NOT_MODELED: Final[Mapping[tuple[str, str, str], str]] = MappingProxyType(
     {
