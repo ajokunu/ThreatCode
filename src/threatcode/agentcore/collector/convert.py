@@ -48,10 +48,10 @@ from __future__ import annotations
 import bisect
 import json
 import re
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Final
+from typing import Final, TypeVar
 
 from threatcode.agentcore import snapshots as vendored
 from threatcode.agentcore.collector.allowlist import (
@@ -335,11 +335,35 @@ ATTRIBUTES: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
                 *_TAGGED,
             ),
             "aws_ecr_repository_policy": ("id", "policy", "region", "registry_id", "repository"),
-            "aws_s3_bucket": ("arn", "bucket", "bucket_region", "id", "policy", "region", *_TAGGED),
-            "aws_dynamodb_table": ("arn", "id", "name", "region", *_TAGGED),
+            # The settings that rules read and the collector never reads (encryption,
+            # versioning, logging, the ACL, recovery, capacity) are unknown, never "not set"
+            "aws_s3_bucket": (
+                "acl",
+                "arn",
+                "bucket",
+                "bucket_region",
+                "id",
+                "logging",
+                "policy",
+                "region",
+                "server_side_encryption_configuration",
+                "versioning",
+                *_TAGGED,
+            ),
+            "aws_dynamodb_table": (
+                "arn",
+                "billing_mode",
+                "id",
+                "name",
+                "point_in_time_recovery",
+                "region",
+                "server_side_encryption",
+                *_TAGGED,
+            ),
             "aws_dynamodb_resource_policy": ("id", "policy", "region", "resource_arn"),
             "aws_lambda_function": (
                 "arn",
+                "dead_letter_config",
                 "environment",
                 "function_name",
                 "id",
@@ -349,6 +373,7 @@ ATTRIBUTES: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
                 "qualified_arn",
                 "region",
                 "role",
+                "vpc_config",
                 *_TAGGED,
             ),
         }.items()
@@ -425,19 +450,38 @@ def _presence(view: _View, name: str, block: str) -> object:
 
 # -- Reading a kept page ---------------------------------------------------------------------
 
+_Item = TypeVar("_Item")
+
 
 @dataclass(frozen=True)
 class _View:
-    """One structure of a kept answer, with the withheld paths of its page."""
+    """One structure of a kept answer, with the withheld paths of its page and the part
+    of the keep-list that holds it.
+
+    Every value is read through ``_read``, the one place that tells the three things a
+    kept answer can say of a member apart: the value AWS answered; ``None``, when AWS
+    answered none (the member is on the keep-list and the answer does not hold it); and
+    ``UNKNOWN``, when redaction withheld it. A member the keep-list does not hold is never
+    read: the answer holds no value of it either way, so reading it as "none" would be a
+    stand-in for a value nobody read, and the read raises instead. The accessors return
+    ``UNKNOWN`` for a withheld structure or list as for a withheld scalar, so that no
+    caller can write a withheld block as an empty one.
+    """
 
     data: Mapping[str, object]
     where: str
     withheld: frozenset[str]
+    kept: Struct
 
     @classmethod
-    def of(cls, page: Page, prefix: str = "") -> _View | None:
-        view = _View(page.data, "", frozenset(page.withheld))
-        return view.child(prefix) if prefix else view
+    def of(cls, page: Page, kept: Struct, prefix: str = "") -> _View | None:
+        """The view of a kept page, or of the structure ``prefix`` of it; None when the
+        page holds no such structure (absent or withheld: the instance is then unread)."""
+        view = _View(page.data, "", frozenset(page.withheld), kept)
+        if not prefix:
+            return view
+        found = view.child(prefix)
+        return found if isinstance(found, _View) else None
 
     def _path(self, name: str) -> str:
         return f"{self.where}{name}"
@@ -445,14 +489,25 @@ class _View:
     def is_withheld(self, name: str) -> bool:
         return self._path(name) in self.withheld
 
-    def value(self, name: str) -> object:
-        """The kept value: ``UNKNOWN`` when withheld, None when the answer does not hold it."""
+    def _read(self, name: str) -> object:
+        """The kept value at ``name``: ``UNKNOWN`` when withheld, None when AWS answered
+        none. Raises for a member the keep-list does not hold."""
+        if name not in self.kept.members:
+            raise AssertionError(f"{self._path(name)} is not on the keep-list: it is never read")
         if self.is_withheld(name):
             return UNKNOWN
         return self.data.get(name)
 
+    def _member(self, name: str) -> Node:
+        self._read(name)
+        return self.kept.members[name]
+
+    def value(self, name: str) -> object:
+        """The kept value: ``UNKNOWN`` when withheld, None when the answer does not hold it."""
+        return self._read(name)
+
     def text(self, name: str) -> str | Unknown | None:
-        found = self.value(name)
+        found = self._read(name)
         if found is None or found is UNKNOWN:
             return found
         if not isinstance(found, str):
@@ -460,41 +515,53 @@ class _View:
         return found
 
     def present(self, name: str) -> bool | Unknown:
-        found = self.value(name)
+        found = self._read(name)
         if found is UNKNOWN:
             return UNKNOWN
         return found is not None
 
-    def child(self, name: str) -> _View | None:
-        """The structure at ``name``; None when the answer does not hold it."""
-        found = self.data.get(name)
-        if found is None:
-            return None
-        if not isinstance(found, Mapping):
+    def child(self, name: str) -> _View | Unknown | None:
+        """The structure at ``name``; ``UNKNOWN`` when withheld, None when AWS answered
+        none."""
+        found = self._read(name)
+        if found is None or found is UNKNOWN:
+            return found
+        node = self.kept.members[name]
+        if not isinstance(found, Mapping) or not isinstance(node, Struct):
             raise ConvertError(f"{self._path(name)} is not a structure")
-        return _View(found, f"{self._path(name)}.", self.withheld)
+        return _View(found, f"{self._path(name)}.", self.withheld, node)
 
-    def items(self, name: str) -> list[_View | None]:
-        """The structures of the list at ``name``; None for an item that was withheld."""
-        found = self.data.get(name)
+    def items(self, name: str) -> list[_View | None] | Unknown:
+        """The structures of the list at ``name``, None for an item that was withheld;
+        ``UNKNOWN`` when the list itself was withheld, empty when AWS answered none."""
+        found = self._read(name)
+        if found is UNKNOWN:
+            return UNKNOWN
         if found is None:
             return []
-        if not isinstance(found, list):
+        node = self.kept.members[name]
+        if not isinstance(found, list) or not isinstance(node, ListOf):
             raise ConvertError(f"{self._path(name)} is not a list")
+        item_node = node.item
+        if not isinstance(item_node, Struct):
+            raise ConvertError(f"{self._path(name)} is not a list of structures")
         views: list[_View | None] = []
         for index, item in enumerate(found):
             at = f"{self._path(name)}[{index}]"
             if item is None:
                 views.append(None)
             elif isinstance(item, Mapping):
-                views.append(_View(item, f"{at}.", self.withheld))
+                views.append(_View(item, f"{at}.", self.withheld, item_node))
             else:
                 raise ConvertError(f"{at} is not a structure")
         return views
 
-    def texts(self, name: str) -> list[str | Unknown]:
-        """The text items of the list at ``name``; ``UNKNOWN`` for one that was withheld."""
-        found = self.data.get(name)
+    def texts(self, name: str) -> list[str | Unknown] | Unknown:
+        """The text items of the list at ``name``, ``UNKNOWN`` for one that was withheld;
+        ``UNKNOWN`` when the list itself was withheld, empty when AWS answered none."""
+        found = self._read(name)
+        if found is UNKNOWN:
+            return UNKNOWN
         if found is None:
             return []
         if not isinstance(found, list):
@@ -508,6 +575,55 @@ class _View:
             else:
                 raise ConvertError(f"{self._path(name)}[{index}] is not text")
         return texts
+
+
+def _from(found: _View | Unknown | None, write: Callable[[_View], object], none: object) -> object:
+    """What the plan holds for a structure of an answer, written as a block of one:
+    ``[write(it)]`` when the answer holds it, ``UNKNOWN`` when redaction withheld it, and
+    ``none`` when AWS answered none (the structure is on the keep-list and the answer of
+    a read that returned does not hold it). ``none`` is the only literal a caller gives,
+    and it stands for what AWS said."""
+    if isinstance(found, Unknown):
+        return UNKNOWN
+    if found is None:
+        return none
+    return [write(found)]
+
+
+def _harness_environment(environment: _View | Unknown | None) -> object:
+    """The ``environment`` block of a harness: the network mode of its AgentCore runtime
+    environment. An environment of another kind, or none, is no block."""
+    if isinstance(environment, Unknown):
+        return UNKNOWN
+    if environment is None:
+        return []
+    return _from(
+        environment.child("agentCoreRuntimeEnvironment"),
+        lambda runtime: {
+            "agentcore_runtime_environment": [
+                {
+                    "network_configuration": _from(
+                        runtime.child("networkConfiguration"),
+                        lambda network: {"network_mode": network.text("networkMode")},
+                        [],
+                    )
+                }
+            ]
+        },
+        [],
+    )
+
+
+def _stated(found: list[_Item] | Unknown) -> list[_Item]:
+    """The items of a list of an answer, none when the list was withheld: only for a list
+    whose withholding the caller states itself (``is_withheld``)."""
+    return [] if isinstance(found, Unknown) else found
+
+
+def _known(found: _View | Unknown | None) -> _View | None:
+    """A structure the answer holds; None when it holds none. Only for a structure whose
+    withholding the caller has stated already (``refused``) or that names no value."""
+    return found if isinstance(found, _View) else None
 
 
 def _document(value: object) -> str | Unknown | None:
@@ -534,9 +650,9 @@ def environment_map(
     """
     if name not in spec_member_names(spec, view.where):
         return UNKNOWN
-    if view.is_withheld(name):
+    found = view.value(name)
+    if found is UNKNOWN:
         return UNKNOWN
-    found = view.data.get(name)
     if found is not None and not isinstance(found, Mapping):
         raise ConvertError(f"{view.where}{name} is not a map")
     prefix = f"{view.where}{name}."
@@ -558,9 +674,9 @@ def environment_map(
 def _function_environment(spec: OperationSpec, view: _View) -> list[object] | Unknown:
     """The ``environment`` block of a Lambda function: its variables as the collector
     keeps them (``environment_map``), an empty list when the function has none."""
-    if view.is_withheld("Environment"):
-        return UNKNOWN
     block = view.child("Environment")
+    if isinstance(block, Unknown):
+        return UNKNOWN
     if block is None:
         return []
     variables = environment_map(spec, block, "Variables")
@@ -689,6 +805,8 @@ class _Answer:
     complete: bool
     because: str
     """Empty when the call is ``ok``; else which read did not return its answer and how."""
+    kept: Struct
+    """The keep-list of the operation, which every read of its pages goes through."""
     absent: bool = False
 
     @property
@@ -794,26 +912,33 @@ class _Converter:
             spec.check_parameters({**fixed, **parameters})
         except AllowlistError:
             return _Answer(
-                (), False, f"{spec.iam_actions[0]} was not called: {_NOT_MADE[_REFUSED]}"
+                (),
+                False,
+                f"{spec.iam_actions[0]} was not called: {_NOT_MADE[_REFUSED]}",
+                spec.tree,
             )
         call = self.calls.get((service, operation, _parameter_key({**fixed, **parameters})))
         result = call.result if call is not None else None
         if isinstance(result, Ok):
-            return _Answer(result.pages, True, "")
+            return _Answer(result.pages, True, "", spec.tree)
         if isinstance(result, Absent):
-            return _Answer((), True, "", absent=True)
+            return _Answer((), True, "", spec.tree, absent=True)
         pages = result.pages if isinstance(result, Truncated) else ()
-        return _Answer(pages, False, _because(call, spec))
+        return _Answer(pages, False, _because(call, spec), spec.tree)
 
     def views(self, answer: _Answer, prefix: str = "") -> Iterator[_View]:
         for page in answer.pages:
-            view = _View.of(page, prefix)
+            view = _View.of(page, answer.kept, prefix)
             if view is not None:
                 yield view
 
     def listed(self, answer: _Answer, name: str) -> Iterator[_View | None]:
+        """The items of the list ``name`` of every page; a page that withheld the list
+        gives none, and its caller states the gap (``is_withheld``)."""
         for view in self.views(answer):
-            yield from view.items(name)
+            found = view.items(name)
+            if not isinstance(found, Unknown):
+                yield from found
 
     # -- instances ----------------------------------------------------------------------
 
@@ -1318,11 +1443,13 @@ class _Converter:
                 "execution_role_arn",
                 f"the role the {what} runs as",
             )
-            network = got.child("networkConfiguration")
-            instance.values["network_configuration"] = (
-                [{"network_mode": network.text("networkMode"), "vpc_config": UNKNOWN}]
-                if network is not None
-                else UNKNOWN
+            instance.values["network_configuration"] = _from(
+                got.child("networkConfiguration"),
+                lambda network: {
+                    "network_mode": network.text("networkMode"),
+                    "vpc_config": UNKNOWN,
+                },
+                UNKNOWN,
             )
 
     def code_interpreters(self, listed: _Answer) -> None:
@@ -1394,11 +1521,15 @@ class _Converter:
         policy_id = policy.text("policyId")
         if not isinstance(policy_id, str):
             raise ConvertError("a kept policy has no id")
-        definition = policy.child("definition")
+        # A withheld part of the definition leaves the statement unknown, and the check
+        # below states it
+        definition = _known(policy.child("definition"))
         statement: object = UNKNOWN
-        cedar = definition.child("cedar") if definition is not None else None
-        if definition is not None and cedar is not None and definition.child("policy") is None:
-            statement = cedar.text("statement") if cedar.text("statement") is not None else UNKNOWN
+        cedar = _known(definition.child("cedar")) if definition is not None else None
+        other = definition.child("policy") if definition is not None else None
+        if cedar is not None and other is None:
+            found = cedar.text("statement")
+            statement = found if found is not None else UNKNOWN
         instance = self.add(
             "aws_bedrockagentcore_policy",
             policy_id,
@@ -1415,14 +1546,16 @@ class _Converter:
             "aws_bedrockagentcore_policy_engine",
             "policy_engine_id",
         )
-        other = definition.child("policy") if definition is not None else None
         if (
             policy.is_withheld("definition")
             or (
                 definition is not None
                 and (definition.is_withheld("cedar") or definition.is_withheld("policy"))
             )
-            or any(part is not None and part.is_withheld("statement") for part in (cedar, other))
+            or any(
+                part is not None and part.is_withheld("statement")
+                for part in (cedar, _known(other))
+            )
         ):
             self.refused(
                 instance,
@@ -1529,39 +1662,39 @@ class _Converter:
     def runtime_configuration(self, instance: _Instance, got: _View, spec: OperationSpec) -> None:
         values = instance.values
         self.role_named(instance, got, "roleArn", "role_arn", "the role the runtime runs as")
-        network = got.child("networkConfiguration")
-        values["network_configuration"] = (
-            [{"network_mode": network.text("networkMode"), "network_mode_config": UNKNOWN}]
-            if network is not None
-            else []
+        values["network_configuration"] = _from(
+            got.child("networkConfiguration"),
+            lambda network: {
+                "network_mode": network.text("networkMode"),
+                "network_mode_config": UNKNOWN,
+            },
+            [],
         )
         values["authorizer_configuration"] = _authorizer(got)
-        protocol = got.child("protocolConfiguration")
-        values["protocol_configuration"] = (
-            [{"server_protocol": protocol.text("serverProtocol")}] if protocol is not None else []
+        values["protocol_configuration"] = _from(
+            got.child("protocolConfiguration"),
+            lambda protocol: {"server_protocol": protocol.text("serverProtocol")},
+            [],
         )
-        artifact = got.child("agentRuntimeArtifact")
-        if artifact is None:
-            values["agent_runtime_artifact"] = UNKNOWN
-        else:
-            container = artifact.child("containerConfiguration")
-            values["agent_runtime_artifact"] = [
-                {
-                    "container_configuration": (
-                        [{"container_uri": container.text("containerUri")}]
-                        if container is not None
-                        else []
-                    ),
-                    "code_configuration": (
-                        _presence(artifact, "codeConfiguration", "code_configuration")
-                    ),
-                }
-            ]
-        identity = got.child("workloadIdentityDetails")
-        values["workload_identity_details"] = (
-            [{"workload_identity_arn": identity.text("workloadIdentityArn")}]
-            if identity is not None
-            else []
+        # A runtime always has an artifact: one the answer does not hold is not known
+        values["agent_runtime_artifact"] = _from(
+            got.child("agentRuntimeArtifact"),
+            lambda artifact: {
+                "container_configuration": _from(
+                    artifact.child("containerConfiguration"),
+                    lambda container: {"container_uri": container.text("containerUri")},
+                    [],
+                ),
+                "code_configuration": _presence(
+                    artifact, "codeConfiguration", "code_configuration"
+                ),
+            },
+            UNKNOWN,
+        )
+        values["workload_identity_details"] = _from(
+            got.child("workloadIdentityDetails"),
+            lambda identity: {"workload_identity_arn": identity.text("workloadIdentityArn")},
+            [],
         )
         values["environment_variables"] = environment_map(spec, got, "environmentVariables")
 
@@ -1661,40 +1794,17 @@ class _Converter:
                 "the role the harness runs as",
             )
             values["authorizer_configuration"] = _authorizer(got)
-            environment = got.child("environment")
-            runtime = environment.child("agentCoreRuntimeEnvironment") if environment else None
-            network = runtime.child("networkConfiguration") if runtime else None
-            values["environment"] = (
-                [
-                    {
-                        "agentcore_runtime_environment": [
-                            {
-                                "network_configuration": (
-                                    [{"network_mode": network.text("networkMode")}]
-                                    if network is not None
-                                    else []
-                                )
-                            }
-                        ]
-                    }
-                ]
-                if runtime is not None
-                else []
-            )
-            artifact = got.child("environmentArtifact")
-            container = artifact.child("containerConfiguration") if artifact else None
-            values["environment_artifact"] = (
-                [
-                    {
-                        "container_configuration": (
-                            [{"container_uri": container.text("containerUri")}]
-                            if container is not None
-                            else []
-                        )
-                    }
-                ]
-                if artifact is not None
-                else []
+            values["environment"] = _harness_environment(got.child("environment"))
+            values["environment_artifact"] = _from(
+                got.child("environmentArtifact"),
+                lambda artifact: {
+                    "container_configuration": _from(
+                        artifact.child("containerConfiguration"),
+                        lambda container: {"container_uri": container.text("containerUri")},
+                        [],
+                    )
+                },
+                [],
             )
             values["environment_variables"] = environment_map(spec, got, "environmentVariables")
 
@@ -1760,22 +1870,22 @@ class _Converter:
         ):
             values[tf] = got.text(name)
         values["authorizer_configuration"] = _authorizer(got)
-        engine = got.child("policyEngineConfiguration")
-        values["policy_engine_configuration"] = (
-            [{"arn": engine.text("arn"), "mode": engine.text("mode")}] if engine is not None else []
+        values["policy_engine_configuration"] = _from(
+            got.child("policyEngineConfiguration"),
+            lambda engine: {"arn": engine.text("arn"), "mode": engine.text("mode")},
+            [],
         )
-        if engine is not None:
-            self.link(
-                gateway,
-                ("policy_engine_configuration", 0, "arn"),
-                "aws_bedrockagentcore_policy_engine",
-                "policy_engine_arn",
-            )
-        identity = got.child("workloadIdentityDetails")
-        values["workload_identity_details"] = (
-            [{"workload_identity_arn": identity.text("workloadIdentityArn")}]
-            if identity is not None
-            else []
+        # A reference only where the engine's ARN is known text (``link``)
+        self.link(
+            gateway,
+            ("policy_engine_configuration", 0, "arn"),
+            "aws_bedrockagentcore_policy_engine",
+            "policy_engine_arn",
+        )
+        values["workload_identity_details"] = _from(
+            got.child("workloadIdentityDetails"),
+            lambda identity: {"workload_identity_arn": identity.text("workloadIdentityArn")},
+            [],
         )
 
     def gateway_target(
@@ -1799,31 +1909,29 @@ class _Converter:
         if got is None or not answer.ok:
             self.unread(instance, "the configuration of the target", _reason(answer))
             return
-        configuration = got.child("targetConfiguration")
-        instance.values["target_configuration"] = (
-            [_target_configuration(configuration)] if configuration is not None else UNKNOWN
+        # A target always has a configuration: one the answer does not hold is not known
+        instance.values["target_configuration"] = _from(
+            got.child("targetConfiguration"), _target_configuration, UNKNOWN
         )
-        instance.values["credential_provider_configuration"] = [
-            _credential_provider(view) for view in got.items("credentialProviderConfigurations")
-        ]
-        mcp = configuration.child("mcp") if configuration else None
-        function = mcp.child("lambda") if mcp else None
-        if function is not None:
-            self.link(
-                instance,
-                ("target_configuration", 0, "mcp", 0, "lambda", 0, "lambda_arn"),
-                "aws_lambda_function",
-                "arn",
-            )
-        http = configuration.child("http") if configuration else None
-        runtime = http.child("agentcoreRuntime") if http else None
-        if runtime is not None:
-            self.link(
-                instance,
-                ("target_configuration", 0, "http", 0, "agentcore_runtime", 0, "arn"),
-                "aws_bedrockagentcore_agent_runtime",
-                "agent_runtime_arn",
-            )
+        providers = got.items("credentialProviderConfigurations")
+        instance.values["credential_provider_configuration"] = (
+            UNKNOWN
+            if isinstance(providers, Unknown)
+            else [_credential_provider(view) for view in providers]
+        )
+        # References only where the ARN is known text (``link``)
+        self.link(
+            instance,
+            ("target_configuration", 0, "mcp", 0, "lambda", 0, "lambda_arn"),
+            "aws_lambda_function",
+            "arn",
+        )
+        self.link(
+            instance,
+            ("target_configuration", 0, "http", 0, "agentcore_runtime", 0, "arn"),
+            "aws_bedrockagentcore_agent_runtime",
+            "agent_runtime_arn",
+        )
 
     def identities(self, roots: Mapping[tuple[str, str], _Answer]) -> None:
         for operation, list_name, kind, arn_name, tf_arn in (
@@ -1963,7 +2071,7 @@ class _Converter:
                     "the list of the tables of the Region",
                     WITHHELD,
                 )
-            for name in view.texts("TableNames"):
+            for name in _stated(view.texts("TableNames")):
                 if isinstance(name, str):
                     names.append(name)
                 else:
@@ -2068,7 +2176,7 @@ class _Converter:
         for view in self.views(answer):
             if view.is_withheld("Policies") or view.is_withheld("RoleDetailList"):
                 withheld_roles = True
-            for policy in view.items("Policies"):
+            for policy in _stated(view.items("Policies")):
                 arn = policy.text("Arn") if policy is not None else None
                 if policy is None or not isinstance(arn, str):
                     withheld_roles = True
@@ -2082,7 +2190,7 @@ class _Converter:
         attached_aws: dict[str, list[_Instance]] = {}
         details: list[tuple[str, str, _View]] = []
         for view in self.views(answer):
-            for item in view.items("RoleDetailList"):
+            for item in _stated(view.items("RoleDetailList")):
                 arn = item.text("Arn") if item is not None else None
                 name = item.text("RoleName") if item is not None else None
                 if item is None or not isinstance(arn, str) or not isinstance(name, str):
@@ -2154,13 +2262,14 @@ class _Converter:
         the role's policies (``refused``): the trust policy, an inline policy or the whole
         list of them, an attached policy's ARN or the whole list, the boundary."""
         refused: list[tuple[tuple[str | int, ...], str]] = []
-        inline: object = []
-        if item.is_withheld("RolePolicyList"):
+        inline: object
+        listed = item.items("RolePolicyList")
+        if isinstance(listed, Unknown):
             inline = UNKNOWN
             refused.append((("inline_policy",), "the inline policies of the role"))
         else:
             policies: list[object] = []
-            for index, policy in enumerate(item.items("RolePolicyList")):
+            for index, policy in enumerate(listed):
                 if policy is None:
                     policies.append(UNKNOWN)
                     refused.append((("inline_policy", index), "an inline policy of the role"))
@@ -2178,13 +2287,14 @@ class _Converter:
                     }
                 )
             inline = policies
-        managed: object = []
-        if item.is_withheld("AttachedManagedPolicies"):
+        managed: object
+        listed = item.items("AttachedManagedPolicies")
+        if isinstance(listed, Unknown):
             managed = UNKNOWN
             refused.append((("managed_policy_arns",), "the managed policies the role attaches"))
         else:
             attached: list[object] = []
-            for index, policy in enumerate(item.items("AttachedManagedPolicies")):
+            for index, policy in enumerate(listed):
                 if policy is None or policy.is_withheld("PolicyArn"):
                     refused.append(
                         (("managed_policy_arns", index), "a managed policy the role attaches")
@@ -2194,8 +2304,9 @@ class _Converter:
                 )
             managed = attached
         boundary = item.child("PermissionsBoundary")
+        # None: AWS answered that the role has no boundary
         boundary_arn: object = None
-        if item.is_withheld("PermissionsBoundary") or (
+        if isinstance(boundary, Unknown) or (
             boundary is not None and boundary.is_withheld("PermissionsBoundaryArn")
         ):
             boundary_arn = UNKNOWN
@@ -2227,7 +2338,7 @@ class _Converter:
         default = policy.text("DefaultVersionId")
         document: object = UNKNOWN
         withheld = policy.is_withheld("DefaultVersionId") or policy.is_withheld("PolicyVersionList")
-        for version in policy.items("PolicyVersionList"):
+        for version in _stated(policy.items("PolicyVersionList")):
             if version is None:
                 withheld = True
                 continue
@@ -2530,12 +2641,18 @@ def _set_read(reads: dict[str, object], path: Sequence[str | int], expression: o
 
 def _authorizer(got: _View) -> object:
     """The inbound JWT authorizer: which checks are set, never their values."""
-    configuration = got.child("authorizerConfiguration")
-    if configuration is None:
-        return []
-    jwt = configuration.child("customJWTAuthorizer")
-    if jwt is None:
-        return [{"custom_jwt_authorizer": []}]
+    return _from(
+        got.child("authorizerConfiguration"),
+        lambda configuration: {
+            "custom_jwt_authorizer": _from(
+                configuration.child("customJWTAuthorizer"), _jwt_authorizer, []
+            )
+        },
+        [],
+    )
+
+
+def _jwt_authorizer(jwt: _View) -> dict[str, object]:
     block: dict[str, object] = {"discovery_url": UNKNOWN}
     for name, tf in (
         ("allowedAudience", "allowed_audience"),
@@ -2549,7 +2666,7 @@ def _authorizer(got: _View) -> object:
             continue
         present = jwt.present(name)
         block[tf] = UNKNOWN if present is UNKNOWN else (_present() if present else [])
-    return [{"custom_jwt_authorizer": [block]}]
+    return block
 
 
 _MCP_KINDS: Final = (
@@ -2562,37 +2679,41 @@ _MCP_KINDS: Final = (
 
 
 def _target_configuration(configuration: _View) -> dict[str, object]:
-    """The kind of a target and the function or runtime it calls; nothing else."""
-    mcp = configuration.child("mcp")
-    http = configuration.child("http")
-    inference = configuration.child("inference")
-    result: dict[str, object] = {"mcp": [], "http": [], "inference": []}
-    if mcp is not None:
-        block: dict[str, object] = {tf: _presence(mcp, name, tf) for name, tf in _MCP_KINDS}
-        function = mcp.child("lambda")
-        block["lambda"] = (
-            [{"lambda_arn": function.text("lambdaArn"), "tool_schema": UNKNOWN}]
-            if function is not None
-            else ([] if not mcp.is_withheld("lambda") else UNKNOWN)
-        )
-        result["mcp"] = [block]
-    if http is not None:
-        runtime = http.child("agentcoreRuntime")
-        result["http"] = [
-            {
-                "agentcore_runtime": (
-                    [{"arn": runtime.text("arn"), "qualifier": runtime.text("qualifier")}]
-                    if runtime is not None
-                    else []
-                ),
-                "passthrough": _presence(http, "passthrough", "passthrough"),
-            }
-        ]
-    if inference is not None:
-        result["inference"] = [
-            {name: _presence(inference, name, name) for name in ("connector", "provider")}
-        ]
-    return result
+    """The kind of a target and the function or runtime it calls; nothing else. A target
+    configuration holds one protocol family, so the families the answer does not hold
+    are no block."""
+    return {
+        "mcp": _from(configuration.child("mcp"), _mcp_target, []),
+        "http": _from(configuration.child("http"), _http_target, []),
+        "inference": _from(
+            configuration.child("inference"),
+            lambda inference: {
+                name: _presence(inference, name, name) for name in ("connector", "provider")
+            },
+            [],
+        ),
+    }
+
+
+def _mcp_target(mcp: _View) -> dict[str, object]:
+    block: dict[str, object] = {tf: _presence(mcp, name, tf) for name, tf in _MCP_KINDS}
+    block["lambda"] = _from(
+        mcp.child("lambda"),
+        lambda function: {"lambda_arn": function.text("lambdaArn"), "tool_schema": UNKNOWN},
+        [],
+    )
+    return block
+
+
+def _http_target(http: _View) -> dict[str, object]:
+    return {
+        "agentcore_runtime": _from(
+            http.child("agentcoreRuntime"),
+            lambda runtime: {"arn": runtime.text("arn"), "qualifier": runtime.text("qualifier")},
+            [],
+        ),
+        "passthrough": _presence(http, "passthrough", "passthrough"),
+    }
 
 
 _CREDENTIAL_BLOCKS: Final[Mapping[str, str]] = MappingProxyType(
@@ -2616,9 +2737,11 @@ def _credential_provider(view: _View | None) -> object:
         return UNKNOWN
     result: dict[str, object] = {name: [] for name in _CREDENTIAL_BLOCKS.values()}
     if block == "gateway_iam_role":
+        # None: AWS answered no service name; ``UNKNOWN``: a part of it was withheld
         provider = view.child("credentialProvider")
-        role = provider.child("iamCredentialProvider") if provider else None
-        result[block] = [{"service": role.text("service") if role else None, "region": UNKNOWN}]
+        role = provider.child("iamCredentialProvider") if isinstance(provider, _View) else provider
+        service = role.text("service") if isinstance(role, _View) else role
+        result[block] = [{"service": service, "region": UNKNOWN}]
     else:
         result[block] = _block(block)
     return result

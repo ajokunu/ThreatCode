@@ -785,7 +785,7 @@ def _without_the_map() -> Any:
 
 
 def _view(data: dict[str, Any], withheld: tuple[str, ...] = ()) -> Any:
-    view = converter._View.of(Page(data=data, withheld=withheld))
+    view = converter._View.of(Page(data=data, withheld=withheld), ALLOWLIST[_RUNTIME].tree)
     assert view is not None
     return view
 
@@ -845,7 +845,9 @@ def test_no_map_is_no_variable_a_withheld_map_and_no_keep_list_are_unknown() -> 
 def test_a_map_that_is_not_a_kept_one_is_refused(
     data: dict[str, Any], withheld: tuple[str, ...]
 ) -> None:
-    view = converter._View.of(Page.model_construct(data=data, withheld=withheld))
+    view = converter._View.of(
+        Page.model_construct(data=data, withheld=withheld), ALLOWLIST[_RUNTIME].tree
+    )
     assert view is not None
     with pytest.raises(ConvertError) as raised:
         environment_map(ALLOWLIST[_RUNTIME], view, "environmentVariables")

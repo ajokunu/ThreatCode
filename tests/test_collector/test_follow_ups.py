@@ -319,19 +319,19 @@ _ZONE = Gain(
     frozenset({""}),
 )
 DEFECTS: dict[str, Gain] = {
-    **{
-        f"anonymous_gateway:{path}": _ZONE
-        for path in (
-            "GetGateway:gatewayArn",
-            "GetGateway:authorizerType",
-            "GetGatewayTarget:targetConfiguration",
-            "GetGatewayTarget:targetConfiguration.mcp",
-        )
-    },
+    "anonymous_gateway:GetGateway:gatewayArn": Gain(
+        "the converter writes a withheld gateway ARN as the ARN it derives from the id, "
+        "looks up the resource-policy read by it, which the collector did not make, and "
+        "writes a resource policy whose existence is not known as a node like any other: "
+        "the trust-boundary threat from it to the gateway claims a policy the input does "
+        "not prove (``collector/convert.py`` ``gateways`` and ``resource_policy``; the "
+        "plan has no way to say that a node may not exist, ``parsers/agentcore_snapshot.py``)",
+        frozenset({""}),
+    ),
     "resource_policy_deny:GetResourcePolicy:ResourcePolicy": Gain(
         "the rule on a secret without a resource policy fires on a policy that was not "
-        "collected: the converter writes the withheld policy as none "
-        "(``collector/convert.py``, the secrets)",
+        "collected: the converter writes it unknown, and the rule matcher reads an unknown "
+        "attribute as one that is not set (``engine/rules/matcher.py``, ``not_exists``)",
         frozenset({"SM_NO_RESOURCE_POLICY"}),
     ),
 }

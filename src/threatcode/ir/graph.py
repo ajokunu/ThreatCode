@@ -18,6 +18,7 @@ from threatcode.ir.nodes import (
     TrustZone,
     categorize_resource,
     infer_trust_zone,
+    trust_zone_alternatives,
 )
 from threatcode.ir.values import Certainty, Gap, UnknownReason
 from threatcode.parsers.base import ParsedEdge, ParsedOutput, ParsedResource
@@ -299,6 +300,11 @@ class InfraGraph:
             truncated=resource.truncated,
             existence=resource.existence,
             condition=resource.condition,
+            zone_alternatives=(
+                trust_zone_alternatives(resource.resource_type, properties)
+                if resource.trust_zone is None
+                else frozenset()
+            ),
         )
         self._nodes[resource.address] = node
         self._graph.add_node(resource.address)
@@ -477,7 +483,9 @@ class InfraGraph:
             tgt_node = self._nodes.get(edge.target)
             if not (src_node and tgt_node):
                 continue
-            zones_differ = src_node.trust_zone != tgt_node.trust_zone
+            # Only a crossing that holds in every zone each end may be in is claimed:
+            # a zone that rests on a fact not known decides no crossing
+            zones_differ = src_node.possible_zones.isdisjoint(tgt_node.possible_zones)
             # Declared boundaries are finer than zone classes: two private
             # subnets in a design are separate boundaries in the same zone
             boundaries_differ = bool(

@@ -231,7 +231,9 @@ AGENTCORE_CATEGORIES: dict[agentcore.Kind, NodeCategory] = {
 }
 
 # The zone of an AgentCore resource by its kind alone. infer_trust_zone moves a gateway
-# that authenticates nobody and a target that is a remote MCP server to the internet zone.
+# that authenticates nobody and a target that is a remote MCP server to the internet zone,
+# each on a definite value only; trust_zone_alternatives names the internet zone as well
+# where that value is not known.
 AGENTCORE_TRUST_ZONES: dict[agentcore.Kind, TrustZone] = {
     agentcore.Kind.RUNTIME: TrustZone.PRIVATE,
     agentcore.Kind.HARNESS: TrustZone.PRIVATE,
@@ -327,7 +329,7 @@ def infer_trust_zone(resource_type: str, properties: dict[str, Any]) -> TrustZon
     # registered for exactly this type
     kind = agentcore.kind_of_terraform_type(resource_type)
     if kind in AGENTCORE_TRUST_ZONES and resource_type not in TRUST_ZONE_MAP:
-        if _is_open_to_the_internet(kind, properties):
+        if _is_open_to_the_internet(kind, properties) is True:
             return TrustZone.INTERNET
         return AGENTCORE_TRUST_ZONES[kind]
 
@@ -338,22 +340,50 @@ def infer_trust_zone(resource_type: str, properties: dict[str, Any]) -> TrustZon
     return TrustZone.PRIVATE
 
 
-def _is_open_to_the_internet(kind: agentcore.Kind, properties: dict[str, Any]) -> bool:
-    """Whether the derived facts put an AgentCore resource outside every trust boundary.
+def trust_zone_alternatives(resource_type: str, properties: dict[str, Any]) -> frozenset[TrustZone]:
+    """The zones other than ``infer_trust_zone``'s that a resource may be in, because a
+    fact that decides its zone is not known; empty when its zone is certain.
+
+    The zone of an AgentCore gateway rests on whether it authenticates its callers, and
+    that of a gateway target on whether it is a remote MCP server. Only a definite value
+    decides either: a gateway whose inbound authorization is not known (not collected,
+    computed in a plan, a parameter of a template) is in its zone by kind or in the
+    internet zone, and so is a target whose kind is not known. ``infer_trust_zone``
+    names the zone by kind for it, and this the internet zone besides, so that no
+    crossing is claimed that one of the two would not make
+    (``InfraGraph._mark_trust_boundary_crossings``).
+    """
+    kind = agentcore.kind_of_terraform_type(resource_type)
+    if kind not in AGENTCORE_TRUST_ZONES or resource_type in TRUST_ZONE_MAP:
+        return frozenset()
+    if _is_open_to_the_internet(kind, properties) is None:
+        return frozenset({TrustZone.INTERNET}) - {infer_trust_zone(resource_type, properties)}
+    return frozenset()
+
+
+def _is_open_to_the_internet(kind: agentcore.Kind, properties: dict[str, Any]) -> bool | None:
+    """Whether the derived facts put an AgentCore resource outside every trust boundary;
+    None when the fact that decides it is not known.
 
     A gateway that authenticates nobody for certain takes requests from anyone, and a
     gateway target that is a remote MCP server is an endpoint a third party runs, as a
     remote MCP server of a client configuration is. The facts are those the normalizer
-    wrote under ``_tc``; one that is unknown or missing moves nothing.
+    wrote under ``_tc``. Only a definite value decides: a fact that is unknown or
+    missing moves nothing here, and makes the zone uncertain
+    (``trust_zone_alternatives``). A kind whose zone rests on no fact is never open.
     """
-    resource = agentcore.resource_from_facts(agentcore.facts_of(properties))
-    if resource is None or resource.KIND is not kind:
+    if kind not in (agentcore.Kind.GATEWAY, agentcore.Kind.GATEWAY_TARGET):
         return False
-    if isinstance(resource, agentcore.Gateway):
+    resource = agentcore.resource_from_facts(agentcore.facts_of(properties))
+    if isinstance(resource, agentcore.Gateway) and kind is agentcore.Kind.GATEWAY:
+        if resource.inbound_auth is agentcore.InboundAuth.UNKNOWN:
+            return None
         return resource.inbound_auth is agentcore.InboundAuth.NONE
-    if isinstance(resource, agentcore.GatewayTarget):
+    if isinstance(resource, agentcore.GatewayTarget) and kind is agentcore.Kind.GATEWAY_TARGET:
+        if resource.target_kind is agentcore.TargetKind.UNKNOWN:
+            return None
         return resource.target_kind is agentcore.TargetKind.MCP_SERVER
-    return False
+    return None
 
 
 @dataclass
@@ -380,7 +410,15 @@ class InfraNode(ResolvedAttributes):
     # decides it; see ParsedResource.existence
     existence: Certainty = Certainty.DEFINITE
     condition: str = ""
+    # The zones other than trust_zone that the node may be in, because a fact that
+    # decides its zone is not known; see trust_zone_alternatives
+    zone_alternatives: frozenset[TrustZone] = frozenset()
 
     @property
     def stride_element(self) -> str:
         return self.category.stride_element
+
+    @property
+    def possible_zones(self) -> frozenset[TrustZone]:
+        """Every zone the node may be in: its zone, and the alternatives."""
+        return frozenset({self.trust_zone}) | self.zone_alternatives
