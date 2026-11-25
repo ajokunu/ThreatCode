@@ -780,6 +780,8 @@ When one is set, the command says so in one line before the first request, by na
 A read that was denied, throttled, failed or cut short at its cap, and a read the collector decided not to make, is recorded as such in the snapshot.
 A read is not made when what it would carry cannot be sent safely, for example a bucket whose Region botocore does not know or whose legacy name the call may not carry, or a function of another account or Region; that leaves that one answer unknown, and the run goes on.
 The same holds for an answer that AWS gives as a redirect to another endpoint, such as an S3 bucket that moved: the guard refuses the request that would follow it before it is sent, and nothing of that answer is kept.
+A runtime that no endpoint names a version of is read with the listing alone: an invoke without a qualifier goes to the runtime's default endpoint, so the collector cannot know which version is served, and records the read of its configuration as not made, with the reason `version_unknown`.
+The snapshot command then ends as incomplete, and the scan lists the runtime's configuration as not collected because no endpoint of the runtime names a version.
 A value that the analysis needs and that AWS answered in a form the collector does not keep is withheld, and that too makes the snapshot incomplete: a policy document or a trust policy that is no JSON document, a Cedar statement, the name or ARN of a role or of an attached policy, a permissions boundary, the default version of a customer managed policy, the role an agent or a target runs as, and the name or id by which a listing names a resource.
 The scan lists each as not collected, says what it is and that its form was refused, and never explains it as a value a plan leaves to apply.
 Any other withheld value, such as an environment value or a setting of an unknown form, stays unknown at its place.
@@ -787,7 +789,7 @@ Every value that is unknown because a read did not return it, or because it was 
 A resource policy that was not collected, because its read was denied or its document withheld, is a policy that may deny: a path to that resource is conditional and names the policy.
 Only a policy that AWS answered is not there counts as no policy.
 A role whose policies were not collected is listed under its address with the reason `not_collected`, with each of its parts that was not collected (its trust policy, inline policies, managed policies and permissions boundary), not as policies that lie outside the input.
-The one exception left is the trust policy of a role that an agent may gain through a hop, which the access analysis still lists as `trust_policy_opaque` beside it.
+That holds for a role an agent may gain through a hop as well: the trust policy of such a role is listed under `not_collected` too, with what it leaves open.
 `threatcode agentcore snapshot` then ends with exit code 3 and names each such call on stderr.
 A scan of the snapshot lists what it does not hold as not evaluated, with the reason `not_collected`, and ends with exit code 3 as well.
 Nothing that was not read is reported as absent: a role whose policies were not read allows what is unknown, not nothing.

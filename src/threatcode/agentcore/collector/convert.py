@@ -64,6 +64,7 @@ from threatcode.agentcore.collector.allowlist import (
     Struct,
 )
 from threatcode.agentcore.collector.snapshot import (
+    VERSION_UNKNOWN,
     Absent,
     Call,
     Denied,
@@ -708,6 +709,10 @@ def _because(call: Call | None, spec: OperationSpec) -> str:
 
 
 _REFUSED: Final = "parameter_refused"
+_NO_VERSION_NAMED: Final = "no endpoint of the runtime names a version"
+"""Why the configuration of a runtime was not collected when no endpoint names a version
+of it: the collector records the read as not made (``version_unknown``), and the scan
+says it in these words."""
 _OUTSIDE: Final = (
     "an ARN it would carry names another {what} than the run's, and the collector reads "
     "one account and one Region per run"
@@ -724,6 +729,7 @@ _NOT_MADE: Final[Mapping[str, str]] = MappingProxyType(
             "AWS answered with a redirect, or botocore would have followed the answer "
             "with a request, that the collector's guard does not send"
         ),
+        VERSION_UNKNOWN: _NO_VERSION_NAMED,
     }
 )
 
@@ -1334,7 +1340,7 @@ class _Converter:
                     because = (
                         answer.because
                         if answer is not None
-                        else (endpoints.because or "no endpoint of the runtime names a version")
+                        else (endpoints.because or _NO_VERSION_NAMED)
                     )
                     self.unread(instance, "the configuration of the runtime", because)
                     continue

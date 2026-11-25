@@ -97,6 +97,7 @@ from threatcode.agentcore.collector.redact import (
 )
 from threatcode.agentcore.collector.snapshot import (
     NOT_MADE_REASONS,
+    VERSION_UNKNOWN,
     Absent,
     Call,
     Denied,
@@ -109,6 +110,7 @@ from threatcode.agentcore.collector.snapshot import (
     Source,
     Throttled,
     Truncated,
+    check_not_made,
     dump_snapshot,
     replace_account_ids,
 )
@@ -760,15 +762,18 @@ class _Run:
     def not_made(self, service: str, operation: str, reason: str, **parameters: Any) -> _Made:
         """Record a call the collector decided not to make, with the reason.
 
-        Its parameters must fit the spec as for a call that is made, except for a call
-        not made because a value it would carry does not fit: that one holds none.
+        Its parameters must be those the snapshot holds for it (``snapshot.check_not_made``):
+        those it would have carried, none for a call not made because a value it would
+        carry does not fit, and all but the value that is not known for one not made
+        because of that.
         """
         spec = spec_for(service, operation)
         if reason not in NOT_MADE_REASONS:
             raise AssertionError(f"{service} {operation}: not a reason a call is not made")
-        if reason != "parameter_refused":
-            spec.check_parameters(parameters)
-        made = _Made(spec, dict(parameters) if reason != "parameter_refused" else {})
+        if reason == "parameter_refused":
+            parameters = {}
+        check_not_made(spec, reason, parameters)
+        made = _Made(spec, dict(parameters))
         made.outcome, made.reason = "not_made", reason
         self.made.append(made)
         self._say(f"  {service} {operation}: not made ({reason})")
@@ -894,6 +899,11 @@ def _collect_runtimes(run: _Run) -> None:
         )
         for version in sorted(set(served), key=lambda text: (len(text), text)):
             run.call(_AC, "GetAgentRuntime", agentRuntimeId=runtime_id, agentRuntimeVersion=version)
+        if endpoints.outcome == "ok" and not served:
+            # No endpoint names a version, and an invoke without a qualifier goes to the
+            # default endpoint: which version is served is not known, so the read of the
+            # runtime is not made, and the collection says so
+            run.not_made(_AC, "GetAgentRuntime", VERSION_UNKNOWN, agentRuntimeId=runtime_id)
         if isinstance(runtime_arn, str):
             run.call(_AC, "GetResourcePolicy", resourceArn=runtime_arn)
         for endpoint_arn in run.texts(endpoints, "runtimeEndpoints[].agentRuntimeEndpointArn"):

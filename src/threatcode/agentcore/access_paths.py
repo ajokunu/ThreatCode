@@ -269,7 +269,17 @@ def _own_part(role: RoleModel, slot: str, policy: RolePolicy) -> _Part:
     and the reason of its document, so that it can be taken out for this one; should
     the two ever differ, both are listed, which says the same thing twice and hides
     nothing.
+
+    A policy that a read of the account did not return (``RolePolicy.not_collected``) is
+    looked at first, in every slot: the assembly files it as not collected, with the
+    label and what was not collected, and so does this gap, so that the role has that
+    one reason wherever it is listed.
     """
+    if policy.not_collected:
+        detail = f"{policy.label}: {policy.not_collected}"
+        reason = NotEvaluableReason.NOT_COLLECTED
+        filed_as = NotEvaluable(role.address, NotEvaluableKind.ROLE, reason, detail)
+        return _Part(role.address, reason, detail, filed_as)
     document = policy.document
     why = document.reason if isinstance(document, OpaquePolicy) else ""
     filed = iam_assembly.why_opaque(policy, _PART_REASONS[slot])
@@ -339,7 +349,10 @@ def merge_gaps(gaps: Iterable[NotEvaluable]) -> tuple[NotEvaluable, ...]:
     """Each resource or role once per reason, in the order of address, kind and reason.
 
     Where one reason was recorded several times for one address (two policies of a role
-    that could not be read), the details are joined.
+    that could not be read), the details are joined, in their sorted order, and each
+    part of them once where it first comes. A gap merged before holds its parts joined
+    already, so merging it again with one of them adds nothing. The parts are not
+    sorted: one detail may hold ``"; "`` itself, and its words stay in their order.
     """
     details: dict[tuple[str, str, str], list[str]] = {}
     first: dict[tuple[str, str, str], NotEvaluable] = {}
@@ -350,11 +363,18 @@ def merge_gaps(gaps: Iterable[NotEvaluable]) -> tuple[NotEvaluable, ...]:
         if gap.detail and gap.detail not in known:
             known.append(gap.detail)
     return tuple(
-        NotEvaluable(
-            first[key].address, first[key].kind, first[key].reason, "; ".join(sorted(details[key]))
-        )
+        NotEvaluable(first[key].address, first[key].kind, first[key].reason, _joined(details[key]))
         for key in sorted(first)
     )
+
+
+def _joined(details: Iterable[str]) -> str:
+    """The details joined with ``"; "``, in sorted order, with each part once."""
+    parts = (part for detail in sorted(details) for part in detail.split(_PART_SEPARATOR))
+    return _PART_SEPARATOR.join(dict.fromkeys(parts))
+
+
+_PART_SEPARATOR: Final = "; "
 
 
 def _unresolved_gap(unresolved: UnresolvedRole) -> NotEvaluable:

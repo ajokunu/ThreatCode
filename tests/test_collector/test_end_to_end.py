@@ -56,7 +56,7 @@ NOW = datetime.datetime(2026, 11, 24, 12, 0, 0, tzinfo=datetime.timezone.utc)
 MIRRORS = tuple(NAMES)
 FAILURES = ("iam_denied", "runtime_denied")
 """The failure cases whose errors Stubber can give: a denied read is not retried."""
-EXTRAS = ("harness_engine_browser", "buckets_not_read")
+EXTRAS = ("harness_engine_browser", "buckets_not_read", "runtime_without_endpoint")
 CASES = (*MIRRORS, *EXTRAS, *FAILURES)
 
 
@@ -324,6 +324,35 @@ def test_the_snapshot_command_ends_as_incomplete_when_a_bucket_is_not_read(
     assert result.exit_code == aws.EXIT_INCOMPLETE, result.output
     assert "s3 GetBucketPolicy: not_made (parameter_refused)" in result.output
     assert "s3 GetBucketPolicy: not_made (region_unknown)" in result.output
+
+
+def test_a_runtime_no_endpoint_names_is_not_read_and_the_snapshot_command_ends_incomplete(
+    monkeypatch: pytest.MonkeyPatch, out: Path
+) -> None:
+    """Y-2: the collector asks for no version of a runtime that no endpoint names, records
+    the read as not made, and the snapshot command ends as incomplete, as the scan does."""
+    raw = cases.CASES["runtime_without_endpoint"]().raw_answers()
+    answers = Answers([answer for answer in raw if not answer.not_made])
+    answers.install(monkeypatch)
+    result = CliRunner().invoke(
+        cli,
+        [
+            "agentcore",
+            "snapshot",
+            "--profile",
+            PROFILE,
+            "--region",
+            cases.REGION,
+            "--output",
+            str(out / "runtimes.json"),
+            "--keep-account-ids",
+        ],
+    )
+    assert result.exit_code == aws.EXIT_INCOMPLETE, result.output
+    assert "GetAgentRuntime: not_made (version_unknown)" in result.output
+    asked = [params for _, op, params in answers.asked if op == "GetAgentRuntime"]
+    assert asked == [{"agentRuntimeId": cases.LEDGER.id, "agentRuntimeVersion": "1"}]
+    assert answers.waiting == []
 
 
 def test_every_operation_of_the_allowlist_is_run_end_to_end() -> None:

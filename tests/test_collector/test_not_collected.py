@@ -296,45 +296,93 @@ def test_a_part_of_a_role_that_was_withheld_is_filed_as_not_collected(
     assert named and all(reason == "not_collected" for _, reason in named), named
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the access analysis files the trust policy of a role it may gain under the reason "
-    "``iam.assembly.why_opaque`` gives, which sees only the RolePolicy: it needs a "
-    "``not_collected`` field on ``iam.roles.RolePolicy`` that ``read_policy`` sets",
-)
 def test_a_role_whose_policies_were_not_collected_has_no_second_reason(
     engine: HybridEngine, tmp_path: Path
 ) -> None:
+    """Y-1: the trust policy of a role an agent may gain through a hop is filed as not
+    collected too, in the report, in each agent's blast radius and in what is rendered."""
     report = scan(engine, fixture("iam_denied"), tmp_path)
+    gained = False
     for role in STUBS:
         assert set(entries_of(report, role)) == {"not_collected"}, role
+        for radius in report.agent_blast_radius:
+            reasons = {gap.reason.value for gap in radius.not_evaluable if gap.address == role}
+            gained = gained or bool(reasons)
+            assert reasons <= {"not_collected"}, (radius.agent, role)
+    assert gained, "no agent of the case gains a role that was not collected"
+    rendered = json.loads(format_json(report))
+    for entry in rendered["not_evaluable"]:
+        if entry["address"] in STUBS:
+            assert entry["reason"] == "not_collected", entry
+    assert "trust_policy_opaque" not in format_markdown(report)
+
+
+def test_the_record_of_a_role_s_policy_says_what_was_not_collected(
+    tmp_path: Path,
+) -> None:
+    """Y-1: the trust policy of a stub role holds what was not collected, as the role
+    assembly files it; a policy that was read holds nothing."""
+    path = tmp_path / "snapshot.json"
+    path.write_bytes(cases.path_of("iam_denied").read_bytes())
+    graph = InfraGraph.from_parsed(detect_and_parse(path))
+    for role in graph.roles.roles:
+        filed = {
+            entry.detail for entry in role.not_evaluable if entry.reason.value == "not_collected"
+        }
+        if role.address in STUBS:
+            assert role.trust.not_collected
+            assert f"{role.trust.label}: {role.trust.not_collected}" in filed
+        else:
+            assert not role.trust.not_collected
+
+
+def test_each_part_of_a_detail_is_listed_once(engine: HybridEngine, tmp_path: Path) -> None:
+    """Y-3: a gap merged again with a detail it holds already lists that detail once."""
+    report = scan(engine, fixture("iam_denied"), tmp_path)
+    for role in STUBS:
+        (entry,) = [
+            entry
+            for entry in report.not_evaluable
+            if entry.address == role and entry.reason.value == "not_collected"
+        ]
+        parts = entry.detail.split("; ")
+        assert len(parts) == len(set(parts)), entry.detail
 
 
 # -- X-4: a runtime that no endpoint names -----------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the collector (aws.py) must record GetAgentRuntime as not made for a runtime no "
-    "endpoint names, with a not-made reason of its own (snapshot.py), so that the collection "
-    "ends as incomplete in the words of the scan",
-)
-def test_a_runtime_no_endpoint_names_leaves_the_collection_and_the_scan_alike() -> None:
-    snapshot = fixture("deployed_stack")
-    for call in snapshot["calls"]:
-        if call["operation"] == "ListAgentRuntimeEndpoints":
-            call["result"]["pages"][0]["data"]["runtimeEndpoints"] = []
-    snapshot["calls"] = [
+def test_a_runtime_no_endpoint_names_leaves_the_collection_and_the_scan_alike(
+    engine: HybridEngine, tmp_path: Path
+) -> None:
+    """Y-2: the read of a runtime no endpoint names is a call not made, so the snapshot
+    is incomplete, and the scan says why in the words it used before."""
+    snapshot = fixture("runtime_without_endpoint")
+    (not_made,) = [
         call
         for call in snapshot["calls"]
-        if call["operation"] != "GetAgentRuntime"
-        and not (
-            call["operation"] == "GetResourcePolicy"
-            and "runtime-endpoint" in str(call["parameters"])
-        )
+        if call["operation"] == "GetAgentRuntime" and call["result"]["outcome"] == "not_made"
     ]
+    assert not_made["parameters"] == {"agentRuntimeId": "ops_agent-Lp3Kj8Hg2F"}
+    assert not_made["result"]["reason"] == "version_unknown"
     loaded = load_snapshot(json.dumps(snapshot).encode())
-    converted = convert(loaded)
+    assert loaded.complete is False
+    (gap,) = convert(loaded).gaps
+    assert gap.sentence == (
+        "Part of aws_bedrockagentcore_agent_runtime.ops_agent is not in the input: the "
+        "configuration of the runtime was not collected: no endpoint of the runtime names a "
+        "version."
+    )
+    report = scan(engine, snapshot, tmp_path)
+    assert report.incomplete
+    assert {(entry.address, entry.reason.value) for entry in report.not_evaluable} >= {
+        ("aws_bedrockagentcore_agent_runtime.ops_agent", "not_collected")
+    }
 
-    assert [gap for gap in converted.gaps if "no endpoint" in gap.sentence]
-    assert loaded.complete is not bool(converted.gaps)
+
+@pytest.mark.parametrize("case", sorted(cases.CASES))
+def test_the_collection_and_the_conversion_agree_on_whether_anything_is_missing(
+    case: str,
+) -> None:
+    snapshot = load_snapshot(cases.path_of(case).read_bytes())
+    assert snapshot.complete is not bool(convert(snapshot).gaps)

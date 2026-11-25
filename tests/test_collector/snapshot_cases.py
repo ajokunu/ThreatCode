@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +32,7 @@ from threatcode.agentcore.collector.redact import (
     resolve_environment,
 )
 from threatcode.agentcore.collector.snapshot import (
+    VERSION_UNKNOWN,
     Absent,
     Call,
     Denied,
@@ -352,6 +353,8 @@ class Runtime:
     environment: Mapping[str, str] = field(default_factory=dict)
     version: str = "1"
     authorizer: Json | None = None
+    served: bool = True
+    """Whether an endpoint serves the runtime; one that none serves has no endpoint."""
 
     @property
     def id(self) -> str:
@@ -398,6 +401,8 @@ class Runtime:
         return answer
 
     def endpoints(self) -> Json:
+        if not self.served:
+            return {"runtimeEndpoints": []}
         return {
             "runtimeEndpoints": [
                 {
@@ -426,7 +431,11 @@ def record_runtimes(
     recorder.ok(AC, "ListAgentRuntimes", {"agentRuntimes": [item.summary() for item in runtimes]})
     for runtime in runtimes:
         recorder.ok(AC, "ListAgentRuntimeEndpoints", runtime.endpoints(), agentRuntimeId=runtime.id)
-        if get is not None:
+        if not runtime.served:
+            # No endpoint names a version, so the collector cannot know which one an
+            # invoke reaches: the read of the runtime is not made, and says why
+            recorder.not_made(VERSION_UNKNOWN, AC, "GetAgentRuntime", agentRuntimeId=runtime.id)
+        elif get is not None:
             get(recorder, runtime)
         else:
             recorder.ok(
@@ -436,7 +445,10 @@ def record_runtimes(
                 agentRuntimeId=runtime.id,
                 agentRuntimeVersion=runtime.version,
             )
-        for arn in (runtime.arn, f"{runtime.arn}/runtime-endpoint/DEFAULT"):
+        arns = [runtime.arn]
+        if runtime.served:
+            arns.append(f"{runtime.arn}/runtime-endpoint/DEFAULT")
+        for arn in arns:
             policy = (policies or {}).get(arn)
             if policy is None:
                 recorder.absent(
@@ -704,7 +716,9 @@ LEDGER_POLICY = document(
 )
 
 
-def _deployed_stack(get: Callable[[Recorder, Runtime], None] | None = None) -> Recorder:
+def _deployed_stack(
+    get: Callable[[Recorder, Runtime], None] | None = None, ops: Runtime = OPS
+) -> Recorder:
     recorder = Recorder()
     ledger_secret = ("finance/ledger-credentials", "Q2v8Lm")
     record_iam(
@@ -744,7 +758,7 @@ def _deployed_stack(get: Callable[[Recorder, Runtime], None] | None = None) -> R
             ),
         ],
     )
-    record_runtimes(recorder, [LEDGER, OPS], policies={LEDGER.arn: LEDGER_POLICY}, get=get)
+    record_runtimes(recorder, [LEDGER, ops], policies={LEDGER.arn: LEDGER_POLICY}, get=get)
     record_secrets(recorder, [ledger_secret])
     return complete(recorder)
 
@@ -764,6 +778,12 @@ def runtime_denied() -> Recorder:
             recorder.ok(AC, "GetAgentRuntime", runtime.answer(), **parameters)
 
     return _deployed_stack(get)
+
+
+def runtime_without_endpoint() -> Recorder:
+    """deployed_stack, with no endpoint of the ops agent: the collector cannot know which
+    version of it an invoke reaches, so it does not read its configuration."""
+    return _deployed_stack(ops=replace(OPS, served=False))
 
 
 # -- anonymous_gateway and lambda_target_modify ---------------------------------------------------
@@ -1436,6 +1456,7 @@ CASES: Mapping[str, Callable[[], Recorder]] = {
     "runtime_denied": runtime_denied,
     "targets_throttled": targets_throttled,
     "runtimes_truncated": runtimes_truncated,
+    "runtime_without_endpoint": runtime_without_endpoint,
 }
 
 

@@ -396,18 +396,24 @@ class OperationSpec:
             if isinstance(rule, (PageToken, PageSize))
         )
 
-    def check_parameters(self, parameters: Mapping[str, object]) -> None:
+    def check_parameters(
+        self, parameters: Mapping[str, object], *, without: frozenset[str] = frozenset()
+    ) -> None:
         """Raise ``AllowlistError`` unless the request parameters are allowed.
 
         Every parameter must be named by the spec, every ``Fixed`` and required
         ``Matching`` one must be present, and each value must fit its rule. The
-        message names the parameter, never its value.
+        message names the parameter, never its value. ``without`` names parameters of
+        the spec that must not be there, for a call not made because their value is not
+        known (``snapshot.check_not_made``).
         """
         where = f"{self.service} {self.operation}"
         for name in parameters:
-            if name not in self.parameters:
+            if name not in self.parameters or name in without:
                 raise AllowlistError(f"{where}: the parameter {name!r} is not allowed")
         for name, rule in self.parameters.items():
+            if name in without:
+                continue
             if name not in parameters:
                 if isinstance(rule, Fixed) or (isinstance(rule, Matching) and rule.required):
                     raise AllowlistError(f"{where}: the parameter {name!r} is required")

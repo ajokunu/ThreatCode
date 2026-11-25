@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import typing
 from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
@@ -152,6 +153,7 @@ NotMadeReason = Literal[
     "another_account",
     "another_region",
     "follow_up_refused",
+    "version_unknown",
 ]
 """Why the collector did not make a call it would have made:
 
@@ -165,9 +167,47 @@ NotMadeReason = Literal[
   account or Region than the run's (``allowlist.Scope``);
 - ``follow_up_refused``: AWS answered the call with a redirect, or botocore would have
   followed its answer with a request, that the guard does not permit; nothing of the
-  answer is kept.
+  answer is kept;
+- ``version_unknown``: the version of a runtime that GetAgentRuntime must carry is not
+  known, because no endpoint of the runtime names one, and an invoke without a qualifier
+  goes to the runtime's default endpoint, so the collector cannot know which version is
+  served. The call holds the runtime's id and no version (``check_not_made``).
 """
 NOT_MADE_REASONS: Final[tuple[str, ...]] = typing.get_args(NotMadeReason)
+VERSION_UNKNOWN: Final = "version_unknown"
+
+_NOT_KNOWN: Final[Mapping[str, tuple[str, str, str]]] = MappingProxyType(
+    {VERSION_UNKNOWN: ("bedrock-agentcore-control", "GetAgentRuntime", "agentRuntimeVersion")}
+)
+"""For a reason that a value a call must carry is not known: the one operation it is
+given for, and the parameter that the call then does not hold."""
+
+
+def check_not_made(spec: OperationSpec, reason: str, parameters: Mapping[str, object]) -> None:
+    """Raise ``AllowlistError`` unless ``parameters`` are those a call of ``spec`` not
+    made for ``reason`` holds; the one rule the loader and the collector both apply.
+
+    - ``parameter_refused``: none, since the value that does not fit is not written;
+    - a reason that a value is not known (``version_unknown``): only for its operation,
+      with every parameter the spec requires but that one, which is not there;
+    - any other reason: the parameters the call would have carried, which fit the spec
+      as for a call that is made.
+    """
+    where = f"{spec.service} {spec.operation}"
+    if reason == "parameter_refused":
+        if parameters:
+            raise AllowlistError(
+                f"{where}: a call not made for a parameter it could not carry holds no parameters"
+            )
+        return
+    not_known = _NOT_KNOWN.get(reason)
+    if not_known is None:
+        spec.check_parameters(parameters)
+        return
+    service, operation, parameter = not_known
+    if (spec.service, spec.operation) != (service, operation):
+        raise AllowlistError(f"{where}: a call not made for {reason} is one of {operation}")
+    spec.check_parameters(parameters, without=frozenset({parameter}))
 
 
 class NotMade(BaseModel):
@@ -175,7 +215,8 @@ class NotMade(BaseModel):
 
     The call's parameters are those it would have carried, which must fit the spec as
     for any call, except for ``parameter_refused``, whose call holds none: the value
-    that does not fit is not written."""
+    that does not fit is not written, and for ``version_unknown``, whose call holds all
+    but the version that is not known (``check_not_made``)."""
 
     model_config = _STRICT
 
@@ -225,13 +266,9 @@ class Call(BaseModel):
                     f"{self.service} {self.operation}: paging parameters are not recorded"
                 )
             result = self.result
-            refused = isinstance(result, NotMade) and result.reason == "parameter_refused"
-            if refused and self.parameters:
-                raise AllowlistError(
-                    f"{self.service} {self.operation}: a call not made for a parameter it "
-                    "could not carry holds no parameters"
-                )
-            if not refused:
+            if isinstance(result, NotMade):
+                check_not_made(spec, result.reason, self.parameters)
+            else:
                 spec.check_parameters(self.parameters)
             if isinstance(result, (Ok, Truncated)):
                 if not spec.paginated and (isinstance(result, Truncated) or len(result.pages) != 1):

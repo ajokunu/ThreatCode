@@ -428,6 +428,9 @@ class TestAccountIds:
 # -- A call the collector decided not to make (plan amendment J-5) -------------------------------
 
 
+_VERSION_UNKNOWN = {"outcome": "not_made", "reason": "version_unknown"}
+
+
 def _not_made(reason: str, **parameters: Any) -> dict[str, Any]:
     return {
         "service": "s3",
@@ -473,6 +476,50 @@ def test_a_call_not_made_is_checked_as_strictly_as_any_call(
 ) -> None:
     with pytest.raises(ValueError):
         Call.model_validate_json(json.dumps(_not_made(reason, **parameters)))
+
+
+def _runtime_not_made(operation: str = "GetAgentRuntime", **parameters: Any) -> dict[str, Any]:
+    return {
+        "service": "bedrock-agentcore-control",
+        "operation": operation,
+        "parameters": parameters,
+        "result": {"outcome": "not_made", "reason": "version_unknown"},
+    }
+
+
+RUNTIME_ID = "ops_agent-Lp3Kj8Hg2F"
+
+
+def test_a_runtime_read_not_made_for_its_version_holds_the_id_alone() -> None:
+    """Y-2: no endpoint names a version, so the call holds the runtime's id and no version,
+    and leaves the snapshot incomplete."""
+    call = Call.model_validate_json(json.dumps(_runtime_not_made(agentRuntimeId=RUNTIME_ID)))
+    snapshot = Snapshot(
+        format="threatcode.agentcore.snapshot", version=1, source=source(), calls=(call,)
+    )
+    assert snapshot.complete is False
+    assert load_snapshot(dump_snapshot(snapshot)) == snapshot
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        _runtime_not_made(agentRuntimeId=RUNTIME_ID, agentRuntimeVersion="1"),
+        _runtime_not_made(),
+        _runtime_not_made(agentRuntimeId=RUNTIME_ID, qualifier="DEFAULT"),
+        _runtime_not_made(agentRuntimeId="not/an id"),
+        _runtime_not_made("ListAgentRuntimeEndpoints", agentRuntimeId=RUNTIME_ID),
+        {**_not_made("region_unknown", Bucket="reports-bucket"), "result": _VERSION_UNKNOWN},
+    ],
+    ids=["a version", "no id", "another parameter", "a bad id", "another operation", "s3"],
+)
+def test_a_call_not_made_for_an_unknown_version_is_refused_in_any_other_form(
+    call: dict[str, Any],
+) -> None:
+    with pytest.raises(ValueError):
+        Call.model_validate_json(json.dumps(call))
+    with pytest.raises(SnapshotError):
+        load_snapshot(_snapshot_of(call))
 
 
 # -- One account and one Region per run (review U-1) ------------------------------------------
