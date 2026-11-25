@@ -362,6 +362,14 @@ def test_a_runtime_whose_read_was_denied_is_listed_with_its_role_unknown(
         if item.address == ledger and item.reason.value == NOT_COLLECTED
     )
     assert "bedrock-agentcore:GetAgentRuntime was denied (AccessDeniedException)" in entry.detail
+    # Its role, which was not collected either, is in the same one entry, and not a role
+    # reference that is unknown
+    assert [
+        (item.kind.value, item.reason.value)
+        for item in report.not_evaluable
+        if item.address == ledger
+    ] == [("resource", NOT_COLLECTED)]
+    assert "the role is named by role_arn" in entry.detail
     facts = facts_of(plan_of("runtime_denied"), ledger)
     assert facts["execution_role"] == "unknown"
 

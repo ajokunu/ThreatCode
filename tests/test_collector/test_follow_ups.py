@@ -18,7 +18,12 @@ as redaction withholds a value that does not fit its kind. Then:
 (a) the collection is incomplete if and only if the scan of its snapshot is;
 (b) no finding of the complete snapshot is gone unless the scan names, as not collected,
     what was withheld or the read that was not made because of it;
-(c) no unknown value of the parsed snapshot carries a plan's reason.
+(c) no unknown value of the parsed snapshot carries a plan's reason;
+(d) no finding is gained that the complete snapshot does not have, and none of those
+    it has is surer or more severe: a value that was not collected can take a finding
+    away, with a gap, and never adds one. A position that legitimately gains one is
+    named in ``GAINS`` with the reason, and one whose gain is a defect not yet fixed in
+    ``DEFECTS``, with where it lies.
 
 A value whose withholding cannot change any finding is named in ``IRRELEVANT`` with the
 reason, and the test holds that withholding it changes no finding.
@@ -33,9 +38,9 @@ import functools
 import json
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Final, cast
 
 import pytest
 
@@ -148,14 +153,33 @@ class Run:
     said: tuple[str, ...]
 
 
+@dataclass
+class WithholdEvery(Withhold):
+    """``Withhold`` at every raw answer of the operation that holds a value there, not
+    only the first."""
+
+    def __call__(self, spec: Any, answer: Any, **kwargs: Any) -> RedactedAnswer:
+        done, self.done = self.done, ""
+        try:
+            return super().__call__(spec, answer, **kwargs)
+        finally:
+            self.done = self.done or done
+
+
 def collect(
-    monkeypatch: pytest.MonkeyPatch, out: Path, case: str, position: Position | None
+    monkeypatch: pytest.MonkeyPatch,
+    out: Path,
+    case: str,
+    position: Position | None,
+    withhold: Withhold | None = None,
 ) -> Run:
     require_botocore()
     raw = cases.CASES[case]().raw_answers()
     answers = Answers([answer for answer in raw if not answer.not_made])
     answers.install(monkeypatch)
-    withhold = Withhold(position)
+    if withhold is None:
+        withhold = Withhold(position)
+    position = withhold.position
     monkeypatch.setattr(aws, "redact_answer", withhold)
     said: list[str] = []
     target = out / f"{case}-{len(list(out.iterdir()))}.json"
@@ -245,6 +269,114 @@ POSITIONS = list(positions())
 _BASELINES: dict[str, tuple[set[Finding], set[FindingAt], frozenset[tuple[str, str]]]] = {}
 
 
+@dataclass(frozen=True)
+class Gain:
+    """Why withholding a value adds findings: ``rules`` are exactly the rules of the
+    findings it adds, ``definite`` whether a path it adds may be definite (only where
+    the same path is reported under another address)."""
+
+    reason: str
+    rules: frozenset[str]
+    definite: bool = False
+
+
+_SECRET_BY_ARN = Gain(
+    "the secret's identifiers are not collected, so the grant to it is reached as the "
+    "external target its ARN names: the same path, conditional where it was definite",
+    frozenset({"AGENTCORE_PATH_SECRETS_READ"}),
+)
+GAINS: dict[str, Gain] = {
+    **{
+        f"deployed_stack:ListSecrets:{path}": _SECRET_BY_ARN
+        for path in ("SecretList", "SecretList[]", "SecretList[].ARN", "SecretList[].Name")
+    },
+    "lambda_target_modify:GetFunctionConfiguration:FunctionName": Gain(
+        "the function's address is made from its name; withheld, the function is "
+        "withheld-1, and its findings are the same under that address",
+        frozenset({"AGENTCORE_PATH_SECRETS_READ", "LAMBDA_NO_DLQ", "LAMBDA_NO_VPC"}),
+        definite=True,
+    ),
+    "resource_policy_deny:GetResourcePolicy:ResourcePolicy": Gain(
+        "the secret's resource policy, whose Deny took the reach away, is not collected: "
+        "the reach is conditional on it, with a gap",
+        frozenset({"AGENTCORE_PATH_SECRETS_READ"}),
+    ),
+    "resource_policy_deny:GetResourcePolicy:Policy": Gain(
+        "the table's resource policy, whose Deny took the reach away, is not collected: "
+        "the reach is conditional on it, with a gap",
+        frozenset({"AGENTCORE_PATH_DATA_READ"}),
+    ),
+}
+"""The positions whose withholding legitimately adds a finding, each with the reason;
+reviewed. Review V3 found the gain that a denied or withheld memory name made
+(``access.StatedNames.rivalled``), which (d) now holds. A finding of a role that is not
+evaluable is the gap itself, no claim, and is never counted as gained (``NO_CLAIM``)."""
+
+_ZONE = Gain(
+    "a trust-boundary threat with no rule id, from the zones of the graph, appears on a "
+    "resource whose configuration was not collected in full: a claim the input does not "
+    "prove (the zone table and the converter, outside the access analysis)",
+    frozenset({""}),
+)
+DEFECTS: dict[str, Gain] = {
+    **{
+        f"anonymous_gateway:{path}": _ZONE
+        for path in (
+            "GetGateway:gatewayArn",
+            "GetGateway:authorizerType",
+            "GetGatewayTarget:targetConfiguration",
+            "GetGatewayTarget:targetConfiguration.mcp",
+        )
+    },
+    "resource_policy_deny:GetResourcePolicy:ResourcePolicy": Gain(
+        "the rule on a secret without a resource policy fires on a policy that was not "
+        "collected: the converter writes the withheld policy as none "
+        "(``collector/convert.py``, the secrets)",
+        frozenset({"SM_NO_RESOURCE_POLICY"}),
+    ),
+}
+"""Gains that are defects, not yet fixed, each with where it lies; the test holds them
+exactly, so that it fails once one is fixed and the entry is to be removed."""
+
+NO_CLAIM: Final = frozenset({"AGENTCORE_ROLE_NOT_EVALUABLE"})
+
+_CERTAINTY_RANK = {"": 0, "unknown": 1, "conditional": 2, "definite": 3}
+_SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+
+
+def gained_findings(report: ThreatReport, before: set[Finding]) -> list[Any]:
+    """The findings of ``report`` that ``before`` does not have, but for those that are a
+    gap and no claim (``NO_CLAIM``)."""
+    return sorted(
+        (
+            threat
+            for threat in report.threats
+            if _key(threat) not in before and threat.rule_id not in NO_CLAIM
+        ),
+        key=_key,
+    )
+
+
+def _ranks(said: str) -> tuple[int, int]:
+    """The certainty and the severity of ``certain``'s text, as ranks."""
+    certainty, severity = said.split(" ")
+    return _CERTAINTY_RANK[certainty], _SEVERITY_RANK[severity.rsplit(".", 1)[-1].lower()]
+
+
+def risen(before: set[FindingAt], after: set[FindingAt]) -> list[tuple[Finding, str, str]]:
+    """The findings of both that are surer or more severe after than before."""
+    was = dict(before)
+    found = []
+    for key, said in sorted(after):
+        if key not in was:
+            continue
+        old_certainty, old_severity = _ranks(was[key])
+        certainty, severity = _ranks(said)
+        if certainty > old_certainty or severity > old_severity:
+            found.append((key, was[key], said))
+    return found
+
+
 FindingAt = tuple[Finding, str]
 
 
@@ -304,6 +436,23 @@ def test_a_withheld_value_leaves_the_collection_and_its_scan_in_agreement(
     if lost:
         assert not run.complete, sorted(lost)
         assert gaps(report) - before_gaps, sorted(lost)
+    # (d) nothing is gained, and nothing is surer or more severe
+    gained = gained_findings(report, before)
+    assert not risen(before_certain, certain(report))
+    listed = [gain for gain in (GAINS.get(position.name), DEFECTS.get(position.name)) if gain]
+    assert {threat.rule_id for threat in gained} == {
+        rule for gain in listed for rule in gain.rules
+    }, gained
+    assert any(gain.definite for gain in listed) or not [
+        threat
+        for threat in gained
+        if threat.path is not None and threat.path.certainty.value == "definite"
+    ], gained
+    # What is not counted as gained is a gap the report lists
+    listed_gaps = {item.address for item in report.not_evaluable}
+    for threat in report.threats:
+        if threat.rule_id in NO_CLAIM:
+            assert threat.resource_address in listed_gaps, threat.resource_address
     # (c) no unknown value carries a plan's reason
     reasons = {
         part.reason
@@ -604,3 +753,129 @@ def test_each_value_a_read_is_derived_from_is_a_value_or_why_it_is_not_known(
         for value in aws._values_at(data, frozenset(withheld), path, optional)
     ]
     assert found == expected
+
+
+# -- A value that was not collected never adds a finding about another resource ----------------
+
+BILLING = "aws_bedrockagentcore_agent_runtime.billing_agent"
+SUPPORT = "aws_bedrockagentcore_agent_runtime.support_agent"
+BILLING_MEMORY_ID = "billing_memory-AbCdEf1234"
+MEMORY_NAME = Position("shared_wildcard_role", cases.AC, "GetMemory", "memory.name")
+
+
+def paths_of(found: set[FindingAt]) -> set[FindingAt]:
+    """The path findings, each with its certainty and severity."""
+    return {finding for finding in found if finding[0][2]}
+
+
+def own(report: ThreatReport, agent: str, target: str) -> bool:
+    (radius,) = (r for r in report.agent_blast_radius if r.agent == agent)
+    rows = {row.own for row in radius.reach if row.target == target}
+    assert len(rows) == 1, rows
+    return rows.pop()
+
+
+def test_a_denied_read_of_one_agent_s_memory_changes_nothing_about_the_other_s(
+    monkeypatch: pytest.MonkeyPatch, directories: tuple[Path, Path]
+) -> None:
+    """Review V3, blocker: with ``GetMemory`` of the billing memory denied, the scan
+    reported the support agent reaching its own memory, which its environment names by
+    its id, as a definite path. Now every finding is the complete snapshot's, the
+    support memory is the support agent's own, and the gap names the billing memory."""
+    out, scans = directories
+    _, before_certain, _ = baseline(monkeypatch, out, scans, "shared_wildcard_role")
+
+    def denied() -> cases.Recorder:
+        recorder = cases.shared_wildcard_role()
+        recorder.calls = [
+            call
+            for call in recorder.calls
+            if not (
+                call.operation == "GetMemory"
+                and call.parameters.get("memoryId") == BILLING_MEMORY_ID
+            )
+        ]
+        recorder.failed(
+            "denied", "AccessDeniedException", cases.AC, "GetMemory", memoryId=BILLING_MEMORY_ID
+        )
+        return recorder
+
+    monkeypatch.setitem(cases.CASES, "memory_denied", denied)
+    run = collect(monkeypatch, out, "memory_denied", None)
+    report, _ = scan(run.raw, scans)
+    assert not run.complete and report.incomplete
+    # Every path is the complete snapshot's, and only the rules on the billing memory's
+    # configuration, which was not read, are gone
+    assert paths_of(certain(report)) == paths_of(before_certain)
+    assert certain(report) <= before_certain
+    support_memory = "aws_bedrockagentcore_memory.support_memory_GhIjKl5678"
+    billing_memory = "aws_bedrockagentcore_memory.billing_memory_AbCdEf1234"
+    assert own(report, SUPPORT, support_memory) is True
+    assert own(report, BILLING, billing_memory) is True
+    assert own(report, SUPPORT, billing_memory) is False
+    assert {address for address, _ in gaps(report)} == {billing_memory}
+
+
+def test_two_memories_whose_names_are_not_collected_are_each_their_agent_s_own(
+    monkeypatch: pytest.MonkeyPatch, directories: tuple[Path, Path]
+) -> None:
+    out, scans = directories
+    _, before_certain, _ = baseline(monkeypatch, out, scans, "shared_wildcard_role")
+    run = collect(monkeypatch, out, "shared_wildcard_role", None, WithholdEvery(MEMORY_NAME))
+    report, parsed = scan(run.raw, scans)
+    names = [
+        resource.resolved.get("name")
+        for resource in parsed.resources
+        if resource.resource_type == "aws_bedrockagentcore_memory"
+    ]
+    assert len(names) == 2 and not any(isinstance(name, str) for name in names), names
+    assert not run.complete and report.incomplete
+    assert certain(report) == before_certain
+    assert own(report, SUPPORT, "aws_bedrockagentcore_memory.support_memory_GhIjKl5678")
+    assert own(report, BILLING, "aws_bedrockagentcore_memory.billing_memory_AbCdEf1234")
+
+
+def test_a_memory_whose_name_is_not_collected_beside_a_secret_a_value_names(
+    monkeypatch: pytest.MonkeyPatch, directories: tuple[Path, Path]
+) -> None:
+    """The billing agent's environment holds the secret's ARN, and the memories' names
+    are not collected: the secret is still the billing agent's own, and nothing about
+    either agent's findings changes."""
+    out, scans = directories
+    secret = cases.secret_arn(*cases.WAREHOUSE)
+    monkeypatch.setitem(
+        cases.CASES,
+        "secret_named",
+        functools.partial(cases.shared_wildcard_role, billing_memory=secret),
+    )
+    with monkeypatch.context() as patch:
+        whole = collect(patch, out, "secret_named", None)
+    complete, _ = scan(whole.raw, scans)
+    address = "aws_secretsmanager_secret.analytics_warehouse_credentials"
+    assert own(complete, BILLING, address) is True
+    assert own(complete, SUPPORT, address) is False
+    run = collect(
+        monkeypatch,
+        out,
+        "secret_named",
+        None,
+        WithholdEvery(replace(MEMORY_NAME, case="secret_named")),
+    )
+    report, _ = scan(run.raw, scans)
+    assert not run.complete and report.incomplete
+    assert certain(report) == certain(complete)
+    assert own(report, BILLING, address) is True
+
+
+def test_a_finding_that_is_surer_or_more_severe_is_risen() -> None:
+    key: Finding = ("RULE", "a", "e", "t", ())
+    other: Finding = ("RULE", "b", "e", "t", ())
+    before = {(key, "conditional Severity.MEDIUM"), (other, "definite Severity.HIGH")}
+    assert risen(before, before) == []
+    assert risen(before, {(key, "definite Severity.MEDIUM")}) == [
+        (key, "conditional Severity.MEDIUM", "definite Severity.MEDIUM")
+    ]
+    assert risen(before, {(key, "conditional Severity.HIGH")})
+    assert risen(before, {(other, "conditional Severity.MEDIUM")}) == []
+    # A finding that is new is gained, not risen
+    assert risen(before, {(("NEW", "c", "", "", ()), "definite Severity.CRITICAL")}) == []

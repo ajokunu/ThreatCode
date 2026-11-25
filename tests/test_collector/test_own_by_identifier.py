@@ -198,21 +198,15 @@ def _the_same(attribute: str, value: str) -> Callable[[dict[str, Any]], None]:
 @pytest.mark.parametrize(
     ("value", "change"),
     [
-        (MEMORY_ID, _unknown("id")),
-        (MEMORY_ARN, _unknown("arn")),
         (MEMORY_ID, _the_same("id", MEMORY_ID)),
         (MEMORY_ARN, _the_same("arn", MEMORY_ARN)),
-        (MEMORY_ID, _unknown("name")),
     ],
     ids=[
-        "second-memory-id-unknown",
-        "second-memory-arn-unknown",
         "second-memory-states-the-same-id",
         "second-memory-states-the-same-arn",
-        "second-memory-name-unknown",
     ],
 )
-def test_a_second_memory_that_could_have_the_identifier_keeps_it_from_naming(
+def test_a_second_memory_that_states_the_identifier_keeps_it_from_naming(
     engine: HybridEngine, value: str, change: Callable[[dict[str, Any]], None]
 ) -> None:
     plan = with_environment(value)
@@ -220,6 +214,35 @@ def test_a_second_memory_that_could_have_the_identifier_keeps_it_from_naming(
     assert StatedNames(graph_of(plan)).named_with(value) == ()
     report = scan(engine, plan)
     assert own_row(report).own is False
+
+
+@pytest.mark.parametrize(
+    ("value", "change", "what"),
+    [
+        (MEMORY_ID, _unknown("id"), OwnNamedWith.ID),
+        (MEMORY_ARN, _unknown("arn"), OwnNamedWith.ARN),
+        (MEMORY_ID, _unknown("name"), OwnNamedWith.ID),
+        (MEMORY_ARN, _unknown("name"), OwnNamedWith.ARN),
+    ],
+    ids=[
+        "second-memory-id-unknown",
+        "second-memory-arn-unknown",
+        "second-memory-name-unknown-id",
+        "second-memory-name-unknown-arn",
+    ],
+)
+def test_what_a_second_memory_does_not_state_cannot_be_the_identifier(
+    engine: HybridEngine, value: str, change: Callable[[dict[str, Any]], None], what: OwnNamedWith
+) -> None:
+    """Review V3: two memories never share an id or an ARN, an ARN is equal to nothing
+    but an ARN, and a memory's name holds no ``-`` (the vendored pattern), which its id
+    always does. What the second memory does not state is no rival."""
+    plan = with_environment(value)
+    change(change_of(plan, OTHER))
+    assert StatedNames(graph_of(plan)).named_with(value) == ((MEMORY, what),)
+    report = scan(engine, plan)
+    assert (own_row(report).own, own_row(report).own_named_by) == (True, by_memory_id(what))
+    assert memory_paths(report) == {OTHER}
 
 
 @pytest.mark.parametrize(

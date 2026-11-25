@@ -114,6 +114,8 @@ __all__ = [
     "resource_policies",
     "spelled",
     "stated_identity",
+    "name_could_be_text",
+    "name_pattern",
     "name_values_of",
     "stated_name_of",
     "suffix_added",
@@ -1697,6 +1699,81 @@ def stated_name_of(node: InfraNode) -> str | None:
         if text:
             return text
     return None
+
+
+def _rows_of_kind(kind: str) -> tuple[identity.Identity, ...]:
+    """The rows of the identity table for a kind: the ``kind`` fact of an AgentCore
+    resource, or the ThreatCode resource type of anything else."""
+    found: list[identity.Identity] = []
+    for row in identity.IDENTITIES:
+        agentcore = model.kind_of_cloudformation_type(row.cloudformation)
+        if agentcore is not None and agentcore is not model.Kind.OTHER:
+            if agentcore.value == kind:
+                found.append(row)
+        elif kind and kind in (row.terraform, *row.template_types):
+            found.append(row)
+    return tuple(found)
+
+
+@functools.cache
+def name_pattern(kind: str) -> str | None:
+    """The pattern the vendored CloudFormation schema gives the name of a kind.
+
+    The name is the property ``name_values_of`` reads first in a template: the one of
+    ``NAMED_ID_PROPERTIES`` for an AgentCore kind whose id AWS makes from its name, and
+    otherwise the one property ``Ref`` returns, for a type whose ``Ref`` is its name.
+    Of the vendored schemas, the memory's ``Name`` and the repository's
+    ``RepositoryName`` give one; a custom code interpreter's and a custom browser's
+    name, a secret's, a function's, a bucket's and a table's do not. None when the
+    schema gives none, no vendored schema declares the type, or two rows of the kind
+    give different ones: nothing is then known about the form of a name.
+    """
+    found: set[str | None] = set()
+    for row in _rows_of_kind(kind):
+        if not snapshots.has_resource_type(row.cloudformation):
+            found.add(None)
+            continue
+        named = NAMED_ID_PROPERTIES.get(kind)
+        if named is not None:
+            properties: tuple[str, ...] = (named[0],)
+        elif row.ref == iam_roles.NAME:
+            try:
+                properties = snapshots.ref_returns(row.cloudformation)
+            except snapshots.SnapshotError:
+                properties = ()
+        else:
+            properties = ()
+        if len(properties) != 1:
+            found.add(None)
+            continue
+        try:
+            info = snapshots.property_info(row.cloudformation, properties[0])
+        except snapshots.SnapshotError:
+            info = None
+        found.add(info.pattern if info is not None else None)
+    if len(found) != 1:
+        return None
+    return found.pop()
+
+
+@functools.cache
+def _name_admits(kind: str, char: str) -> bool:
+    pattern = name_pattern(kind)
+    return pattern is None or pattern_admits(pattern, char)
+
+
+def name_could_be_text(kind: str, text: str) -> bool:
+    """Whether a name of a kind could, by its form alone, be ``text``.
+
+    False only where the kind's vendored name pattern (``name_pattern``) is proven not
+    to admit a character the text holds (``pattern_admits``): a memory's name holds no
+    ``-``, and its id always does, so no memory's name is another memory's id. True
+    wherever no pattern is at hand, and for every character the reading of the pattern
+    cannot rule out. The text is never matched against the pattern as a regular
+    expression: each distinct character is looked up once, so the cost is linear in
+    the length of the text, whatever the pattern.
+    """
+    return all(_name_admits(kind, char) for char in dict.fromkeys(text))
 
 
 IDENTIFIERS: Final = (identity.ARN, identity.ID)

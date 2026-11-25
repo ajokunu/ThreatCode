@@ -1049,61 +1049,89 @@ class OpenNames:
 
     def __init__(self) -> None:
         # By the length of the filed piece, by the piece: the known start and end of each
-        # name and the name
-        self._by_piece: dict[int, dict[str, list[tuple[str, str, PolicyValue]]]] = {}
-        self._forms: list[PolicyValue] = []
+        # name, the name and the node it is the name of
+        self._by_piece: dict[int, dict[str, list[tuple[str, str, PolicyValue, str]]]] = {}
+        self._forms: list[tuple[PolicyValue, str]] = []
         # The names over the length cap, compared with every value
-        self._long: list[PolicyValue] = []
-        self._anything = False
+        self._long: list[tuple[PolicyValue, str]] = []
+        # The nodes whose name could be any name: two at most, which is all that
+        # ``could_be`` needs to tell whether one besides a given node is among them
+        self._anything: list[str] = []
 
-    def add_anything(self) -> None:
-        """A name that could be any name: none is set, or it has no known text."""
-        self._anything = True
+    def add_anything(self, owner: str = "") -> None:
+        """A name that could be any name: none is set, or it has no known text.
 
-    def add(self, form: PolicyValue) -> None:
-        """A name with unknown parts and some known text; one without is ``add_anything``."""
+        ``owner`` is the address of the node it is the name of, and empty for a name of
+        no node in particular, which is never the node a value is matched with."""
+        if owner not in self._anything and len(self._anything) < 2:
+            self._anything.append(owner)
+
+    def add(self, form: PolicyValue, owner: str = "") -> None:
+        """A name with unknown parts and some known text; one without is ``add_anything``.
+
+        ``owner`` is as for ``add_anything``."""
         segments = form.segments
         pieces = [segment.text for segment in segments if isinstance(segment, Known)]
         if not pieces:
             raise ValueError("a name with no known text could be any name: add_anything")
-        self._forms.append(form)
+        self._forms.append((form, owner))
         if form.size > MAX_PATTERN_LENGTH:
-            self._long.append(form)
+            self._long.append((form, owner))
             return
         first, last = segments[0], segments[-1]
         start = first.text if isinstance(first, Known) else ""
         end = last.text if isinstance(last, Known) and len(segments) > 1 else ""
         piece = max(pieces, key=len)[:FILED_PIECE_LENGTH]
-        self._by_piece.setdefault(len(piece), {}).setdefault(piece, []).append((start, end, form))
+        self._by_piece.setdefault(len(piece), {}).setdefault(piece, []).append(
+            (start, end, form, owner)
+        )
 
     @property
     def every_name(self) -> tuple[PolicyValue, ...]:
         """Every name ``add`` was given, in that order; what ``candidates`` narrows."""
+        return tuple(form for form, _ in self._forms)
+
+    @property
+    def every_owned_name(self) -> tuple[tuple[PolicyValue, str], ...]:
+        """``every_name``, each with the node it is the name of."""
         return tuple(self._forms)
 
-    def candidates(self, text: str) -> list[PolicyValue]:
+    def owned_candidates(self, text: str) -> list[tuple[PolicyValue, str]]:
         """The names that could be ``text`` by their known start, end and filed piece,
-        and every name over the length cap; every name for a value over the cap."""
+        and every name over the length cap; every name for a value over the cap. Each
+        with the node it is the name of."""
         size = len(text)
         if size > MAX_PATTERN_LENGTH:
             return list(self._forms)
-        found: list[PolicyValue] = []
+        found: list[tuple[PolicyValue, str]] = []
         for length in sorted(self._by_piece):
             if length > size:
                 break
             filed = self._by_piece[length]
             for piece in _pieces(text, length):
-                for start, end, form in filed.get(piece, ()):
+                for start, end, form, owner in filed.get(piece, ()):
                     if text.startswith(start) and text.endswith(end):
-                        found.append(form)
+                        found.append((form, owner))
         found.extend(self._long)
         return found
 
-    def could_be(self, text: str) -> bool:
-        """Whether one of the names could be ``text``."""
-        if self._anything:
+    def candidates(self, text: str) -> list[PolicyValue]:
+        """``owned_candidates`` without the nodes."""
+        return [form for form, _ in self.owned_candidates(text)]
+
+    def could_be(self, text: str, besides: str | None = None) -> bool:
+        """Whether one of the names could be ``text``.
+
+        ``besides`` is the address of a node whose own name does not count: a node is
+        never a rival to its own match. A name of no node in particular always counts.
+        """
+        if any(owner != besides or not owner for owner in self._anything):
             return True
-        return any(name_could_be(form, text) for form in self.candidates(text))
+        return any(
+            name_could_be(form, text)
+            for form, owner in self.owned_candidates(text)
+            if owner != besides or not owner
+        )
 
 
 class StatedNames:
@@ -1119,9 +1147,10 @@ class StatedNames:
     ``Fn::If``, or no name at all, which AWS then makes), may have any name its known
     parts allow. Such a node keeps a value of its kind from naming another node: the
     value names a node only where no other node of the kind could have that name
-    (``could_be_named``). Whether a name could be a value is ``iam.texts_equal`` of the
-    two, with an unknown part standing for any text; a name with no known part could be
-    anything.
+    (``could_be_named``), and never keeps a value from naming itself; which unknown
+    identifier can rival which match is ``rivalled``. Whether a name could be a value
+    is ``iam.texts_equal`` of the two, with an unknown part standing for any text; a
+    name with no known part could be anything.
 
     Finding what an entry's literal values name is then a lookup, so the cost for each
     entry does not grow with the size of the input: the names with unknown parts of
@@ -1129,7 +1158,7 @@ class StatedNames:
     compared only with the names whose piece it holds.
     """
 
-    __slots__ = ("_asked", "_open", "_open_identifiers", "by_identifier", "by_name", "repositories")
+    __slots__ = ("_asked", "_open", "by_identifier", "by_name", "repositories")
 
     def __init__(self, graph: InfraGraph) -> None:
         by_name: dict[str, dict[str, list[str]]] = {}
@@ -1137,9 +1166,7 @@ class StatedNames:
         repositories: dict[tuple[str, ...], list[tuple[str, str, adapters.ImageRepository]]] = {}
         # For each kind, the names that the input does not state all of as text
         self._open: dict[str, OpenNames] = {}
-        # The kinds with a node whose id, or whose ARN, the input does not state as text
-        self._open_identifiers: set[tuple[str, OwnNamedWith]] = set()
-        self._asked: dict[tuple[str, str], bool] = {}
+        self._asked: dict[tuple[str, str, str | None], bool] = {}
         for address, node in graph.nodes.items():
             kind = adapters.kind_of(node) or node.resource_type
             if kind in NOT_OWNED_KINDS:
@@ -1148,7 +1175,7 @@ class StatedNames:
             if name:
                 by_name.setdefault(name, {}).setdefault(kind, []).append(address)
             else:
-                self._add_open(kind, node, graph)
+                self._add_open(kind, address, node, graph)
             for canonical, value in adapters.identifier_values_of(node):
                 what = OwnNamedWith(canonical)
                 text = value.text if isinstance(value, Scalar) else None
@@ -1156,8 +1183,7 @@ class StatedNames:
                     held = by_identifier.setdefault(text, {}).setdefault(kind, {})
                     # An ARN stated twice (``arn`` and ``id`` of a secret) is one ARN
                     held.setdefault(address, what)
-                else:
-                    self._open_identifiers.add((kind, what))
+                # An id or an ARN that is not known is no rival to anything (``rivalled``)
             repository = adapters.repository_of_node(node)
             if repository is not None:
                 repositories.setdefault(repository.repository, []).append(
@@ -1167,7 +1193,7 @@ class StatedNames:
         self.by_identifier = by_identifier
         self.repositories = repositories
 
-    def _add_open(self, kind: str, node: InfraNode, graph: InfraGraph) -> None:
+    def _add_open(self, kind: str, owner: str, node: InfraNode, graph: InfraGraph) -> None:
         """Index the name of a node that does not state all of it as text, if its kind has one."""
         values = adapters.name_values_of(node)
         if values is None:
@@ -1177,7 +1203,7 @@ class StatedNames:
         pending: list[Value | None] = [value for value in values if value is not None]
         if not pending:
             # No name is set, and AWS makes one when the resource is created
-            names.add_anything()
+            names.add_anything(owner)
             return
         while pending:
             value = pending.pop()
@@ -1186,27 +1212,53 @@ class StatedNames:
                 continue
             if not isinstance(value, Scalar):
                 # No name in one case (``AWS::NoValue``), or a value that is no text
-                names.add_anything()
+                names.add_anything(owner)
                 return
             form = policy_value(value, graph, ValuePosition.OTHER).value
             segments = form.segments
             if not segments or not any(isinstance(segment, Known) for segment in segments):
-                names.add_anything()
+                names.add_anything(owner)
                 return
             forms.append(form)
         for form in forms:
-            names.add(form)
+            names.add(form, owner)
 
-    def could_be_named(self, kind: str, text: str) -> bool:
+    def could_be_named(self, kind: str, text: str, besides: str | None = None) -> bool:
         """Whether a node of ``kind`` whose name the input does not state all of may be
-        named ``text``. A comparison past its limit may be a match."""
-        key = (kind, text)
+        named ``text``, other than the node at ``besides``. A comparison past its limit
+        may be a match."""
+        key = (kind, text, besides)
         found = self._asked.get(key)
         if found is None:
             names = self._open.get(kind)
-            found = names is not None and names.could_be(text)
+            found = names is not None and names.could_be(text, besides)
             self._asked[key] = found
         return found
+
+    def rivalled(self, kind: str, text: str, matched: str, what: OwnNamedWith) -> bool:
+        """Whether a node of ``kind`` other than ``matched`` could have ``text`` as an
+        identifier the input does not state, where ``text`` is what of ``matched`` says.
+
+        The one place that says which identifier of another node can be equal to a
+        value that names a node; a stated identifier equal to the value is found by
+        lookup (``named_with``). Like is compared with like:
+
+        - a node is never a rival to itself, whatever is or is not known of its name;
+        - an id or an ARN that is not known rivals nothing: an ARN is equal to nothing
+          but an ARN, an id holds no colon, and two resources of one kind never share
+          an id or an ARN, so where the matched node's id or ARN is known no other's is
+          that text, and a match by name keeps the rule it had, which compares names;
+        - a name that is not known rivals a match by ARN never, a match by id only
+          where the kind's vendored name pattern admits the value
+          (``access_adapters.name_could_be_text``: a memory's name holds no ``-``,
+          which its id always does), and a match by name wherever it could be that
+          name (``could_be_named``).
+        """
+        if what is OwnNamedWith.ARN:
+            return False
+        if what is OwnNamedWith.ID and not adapters.name_could_be_text(kind, text):
+            return False
+        return self.could_be_named(kind, text, matched)
 
     def named(self, text: str) -> tuple[str, ...]:
         """The nodes a whole value names (``named_with``), without what it names them by."""
@@ -1215,17 +1267,19 @@ class StatedNames:
     def named_with(self, text: str) -> tuple[tuple[str, OwnNamedWith], ...]:
         """The nodes a whole value names, each with what of it the value equals.
 
-        Of each kind, the one node whose stated name, or whose id or ARN stated as text,
-        the value equals, where exactly one node of the kind does and no other node of
-        the kind could:
+        Of each kind, the one node whose stated name, or whose id or ARN stated as text
+        (``access_adapters.identifier_values_of``), the value equals, where exactly one
+        node of the kind does and no other node of the kind could (``rivalled``):
 
-        - by its name, where no node of the kind whose name the input does not state all
-          of could have that name (``could_be_named``), as before;
-        - by its id or its ARN, where besides that every node of the kind states that
-          identifier as text (``access_adapters.identifier_values_of``): a node whose id
-          or ARN is not known, as in a plan that creates it, could have any. So a
-          template and a plan that creates its resources, which state no id or ARN as
-          text, name nothing this way.
+        - by its name, where no other node of the kind whose name the input does not
+          state all of could have that name;
+        - by its id, where no other node of the kind whose name the input does not state
+          could have the value as its name, which the vendored form of the kind's names
+          may rule out; the unknown id or ARN of another node is never the value;
+        - by its ARN, where no other node states the same text.
+
+        A template and a plan that creates its resources state no id or ARN as text, so
+        they name nothing by one.
 
         Equality is of the whole value, never a prefix: an id that begins another's,
         and an ARN of another account or Region, are other texts. Empty for a value that
@@ -1241,13 +1295,11 @@ class StatedNames:
             identified = by_identifier.get(kind, {})
             if len(set(named) | set(identified)) != 1 or len(named) > 1:
                 continue
-            if self.could_be_named(kind, text):
-                continue
             if named:
-                found.append((named[0], OwnNamedWith.NAME))
-                continue
-            ((address, what),) = identified.items()
-            if (kind, what) in self._open_identifiers:
+                address, what = named[0], OwnNamedWith.NAME
+            else:
+                ((address, what),) = identified.items()
+            if self.rivalled(kind, text, address, what):
                 continue
             found.append((address, what))
         return tuple(found)
@@ -1266,7 +1318,7 @@ class StatedNames:
         if len(found) != 1:
             return None
         address, kind, repository = found[0]
-        if self.could_be_named(kind, "".join(repository.repository)):
+        if self.rivalled(kind, "".join(repository.repository), address, OwnNamedWith.NAME):
             return None
         return address
 
@@ -1354,8 +1406,9 @@ def own_targets(
       makes, could be it (``StatedNames.could_be_named``). The value names the node
       the same way when it is exactly the node's id or its ARN, where the input states
       that identifier as text (a plan over deployed infrastructure, a converted
-      snapshot) and every other node of the kind states its own as text too, so that
-      none could have it (``StatedNames.named_with``). An empty value, a number, a
+      snapshot) and no other node of the kind could have it: none states it, and for
+      an id none whose name is not known could be named so, which the form of the
+      kind's names may rule out (``StatedNames.rivalled``). An empty value, a number, a
       word such as ``true`` or ``none`` and a value over the length cap never name a
       resource (``access_adapters.can_name_a_resource``);
       a tag, a description, a setting and every other property name nothing;
