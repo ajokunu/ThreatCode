@@ -6,8 +6,8 @@ was not evaluated: the roles the analysis could not evaluate in full, every reso
 whose properties could not be read (the engine reports those as
 ``RESOURCE_NOT_EVALUABLE``), every resource the normalizer failed on, and in an input
 collected from a deployed account every read that did not return its answer
-(``NotEvaluableReason.NOT_COLLECTED``) and each kind whose settings the collector never
-reads (``NotEvaluableReason.SETTINGS_NOT_COLLECTED``).
+(``NotEvaluableReason.NOT_COLLECTED``) and each kind with settings that builtin rules read
+and a snapshot does not hold in full (``NotEvaluableReason.SETTINGS_NOT_COLLECTED``).
 
 For a graph without an AgentCore entry point the analysis finds nothing and asks
 nothing, so the phase changes a report only where a resource was not evaluated.
@@ -43,7 +43,7 @@ from types import MappingProxyType
 from typing import Final
 
 from threatcode.agentcore import access_adapters as adapters
-from threatcode.agentcore import access_threats
+from threatcode.agentcore import access_threats, tc_facts
 from threatcode.agentcore.access import (
     AccessAnalysis,
     CapabilityCatalog,
@@ -185,61 +185,109 @@ def paths_read(condition: object) -> frozenset[str]:
 
 @dataclass(frozen=True)
 class UnreadSettings:
-    """The settings of one kind that builtin rules read and a snapshot never holds:
-    ``kind`` in words for a reader, the ``attributes`` (``convert.NOT_READ``), the rules
-    that read them and cannot fire without them (``not_evaluated``: every way such a
-    rule can fire needs one of the settings), and the rules that read them and can also
-    fire on what was collected (``on_collected``: evaluated on the collected values
-    only). Both are derived from the conditions of the rules
-    (``engine.rules.matcher.can_hold_without``)."""
+    """The settings of one kind that builtin rules read and a snapshot does not hold in
+    full, with the rules on them; ``kind`` in words for a reader.
+
+    Two parts, each derived from the conditions of the rules
+    (``engine.rules.matcher.can_hold_without``) and said only when it holds something:
+
+    - ``attributes`` the collector never reads (``convert.NOT_READ``), with the rules on
+      them that cannot fire without them (``not_evaluated``: every way such a rule can
+      fire needs one of the settings) and those that can also fire on what was collected
+      (``on_collected``: evaluated on the collected values only);
+    - ``withheld``, the attributes that hold an environment map, whose values the
+      collector withholds by design but where one equals the name, the id or the ARN of a
+      resource of a kind an agent can own that the run collected
+      (``convert.WITHHELD_BY_DESIGN``), with the rules that read those values, directly
+      or through a derived fact the normalizer works out from them (``on_withheld``).
+      Such a rule is evaluated on the values the snapshot holds only: a value it holds
+      can make it fire, so it is never said not to be evaluated.
+    """
 
     kind: str
     attributes: tuple[str, ...]
     not_evaluated: tuple[str, ...]
     on_collected: tuple[str, ...] = ()
+    withheld: tuple[str, ...] = ()
+    on_withheld: tuple[str, ...] = ()
 
     @property
     def rules(self) -> tuple[str, ...]:
-        """Every rule that reads one of the settings, in the order of their ids."""
-        return tuple(sorted((*self.not_evaluated, *self.on_collected)))
+        """Every rule that reads one of the settings, each once, in the order of their ids."""
+        return tuple(sorted({*self.not_evaluated, *self.on_collected, *self.on_withheld}))
 
     @property
     def detail(self) -> str:
-        """What the entry says: the settings, then each list of rules that is not empty."""
-        said = (
-            f"the settings of {self.kind} ({', '.join(self.attributes)}) are not in a "
-            "snapshot, because the collector does not read them, so "
-        )
-        lists: list[str] = []
-        if self.not_evaluated:
-            lists.append(f"the rules on them were not evaluated: {', '.join(self.not_evaluated)}")
-        if self.on_collected:
-            lists.append(
-                "the rules on them that can also fire on collected settings were evaluated on "
-                f"the collected values only: {', '.join(self.on_collected)}"
+        """What the entry says: each part, and in each every list of rules, that is not
+        empty."""
+        parts: list[str] = []
+        if self.attributes:
+            lists: list[str] = []
+            if self.not_evaluated:
+                lists.append(
+                    f"the rules on them were not evaluated: {', '.join(self.not_evaluated)}"
+                )
+            if self.on_collected:
+                lists.append(
+                    "the rules on them that can also fire on collected settings were evaluated "
+                    f"on the collected values only: {', '.join(self.on_collected)}"
+                )
+            parts.append(
+                f"the settings of {self.kind} ({', '.join(self.attributes)}) are not in a "
+                "snapshot, because the collector does not read them, so " + "; ".join(lists)
             )
-        return said + "; ".join(lists)
+        if self.withheld:
+            parts.append(
+                f"the values of the environment variables of {self.kind} "
+                f"({', '.join(self.withheld)}) are in a snapshot only where one equals the "
+                "name, the id or the ARN of a resource of a kind an agent can own, collected in "
+                "the same run, because the collector withholds every other value by design, so "
+                "the rules on them were evaluated on the collected values only: "
+                f"{', '.join(self.on_withheld)}"
+            )
+        return "; and ".join(parts)
+
+
+def _facts_of(type_name: str, attributes: frozenset[str]) -> frozenset[str]:
+    """The derived facts (``_tc.<name>``) that the normalizer works out, on ``type_name``,
+    from one of ``attributes`` (``tc_facts.terraform_readings``)."""
+    return frozenset(
+        item.key
+        for item, _, reading in tc_facts.terraform_readings()
+        if reading.type_name == type_name and reading.path.split(".", 1)[0] in attributes
+    )
 
 
 @functools.cache
 def settings_not_collected() -> Mapping[str, UnreadSettings]:
-    """By Terraform type the converter writes, the settings that a builtin rule reads and
-    the converter never fills (``convert.NOT_READ``), with the rules that read them.
+    """By Terraform type the converter writes, the settings that a builtin rule reads and a
+    snapshot does not hold in full, with the rules that read them.
 
     Derived from the rules and the converter, never typed: a type is here exactly when a
     builtin rule that applies to it (by the prefix ``matches_rule`` compares) reads an
-    attribute of it that ``NOT_READ`` holds. Such a rule is not evaluated where its
+    attribute of it that ``convert.NOT_READ`` holds, or an attribute of it that
+    ``convert.WITHHELD_BY_DESIGN`` holds, directly or through a derived fact worked out
+    from it (``_facts_of``). A rule on an attribute never read is not evaluated where its
     condition cannot be true with those attributes undecided, and is evaluated on the
     collected values only where it can (``can_hold_without``), as ``S3_PUBLIC_ACCESS``
-    can on a bucket's policy. Its words are ``convert.SETTINGS_WORDS``; a type without
+    can on a bucket's policy. A rule on a withheld environment value is evaluated on the
+    collected values only (``UnreadSettings``), as ``AGENTCORE_RUNTIME_SECRET_IN_ENV`` is
+    on a runtime's variables. Its words are ``convert.SETTINGS_WORDS``; a type without
     them is a mistake of the converter, refused here.
     """
     rules = load_builtin_rules()
     found: dict[str, UnreadSettings] = {}
-    for type_name, unread in sorted(convert.NOT_READ.items()):
+    for type_name in sorted(set(convert.NOT_READ) | set(convert.WITHHELD_BY_DESIGN)):
+        unread = convert.NOT_READ.get(type_name, frozenset())
+        environment = convert.WITHHELD_BY_DESIGN.get(type_name, frozenset())
+        facts = {
+            attribute: _facts_of(type_name, frozenset({attribute})) for attribute in environment
+        }
         attributes: set[str] = set()
         not_evaluated: set[str] = set()
         on_collected: set[str] = set()
+        withheld: set[str] = set()
+        on_withheld: set[str] = set()
 
         def never(path: str, unread: frozenset[str] = unread) -> bool:
             return path.split(".", 1)[0] in unread
@@ -247,12 +295,18 @@ def settings_not_collected() -> Mapping[str, UnreadSettings]:
         for rule in rules:
             if not type_name.startswith(rule.resource_type):
                 continue
-            read = {path.split(".", 1)[0] for path in paths_read(rule.condition)} & unread
+            paths = paths_read(rule.condition)
+            read = {path.split(".", 1)[0] for path in paths} & unread
             if read:
                 attributes |= read
                 held = can_hold_without(rule.condition, never)
                 (on_collected if held else not_evaluated).add(rule.id)
-        if not attributes:
+            values = {path.split(".", 1)[0] for path in paths} & environment
+            values |= {attribute for attribute in environment if paths & facts[attribute]}
+            if values:
+                withheld |= values
+                on_withheld.add(rule.id)
+        if not attributes and not withheld:
             continue
         words = convert.SETTINGS_WORDS.get(type_name)
         if words is None:
@@ -262,13 +316,16 @@ def settings_not_collected() -> Mapping[str, UnreadSettings]:
             tuple(sorted(attributes)),
             tuple(sorted(not_evaluated)),
             tuple(sorted(on_collected)),
+            tuple(sorted(withheld)),
+            tuple(sorted(on_withheld)),
         )
     return MappingProxyType(found)
 
 
 def _settings_not_collected(graph: InfraGraph) -> list[NotEvaluable]:
-    """In a snapshot of a deployed account, one entry for each kind the graph holds whose
-    settings builtin rules read and the collector does not (``settings_not_collected``).
+    """In a snapshot of a deployed account, one entry for each kind the graph holds with
+    settings that builtin rules read and the snapshot does not hold in full
+    (``settings_not_collected``), of the kind ``RESOURCE_KIND``.
 
     Of the class of what lies outside the input: no scan of the snapshot can close it,
     so it never makes the scan incomplete. Said of no other input: a plan and a template
@@ -280,7 +337,7 @@ def _settings_not_collected(graph: InfraGraph) -> list[NotEvaluable]:
     return [
         NotEvaluable(
             unread.kind,
-            NotEvaluableKind.RESOURCE,
+            NotEvaluableKind.RESOURCE_KIND,
             NotEvaluableReason.SETTINGS_NOT_COLLECTED,
             unread.detail,
         )

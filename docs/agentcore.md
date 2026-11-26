@@ -220,6 +220,8 @@ A value of that map that the input states in full, as a whole value, names a res
 Another resource could have it when it states that name, when its name has a part the input does not state (a parameter, `${AWS::StackName}`, a value known only after apply, an option of `Fn::If`) whose known parts match the value with any text in the unknown parts, or when it states no name at all, because AWS then makes one.
 A name whose known parts cannot match the value, such as one with another literal prefix or suffix, does not stand in the way.
 A value that is empty, a number, one of the words `true`, `false`, `yes`, `no`, `on`, `off`, `null` and `none` in any letter case, or longer than 2048 characters, which no AWS resource name is, never names a resource.
+For a secret, the name is the one its ARN is built from before the six characters AWS adds, so a value equal to it names the secret.
+For a credential provider, the name is the last part of its ARN as it stands, so a value equal to it names the provider, as an agent names the provider it asks the token vault for a credential.
 A value that is exactly a resource's id or ARN, stated as text, names it as well, and a resource is never a rival to itself.
 Only a plan over infrastructure that exists already, such as a snapshot, states an id or an ARN as text: a template, and a plan that creates its resources, state none, so they name nothing by one.
 An id or ARN the input does not state rivals nothing.
@@ -230,10 +232,13 @@ A repository part longer than 2048 characters names no repository.
 That repository may be a resource of the input or one that a grant names by a literal ARN, such as the CDK assets repository.
 A pseudo parameter equals only the same pseudo parameter.
 No other property counts, whatever its name: not a tag or an environment variable called `ContainerUri`, not a description, a setting, an enum value, the Region of a plan, a policy document or the agent's own name.
-Never by a substring or a prefix, never from a parameter or a value with a part the input does not state, and never when another resource of the kind states the same text or could have it.
+Never by a substring or a prefix, and never from a value with a part the input does not state, except a value that is the same template parameter, pseudo parameter or attribute reference as the resource's name: that is the same text for certain and names the resource under the same rule.
+A Terraform plan records what an expression refers to, not its text, so in a plan no such value names anything.
+Never either when another resource of the kind states the same text or could have it.
 This holds for every kind: no recorded fact says that two resources of a kind cannot share a name, so a second bucket whose name is a parameter keeps a value from naming the first.
 Where a value of the agent equals the name, id or ARN of a resource and another resource could carry the same text, whose resource it is cannot be told.
 The resource is then not taken as the agent's own, and what the agent can do to it is reported at conditional certainty at most, under a `not_own` assumption (see [Certainty](#certainty)).
+Every other resource of the kind that could carry that text is not known to be the agent's own either: what the agent can do to it is conditional at most, under a `not_own` assumption that names the value and the resource it matched.
 The assumption says which environment variable or container URI holds which identifier of the resource and which other resource could carry the same text, and the finding says that the agent reaches a resource that "may not be its own".
 The same holds, in a snapshot of a deployed account, where a part of the agent's configuration that could have named a resource was not collected: its environment variables as a whole, the value of one of them, or its container URI.
 Environment variables that were not collected as a whole could have named any resource of a kind a value can name in a snapshot: a memory, a code interpreter, a browser, a policy engine or policy, a workload identity, a credential provider, a secret, a repository, a bucket, a table or a Lambda function.
@@ -519,9 +524,12 @@ A reason belongs to one of two classes.
   Examples are `role_not_in_input` (a resource runs as a role that the input does not create: a literal ARN, a parameter or an import), `role_reference_unknown` (the attribute that names the role cannot be resolved to one role, which is the case for every agent in a raw `.tf` file), `managed_policy_not_vendored`, `managed_policy_unknown`, `policy_opaque` (an identity policy that is computed when the plan is applied, or built around references), `boundary_opaque`, `attachment_unresolved`, `rewritten_by_transform` and `settings_not_collected`.
   These are reported and never make the scan incomplete.
   A customer managed policy behind `boundary_opaque` or `managed_policy_unknown` can be supplied with `--managed-policy` (see [A policy the input only names](#a-policy-the-input-only-names)).
-  `settings_not_collected` is said only of a snapshot of a deployed account, once for each kind of resource the snapshot holds of which the collector does not read settings that a built-in rule reads.
-  The entry is listed under the kind in words, such as `S3 buckets`, and its detail names the settings and the rules on them that were not evaluated, for example `rotation_rules` and `SM_LONG_ROTATION`, `SM_NO_ROTATION` for `Secrets Manager secrets`.
-  On this version the kinds are S3 buckets, DynamoDB tables, Lambda functions and Secrets Manager secrets; they are worked out from the rules and from what the collector reads, not typed.
+  `settings_not_collected` is said only of a snapshot of a deployed account, once for each kind of resource the snapshot holds of which it does not hold in full settings that a built-in rule reads.
+  That is a setting the collector does not read, and the values of the environment variables of an agent, which it withholds by design but where one equals the name, the id or the ARN of a resource of a kind an agent can own, collected in the same run (see [The three answers that can hold secret values](#the-three-answers-that-can-hold-secret-values)).
+  The entry is listed under the kind in words, such as `S3 buckets`, with the `kind` `resource_kind`, which every other format writes as "resource kind", and its detail names the settings and the rules on them that were not evaluated, for example `rotation_rules` and `SM_LONG_ROTATION`, `SM_NO_ROTATION` for `Secrets Manager secrets`.
+  A rule that can also fire on a setting the collector reads, such as `S3_PUBLIC_ACCESS` on a bucket policy, is named apart as evaluated on the collected values only.
+  So is a rule on the values of environment variables, such as `AGENTCORE_RUNTIME_SECRET_IN_ENV`, because a value the snapshot holds can make it fire.
+  On this version the kinds are S3 buckets, DynamoDB tables, Lambda functions, Secrets Manager secrets, AgentCore runtimes and AgentCore harnesses; they are worked out from the rules, from what the collector reads and from what its keep-lists withhold, not typed.
   A snapshot that holds none of a kind has no entry for it, and a plan or a template never has one.
   The entry raises no finding of its own, and it does not change the outcome of a collection that was complete (see [Scanning a deployed account](#scanning-a-deployed-account)).
 
@@ -772,6 +780,8 @@ The analysis needs such a value: it is how an agent's configuration names its ow
 The name of a role, of an IAM policy, of a runtime, an endpoint, a harness, a gateway or a gateway target never makes a value kept, since the analysis never takes one of them as an agent's own.
 The comparison is made through keyed digests with a key that is new for each run, so no other value outlives the call that returned it.
 Every other value is written as withheld, and the scan reads it as unknown: never as absent, and never as a literal secret.
+So `AGENTCORE_RUNTIME_SECRET_IN_ENV` decides on the values the snapshot holds only: it fires where one of them has the shape of a credential, which the name of a resource can have, and stays silent otherwise, also where a value was withheld.
+The scan says so once for AgentCore runtimes and once for AgentCore harnesses, under `settings_not_collected` (see [What was not evaluated](#what-was-not-evaluated)).
 
 A value that is kept discloses that the variable holds that resource's name, id or ARN.
 A secret that happens to equal one is written.
@@ -871,6 +881,7 @@ Each kind of resource that was left out is listed as not collected with the coun
 
 A snapshot file is at most 256 MiB.
 That is the one limit of its size: the collector writes no larger file, and a scan reads every file up to it, though a scan reads no other input over 50 MB.
+`threatcode fs` and `threatcode repo` read a file of the tree the same way, and list every other file over 50 MB that they would read, an IaC file or a lockfile, under `failed_files` with the error, which ends the scan with exit code 3.
 A collection whose snapshot would be larger writes nothing and ends with exit code 1, with the message that the snapshot would take its size in bytes, more than the limit of a snapshot, 268435456 bytes (256 MiB), and that no scan reads a larger file.
 A scan reads a file over 50 MB only when it begins as the collector writes a snapshot, with the key `format` first, and it refuses a snapshot over the limit with the limit named in the same words.
 The memory and the time of a scan grow with the file.
@@ -885,10 +896,14 @@ Extended to the limit at the rate measured between 32 and 64 MiB, a scan of a 25
 - None of the settings that the single-resource rules read on a bucket, a table or a function: not the encryption, the versioning, the logging or the ACL of a bucket, the encryption, the point-in-time recovery or the billing mode of a table, or the dead-letter queue or the VPC of a function.
   The snapshot marks each of them unknown.
   On a snapshot a rule fires only when its condition holds, and a setting the collector did not collect leaves it undecided, so a scan reports no missing encryption, versioning, logging, recovery, autoscaling, dead-letter queue or VPC on these resources, and the absence of such a finding says nothing about them.
+  A condition is undecided only where the part of the value it reads was not collected: `exists` and `not_exists` on a block that is there are decided whatever one of its members is, and a comparison on one member reads that member.
   The scan says so: it lists each kind of the snapshot that has such settings once, under `not_evaluable` with the reason `settings_not_collected`, naming the settings and the rules that were not evaluated (see [What was not evaluated](#what-was-not-evaluated)).
   That entry is of the class of what lies outside the input, so it does not make the scan incomplete, and a snapshot that was collected in full scans with the exit code it had.
 - No rotation setting of a secret, so `SM_NO_ROTATION` and `SM_LONG_ROTATION` decide nothing on a snapshot and are named in the entry for Secrets Manager secrets; a scan of a snapshot never reports `SM_NO_ROTATION`, and its absence says nothing about whether a secret rotates.
 - Nothing behind a service's own actions: what an agent's code, tools or memory contents do is outside the snapshot, as it is outside a template.
+- A custom rule (`--rules`) is undecided on the settings above, as a built-in one is, but on this version not on an attribute that a snapshot does not hold at all, because the collector does not keep it, such as the `tracing_config` of a Lambda function or the `recovery_window_in_days` of a secret.
+  Such an attribute reads as not set, so a custom rule with `not_exists` on it fires on every resource of the kind in a snapshot, which the snapshot does not show, and no entry of what was not evaluated names it.
+  Check a custom rule against the attributes a snapshot holds, listed in `threatcode.agentcore.collector.convert.ATTRIBUTES`, before you scan a snapshot with it.
 
 ---
 

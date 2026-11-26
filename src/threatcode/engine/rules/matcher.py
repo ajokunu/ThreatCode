@@ -5,7 +5,8 @@ Security: recursion depth is capped to prevent stack overflow from malicious rul
 
 A value that was not collected decides nothing. A node that holds a value unknown for
 the reason ``UnknownReason.NOT_COLLECTED`` (an attribute a read of a deployed account
-did not return, or that the collector never reads) is matched in three values: a
+did not return, or one the collector never reads that the converter marks unknown,
+``collector.convert.NOT_READ``) is matched in three values: a
 condition is undecided when the part of the value it reads is unknown for that reason;
 the combinators combine in the usual three-valued logic (``not`` of undecided is
 undecided, ``all_of`` is false when a part is false and else undecided when a part is,
@@ -13,7 +14,10 @@ undecided, ``all_of`` is false when a part is false and else undecided when a pa
 ``not`` of ``any_of``); and a rule matches only when its condition is true. Every other
 node, and so every value unknown for any other reason, is matched as it always was, on
 its raw properties, in which an unknown attribute is not set (the "known after apply"
-defect of a Terraform plan, the repository's issue #5, is left as it is).
+defect of a Terraform plan, the repository's issue #5, is left as it is). An attribute
+the converter of a snapshot does not write at all is not set there, as in any plan: a
+custom rule on one decides on its absence (review V4a, L-1, which needs a mapping that
+is open and still knows the keys the converter wrote as not set).
 
 What an operator reads (``_PRESENCE``): ``exists`` and ``not_exists`` read whether the
 value is set, so a list or a mapping that is there exists, whatever one of its members

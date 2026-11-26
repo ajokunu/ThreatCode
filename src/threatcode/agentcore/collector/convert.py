@@ -521,17 +521,37 @@ the converter writes. A rule that reads one decides nothing on it
 (``engine/rules/matcher.py``), and a scan of a snapshot says so once per kind
 (``SETTINGS_WORDS``, ``access_phase.settings_not_collected``)."""
 
+WITHHELD_BY_DESIGN: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
+    {
+        "aws_bedrockagentcore_agent_runtime": frozenset({"environment_variables"}),
+        "aws_bedrockagentcore_harness": frozenset({"environment_variables"}),
+        "aws_lambda_function": frozenset({"environment"}),
+    }
+)
+"""The attributes of each type that hold an environment map, which the keep-lists keep as
+``LeafKind.ENVIRONMENT`` (``environment_map``): of each, a snapshot holds the name of every
+variable and only the values that equal the name, the id or the ARN of a resource of a
+kind an agent can own that the same run collected (``allowlist.RESOURCE_NAMES``). Every
+other value is withheld by design: unknown at its place, never stated as not collected,
+so a complete collection stays complete. A rule that reads such a value is evaluated on
+the values the snapshot holds only, and a scan of a snapshot says so once per kind
+(``access_phase.settings_not_collected``). The tests derive the table from the
+keep-lists through the converter (tests/test_collector/test_rule_attributes.py)."""
+
 SETTINGS_WORDS: Final[Mapping[str, str]] = MappingProxyType(
     {
         "aws_s3_bucket": "S3 buckets",
         "aws_dynamodb_table": "DynamoDB tables",
         "aws_lambda_function": "Lambda functions",
         "aws_secretsmanager_secret": "Secrets Manager secrets",
+        "aws_bedrockagentcore_agent_runtime": "AgentCore runtimes",
+        "aws_bedrockagentcore_harness": "AgentCore harnesses",
     }
 )
-"""The words a report uses for a kind whose settings a builtin rule reads and the
-collector does not (``NOT_READ``): one for each such kind, which the tests derive from
-the rules (tests/test_collector/test_rule_attributes.py)."""
+"""The words a report uses for a kind whose settings a builtin rule reads and a snapshot
+does not hold in full: the collector does not read them (``NOT_READ``), or it withholds
+their values by design (``WITHHELD_BY_DESIGN``). One for each such kind, which the tests
+derive from the rules (tests/test_collector/test_rule_attributes.py)."""
 
 
 # -- Values with unknown parts ---------------------------------------------------------------

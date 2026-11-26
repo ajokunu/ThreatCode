@@ -14,7 +14,7 @@ from typing import Any, Final
 
 from threatcode.formatters._utils import escape_md as _escape_md
 from threatcode.formatters._utils import escape_md_block, md_code_span
-from threatcode.formatters.coverage import gap_sentence
+from threatcode.formatters.coverage import gap_sentence, is_kind_entry, kind_word
 from threatcode.formatters.severity_filter import SeverityFilter
 from threatcode.models.report import (
     AgentBlastRadius,
@@ -469,10 +469,17 @@ _HOLDS: Final[Mapping[OwnNamedWith, str]] = {
 
 
 def _not_evaluated_section(entries: list[NotEvaluable]) -> list[str]:
+    """The section of what was not evaluated; one that lists a kind of resource
+    (``coverage.is_kind_entry``) says so, and every other is as it always was."""
+    named = (
+        "These resources, roles and kinds of resource were"
+        if any(is_kind_entry(entry) for entry in entries)
+        else "These resources and roles were"
+    )
     return [
         "## Not evaluated",
         "",
-        "These resources and roles were not evaluated, in whole or in part. The absence of "
+        f"{named} not evaluated, in whole or in part. The absence of "
         "a finding on them says nothing about what they allow.",
         "",
         *_not_evaluated_table(entries),
@@ -480,16 +487,22 @@ def _not_evaluated_section(entries: list[NotEvaluable]) -> list[str]:
 
 
 def _not_evaluated_table(entries: Iterable[NotEvaluable]) -> list[str]:
+    listed = list(entries)
+    first = (
+        "Resource, role or kind"
+        if any(is_kind_entry(entry) for entry in listed)
+        else "Resource or role"
+    )
     return _table(
-        ("Resource or role", "Kind", "Reason", "Detail"),
+        (first, "Kind", "Reason", "Detail"),
         (
             (
                 _code(entry.address, in_table=True),
-                entry.kind.value,
+                kind_word(entry),
                 _words(entry.reason.value),
                 _escape_md(entry.detail),
             )
-            for entry in entries
+            for entry in listed
         ),
     )
 

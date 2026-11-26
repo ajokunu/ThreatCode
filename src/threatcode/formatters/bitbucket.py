@@ -19,7 +19,13 @@ import hashlib
 import json
 from typing import Any
 
-from threatcode.formatters.coverage import counted_entries, gap_label, gap_reported, gap_sentence
+from threatcode.formatters.coverage import (
+    counted_entries,
+    gap_label,
+    gap_reported,
+    gap_sentence,
+    kind_word,
+)
 from threatcode.formatters.severity_filter import SeverityFilter, active_filter
 from threatcode.models.report import NotEvaluable, ThreatReport
 from threatcode.models.threat import Severity, Threat
@@ -138,7 +144,7 @@ def _gap_annotation(entry: NotEvaluable) -> dict[str, Any]:
         "annotation_type": "BUG",
         "summary": f"Not evaluated: {gap_label(entry)}"[:_MAX_SUMMARY],
         "details": (
-            f"{entry.address} ({entry.kind.value}) was not evaluated: "
+            f"{entry.address} ({kind_word(entry)}) was not evaluated: "
             f"{entry.reason.value.replace('_', ' ')}{detail}. The absence of a finding on it "
             f"says nothing about what it allows. {scope}"
         )[:_MAX_DETAILS],

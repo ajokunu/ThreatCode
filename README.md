@@ -261,7 +261,7 @@ The page [Amazon Bedrock AgentCore](docs/agentcore.md) says how to read a findin
 | pubspec.lock | Filename match | Dart Pub dependencies |
 | conan.lock | Filename match | C/C++ Conan dependencies (no OSV vulnerability data) |
 
-Maximum input size: 50 MB.
+Maximum input size: 50 MB, and 256 MiB for a snapshot of the AgentCore collector: `threatcode scan` and `threatcode fs` read a file past 50 MB only when it is a `.json` file that begins as the collector writes one.
 
 ---
 

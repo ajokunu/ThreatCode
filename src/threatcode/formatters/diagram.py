@@ -210,6 +210,11 @@ _AVG_CHAR_WIDTH_EM = 0.6
 _COLUMN_GAP_PX = 8
 
 
+def _column_width(chars: int, font_size: float) -> float:
+    """The width of a column in which ``_fit`` leaves text of ``chars`` characters whole."""
+    return float(math.ceil(chars * font_size * _AVG_CHAR_WIDTH_EM) + _COLUMN_GAP_PX + 1)
+
+
 def _fit(text: str, width_px: float, font_size: float) -> str:
     """Truncate text so it fits a column of width_px at the given font size."""
     max_chars = int((width_px - _COLUMN_GAP_PX) / (font_size * _AVG_CHAR_WIDTH_EM))
@@ -1437,7 +1442,9 @@ class DiagramRenderer:
             )
         y += 28 + len(sentence) * 14 + 6
         col_res_w = (w - 40) * 0.34
-        col_kind_w = 60.0
+        # Wide enough for the longest word of the kind column, ``resource kind`` among
+        # them, and never narrower than it always was
+        col_kind_w = max(60.0, _column_width(max(len(kind) for _, kind, _, _ in rows), 9))
         col_reason_w = (w - 40) * 0.2
         col_detail_w = max(w - 40 - col_res_w - col_kind_w - col_reason_w, 80)
         for i, (address, kind, reason, detail) in enumerate(rows):

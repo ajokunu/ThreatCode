@@ -35,6 +35,10 @@ class NotEvaluableKind(str, Enum):
     RESOURCE = "resource"
     # An IAM role: what it can reach is not known, or not in full
     ROLE = "role"
+    # A kind of resource, named in words (``S3 buckets``): what a snapshot of a deployed
+    # account does not hold of every resource of that kind (``SETTINGS_NOT_COLLECTED``).
+    # It is no resource and no role, and is never counted among them
+    RESOURCE_KIND = "resource_kind"
 
 
 class NotEvaluableClass(str, Enum):
@@ -128,11 +132,14 @@ class NotEvaluableReason(str, Enum):
     # whose policies it does not hold, which may then allow and deny anything. Reading
     # the account again with the permissions the read needs closes the gap.
     NOT_COLLECTED = "not_collected"
-    # The collector never reads the settings of this kind of resource (encryption,
-    # versioning, logging and the like), so no snapshot holds them and the rules on them
-    # decide nothing. Said once per kind, of a label in words ("S3 buckets"), and only of
-    # a snapshot. No scan of a snapshot can close it, and a complete collection is still
-    # complete: it is of the class of what lies outside the input.
+    # A snapshot does not hold, by design, settings of this kind of resource that rules
+    # read: the collector never reads them (encryption, versioning, logging and the like),
+    # so the rules on them decide nothing, or it withholds their values but where one
+    # equals the name of a resource it collected that an agent can own (an agent's
+    # environment values), so the rules on them are evaluated on those values only. Said
+    # once per kind, of a label in words ("S3 buckets") with the kind ``RESOURCE_KIND``,
+    # and only of a snapshot. No scan of a snapshot can close it, and a complete
+    # collection is still complete: it is of the class of what lies outside the input.
     SETTINGS_NOT_COLLECTED = "settings_not_collected"
 
     @property

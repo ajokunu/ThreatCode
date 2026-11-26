@@ -670,9 +670,10 @@ def test_every_attribute_a_derivation_or_an_adapter_reads_is_one_the_converter_w
                 else "",
                 set(),
             ).add(attribute)
-    for kind_value, (_, terraform) in access_adapters.NAMED_ID_PROPERTIES.items():
-        type_name = f"aws_bedrockagentcore_{kind_value}"
-        read.setdefault(type_name, set()).add(terraform)
+    for table in (access_adapters.NAMED_ID_PROPERTIES, access_adapters.NAMED_ARN_PROPERTIES):
+        for kind_value, (_, terraform) in table.items():
+            type_name = f"aws_bedrockagentcore_{kind_value}"
+            read.setdefault(type_name, set()).add(terraform)
     for row in identity.IDENTITIES:
         if row.terraform in ATTRIBUTES:
             read.setdefault(row.terraform, set()).update(name for name, _ in row.attributes)

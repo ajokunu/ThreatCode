@@ -23,7 +23,6 @@ from typing import Any
 from threatcode.models.report import (
     NotEvaluable,
     NotEvaluableKind,
-    NotEvaluableReason,
     ThreatReport,
 )
 from threatcode.models.threat import ROLE_NOT_EVALUABLE_RULE_ID, ReachCertainty, Threat
@@ -41,29 +40,29 @@ GAP_RULE_IDS: frozenset[str] = frozenset(
 
 
 def gap_label(entry: NotEvaluable) -> str:
-    """One entry as a short phrase: ``Queue (resource, properties unreadable)``; an entry that
-    names a kind of resource (``is_kind_entry``), which is no resource, without the word:
-    ``S3 buckets (settings not collected)``."""
+    """One entry as a short phrase, with what it names in the words of ``kind_word``:
+    ``Queue (resource, properties unreadable)``, ``S3 buckets (resource kind, settings not
+    collected)``."""
     reason = entry.reason.value.replace("_", " ")
-    if is_kind_entry(entry):
-        return f"{entry.address} ({reason})"
-    return f"{entry.address} ({entry.kind.value}, {reason})"
+    return f"{entry.address} ({kind_word(entry)}, {reason})"
 
 
 def kind_word(entry: NotEvaluable) -> str:
-    """What an entry names, in one word: ``resource`` or ``role``, and ``kind`` for an entry
-    that names a kind of resource (``is_kind_entry``), which is no resource."""
-    return "kind" if is_kind_entry(entry) else entry.kind.value
+    """What an entry names, in the words every format uses for the ``kind`` of the JSON
+    report: ``resource``, ``role``, and ``resource kind`` for an entry that names a kind of
+    resource (``is_kind_entry``), which is no resource."""
+    return entry.kind.value.replace("_", " ")
 
 
 def is_kind_entry(entry: NotEvaluable) -> bool:
     """True for an entry that names a kind of resource, not a resource or a role.
 
-    A snapshot does not hold the settings of some kinds of resource, and a scan says so
-    once per kind (reason ``settings_not_collected``, the address a kind in words, such
-    as ``Lambda functions``). Such an entry is not counted among the resources and roles.
+    A snapshot does not hold some settings of some kinds of resource, and a scan says so
+    once per kind (kind ``resource_kind``, reason ``settings_not_collected``, the address
+    a kind in words, such as ``Lambda functions``). Such an entry is not counted among the
+    resources and roles.
     """
-    return entry.reason is NotEvaluableReason.SETTINGS_NOT_COLLECTED
+    return entry.kind is NotEvaluableKind.RESOURCE_KIND
 
 
 def counted_entries(report: ThreatReport) -> list[NotEvaluable]:
@@ -110,16 +109,19 @@ def _kinds(report: ThreatReport) -> list[str]:
 
 
 def _kind_sentence(report: ThreatReport) -> str:
-    """The sentence on the kinds of resource whose settings a snapshot does not hold.
+    """The sentence on the kinds of resource of which a snapshot does not hold settings.
 
-    A rule on those settings was not evaluated, or was evaluated on the collected values
-    only, and the entry of each kind says which: so the sentence says "not in full"."""
+    Some settings: those the collector never reads, and the values of an environment map
+    that it withholds but where one equals the name, the id or the ARN of a resource of a
+    kind an agent can own that it collected. A rule on them was not evaluated, or was
+    evaluated on the collected values only, and the entry of each kind says which: so the
+    sentence says "not in full"."""
     kinds = _kinds(report)
     if not kinds:
         return ""
     count = "one kind" if len(kinds) == 1 else f"{len(kinds)} kinds"
     return (
-        f"The settings of {count} of resource ({', '.join(kinds)}) are not in a snapshot, "
+        f"Some settings of {count} of resource ({', '.join(kinds)}) are not in a snapshot, "
         "so the rules on them were not evaluated in full."
     )
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -23,16 +24,19 @@ import pytest
 from click.testing import CliRunner
 
 from tests.test_collector import snapshot_cases as cases
-from threatcode.agentcore import access_phase
+from threatcode.agentcore import access_phase, tc_facts
 from threatcode.agentcore.access_phase import paths_read
 from threatcode.agentcore.collector import convert as converter
+from threatcode.agentcore.collector.allowlist import ALLOWLIST, LeafKind
 from threatcode.agentcore.collector.convert import (
     ATTRIBUTES,
     NOT_READ,
     OUTSIDE_THE_SCHEMA,
     SETTINGS_WORDS,
+    WITHHELD_BY_DESIGN,
     convert,
 )
+from threatcode.agentcore.collector.snapshot import Call, Ok, Snapshot, dump_snapshot
 from threatcode.agentcore.normalize import TC_KEY
 from threatcode.cli import cli
 from threatcode.engine.hybrid import HybridEngine
@@ -41,9 +45,11 @@ from threatcode.formatters.markdown import format_markdown
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import NotEvaluableClass, NotEvaluableReason, ThreatReport
 from threatcode.parsers import detect_and_parse
+from threatcode.parsers.agentcore_snapshot import AgentCoreSnapshotParser
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 REASON = NotEvaluableReason.SETTINGS_NOT_COLLECTED
+SECRET_IN_ENV = "AGENTCORE_RUNTIME_SECRET_IN_ENV"
 
 
 def _applies(rule: Rule, type_name: str) -> bool:
@@ -156,15 +162,39 @@ def _derived_kinds() -> dict[str, set[str]]:
     }
 
 
+def _withheld_reads() -> dict[str, dict[str, set[str]]]:
+    """By type, each attribute of ``WITHHELD_BY_DESIGN`` a builtin rule reads, directly or
+    through a derived fact whose Terraform reading on the type reads it, with its rules."""
+    facts: dict[tuple[str, str], set[str]] = {}
+    for item, _, reading in tc_facts.terraform_readings():
+        facts.setdefault((reading.type_name, item.key), set()).add(reading.path.split(".")[0])
+    found: dict[str, dict[str, set[str]]] = {}
+    for type_name, withheld in WITHHELD_BY_DESIGN.items():
+        for rule in load_builtin_rules():
+            if not _applies(rule, type_name):
+                continue
+            for path in paths_read(rule.condition):
+                attributes = facts.get((type_name, path), {path.split(".", 1)[0]})
+                for attribute in attributes & withheld:
+                    found.setdefault(type_name, {}).setdefault(attribute, set()).add(rule.id)
+    return found
+
+
 def test_the_kinds_are_derived_and_each_has_words() -> None:
     derived = _derived_kinds()
-    assert set(derived) == set(SETTINGS_WORDS) == set(access_phase.settings_not_collected())
-    for type_name, unread in access_phase.settings_not_collected().items():
+    withheld = _withheld_reads()
+    settings = access_phase.settings_not_collected()
+    assert set(derived) | set(withheld) == set(SETTINGS_WORDS) == set(settings)
+    for type_name, unread in settings.items():
         assert unread.kind == SETTINGS_WORDS[type_name]
-        assert set(unread.attributes) == derived[type_name]
-        reads = rule_reads()[type_name]
+        assert set(unread.attributes) == derived.get(type_name, set())
+        assert set(unread.withheld) == set(withheld.get(type_name, {}))
+        reads = rule_reads().get(type_name, {})
         assert set(unread.rules) == {
-            rule for attribute in derived[type_name] for rule in reads[attribute]
+            rule for attribute in derived.get(type_name, ()) for rule in reads[attribute]
+        } | {rule for rules in withheld.get(type_name, {}).values() for rule in rules}
+        assert set(unread.on_withheld) == {
+            rule for rules in withheld.get(type_name, {}).values() for rule in rules
         }
 
 
@@ -174,7 +204,123 @@ def test_the_kinds_of_today() -> None:
         "aws_dynamodb_table": "DynamoDB tables",
         "aws_lambda_function": "Lambda functions",
         "aws_secretsmanager_secret": "Secrets Manager secrets",
+        "aws_bedrockagentcore_agent_runtime": "AgentCore runtimes",
+        "aws_bedrockagentcore_harness": "AgentCore harnesses",
     }
+    assert {name for name, unread in access_phase.settings_not_collected().items()} == set(
+        SETTINGS_WORDS
+    )
+
+
+# -- What the collector withholds by design ---------------------------------------------------
+
+_PROBE = "THREATCODE_PROBE_VARIABLE"
+
+
+def _environment_leaves() -> list[tuple[str, str, str]]:
+    """Every environment map the keep-lists keep: service, operation and path."""
+    return sorted(
+        (spec.service, spec.operation, keep.path)
+        for spec in ALLOWLIST.values()
+        for keep in spec.keep
+        if keep.kind is LeafKind.ENVIRONMENT
+    )
+
+
+def _with_a_withheld_probe(snapshot: Snapshot, operation: str, path: str) -> Snapshot | None:
+    """The snapshot with one more withheld variable in the environment map at ``path`` of
+    every answered ``operation``; None when it answers none."""
+    calls: list[Call] = []
+    probed = False
+    for call in snapshot.calls:
+        result = call.result
+        if call.operation == operation and isinstance(result, Ok):
+            pages = tuple(
+                page.model_copy(update={"withheld": (*page.withheld, f"{path}.{_PROBE}")})
+                for page in result.pages
+            )
+            call = call.model_copy(update={"result": result.model_copy(update={"pages": pages})})
+            probed = True
+        calls.append(call)
+    return snapshot.model_copy(update={"calls": tuple(calls)}) if probed else None
+
+
+def _probed_attributes(plan: dict[str, Any]) -> set[tuple[str, str]]:
+    """The type and the attribute at which a plan marks the probe variable unknown."""
+    found: set[tuple[str, str]] = set()
+    for change in plan["resource_changes"]:
+        for attribute, marks in change["change"]["after_unknown"].items():
+            if _PROBE in json.dumps(marks):
+                found.add((change["type"], attribute))
+    return found
+
+
+def test_what_is_withheld_by_design_is_derived_from_the_keep_lists() -> None:
+    """Each environment map of the keep-lists is written by the converter at an attribute of
+    ``WITHHELD_BY_DESIGN``, and each attribute there is one of them: a variable withheld in
+    the answer is unknown at that attribute of the plan, and nowhere else."""
+    leaves = _environment_leaves()
+    assert len(leaves) == 3
+    reached: set[tuple[str, str]] = set()
+    for _, operation, path in leaves:
+        found: set[tuple[str, str]] = set()
+        for case in sorted(cases.CASES):
+            probed = _with_a_withheld_probe(cases.build(case), operation, path)
+            if probed is not None:
+                found |= _probed_attributes(convert(probed).plan)  # type: ignore[arg-type]
+        assert len(found) == 1, (operation, found)
+        reached |= found
+    assert reached == {
+        (type_name, attribute)
+        for type_name, attributes in WITHHELD_BY_DESIGN.items()
+        for attribute in attributes
+    }
+
+
+def test_a_rule_on_withheld_values_fires_on_a_value_the_snapshot_holds() -> None:
+    """Why ``AGENTCORE_RUNTIME_SECRET_IN_ENV`` is said to be evaluated on the collected
+    values only, and never not evaluated: a variable that holds the name of a secret the run
+    collected is kept, and a name can have the shape of a credential (review V4a said the
+    rule can never fire on a snapshot; it can)."""
+    token = "ghp_" + "Ab3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0dF3hJ6"
+    recorder = cases.Recorder()
+    agent = replace(cases.LEDGER, environment={"GITHUB_TOKEN": token})
+    cases.record_iam(recorder, [cases.Role("ledger-agent-runtime")])
+    cases.record_runtimes(recorder, [agent])
+    cases.record_secrets(recorder, [(token, "Q2v8Lm")])
+    snapshot = cases.complete(recorder).snapshot()
+    (got,) = [call for call in snapshot.calls if call.operation == "GetAgentRuntime"]
+    assert isinstance(got.result, Ok)
+    assert got.result.pages[0].data["environmentVariables"] == {"GITHUB_TOKEN": token}
+    report = HybridEngine().analyze(
+        InfraGraph.from_parsed(AgentCoreSnapshotParser().parse(dump_snapshot(snapshot))),
+        input_file="s",
+    )
+    fired = [threat for threat in report.threats if threat.rule_id == SECRET_IN_ENV]
+    assert [threat.resource_address for threat in fired] == [
+        "aws_bedrockagentcore_agent_runtime.ledger_agent"
+    ]
+    (entry,) = [entry for entry in report.not_evaluable if entry.address == "AgentCore runtimes"]
+    assert entry.detail.endswith(f"evaluated on the collected values only: {SECRET_IN_ENV}")
+    assert "not evaluated" not in entry.detail
+
+
+@pytest.mark.parametrize("case", ["deployed_stack", "harness_engine_browser"])
+def test_a_withheld_value_leaves_the_rule_silent_and_names_it(case: str) -> None:
+    """The agents of these cases hold a variable whose value was withheld: the fact is
+    unknown, the rule does not fire, and the entry of the kind names it."""
+    report = _report(cases.path_of(case))
+    assert not [threat for threat in report.threats if threat.rule_id == SECRET_IN_ENV]
+    named = [
+        entry
+        for entry in report.not_evaluable
+        if entry.address in {"AgentCore runtimes", "AgentCore harnesses"}
+    ]
+    assert named
+    for entry in named:
+        assert entry.kind.value == "resource_kind"
+        assert entry.reason is REASON
+        assert SECRET_IN_ENV in entry.detail
 
 
 def test_a_kind_added_to_the_converter_without_words_is_refused(
@@ -217,9 +363,15 @@ def test_a_snapshot_scan_names_each_kind_it_holds_once(case: str) -> None:
     for entry in entries:
         assert entry.reason.reason_class is NotEvaluableClass.OUTSIDE_THE_INPUT
         assert not entry.leaves_scan_incomplete
-        assert entry.detail.startswith(f"the settings of {entry.address} (")
-        assert "are not in a snapshot" in entry.detail
-        assert "the rules on them were not evaluated: " in entry.detail
+        assert entry.detail.startswith(
+            (
+                f"the settings of {entry.address} (",
+                f"the values of the environment variables of {entry.address} (",
+            )
+        )
+        assert "the rules on them were not evaluated: " in entry.detail or (
+            "the rules on them were evaluated on the collected values only: " in entry.detail
+        )
 
 
 @pytest.mark.parametrize("case", ["deployed_stack", "shared_wildcard_role", "resource_policy_deny"])
@@ -237,10 +389,50 @@ def test_the_entry_in_json_and_in_markdown() -> None:
     tables = [entry for entry in listed if entry["reason"] == REASON.value]
     assert {entry["address"] for entry in tables} >= {"S3 buckets", "DynamoDB tables"}
     for entry in tables:
-        assert entry["kind"] == "resource"
+        assert entry["kind"] == "resource_kind"
         assert entry["reason_class"] == "outside_the_input"
     text = format_markdown(report)
-    assert "| `DynamoDB tables` | resource | settings not collected | the settings of " in text
+    assert "| `DynamoDB tables` | resource kind | settings not collected | the settings of " in text
+
+
+_FORMATS = ("json", "sarif", "markdown", "bitbucket", "matrix", "diagram")
+
+
+@pytest.mark.parametrize("case", ["buckets_not_read", "lambda_target_modify"])
+def test_no_format_calls_a_kind_a_resource(case: str) -> None:
+    """Every format names a kind entry with the words of its JSON ``kind``, ``resource_kind``,
+    and none calls it a resource (COLLECTOR-FIX-11, L-4)."""
+    kinds = {SETTINGS_WORDS[name] for name in _held(case) & set(SETTINGS_WORDS)}
+    assert kinds
+    said: dict[str, str] = {}
+    for fmt in _FORMATS:
+        result = CliRunner().invoke(
+            cli, ["scan", "--no-llm", "-f", fmt, str(cases.path_of(case))], catch_exceptions=False
+        )
+        said[fmt] = result.stdout
+        for words in kinds:
+            assert words in result.stdout, (fmt, words)
+            for wrong in (f"{words} (resource)", f"{words} (resource,", f"`{words}` | resource |"):
+                assert wrong not in result.stdout, (fmt, wrong)
+    entries = [
+        entry for entry in json.loads(said["json"])["not_evaluable"] if entry["address"] in kinds
+    ]
+    assert {entry["kind"] for entry in entries} == {"resource_kind"}
+    run = json.loads(said["sarif"])["runs"][0]
+    notifications = [
+        notification
+        for notification in run["invocations"][0]["toolExecutionNotifications"]
+        if notification["properties"]["address"] in kinds
+    ]
+    assert len(notifications) == len(kinds)
+    for notification in notifications:
+        assert notification["properties"]["kind"] == "resource_kind"
+        assert notification["locations"][0]["logicalLocations"][0]["kind"] == "type"
+    for fmt in ("markdown", "sarif", "bitbucket", "matrix", "diagram"):
+        for words in kinds:
+            assert f"{words} (resource kind" in said[fmt] or (
+                f"`{words}` | resource kind |" in said[fmt]
+            ), (fmt, words)
 
 
 def _plan_and_template_inputs() -> Iterator[Path]:

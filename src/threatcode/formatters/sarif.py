@@ -32,6 +32,7 @@ import json
 import re
 from typing import Any
 
+from threatcode.formatters.coverage import is_kind_entry, kind_word
 from threatcode.formatters.severity_filter import SeverityFilter, active_filter
 from threatcode.models.report import NotEvaluable, ThreatReport
 from threatcode.models.threat import (
@@ -100,7 +101,10 @@ def _build_sarif(report: ThreatReport) -> dict[str, Any]:
         "rules": rules,
     }
     if report.not_evaluable:
-        driver["notifications"] = [_NOT_EVALUATED_DESCRIPTOR]
+        kinds = any(is_kind_entry(entry) for entry in report.not_evaluable)
+        driver["notifications"] = [
+            _NOT_EVALUATED_WITH_KINDS if kinds else _NOT_EVALUATED_DESCRIPTOR
+        ]
 
     return {
         "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
@@ -360,13 +364,15 @@ def _hop_text(hop: PathHop) -> str:
     )
 
 
-def _logical_location(address: str) -> dict[str, Any]:
+def _logical_location(address: str, kind: str = "resource") -> dict[str, Any]:
     """A node address, or the id of an external target, as a logical location.
 
     The address is written as it is: it is a name, not a URI, and a target the input
-    does not create is named by a scope that holds wildcards.
+    does not create is named by a scope that holds wildcards. ``kind`` is SARIF's word for
+    what the location is: ``resource``, and ``type`` for a kind of resource that an entry
+    of what was not evaluated names (``coverage.is_kind_entry``).
     """
-    return {"fullyQualifiedName": address, "kind": "resource"}
+    return {"fullyQualifiedName": address, "kind": kind}
 
 
 # -- What was not evaluated --------------------------------------------------------------------
@@ -382,6 +388,17 @@ _NOT_EVALUATED_DESCRIPTOR: dict[str, Any] = {
         )
     },
 }
+# The same, for a report that lists a kind of resource too (``coverage.is_kind_entry``)
+_NOT_EVALUATED_WITH_KINDS: dict[str, Any] = {
+    **_NOT_EVALUATED_DESCRIPTOR,
+    "shortDescription": {"text": "A resource, a role or a kind of resource was not evaluated"},
+    "fullDescription": {
+        "text": (
+            "A resource, an IAM role or a kind of resource was not evaluated, in whole or in "
+            "part. The absence of a result on it says nothing about what it allows."
+        )
+    },
+}
 
 
 def _not_evaluated_notification(entry: NotEvaluable) -> dict[str, Any]:
@@ -393,9 +410,15 @@ def _not_evaluated_notification(entry: NotEvaluable) -> dict[str, Any]:
         # lies outside the input leaves the scan complete and is a warning
         "level": "error" if entry.leaves_scan_incomplete else "warning",
         "message": {
-            "text": f"{entry.address} ({entry.kind.value}) was not evaluated: {reason}{detail}"
+            "text": f"{entry.address} ({kind_word(entry)}) was not evaluated: {reason}{detail}"
         },
-        "locations": [{"logicalLocations": [_logical_location(entry.address)]}],
+        "locations": [
+            {
+                "logicalLocations": [
+                    _logical_location(entry.address, "type" if is_kind_entry(entry) else "resource")
+                ]
+            }
+        ],
         "properties": entry.to_dict(),
     }
 

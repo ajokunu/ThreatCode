@@ -14,6 +14,9 @@
   (``access.Rivals``). A resource that no value matches is unchanged.
 - The name of a secret is an identifier the analysis compares: an environment value
   equal to it names the secret, in a template, a plan and a snapshot alike.
+- So is the name of a credential provider, the last part of its ARN, which the collector
+  keeps an environment value equal to (``access_adapters.NAMED_ARN_PROPERTIES``,
+  COLLECTOR-FIX-11, L-4).
 """
 
 from __future__ import annotations
@@ -582,6 +585,126 @@ def test_a_secret_name_is_a_name_the_analysis_reads() -> None:
     assert access_adapters.stated_name_of(node) == "service/credentials"
     # The vendored schema gives a secret's Name no pattern: any text may be one
     assert access_adapters.name_pattern("aws_secretsmanager_secret") is None
+
+
+# -- The name of a credential provider ----------------------------------------------------------
+
+READ_TOKENS = allow("bedrock-agentcore:GetResourceOauth2Token", "*")
+
+
+def provider(name: object = "github") -> Json:
+    return {
+        "Type": "AWS::BedrockAgentCore::OAuth2CredentialProvider",
+        "Properties": {"Name": name, "CredentialProviderVendor": "GithubOauth2"},
+    }
+
+
+def test_the_name_of_a_credential_provider_names_it_in_a_template(engine: HybridEngine) -> None:
+    data = stack(READ_TOKENS, environment={"PROVIDER": "github"}, Vault=provider())
+    report = scan(engine, data)
+
+    assert own(report, "Vault") is True
+    (named,) = {named for row in rows(report, "Vault") for named in row.own_named_by}
+    assert (named.name, named.holds) == ("PROVIDER", OwnNamedWith.NAME)
+    other = stack(READ_TOKENS, environment={"PROVIDER": "slack"}, Vault=provider())
+    assert own(scan(engine, other), "Vault") is False
+
+
+def test_a_credential_provider_named_by_a_parameter_rivals_the_match(engine: HybridEngine) -> None:
+    data = stack(
+        READ_TOKENS,
+        environment={"PROVIDER": "github"},
+        Vault=provider(),
+        Spare=provider({"Ref": "P"}),
+    )
+    report = scan(engine, data)
+
+    assert "Spare could have that text as its name" in undetermined(report, "Vault")
+
+
+def test_the_name_of_a_credential_provider_names_it_in_a_snapshot(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from tests.test_collector import snapshot_cases as cases
+    from threatcode.agentcore.collector.snapshot import dump_snapshot
+
+    grant = cases.document(
+        {"Effect": "Allow", "Action": "bedrock-agentcore:GetResourceOauth2Token", "Resource": "*"}
+    )
+
+    def collected(value: str) -> Json:
+        recorder = cases.Recorder()
+        cases.record_iam(recorder, [cases.Role("ledger-agent-runtime", inline=[("vault", grant)])])
+        cases.record_runtimes(recorder, [replace(cases.LEDGER, environment={"PROVIDER": value})])
+        recorder.ok(
+            cases.AC,
+            "ListOauth2CredentialProviders",
+            {
+                "credentialProviders": [
+                    {
+                        "name": name,
+                        "credentialProviderVendor": "GithubOauth2",
+                        "credentialProviderArn": (
+                            f"{cases.AGENTCORE}token-vault/default/oauth2credentialprovider/{name}"
+                        ),
+                        "createdTime": cases.CREATED,
+                        "lastUpdatedTime": cases.CREATED,
+                    }
+                    for name in ("github", "slack")
+                ]
+            },
+        )
+        data: Json = json.loads(dump_snapshot(cases.complete(recorder).snapshot()))
+        return data
+
+    agent = "aws_bedrockagentcore_agent_runtime.ledger_agent"
+    github = "aws_bedrockagentcore_oauth2_credential_provider.github"
+    slack = "aws_bedrockagentcore_oauth2_credential_provider.slack"
+    data = collected("github")
+    (call,) = (call for call in data["calls"] if call["operation"] == "GetAgentRuntime")
+    assert call["result"]["pages"][0]["data"]["environmentVariables"] == {"PROVIDER": "github"}
+    report = _snapshot_scan(tmp_path, data)
+    found = _snapshot_rows(report, agent, github)
+    assert {row["own"] for row in found} == {True}
+    assert {json.dumps(row["own_named_by"]) for row in found} == {
+        json.dumps([{"by": "environment_variable", "name": "PROVIDER"}])
+    }
+    assert {row["own"] for row in _snapshot_rows(report, agent, slack)} == {False}
+    unnamed = _snapshot_scan(tmp_path, collected("nothing"))
+    assert {row["own"] for row in _snapshot_rows(unnamed, agent, github)} == {False}
+
+
+def _arn_format(kind: str) -> str | None:
+    """The vendored ARN format of an AgentCore kind; None for a kind without an ARN."""
+    from threatcode.iam import identity
+
+    found = {
+        access_adapters.arn_format_of(row.iam_resource)
+        for row in identity.IDENTITIES
+        if row.terraform == f"aws_bedrockagentcore_{kind}" and row.iam_resource
+    }
+    assert len(found) <= 1, kind
+    return found.pop() if found else None
+
+
+def test_the_rows_of_credential_providers_are_those_of_the_vendored_data() -> None:
+    """Each kind of the table is one whose vendored ARN ends in ``${Name}``, as it stands,
+    and whose vendored schema states that name in ``Name``, of the pattern ``name_pattern``
+    reads; and every AgentCore kind whose names the collector compares an environment
+    value with (``access.NAMED_BY_A_COLLECTED_VALUE``) and whose ARN ends so is in it."""
+    from threatcode.agentcore import model, snapshots
+
+    for kind, (template_name, plan_name) in access_adapters.NAMED_ARN_PROPERTIES.items():
+        arn = _arn_format(kind)
+        assert arn is not None and arn.endswith("/${Name}"), kind
+        cloudformation = model.resource_type(model.Kind(kind)).cloudformation
+        info = snapshots.property_info(cloudformation, template_name)
+        assert info is not None and info.pattern, kind
+        assert access_adapters.name_pattern(kind) == info.pattern
+        assert plan_name == "name"
+    agentcore = {kind.value for kind in model.Kind} & access.NAMED_BY_A_COLLECTED_VALUE
+    ending = {kind for kind in agentcore if (_arn_format(kind) or "").endswith("/${Name}")}
+    assert ending == set(access_adapters.NAMED_ARN_PROPERTIES)
 
 
 # -- The cost of a value whose text is not stated -----------------------------------------------

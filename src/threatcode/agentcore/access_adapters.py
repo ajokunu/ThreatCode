@@ -66,6 +66,7 @@ __all__ = [
     "INBOUND_AUTH_FACT",
     "INBOUND_AUTH_KINDS",
     "INBOUND_AUTH_VALUES",
+    "NAMED_ARN_PROPERTIES",
     "NAMED_ID_PROPERTIES",
     "NO_INBOUND_AUTH",
     "OPTIONAL_ROLE_KINDS",
@@ -1672,6 +1673,21 @@ NAMED_ID_PROPERTIES: Final[Mapping[str, tuple[str, str]]] = MappingProxyType(
 )
 
 
+# The AgentCore kinds whose ARN ends in the name the input states, as it stands: AWS adds
+# nothing to it (the vendored service reference: ``.../oauth2credentialprovider/${Name}``),
+# so that the name is what their ARN is built from. Each with the property that states the
+# name in a template and in a plan. A credential provider's ``Ref`` is its ARN, so the
+# identity table names no property of its name (``_name_properties``); an agent names its
+# provider by that name when it asks the token vault for a credential
+# (tests/test_agentcore/test_access_own_references.py holds the table to the vendored data)
+NAMED_ARN_PROPERTIES: Final[Mapping[str, tuple[str, str]]] = MappingProxyType(
+    {
+        model.Kind.OAUTH2_CREDENTIAL_PROVIDER.value: ("Name", "name"),
+        model.Kind.API_KEY_CREDENTIAL_PROVIDER.value: ("Name", "name"),
+    }
+)
+
+
 def _suffixed_name_properties(resource_type: str) -> tuple[str, ...]:
     """The properties that state the name of a resource whose id AWS makes from that name,
     a hyphen and characters it adds (``_SUFFIXED``: a secret's ``Name`` and ``name``), so
@@ -1685,8 +1701,10 @@ def name_values_of(node: InfraNode) -> tuple[ir.Value | None, ...] | None:
 
     The name property of the identity table (``_name_properties``: ``RepositoryName``,
     ``BucketName``, ``FunctionName``); for an AgentCore kind whose id AWS makes from the
-    name, the property ``NAMED_ID_PROPERTIES`` gives; and for a secret, whose ARN AWS
-    builds from its name, a hyphen and six characters, the name ``_SUFFIXED`` gives. In
+    name, the property ``NAMED_ID_PROPERTIES`` gives, and for one whose ARN ends in the
+    name, a credential provider, the property ``NAMED_ARN_PROPERTIES`` gives; and for a
+    secret, whose ARN AWS builds from its name, a hyphen and six characters, the name
+    ``_SUFFIXED`` gives. In
     that order, each as the input holds it: None for one that is not set, a value with
     unknown parts for one the input does not state all of. None, instead of a tuple, for
     a node of a kind that has no such property.
@@ -1698,6 +1716,7 @@ def name_values_of(node: InfraNode) -> tuple[ir.Value | None, ...] | None:
     kind = kind_of(node)
     if kind is not None:
         names.extend(NAMED_ID_PROPERTIES.get(kind, ()))
+        names.extend(NAMED_ARN_PROPERTIES.get(kind, ()))
     names.extend(_suffixed_name_properties(node.resource_type))
     if not names:
         return None
@@ -1736,9 +1755,10 @@ def name_pattern(kind: str) -> str | None:
     """The pattern the vendored CloudFormation schema gives the name of a kind.
 
     The name is the property ``name_values_of`` reads first in a template: the one of
-    ``NAMED_ID_PROPERTIES`` for an AgentCore kind whose id AWS makes from its name, and
-    otherwise the one property ``Ref`` returns, for a type whose ``Ref`` is its name.
-    Of the vendored schemas, the memory's ``Name`` and the repository's
+    ``NAMED_ID_PROPERTIES`` for an AgentCore kind whose id AWS makes from its name, or of
+    ``NAMED_ARN_PROPERTIES`` for one whose ARN ends in it, and otherwise the one property
+    ``Ref`` returns, for a type whose ``Ref`` is its name. Of the vendored schemas, the
+    memory's ``Name``, the ``Name`` of either credential provider and the repository's
     ``RepositoryName`` give one; a custom code interpreter's and a custom browser's
     name, a secret's, a function's, a bucket's and a table's do not. None when the
     schema gives none, no vendored schema declares the type, or two rows of the kind
@@ -1749,7 +1769,7 @@ def name_pattern(kind: str) -> str | None:
         if not snapshots.has_resource_type(row.cloudformation):
             found.add(None)
             continue
-        named = NAMED_ID_PROPERTIES.get(kind)
+        named = NAMED_ID_PROPERTIES.get(kind) or NAMED_ARN_PROPERTIES.get(kind)
         if named is not None:
             properties: tuple[str, ...] = (named[0],)
         elif row.ref == iam_roles.NAME:
