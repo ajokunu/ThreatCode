@@ -293,9 +293,16 @@ class PageToken:
 
 @dataclass(frozen=True)
 class PageSize:
-    """The page size of the operation's paginator."""
+    """The page size of the operation's paginator.
+
+    ``always``: the collector asks for pages of ``maximum`` on every request of the
+    operation, and the guard refuses a request that does not carry the size. For an
+    operation whose answer holds a value only when the request carries a parameter, as
+    S3's ListBuckets holds the Region of each bucket only then; the page size is the
+    one parameter that changes nothing of what the answer lists."""
 
     maximum: int = 1000
+    always: bool = False
 
 
 ParameterRule: TypeAlias = "Fixed | Matching | Arn | PageToken | PageSize"
@@ -404,10 +411,22 @@ class OperationSpec:
                 re.compile(rule.pattern)
             elif isinstance(rule, PageSize) and not 0 < rule.maximum <= 1000:
                 raise AllowlistError(f"{self.key}: the page size {name} is out of range")
+            elif isinstance(rule, PageSize) and rule.always and not self.paginated:
+                # The collector sends it through the paginator (``aws._Run.call``)
+                raise AllowlistError(f"{self.key}: only a paged operation always sends {name}")
 
     @property
     def key(self) -> tuple[str, str]:
         return (self.service, self.operation)
+
+    @property
+    def page_size_sent(self) -> int | None:
+        """The page size the collector asks for on every request (``PageSize.always``),
+        or None when it leaves the size to AWS."""
+        for rule in self.parameters.values():
+            if isinstance(rule, PageSize) and rule.always:
+                return rule.maximum
+        return None
 
     @property
     def page_parameters(self) -> frozenset[str]:
@@ -419,7 +438,11 @@ class OperationSpec:
         )
 
     def check_parameters(
-        self, parameters: Mapping[str, object], *, without: frozenset[str] = frozenset()
+        self,
+        parameters: Mapping[str, object],
+        *,
+        without: frozenset[str] = frozenset(),
+        request: bool = False,
     ) -> None:
         """Raise ``AllowlistError`` unless the request parameters are allowed.
 
@@ -427,7 +450,9 @@ class OperationSpec:
         ``Matching`` one must be present, and each value must fit its rule. The
         message names the parameter, never its value. ``without`` names parameters of
         the spec that must not be there, for a call not made because their value is not
-        known (``snapshot.check_not_made``).
+        known (``snapshot.check_not_made``). ``request`` is for the parameters of a
+        request as botocore sends it, paging included (the guard of
+        ``collector.aws``): a page size the collector always sends must be there.
         """
         where = f"{self.service} {self.operation}"
         for name in parameters:
@@ -437,7 +462,11 @@ class OperationSpec:
             if name in without:
                 continue
             if name not in parameters:
-                if isinstance(rule, Fixed) or (isinstance(rule, Matching) and rule.required):
+                if (
+                    isinstance(rule, Fixed)
+                    or (isinstance(rule, Matching) and rule.required)
+                    or (request and isinstance(rule, PageSize) and rule.always)
+                ):
                     raise AllowlistError(f"{where}: the parameter {name!r} is required")
                 continue
             if not _fits(rule, parameters[name]):
@@ -1097,7 +1126,11 @@ _SPECS: tuple[OperationSpec, ...] = (
         service="s3",
         operation="ListBuckets",
         iam_actions=("s3:ListAllMyBuckets",),
-        parameters={"ContinuationToken": PageToken(), "MaxBuckets": PageSize(1000)},
+        # S3 answers the Region of each bucket only to a request that carries a parameter
+        # (botocore's model of Bucket.BucketRegion), and the policy of a bucket is read
+        # in its own Region: the page size is sent on every request. Not the Region
+        # filter: an agent's role can reach a bucket of any Region
+        parameters={"ContinuationToken": PageToken(), "MaxBuckets": PageSize(1000, always=True)},
         keep=_keep(("Buckets[].Name", A.ID), ("Buckets[].BucketRegion", A.ID)),
         reason="Bucket names and Regions. The owner, whose display name is a person, is dropped.",
         paginated=True,
@@ -1609,6 +1642,272 @@ def needed_withheld(spec: OperationSpec, withheld: Iterable[str]) -> tuple[str, 
         ):
             found[general] = None
     return tuple(found)
+
+
+REQUIRED: Final[Mapping[tuple[str, str], frozenset[str]]] = MappingProxyType(
+    {
+        key: frozenset(paths)
+        for key, paths in {
+            (_AC, "ListAgentRuntimes"): (
+                "agentRuntimes",
+                "agentRuntimes[].agentRuntimeArn",
+                "agentRuntimes[].agentRuntimeId",
+                "agentRuntimes[].agentRuntimeName",
+                "agentRuntimes[].agentRuntimeVersion",
+                "agentRuntimes[].status",
+            ),
+            (_AC, "GetAgentRuntime"): (
+                "agentRuntimeArn",
+                "agentRuntimeArtifact.containerConfiguration.containerUri",
+                "agentRuntimeId",
+                "agentRuntimeName",
+                "agentRuntimeVersion",
+                "networkConfiguration.networkMode",
+                "protocolConfiguration.serverProtocol",
+                "roleArn",
+                "status",
+                "workloadIdentityDetails.workloadIdentityArn",
+            ),
+            (_AC, "ListAgentRuntimeEndpoints"): (
+                "runtimeEndpoints",
+                "runtimeEndpoints[].agentRuntimeArn",
+                "runtimeEndpoints[].agentRuntimeEndpointArn",
+                "runtimeEndpoints[].id",
+                "runtimeEndpoints[].name",
+                "runtimeEndpoints[].status",
+            ),
+            (_AC, "ListHarnesses"): (
+                "harnesses",
+                "harnesses[].arn",
+                "harnesses[].harnessId",
+                "harnesses[].harnessName",
+                "harnesses[].status",
+            ),
+            (_AC, "GetHarness"): (
+                "harness",
+                "harness.arn",
+                "harness.environment",
+                "harness.environment.agentCoreRuntimeEnvironment.agentRuntimeArn",
+                "harness.environment.agentCoreRuntimeEnvironment.networkConfiguration",
+                "harness.environment.agentCoreRuntimeEnvironment.networkConfiguration.networkMode",
+                "harness.environmentArtifact.containerConfiguration.containerUri",
+                "harness.executionRoleArn",
+                "harness.harnessId",
+                "harness.harnessName",
+                "harness.memory.agentCoreMemoryConfiguration.arn",
+                "harness.model",
+                "harness.model.bedrockModelConfig.modelId",
+                "harness.model.geminiModelConfig.apiKeyArn",
+                "harness.model.geminiModelConfig.modelId",
+                "harness.model.liteLlmModelConfig.modelId",
+                "harness.model.openAiModelConfig.apiKeyArn",
+                "harness.model.openAiModelConfig.modelId",
+                "harness.status",
+                "harness.tools",
+                "harness.tools[].config.agentCoreGateway.gatewayArn",
+                "harness.tools[].config.agentCoreGateway.outboundAuth.oauth.providerArn",
+                "harness.tools[].config.remoteMcp.outboundAuth.awsIam.service",
+                "harness.tools[].type",
+            ),
+            (_AC, "ListGateways"): (
+                "items",
+                "items[].authorizerType",
+                "items[].gatewayId",
+                "items[].name",
+                "items[].status",
+            ),
+            (_AC, "GetGateway"): (
+                "authorizerType",
+                "gatewayArn",
+                "gatewayId",
+                "name",
+                "policyEngineConfiguration.arn",
+                "policyEngineConfiguration.mode",
+                "status",
+                "workloadIdentityDetails.workloadIdentityArn",
+            ),
+            (_AC, "ListGatewayTargets"): (
+                "items",
+                "items[].status",
+                "items[].targetId",
+            ),
+            (_AC, "GetGatewayTarget"): (
+                "credentialProviderConfigurations",
+                "credentialProviderConfigurations[].credentialProvider.apiKeyCredentialProvider.providerArn",
+                "credentialProviderConfigurations[].credentialProvider.iamCredentialProvider.service",
+                "credentialProviderConfigurations[].credentialProvider.oauthCredentialProvider.providerArn",
+                "credentialProviderConfigurations[].credentialProviderType",
+                "gatewayArn",
+                "status",
+                "targetConfiguration",
+                "targetConfiguration.http.agentcoreRuntime.arn",
+                "targetConfiguration.mcp.lambda.lambdaArn",
+                "targetId",
+            ),
+            (_AC, "ListCodeInterpreters"): (
+                "codeInterpreterSummaries",
+                "codeInterpreterSummaries[].codeInterpreterArn",
+                "codeInterpreterSummaries[].codeInterpreterId",
+                "codeInterpreterSummaries[].status",
+            ),
+            (_AC, "GetCodeInterpreter"): (
+                "codeInterpreterArn",
+                "codeInterpreterId",
+                "name",
+                "networkConfiguration",
+                "networkConfiguration.networkMode",
+                "status",
+            ),
+            (_AC, "ListBrowsers"): (
+                "browserSummaries",
+                "browserSummaries[].browserArn",
+                "browserSummaries[].browserId",
+                "browserSummaries[].status",
+            ),
+            (_AC, "GetBrowser"): (
+                "browserArn",
+                "browserId",
+                "name",
+                "networkConfiguration",
+                "networkConfiguration.networkMode",
+                "status",
+            ),
+            (_AC, "ListMemories"): ("memories",),
+            (_AC, "GetMemory"): (
+                "memory",
+                "memory.arn",
+                "memory.id",
+                "memory.name",
+                "memory.status",
+            ),
+            (_AC, "ListPolicyEngines"): (
+                "policyEngines",
+                "policyEngines[].policyEngineArn",
+                "policyEngines[].policyEngineId",
+                "policyEngines[].status",
+            ),
+            (_AC, "GetPolicyEngine"): (
+                "policyEngineArn",
+                "policyEngineId",
+                "status",
+            ),
+            (_AC, "ListPolicies"): (
+                "policies",
+                "policies[].definition",
+                "policies[].definition.cedar.statement",
+                "policies[].definition.policy.statement",
+                "policies[].policyArn",
+                "policies[].policyEngineId",
+                "policies[].policyId",
+                "policies[].status",
+            ),
+            (_AC, "ListWorkloadIdentities"): (
+                "workloadIdentities",
+                "workloadIdentities[].name",
+                "workloadIdentities[].workloadIdentityArn",
+            ),
+            (_AC, "ListOauth2CredentialProviders"): (
+                "credentialProviders",
+                "credentialProviders[].credentialProviderArn",
+                "credentialProviders[].credentialProviderVendor",
+                "credentialProviders[].name",
+            ),
+            (_AC, "ListApiKeyCredentialProviders"): (
+                "credentialProviders",
+                "credentialProviders[].credentialProviderArn",
+                "credentialProviders[].name",
+            ),
+        }.items()
+    }
+)
+"""The kept members that botocore's model marks as required in their structure, by keep
+path, for each operation that has any: what an answer always holds where it holds the
+structure. The table is the model's: the tests hold it equal to botocore's model of each
+operation in both directions (tests/test_collector/test_required_members.py), so a member
+the model requires is in it whether or not anyone chose it.
+
+An answer that holds a structure without a member it requires is not one the model
+allows, so the member is not collected, never absent (review V5b, 4): missing_required
+names each such member the converter reads, which leaves the collection incomplete as a
+withheld value does, and the converter reads it as unknown."""
+
+
+def _reads(path: str, needed: frozenset[str]) -> bool:
+    """Whether a member is, or holds, a value the analysis needs (NEEDED)."""
+    return any(kept == path or kept.startswith((f"{path}.", f"{path}[")) for kept in needed)
+
+
+def _read_required() -> Mapping[tuple[str, str], frozenset[str]]:
+    found: dict[tuple[str, str], frozenset[str]] = {}
+    for key, paths in REQUIRED.items():
+        spec = ALLOWLIST.get(key)
+        if spec is None:
+            raise AllowlistError(f"{key}: names an operation that is not on the allowlist")
+        members = _member_paths(spec.tree, "")
+        for path in paths:
+            if path not in members:
+                raise AllowlistError(f"{key}: {path} is not a kept member")
+        needed = NEEDED.get(key, frozenset())
+        read = frozenset(path for path in paths if _reads(path, needed))
+        if read:
+            found[key] = read
+    return MappingProxyType(found)
+
+
+def _member_paths(tree: Struct, prefix: str) -> frozenset[str]:
+    """Every member of a keep tree by its keep path: leaves, structures and lists."""
+    found: set[str] = set()
+    for name, node in tree.members.items():
+        path = f"{prefix}{name}"
+        found.add(path)
+        if isinstance(node, ListOf):
+            node = node.item
+            path += "[]"
+        if isinstance(node, Struct):
+            found |= _member_paths(node, f"{path}.")
+    return frozenset(found)
+
+
+READ_REQUIRED: Final[Mapping[tuple[str, str], frozenset[str]]] = _read_required()
+"""The members of REQUIRED that the converter reads: those that are, or hold, a value
+of NEEDED. A required member that only a value of NOT_NEEDED stands for, such as
+the state of a resource, is read by no part of the analysis, so an answer without it
+leaves nothing unknown."""
+
+
+def missing_required(
+    spec: OperationSpec, data: Mapping[str, object], withheld: Iterable[str]
+) -> tuple[str, ...]:
+    """The members of READ_REQUIRED that a kept page leaves out where it holds their
+    structure, by keep path (indexes as []), sorted and once. A member that redaction
+    withheld is needed_withheld's, and one below a structure or an item that the page
+    does not hold is not asked for."""
+    required = READ_REQUIRED.get(spec.key)
+    if not required:
+        return ()
+    held_back = frozenset(withheld)
+    found: set[str] = set()
+    stack: list[tuple[Struct, object, str, str]] = [(spec.tree, data, "", "")]
+    while stack:
+        node, value, at, general = stack.pop()
+        if not isinstance(value, Mapping):
+            continue
+        for name, child in node.members.items():
+            here, kept = f"{at}{name}", f"{general}{name}"
+            member = value.get(name)
+            if member is None:
+                if kept in required and here not in held_back:
+                    found.add(kept)
+                continue
+            if isinstance(child, ListOf) and isinstance(child.item, Struct):
+                if isinstance(member, list):
+                    stack.extend(
+                        (child.item, item, f"{here}[{index}].", f"{kept}[].")
+                        for index, item in enumerate(member)
+                    )
+            elif isinstance(child, Struct):
+                stack.append((child, member, f"{here}.", f"{kept}."))
+    return tuple(sorted(found))
 
 
 _NAME_KINDS: Final = frozenset({LeafKind.ARN, LeafKind.ID, LeafKind.NAME_IN_ARN})

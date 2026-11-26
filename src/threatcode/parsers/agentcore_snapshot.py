@@ -23,12 +23,14 @@ plan (``threatcode.agentcore.collector.convert``), hands that plan to
   not-collected gap, so the scan ends with code 3. Every other unknown value, one the
   snapshot does not hold by design, gets the same reason (``no_plan_reasons``), so that
   no unknown value of a snapshot carries a plan's reason;
-- opens the resolved properties of every resource (``open_every_map``): an attribute the
-  converter wrote is known, or known not set where AWS answered none
-  (``MapValue.unset``), and every other attribute was not collected, unknown for the
-  reason NOT_COLLECTED, never "not set", so that no rule, a custom one included, reads
-  one the collector does not keep as absent. The derived facts under ``_tc`` are no
-  attribute and are decided by their own value (``engine.rules.matcher``);
+- opens the resolved properties of every resource and every block in them
+  (``open_every_map``): an attribute the converter wrote is known, or known not set
+  where AWS answered none (``MapValue.unset``), at any depth, and every other attribute
+  was not collected, unknown for the reason NOT_COLLECTED, never "not set", so that no
+  rule, a custom one included, reads one the collector does not keep as absent; a list
+  of which the snapshot keeps only that it has members is open past them. The derived
+  facts under ``_tc`` are no attribute and are decided by their own value
+  (``engine.rules.matcher``);
 - records under ``metadata["agentcore_snapshot"]`` what was collected: the Region, the
   partition, the collection time and whether account ids were replaced.
 
@@ -39,15 +41,21 @@ the file.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Any, Final
 
-from threatcode.agentcore.collector.convert import ConvertError, NotCollectedValue, convert
+from threatcode.agentcore.collector.convert import (
+    ConvertError,
+    NotCollectedValue,
+    convert,
+    extent_at,
+)
 from threatcode.agentcore.collector.snapshot import SnapshotError, load_snapshot
 from threatcode.exceptions import ParseError
-from threatcode.ir._build import Complete, opened_map
+from threatcode.ir._build import Complete, opened_list, opened_map
 from threatcode.ir.values import (
+    AttributePath,
     ListValue,
     MapValue,
     Scalar,
@@ -55,7 +63,7 @@ from threatcode.ir.values import (
     UnknownReason,
     Value,
 )
-from threatcode.parsers.base import BaseParser, ParsedOutput
+from threatcode.parsers.base import BaseParser, ParsedOutput, ParsedResource
 from threatcode.parsers.terraform_plan import TerraformPlanParser
 
 FORMAT_TYPE = "agentcore_snapshot"
@@ -128,8 +136,9 @@ PLAN_REASONS: Final = frozenset(
 """The reasons the plan parser gives an unknown value that speak of a plan: none of them
 is true of a snapshot, whose plan the converter wrote."""
 NOT_HELD: Final = (
-    "a value the snapshot does not hold: the collector does not keep it, or AWS answered "
-    "one that did not fit the form the collector keeps"
+    "a value the snapshot does not hold: the collector does not keep it, AWS answered "
+    "one that did not fit the form the collector keeps, or AWS answered without it where "
+    "the service's model requires it"
 )
 """The detail of an unknown value that no ``NotCollectedValue`` explains."""
 
@@ -176,23 +185,41 @@ NOT_WRITTEN: Final = (
     "an attribute the snapshot does not hold: the collector does not keep it, so no "
     "snapshot shows whether it is set"
 )
-"""The detail of what an attribute of a resource that the converter does not write holds
-(``open_every_map``)."""
+"""The detail of what an attribute that the converter does not write holds, of a resource
+or of a block in it (``open_every_map``)."""
+NOT_COUNTED: Final = (
+    "a member of a list the snapshot does not hold: the collector keeps only that the list "
+    "has members, so no snapshot shows how many"
+)
+"""The detail of what an index past the members the converter writes holds, in a list of
+which the snapshot keeps only that it has members (``convert.AtLeast``)."""
 
 
 def open_every_map(parsed: ParsedOutput) -> None:
-    """Open the resolved properties of every resource beyond what the converter wrote
-    (review V4a, L-1).
+    """Open what the converter wrote of every resource beyond what it holds, at every
+    depth (review V4a, L-1; review V5a, F1; review V5b, 1).
 
-    The converter writes the attributes of its table (``convert.ATTRIBUTES``), each with
-    the value AWS answered, as null where AWS answered none, or marked unknown; a
-    provider's resource has more, and of those the snapshot holds nothing. So an attribute
-    the converter wrote is known, or known not set where the plan states null (the plan
-    parser leaves such a key out, and here it is named in ``MapValue.unset``), and every
-    other attribute was not collected: a key that is neither reads as an unknown part with
-    the reason NOT_COLLECTED, of its own resource and its own key (``MapValue.get``),
-    never as "not set". The matcher then leaves a condition on it undecided, for a
-    builtin rule and a custom one alike (``engine.rules.matcher``).
+    Every map and list the converter writes holds exactly what the collector read
+    (``convert``, "What a container holds"), and the plan states each with the value AWS
+    answered, as null where AWS answered none, or marked unknown. The provider's
+    resource and its blocks have more, and of those the snapshot holds nothing. So:
+
+    - every map, the resource's properties and each block in them, is open: a key it
+      lists is known, a key the plan states as null is known not set (the plan parser
+      leaves such a key out, and here it is named in ``MapValue.unset``), and every other
+      key was not collected, an unknown part with the reason NOT_COLLECTED of its own
+      resource, path and key (``MapValue.get``), never "not set". The one exception is a
+      map of every key AWS answered (``convert.WHOLE_MAPS``, the environment variables),
+      which stays closed;
+    - every list keeps its members and stays closed, since its length is what AWS
+      answered, except a list of which the snapshot keeps only that it has members
+      (``convert.AT_LEAST_LISTS``), whose index past them is not known.
+
+    The matcher then leaves a condition on what was not collected undecided, for a
+    builtin rule and a custom one alike (``engine.rules.matcher``). Only what the plan
+    holds as a map or a list is opened, and the rule is read from the plan alone (the
+    type of the resource and the path), so that the converter's plan read by any caller
+    of ``read_as_snapshot`` is read alike.
 
     The facts under ``_tc`` were derived before (the plan parser runs the normalizer), on
     attributes the converter writes, and are kept in the raw properties, never in the
@@ -206,15 +233,49 @@ def open_every_map(parsed: ParsedOutput) -> None:
         resolved = resource.resolved
         if resolved is None or resolved.rest is not None:
             continue
-        stated_null = (key for key, value in resource.properties.items() if value is None)
-        resource.resolved = opened_map(
-            resolved,
+        opened = _opened(resolved, resource.properties, resource, ())
+        if isinstance(opened, MapValue):  # a map stays a map
+            resource.resolved = opened
+
+
+def _opened(value: Value, raw: object, resource: ParsedResource, path: AttributePath) -> Value:
+    """``value``, at ``path`` of ``resource``, with each map and list in it opened as
+    ``open_every_map`` says; ``raw`` is what the plan holds there. Its depth is that of
+    the blocks the converter writes, which the plan parser bounds (``MAX_VALUE_DEPTH``)."""
+    if isinstance(value, MapValue) and isinstance(raw, Mapping):
+        entries = tuple(
+            (key, _opened(item, raw.get(key), resource, (*path, key)))
+            for key, item in value.entries
+        )
+        kept = replace(value, entries=entries)
+        if kept.rest is not None or extent_at(resource.resource_type, path) == "whole":
+            return kept
+        stated_null = (key for key, item in raw.items() if item is None)
+        return opened_map(
+            kept,
             resource.address,
             UnknownReason.NOT_COLLECTED,
             NOT_WRITTEN,
             stated_null,
             Complete.PLANNED,
+            below=path,
         )
+    if isinstance(value, ListValue) and isinstance(raw, list) and len(raw) == len(value.items):
+        items = tuple(
+            _opened(item, member, resource, (*path, index))
+            for index, (item, member) in enumerate(zip(value.items, raw))
+        )
+        kept_list = replace(value, items=items)
+        if (
+            kept_list.rest is not None
+            or not items
+            or extent_at(resource.resource_type, path) != "at_least"
+        ):
+            return kept_list
+        return opened_list(
+            kept_list, resource.address, UnknownReason.NOT_COLLECTED, NOT_COUNTED, below=path
+        )
+    return value
 
 
 def not_collected_detail(value: NotCollectedValue) -> str:

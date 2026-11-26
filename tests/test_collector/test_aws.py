@@ -239,7 +239,12 @@ def api_parameters(operation_model: Any, arguments: list[str]) -> dict[str, Any]
             values.append(arguments[index])
             index += 1
         shape = members[name]
-        parameters[name] = values if shape.type_name == "list" else values[0]
+        if shape.type_name == "list":
+            parameters[name] = values
+        elif shape.type_name == "integer":
+            parameters[name] = int(values[0])
+        else:
+            parameters[name] = values[0]
     return parameters
 
 
@@ -472,6 +477,12 @@ class TestGuard:
             ("bedrock-agentcore-control", "list_code_interpreters", {}),
             ("s3", "get_bucket_policy", {"Bucket": "b", "ExpectedBucketOwner": ACCOUNT}),
             ("lambda", "get_function_configuration", {"FunctionName": "short-name"}),
+            # Without the page size S3 answers no bucket's Region; the Region filter and
+            # the prefix would leave buckets out
+            ("s3", "list_buckets", {}),
+            ("s3", "list_buckets", {"MaxBuckets": 1000, "BucketRegion": REGION}),
+            ("s3", "list_buckets", {"MaxBuckets": 1000, "Prefix": "agent-"}),
+            ("s3", "list_buckets", {"MaxBuckets": 1001}),
         ],
     )
     def test_a_parameter_off_the_spec_raises_before_anything_is_sent(
@@ -1545,6 +1556,90 @@ class TestCollection:
         (listing,) = by_operation(out_dir / "snap.json", "ListAgentRuntimes")
         assert listing["outcome"] == "ok" and len(listing["pages"]) == 2
         assert result.complete
+
+    def test_an_answer_without_a_member_its_model_requires_is_named_and_incomplete(
+        self, out_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Review V5b (4): an answer that leaves out a member botocore's model requires
+        (the role of a runtime) says nothing of it. The run names it as left out, ends as
+        incomplete, and the scan of the file says the same (``allowlist.READ_REQUIRED``).
+        Stubber checks every answer against the model, so the member is taken out of the
+        parsed answer after the call, as a service that broke its model would give it."""
+        require_botocore()
+        dropped: list[str] = []
+
+        def on_client(service: str, client: Any) -> None:
+            if service != "bedrock-agentcore-control":
+                return
+
+            def drop(parsed: dict[str, Any], **_: object) -> None:
+                if not dropped:
+                    dropped.append(str(parsed.pop("roleArn")))
+
+            client.meta.events.register(
+                "after-call.bedrock-agentcore-control.GetAgentRuntime", drop
+            )
+
+        result, stubs, said = run(monkeypatch, out_dir, on_client=on_client)
+        stubs.assert_done()
+        assert dropped
+        line = "bedrock-agentcore-control GetAgentRuntime: left out (roleArn)"
+        assert result.gaps == (line,)
+        assert result.exit_code == aws.EXIT_INCOMPLETE
+        assert f"  {line}" in said
+        snapshot = load_snapshot(result.path.read_bytes())
+        assert not snapshot.complete
+        gaps = [gap.sentence for gap in convert(snapshot).gaps]
+        assert [gap for gap in gaps if "its value at roleArn" in gap]
+
+    def test_every_request_of_the_buckets_carries_the_page_size(
+        self, out_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """S3 answers the Region of each bucket only to a ListBuckets request that carries
+        a parameter (botocore's model of ``Bucket.BucketRegion``), and a bucket's policy is
+        read in its Region: every page is asked for with ``MaxBuckets``, the second with
+        the token as well. Stubber compares each request with the recorded arguments."""
+        require_botocore()
+        entries = recording()
+        (listing,) = [e for e in entries if e["operation"] == "list-buckets"]
+        assert listing["arguments"] == ["--max-buckets", "1000"]
+        first = json.loads(json.dumps(listing))
+        first["response"]["Buckets"] = listing["response"]["Buckets"][:1]
+        first["response"]["ContinuationToken"] = "page-two"
+        second = json.loads(json.dumps(listing))
+        second["arguments"] = ["--max-buckets", "1000", "--continuation-token", "page-two"]
+        second["response"]["Buckets"] = listing["response"]["Buckets"][1:]
+        position = entries.index(listing)
+        result, stubs, _ = run(
+            monkeypatch, out_dir, [*entries[:position], first, second, *entries[position + 1 :]]
+        )
+        stubs.assert_done()
+        (buckets,) = by_operation(out_dir / "snap.json", "ListBuckets")
+        assert buckets["outcome"] == "ok" and len(buckets["pages"]) == 2
+        regions = [
+            bucket["BucketRegion"]
+            for page in buckets["pages"]
+            for bucket in page["data"]["Buckets"]
+        ]
+        assert regions == ["us-west-2", "eu-west-1"]
+        # The recorded call holds no paging parameter: the paginator sets them
+        assert [p for _, op, p, _ in calls_of(out_dir / "snap.json") if op == "ListBuckets"] == [{}]
+        assert result.complete
+
+    def test_a_listing_of_buckets_without_the_page_size_is_refused_by_the_guard(self) -> None:
+        spec = aws.spec_for("s3", "ListBuckets")
+        assert spec.page_size_sent == 1000
+        spec.check_parameters({})
+        with pytest.raises(AllowlistError, match="'MaxBuckets' is required"):
+            spec.check_parameters({}, request=True)
+        spec.check_parameters({"MaxBuckets": 1000}, request=True)
+        spec.check_parameters({"MaxBuckets": 1000, "ContinuationToken": "t"}, request=True)
+        # No other operation is asked for a page size it does not need
+        sent = {key for key, other in ALLOWLIST.items() if other.page_size_sent is not None}
+        assert sent == {("s3", "ListBuckets")}
+        # The guide says what is sent
+        guide = (ROOT / "docs" / "agentcore.md").read_text(encoding="utf-8")
+        assert f"buckets in pages of up to {spec.page_size_sent:,} on every request" in guide
 
     @pytest.mark.parametrize("cap", ["pages", "items"])
     def test_paging_past_a_cap_is_truncated(

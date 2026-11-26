@@ -46,7 +46,7 @@ from tests.test_collector.test_aws import (  # noqa: F401 - fixtures, used by na
 from tests.test_collector.test_convert import NAMES, scan_bytes, scan_case
 from tests.test_collector.test_plan_binding import outcome
 from threatcode.agentcore.collector import aws
-from threatcode.agentcore.collector.allowlist import ALLOWLIST
+from threatcode.agentcore.collector.allowlist import ALLOWLIST, PageSize
 from threatcode.agentcore.collector.convert import convert
 from threatcode.agentcore.collector.snapshot import Snapshot, load_snapshot
 from threatcode.cli import cli
@@ -81,11 +81,19 @@ def engine() -> HybridEngine:
     return HybridEngine()
 
 
-def _api(parameters: Any) -> dict[str, Any]:
-    return {
+def _api(parameters: Any, service: str = "", operation: str = "") -> dict[str, Any]:
+    """The parameters of a recorded call as botocore sends them: with the page size the
+    collector sends on every request of an operation (``PageSize.always``), which the
+    record holds no more than its paging token."""
+    sent: dict[str, Any] = {
         name: list(value) if isinstance(value, tuple) else value
         for name, value in dict(parameters).items()
     }
+    spec = ALLOWLIST.get((service, operation))
+    for name, rule in (spec.parameters if spec is not None else {}).items():
+        if isinstance(rule, PageSize) and rule.always:
+            sent[name] = rule.maximum
+    return sent
 
 
 def wire(shape: Any, value: Any) -> Any:
@@ -139,14 +147,14 @@ class Answers:
                     for raw in self.waiting
                     if (raw.service, raw.operation, raw.region) == (service, model.name, region)
                 ]
-                exact = [raw for raw in same if _api(raw.parameters) == params]
+                exact = [raw for raw in same if _api(raw.parameters, service, model.name) == params]
                 # An answer of the operation with other parameters makes Stubber raise
                 # its own error; none at all makes it raise that it has no answer
                 chosen = (exact or same)[:1]
                 for raw in chosen:
                     self.waiting.remove(raw)
                     method = botocore.xform_name(model.name)
-                    expected = _api(raw.parameters)
+                    expected = _api(raw.parameters, service, model.name)
                     if raw.error:
                         stubber.add_client_error(
                             method, service_error_code=raw.error, expected_params=expected

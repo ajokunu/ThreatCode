@@ -60,6 +60,7 @@ from threatcode.agentcore.collector.allowlist import (
     FOLLOW_UPS,
     NAMING,
     OPTIONAL_SOURCES,
+    READ_REQUIRED,
     AllowlistError,
     Fixed,
     ListOf,
@@ -590,9 +591,121 @@ def _split(value: object) -> tuple[object, object]:
     return value, False
 
 
-def _present() -> list[object]:
+# -- What a container holds ------------------------------------------------------------------
+#
+# Every map and list the converter writes holds exactly what the collector read, and
+# what it did not read is not collected (review V5a, F1; review V5b, 1). The snapshot
+# parser reads that from the plan alone (``parsers.agentcore_snapshot.open_every_map``),
+# by one rule that the converter keeps by construction:
+#
+# - every map, at any depth, is open: a key it does not hold was not collected, and a key
+#   it holds as null is known not set, because AWS answered none. A block is written from
+#   the members of an answer that the keep-list holds, and the provider's schema has more
+#   (a JWT authorizer's private endpoint, the scopes of an OAuth provider, the network
+#   mode configuration of a harness), so no block the converter writes is the whole of
+#   one. The exception is a map whose keys are every key AWS answered (``Whole``, the
+#   environment variables): there a key it does not hold is not set;
+# - every list is closed: its length is what AWS answered (a list of the answer, a block
+#   of one for a structure the answer holds, or none). The exception is a list of the
+#   answer that the keep-list keeps only as "set" (``AtLeast``): of it the snapshot holds
+#   that it has members and nothing of how many, so an index past those written is not
+#   known.
+#
+# ``WHOLE_MAPS`` and ``AT_LEAST_LISTS`` say where the two exceptions stand, by type and
+# path, ``*`` for an index; ``_Converter.plan`` refuses a plan in which a ``Whole`` or an
+# ``AtLeast`` stands anywhere else, a plain map stands where a ``Whole`` belongs, or a
+# list that holds members stands where an ``AtLeast`` belongs and is not one. So the rule
+# the parser reads holds of every plan the converter writes, also of a block added later,
+# which is open without a word of this section changed.
+
+
+class Whole(dict[str, object]):
+    """A map that holds every key AWS answered: a key it does not hold is not set."""
+
+
+class AtLeast(list[object]):
+    """A list of which the snapshot holds only that it has members: AWS's list was kept
+    as whether it is set (``LeafKind.PRESENCE``), so its length is not known."""
+
+
+_Pattern = tuple[str, ...]
+_JWT: Final = ("authorizer_configuration", "*", "custom_jwt_authorizer", "*")
+_ENTRIES_WITH_JWT: Final = (
+    "aws_bedrockagentcore_agent_runtime",
+    "aws_bedrockagentcore_harness",
+    "aws_bedrockagentcore_gateway",
+)
+
+WHOLE_MAPS: Final[Mapping[str, frozenset[_Pattern]]] = MappingProxyType(
+    {
+        "aws_bedrockagentcore_agent_runtime": frozenset({("environment_variables",)}),
+        "aws_bedrockagentcore_harness": frozenset({("environment_variables",)}),
+        "aws_lambda_function": frozenset({("environment", "*", "variables")}),
+    }
+)
+"""Where a map stands that holds every key AWS answered (``Whole``), by type: the maps of
+environment variables (``environment_map``), of which the snapshot keeps every name."""
+
+JWT_LISTS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "allowedAudience": "allowed_audience",
+        "allowedClients": "allowed_clients",
+        "allowedScopes": "allowed_scopes",
+        "customClaims": "custom_claim",
+    }
+)
+"""The lists of a custom JWT authorizer, by member of the answer, that the keep-lists keep
+only as "set", with the attribute each is written to (``AtLeast``). The tests hold that
+these are the kept lists of botocore's model that are kept so (test_open_snapshot)."""
+
+AT_LEAST_LISTS: Final[Mapping[str, frozenset[_Pattern]]] = MappingProxyType(
+    {
+        kind: frozenset((*_JWT, attribute) for attribute in JWT_LISTS.values())
+        for kind in _ENTRIES_WITH_JWT
+    }
+)
+"""Where a list stands of which the snapshot holds only that it has members (``AtLeast``),
+by type."""
+
+
+def extent_at(kind: str, path: Sequence[str | int]) -> str:
+    """What the container the converter writes at ``path`` of a resource of ``kind``
+    holds: ``"whole"`` for a map of every key AWS answered, ``"at_least"`` for a list of
+    which only its having members was kept, else ``"read"`` (a map: what was read; a
+    list: its members, as many as AWS answered)."""
+    pattern = tuple("*" if isinstance(part, int) else part for part in path)
+    if pattern in WHOLE_MAPS.get(kind, frozenset()):
+        return "whole"
+    if pattern in AT_LEAST_LISTS.get(kind, frozenset()):
+        return "at_least"
+    return "read"
+
+
+def _check_extents(instance: _Instance) -> None:
+    """Refuse a plan that the snapshot parser would read in another way than it holds
+    (``WHOLE_MAPS``, ``AT_LEAST_LISTS``)."""
+    stack: list[tuple[object, tuple[str | int, ...]]] = [
+        (value, (name,)) for name, value in instance.values.items()
+    ]
+    while stack:
+        value, path = stack.pop()
+        if isinstance(value, Mapping):
+            whole = extent_at(instance.type, path) == "whole"
+            if whole != isinstance(value, Whole):
+                raise AssertionError(f"{instance.type}: a map at {path} is written as it is not")
+            stack.extend((item, (*path, key)) for key, item in value.items())
+        elif isinstance(value, list):
+            at_least = extent_at(instance.type, path) == "at_least"
+            if isinstance(value, AtLeast) and (not at_least or not value):
+                raise AssertionError(f"{instance.type}: a list at {path} is written as it is not")
+            if at_least and value and not isinstance(value, AtLeast):
+                raise AssertionError(f"{instance.type}: a list at {path} is written as it is not")
+            stack.extend((item, (*path, index)) for index, item in enumerate(value))
+
+
+def _present() -> AtLeast:
     """A list that holds at least one value, of which the snapshot holds none."""
-    return [UNKNOWN]
+    return AtLeast([UNKNOWN])
 
 
 # The attributes of the nested blocks that the snapshot keeps only as "set", as the plans
@@ -638,23 +751,31 @@ class _View:
     Every value is read through ``_read``, the one place that tells the three things a
     kept answer can say of a member apart: the value AWS answered; ``None``, when AWS
     answered none (the member is on the keep-list and the answer does not hold it); and
-    ``UNKNOWN``, when redaction withheld it. A member the keep-list does not hold is never
-    read: the answer holds no value of it either way, so reading it as "none" would be a
-    stand-in for a value nobody read, and the read raises instead. The accessors return
-    ``UNKNOWN`` for a withheld structure or list as for a withheld scalar, so that no
-    caller can write a withheld block as an empty one.
+    ``UNKNOWN``, when redaction withheld it, or when the answer does not hold a member
+    that botocore's model requires there (``required``, ``allowlist.READ_REQUIRED``): an
+    answer the model does not allow says nothing of it, so it is not collected, never
+    absent (review V5b, 4; the gap is ``_Converter.not_known``'s). A member the keep-list
+    does not hold is never read: the answer holds no value of it either way, so reading
+    it as "none" would be a stand-in for a value nobody read, and the read raises
+    instead. The accessors return ``UNKNOWN`` for a withheld structure or list as for a
+    withheld scalar, so that no caller can write a withheld block as an empty one.
     """
 
     data: Mapping[str, object]
     where: str
     withheld: frozenset[str]
     kept: Struct
+    required: frozenset[str] = frozenset()
+    """The members of the operation that its model requires and the converter reads, by
+    keep path (indexes as ``[]``)."""
 
     @classmethod
-    def of(cls, page: Page, kept: Struct, prefix: str = "") -> _View | None:
+    def of(
+        cls, page: Page, kept: Struct, prefix: str = "", required: frozenset[str] = frozenset()
+    ) -> _View | None:
         """The view of a kept page, or of the structure ``prefix`` of it; None when the
         page holds no such structure (absent or withheld: the instance is then unread)."""
-        view = _View(page.data, "", frozenset(page.withheld), kept)
+        view = _View(page.data, "", frozenset(page.withheld), kept, required)
         if not prefix:
             return view
         found = view.child(prefix)
@@ -673,7 +794,10 @@ class _View:
             raise AssertionError(f"{self._path(name)} is not on the keep-list: it is never read")
         if self.is_withheld(name):
             return UNKNOWN
-        return self.data.get(name)
+        found = self.data.get(name)
+        if found is None and _ITEM.sub("[]", self._path(name)) in self.required:
+            return UNKNOWN
+        return found
 
     def _member(self, name: str) -> Node:
         self._read(name)
@@ -706,7 +830,7 @@ class _View:
         node = self.kept.members[name]
         if not isinstance(found, Mapping) or not isinstance(node, Struct):
             raise ConvertError(f"{self._path(name)} is not a structure")
-        return _View(found, f"{self._path(name)}.", self.withheld, node)
+        return _View(found, f"{self._path(name)}.", self.withheld, node, self.required)
 
     def items(self, name: str) -> list[_View | None] | Unknown:
         """The structures of the list at ``name``, None for an item that was withheld;
@@ -728,7 +852,7 @@ class _View:
             if item is None:
                 views.append(None)
             elif isinstance(item, Mapping):
-                views.append(_View(item, f"{at}.", self.withheld, item_node))
+                views.append(_View(item, f"{at}.", self.withheld, item_node, self.required))
             else:
                 raise ConvertError(f"{at} is not a structure")
         return views
@@ -812,9 +936,7 @@ def _document(value: object) -> str | Unknown | None:
     return json.dumps(value, separators=(",", ":"), sort_keys=True)
 
 
-def environment_map(
-    spec: OperationSpec, view: _View, name: str
-) -> dict[str, object] | Unknown | None:
+def environment_map(spec: OperationSpec, view: _View, name: str) -> Whole | Unknown | None:
     """The environment variables of an answer, as the plan states them.
 
     The collector keeps, of an environment map, the name of every variable and only
@@ -836,7 +958,8 @@ def environment_map(
     withheld = sorted(path[len(prefix) :] for path in view.withheld if path.startswith(prefix))
     if found is None and not withheld:
         return None
-    variables: dict[str, object] = {}
+    # Every name AWS answered is kept, so a name the map does not hold is not set
+    variables = Whole()
     for key, value in (found or {}).items():
         if not isinstance(key, str) or not isinstance(value, str):
             raise ConvertError(f"{view.where}{name} holds a value that is not text")
@@ -908,6 +1031,11 @@ WITHHELD: Final = (
     "AWS answered a value that did not fit the form the collector keeps, so it was withheld"
 )
 """Why a value the analysis needs is not in the snapshot when redaction withheld it."""
+LEFT_OUT: Final = "AWS answered without it, though the service's model requires it"
+"""Why a value the analysis needs is not in the snapshot when an answer leaves out a member
+that botocore's model requires (``allowlist.READ_REQUIRED``)."""
+NOT_ANSWERED: Final = "AWS answered the item without it"
+"""Why an item of a listing names nothing when it holds no identifier at all."""
 
 
 @dataclass(frozen=True)
@@ -989,6 +1117,8 @@ class _Answer:
     kept: Struct
     """The keep-list of the operation, which every read of its pages goes through."""
     absent: bool = False
+    required: frozenset[str] = frozenset()
+    """The members its model requires that the converter reads (``_View.required``)."""
 
     @property
     def ok(self) -> bool:
@@ -1178,16 +1308,17 @@ class _Converter:
             )
         call = self.calls.get((service, operation, parameter_key({**fixed, **parameters})))
         result = call.result if call is not None else None
+        required = READ_REQUIRED.get(spec.key, frozenset())
         if isinstance(result, Ok):
-            return _Answer(result.pages, True, "", spec.tree)
+            return _Answer(result.pages, True, "", spec.tree, required=required)
         if isinstance(result, Absent):
             return _Answer((), True, "", spec.tree, absent=True)
         pages = result.pages if isinstance(result, Truncated) else ()
-        return _Answer(pages, False, _because(call, spec), spec.tree)
+        return _Answer(pages, False, _because(call, spec), spec.tree, required=required)
 
     def views(self, answer: _Answer, prefix: str = "") -> Iterator[_View]:
         for page in answer.pages:
-            view = _View.of(page, answer.kept, prefix)
+            view = _View.of(page, answer.kept, prefix, answer.required)
             if view is not None:
                 yield view
 
@@ -1351,10 +1482,14 @@ class _Converter:
           they write the value: one gap per call and path, about the answer;
         - every read not made because a value it would carry is not known
           (``value_withheld``, ``value_missing``), which the collector derived from an
-          earlier answer (``allowlist.FOLLOW_UPS``): one gap per read.
+          earlier answer (``allowlist.FOLLOW_UPS``): one gap per read;
+        - every member an answer leaves out that botocore's model requires and the
+          converter reads (``Call.missing_required``): one gap per call and path, about
+          the answer (review V5b, 4).
 
         The value itself is unknown at its place in the plan already: a withheld value
-        is written as unknown, and a read not made is one whose answer is not there.
+        and a required one left out are written as unknown (``_View``), and a read not
+        made is one whose answer is not there.
         """
         places = _PlacesNotKnown(self.snapshot.calls)
         for call in self.snapshot.calls:
@@ -1368,6 +1503,8 @@ class _Converter:
                     # The value is, or holds, one whose gap the part that writes it states
                     continue
                 self.not_collected(label, f"its value at {path}", WITHHELD)
+            for path in call.missing_required:
+                self.not_collected(label, f"its value at {path}", LEFT_OUT)
             result = call.result
             if isinstance(result, NotMade) and result.reason in VALUE_NOT_KNOWN:
                 self.not_collected(
@@ -1539,6 +1676,7 @@ class _Converter:
             kind, name = instance.address.split(".", 1)
             if any(instance.values[attribute] is not UNKNOWN for attribute in NOT_READ[kind]):
                 raise AssertionError(f"{kind} written with an attribute the collector never reads")
+            _check_extents(instance)
             head = {
                 "address": instance.address,
                 "mode": "managed",
@@ -1617,18 +1755,20 @@ class _Converter:
         items: list[tuple[str, str, _View]] = []
         if any(view.is_withheld(name) for view in self.views(listed)):
             self.not_collected(f"{label} ({self.region})", f"the list of {label}", WITHHELD)
-        unnamed = 0
+        unnamed: dict[str, int] = {}
         for item in self.listed(listed, name):
             found = [item.text(part) for part in identifiers] if item is not None else []
             if item is None or not all(isinstance(text, str) for text in found):
-                unnamed += 1
+                withheld = item is None or any(item.is_withheld(part) for part in identifiers)
+                because = WITHHELD if withheld else NOT_ANSWERED
+                unnamed[because] = unnamed.get(because, 0) + 1
                 continue
             items.append((str(found[0]), str(found[-1]), item))
-        if unnamed:
+        for because, count in unnamed.items():
             self.not_collected(
                 f"{label} ({self.region})",
-                f"the identifiers of {unnamed} of {label}",
-                WITHHELD,
+                f"the identifiers of {count} of {label}",
+                because,
             )
         first: dict[str, _View] = {}
         for _, key, view in sorted(items, key=lambda entry: entry[0]):
@@ -3010,19 +3150,23 @@ def _authorizer(got: _View) -> object:
 
 
 def _jwt_authorizer(jwt: _View) -> dict[str, object]:
+    """Which checks a custom JWT authorizer sets: each list of it that is set holds at
+    least one value (``AtLeast``), a claim block of its own for each custom claim, and
+    the workload configuration is a block of one."""
     block: dict[str, object] = {"discovery_url": UNKNOWN}
-    for name, tf in (
-        ("allowedAudience", "allowed_audience"),
-        ("allowedClients", "allowed_clients"),
-        ("allowedScopes", "allowed_scopes"),
-        ("customClaims", "custom_claim"),
-        ("allowedWorkloadConfiguration", "allowed_workload_configuration"),
-    ):
-        if tf in ("custom_claim", "allowed_workload_configuration"):
-            block[tf] = _presence(jwt, name, tf)
-            continue
+    for name, tf in JWT_LISTS.items():
         present = jwt.present(name)
-        block[tf] = UNKNOWN if present is UNKNOWN else (_present() if present else [])
+        if present is UNKNOWN:
+            block[tf] = UNKNOWN
+        elif not present:
+            block[tf] = []
+        elif tf == "custom_claim":
+            block[tf] = AtLeast(_block(tf))
+        else:
+            block[tf] = _present()
+    block["allowed_workload_configuration"] = _presence(
+        jwt, "allowedWorkloadConfiguration", "allowed_workload_configuration"
+    )
     return block
 
 

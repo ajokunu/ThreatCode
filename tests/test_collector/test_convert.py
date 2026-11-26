@@ -1237,9 +1237,12 @@ def test_a_harness_is_written_with_its_role_network_and_image() -> None:
                 "arn": arn,
                 "executionRoleArn": cases.ROLES + "research-harness",
                 "systemPrompt": [{"text": cases.CANARY}],
+                # The model requires the tools and the runtime of the environment
+                "tools": [],
                 "environment": {
                     "agentCoreRuntimeEnvironment": {
-                        "networkConfiguration": {"networkMode": "PUBLIC"}
+                        "agentRuntimeArn": f"{cases.AGENTCORE}runtime/research_env-Ab12Cd34Ef",
+                        "networkConfiguration": {"networkMode": "PUBLIC"},
                     }
                 },
                 "environmentArtifact": {

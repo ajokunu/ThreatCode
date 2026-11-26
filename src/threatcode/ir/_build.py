@@ -15,8 +15,9 @@ Three things are made in one place each, so that the rule of resolution (see
   expression would produce is not a literal, and there is no way to make one of it.
 - Unknown parts. An ``Unknown`` is made by the ``Unknowns`` of its resource only, which
   gives each one the occurrence it is: two unknown parts are never equal because they
-  were written the same way. The one other maker is ``opened_map``, whose unknown part
-  takes the serial -1 of its resource, which ``Unknowns`` never gives.
+  were written the same way. The other makers are ``opened_map`` and ``opened_list``,
+  whose unknown part takes the serial -1 of its resource, which ``Unknowns`` never
+  gives, at the path of the container it opens.
 - What is not set. A value that is not set is ``absent(...)``, and a mapping or list
   that lists everything that is set in it is ``closed_map(...)`` or
   ``closed_list(...)``. Each call names its ``Complete`` proof: why the input
@@ -374,6 +375,8 @@ def opened_map(
     detail: str,
     unset: Iterable[str],
     proof: Complete,
+    *,
+    below: Sequence[PathPart] = (),
 ) -> MapValue:
     """The closed mapping ``closed`` of ``resource`` opened: a key it does not list is
     unknown, for ``reason`` with ``detail``, except the keys of ``unset``, which ``proof``
@@ -381,18 +384,42 @@ def opened_map(
 
     For a parser that reads a closed mapping made from a source that holds only part of
     what is set: the keys it lists and those of ``unset`` are what the source states, and
-    nothing is known of any other. The unknown part is an occurrence of its own of
-    ``resource``, and each key that is not listed is one of its own below it.
+    nothing is known of any other. ``below`` is the path of the mapping in the
+    properties of ``resource``, empty for the properties themselves. The unknown part is
+    an occurrence of its own of ``resource`` at that path, and each key that is not
+    listed is one of its own below it, so that no two keys of two mappings of one
+    resource are the same unknown text.
     """
     if not isinstance(proof, Complete):
         raise TypeError("keys that are not set need a Complete proof")
     if closed.rest is not None:
         raise ValueError("only a closed mapping is opened")
-    part = Unknown(reason, detail, (), Occurrence(resource, _OPENED_SERIAL))
+    part = Unknown(reason, detail, (), _opened_occurrence(resource, below))
     listed = set(closed.keys())
     return MapValue(
         closed.entries, Scalar((part,)), frozenset(key for key in unset if key not in listed)
     )
+
+
+def opened_list(
+    closed: ListValue,
+    resource: str,
+    reason: UnknownReason,
+    detail: str,
+    *,
+    below: Sequence[PathPart],
+) -> ListValue:
+    """The closed list ``closed`` at the path ``below`` of ``resource`` opened: its items
+    are what the source states, and an index past them is unknown, for ``reason`` with
+    ``detail``, an occurrence of its own at that index (``opened_map``)."""
+    if closed.rest is not None:
+        raise ValueError("only a closed list is opened")
+    part = Unknown(reason, detail, (), _opened_occurrence(resource, below))
+    return ListValue(closed.items, Scalar((part,)))
+
+
+def _opened_occurrence(resource: str, below: Sequence[PathPart]) -> Occurrence:
+    return Occurrence(resource, _OPENED_SERIAL, path_key(below))
 
 
 def open_list(items: Iterable[Value], rest: Scalar) -> ListValue:

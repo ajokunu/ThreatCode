@@ -85,6 +85,7 @@ from threatcode.agentcore.collector.allowlist import (
     Matching,
     OperationSpec,
     Scope,
+    missing_required,
     needed_withheld,
     shown,
     spec_for,
@@ -629,7 +630,7 @@ def _guard(client: Any, service: str, scope_of: Callable[[], Scope | None]) -> N
         spec = spec_for(service, str(model.name))
         if not isinstance(params, Mapping):
             raise AllowlistError(f"{service} {model.name}: the parameters are not a map")
-        spec.check_parameters(params)
+        spec.check_parameters(params, request=True)
         if not any(
             isinstance(rule, Arn) and name in params for name, rule in spec.parameters.items()
         ):
@@ -792,7 +793,10 @@ class _Run:
         errors = self._boto.exceptions
         try:
             if spec.paginated:
-                self._pages(client.get_paginator(name).paginate(**parameters), made)
+                size = spec.page_size_sent
+                # A page size the spec always sends goes on every request of the pages
+                config = {} if size is None else {"PaginationConfig": {"PageSize": size}}
+                self._pages(client.get_paginator(name).paginate(**parameters, **config), made)
             else:
                 made.pages.append(self._redact(spec, getattr(client, name)(**parameters)))
         except errors.ClientError as exc:
@@ -825,6 +829,13 @@ class _Run:
         }
         if withheld:
             self._say(f"  {service} {operation}: withheld ({', '.join(withheld)})")
+        left_out = {
+            path: None
+            for page in made.pages
+            for path in missing_required(spec, page.data, page.withheld)
+        }
+        if left_out:
+            self._say(f"  {service} {operation}: left out ({', '.join(left_out)})")
         if made.outcome == "not_made":
             self._say(f"  {service} {operation}: not made ({made.reason})")
         elif made.outcome not in ("ok", "absent"):
@@ -1275,8 +1286,11 @@ class Result:
     complete: bool
     calls: int
     gaps: tuple[str, ...]
-    """One line per call that is not ``ok`` or ``absent`` (service, operation, outcome), and
-    one per call whose kept answer withholds a value the analysis needs (its paths)."""
+    """One line per call that is not ``ok`` or ``absent`` (service, operation, outcome), one
+    per call whose kept answer withholds a value the analysis needs (its paths), and one per
+    call whose answer leaves out a member its model requires that the analysis reads (its
+    paths, ``Call.missing_required``); when there is none, the gaps a scan of the file
+    reports."""
     account_ids: str
 
     @property
@@ -1298,6 +1312,11 @@ def _gap_line(call: Call) -> str:
 
 def _withheld_line(call: Call) -> str:
     return f"{call.service} {call.operation}: withheld ({', '.join(call.needed_withheld)})"
+
+
+def _left_out_line(call: Call) -> str:
+    """A call whose answer leaves out members its model requires (``Call.missing_required``)."""
+    return f"{call.service} {call.operation}: left out ({', '.join(call.missing_required)})"
 
 
 def _scan_gaps(snapshot: Snapshot) -> list[str]:
@@ -1391,6 +1410,8 @@ def _take_snapshot(
             gaps.append(_gap_line(call))
         if call.needed_withheld:
             gaps.append(_withheld_line(call))
+        if call.missing_required:
+            gaps.append(_left_out_line(call))
     if not gaps:
         # Every call answered in full: what a scan of the file can still leave out is
         # what the converter cannot place, such as more resources than one scan takes.

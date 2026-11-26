@@ -125,6 +125,8 @@ def sample() -> Snapshot:
                         "GetAgentRuntime",
                         {
                             "agentRuntimeArn": RUNTIME_ARN,
+                            "agentRuntimeId": RUNTIME_ID,
+                            "agentRuntimeName": "agent",
                             "roleArn": ROLE_ARN,
                             "agentRuntimeArtifact": {
                                 "containerConfiguration": {"containerUri": IMAGE}
@@ -150,6 +152,9 @@ def sample() -> Snapshot:
                             "policies": [
                                 {
                                     "policyId": "p1",
+                                    "policyEngineId": "pe-1",
+                                    "policyArn": f"{RUNTIME_ARN.split(':runtime/')[0]}:"
+                                    "policy-engine/pe-1/policy/p1",
                                     "definition": {"cedar": {"statement": CEDAR}},
                                 }
                             ]

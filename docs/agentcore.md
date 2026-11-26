@@ -753,6 +753,8 @@ It makes read calls from a fixed list and no other call: a guard on each client 
 
 Every call stays in one account and one Region: the account of the profile's credentials, as `GetCallerIdentity` answers it, and the Region of `--region`.
 The one exception is the policy of a bucket of another Region of the same account, which S3 lists with the others and which is read from that Region's own endpoint, so that no redirect is followed.
+To learn each bucket's Region, the collector asks S3 for the buckets in pages of up to 1,000 on every request, since S3 answers the Region of a bucket only to a listing that carries a parameter, and it does not ask for one Region only, since an agent's role can reach a bucket of any Region.
+A bucket whose answer names no Region, or a Region botocore does not know, keeps its policy unknown, and the snapshot records the read as not made with the reason `region_unknown`.
 Before a request is signed, the guard checks every parameter that holds an ARN, and an ARN the collector builds from a name: its partition, its account and, where the ARN has one, its Region must be the run's.
 A call that would name another account, Region or partition is not made, and the snapshot records it with the reason; a gateway target that calls a Lambda function of another account is then scanned with that function as a target outside the input, and the gap says why.
 The guard is the control here, not the IAM policy: the policy cannot say for every action which account a resource must be in.
@@ -855,6 +857,8 @@ Every unknown value of a snapshot carries the reason `not_collected`, wherever a
 A resource policy that was not collected, because its read was denied or its document withheld, is a policy that may deny: a path to that resource is conditional and names the policy.
 Only a policy that AWS answered is not there counts as no policy.
 In the same way, a part of an answer that AWS left out, where its model lets it, is absent, and only a part that was not read or was withheld is unknown.
+A part that the model requires and an answer leaves out, such as the role a runtime runs as, the image it pulls or the list of a listing, is not collected: it is unknown, never absent, the snapshot command names it as left out and ends with exit code 3, and a scan lists it as not collected because AWS answered without it.
+Which parts the model requires is botocore's model, to which a test holds the collector's table (`threatcode.agentcore.collector.allowlist.REQUIRED`); a required part that no part of the analysis reads, such as the state of a resource, changes nothing when it is left out.
 A runtime whose answer names no artifact runs no image that the snapshot names, so no repository is its own, and an endpoint that names no live version serves none.
 Where the read of such a policy did not return, the policy of a runtime, an endpoint or a gateway, of a table or of a repository, the snapshot does not know whether the resource has one: the node takes part in the access analysis and raises nothing of its own, no rule finding and no trust-boundary threat.
 A policy that AWS answered and the collector withheld is known to exist, and is a node as any other.
@@ -901,9 +905,11 @@ Extended to the limit at the rate measured between 32 and 64 MiB, a scan of a 25
   That entry is of the class of what lies outside the input, so it does not make the scan incomplete, and a snapshot that was collected in full scans with the exit code it had.
 - No rotation setting of a secret, so `SM_NO_ROTATION` and `SM_LONG_ROTATION` decide nothing on a snapshot and are named in the entry for Secrets Manager secrets; a scan of a snapshot never reports `SM_NO_ROTATION`, and its absence says nothing about whether a secret rotates.
 - Nothing behind a service's own actions: what an agent's code, tools or memory contents do is outside the snapshot, as it is outside a template.
-- A snapshot holds of each resource the attributes the converter writes, listed in `threatcode.agentcore.collector.convert.ATTRIBUTES`, and nothing else.
-  An attribute it writes is known, or known not set where AWS answered none, as the `kms_key_id` of a secret without a customer managed key is, so `SM_NO_KMS_KEY` fires on it.
-  Every other attribute, such as the `tracing_config` of a Lambda function or the `recovery_window_in_days` of a secret, was not collected, so a condition on it is undecided for a custom rule (`--rules`) as for a built-in one, `exists` and `not_exists` included, and never makes the rule fire.
+- A snapshot holds of each resource the attributes the converter writes, listed in `threatcode.agentcore.collector.convert.ATTRIBUTES`, of each block in them the members the collector read, and nothing else.
+  An attribute or a member it writes is known, or known not set where AWS answered none, as the `kms_key_id` of a secret without a customer managed key is, so `SM_NO_KMS_KEY` fires on it.
+  Every other attribute, such as the `tracing_config` of a Lambda function or the `recovery_window_in_days` of a secret, and every other member of a block, such as the private endpoint of a JWT authorizer, the scopes of an OAuth credential provider or the network mode configuration of a harness, was not collected, so a condition on it is undecided for a custom rule (`--rules`) as for a built-in one, `exists` and `not_exists` included, and never makes the rule fire.
+  A list is as long as AWS answered, with one exception: of the audiences, clients, scopes and custom claims of a JWT authorizer the collector keeps only whether each is set, so a snapshot holds that such a list has members and not how many, and a condition on a member past those it holds is undecided.
+  The map of an agent's environment variables holds every name AWS answered, so a variable it does not hold is not set.
   A condition on a derived fact (`_tc`) is decided by the fact's own value, as on a plan.
   The entries of what was not evaluated name only the settings the built-in rules read, so a custom rule that is silent on a snapshot for this reason is named in none of them; the absence of its finding says nothing about the attribute.
 

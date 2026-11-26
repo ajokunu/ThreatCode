@@ -45,6 +45,7 @@ from threatcode.agentcore.collector.allowlist import (
     Matching,
     OperationSpec,
     Scope,
+    missing_required,
     needed_withheld,
     shown,
     spec_for,
@@ -392,6 +393,20 @@ class Call(BaseModel):
             found.update(dict.fromkeys(needed_withheld(self.spec, page.withheld)))
         return tuple(found)
 
+    @property
+    def missing_required(self) -> tuple[str, ...]:
+        """The members botocore's model requires that a kept page leaves out where it holds
+        their structure, of those the converter reads, by keep path
+        (``allowlist.missing_required``): each leaves the collection incomplete, as a
+        needed value withheld does (review V5b, 4)."""
+        result = self.result
+        if not isinstance(result, (Ok, Truncated)):
+            return ()
+        found: dict[str, None] = {}
+        for page in result.pages:
+            found.update(dict.fromkeys(missing_required(self.spec, page.data, page.withheld)))
+        return tuple(found)
+
     @model_validator(mode="after")
     def _fits_the_allowlist(self) -> Call:
         try:
@@ -486,11 +501,14 @@ class Snapshot(BaseModel):
 
     @property
     def complete(self) -> bool:
-        """True when every call is ``ok`` or ``absent`` and no page withholds a value the
-        analysis needs (``Call.needed_withheld``). A call that was ``not_made`` leaves what
-        it would have read unknown."""
+        """True when every call is ``ok`` or ``absent``, no page withholds a value the
+        analysis needs (``Call.needed_withheld``) and none leaves out a member the model
+        requires (``Call.missing_required``). A call that was ``not_made`` leaves what it
+        would have read unknown."""
         return all(
-            isinstance(call.result, (Ok, Absent)) and not call.needed_withheld
+            isinstance(call.result, (Ok, Absent))
+            and not call.needed_withheld
+            and not call.missing_required
             for call in self.calls
         )
 

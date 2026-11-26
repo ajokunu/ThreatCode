@@ -689,3 +689,137 @@ def test_what_the_budget_keeps_is_the_head_of_its_order(monkeypatch: pytest.Monk
     converted = convert(load_snapshot(json.dumps(data).encode()))
     kept = {change["address"] for change in converted.plan["resource_changes"]}  # type: ignore[union-attr]
     assert {"aws_ecr_repository.agents_billing", "aws_ecr_repository_policy.agents_billing"} <= kept
+
+
+# -- The depth and the order of the second tier (review V5b, 5) --------------------------------
+
+ROLE = f"arn:aws:iam::{cases.ACCOUNT}:role/"
+WAREHOUSE_ARN = (
+    f"arn:aws:secretsmanager:{cases.REGION}:{cases.ACCOUNT}:"
+    "secret:analytics/warehouse-credentials-Ab12Cd"
+)
+
+
+def _statement(action: str, resource: str) -> Json:
+    return {"Effect": "Allow", "Action": action, "Resource": resource}
+
+
+def _document(*statements: Json) -> Json:
+    return {"Version": "2012-10-17", "Statement": list(statements)}
+
+
+def _chain(data: Json, hops: int, last: Json) -> None:
+    """The agents' shared role assumes chain-r1 instead of naming the interpreter, chain-r1
+    assumes chain-r2 and so on to chain-r<hops>, whose policy holds ``last``: what the
+    last role's policy names joins the second tier at step ``hops + 1``."""
+    sandbox = next(
+        s for s in _shared_statements(data) if s["Sid"] == "BedrockAgentCoreCodeInterpreter"
+    )
+    sandbox["Action"], sandbox["Resource"] = "sts:AssumeRole", f"{ROLE}chain-r1"
+    iam = _page(data, "GetAccountAuthorizationDetails")
+    shared = next(role for role in iam["RoleDetailList"] if role["RoleName"] == SHARED_ROLE)
+    before = shared["Arn"]
+    for hop in range(1, hops + 1):
+        then = _statement("sts:AssumeRole", f"{ROLE}chain-r{hop + 1}") if hop < hops else last
+        trust = {"Effect": "Allow", "Principal": {"AWS": before}, "Action": "sts:AssumeRole"}
+        iam["RoleDetailList"].append(
+            {
+                "RoleName": f"chain-r{hop}",
+                "Arn": f"{ROLE}chain-r{hop}",
+                "AssumeRolePolicyDocument": _document(trust),
+                "RolePolicyList": [{"PolicyName": "next", "PolicyDocument": _document(then)}],
+                "AttachedManagedPolicies": [],
+            }
+        )
+        before = f"{ROLE}chain-r{hop}"
+
+
+def _kept(data: Json) -> tuple[set[str], list[str]]:
+    converted = convert(load_snapshot(json.dumps(data).encode()))
+    changes: list[Json] = converted.plan["resource_changes"]  # type: ignore[assignment]
+    gaps = [g.sentence for g in converted.gaps if "more resources than one scan" in g.sentence]
+    return {change["address"] for change in changes}, gaps
+
+
+def _fits_all_but_the_flood(monkeypatch: pytest.MonkeyPatch, data: Json) -> None:
+    """A budget that holds every resource of ``data`` but the 60 providers of the flood,
+    which sort before every kind the chain reaches in the stable order of the rest."""
+    whole, _ = _kept(data)
+    monkeypatch.setattr(converter, "NODE_BUDGET", len(whole) - 60)
+
+
+def test_what_the_last_role_of_the_deepest_chain_names_joins_the_second_tier(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review V5b (M08): four roles, each gained by assuming the one before it as far as
+    the analysis follows such hops (``access.MAX_ASSUME_DEPTH``), and the last reads the
+    warehouse secret, which joins at the step after the last role. A second tier one step
+    shorter left the secret to the rest, behind a flood of providers, and turned the
+    agents' HIGH definite path to it into a MEDIUM conditional one to a secret outside the
+    input, with a gap that said the second tier had been kept whole."""
+    assert converter.MAX_ASSUME_DEPTH == 4
+    data = _reached_through("interpreter")
+    _chain(data, 4, _statement("secretsmanager:GetSecretValue", WAREHOUSE_ARN))
+    _fits_all_but_the_flood(monkeypatch, data)
+    kept, gaps = _kept(data)
+    assert {f"aws_iam_role.chain_r{hop}" for hop in range(1, 5)} | {WAREHOUSE} <= kept
+    assert gaps and all(converter._KEPT[2] in gap for gap in gaps)
+    _, paths, _ = _scan(data)
+    assert paths == TWO_HIGH_DEFINITE
+
+
+def test_a_role_a_resource_runs_as_joins_at_the_deepest_step(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review V5b (M09): three roles of a chain, and the third names the code interpreter,
+    which joins at the fourth step, as deep as the analysis gains roles: the role the
+    interpreter runs as joins with it, and the secret that role reads one step later. A
+    second tier that gains roles one step less left both to the rest, behind the flood."""
+    data = _reached_through("interpreter")
+    _chain(data, 3, _statement("bedrock-agentcore:InvokeCodeInterpreter", INTERPRETER))
+    _fits_all_but_the_flood(monkeypatch, data)
+    kept, gaps = _kept(data)
+    assert {
+        "aws_bedrockagentcore_code_interpreter.reports_interpreter",
+        "aws_iam_role.reports_interpreter",
+        WAREHOUSE,
+    } <= kept
+    assert gaps and all(converter._KEPT[2] in gap for gap in gaps)
+
+
+def test_the_second_tier_keeps_an_earlier_step_before_a_later_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review V5b (M10): within the second tier a resource of an earlier step comes before
+    one of a later step, whatever their kinds. The interpreter's role, of the first step,
+    also names a table, of the second, whose kind sorts before a role's: at a budget that
+    holds the first tier and the first step only, the role is kept and the table and the
+    warehouse secret are left out, with the sentence of a cut inside the second tier."""
+    data = _reached_through("interpreter", providers=0)
+    table = f"arn:aws:dynamodb:{cases.REGION}:{cases.ACCOUNT}:table/aa_reports"
+    iam = _page(data, "GetAccountAuthorizationDetails")
+    role = next(r for r in iam["RoleDetailList"] if r["Arn"] == INTERPRETER_ROLE)
+    role["RolePolicyList"].append(
+        {"PolicyName": "table", "PolicyDocument": _document(_statement("dynamodb:*", table))}
+    )
+    _page(data, "ListTables")["TableNames"].append("aa_reports")
+    spec = spec_for("dynamodb", "GetResourcePolicy")
+    data["calls"].append(
+        {
+            "service": "dynamodb",
+            "operation": "GetResourcePolicy",
+            "parameters": {"ResourceArn": table},
+            "result": {"outcome": "absent", "code": sorted(spec.absent_codes)[0]},
+        }
+    )
+    # The first tier (two runtimes, their endpoints and their role) and the first step
+    # (the interpreter and its role)
+    monkeypatch.setattr(converter, "NODE_BUDGET", 7)
+    kept, gaps = _kept(data)
+    assert {
+        "aws_bedrockagentcore_code_interpreter.reports_interpreter",
+        "aws_iam_role.reports_interpreter",
+    } <= kept
+    assert "aws_dynamodb_table.aa_reports" not in kept and WAREHOUSE not in kept
+    assert len(kept) == 7
+    assert gaps and all(converter._KEPT[1] in gap for gap in gaps)

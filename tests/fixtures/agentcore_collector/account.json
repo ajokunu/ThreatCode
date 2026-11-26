@@ -545,7 +545,10 @@
   "recorded_utc": "2026-11-20T10:00:00Z",
   "service": "s3api",
   "operation": "list-buckets",
-  "arguments": [],
+  "arguments": [
+   "--max-buckets",
+   "1000"
+  ],
   "response": {
    "Buckets": [
     {
