@@ -716,29 +716,67 @@ LEDGER_POLICY = document(
 )
 
 
+CUSTOMER_POLICY = f"arn:aws:iam::{ACCOUNT}:policy/agents/read-ledger-credentials"
+
+
+def customer_policy(arn: str, text: Json) -> Json:
+    """A customer managed policy as GetAccountAuthorizationDetails lists it, with its
+    default version and an older one."""
+    return {
+        "PolicyName": arn.rsplit("/", 1)[-1],
+        "PolicyId": "ANPAEXAMPLECUSTOMER01",
+        "Arn": arn,
+        "Path": "/agents/",
+        "DefaultVersionId": "v2",
+        "AttachmentCount": 1,
+        "PermissionsBoundaryUsageCount": 0,
+        "IsAttachable": True,
+        "Description": CANARY,
+        "CreateDate": "2026-10-01T00:00:00Z",
+        "UpdateDate": "2026-10-02T00:00:00Z",
+        "PolicyVersionList": [
+            {
+                "Document": text,
+                "VersionId": "v2",
+                "IsDefaultVersion": True,
+                "CreateDate": "2026-10-02T00:00:00Z",
+            },
+            {
+                "Document": document({"Effect": "Deny", "Action": "*", "Resource": "*"}),
+                "VersionId": "v1",
+                "IsDefaultVersion": False,
+                "CreateDate": "2026-10-01T00:00:00Z",
+            },
+        ],
+    }
+
+
 def _deployed_stack(
-    get: Callable[[Recorder, Runtime], None] | None = None, ops: Runtime = OPS
+    get: Callable[[Recorder, Runtime], None] | None = None,
+    ops: Runtime = OPS,
+    *,
+    customer: bool = False,
 ) -> Recorder:
+    """The two runtimes of tests/fixtures/agentcore/deployed_stack; with ``customer``, the
+    ledger role reads its secret through an attached customer managed policy in place of
+    its inline policy."""
     recorder = Recorder()
     ledger_secret = ("finance/ledger-credentials", "Q2v8Lm")
+    read_secret = document(
+        {
+            "Sid": "ReadLedgerCredentials",
+            "Effect": "Allow",
+            "Action": "secretsmanager:GetSecretValue",
+            "Resource": secret_arn(*ledger_secret),
+        }
+    )
     record_iam(
         recorder,
         [
             Role(
                 "ledger-agent-runtime",
-                inline=[
-                    (
-                        "read-ledger-credentials",
-                        document(
-                            {
-                                "Sid": "ReadLedgerCredentials",
-                                "Effect": "Allow",
-                                "Action": "secretsmanager:GetSecretValue",
-                                "Resource": secret_arn(*ledger_secret),
-                            }
-                        ),
-                    )
-                ],
+                inline=[] if customer else [("read-ledger-credentials", read_secret)],
+                managed=[CUSTOMER_POLICY] if customer else [],
             ),
             Role(
                 "ops-agent-runtime",
@@ -757,6 +795,7 @@ def _deployed_stack(
                 ],
             ),
         ],
+        [customer_policy(CUSTOMER_POLICY, read_secret)] if customer else [],
     )
     record_runtimes(recorder, [LEDGER, ops], policies={LEDGER.arn: LEDGER_POLICY}, get=get)
     record_secrets(recorder, [ledger_secret])
@@ -765,6 +804,12 @@ def _deployed_stack(
 
 def deployed_stack() -> Recorder:
     return _deployed_stack()
+
+
+def customer_managed_policy() -> Recorder:
+    """deployed_stack, with the ledger role's grant in a customer managed policy (review
+    V4b, J-6: no fixture held one)."""
+    return _deployed_stack(customer=True)
 
 
 def runtime_denied() -> Recorder:
@@ -1408,7 +1453,8 @@ def buckets_not_read() -> Recorder:
     recorder.not_made(
         "region_of_another_partition", "s3", "GetBucketPolicy", Bucket="agentcore-fixture-china"
     )
-    recorder.not_made("parameter_refused", "s3", "GetBucketPolicy")
+    # Two names the call may not carry, and one record of the call not made: it holds no
+    # parameters, so the two are one record (``snapshot.record_key``)
     recorder.not_made("parameter_refused", "s3", "GetBucketPolicy")
     return complete(recorder)
 
@@ -1452,6 +1498,7 @@ CASES: Mapping[str, Callable[[], Recorder]] = {
     "resource_policy_deny": resource_policy_deny,
     "harness_engine_browser": harness_engine_browser,
     "buckets_not_read": buckets_not_read,
+    "customer_managed_policy": customer_managed_policy,
     "iam_denied": iam_denied,
     "runtime_denied": runtime_denied,
     "targets_throttled": targets_throttled,

@@ -335,3 +335,97 @@ def test_a_withheld_structure_or_list_is_unknown_and_one_aws_answered_none_of_is
     assert isinstance(items, list) and items[0] is not None
     assert items[0].items("RolePolicyList") is UNKNOWN
     assert items[0].items("AttachedManagedPolicies") == []
+
+
+def _billing_runtime(data: Json) -> Json:
+    page: Json = next(
+        call
+        for call in data["calls"]
+        if call["operation"] == "GetAgentRuntime"
+        and call["parameters"]["agentRuntimeId"].startswith("billing_agent")
+    )["result"]["pages"][0]
+    return page
+
+
+def _image_pulls(data: Json, tmp_path: Path) -> list[tuple[str, str, str]]:
+    path = tmp_path / "artifact.json"
+    path.write_text(json.dumps(data))
+    parsed = detect_and_parse(path)
+    report = HybridEngine().analyze(InfraGraph.from_parsed(parsed), input_file=str(path))
+    assert not parsed.gaps
+    return sorted(
+        (threat.severity.value, threat.path.certainty.value, threat.path.hops[-1].destination)
+        for threat in report.threats
+        if threat.path is not None
+        and threat.rule_id == "AGENTCORE_PATH_IMAGE_PULL"
+        and threat.path.hops[0].source.endswith("billing_agent")
+    )
+
+
+def test_an_artifact_aws_answered_none_of_is_none_and_one_withheld_is_unknown(
+    tmp_path: Path,
+) -> None:
+    """Review V4b (J-4): an artifact AWS answered none of (an optional member of
+    GetAgentRuntime) was written as unknown, so the definite path to the image of the
+    other agent became conditional, with a sentence that the container URI was not
+    collected. Absent is absent: the runtime runs no image the answer names, both
+    repositories are another's, and both paths are definite. A withheld artifact is
+    unknown as before."""
+    data: Json = json.loads(cases.path_of("shared_wildcard_role").read_text())
+    whole = _image_pulls(data, tmp_path)
+    assert whole == [("medium", "definite", "aws_ecr_repository.agents_support")]
+    page = _billing_runtime(data)
+    del page["data"]["agentRuntimeArtifact"]
+    plan = convert(load_snapshot(json.dumps(data).encode())).plan
+    (billing,) = [
+        change["change"]
+        for change in plan["resource_changes"]  # type: ignore[union-attr]
+        if change["address"] == "aws_bedrockagentcore_agent_runtime.billing_agent"
+    ]
+    assert billing["after"].get("agent_runtime_artifact") == []
+    assert "agent_runtime_artifact" not in billing["after_unknown"]
+    assert _image_pulls(data, tmp_path) == [
+        ("medium", "definite", "aws_ecr_repository.agents_billing"),
+        ("medium", "definite", "aws_ecr_repository.agents_support"),
+    ]
+    page["withheld"] = ["agentRuntimeArtifact"]
+    withheld = convert(load_snapshot(json.dumps(data).encode()))
+    (billing,) = [
+        change["change"]
+        for change in withheld.plan["resource_changes"]  # type: ignore[union-attr]
+        if change["address"] == "aws_bedrockagentcore_agent_runtime.billing_agent"
+    ]
+    assert billing["after_unknown"]["agent_runtime_artifact"] is True
+
+
+def test_a_live_version_aws_answered_none_of_is_none() -> None:
+    """An endpoint names the version it serves in ``liveVersion``, an optional member: when
+    AWS answers none, the endpoint's version is none, not unknown (review V4b, J-4)."""
+    data: Json = json.loads(cases.path_of("deployed_stack").read_text())
+    listing = next(c for c in data["calls"] if c["operation"] == "ListAgentRuntimeEndpoints")
+    del listing["result"]["pages"][0]["data"]["runtimeEndpoints"][0]["liveVersion"]
+    data["calls"] = [
+        call
+        for call in data["calls"]
+        if not (
+            call["operation"] == "GetAgentRuntime"
+            and call["parameters"]["agentRuntimeId"] == listing["parameters"]["agentRuntimeId"]
+        )
+    ]
+    data["calls"].append(
+        {
+            "service": _AC,
+            "operation": "GetAgentRuntime",
+            "parameters": {"agentRuntimeId": listing["parameters"]["agentRuntimeId"]},
+            "result": {"outcome": "not_made", "reason": "version_unknown"},
+        }
+    )
+    plan = convert(load_snapshot(json.dumps(data).encode())).plan
+    (endpoint,) = [
+        change["change"]
+        for change in plan["resource_changes"]  # type: ignore[union-attr]
+        if change["address"] == "aws_bedrockagentcore_agent_runtime_endpoint.ledger_agent__DEFAULT"
+    ]
+    assert "agent_runtime_version" in endpoint["after"]
+    assert endpoint["after"]["agent_runtime_version"] is None
+    assert "agent_runtime_version" not in endpoint["after_unknown"]

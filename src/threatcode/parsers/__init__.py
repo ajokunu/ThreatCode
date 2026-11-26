@@ -99,6 +99,8 @@ def detect_and_parse(path: str | Path) -> ParsedOutput:
 
     file_size = path.stat().st_size
     if file_size > MAX_INPUT_SIZE_BYTES:
+        if path.suffix == ".json" and _begins_as_a_snapshot(path):
+            return _parse_large_snapshot(path, file_size)
         raise ParseError(
             f"Input file {path.name} is {file_size / 1024 / 1024:.1f} MB, "
             f"exceeding the {MAX_INPUT_SIZE_BYTES // 1024 // 1024} MB limit."
@@ -529,6 +531,40 @@ def _factory_agentcore_snapshot() -> BaseParser:
     from threatcode.parsers.agentcore_snapshot import AgentCoreSnapshotParser
 
     return AgentCoreSnapshotParser()
+
+
+# How much of a file over MAX_INPUT_SIZE_BYTES is read to tell whether it is a snapshot
+_SNAPSHOT_HEAD_BYTES = 4096
+
+
+def _begins_as_a_snapshot(path: Path) -> bool:
+    """Whether a file begins as the collector writes a snapshot: an object whose first
+    key is the snapshot's format (``collector.snapshot.dump_snapshot``). Only its head is
+    read, so that no other large file is read at all."""
+    from threatcode.agentcore.collector.snapshot import FORMAT
+
+    with path.open("rb") as handle:
+        head = handle.read(_SNAPSHOT_HEAD_BYTES)
+    pattern = rb'\A(?:\xef\xbb\xbf)?\s*\{\s*"format"\s*:\s*"' + re.escape(FORMAT.encode()) + rb'"'
+    return re.match(pattern, head) is not None
+
+
+def _parse_large_snapshot(path: Path, file_size: int) -> ParsedOutput:
+    """A snapshot over MAX_INPUT_SIZE_BYTES: the collector writes one up to its own limit,
+    ``collector.snapshot.MAX_SNAPSHOT_BYTES``, and a scan reads every one it writes
+    (review V4b, J-2). Only the snapshot's parser reads it, from the bytes of the file,
+    and no loader here builds a tree of it first; a byte order mark is dropped as for
+    any other input."""
+    from threatcode.agentcore.collector.snapshot import beyond_the_limit
+
+    beyond = beyond_the_limit(file_size)
+    if beyond is not None:
+        raise ParseError(f"Input file {path.name} is {beyond}.")
+    raw = path.read_bytes()
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raw = raw[3:]
+    parsed: ParsedOutput = _factory_agentcore_snapshot().parse(raw, source_path=str(path))
+    return parsed
 
 
 # A snapshot names its format in a key no other input has; checked first, and given the

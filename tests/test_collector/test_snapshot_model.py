@@ -300,7 +300,7 @@ class TestLoader:
     def test_too_big(self, monkeypatch: pytest.MonkeyPatch) -> None:
         data = dump_snapshot(sample())
         monkeypatch.setattr(snapshot_module, "MAX_SNAPSHOT_BYTES", len(data) - 1)
-        with pytest.raises(SnapshotError, match="larger than"):
+        with pytest.raises(SnapshotError, match="more than the limit of a snapshot"):
             load_snapshot(data)
 
     def test_too_deep(self) -> None:

@@ -1267,7 +1267,9 @@ _SNAPSHOT_EXIT_CODES_HELP = f"""\b
 Exit codes:
   0  the snapshot was written, and every call was answered
   1  nothing was written: an error, such as a failed caller
-     identity or a directory that cannot be opened
+     identity, a directory that cannot be opened, or a snapshot
+     larger than the limit of a snapshot, 256 MiB, which no scan
+     reads
   2  refused before any AWS call (a missing or default profile,
      credentials from the environment, a container or the
      instance, a path inside git, an existing file, a missing

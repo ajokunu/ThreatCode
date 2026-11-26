@@ -54,6 +54,7 @@ from types import MappingProxyType
 from typing import Final, TypeVar
 
 from threatcode.agentcore import snapshots as vendored
+from threatcode.agentcore.access import MAX_ASSUME_DEPTH
 from threatcode.agentcore.collector.allowlist import (
     ALLOWLIST,
     FOLLOW_UPS,
@@ -80,9 +81,11 @@ from threatcode.agentcore.collector.snapshot import (
     Snapshot,
     Throttled,
     Truncated,
+    parameter_key,
     values_at,
 )
 from threatcode.exceptions import ThreatCodeError
+from threatcode.iam import identity
 from threatcode.ir.graph import MAX_NODES
 from threatcode.ir.values import Gap
 
@@ -919,6 +922,14 @@ def _local_name(text: str) -> str:
     return name if name[0].isalpha() or name[0] == "_" else f"_{name}"
 
 
+def _numbered(base: str, number: int) -> str:
+    """The ``number``-th name of an instance whose key gives ``base``: ``withheld-<n>`` for
+    a key not known, else the base itself first and then ``<base>__<n>``."""
+    if base == "withheld-":
+        return f"withheld-{number}"
+    return base if number == 1 else f"{base}__{number}"
+
+
 _AC: Final = "bedrock-agentcore-control"
 _ROOT_LISTS: Final[tuple[tuple[str, str, str], ...]] = (
     ("iam", "GetAccountAuthorizationDetails", "the roles and policies of the account"),
@@ -940,10 +951,6 @@ _ROOT_LISTS: Final[tuple[tuple[str, str, str], ...]] = (
 """The calls without a subject that every snapshot must hold, with what each lists."""
 
 ROOT_CALLS: Final = tuple((service, operation) for service, operation, _ in _ROOT_LISTS)
-
-
-def _parameter_key(parameters: Mapping[str, object]) -> tuple[tuple[str, str], ...]:
-    return tuple(sorted((name, json.dumps(value)) for name, value in parameters.items()))
 
 
 @dataclass(frozen=True)
@@ -1019,6 +1026,87 @@ _NOT_MADE: Final[Mapping[str, str]] = MappingProxyType(
 )
 
 
+_Read = tuple[str, str, str]
+"""A read not made for a value not known: its service, its operation and the reason."""
+
+
+class _PlacesNotKnown:
+    """For each read not made because a value is not known: the places of the answers it
+    was to be derived from at which the value is not known, so that the gap says which
+    endpoint, gateway or other resource it is about (review V3, C-2).
+
+    The read carries the parameters that were known; the collector derived it from the
+    answers of ``allowlist.FOLLOW_UPS`` whose parameters agree with them. Each such
+    answer holds the values not known with the read's reason, each named by the best
+    identifier its item holds (``_identify``). The answers are walked once, and their
+    places indexed by the read they lead to and by the values of the parameters a read
+    not made holds, so that each read is one lookup: the time grows with the snapshot,
+    not with the snapshot times the reads not made (review V4b, J-1). Empty for a read
+    the snapshot holds no such answer of (a hand-written file).
+    """
+
+    def __init__(self, calls: Sequence[Call]) -> None:
+        self._calls = calls
+        self._found: dict[_Read, list[tuple[Call, str]]] | None = None
+        self._by_values: dict[
+            tuple[_Read, tuple[str, ...]], dict[tuple[object, ...], list[str]]
+        ] = {}
+
+    def _walk(self) -> dict[_Read, list[tuple[Call, str]]]:
+        """Each place not known of every answer a read not made of the snapshot is
+        derived from, by that read, in the order of the answers, paths, pages and items."""
+        wanted = {
+            (call.service, call.operation, call.result.reason)
+            for call in self._calls
+            if isinstance(call.result, NotMade) and call.result.reason in VALUE_NOT_KNOWN
+        }
+        found: dict[_Read, list[tuple[Call, str]]] = {}
+        for source in self._calls:
+            result = source.result
+            if not isinstance(result, (Ok, Truncated)):
+                continue
+            key = source.spec.key
+            pages = [(page.data, frozenset(page.withheld)) for page in result.pages]
+            for path, reads in FOLLOW_UPS.get(key, {}).items():
+                targets = list(dict.fromkeys((read.service, read.operation) for read in reads))
+                optional = path in OPTIONAL_SOURCES.get(key, frozenset())
+                for data, withheld in pages:
+                    for value in values_at(data, withheld, path, optional):
+                        if isinstance(value, str):
+                            continue
+                        led = [(*target, value.reason) for target in targets]
+                        if not any(read in wanted for read in led):
+                            continue
+                        place = _identify(source, data, value.where)
+                        for read in led:
+                            if read in wanted:
+                                found.setdefault(read, []).append((source, place))
+        return found
+
+    def of(self, call: Call, reason: str) -> str:
+        """`` for <the places>`` of a read not made, or empty when none is known."""
+        if self._found is None:
+            self._found = self._walk()
+        read = (call.service, call.operation, reason)
+        names = tuple(sorted(call.parameters))
+        by_values = self._by_values.get((read, names))
+        if by_values is None:
+            # The answers whose parameters hold each name the read holds, by their values
+            by_values = {}
+            for source, place in self._found.get(read, []):
+                if all(name in source.parameters for name in names):
+                    values = tuple(source.parameters[name] for name in names)
+                    by_values.setdefault(values, []).append(place)
+            self._by_values[(read, names)] = by_values
+        found = by_values.get(tuple(call.parameters[name] for name in names), [])
+        shown_here = list(dict.fromkeys(found))
+        if not shown_here:
+            return ""
+        more = len(shown_here) - _MOST_NAMED
+        text = "; ".join(shown_here[:_MOST_NAMED]) + (f"; and {more} more" if more > 0 else "")
+        return f" for {text}"
+
+
 class _Converter:
     def __init__(self, snapshot: Snapshot) -> None:
         self.source = snapshot.source
@@ -1033,15 +1121,12 @@ class _Converter:
                 # looked up by it, and the read that named the value finds none either.
                 # The gap of one not known is stated by ``not_known``
                 continue
-            key = (call.service, call.operation, _parameter_key(call.parameters))
-            if key in self.calls:
-                raise ConvertError(
-                    f"the snapshot holds two answers of {call.service} {call.operation} "
-                    "with the same parameters"
-                )
-            self.calls[key] = call
+            # One record per call: ``Snapshot`` refuses two (``snapshot.record_key``)
+            self.calls[(call.service, call.operation, parameter_key(call.parameters))] = call
         self.instances: list[_Instance] = []
         self.names: dict[str, set[str]] = {}
+        self.numbers: dict[tuple[str, str], int] = {}
+        """Per kind and base of a name, the number the last search for a free one ended at."""
         self.links: list[_Link] = []
         self.gaps: list[Gap] = []
         self.role_arns: dict[str, None] = {}
@@ -1066,7 +1151,7 @@ class _Converter:
                 f"{spec.iam_actions[0]} was not called: {_NOT_MADE[_REFUSED]}",
                 spec.tree,
             )
-        call = self.calls.get((service, operation, _parameter_key({**fixed, **parameters})))
+        call = self.calls.get((service, operation, parameter_key({**fixed, **parameters})))
         result = call.result if call is not None else None
         if isinstance(result, Ok):
             return _Answer(result.pages, True, "", spec.tree)
@@ -1109,17 +1194,17 @@ class _Converter:
         if "region" in ATTRIBUTES[kind] and "region" not in values:
             completed["region"] = self.source.region
         used = self.names.setdefault(kind, set())
-        if isinstance(key, Unknown):
-            number = 1
-            while f"withheld-{number}" in used:
-                number += 1
-            name = f"withheld-{number}"
-        else:
-            base = _local_name(key)
-            name, number = base, 1
-            while name in used:
-                number += 1
-                name = f"{base}__{number}"
+        # Each search for a free name starts at the number the last one of its kind and
+        # base ended at: every name below it is taken already, and a name once taken stays
+        # taken, so the name is the same and the search is not repeated for each instance
+        # of a crowded base (review V4b, J-1)
+        base = "withheld-" if isinstance(key, Unknown) else _local_name(key)
+        number = self.numbers.get((kind, base), 1)
+        name = _numbered(base, number)
+        while name in used:
+            number += 1
+            name = _numbered(base, number)
+        self.numbers[(kind, base)] = number
         used.add(name)
         instance = _Instance(
             kind, name if isinstance(key, Unknown) else key, completed, f"{kind}.{name}"
@@ -1246,6 +1331,7 @@ class _Converter:
         The value itself is unknown at its place in the plan already: a withheld value
         is written as unknown, and a read not made is one whose answer is not there.
         """
+        places = _PlacesNotKnown(self.snapshot.calls)
         for call in self.snapshot.calls:
             action = call.spec.iam_actions[0]
             label = _call_label(call)
@@ -1261,45 +1347,9 @@ class _Converter:
             if isinstance(result, NotMade) and result.reason in VALUE_NOT_KNOWN:
                 self.not_collected(
                     label,
-                    f"what the read would have returned{self._for_values(call, result.reason)}",
+                    f"what the read would have returned{places.of(call, result.reason)}",
                     f"{action} was not called: {_NOT_MADE[result.reason]}",
                 )
-
-    def _for_values(self, call: Call, reason: str) -> str:
-        """For a read not made because a value is not known: the places of the answers it
-        was to be derived from at which the value is not known, so that the gap says which
-        endpoint, gateway or other resource it is about (review V3, C-2).
-
-        The read carries the parameters that were known; the collector derived it from
-        the answers of ``allowlist.FOLLOW_UPS`` whose parameters agree with them. Each
-        such answer is searched for the values not known with ``reason``, and each is
-        named by the best identifier its item holds (``_identify``). Empty when the
-        snapshot holds no such answer (a hand-written file).
-        """
-        found: list[str] = []
-        for source in self.snapshot.calls:
-            result = source.result
-            if not isinstance(result, (Ok, Truncated)):
-                continue
-            follow = FOLLOW_UPS.get(source.spec.key, {})
-            if any(source.parameters.get(name) != value for name, value in call.parameters.items()):
-                continue
-            for path, reads in follow.items():
-                if not any(
-                    (r.service, r.operation) == (call.service, call.operation) for r in reads
-                ):
-                    continue
-                optional = path in OPTIONAL_SOURCES.get(source.spec.key, frozenset())
-                for page in result.pages:
-                    for value in values_at(page.data, frozenset(page.withheld), path, optional):
-                        if not isinstance(value, str) and value.reason == reason:
-                            found.append(_identify(source, page.data, value.where))
-        shown_here = list(dict.fromkeys(found))
-        if not shown_here:
-            return ""
-        more = len(shown_here) - _MOST_NAMED
-        text = "; ".join(shown_here[:_MOST_NAMED]) + (f"; and {more} more" if more > 0 else "")
-        return f" for {text}"
 
     def within_budget(self, budget: int) -> None:
         """Leave out what one scan cannot take, with one gap per kind for it (review U-6).
@@ -1310,10 +1360,16 @@ class _Converter:
         agents (the kinds the analysis takes as entry points: runtimes, harnesses and
         gateways), the Lambda functions their gateway targets name, every role of these
         with the policies the roles attach, and the gateway targets, endpoints, policy
-        engines and policies that belong to an agent; then every resource those documents
-        name by text (its ARN, or a path under it); then the rest, AgentCore or not, in a
-        stable order (type, then address), each resource with its policy. Each kind it
-        leaves out is a not-collected gap with the counts, so the scan ends as incomplete.
+        engines and policies that belong to an agent. Then the second tier
+        (``_second_tier``): every resource a policy document of those names by one of the
+        identifiers the analysis compares it by, its ARN, id or name, with the role of each
+        and the policies the role attaches, and so on from what the documents of these
+        name, as far as the analysis gains roles along a path (review V4b, J-3). Then the
+        rest, AgentCore or not, in a stable order (type, then address), each resource with
+        its policy. Resources are kept in that order until one does not fit, and that one
+        and every one after it are left out, so that what is kept is the head of the
+        order. Each kind it leaves out is a not-collected gap with the counts, whose
+        sentence says which tiers were kept whole, so the scan ends as incomplete.
         """
         units: list[list[_Instance]] = []
         by_owner: dict[int, list[_Instance]] = {}
@@ -1358,21 +1414,26 @@ class _Converter:
                 or (head.type == "aws_iam_policy" and arn in attached)
             )
 
-        named = _policy_texts([i for unit in units if first(unit) for i in unit])
+        steps = _second_tier(units, [unit for unit in units if first(unit)])
 
-        def rank(unit: list[_Instance]) -> tuple[int, str, str]:
+        def rank(unit: list[_Instance]) -> tuple[int, int, str, str]:
             head = unit[0]
-            tier = 0 if first(unit) else 1 if _named_by(head, named) else 2
-            return (tier, head.type, head.address)
+            step = steps.get(id(head))
+            tier = 0 if first(unit) else 2 if step is None else 1
+            return (tier, step or 0, head.type, head.address)
 
         kept: list[_Instance] = []
         left: dict[str, int] = {}
+        stopped: int | None = None
+        """The tier of the first unit that did not fit: it and every unit after it are out."""
         for unit in sorted(units, key=rank):
-            if len(kept) + len(unit) <= budget:
+            if stopped is None and len(kept) + len(unit) <= budget:
                 kept.extend(unit)
-            else:
-                for instance in unit:
-                    left[instance.type] = left.get(instance.type, 0) + 1
+                continue
+            if stopped is None:
+                stopped = rank(unit)[0]
+            for instance in unit:
+                left[instance.type] = left.get(instance.type, 0) + 1
         totals: dict[str, int] = {}
         for instance in self.instances:
             totals[instance.type] = totals.get(instance.type, 0) + 1
@@ -1385,14 +1446,14 @@ class _Converter:
             gap for gap in self.gaps if _about(gap) in addresses or not _is_address(_about(gap))
         ]
         self.unknown = [value for value in self.unknown if value.address in addresses]
+        because = (
+            f"the snapshot holds more resources than one scan takes ({budget}){_KEPT[stopped or 0]}"
+        )
         for kind, count in sorted(left.items()):
             self.not_collected(
                 f"the {kind} resources of the snapshot ({self.region})",
                 f"a part of its {totals[kind]} {kind} resources ({count} left out)",
-                f"the snapshot holds more resources than one scan takes ({budget}); these "
-                "were left out, after the agents, what belongs to them, the functions "
-                "their gateway targets name, the roles of these and what a collected "
-                "policy names, in a stable order",
+                because,
             )
 
     def _belonging(self, agents: Sequence[_Instance]) -> list[_Instance]:
@@ -1427,10 +1488,18 @@ class _Converter:
             for attribute, value in instance.values.items():
                 if isinstance(value, str):
                     by_text.setdefault((instance.type, attribute, value), []).append(instance)
+        written = {id(instance) for instance in self.instances}
         for link in self.links:
             targets = by_text.get((link.target_type, link.target_attribute, link.text), [])
             if link.target is not None:
-                targets = [link.target] if link.target in targets else []
+                # The node read, when the plan holds it with the text: a lookup, not a
+                # search through every node that holds the text (review V4b, J-1)
+                held = (
+                    id(link.target) in written
+                    and link.target.type == link.target_type
+                    and link.target.values.get(link.target_attribute) == link.text
+                )
+                targets = [link.target] if held else []
             if len(targets) != 1:
                 continue
             target = targets[0]
@@ -1514,8 +1583,13 @@ class _Converter:
 
         An item that was withheld, or whose identifiers are not all kept as text, names
         nothing that can be written: it is a gap about the list, never left out quietly.
+        The last of ``identifiers`` is the one the reads of an item are keyed by, as the
+        collector reads each value once (``aws._Run.follow``): an item that repeats it is
+        the same resource listed again, and only the first is written. Each is read once,
+        so that a listing that names one runtime, gateway or engine many times does not
+        write what belongs to it as many times (review V4b, J-1).
         """
-        items: list[tuple[str, _View]] = []
+        items: list[tuple[str, str, _View]] = []
         if any(view.is_withheld(name) for view in self.views(listed)):
             self.not_collected(f"{label} ({self.region})", f"the list of {label}", WITHHELD)
         unnamed = 0
@@ -1524,14 +1598,17 @@ class _Converter:
             if item is None or not all(isinstance(text, str) for text in found):
                 unnamed += 1
                 continue
-            items.append((str(found[0]), item))
+            items.append((str(found[0]), str(found[-1]), item))
         if unnamed:
             self.not_collected(
                 f"{label} ({self.region})",
                 f"the identifiers of {unnamed} of {label}",
                 WITHHELD,
             )
-        return [view for _, view in sorted(items, key=lambda entry: entry[0])]
+        first: dict[str, _View] = {}
+        for _, key, view in sorted(items, key=lambda entry: entry[0]):
+            first.setdefault(key, view)
+        return list(first.values())
 
     def memories(self, listed: _Answer) -> None:
         for item in self._identity(listed, "memories", "the memories of the Region", "id"):
@@ -1827,7 +1904,8 @@ class _Converter:
             lambda protocol: {"server_protocol": protocol.text("serverProtocol")},
             [],
         )
-        # A runtime always has an artifact: one the answer does not hold is not known
+        # An artifact AWS answered none of is none (botocore's model makes it optional):
+        # only one redaction withheld is unknown (review V4b, J-4)
         values["agent_runtime_artifact"] = _from(
             got.child("agentRuntimeArtifact"),
             lambda artifact: {
@@ -1840,7 +1918,7 @@ class _Converter:
                     artifact, "codeConfiguration", "code_configuration"
                 ),
             },
-            UNKNOWN,
+            [],
         )
         values["workload_identity_details"] = _from(
             got.child("workloadIdentityDetails"),
@@ -1870,7 +1948,9 @@ class _Converter:
                 "agent_runtime_id": runtime_id,
                 "agent_runtime_arn": endpoint.text("agentRuntimeArn") or runtime_arn,
                 "agent_runtime_endpoint_arn": arn,
-                "agent_runtime_version": live if live is not None else UNKNOWN,
+                # None when AWS answered no live version (an optional member): absent,
+                # as every optional member AWS answered none of (review V4b, J-4)
+                "agent_runtime_version": live,
             },
         )
         # The endpoint reads the runtime version it serves: when several versions are
@@ -2240,7 +2320,8 @@ class _Converter:
                 f"the names of {unnamed} of the tables of the Region",
                 WITHHELD,
             )
-        for name in sorted(names):
+        # A name listed twice is one table, read once (``_identity``)
+        for name in sorted(set(names)):
             arn = self._arn("dynamodb", f"table/{name}")
             table = self.add("aws_dynamodb_table", name, {"name": name, "id": name, "arn": arn})
             answer = self.answer("dynamodb", "GetResourcePolicy", ResourceArn=arn)
@@ -2547,9 +2628,13 @@ class _Converter:
             )
             return
         for role in roles:
+            # The role, and the policy by its ARN, as the gap of a customer managed policy
+            # names them (review V4b, J-5)
             self.gaps.append(
                 Gap.role_policies_not_collected(
-                    role.address, "the document of an AWS managed policy the role attaches", because
+                    role.address,
+                    f"the document of the AWS managed policy {arn} the role attaches",
+                    because,
                 )
             )
 
@@ -2676,10 +2761,99 @@ def _value_texts(value: object) -> list[str]:
     return texts
 
 
+def _identifiers(instance: _Instance) -> list[str]:
+    """The texts the analysis compares a resource by: its ARN, id and name, as the
+    attributes of its kind that the identity table lists for a plan hold them
+    (``iam.identity.plan_identity``, which the IAM evaluator and the analysis of an
+    agent's own resources read too)."""
+    row = identity.plan_identity(instance.type)
+    if row is None:
+        return []
+    return [
+        value for name, _ in row.attributes if isinstance(value := instance.values.get(name), str)
+    ]
+
+
 def _named_by(instance: _Instance, texts: PolicyTexts) -> bool:
-    """Whether a policy text is the instance's ARN, or a path under it."""
-    arn = instance.values.get("arn")
-    return isinstance(arn, str) and texts.names(arn)
+    """Whether a policy text is one of the instance's identifiers, or a path under one."""
+    return any(texts.names(identifier) for identifier in _identifiers(instance))
+
+
+_KEPT: Final[Mapping[int, str]] = MappingProxyType(
+    {
+        0: (
+            ", more than the agents, what belongs to them, the functions their gateway "
+            "targets name and the roles of these alone; these were left out of them, and "
+            "everything after them, in a stable order"
+        ),
+        1: (
+            "; these were left out, after the agents, what belongs to them, the functions "
+            "their gateway targets name and the roles of these, of what a collected policy "
+            "of a role kept names by its ARN, id or name, with the role of each, and of "
+            "everything after it, in a stable order"
+        ),
+        2: (
+            "; these were left out, after the agents, what belongs to them, the functions "
+            "their gateway targets name, the roles of these, and what a collected policy of "
+            "a role kept names by its ARN, id or name, with the role of each, in a stable "
+            "order"
+        ),
+    }
+)
+"""What the budget kept whole before it left resources out, by the tier of the first one
+left out (``_Converter.within_budget``): the first tier, the second, or neither."""
+
+
+def _second_tier(
+    units: Sequence[list[_Instance]], first: Sequence[list[_Instance]]
+) -> dict[int, int]:
+    """The second tier of the budget: for the head of each unit in it, the step at which it
+    joins (review V4b, J-3).
+
+    Step 1 holds every resource that a policy document of the first tier names by one of
+    its identifiers (``_named_by``), with the role of each and the policies that role
+    attaches: a role gained through a code interpreter, a browser or a function is
+    reached through that resource, and what its policies name is reached through it. Step
+    n + 1 holds the same of what the documents of step n name. Roles join as far as the
+    analysis follows the hops that gain one (``access.MAX_ASSUME_DEPTH``), and what the
+    documents of the last of them name joins one step later. Each step reads the
+    documents of the units that joined at the step before it and looks once at each unit
+    not yet in a tier, so the work is a few times the size of the snapshot.
+    """
+    roles: dict[str, list[list[_Instance]]] = {}
+    policies: dict[str, list[list[_Instance]]] = {}
+    for unit in units:
+        head, arn = unit[0], unit[0].values.get("arn")
+        if isinstance(arn, str) and head.type in ("aws_iam_role", "aws_iam_policy"):
+            (roles if head.type == "aws_iam_role" else policies).setdefault(arn, []).append(unit)
+    placed = {id(unit[0]) for unit in first}
+    steps: dict[int, int] = {}
+    joined: list[list[_Instance]] = list(first)
+    rest = [unit for unit in units if id(unit[0]) not in placed]
+    for step in range(1, MAX_ASSUME_DEPTH + 2):
+        texts = _policy_texts([instance for unit in joined for instance in unit])
+        named = [unit for unit in rest if _named_by(unit[0], texts)] if len(texts) else []
+        gained: list[list[_Instance]] = []
+        if step <= MAX_ASSUME_DEPTH:
+            arns = {arn for unit in named for instance in unit for arn in _named_roles(instance)}
+            gained = [role for arn in sorted(arns) for role in roles.get(arn, [])]
+            attached = {
+                arn
+                for unit in (*named, *gained)
+                if unit[0].type == "aws_iam_role"
+                for arn in _texts(unit[0].values.get("managed_policy_arns"))
+            }
+            gained += [policy for arn in sorted(attached) for policy in policies.get(arn, [])]
+        joined = []
+        for unit in (*named, *gained):
+            if id(unit[0]) not in placed:
+                placed.add(id(unit[0]))
+                steps[id(unit[0])] = step
+                joined.append(unit)
+        if not joined:
+            break
+        rest = [unit for unit in rest if id(unit[0]) not in placed]
+    return steps
 
 
 def _known_or(value: str | Unknown | None, otherwise: str) -> str | Unknown:

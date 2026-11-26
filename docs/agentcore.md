@@ -782,6 +782,7 @@ Someone who can create a resource in the account and later read a snapshot can s
 Account ids are replaced one to one by `000000000000` and the ids that follow, and organization and organizational unit ids the same way, so equal ids stay equal and the analysis is unchanged.
 `--keep-account-ids` keeps them.
 The snapshot holds no caller identity, request ids, error messages or tags.
+It holds one record of each call, made or not made, and a scan refuses a file that holds two records of one call, since no collection writes one.
 
 Policy documents and Cedar policies are kept as written, apart from the account ids and the values of `aws:Referer` and `aws:UserAgent` conditions, which some bucket policies use as shared secrets and which are replaced.
 That is a residual risk: a policy can name people, addresses, external accounts or anything else its author wrote into it, and the snapshot then holds it too.
@@ -843,6 +844,8 @@ What an unknown value, or a whole environment or container URI that was not coll
 Every unknown value of a snapshot carries the reason `not_collected`, wherever a report explains an unknown value: with what it is and why when a read did not return it or redaction withheld it, and as a value the snapshot does not hold otherwise.
 A resource policy that was not collected, because its read was denied or its document withheld, is a policy that may deny: a path to that resource is conditional and names the policy.
 Only a policy that AWS answered is not there counts as no policy.
+In the same way, a part of an answer that AWS left out, where its model lets it, is absent, and only a part that was not read or was withheld is unknown.
+A runtime whose answer names no artifact runs no image that the snapshot names, so no repository is its own, and an endpoint that names no live version serves none.
 Where the read of such a policy did not return, the policy of a runtime, an endpoint or a gateway, of a table or of a repository, the snapshot does not know whether the resource has one: the node takes part in the access analysis and raises nothing of its own, no rule finding and no trust-boundary threat.
 A policy that AWS answered and the collector withheld is known to exist, and is a node as any other.
 A role whose policies were not collected is listed under its address with the reason `not_collected`, with each of its parts that was not collected (its trust policy, inline policies, managed policies and permissions boundary), not as policies that lie outside the input.
@@ -861,9 +864,18 @@ Only a snapshot in which every read was answered and none named a resource is re
 One scan takes at most 10,000 resources.
 A snapshot of a larger account is scanned all the same, up to 9,000 resources.
 It keeps first the agents (every runtime, harness and gateway), what belongs to them (their endpoints, gateway targets, policy engines, policies and resource policies), the Lambda functions their gateway targets name, the roles of these and the policies those roles attach.
-It keeps next every resource that a policy document of these names, by its ARN or by a path below it, and then the rest in a stable order.
-Each kind of resource that was left out is listed as not collected with the counts, and the scan ends with exit code 3.
-A snapshot whose file would be larger than 256 MiB is not written, because a scan reads no file that large: the command ends with exit code 1.
+It keeps next every resource that a policy document of these names by one of the identifiers the analysis compares it by, its ARN, its id or its name, or by a path below one, together with the role that resource runs as and the policies that role attaches.
+It keeps then what the policy documents of those name in the same way, and so on, as far as the analysis follows the hops that gain a role (four), so that a code interpreter an agent's policy names, the interpreter's role and the secret that role reads are kept together.
+It keeps the rest last, in a stable order, and it stops at the first resource that does not fit, so that what it keeps is the head of that order.
+Each kind of resource that was left out is listed as not collected with the counts and with what was kept whole before it, also when the agents alone are more than one scan takes, and the scan ends with exit code 3.
+
+A snapshot file is at most 256 MiB.
+That is the one limit of its size: the collector writes no larger file, and a scan reads every file up to it, though a scan reads no other input over 50 MB.
+A collection whose snapshot would be larger writes nothing and ends with exit code 1, with the message that the snapshot would take its size in bytes, more than the limit of a snapshot, 268435456 bytes (256 MiB), and that no scan reads a larger file.
+A scan reads a file over 50 MB only when it begins as the collector writes a snapshot, with the key `format` first, and it refuses a snapshot over the limit with the limit named in the same words.
+The memory and the time of a scan grow with the file.
+Measured on snapshots of 16, 32 and 64 MiB that hold the roles, policies, secrets, buckets, tables and repositories of a large account, a scan used 238, 404 and 544 MiB of memory (Python allocations at their peak: 144, 246 and 355 MiB) and took 5.0, 9.6 and 10.8 seconds.
+Extended to the limit at the rate measured between 32 and 64 MiB, a scan of a 256 MiB snapshot needs about 1.4 GiB of memory and 20 seconds; at the steeper rate measured between 16 and 32 MiB, about 2.5 GiB and a little over a minute.
 
 ### Limits of the collector
 

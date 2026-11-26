@@ -991,7 +991,7 @@ def test_a_huge_snapshot_fails_cleanly(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(snapshot_model, "MAX_SNAPSHOT_BYTES", len(raw) - 1)
     with pytest.raises(ParseError) as raised:
         AgentCoreSnapshotParser().parse(raw)
-    assert "larger than" in str(raised.value)
+    assert "more than the limit of a snapshot" in str(raised.value)
 
 
 def test_two_answers_of_one_call_are_refused(tmp_path: Path) -> None:
@@ -999,7 +999,7 @@ def test_two_answers_of_one_call_are_refused(tmp_path: Path) -> None:
     again = next(call for call in data["calls"] if call["operation"] == "GetAgentRuntime")
     data["calls"].append(again)
     error = _hostile(tmp_path, json.dumps(data))
-    assert "two answers of bedrock-agentcore-control GetAgentRuntime" in str(error)
+    assert "two records of bedrock-agentcore-control GetAgentRuntime" in str(error)
 
 
 def test_the_parser_reads_only_text() -> None:

@@ -100,7 +100,6 @@ from threatcode.agentcore.collector.redact import (
     table_arn,
 )
 from threatcode.agentcore.collector.snapshot import (
-    MAX_SNAPSHOT_BYTES,
     NOT_MADE_REASONS,
     VALUE_NOT_KNOWN,
     VERSION_UNKNOWN,
@@ -112,12 +111,15 @@ from threatcode.agentcore.collector.snapshot import (
     Ok,
     Outcome,
     Page,
+    RecordKey,
     Snapshot,
     Source,
     Throttled,
     Truncated,
+    beyond_the_limit,
     check_not_made,
     dump_snapshot,
+    record_key,
     replace_account_ids,
     values_at,
 )
@@ -725,8 +727,26 @@ class _Run:
         self._fingerprint = Fingerprint()
         self._say = say
         self.made: list[_Made] = []
+        self._recorded: dict[RecordKey, _Made] = {}
+        """Each record of ``made`` by its ``snapshot.record_key``: a call is made, or
+        recorded as not made, once, and a second ask for it is given the first record, so
+        that no collection writes a snapshot that the loader refuses (review V4b, J-1)."""
         self.scope: Scope | None = None
         """The run's partition, Region and account, once ``identify`` has read them."""
+
+    def record(self, made: _Made) -> _Made:
+        """Add a call to the run's records; the caller has checked that it is new."""
+        spec = made.spec
+        reason = made.reason if made.outcome == "not_made" else None
+        self._recorded[record_key(spec.service, spec.operation, made.parameters, reason)] = made
+        self.made.append(made)
+        return made
+
+    def recorded(
+        self, service: str, operation: str, parameters: Mapping[str, Any], reason: str | None
+    ) -> _Made | None:
+        """The record of the call, made or not made for ``reason``, when there is one."""
+        return self._recorded.get(record_key(service, operation, parameters, reason))
 
     def _client(self, service: str, region: str | None = None) -> Any:
         key = (service, region or self._settings.region)
@@ -762,8 +782,11 @@ class _Run:
             # partition (a gateway target's Lambda function): one account and one
             # Region per run, so that one read is not made
             return self.not_made(service, operation, refused, **parameters)
-        made = _Made(spec, dict(parameters))
-        self.made.append(made)
+        earlier = self.recorded(service, operation, parameters, None)
+        if earlier is not None:
+            # Asked for twice (a bucket listed twice): the one record of the call
+            return earlier
+        made = self.record(_Made(spec, dict(parameters)))
         client = self._client(service, in_region)
         name = self._boto.xform_name(operation)
         errors = self._boto.exceptions
@@ -822,23 +845,23 @@ class _Run:
         if reason == "parameter_refused":
             parameters = {}
         check_not_made(spec, reason, parameters)
-        for earlier in self.made if reason in VALUE_NOT_KNOWN else ():
-            if (earlier.spec, earlier.reason, earlier.parameters) == (spec, reason, parameters):
-                # The same read, not made for the same reason (two values of one item)
-                return earlier
+        earlier = self.recorded(service, operation, parameters, reason)
+        if earlier is not None:
+            # The same read, not made again (two values of one item, two buckets whose
+            # names the call may not carry), or a call already recorded: one record
+            return earlier
         made = _Made(spec, dict(parameters))
         made.outcome, made.reason = "not_made", reason
-        self.made.append(made)
+        self.record(made)
         self._say(f"  {service} {operation}: not made ({reason})")
         return made
 
     def was_not_made(self, service: str, operation: str, **parameters: Any) -> bool:
         """Whether a call of the operation with these parameters was recorded as not made
         for a value that is not known (``VALUE_NOT_KNOWN``)."""
-        spec = spec_for(service, operation)
         return any(
-            made.spec == spec and made.reason in VALUE_NOT_KNOWN and made.parameters == parameters
-            for made in self.made
+            self.recorded(service, operation, parameters, reason) is not None
+            for reason in sorted(VALUE_NOT_KNOWN)
         )
 
     def _redact(self, spec: OperationSpec, answer: object) -> RedactedAnswer:
@@ -957,7 +980,7 @@ def identify(run: _Run, partition: str) -> Caller:
             f"the profile's credentials are of the partition {found.group(1)}, the Region "
             f"of {partition}"
         )
-    run.made.append(_Made(spec, {}, [redact_answer(spec, {})]))
+    run.record(_Made(spec, {}, [redact_answer(spec, {})]))
     run.scope = Scope(partition=partition, region=run._settings.region, account=found.group(2))
     return Caller(account=found.group(2), partition=partition)
 
@@ -1344,11 +1367,12 @@ def _take_snapshot(
         if not settings.keep_account_ids:
             snapshot = replace_account_ids(snapshot)
         content = dump_snapshot(snapshot)
-        if len(content) > MAX_SNAPSHOT_BYTES:
+        beyond = beyond_the_limit(len(content))
+        if beyond is not None:
             # A file no scan would read (``load_snapshot``) is not written
             raise CollectorError(
-                f"the snapshot would take {len(content)} bytes, more than the "
-                f"{MAX_SNAPSHOT_BYTES} a scan reads; nothing was written"
+                f"the snapshot would take {beyond}, and no scan reads a larger file; "
+                "nothing was written"
             )
         write_snapshot(settings.output, content, create_directory=settings.create_directory)
     except CollectorError:

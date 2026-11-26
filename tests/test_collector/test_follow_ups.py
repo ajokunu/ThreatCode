@@ -56,6 +56,7 @@ from tests.test_collector.test_aws import (  # noqa: F401 - fixtures, used by na
 from tests.test_collector.test_end_to_end import Answers
 from tests.test_collector.test_withheld import _first_at, _positions, unknowns
 from threatcode.agentcore.collector import aws
+from threatcode.agentcore.collector import snapshot as snapshot_module
 from threatcode.agentcore.collector.allowlist import (
     ALLOWLIST,
     FOLLOW_UPS,
@@ -768,9 +769,12 @@ def test_a_snapshot_larger_than_a_scan_reads_is_not_written(
     fill one (10,000 secrets and tables with policies of 20 KB each), so the collector
     says so and writes nothing, rather than a file no scan reads."""
     out, _ = directories
-    monkeypatch.setattr(aws, "MAX_SNAPSHOT_BYTES", 1000)
-    with pytest.raises(aws.CollectorError, match="more than the 1000 a scan reads"):
+    monkeypatch.setattr(snapshot_module, "MAX_SNAPSHOT_BYTES", 1000)
+    with pytest.raises(
+        aws.CollectorError, match="more than the limit of a snapshot, 1000 bytes"
+    ) as raised:
         collect(monkeypatch, out, "deployed_stack", None)
+    assert raised.value.exit_code == aws.EXIT_FAILED
     assert list(out.iterdir()) == []
 
 

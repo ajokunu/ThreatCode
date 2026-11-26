@@ -26,7 +26,7 @@ from __future__ import annotations
 import datetime
 import importlib
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -56,7 +56,12 @@ NOW = datetime.datetime(2026, 11, 24, 12, 0, 0, tzinfo=datetime.timezone.utc)
 MIRRORS = tuple(NAMES)
 FAILURES = ("iam_denied", "runtime_denied")
 """The failure cases whose errors Stubber can give: a denied read is not retried."""
-EXTRAS = ("harness_engine_browser", "buckets_not_read", "runtime_without_endpoint")
+EXTRAS = (
+    "harness_engine_browser",
+    "buckets_not_read",
+    "runtime_without_endpoint",
+    "customer_managed_policy",
+)
 CASES = (*MIRRORS, *EXTRAS, *FAILURES)
 
 
@@ -269,7 +274,7 @@ def test_a_bucket_that_cannot_be_read_safely_is_a_gap_and_the_run_goes_on(
             ({"Bucket": "agentcore-fixture-unknown-region"}, "region_unknown"),
             ({"Bucket": "agentcore-fixture-no-region"}, "region_unknown"),
             ({"Bucket": "agentcore-fixture-china"}, "region_of_another_partition"),
-            ({}, "parameter_refused"),
+            # Two names the call may not carry: one record, which holds no parameters
             ({}, "parameter_refused"),
         ],
         key=str,
@@ -298,6 +303,45 @@ def test_a_bucket_that_cannot_be_read_safely_is_a_gap_and_the_run_goes_on(
         "aws_s3_bucket.agentcore_fixture_no_region",
         "aws_s3_bucket.agentcore_fixture_unknown_region",
     }
+
+
+def test_a_bucket_listed_twice_is_read_once_and_the_snapshot_loads(
+    monkeypatch: pytest.MonkeyPatch, out: Path
+) -> None:
+    """Review V4b (J-1): a call is made once, or recorded as not made once. A listing that
+    names a bucket twice, one whose policy is read and one whose name the call may not
+    carry, gives one ask and one record each, and the snapshot loads: the loader refuses
+    two records of one call."""
+    raw = cases.CASES["buckets_not_read"]().raw_answers()
+    listing = next(answer for answer in raw if answer.operation == "ListBuckets")
+    (page,) = listing.pages
+    buckets = page["Buckets"]
+    assert buckets[0]["Name"] == "agentcore-fixture-here"
+    assert buckets[-1]["Name"] == "Legacy_Agent_Archive"
+    doubled = {**page, "Buckets": [*buckets, buckets[0], buckets[-1]]}
+    answers = Answers(
+        [
+            replace(answer, pages=(doubled,)) if answer is listing else answer
+            for answer in raw
+            if not answer.not_made
+        ]
+    )
+    answers.install(monkeypatch)
+    result = aws.take_snapshot(
+        profile=PROFILE,
+        region=cases.REGION,
+        output=out / "doubled.json",
+        allow_inside_git=False,
+        keep_account_ids=True,
+        say=[].append,
+        now=NOW,
+    )
+    asked = sorted(params["Bucket"] for _, op, params in answers.asked if op == "GetBucketPolicy")
+    assert asked == ["agentcore-fixture-elsewhere", "agentcore-fixture-here"]
+    snapshot = load_snapshot(result.path.read_bytes())
+    policies = [call for call in snapshot.calls if call.operation == "GetBucketPolicy"]
+    expected = load_snapshot(cases.path_of("buckets_not_read").read_bytes())
+    assert policies == [call for call in expected.calls if call.operation == "GetBucketPolicy"]
 
 
 def test_the_snapshot_command_ends_as_incomplete_when_a_bucket_is_not_read(
@@ -366,8 +410,15 @@ def test_every_operation_of_the_allowlist_is_run_end_to_end() -> None:
 
 
 MUTATIONS = {
-    "another-runtime-version": ("GetAgentRuntime", "agentRuntimeVersion", "2"),
-    "the-same-memory-twice": ("GetMemory", "memoryId", "support_memory-GhIjKl5678"),
+    "another-runtime-version": (
+        "GetAgentRuntime",
+        "agentRuntimeVersion",
+        "2",
+        "StubAssertionError",
+    ),
+    # The second ask for the one memory is given the first record (``aws._Run.recorded``)
+    # and sends nothing, so the other memory is never read and the run is not complete
+    "the-same-memory-twice": ("GetMemory", "memoryId", "support_memory-GhIjKl5678", ".complete"),
 }
 
 
@@ -377,7 +428,7 @@ def test_a_parameter_that_differs_from_the_case_s_makes_the_run_fail(
 ) -> None:
     """The checks above mean something: the collector sending another parameter value
     than the converter looks the answer up by, one the guard allows, is caught."""
-    operation, name, value = MUTATIONS[mutation]
+    operation, name, value, caught = MUTATIONS[mutation]
     original = aws._Run.call
 
     def call(self: Any, service: str, called: str, **parameters: Any) -> Any:
@@ -388,4 +439,4 @@ def test_a_parameter_that_differs_from_the_case_s_makes_the_run_fail(
     monkeypatch.setattr(aws._Run, "call", call)
     with pytest.raises(AssertionError) as raised:
         collect(monkeypatch, out, "shared_wildcard_role")
-    assert "StubAssertionError" in str(raised.value)
+    assert caught in str(raised.value)

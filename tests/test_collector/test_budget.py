@@ -374,3 +374,318 @@ def test_what_belongs_to_an_agent_is_kept_before_a_flood_of_a_kind_that_is_no_ag
         "aws_iam_role",
     ):
         assert kept.count(kind) == expected.count(kind), kind
+
+
+# -- J-3: the second tier names a resource by every identifier the analysis compares ---------
+
+AGENTCORE = f"arn:aws:bedrock-agentcore:{cases.REGION}:{cases.ACCOUNT}:"
+INTERPRETER = f"{AGENTCORE}code-interpreter-custom/reports_interpreter-Mn0pQr7St8"
+BROWSER_ID = "reports_browser-Br0Ws3rAb1"
+BROWSER = f"{AGENTCORE}browser-custom/{BROWSER_ID}"
+INTERPRETER_ROLE = f"arn:aws:iam::{cases.ACCOUNT}:role/reports-interpreter"
+SHARED_ROLE = "agents-shared-runtime"
+WAREHOUSE = "aws_secretsmanager_secret.analytics_warehouse_credentials"
+
+
+def _shared_statements(data: Json) -> list[Json]:
+    iam = next(c for c in data["calls"] if c["operation"] == "GetAccountAuthorizationDetails")
+    roles = iam["result"]["pages"][0]["data"]["RoleDetailList"]
+    shared = next(role for role in roles if role["RoleName"] == SHARED_ROLE)
+    statements: list[Json] = shared["RolePolicyList"][0]["PolicyDocument"]["Statement"]
+    return statements
+
+
+def _page(data: Json, operation: str) -> Json:
+    call = next(c for c in data["calls"] if c["operation"] == operation)
+    page: Json = call["result"]["pages"][0]["data"]
+    return page
+
+
+def _reached_through(kind: str, providers: int = 60) -> Json:
+    """Review V4b's case: ``shared_wildcard_role`` with the agents' policy naming the code
+    interpreter by its exact ARN, and 60 API key credential providers no policy names.
+    The interpreter runs as reports-interpreter, whose policy reads the warehouse secret.
+    For ``browser`` a custom browser that runs as that role takes the interpreter's place."""
+    data: Json = json.loads(cases.path_of("shared_wildcard_role").read_text())
+    statements = _shared_statements(data)
+    sandbox = next(s for s in statements if s["Sid"] == "BedrockAgentCoreCodeInterpreter")
+    if kind == "interpreter":
+        sandbox["Resource"] = INTERPRETER
+    else:
+        sandbox["Action"], sandbox["Resource"] = ["bedrock-agentcore:StartBrowserSession"], BROWSER
+        statements.append(
+            {
+                "Sid": "DriveBrowsers",
+                "Effect": "Allow",
+                "Action": "bedrock-agentcore:ConnectBrowserAutomationStream",
+                "Resource": "*",
+            }
+        )
+        _page(data, "ListCodeInterpreters")["codeInterpreterSummaries"] = []
+        data["calls"] = [c for c in data["calls"] if c["operation"] != "GetCodeInterpreter"]
+        named = {"browserId": BROWSER_ID, "browserArn": BROWSER, "name": "reports_browser"}
+        _page(data, "ListBrowsers")["browserSummaries"] = [{**named, "status": "READY"}]
+        got = {
+            **named,
+            "executionRoleArn": INTERPRETER_ROLE,
+            "networkConfiguration": {"networkMode": "PUBLIC"},
+            "status": "READY",
+        }
+        data["calls"].append(
+            {
+                "service": "bedrock-agentcore-control",
+                "operation": "GetBrowser",
+                "parameters": {"browserId": BROWSER_ID},
+                "result": {"outcome": "ok", "pages": [{"data": got, "withheld": []}]},
+            }
+        )
+    _page(data, "ListApiKeyCredentialProviders")["credentialProviders"] += [
+        {
+            "name": f"flood_{i:03d}",
+            "credentialProviderArn": f"{AGENTCORE}token-vault/default/apikey/f{i}",
+        }
+        for i in range(providers)
+    ]
+    return data
+
+
+def _scan(data: Json) -> tuple[set[str], list[tuple[str, str, str]], list[str]]:
+    """The addresses a scan holds, its secrets-read paths (severity, certainty, secret),
+    and the sentences of the budget's gaps."""
+    raw = json.dumps(data).encode()
+    parsed = AgentCoreSnapshotParser().parse(raw)
+    report = HybridEngine().analyze(InfraGraph.from_parsed(parsed), input_file="budget")
+    addresses = {resource.address for resource in parsed.resources}
+    paths = sorted(
+        (threat.severity.value, threat.path.certainty.value, threat.path.hops[-1].destination)
+        for threat in report.threats
+        if threat.path is not None and threat.rule_id == "AGENTCORE_PATH_SECRETS_READ"
+    )
+    gaps = [gap.sentence for gap in parsed.gaps if "more resources than one scan" in gap.sentence]
+    return addresses, paths, gaps
+
+
+TWO_HIGH_DEFINITE = [("high", "definite", WAREHOUSE)] * 2
+
+
+@pytest.mark.parametrize(
+    ("kind", "sandbox"),
+    [
+        ("interpreter", "aws_bedrockagentcore_code_interpreter.reports_interpreter"),
+        ("browser", "aws_bedrockagentcore_browser.reports_browser"),
+    ],
+)
+def test_what_an_interpreter_or_a_browser_reaches_is_kept_before_a_flood(
+    monkeypatch: pytest.MonkeyPatch, kind: str, sandbox: str
+) -> None:
+    """Review V4b (J-3): the second tier read only an attribute named ``arn``, so the
+    interpreter (``code_interpreter_arn``), its role and the secret its role reads were
+    left out for seven providers nobody names, and both HIGH definite paths were gone.
+    Now the sandbox, its role and the secret are kept, and so are both paths."""
+    whole = _scan(_reached_through(kind, providers=0))
+    assert whole[1] == TWO_HIGH_DEFINITE
+    monkeypatch.setattr(converter, "NODE_BUDGET", 12)
+    addresses, paths, gaps = _scan(_reached_through(kind))
+    assert {sandbox, "aws_iam_role.reports_interpreter", WAREHOUSE} <= addresses
+    assert paths == TWO_HIGH_DEFINITE
+    assert any("api_key_credential_provider resources" in gap for gap in gaps)
+    assert "what a collected policy of a role kept names by its ARN, id or name" in gaps[0]
+
+
+def test_a_resource_is_named_by_its_own_identifiers_and_no_other_arn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The identifiers are those the identity table lists for its kind: another ARN a
+    resource holds, such as the role a second interpreter runs as, does not name it. When
+    the agents' policy names reports-interpreter (``iam:PassRole``), an interpreter that
+    runs as that role stays out of the second tier, and the secret keeps its place
+    (review V4b's m07, every ``*_arn`` attribute, would keep the interpreter instead)."""
+    data = _reached_through("interpreter")
+    _shared_statements(data).append(
+        {"Sid": "Pass", "Effect": "Allow", "Action": "iam:PassRole", "Resource": INTERPRETER_ROLE}
+    )
+    other_id = "other_interpreter-Zz9Yy8Xx7W"
+    other = f"{AGENTCORE}code-interpreter-custom/{other_id}"
+    named = {
+        "codeInterpreterId": other_id,
+        "codeInterpreterArn": other,
+        "name": "other_interpreter",
+    }
+    _page(data, "ListCodeInterpreters")["codeInterpreterSummaries"].append(
+        {**named, "status": "READY"}
+    )
+    got = {
+        **named,
+        "executionRoleArn": INTERPRETER_ROLE,
+        "networkConfiguration": {"networkMode": "SANDBOX"},
+        "status": "READY",
+    }
+    data["calls"].append(
+        {
+            "service": "bedrock-agentcore-control",
+            "operation": "GetCodeInterpreter",
+            "parameters": {"codeInterpreterId": other_id},
+            "result": {"outcome": "ok", "pages": [{"data": got, "withheld": []}]},
+        }
+    )
+    # The agents, their endpoints and role; the interpreter and its role; the secret
+    monkeypatch.setattr(converter, "NODE_BUDGET", 8)
+    addresses, paths, _ = _scan(data)
+    assert WAREHOUSE in addresses
+    assert "aws_bedrockagentcore_code_interpreter.other_interpreter" not in addresses
+    assert paths == TWO_HIGH_DEFINITE
+
+
+@pytest.mark.parametrize(
+    ("kind", "values", "text"),
+    [
+        (
+            "aws_s3_bucket",
+            {"bucket": "reports", "id": "reports", "arn": "arn:aws:s3:::reports"},
+            "reports",
+        ),
+        ("aws_dynamodb_table", {"name": "orders", "arn": "arn:x:table/orders"}, "orders"),
+        ("aws_iam_role", {"name": "reader", "arn": "arn:x:role/reader"}, "reader"),
+        (
+            "aws_bedrockagentcore_memory",
+            {"id": "notes-AbCd", "arn": "arn:x:memory/n"},
+            "notes-AbCd",
+        ),
+        (
+            "aws_bedrockagentcore_code_interpreter",
+            {"code_interpreter_arn": "arn:x:code-interpreter-custom/c", "code_interpreter_id": "c"},
+            "arn:x:code-interpreter-custom/c/session/1",
+        ),
+    ],
+)
+def test_each_identifier_of_a_kind_names_it(kind: str, values: Json, text: str) -> None:
+    """A name or an id names a resource as its ARN does, and a path under one does too; the
+    attributes are the identity table's (``iam.identity.plan_identity``)."""
+    instance = converter._Instance(kind, "x", values)
+    assert converter._named_by(instance, PolicyTexts([text]))
+    assert not converter._named_by(instance, PolicyTexts(["something else"]))
+    other = converter._Instance(kind, "x", {"execution_role_arn": text, "role_arn": text})
+    assert not converter._named_by(other, PolicyTexts([text]))
+
+
+@pytest.mark.parametrize(
+    ("budget", "said"),
+    [
+        pytest.param(
+            3,
+            ", more than the agents, what belongs to them, the functions their gateway targets "
+            "name and the roles of these alone; these were left out of them, and everything "
+            "after them",
+            id="the-agents-alone-exceed-it",
+        ),
+        pytest.param(
+            6,
+            "; these were left out, after the agents, what belongs to them, the functions "
+            "their gateway targets name and the roles of these, of what a collected policy of "
+            "a role kept names by its ARN, id or name, with the role of each, and of "
+            "everything after it",
+            id="a-part-of-the-second-tier",
+        ),
+        pytest.param(
+            12,
+            "; these were left out, after the agents, what belongs to them, the functions "
+            "their gateway targets name, the roles of these, and what a collected policy of a "
+            "role kept names by its ARN, id or name, with the role of each, in a stable order",
+            id="both-tiers-whole",
+        ),
+    ],
+)
+def test_the_gap_of_the_budget_says_what_was_kept_first(
+    monkeypatch: pytest.MonkeyPatch, budget: int, said: str
+) -> None:
+    """The first tier of the reviewer's case holds five resources (two runtimes, their
+    endpoints and their role) and the second three: the sentence says which were kept
+    whole, also when the agents alone are more than the budget (review V4b, J-3)."""
+    monkeypatch.setattr(converter, "NODE_BUDGET", budget)
+    converted = convert(load_snapshot(json.dumps(_reached_through("interpreter")).encode()))
+    gaps = [
+        gap.sentence for gap in converted.gaps if "more resources than one scan" in gap.sentence
+    ]
+    assert gaps
+    assert all(f"one scan takes ({budget}){said}" in gap for gap in gaps)
+    kept = [change["address"] for change in converted.plan["resource_changes"]]  # type: ignore[union-attr]
+    assert len(kept) <= budget
+
+
+# -- J-6: a customer managed policy the agent's role attaches ----------------------------------
+
+
+def test_the_customer_managed_policy_of_an_agent_s_role_is_kept_before_a_flood(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review V4b (m04): taking attached customer managed policies out of the first tier
+    lost the HIGH definite secrets-read path of the ledger agent under a flood of tables,
+    which sort before ``aws_iam_policy``; no fixture held such a policy."""
+    case = "customer_managed_policy"
+    whole = convert(load_snapshot(cases.path_of(case).read_bytes()))
+    data: Json = json.loads(cases.path_of(case).read_text())
+    names = [f"flood_{index:03d}" for index in range(60)]
+    _page(data, "ListTables")["TableNames"] += names
+    spec = spec_for("dynamodb", "GetResourcePolicy")
+    table = f"arn:aws:dynamodb:{cases.REGION}:{cases.ACCOUNT}:table/"
+    data["calls"] += [
+        {
+            "service": "dynamodb",
+            "operation": "GetResourcePolicy",
+            "parameters": {"ResourceArn": f"{table}{name}"},
+            "result": {"outcome": "absent", "code": sorted(spec.absent_codes)[0]},
+        }
+        for name in names
+    ]
+    secret = "aws_secretsmanager_secret.finance_ledger_credentials"
+    before = _scan(json.loads(cases.path_of(case).read_text()))
+    assert ("high", "definite", secret) in before[1]
+    monkeypatch.setattr(
+        converter,
+        "NODE_BUDGET",
+        len(whole.plan["resource_changes"]),  # type: ignore[arg-type]
+    )
+    addresses, paths, gaps = _scan(data)
+    assert gaps
+    assert "aws_iam_policy.read_ledger_credentials" in addresses
+    assert ("high", "definite", secret) in paths
+
+
+def test_what_the_budget_keeps_is_the_head_of_its_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Resources are kept in order until one does not fit, and none after it is kept, so
+    that the sentence of the gap is true of what was kept. The agents' policy names a
+    repository, which comes with its policy: at a budget of seven it does not fit after
+    the five of the first tier and the interpreter, and the interpreter's role, one
+    resource that would fit, is left out with it."""
+    data = _reached_through("interpreter")
+    repository = f"arn:aws:ecr:{cases.REGION}:{cases.ACCOUNT}:repository/agents/billing"
+    _shared_statements(data).append(
+        {"Sid": "Pull", "Effect": "Allow", "Action": "ecr:BatchGetImage", "Resource": repository}
+    )
+    policy = next(
+        call
+        for call in data["calls"]
+        if call["operation"] == "GetRepositoryPolicy"
+        and call["parameters"]["repositoryName"] == "agents/billing"
+    )
+    text = {
+        "Version": "2012-10-17",
+        "Statement": [{"Effect": "Deny", "Principal": "*", "Action": "ecr:DeleteRepository"}],
+    }
+    policy["result"] = {
+        "outcome": "ok",
+        "pages": [
+            {"data": {"repositoryName": "agents/billing", "policyText": text}, "withheld": []}
+        ],
+    }
+    monkeypatch.setattr(converter, "NODE_BUDGET", 7)
+    converted = convert(load_snapshot(json.dumps(data).encode()))
+    kept = {change["address"] for change in converted.plan["resource_changes"]}  # type: ignore[union-attr]
+    assert "aws_bedrockagentcore_code_interpreter.reports_interpreter" in kept
+    assert "aws_ecr_repository.agents_billing" not in kept
+    assert "aws_iam_role.reports_interpreter" not in kept
+    assert len(kept) == 6
+    monkeypatch.setattr(converter, "NODE_BUDGET", 8)
+    converted = convert(load_snapshot(json.dumps(data).encode()))
+    kept = {change["address"] for change in converted.plan["resource_changes"]}  # type: ignore[union-attr]
+    assert {"aws_ecr_repository.agents_billing", "aws_ecr_repository_policy.agents_billing"} <= kept

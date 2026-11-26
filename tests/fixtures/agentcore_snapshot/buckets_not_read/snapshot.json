@@ -178,15 +178,6 @@
    }
   },
   {
-   "service": "s3",
-   "operation": "GetBucketPolicy",
-   "parameters": {},
-   "result": {
-    "outcome": "not_made",
-    "reason": "parameter_refused"
-   }
-  },
-  {
    "service": "bedrock-agentcore-control",
    "operation": "ListAgentRuntimes",
    "parameters": {},

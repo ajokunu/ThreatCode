@@ -63,6 +63,11 @@ from threatcode.exceptions import ThreatCodeError
 FORMAT: Final = "threatcode.agentcore.snapshot"
 VERSION: Final = 1
 MAX_SNAPSHOT_BYTES: Final = 256 * 1024 * 1024
+"""The largest snapshot file, the one limit of its size: the collector writes none larger,
+and ``load_snapshot`` and ``threatcode scan`` read every one up to it, though a scan
+reads no other input over 50 MB (review V4b, J-2). Each says it in the words of
+``beyond_the_limit``. The size was chosen by measuring the memory of a scan, which
+grows with the file (docs/agentcore.md, "Scanning a deployed account")."""
 MAX_DEPTH: Final = 64
 
 _STRICT = ConfigDict(strict=True, frozen=True, extra="forbid")
@@ -73,6 +78,18 @@ Parameter = str | int | bool | tuple[str, ...]
 
 class SnapshotError(ThreatCodeError):
     """A snapshot file that cannot be read; the message holds no value of the file."""
+
+
+def beyond_the_limit(size: int) -> str | None:
+    """None for a snapshot of ``size`` bytes that is within ``MAX_SNAPSHOT_BYTES``; else
+    the size and the limit, in the words that the collector, the loader and the scan
+    each say it in."""
+    if size <= MAX_SNAPSHOT_BYTES:
+        return None
+    return (
+        f"{size} bytes, more than the limit of a snapshot, {MAX_SNAPSHOT_BYTES} bytes "
+        f"({MAX_SNAPSHOT_BYTES / 2**20:g} MiB)"
+    )
 
 
 class Source(BaseModel):
@@ -195,6 +212,33 @@ NOT_MADE_REASONS: Final[tuple[str, ...]] = typing.get_args(NotMadeReason)
 VERSION_UNKNOWN: Final = "version_unknown"
 VALUE_NOT_KNOWN: Final = frozenset({"value_withheld", "value_missing"})
 """The reasons of a call not made because a value it would carry is not known."""
+
+ParameterKey = tuple[tuple[str, str], ...]
+RecordKey = tuple[str, str, ParameterKey, str | None]
+
+
+def parameter_key(parameters: Mapping[str, object]) -> ParameterKey:
+    """The parameters of a call as a key: a list and a tuple are the same JSON array."""
+    return tuple(sorted((name, json.dumps(value)) for name, value in parameters.items()))
+
+
+def record_key(
+    service: str, operation: str, parameters: Mapping[str, object], reason: str | None
+) -> RecordKey:
+    """What makes a record of a call the one record of that call in a snapshot.
+
+    A call is made once, or recorded as not made once, so a record is the call itself:
+    its operation and parameters, whatever its outcome (``reason`` is the reason of a
+    call not made, None for one that was made). The one exception is a read not made
+    because a value it would carry is not known (``VALUE_NOT_KNOWN``): it holds only the
+    parameters that are known, so it stands for every read of the operation with those
+    parameters whose value was withheld, or missing, and one of each reason can be
+    recorded for the same parameters (``aws._Run.follow``). ``Snapshot`` refuses two
+    records with one key, and the collector records each call by it.
+    """
+    kept = reason if reason in VALUE_NOT_KNOWN else None
+    return (service, operation, parameter_key(parameters), kept)
+
 
 _NOT_KNOWN: Final[Mapping[str, tuple[str, str, str]]] = MappingProxyType(
     {VERSION_UNKNOWN: ("bedrock-agentcore-control", "GetAgentRuntime", "agentRuntimeVersion")}
@@ -398,6 +442,27 @@ class Snapshot(BaseModel):
         return value
 
     @model_validator(mode="after")
+    def _each_call_once(self) -> Snapshot:
+        """No two records of one call (``record_key``): a collection writes one, and a
+        converter that looked up one of two would read whichever came first."""
+        first: dict[RecordKey, int] = {}
+        for index, call in enumerate(self.calls):
+            result = call.result
+            reason = result.reason if isinstance(result, NotMade) else None
+            earlier = first.setdefault(
+                record_key(call.service, call.operation, call.parameters, reason), index
+            )
+            if earlier != index:
+                # The service and the operation are on the allowlist (``Call``): no value
+                # of the file is quoted
+                raise ValueError(
+                    f"calls[{earlier}] and calls[{index}] are two records of "
+                    f"{call.service} {call.operation} with the same parameters; a "
+                    "collection records each call once"
+                )
+        return self
+
+    @model_validator(mode="after")
     def _within_the_scope_of_the_run(self) -> Snapshot:
         """Every ARN a call carries is of the source's partition, account and Region,
         but for a call not made because it is not; that one says so truly."""
@@ -502,8 +567,9 @@ def load_snapshot(raw: bytes) -> Snapshot:
     """
     if not isinstance(raw, (bytes, bytearray)):
         raise SnapshotError("a snapshot is read from bytes")
-    if len(raw) > MAX_SNAPSHOT_BYTES:
-        raise SnapshotError(f"the snapshot file is larger than {MAX_SNAPSHOT_BYTES} bytes")
+    beyond = beyond_the_limit(len(raw))
+    if beyond is not None:
+        raise SnapshotError(f"the snapshot file is {beyond}")
     if _depth(raw) > MAX_DEPTH:
         raise SnapshotError(f"the snapshot file is nested deeper than {MAX_DEPTH} levels")
     try:
@@ -518,12 +584,23 @@ def load_snapshot(raw: bytes) -> Snapshot:
     if decoded.get("format") != FORMAT or type(version) is not int or version != VERSION:
         # ``type`` and not ``==``: in Python ``True == 1`` and ``1.0 == 1``
         raise SnapshotError(f"not a {FORMAT} file of version {VERSION}")
+    # The decoded tree served the checks above; the model is read from the bytes, and a
+    # scan of a file at the limit should not hold two trees of it (review V4b, J-2)
+    del decoded
     try:
         return Snapshot.model_validate_json(bytes(raw))
     except ValidationError as exc:
         problems = "; ".join(
-            f"{shown('.'.join(str(part) for part in error['loc']))}: {error['type']}"
-            + (f" ({error['msg']})" if error["type"] == "value_error" else "")
+            # A check of the whole file (``Snapshot``) has no place to name
+            ": ".join(
+                part
+                for part in (
+                    shown(".".join(str(part) for part in error["loc"])),
+                    error["type"]
+                    + (f" ({error['msg']})" if error["type"] == "value_error" else ""),
+                )
+                if part
+            )
             for error in exc.errors(include_input=False, include_url=False)[:10]
         )
         raise SnapshotError(f"the snapshot file does not validate: {problems}") from None

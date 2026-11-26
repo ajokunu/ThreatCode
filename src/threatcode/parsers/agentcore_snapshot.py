@@ -160,47 +160,98 @@ def mark_not_collected(
 ) -> tuple[NotCollectedValue, ...]:
     """Give every unknown part at each value not collected (all of a resource's for an
     empty path) the reason NOT_COLLECTED; returns the values the plan does not hold as
-    unknown where the converter says it wrote them, which are left as they are."""
+    unknown where the converter says it wrote them, which are left as they are.
+
+    The values are placed in order, a later one over an earlier one where their places
+    overlap. Each resource is opened once and closed once (``_Open``), so that the time
+    grows with the values and the resources, not with the values times the size of the
+    lists they lie in: a role with ten thousand withheld inline policies holds ten
+    thousand values in one list (review V4b, J-1).
+    """
     by_address = {resource.address: resource for resource in parsed.resources}
+    opened: dict[str, _Open] = {}
     missed: list[NotCollectedValue] = []
     for value in values:
         resource = by_address.get(value.address)
-        try:
-            if resource is None or resource.resolved is None:
-                raise LookupError("a value not collected of a resource the plan does not hold")
-            resolved = _relabel_at(resource.resolved, value.path, not_collected_detail(value))
-            if not isinstance(resolved, MapValue):  # pragma: no cover - a map stays a map
-                raise LookupError("the resolved values of a resource are not a map")
-        except LookupError:
+        if resource is None or resource.resolved is None:
+            # A value not collected of a resource the plan does not hold
             missed.append(value)
             continue
-        resource.resolved = resolved
+        root = opened.get(value.address)
+        if root is None:
+            root = opened[value.address] = _Open(resource.resolved)
+        if not root.relabel(value.path, not_collected_detail(value)):
+            missed.append(value)
+    for address, root in opened.items():
+        resolved = root.closed()
+        if isinstance(resolved, MapValue):  # a map stays a map
+            by_address[address].resolved = resolved
     return tuple(missed)
 
 
-def _relabel_at(value: Value, path: Sequence[str | int], detail: str) -> Value:
-    if not path:
-        relabelled = _relabel(value, detail)
-        if relabelled == value:
-            raise LookupError("a value not collected that is not unknown in the plan")
-        return relabelled
-    head, rest = path[0], path[1:]
-    if isinstance(value, MapValue) and isinstance(head, str):
-        keys = [key for key, _ in value.entries]
-        if head not in keys:
-            raise LookupError("a value not collected at a key the plan does not hold")
-        return replace(
-            value,
-            entries=tuple(
-                (key, _relabel_at(item, rest, detail) if key == head else item)
-                for key, item in value.entries
-            ),
-        )
-    if isinstance(value, ListValue) and isinstance(head, int) and 0 <= head < len(value.items):
-        items = list(value.items)
-        items[head] = _relabel_at(items[head], rest, detail)
-        return replace(value, items=tuple(items))
-    raise LookupError("a value not collected at a path the plan does not hold")
+class _Open:
+    """A value being relabelled. A map or a list is opened into its parts when a path
+    goes through it, and each part is closed again into a value once at the end, so that
+    a value placed costs its path and what it relabels, not a copy of every list and map
+    on the way. A map of a plan holds each key once, as the JSON object it was read
+    from."""
+
+    def __init__(self, value: Value) -> None:
+        self.value = value
+        self.parts: list[_Open] | None = None
+        self.keys: dict[str, int] = {}
+
+    def _opened(self) -> list[_Open]:
+        if self.parts is None:
+            value = self.value
+            if isinstance(value, MapValue):
+                self.parts = [_Open(item) for _, item in value.entries]
+                self.keys = {key: index for index, (key, _) in enumerate(value.entries)}
+            elif isinstance(value, ListValue):
+                self.parts = [_Open(item) for item in value.items]
+            else:
+                self.parts = []
+        return self.parts
+
+    def closed(self) -> Value:
+        """The value with every part placed in it."""
+        parts, value = self.parts, self.value
+        if parts is not None:
+            if isinstance(value, MapValue):
+                value = replace(
+                    value,
+                    entries=tuple(
+                        (key, part.closed()) for (key, _), part in zip(value.entries, parts)
+                    ),
+                )
+            elif isinstance(value, ListValue):
+                value = replace(value, items=tuple(part.closed() for part in parts))
+            self.value, self.parts, self.keys = value, None, {}
+        return value
+
+    def relabel(self, path: Sequence[str | int], detail: str) -> bool:
+        """Give every unknown part at ``path`` the reason NOT_COLLECTED with ``detail``;
+        False, and nothing changed, when the value does not hold the path or holds nothing
+        there that this changes."""
+        node = self
+        for head in path:
+            value = node.value
+            parts = node._opened()
+            if isinstance(value, MapValue) and isinstance(head, str):
+                index = node.keys.get(head)
+                if index is None:
+                    return False
+            elif isinstance(value, ListValue) and isinstance(head, int) and 0 <= head < len(parts):
+                index = head
+            else:
+                return False
+            node = parts[index]
+        current = node.closed()
+        relabelled = _relabel(current, detail)
+        if relabelled == current:
+            return False
+        node.value = relabelled
+        return True
 
 
 def _relabel_scalar(value: Scalar, detail: str) -> Scalar:

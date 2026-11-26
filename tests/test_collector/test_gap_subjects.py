@@ -389,3 +389,77 @@ def test_a_source_with_a_value_withheld_and_one_missing_records_both_reasons() -
         ("ListPolicies", "value_missing"),
         ("ListPolicies", "value_withheld"),
     ]
+
+
+def test_an_endpoint_whose_arn_was_withheld_has_no_resource_policy_and_these_gaps() -> None:
+    """Review V4b (m14): no resource policy is written for an endpoint whose ARN was
+    withheld, since whether it has one is not known, and the gaps are exactly these
+    three: the two withheld values, and the read of its policy that was not made. A
+    policy written for it would add a false gap, that the allowlist does not let the
+    read carry a value."""
+    data = json.loads(cases.path_of("deployed_stack").read_text())
+    endpoints = next(c for c in data["calls"] if c["operation"] == "ListAgentRuntimeEndpoints")
+    page = endpoints["result"]["pages"][0]
+    item = page["data"]["runtimeEndpoints"][0]
+    arn = item.pop("agentRuntimeEndpointArn")
+    # The name of an endpoint is kept only as a part of its ARN, so it goes with it
+    item.pop("name")
+    page["withheld"] = ["runtimeEndpoints[0].agentRuntimeEndpointArn", "runtimeEndpoints[0].name"]
+    data["calls"] = [
+        call
+        for call in data["calls"]
+        if not (
+            call["operation"] == "GetResourcePolicy"
+            and call["parameters"].get("resourceArn") == arn
+        )
+    ]
+    data["calls"].append(
+        {
+            "service": AC,
+            "operation": "GetResourcePolicy",
+            "parameters": {},
+            "result": {"outcome": "not_made", "reason": "value_withheld"},
+        }
+    )
+    converted = convert(load_snapshot(json.dumps(data).encode()))
+    runtime = endpoints["parameters"]["agentRuntimeId"]
+    listing = (
+        f"the answer of bedrock-agentcore:ListAgentRuntimeEndpoints (agentRuntimeId {runtime})"
+    )
+    withheld = (
+        "AWS answered a value that did not fit the form the collector keeps, so it was withheld"
+    )
+    assert {gap.sentence for gap in converted.gaps} == {
+        f"Part of {listing} is not in the input: its value at "
+        f"runtimeEndpoints[].agentRuntimeEndpointArn was not collected: {withheld}.",
+        f"Part of {listing} is not in the input: its value at runtimeEndpoints[].name was "
+        f"not collected: {withheld}.",
+        "Part of the answer of bedrock-agentcore:GetResourcePolicy is not in the input: what "
+        "the read would have returned for the item runtimeEndpoints[0] (id DEFAULT, "
+        f"agentRuntimeArn {item['agentRuntimeArn']}) of {listing} was not collected: "
+        "bedrock-agentcore:GetResourcePolicy was not called: the value of an earlier answer "
+        "it would carry was withheld, as AWS answered a value that did not fit the form the "
+        "collector keeps.",
+    }
+    policies = [
+        change["change"]["after"]
+        for change in converted.plan["resource_changes"]  # type: ignore[union-attr]
+        if change["type"] == "aws_bedrockagentcore_resource_policy"
+    ]
+    assert [policy["resource_arn"] for policy in policies] == [item["agentRuntimeArn"]]
+
+
+@pytest.mark.parametrize("denied", ["GetPolicy", "GetPolicyVersion"])
+def test_the_gap_of_an_aws_managed_policy_names_the_role_and_the_policy(denied: str) -> None:
+    """Review V4b (J-5): the gap of an AWS managed policy whose document was not read
+    named the role and not the policy; it names both, as that of a customer managed
+    policy does."""
+    data = json.loads(cases.path_of("harness_engine_browser").read_text())
+    call = next(c for c in data["calls"] if c["operation"] == denied)
+    call["result"] = {"outcome": "denied", "code": "AccessDenied"}
+    gaps = [gap.sentence for gap in convert(load_snapshot(json.dumps(data).encode())).gaps]
+    assert (
+        "What IAM holds of aws_iam_role.research_harness is not in the input: the document "
+        f"of the AWS managed policy {cases.UNVENDORED_POLICY} the role attaches was not "
+        f"collected: iam:{denied} was denied (AccessDenied)."
+    ) in gaps
