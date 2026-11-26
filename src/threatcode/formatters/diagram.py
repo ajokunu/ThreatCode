@@ -1412,8 +1412,8 @@ class DiagramRenderer:
         return rows
 
     def _not_evaluated_sentence(self) -> list[str]:
-        """The sentence under the title of the section, in at most two lines."""
-        return _wrap(gap_sentence(self.report), self._canvas_w - 32, 9, 2)
+        """The sentence under the title of the section, in at most three lines."""
+        return _wrap(gap_sentence(self.report), self._canvas_w - 32, 9, 3)
 
     def _svg_not_evaluated(self) -> str:
         """List what was not evaluated, whatever severity filter the threats went through."""
