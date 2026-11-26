@@ -309,8 +309,9 @@ def test_a_value_known_only_after_apply_could_be_any_identifier() -> None:
 
 def test_a_map_of_variables_unknown_as_a_whole_is_as_it_was() -> None:
     """What a map the input does not state as a whole could hold is no value of a
-    variable: the scope of a value is its own (backlog of ACCESS-16: a plan that leaves a
-    map to the provider, as the harness fixture's plan does)."""
+    variable: the scope of a value is its own. This plan has no configuration, so the map
+    is the provider's default and names nothing; one whose configuration sets it could
+    hold any value (ACCESS-17, W-1: ``test_access_own_whole_map``)."""
     plan = plan_of()
     for change in plan["resource_changes"]:
         if change["address"] == BILLING:
@@ -575,6 +576,11 @@ def test_an_unstated_record_is_held_by_one_thing() -> None:
         access.Unstated(value)
     with pytest.raises(ValueError, match="held by"):
         access.Unstated(value, variables=("X",), container_uri=True)
+    with pytest.raises(ValueError, match="held by"):
+        access.Unstated(value, environment=True, container_uri=True)
+    with pytest.raises(ValueError, match="held by"):
+        access.Unstated(value, variables=("X",), environment=True)
+    assert access.Unstated(value, environment=True).environment
     with pytest.raises(ValueError, match="at least one form"):
         UnstatedValue((), "which is not known")
 

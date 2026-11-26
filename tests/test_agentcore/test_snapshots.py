@@ -66,6 +66,7 @@ ALLOWED_HOSTS = {
     "schema.cloudformation.us-east-1.amazonaws.com",
     "servicereference.us-east-1.amazonaws.com",
     "docs.aws.amazon.com",
+    "raw.githubusercontent.com",
 }
 
 

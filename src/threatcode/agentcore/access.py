@@ -919,8 +919,9 @@ class UnreadConfiguration:
 
     A value unknown for any other reason (a parameter of a template, a value a plan
     computes) is none of these: it is one the input does not state, with a rule of its
-    own (``Unstated``). ``uncollected`` is the index of ``StatedNames``, shared by every
-    entry, so that asking costs a lookup.
+    own (``Unstated``), and so is a map that a plan knows only after apply and the
+    configuration sets (``access_adapters.environment_unstated``). ``uncollected`` is the
+    index of ``StatedNames``, shared by every entry, so that asking costs a lookup.
     """
 
     entry: str
@@ -1045,17 +1046,24 @@ class Unstated:
     which leaves of undetermined owner every target whose identifier it could be
     (``Rivals.unstated_doubt``).
 
-    It is held by the environment variables ``variables``, or by the container URI
-    (``container_uri``), whose value is then its repository part.
+    It is held by exactly one of: the environment variables ``variables``; the map of
+    environment variables as a whole (``environment``), which the input does not state
+    (``access_adapters.environment_unstated``), so that a variable of it could hold the
+    value; and the container URI (``container_uri``), whose value is then its
+    repository part.
     """
 
     value: adapters.UnstatedValue
     variables: tuple[str, ...] = ()
     container_uri: bool = False
+    environment: bool = False
 
     def __post_init__(self) -> None:
-        if bool(self.variables) == self.container_uri:
-            raise ValueError("a value is held by environment variables or by the container URI")
+        if [bool(self.variables), self.environment, self.container_uri].count(True) != 1:
+            raise ValueError(
+                "a value is held by environment variables, by the map of them or by the "
+                "container URI"
+            )
 
 
 class Rivals:
@@ -1921,6 +1929,17 @@ class StatedNames:
         """The kinds of which a node states ``text`` as its name, or as its id or ARN."""
         return frozenset(self.by_name.get(text, {})) | frozenset(self.by_identifier.get(text, {}))
 
+    def states_text(self, text: str) -> bool:
+        """Whether a node states ``text`` as its name, or as its id or ARN: the lookup by
+        which a value names a node (``matched_with``), as the Region rule asks it
+        (``access_adapters.StatedValues``)."""
+        return bool(self.by_name.get(text)) or bool(self.by_identifier.get(text))
+
+    def states_form(self, form: PolicyValue) -> bool:
+        """Whether the name of a node has the form of a value whose text the input does not
+        state: the lookup by which such a value names a node (``matched_with_form``)."""
+        return bool(self.by_form.get(form))
+
     def carrying(self, owner: str) -> str:
         """Why the node at ``owner`` could have a text as its name, as a clause: what of its
         name the input does not state (``_why_not_stated``)."""
@@ -2100,7 +2119,7 @@ class StatedNames:
         says which node and why, for ``not_own_assumption``: whose node the value means
         cannot be told. Empty for a value that names no resource.
         """
-        if not adapters.may_name_a_resource(text, self.deployment):
+        if not adapters.can_name_a_resource(text):
             return ()
         by_name = self.by_name.get(text, {})
         by_identifier = self.by_identifier.get(text, {})
@@ -2213,13 +2232,13 @@ def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = 
                 own.add(read.address)
     if names is None:
         names = StatedNames(graph)
-    texts = adapters.configured_texts(node, graph, names.deployment)
+    texts = adapters.configured_texts(node, graph)
     forms = adapters.configured_forms(node, graph)
     images = adapters.container_repositories(node, graph)
     unread = unread_configuration(entry.address, node, graph)
     if unread is not None:
         unread = replace(unread, uncollected=names.uncollected)
-    unstated = _unstated(node, graph, names.deployment)
+    unstated = _unstated(node, graph, names)
     if not texts and not forms and not images and not unstated:
         return Ownership(frozenset(own), images, unread=unread)
     reasons: dict[str, list[OwnNamedBy]] = {}
@@ -2240,14 +2259,17 @@ def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = 
             OwnNamedBy(OwnNamedByKind.ENVIRONMENT_VARIABLE, name, what) for name in variables
         )
 
-    # The literal values, each with the kinds whose rule is that of a match
+    # The literal values, each with the kinds whose rule is that of a match; a value taken
+    # to be a Region names nothing, so it leaves nothing undetermined either, and one that
+    # a node states is compared as any other (``access_adapters.taken_to_be_a_region``)
     unmatched: list[Unmatched] = []
     for text, variables in texts.items():
         for address, what, rival in names.matched_with(text):
             kind = names.kind_at(address) or ""
             named = by_variables(variables, what)
             match(address, rival, Contested(kind, address, named, what, text=text))
-        unmatched.append(Unmatched(text, names.stated_kinds(text), variables=variables))
+        if not adapters.taken_to_be_a_region(text, names):
+            unmatched.append(Unmatched(text, names.stated_kinds(text), variables=variables))
     for form, variables in forms.items():
         for address, what, rival in names.matched_with_form(form):
             kind = names.kind_at(address) or ""
@@ -2292,12 +2314,16 @@ def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = 
     return Ownership(nodes, images, named_by, undetermined, unread, rivals)
 
 
-def _unstated(node: InfraNode, graph: InfraGraph, deployment: Deployment) -> tuple[Unstated, ...]:
+def _unstated(node: InfraNode, graph: InfraGraph, names: StatedNames) -> tuple[Unstated, ...]:
     """The values of the entry at ``node`` that the input does not state (``Unstated``): of
-    its environment variables (``access_adapters.configured_unstated``) and its container
-    URI (``access_adapters.container_unstated``)."""
-    configured = adapters.configured_unstated(node, graph, deployment)
+    its environment variables (``access_adapters.configured_unstated``), its map of them
+    as a whole (``access_adapters.environment_unstated``) and its container URI
+    (``access_adapters.container_unstated``)."""
+    configured = adapters.configured_unstated(node, graph, names)
     found = [Unstated(value, variables=variables) for value, variables in configured.items()]
+    environment = adapters.environment_unstated(node, graph)
+    if environment is not None:
+        found.append(Unstated(environment, environment=True))
     image = adapters.container_unstated(node, graph)
     if image is not None:
         found.append(Unstated(image, container_uri=True))
@@ -2422,6 +2448,11 @@ def unstated_assumption(entry: str, target: str, value: Unstated, clause: str) -
     why = value.value.why
     if value.container_uri:
         held = f"the container URI of {entry} names its repository by a value {why}"
+    elif value.environment:
+        held = (
+            f"a variable of the map of environment variables of {entry} could hold any "
+            f"value, as the map is a value {why}"
+        )
     else:
         variables = value.variables
         if len(variables) == 1:
@@ -2506,9 +2537,11 @@ def own_targets(
     entry's own only where its name cannot be that text, and a target only where none
     of its identifiers could be a value of the entry that the input does not state
     (``Rivals``, ``Unstated``). A value that is, as a whole, a Region code of the
-    partition the input is deployed to, ``${AWS::Region}`` or ``${AWS::AccountId}``
-    names nothing (``access_adapters.may_name_a_resource``,
-    ``access_adapters.names_nothing``).
+    partition the input is deployed to, ``${AWS::Region}`` or ``${AWS::AccountId}`` is
+    taken to be a Region or an account, and to leave nothing undetermined, only where no
+    node states it, as text or as the same pseudo parameter; a node that does is named
+    by it under the rule above (``access_adapters.taken_to_be_a_region``,
+    ``access_adapters.unstated_value``).
     """
     return ownership(entry, graph, names).nodes
 

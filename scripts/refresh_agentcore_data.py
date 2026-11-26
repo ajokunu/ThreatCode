@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Refresh the AWS data vendored in ``src/threatcode/agentcore/data/snapshots``.
 
-The AgentCore rules and the capability catalog rest on three kinds of public,
+The AgentCore rules and the capability catalog rest on four kinds of public,
 machine-readable AWS data, which this script downloads, reduces to the fields
 ThreatCode reads and stores next to a manifest:
 
@@ -11,7 +11,11 @@ ThreatCode reads and stores next to a manifest:
 - the IAM service reference (actions, resource types, condition keys);
 - AWS managed policies, from the AWS managed policy reference: the full
   document of a short list, and for every policy the reference lists whether
-  it holds a Deny. The reference does not list every AWS managed policy.
+  it holds a Deny. The reference does not list every AWS managed policy;
+- the AWS partitions with the codes of their Regions and their URL suffixes,
+  from ``partitions.json`` of botocore, the AWS SDK for Python, on the default
+  branch of its public repository, which the analysis reads to tell a Region
+  code from a name. A new Region there is drift.
 
 Usage::
 
@@ -22,8 +26,9 @@ Usage::
 anything differs and 2 when the data could not be fetched or parsed.
 
 The script uses the standard library only. It sends unauthenticated HTTPS GET
-requests to the hosts in ``ALLOWED_HOSTS`` and to nothing else, reads no AWS
-credentials and starts no other program.
+requests to the hosts in ``ALLOWED_HOSTS`` and to nothing else, and on a host that
+serves anyone's files (``ALLOWED_PATHS``) only for the paths listed there; it reads
+no AWS credentials and starts no other program.
 """
 
 from __future__ import annotations
@@ -53,8 +58,16 @@ ALLOWED_HOSTS: frozenset[str] = frozenset(
         "schema.cloudformation.us-east-1.amazonaws.com",
         "servicereference.us-east-1.amazonaws.com",
         "docs.aws.amazon.com",
+        "raw.githubusercontent.com",
     }
 )
+# A host that serves the files of anyone is allowed for these exact paths only, with no
+# query and no fragment, so that neither a URL nor a redirect can leave them
+ALLOWED_PATHS: dict[str, frozenset[str]] = {
+    "raw.githubusercontent.com": frozenset(
+        {"/boto/botocore/develop/botocore/data/partitions.json"}
+    ),
+}
 
 CFN_SCHEMA_ZIP_URL = (
     "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip"
@@ -62,6 +75,14 @@ CFN_SCHEMA_ZIP_URL = (
 CFN_REFERENCE_URL = "https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/"
 IAM_REFERENCE_URL = "https://servicereference.us-east-1.amazonaws.com/v1/{service}/{service}.json"
 MANAGED_POLICY_URL = "https://docs.aws.amazon.com/aws-managed-policy/latest/reference/"
+# botocore's partitions.json on the branch its releases are made from, so that a Region it
+# lists in a release is drift by the next check
+PARTITIONS_URL = (
+    "https://raw.githubusercontent.com/boto/botocore/develop/botocore/data/partitions.json"
+)
+PARTITIONS_PATH = "partitions/partitions.json"
+PARTITIONS_FORMAT = "1.1"
+MAX_REGION_REGEX_LENGTH = 256
 
 MANIFEST_NAME = "manifest.json"
 MANIFEST_FORMAT = 1
@@ -106,6 +127,15 @@ TRANSFORMS: dict[str, str] = {
         "default version, creation and last-edit time (UTC, ISO 8601) and the policy document. "
         "Canonical JSON."
     ),
+    "aws-partitions-v1": (
+        "botocore's partitions.json reduced to, for each partition, its id, the codes of the "
+        "Regions it lists that its own regionRegex matches, which leaves out the global "
+        "endpoints such as aws-global, and the dnsSuffix of its outputs, stored as url_suffix "
+        "(what AWS::URLSuffix is in it). The descriptions of the Regions and every other "
+        "output are dropped. Another format version, and a kept code that does not have the "
+        "shape of a Region code (letters, hyphens and a final number), are errors. "
+        "Canonical JSON."
+    ),
     "managed-policy-index-v1": (
         "The names of the AWS managed policies that the managed policy reference lists, split "
         "by whether the document of the default version holds a statement with Effect Deny. "
@@ -138,6 +168,9 @@ _SERVICE_RE = re.compile(r"[a-z0-9-]{1,64}")
 _TAG_RE = re.compile(r"<[^>]*>")
 _CODE_RE = re.compile(r'<code class="code">(.*?)</code>', re.S)
 _TERM_RE = re.compile(r'<dt[^>]*>\s*<span class="term">\s*<code class="code">(.*?)</code>', re.S)
+_PARTITION_RE = re.compile(r"[a-z][a-z0-9-]{0,31}")
+_REGION_CODE_RE = re.compile(r"[a-z]+(?:-[a-z]+)+-[0-9]+")
+_DNS_SUFFIX_RE = re.compile(r"[a-z0-9]+(?:[.-][a-z0-9]+)*")
 _LIST_LINK_RE = re.compile(r'href="\./([A-Za-z0-9+=,.@_-]+)\.html"')
 _JSON_BLOCK_RE = re.compile(r'<code class="json\s*">(.*?)</code>', re.S)
 _ARN_RE = re.compile(r'<code class="code">(arn:aws:iam::aws:policy/[A-Za-z0-9+=,.@_/-]+)</code>')
@@ -304,6 +337,9 @@ def check_url(url: str) -> str:
     if host not in ALLOWED_HOSTS:
         allowed = ", ".join(sorted(ALLOWED_HOSTS))
         raise DisallowedUrlError(f"refusing {url!r}: host {host!r} is not one of {allowed}")
+    paths = ALLOWED_PATHS.get(host)
+    if paths is not None and (parts.path not in paths or parts.query or parts.fragment):
+        raise DisallowedUrlError(f"refusing {url!r}: only {', '.join(sorted(paths))} on {host}")
     return url
 
 
@@ -775,12 +811,89 @@ def _build_managed_policies(fetch: Fetch, plan: Plan) -> list[StoredFile]:
     return files
 
 
+def reduce_partitions(raw: bytes, what: str) -> dict[str, Any]:
+    """botocore's ``partitions.json`` reduced to what the analysis reads (``aws-partitions-v1``).
+
+    For each partition its id, the codes of the Regions it lists that its own
+    ``regionRegex`` matches, which leaves out the global endpoints such as ``aws-global``,
+    and the ``dnsSuffix`` of its ``outputs``. A file of another format version, a
+    partition without these, and a kept code that does not have the shape of a Region
+    code (letters, hyphens, and a number at the end, which the analysis relies on) are
+    errors, so that a change of form is reported and never read as fewer Regions.
+    """
+    data = _load_json_object(raw, what)
+    if data.get("version") != PARTITIONS_FORMAT:
+        raise RefreshError(
+            f"{what}: format version {data.get('version')!r}, this script reads "
+            f"{PARTITIONS_FORMAT!r}"
+        )
+    items = data.get("partitions")
+    if not isinstance(items, list) or not items:
+        raise RefreshError(f"{what}: no list of partitions")
+    reduced: dict[str, Any] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            raise RefreshError(f"{what}: a partition is not an object")
+        partition = item.get("id")
+        if not isinstance(partition, str) or not _PARTITION_RE.fullmatch(partition):
+            raise RefreshError(f"{what}: unexpected partition id {partition!r}")
+        if partition in reduced:
+            raise RefreshError(f"{what}: partition {partition} is listed twice")
+        regex, regions, outputs = item.get("regionRegex"), item.get("regions"), item.get("outputs")
+        if not isinstance(regex, str) or len(regex) > MAX_REGION_REGEX_LENGTH:
+            raise RefreshError(f"{what}: partition {partition} has no regionRegex")
+        try:
+            pattern = re.compile(regex)
+        except re.error as exc:
+            raise RefreshError(
+                f"{what}: the regionRegex of {partition} is not one ({exc})"
+            ) from exc
+        if not isinstance(regions, dict) or not isinstance(outputs, dict):
+            raise RefreshError(f"{what}: partition {partition} has no regions or outputs")
+        suffix = outputs.get("dnsSuffix")
+        if not isinstance(suffix, str) or not _DNS_SUFFIX_RE.fullmatch(suffix):
+            raise RefreshError(f"{what}: unexpected dnsSuffix {suffix!r} of {partition}")
+        codes = sorted(
+            code for code in regions if isinstance(code, str) and pattern.fullmatch(code)
+        )
+        if not codes:
+            raise RefreshError(f"{what}: partition {partition} lists no Region")
+        for code in codes:
+            if not _REGION_CODE_RE.fullmatch(code):
+                raise RefreshError(
+                    f"{what}: {code!r} of {partition} does not have the shape of a Region code"
+                )
+        reduced[partition] = {"regions": codes, "url_suffix": suffix}
+    if "aws" not in reduced:
+        raise RefreshError(f"{what}: no partition aws")
+    return reduced
+
+
+def _build_partitions(fetch: Fetch) -> list[StoredFile]:
+    raw = fetch(PARTITIONS_URL)
+    return [
+        StoredFile(
+            path=PARTITIONS_PATH,
+            data=canonical_json(reduce_partitions(raw, PARTITIONS_URL)),
+            kind="aws-partitions",
+            describes=(
+                "The AWS partitions, the codes of the Regions each lists and its URL suffix, as "
+                "botocore's partitions.json lists them"
+            ),
+            source_url=PARTITIONS_URL,
+            transform="aws-partitions-v1",
+            upstream_sha256=sha256_hex(raw),
+        )
+    ]
+
+
 def build_snapshot(fetch: Fetch, plan: Plan = DEFAULT_PLAN) -> list[StoredFile]:
     """Download everything in ``plan`` and return the files to store, sorted by path."""
     files = [
         *_build_cloudformation(fetch, plan),
         *_build_iam(fetch, plan),
         *_build_managed_policies(fetch, plan),
+        *_build_partitions(fetch),
     ]
     files.sort(key=lambda stored: stored.path)
     paths = [stored.path for stored in files]
@@ -796,6 +909,7 @@ def build_manifest(files: Sequence[StoredFile], retrieved: str) -> bytes:
         "generated_by": GENERATOR,
         "retrieved": retrieved,
         "allowed_hosts": sorted(ALLOWED_HOSTS),
+        "allowed_paths": {host: sorted(paths) for host, paths in sorted(ALLOWED_PATHS.items())},
         "transforms": {name: TRANSFORMS[name] for name in used},
         "total_bytes": sum(len(stored.data) for stored in files),
         "files": [stored.entry(retrieved) for stored in files],

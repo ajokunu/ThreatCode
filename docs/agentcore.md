@@ -43,6 +43,7 @@ The mapping is a table in `src/threatcode/agentcore/model.py`, and the facts der
 The roles come from the IAM resources in the same file: inline policies, `AWS::IAM::Policy` and `aws_iam_role_policy` resources, attachments, managed policy ARNs, trust policies and permissions boundaries.
 ThreatCode ships a snapshot of AWS documentation under `src/threatcode/agentcore/data` for the actions and the managed policies it needs, so a scan works offline.
 The snapshot was retrieved on 2026-11-22.
+It also holds the AWS partitions with the codes of their Regions, as botocore's `partitions.json` lists them, which tell a Region code from a name.
 The policy documents of 37 AWS managed policies are included.
 A managed policy is found by its ARN, written with a literal partition or with the `AWS::Partition` pseudo parameter in an `Fn::Join` or an `Fn::Sub`, which is how CDK writes it.
 Any other managed policy, and any customer managed policy that lives outside the file, is listed as not evaluated for that role.
@@ -228,11 +229,12 @@ An id or ARN the input does not state rivals nothing.
 An unknown name rivals a match by id only where the kind's vendored name pattern admits the value, and it never rivals a match by ARN.
 The second is the container URI in the property that states the agent's artifact (`AgentRuntimeArtifact` of a runtime, `EnvironmentArtifact` of a harness, and their Terraform blocks).
 It names the repository it pulls from: the repository part of `<account>.dkr.ecr.<region>.<suffix>/<repository>`, with a tag or a digest after it, is exactly the repository's name, with the same account and Region wherever both sides state them, and no other repository could have that name in the sense above.
+The host and the repository part decide, so a tag or a digest that the input does not state, such as a parameter, changes nothing.
 A repository part longer than 2048 characters names no repository.
 That repository may be a resource of the input or one that a grant names by a literal ARN, such as the CDK assets repository.
 A pseudo parameter equals only the same pseudo parameter.
 No other property counts, whatever its name: not a tag or an environment variable called `ContainerUri`, not a description, a setting, an enum value, the Region of a plan, a policy document or the agent's own name.
-Never by a substring or a prefix, and never from a value with a part the input does not state, except a value that is the same template parameter, pseudo parameter or attribute reference as the resource's name: that is the same text for certain and names the resource under the same rule.
+Never by a substring or a prefix, and never from a value with a part the input does not state, except a container URI of which only the tag or the digest is not stated, and a value that is the same template parameter, pseudo parameter or attribute reference as the resource's name: that is the same text for certain and names the resource under the same rule.
 A Terraform plan records what an expression refers to, not its text, so in a plan no such value names anything.
 Never either when another resource of the kind states the same text or could have it.
 This holds for every kind: no recorded fact says that two resources of a kind cannot share a name, so a second bucket whose name is a parameter keeps a value from naming the first.
@@ -240,13 +242,28 @@ Where a value of the agent equals the name, id or ARN of a resource and another 
 The resource is then not taken as the agent's own, and what the agent can do to it is reported at conditional certainty at most, under a `not_own` assumption (see [Certainty](#certainty)).
 Every other resource of the kind that could carry that text is not known to be the agent's own either: what the agent can do to it is conditional at most, under a `not_own` assumption that names the value and the resource it matched.
 The assumption says which environment variable or container URI holds which identifier of the resource and which other resource could carry the same text, and the finding says that the agent reaches a resource that "may not be its own".
-The same holds, in a snapshot of a deployed account, where a part of the agent's configuration that could have named a resource was not collected: its environment variables as a whole, the value of one of them, or its container URI.
+Where no resource of a kind states the text of a literal value at all, a resource of that kind whose name the input does not state (a parameter, `${AWS::StackName}`, a value known only after apply, or no name, which AWS then makes) and could be that text is not known to be the agent's own either.
+What the agent can do to it is conditional at most, under a `not_own` assumption that names the environment variable or the container URI and why the resource could have that name, never the value itself, which can be a secret.
+Could be is the rule for a rival: the kind's vendored name pattern admits the value and the known parts of the name allow it; the resource's id and ARN, which the input does not state either, are not compared.
+A value the pattern refuses, such as `alpha-one` for a memory, and a name whose known parts cannot be the value leave the resource not its own for certain.
+No form of a name CloudFormation or Terraform makes is used, so such a name could be any name the pattern admits.
+The same holds the other way round, for a value of the agent that the input does not state: a template parameter, a value imported with `Fn::ImportValue`, a value a plan knows only after apply with no reference, or one built by `Fn::Sub`, `Fn::Join` or `Fn::If` with such a part or from pseudo parameters.
+So it does for the whole map of environment variables where a plan knows it only after apply and the configuration sets it: any variable of it could hold any value.
+A map that a plan knows only after apply and the configuration does not set is the provider's default and names nothing.
+A resource whose name, stated or not, could be such a value, where the kind's name pattern admits what is known of it, or whose stated id or ARN could be it, is not known to be the agent's own: what the agent can do to it is conditional at most, under a `not_own` assumption that names the variable, the map or the container URI and what of it is not stated, never what it holds.
+Here `AWS::Region`, `AWS::AccountId`, `AWS::Partition` and `AWS::URLSuffix` count as what they can be (a Region code, twelve digits, a partition, a URL suffix); `AWS::StackName` and `AWS::StackId` could be any text.
+An environment value bears on the resources of the input only, and a container URI on repositories only, those of the input and those a grant names by a literal ARN, through its repository part, which is compared with their names.
+A value that is a reference, with no part beside it that could be any text, and a value that names a resource decide as above.
+The scan assumes that a value that is, as a whole, a Region code of the partition the input is deployed to (of any partition where the input does not settle it), `${AWS::Region}` or `${AWS::AccountId}` is a Region or an account, which names no resource and leaves nothing undetermined, where no resource of the input states that value, as text or as the same pseudo parameter.
+Where a resource does, the value is compared as any other: it names that resource under the rules above, and leaves undetermined what any other value would.
+The Region codes are those that botocore's `partitions.json` lists for each partition, vendored with the data; a monthly job reports a Region that botocore adds.
+In a snapshot of a deployed account, a resource is not known to be the agent's own either where a part of the agent's configuration that could have named it was not collected: its environment variables as a whole, the value of one of them, or its container URI.
 Environment variables that were not collected as a whole could have named any resource of a kind a value can name in a snapshot: a memory, a code interpreter, a browser, a policy engine or policy, a workload identity, a credential provider, a secret, a repository, a bucket, a table or a Lambda function.
 A container URI that was not collected could have named any repository.
 A value that the collector withheld equals none of the names, ids and ARNs it collected, so it cannot name a resource all of whose identifiers it collected.
 It could name a resource of those kinds whose name, id or ARN the snapshot does not hold, and one the snapshot does not hold at all, which a grant names by its ARN.
 What the agent can do to such a resource is conditional at most, under a `not_own` assumption that says what was not collected, so that whether the resource is the agent's own cannot be told.
-A value that is unknown for another reason, such as a parameter of a template or a value a plan computes at apply, changes nothing here.
+A value that is unknown for another reason, such as a parameter of a template or a value a plan computes at apply, is one the input does not state, as above.
 A resource that another value names, or that the agent's properties refer to, is its own whatever a different value leaves open.
 The row of the blast radius says which literal made a target the agent's own: `own_named_by` in the JSON lists the environment variable by its name or the container URI, and the Markdown report says it beside "own resource".
 Where the value of the variable is the target's id or its ARN and not its name, the item also has `holds` set to `id` or `arn`, and the Markdown report says, for example, "named by environment variable `MEMORY_ID`, which holds its id".
@@ -313,7 +330,7 @@ The kinds are:
 - `gate`: a configuration setting that the input does not show, such as the inbound authentication of a gateway.
 - `open_question`: a point that no source settles, such as whether the service authorizes a scoped grant of an action that lists no resource type.
 - `gateway_tool`: the role of an open gateway is reached through the tools the gateway offers, so what it reaches is an upper bound.
-- `not_own`: whose resource the target is cannot be told, so it is taken not to be the agent's own: a value of the agent equals an identifier of the target and another resource could carry the same text, or a part of the agent's configuration that could have named the target (its environment variables, one of their values, its container URI) was not collected in a snapshot.
+- `not_own`: whose resource the target is cannot be told, so it is taken not to be the agent's own: a value of the agent equals an identifier of the target and another resource could carry the same text, the target's name, which the input does not state, could be a literal value of the agent that no resource of its kind states, an identifier of the target could be a value of the agent that the input does not state, or a part of the agent's configuration that could have named the target (its environment variables, one of their values, its container URI) was not collected in a snapshot.
 
 A Deny that cannot be decided makes a definite answer conditional.
 A resource that the template creates only under a `Condition` makes the hops into it conditional.
@@ -407,7 +424,7 @@ A block has the entry and its kind, the roles it can act with, and a row of reac
 A row whose target is the agent's own only because a literal value names it has the key `own_named_by`, which lists the environment variable by its name or says that the container URI named it, and the Markdown report says the same beside "own resource"; the key is written only then.
 An item for a variable whose value is the target's id or its ARN has `holds` set to `id` or `arn`; an item for a value that is the target's name has no `holds`, so a row of an input that names its targets by name reads as before.
 A row of a target whose owner cannot be told, which is therefore taken not to be the agent's own, has the key `own_undetermined`, which holds the sentence of the `not_own` assumption of its path.
-That is so where a value of the agent equals an identifier of the target and another resource could carry the same text, and where a part of the agent's configuration that could have named the target was not collected (see [How to read a path finding](#how-to-read-a-path-finding)).
+That is so where a value of the agent equals an identifier of the target and another resource could carry the same text, where the target's name, which the input does not state, could be a literal value of the agent, where an identifier of the target could be a value of the agent that the input does not state, and where a part of the agent's configuration that could have named the target was not collected (see [How to read a path finding](#how-to-read-a-path-finding)).
 Such a row is conditional at most, and the Markdown report says the sentence beside the finding of the row.
 The key is written only then, and never on a row of unknown certainty.
 Rows that are not findings are the inventory: they show what the agent can touch, so that a person can see the scope of each agent in one place.
@@ -1024,6 +1041,7 @@ Some come from static analysis in general, and some from what has not been built
 - A value of an environment variable that equals a resource's name, id or ARN is read as naming that resource where no other resource could carry the same text, even when the input means something else by it.
   A stage called `prod` beside a memory called `prod` makes the memory the agent's own, and no path to it is reported.
   The blast radius says why it took the target as the agent's own (`own_named_by`), so such a case can be told apart.
+- A value that is, as a whole, a Region code, `${AWS::Region}` or `${AWS::AccountId}`, and that no resource of the input states, is taken to be a Region or an account, so it leaves nothing undetermined, even beside a resource whose name AWS makes and that could have been given that text.
 - A resource of the same kind whose name is unknown, or that has no name, keeps a literal value from naming a resource of that kind by its name, and by its id where the kind's vendored name pattern admits the value, because it could have the same name; it never keeps one from naming a resource by its ARN.
   The target is then not taken as the agent's own, and a grant that is not confined to it is reported, at conditional certainty at most, under a `not_own` assumption.
 - A role that may create a role and then pass it is not followed: an update counts with `iam:PassRole` that the role holds, never with one it could give itself by creating a role first.

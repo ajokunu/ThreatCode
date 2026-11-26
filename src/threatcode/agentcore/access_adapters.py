@@ -102,8 +102,10 @@ __all__ = [
     "configured_unstated",
     "container_unstated",
     "form_could_be_name",
-    "may_name_a_resource",
-    "names_nothing",
+    "ANY_VALUE",
+    "StatedValues",
+    "environment_unstated",
+    "taken_to_be_a_region",
     "pseudo_name",
     "unstated_part",
     "unstated_value",
@@ -1984,28 +1986,52 @@ def can_name_a_resource(text: str) -> bool:
     return text.strip().lower() not in NEVER_A_NAME
 
 
-def may_name_a_resource(text: str, deployment: Deployment) -> bool:
-    """Whether a literal value of an entry may be the name, id or ARN of a resource of the
-    input: ``can_name_a_resource``, and not, as a whole, a Region code of the partition
-    the input is deployed to, which is taken to be a Region (``Deployment.is_region``):
-    ``us-east-1`` names nothing, and ``us-east-1-data`` may."""
-    return can_name_a_resource(text) and not deployment.is_region(text)
+class StatedValues(Protocol):
+    """What the resources of an input state, as the Region rule asks it
+    (``access.StatedNames``)."""
+
+    @property
+    def deployment(self) -> Deployment:
+        """Where the input is deployed (``access_regions.Deployment``)."""
+        ...
+
+    def states_text(self, text: str) -> bool:
+        """Whether a resource of the input states ``text`` as its name, id or ARN."""
+        ...
+
+    def states_form(self, form: PolicyValue) -> bool:
+        """Whether the name of a resource of the input has the form of a value whose text
+        the input does not state (``reference_form``)."""
+        ...
 
 
-# The two pseudo parameters whose value, as a whole, names no resource: a Region code
-# (``may_name_a_resource``) and an account id, twelve digits, which is a number
-_NAMING_NOTHING: Final = frozenset({"AWS::AccountId", "AWS::Region"})
+def taken_to_be_a_region(text: str, stated: StatedValues) -> bool:
+    """The Region rule for a literal value of an entry: whether it is taken to be a Region,
+    and so to name nothing and leave no resource of undetermined owner.
+
+    It is where the value is, as a whole, a Region code of the partition the input is
+    deployed to (``Deployment.is_region``) and no resource of the input states that
+    text as its name, id or ARN. The rule only removes doubt, never a match: a value
+    that a resource states is compared as any other (``access.StatedNames.matched_with``,
+    which never asks this), and names that resource where nothing rivals it. So
+    ``us-east-1`` beside a bucket whose name AWS makes is taken to be the Region, beside
+    a bucket named ``us-east-1`` it names that bucket, and ``us-east-1-data`` is never
+    taken to be one.
+    """
+    return stated.deployment.is_region(text) and not stated.states_text(text)
 
 
-def names_nothing(value: ir.Value | None) -> bool:
-    """Whether a value of an entry is, as a whole, one pseudo parameter whose text names no
-    resource: ``AWS::Region``, which is a Region code, or ``AWS::AccountId``, which is
-    an account id."""
+# The two pseudo parameters whose value, as a whole, is taken to name nothing where no
+# resource's name is the same pseudo parameter: a Region code and an account id
+_REGION_OR_ACCOUNT: Final = frozenset({"AWS::AccountId", "AWS::Region"})
+
+
+def _whole_region_or_account(value: ir.Scalar) -> bool:
+    """Whether a value is, as a whole, ``${AWS::Region}`` or ``${AWS::AccountId}``."""
     return (
-        isinstance(value, ir.Scalar)
-        and len(value.segments) == 1
+        len(value.segments) == 1
         and isinstance(value.segments[0], ir.PseudoParameter)
-        and value.segments[0].name in _NAMING_NOTHING
+        and value.segments[0].name in _REGION_OR_ACCOUNT
     )
 
 
@@ -2058,7 +2084,9 @@ def configured_forms(node: InfraNode, graph: InfraGraph) -> Mapping[PolicyValue,
 
     The same map as ``configured_texts`` reads, at its exact path, and nothing else; a
     map that is not known as a whole holds no value. ``${AWS::Region}`` and
-    ``${AWS::AccountId}`` as a whole name nothing (``names_nothing``).
+    ``${AWS::AccountId}`` have a form as any pseudo parameter has: the value names a
+    resource whose name is the same pseudo parameter, and only the doubt it leaves is
+    the Region rule's (``unstated_value``).
     """
     where = _entry_configuration(node, graph)
     if where is None:
@@ -2068,15 +2096,13 @@ def configured_forms(node: InfraNode, graph: InfraGraph) -> Mapping[PolicyValue,
         return MappingProxyType({})
     found: dict[PolicyValue, list[str]] = {}
     for key, value in variables.entries:
-        form = None if names_nothing(value) else reference_form(value, graph)
+        form = reference_form(value, graph)
         if form is not None:
             found.setdefault(form, []).append(key)
     return MappingProxyType({form: tuple(sorted(keys)) for form, keys in found.items()})
 
 
-def configured_texts(
-    node: InfraNode, graph: InfraGraph, deployment: Deployment
-) -> Mapping[str, tuple[str, ...]]:
+def configured_texts(node: InfraNode, graph: InfraGraph) -> Mapping[str, tuple[str, ...]]:
     """The literal values of a node's environment variables, each with the variables
     that hold it (sorted).
 
@@ -2084,9 +2110,10 @@ def configured_texts(
     (``ENTRY_CONFIGURATION``), counts: no other property of the entry, whatever its
     name, and nothing outside its properties. Of that map, a value counts only where
     the input states all of it as text (not a parameter, a reference, a value computed
-    at plan time, or an option of ``Fn::If``), and only where it may be a name
-    (``may_name_a_resource``: not a Region code of ``deployment``). A map that is not
-    known as a whole holds no value.
+    at plan time, or an option of ``Fn::If``), and only where it can be a name
+    (``can_name_a_resource``). A Region code counts as any other text here: what it
+    names is compared, and only the doubt it leaves is the Region rule's
+    (``taken_to_be_a_region``). A map that is not known as a whole holds no value.
     """
     where = _entry_configuration(node, graph)
     if where is None:
@@ -2097,7 +2124,7 @@ def configured_texts(
     found: dict[str, list[str]] = {}
     for key, value in variables.entries:
         text = value.text if isinstance(value, ir.Scalar) else None
-        if text is not None and may_name_a_resource(text, deployment):
+        if text is not None and can_name_a_resource(text):
             found.setdefault(text, []).append(key)
     return MappingProxyType({text: tuple(sorted(keys)) for text, keys in found.items()})
 
@@ -2210,43 +2237,53 @@ def _why_unstated(segments: Sequence[ir.Segment]) -> str:
     return "which the input does not state"  # pragma: no cover - only called on such a value
 
 
-def _unstated_scalar(value: ir.Scalar, graph: InfraGraph) -> UnstatedValue | None:
+def _unstated_scalar(
+    value: ir.Scalar, graph: InfraGraph, stated: StatedValues
+) -> UnstatedValue | None:
     """A scalar of an entry the input does not state (``unstated_value``); None for one it
-    states, one that names nothing, and one a reference settles or that is left, which
-    includes one a snapshot did not collect (``access.UnreadConfiguration``)."""
+    states, one taken to name nothing, and one a reference settles or that is left,
+    which includes one a snapshot did not collect (``access.UnreadConfiguration``)."""
     segments = value.segments
-    if value.text is not None or names_nothing(value):
+    if value.text is not None:
         return None
     unstated = any(unstated_part(segment) for segment in segments)
     if not unstated and any(_settled_or_left(segment) for segment in segments):
         # Text, pseudo parameters of a known form and a reference or a part left
         return None
     form = iam_roles.policy_value(value, graph, ValuePosition.OTHER).value
+    if _whole_region_or_account(value) and not stated.states_form(form):
+        # The Region rule: a Region or an account, where no resource's name is the same
+        # pseudo parameter (which the value then names, ``configured_forms``)
+        return None
     return UnstatedValue((form,), _why_unstated(segments))
 
 
 def unstated_value(
-    value: ir.Value | None, graph: InfraGraph, deployment: Deployment
+    value: ir.Value | None, graph: InfraGraph, stated: StatedValues
 ) -> UnstatedValue | None:
     """The forms of a value of an entry that the input does not state; None for one it
     does, and for one that is left as it was.
 
     A value is unstated where a part of it could be any text (``unstated_part``), or
     where it is built from text and pseudo parameters of a known form alone, at least
-    one of them (``${AWS::AccountId}-data``), which is compared by that form; a value
-    that is, as a whole, ``${AWS::Region}`` or ``${AWS::AccountId}`` names nothing
-    (``names_nothing``). An ``Fn::If`` is unstated where one of its options is, and
-    then has the forms of each of its options that is unstated or is text that may name
-    a resource (``may_name_a_resource``); an option that a reference settles, or that
-    is left, is what it was. A value with a part that a reference settles, or one of
+    one of them (``${AWS::AccountId}-data``), which is compared by that form. A value
+    that is, as a whole, ``${AWS::Region}`` or ``${AWS::AccountId}`` is taken to be a
+    Region or an account and to name nothing where no resource's name is the same
+    pseudo parameter (``StatedValues.states_form``); where one is, the value names it
+    (``configured_forms``) and is compared with every other resource by its known form,
+    as any such value is. An ``Fn::If`` is unstated where one of its options is, and
+    then has the forms of each of its options that is unstated or is text that can name
+    a resource (``can_name_a_resource``) and is not taken to be a Region
+    (``taken_to_be_a_region``); an option that a reference settles, or that is left, is
+    what it was. A value with a part that a reference settles, or one of
     ``LEFT_REASONS``, and no part that could be any text, is left as it was, and so is
     an ``Fn::If`` none of whose options is unstated.
     """
     if isinstance(value, ir.Scalar):
-        return _unstated_scalar(value, graph)
+        return _unstated_scalar(value, graph, stated)
     if not isinstance(value, ir.Choice):
         return None
-    found = [unstated_value(option, graph, deployment) for option in value.options]
+    found = [unstated_value(option, graph, stated) for option in value.options]
     if not any(item is not None for item in found):
         return None
     forms: list[PolicyValue] = []
@@ -2255,7 +2292,11 @@ def unstated_value(
             forms.extend(unstated.forms)
             continue
         text = option.text if isinstance(option, ir.Scalar) else None
-        if text is not None and may_name_a_resource(text, deployment):
+        if (
+            text is not None
+            and can_name_a_resource(text)
+            and not taken_to_be_a_region(text, stated)
+        ):
             forms.append(PolicyValue.known(text))
     return UnstatedValue(
         tuple(dict.fromkeys(forms)), "which is one of several, chosen when the input is deployed"
@@ -2263,14 +2304,14 @@ def unstated_value(
 
 
 def configured_unstated(
-    node: InfraNode, graph: InfraGraph, deployment: Deployment
+    node: InfraNode, graph: InfraGraph, stated: StatedValues
 ) -> Mapping[UnstatedValue, tuple[str, ...]]:
     """The values of a node's environment variables that the input does not state
     (``unstated_value``), each with the variables that hold it (sorted), read from the
     same map as ``configured_texts``.
 
-    A map that is not known as a whole holds no value here either: what it could hold is
-    not a value of a variable, and is left as it was.
+    A map that is not known as a whole holds no value of a variable here: what it could
+    hold as a whole is ``environment_unstated``'s.
     """
     where = _entry_configuration(node, graph)
     variables = node.attribute(where.environment) if where is not None else None
@@ -2278,10 +2319,44 @@ def configured_unstated(
         return MappingProxyType({})
     found: dict[UnstatedValue, list[str]] = {}
     for key, value in variables.entries:
-        unstated = unstated_value(value, graph, deployment)
+        unstated = unstated_value(value, graph, stated)
         if unstated is not None:
             found.setdefault(unstated, []).append(key)
     return MappingProxyType({value: tuple(sorted(keys)) for value, keys in found.items()})
+
+
+ANY_VALUE: Final = PolicyValue((Unresolved(),))
+"""The form of a value that could be any text."""
+
+
+def environment_unstated(node: InfraNode, graph: InfraGraph) -> UnstatedValue | None:
+    """The map of an entry's environment variables, where the input does not state it as a
+    whole; None for every other map.
+
+    The input says which: a Terraform plan knows the map only after apply, and the
+    configuration sets an expression for it (``UnknownReason.EXPRESSION_NOT_IN_PLAN``),
+    so a person set it, and any variable of it could hold any value (``ANY_VALUE``),
+    which each kind's name is compared with as any value the input does not state is.
+    What the plan records that the expression reads settles nothing here: a variable of
+    the map may hold what it reads or anything else, and a node it reads is the entry's
+    own by that reference anyway. A map known only after apply that the configuration
+    does not set (``UnknownReason.COMPUTED``) is the provider's default and names
+    nothing, whatever the type of the entry (a provider plans the unset map of a
+    harness so, and the unset map of a runtime as null). A map a snapshot did not
+    collect is ``access.UnreadConfiguration``'s, and one unknown for any other reason
+    is left as it was.
+    """
+    where = _entry_configuration(node, graph)
+    variables = node.attribute(where.environment) if where is not None else None
+    if not isinstance(variables, ir.Scalar) or len(variables.segments) != 1:
+        return None
+    (segment,) = variables.segments
+    if (
+        not isinstance(segment, ir.Unknown)
+        or segment.reason is not ir.UnknownReason.EXPRESSION_NOT_IN_PLAN
+    ):
+        return None
+    return UnstatedValue((ANY_VALUE,), f"which is not known ({segment.explanation})")
 
 
 def _known_text(form: PolicyValue) -> str:
