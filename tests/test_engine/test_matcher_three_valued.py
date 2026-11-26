@@ -37,7 +37,7 @@ from threatcode.ir.values import (
     Value,
 )
 from threatcode.parsers import detect_and_parse
-from threatcode.parsers.agentcore_snapshot import FORMAT_TYPE, no_plan_reasons
+from threatcode.parsers.agentcore_snapshot import read_as_snapshot
 from threatcode.parsers.terraform_plan import TerraformPlanParser
 
 NOT_COLLECTED = Scalar((Unknown(UnknownReason.NOT_COLLECTED, "a test value not collected"),))
@@ -464,8 +464,7 @@ def _findings(plan: Json) -> set[tuple[str, str]]:
     """The findings of every builtin rule on the plan, read as the snapshot parser reads
     the converter's plan: every unknown value of it not collected."""
     parsed = TerraformPlanParser().parse(copy.deepcopy(plan))
-    no_plan_reasons(parsed)
-    parsed.format_type = FORMAT_TYPE
+    read_as_snapshot(parsed, ())
     graph = InfraGraph.from_parsed(parsed)
     return {
         (rule.id, address)
@@ -620,3 +619,106 @@ def _raw_at(data: object, parts: tuple[str, ...]) -> object:
         else:
             return None
     return data
+
+
+# -- A derived fact is decided by its own value (review V4a, L-1) ----------------------------
+#
+# Every node of a snapshot is open: an attribute the converter does not write reads as not
+# collected. A fact under ``_tc`` is no attribute: it is kept in the raw properties with its
+# own value, and a condition on it is decided by that value, never by the open rest.
+
+
+def _snapshot_node(facts: dict[str, object]) -> InfraNode:
+    """A node as the snapshot parser leaves one: resolved properties open, every key they do
+    not list not collected, ``policy`` written as null, the facts in the raw properties."""
+    from threatcode.ir._build import Complete, opened_map
+
+    resolved = opened_map(
+        MapValue((("name", _value("tools")),)),
+        "aws_bedrockagentcore_gateway.t",
+        UnknownReason.NOT_COLLECTED,
+        "not written",
+        ("policy",),
+        Complete.PLANNED,
+    )
+    return InfraNode(
+        id="aws_bedrockagentcore_gateway.t",
+        resource_type="aws_bedrockagentcore_gateway",
+        name="t",
+        category=NodeCategory.NETWORK,
+        trust_zone=TrustZone.PRIVATE,
+        properties={"name": "tools", "policy": None, "_tc": facts},
+        resolved=resolved,
+    )
+
+
+FACT_CHECKS: tuple[tuple[str, dict[str, Any], dict[str, object], dict[str, object]], ...] = (
+    # (name, condition, facts that make it true, facts that make it false)
+    (
+        "equals",
+        {"_tc.inbound_auth": {"equals": "none"}},
+        {"inbound_auth": "none"},
+        {"inbound_auth": "jwt"},
+    ),
+    (
+        "direct_equality",
+        {"_tc.inbound_auth": "none"},
+        {"inbound_auth": "none"},
+        {"inbound_auth": "unknown"},
+    ),
+    ("exists", {"_tc.inbound_auth": {"exists": True}}, {"inbound_auth": "none"}, {}),
+    ("not_exists", {"_tc.inbound_auth": {"not_exists": True}}, {}, {"inbound_auth": "none"}),
+    ("whole_facts", {"_tc": {"is_empty": False}}, {"kind": "gateway"}, {}),
+    (
+        "two_facts",
+        {"_tc.kind": {"equals": "gateway"}, "_tc.uses_customer_managed_key": {"equals": False}},
+        {"kind": "gateway", "uses_customer_managed_key": False},
+        {"kind": "gateway", "uses_customer_managed_key": "unknown"},
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("condition", "true", "false"),
+    [row[1:] for row in FACT_CHECKS],
+    ids=[row[0] for row in FACT_CHECKS],
+)
+def test_a_condition_on_a_fact_is_decided_by_its_own_value_on_an_open_node(
+    condition: dict[str, Any], true: dict[str, object], false: dict[str, object]
+) -> None:
+    for facts, truth in ((true, TRUE), (false, FALSE)):
+        node = _snapshot_node(facts)
+        assert node.holds_not_collected
+        assert _truth(condition, node) == truth, (facts, truth)
+
+
+def test_the_same_condition_on_an_attribute_the_node_does_not_hold_is_undecided() -> None:
+    node = _snapshot_node({"inbound_auth": "none"})
+    for check in ({"equals": "none"}, {"exists": True}, {"not_exists": True}):
+        assert _truth({"inbound_auth": check}, node) == UNDECIDED, check
+    assert _truth({"inbound_auth": "none"}, node) == UNDECIDED
+    # One written as null is known not set
+    assert _truth({"policy": {"not_exists": True}}, node) == TRUE
+    assert _truth({"policy": {"exists": True}}, node) == FALSE
+
+
+def test_a_condition_on_a_fact_can_hold_whatever_is_never_collected() -> None:
+    from threatcode.engine.rules.matcher import can_hold_without
+
+    def every_path(path: str) -> bool:
+        return True
+
+    assert can_hold_without({"_tc.inbound_auth": {"equals": "none"}}, every_path)
+    assert can_hold_without({"not": {"_tc.inbound_auth": {"equals": "none"}}}, every_path)
+    assert not can_hold_without({"inbound_auth": {"equals": "none"}}, every_path)
+
+
+def test_a_builtin_rule_on_facts_fires_on_an_open_snapshot_node() -> None:
+    snapshot = next(path for path in SNAPSHOTS if path.parent.name == "anonymous_gateway")
+    graph = InfraGraph.from_parsed(detect_and_parse(str(snapshot)))
+    node = graph.nodes["aws_bedrockagentcore_gateway.tools_gateway"]
+    assert node.resolved is not None and node.resolved.rest is not None
+    assert node.holds_not_collected
+    (rule,) = [rule for rule in RULES if rule.id == "AGENTCORE_GATEWAY_NO_AUTH"]
+    assert all(key.startswith("_tc.") for key in rule.condition)
+    assert matches_rule(rule, node)

@@ -84,6 +84,7 @@ Two keys appear only when they hold something, so a report without AgentCore age
 
 - `agent_blast_radius`: a list with one block per agent, with its `roles`, its `reach` rows (`capability`, `target`, `certainty`, `role`, `hops`, `own`, `threat_id`), `aggregated` rows for reach past a limit, `truncated`, and `not_evaluable`.
 - `not_evaluable`: what could not be evaluated, as `{"address", "kind", "reason", "reason_class", "detail"}` entries.
+  `kind` is `resource` for a resource, `role` for an IAM role, or `resource_kind` for a kind of resource named in words in `address`, such as `S3 buckets`, of which a snapshot does not hold some settings of every resource.
   `reason_class` is `input_not_analyzed` or `outside_the_input`.
 
 A threat with `"source": "path"` carries a `path` object: `entry`, `target`, `capability`, `certainty` and a list of `hops`, each with `source`, `destination`, `kind` (`assume`, `influence` or `access`), `capability`, `certainty`, the `evidence` statements that allow it and the `assumptions` it rests on.

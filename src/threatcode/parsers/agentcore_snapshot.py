@@ -23,6 +23,12 @@ plan (``threatcode.agentcore.collector.convert``), hands that plan to
   not-collected gap, so the scan ends with code 3. Every other unknown value, one the
   snapshot does not hold by design, gets the same reason (``no_plan_reasons``), so that
   no unknown value of a snapshot carries a plan's reason;
+- opens the resolved properties of every resource (``open_every_map``): an attribute the
+  converter wrote is known, or known not set where AWS answered none
+  (``MapValue.unset``), and every other attribute was not collected, unknown for the
+  reason NOT_COLLECTED, never "not set", so that no rule, a custom one included, reads
+  one the collector does not keep as absent. The derived facts under ``_tc`` are no
+  attribute and are decided by their own value (``engine.rules.matcher``);
 - records under ``metadata["agentcore_snapshot"]`` what was collected: the Region, the
   partition, the collection time and whether account ids were replaced.
 
@@ -40,6 +46,7 @@ from typing import Any, Final
 from threatcode.agentcore.collector.convert import ConvertError, NotCollectedValue, convert
 from threatcode.agentcore.collector.snapshot import SnapshotError, load_snapshot
 from threatcode.exceptions import ParseError
+from threatcode.ir._build import Complete, opened_map
 from threatcode.ir.values import (
     ListValue,
     MapValue,
@@ -76,11 +83,7 @@ class AgentCoreSnapshotParser(BaseParser):
                 f"the AgentCore snapshot cannot be converted ({type(error).__name__})"
             ) from None
         parsed = TerraformPlanParser().parse(converted.plan, source_path=source_path)
-        # A value it cannot place keeps its gap, which is what makes the scan incomplete;
-        # only its wording stays the plan parser's (the tests hold that none is left)
-        mark_not_collected(parsed, converted.not_collected)
-        no_plan_reasons(parsed)
-        parsed.format_type = FORMAT_TYPE
+        read_as_snapshot(parsed, converted.not_collected)
         parsed.gaps.extend(converted.gaps)
         if parsed.gaps:
             parsed.metadata["resolution_gaps"] = [gap.sentence for gap in parsed.gaps]
@@ -93,6 +96,22 @@ class AgentCoreSnapshotParser(BaseParser):
             "complete": snapshot.complete and not converted.gaps,
         }
         return parsed
+
+
+def read_as_snapshot(parsed: ParsedOutput, values: Sequence[NotCollectedValue]) -> None:
+    """Make what the plan parser read of the converter's plan read as a snapshot: the
+    values not collected (``mark_not_collected``), no plan's reason left
+    (``no_plan_reasons``), every resource open beyond what the converter wrote
+    (``open_every_map``) and the format type. The one sequence of these steps, which the
+    parser and the tests that read a plan as a snapshot both run, in this order: the
+    first two relabel what the plan parser made, and the last opens what they leave.
+    """
+    # A value it cannot place keeps its gap, which is what makes the scan incomplete;
+    # only its wording stays the plan parser's (the tests hold that none is left)
+    mark_not_collected(parsed, values)
+    no_plan_reasons(parsed)
+    open_every_map(parsed)
+    parsed.format_type = FORMAT_TYPE
 
 
 PLAN_REASONS: Final = frozenset(
@@ -145,10 +164,57 @@ def _relabel_plan_reasons(value: Value) -> Value:
         rest = _relabel_plan_scalar(value.rest) if value.rest is not None else None
         if isinstance(value, ListValue):
             return ListValue(tuple(_relabel_plan_reasons(item) for item in value.items), rest)
-        return MapValue(
-            tuple((key, _relabel_plan_reasons(item)) for key, item in value.entries), rest
+        return replace(
+            value,
+            entries=tuple((key, _relabel_plan_reasons(item)) for key, item in value.entries),
+            rest=rest,
         )
     return value  # pragma: no cover - a plan holds no Choice
+
+
+NOT_WRITTEN: Final = (
+    "an attribute the snapshot does not hold: the collector does not keep it, so no "
+    "snapshot shows whether it is set"
+)
+"""The detail of what an attribute of a resource that the converter does not write holds
+(``open_every_map``)."""
+
+
+def open_every_map(parsed: ParsedOutput) -> None:
+    """Open the resolved properties of every resource beyond what the converter wrote
+    (review V4a, L-1).
+
+    The converter writes the attributes of its table (``convert.ATTRIBUTES``), each with
+    the value AWS answered, as null where AWS answered none, or marked unknown; a
+    provider's resource has more, and of those the snapshot holds nothing. So an attribute
+    the converter wrote is known, or known not set where the plan states null (the plan
+    parser leaves such a key out, and here it is named in ``MapValue.unset``), and every
+    other attribute was not collected: a key that is neither reads as an unknown part with
+    the reason NOT_COLLECTED, of its own resource and its own key (``MapValue.get``),
+    never as "not set". The matcher then leaves a condition on it undecided, for a
+    builtin rule and a custom one alike (``engine.rules.matcher``).
+
+    The facts under ``_tc`` were derived before (the plan parser runs the normalizer), on
+    attributes the converter writes, and are kept in the raw properties, never in the
+    resolved values: the matcher decides a condition on one by its own value, never by
+    the rest of this mapping. A resource whose resolved properties are open already is
+    left as it is: the plan parser opens one only where the resolution budget ran out on
+    it, and such a resource is listed as not evaluated in full, which makes the scan
+    incomplete, and is matched as a resource of a plan on which the budget ran out is.
+    """
+    for resource in parsed.resources:
+        resolved = resource.resolved
+        if resolved is None or resolved.rest is not None:
+            continue
+        stated_null = (key for key, value in resource.properties.items() if value is None)
+        resource.resolved = opened_map(
+            resolved,
+            resource.address,
+            UnknownReason.NOT_COLLECTED,
+            NOT_WRITTEN,
+            stated_null,
+            Complete.PLANNED,
+        )
 
 
 def not_collected_detail(value: NotCollectedValue) -> str:
@@ -273,5 +339,9 @@ def _relabel(value: Value, detail: str) -> Value:
         rest = _relabel_scalar(value.rest, detail) if value.rest is not None else None
         if isinstance(value, ListValue):
             return ListValue(tuple(_relabel(item, detail) for item in value.items), rest)
-        return MapValue(tuple((key, _relabel(item, detail)) for key, item in value.entries), rest)
+        return replace(
+            value,
+            entries=tuple((key, _relabel(item, detail)) for key, item in value.entries),
+            rest=rest,
+        )
     return value  # pragma: no cover - a plan holds no Choice

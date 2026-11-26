@@ -126,7 +126,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from types import MappingProxyType
 from typing import Any, Final, Protocol, TypeVar, overload
@@ -312,7 +312,7 @@ def resolved_without_facts(resolved: MapValue | None) -> MapValue | None:
     if resolved is None or all(key != TC_KEY for key, _ in resolved.entries):
         return resolved
     kept = tuple((key, value) for key, value in resolved.entries if key != TC_KEY)
-    return MapValue(kept, resolved.rest)
+    return replace(resolved, entries=kept)
 
 
 _ByPath = TypeVar("_ByPath")

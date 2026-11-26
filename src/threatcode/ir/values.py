@@ -18,7 +18,9 @@ A resolved value is a small tree:
 - ``ListValue`` and ``MapValue``: containers. A container can be open: its ``rest`` is
   then an unknown scalar that stands for every key or index it does not list, because
   the input cannot show that those are not set (a transform may add keys, the plan has
-  no unknown marks, the resolution budget ran out). A mapping with no entries and a
+  no unknown marks, the resolution budget ran out, a snapshot holds only what the
+  collector kept). An open mapping can still know of some keys it does not list that
+  they are not set (``MapValue.unset``). A mapping with no entries, no such keys and a
   ``rest`` is a resource that is unknown as a whole;
 - ``Choice``: one of several values, where the input decides at deploy time
   (CloudFormation ``Fn::If``). An option of ``None`` means "the property is not set".
@@ -481,13 +483,35 @@ class MapValue:
     input cannot show that a key it does not list is not set, for the reason the scalar
     gives. A mapping that is open is never known as a whole, while each entry it does
     list keeps its own state.
+
+    ``unset`` names the keys of an open mapping that the input shows are not set, while
+    it cannot show that of any other key it does not list: a snapshot of a deployed
+    account states the attributes the collector kept, a value or "none" for each, and
+    holds nothing of every other attribute (``parsers.agentcore_snapshot``). A key of
+    ``unset`` is not listed and reads as not set; ``rest`` stands for every key that is
+    neither listed nor in ``unset``. A closed mapping has no ``unset``, because every key
+    it does not list is not set already, so that one mapping has one spelling.
     """
 
     entries: tuple[tuple[str, Value], ...] = ()
     rest: Scalar | None = None
+    unset: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        unset = self.unset
+        if not unset:
+            return
+        if self.rest is None:
+            raise ValueError("a closed mapping names no keys as not set: none it omits is set")
+        if not unset.isdisjoint(key for key, _ in self.entries):
+            raise ValueError("a key a mapping lists is not one it names as not set")
 
     def __hash__(self) -> int:
-        return _hash_once(self, (MapValue, self.entries, self.rest))
+        # A mapping that names no key as not set hashes as one without the field, so that
+        # what every other mapping hashes to, and the order it takes in a set, is as it was
+        if not self.unset:
+            return _hash_once(self, (MapValue, self.entries, self.rest))
+        return _hash_once(self, (MapValue, self.entries, self.rest, self.unset))
 
     @functools.cached_property
     def _index(self) -> dict[str, Value]:
@@ -497,10 +521,10 @@ class MapValue:
         """The value at ``key``; for a key that is not listed, what ``rest`` says of it.
 
         For an open mapping that is the unknown part that stands at ``key``: each key
-        that is not listed is an unknown of its own.
+        that is not listed is an unknown of its own. A key of ``unset`` is not set.
         """
         found = self._index.get(key)
-        if found is not None or self.rest is None:
+        if found is not None or self.rest is None or key in self.unset:
             return found
         return _below(self.rest, (key,))
 
@@ -612,7 +636,8 @@ def lookup(value: Value | None, path: str | Sequence[PathPart]) -> Value | None:
     What lies below a leaf that is not known is unknown, not absent: a path that
     continues below such a leaf returns the leaf, with each unknown part of it as the
     part at the rest of the path (``Unknown.below``). A key or an index that an open
-    container does not list returns its ``rest`` in the same way. Below a ``Choice``
+    container does not list returns its ``rest`` in the same way, unless the mapping
+    names the key as not set (``MapValue.unset``): it is None. Below a ``Choice``
     the result is the choice between what each option holds at the rest of the path.
 
     An index into a list is the index once the input is deployed. After a member that a

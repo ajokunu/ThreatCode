@@ -901,9 +901,11 @@ Extended to the limit at the rate measured between 32 and 64 MiB, a scan of a 25
   That entry is of the class of what lies outside the input, so it does not make the scan incomplete, and a snapshot that was collected in full scans with the exit code it had.
 - No rotation setting of a secret, so `SM_NO_ROTATION` and `SM_LONG_ROTATION` decide nothing on a snapshot and are named in the entry for Secrets Manager secrets; a scan of a snapshot never reports `SM_NO_ROTATION`, and its absence says nothing about whether a secret rotates.
 - Nothing behind a service's own actions: what an agent's code, tools or memory contents do is outside the snapshot, as it is outside a template.
-- A custom rule (`--rules`) is undecided on the settings above, as a built-in one is, but on this version not on an attribute that a snapshot does not hold at all, because the collector does not keep it, such as the `tracing_config` of a Lambda function or the `recovery_window_in_days` of a secret.
-  Such an attribute reads as not set, so a custom rule with `not_exists` on it fires on every resource of the kind in a snapshot, which the snapshot does not show, and no entry of what was not evaluated names it.
-  Check a custom rule against the attributes a snapshot holds, listed in `threatcode.agentcore.collector.convert.ATTRIBUTES`, before you scan a snapshot with it.
+- A snapshot holds of each resource the attributes the converter writes, listed in `threatcode.agentcore.collector.convert.ATTRIBUTES`, and nothing else.
+  An attribute it writes is known, or known not set where AWS answered none, as the `kms_key_id` of a secret without a customer managed key is, so `SM_NO_KMS_KEY` fires on it.
+  Every other attribute, such as the `tracing_config` of a Lambda function or the `recovery_window_in_days` of a secret, was not collected, so a condition on it is undecided for a custom rule (`--rules`) as for a built-in one, `exists` and `not_exists` included, and never makes the rule fire.
+  A condition on a derived fact (`_tc`) is decided by the fact's own value, as on a plan.
+  The entries of what was not evaluated name only the settings the built-in rules read, so a custom rule that is silent on a snapshot for this reason is named in none of them; the absence of its finding says nothing about the attribute.
 
 ---
 

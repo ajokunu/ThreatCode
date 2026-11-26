@@ -15,12 +15,14 @@ Three things are made in one place each, so that the rule of resolution (see
   expression would produce is not a literal, and there is no way to make one of it.
 - Unknown parts. An ``Unknown`` is made by the ``Unknowns`` of its resource only, which
   gives each one the occurrence it is: two unknown parts are never equal because they
-  were written the same way.
+  were written the same way. The one other maker is ``opened_map``, whose unknown part
+  takes the serial -1 of its resource, which ``Unknowns`` never gives.
 - What is not set. A value that is not set is ``absent(...)``, and a mapping or list
   that lists everything that is set in it is ``closed_map(...)`` or
   ``closed_list(...)``. Each call names its ``Complete`` proof: why the input
   positively shows that nothing else is set. Every other container is open, with the
-  unknown part that says why.
+  unknown part that says why; an open mapping that still knows some keys it does not
+  list are not set is ``opened_map(...)``, which names its proof for them as well.
 
 ``tests/test_ir/test_build_discipline.py`` reads the source of the parsers and fails
 when one of them makes a ``Literal``, an ``Unknown`` or a closed container in any
@@ -297,10 +299,11 @@ def unreadable_properties(resource: str) -> MapValue:
 def whole_unknown(resolved: MapValue | None) -> Unknown | None:
     """Why a resource is unknown as a whole; None when it is not.
 
-    A resource is unknown as a whole when its resolved properties list nothing and are
-    open: every attribute of it then reads as unknown, for this reason.
+    A resource is unknown as a whole when its resolved properties list nothing, name no
+    key as not set and are open: every attribute of it then reads as unknown, for this
+    reason.
     """
-    if resolved is None or resolved.entries or resolved.rest is None:
+    if resolved is None or resolved.entries or resolved.unset or resolved.rest is None:
         return None
     for segment in resolved.rest.segments:
         if isinstance(segment, Unknown):
@@ -357,6 +360,39 @@ def closed_list(items: Iterable[Value], proof: Complete) -> ListValue:
 def open_map(entries: Iterable[tuple[str, Value]], rest: Scalar) -> MapValue:
     """A mapping in which a key that is not listed is unknown, for the reason ``rest`` gives."""
     return MapValue(tuple(entries), rest)
+
+
+# The serial of the unknown part that ``opened_map`` makes: ``Unknowns`` numbers the parts
+# of a resource from 0, so no part a parser made of the same resource is this one
+_OPENED_SERIAL: Final = -1
+
+
+def opened_map(
+    closed: MapValue,
+    resource: str,
+    reason: UnknownReason,
+    detail: str,
+    unset: Iterable[str],
+    proof: Complete,
+) -> MapValue:
+    """The closed mapping ``closed`` of ``resource`` opened: a key it does not list is
+    unknown, for ``reason`` with ``detail``, except the keys of ``unset``, which ``proof``
+    shows are not set (``MapValue.unset``). A key it lists keeps its value.
+
+    For a parser that reads a closed mapping made from a source that holds only part of
+    what is set: the keys it lists and those of ``unset`` are what the source states, and
+    nothing is known of any other. The unknown part is an occurrence of its own of
+    ``resource``, and each key that is not listed is one of its own below it.
+    """
+    if not isinstance(proof, Complete):
+        raise TypeError("keys that are not set need a Complete proof")
+    if closed.rest is not None:
+        raise ValueError("only a closed mapping is opened")
+    part = Unknown(reason, detail, (), Occurrence(resource, _OPENED_SERIAL))
+    listed = set(closed.keys())
+    return MapValue(
+        closed.entries, Scalar((part,)), frozenset(key for key in unset if key not in listed)
+    )
 
 
 def open_list(items: Iterable[Value], rest: Scalar) -> ListValue:

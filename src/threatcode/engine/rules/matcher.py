@@ -5,8 +5,8 @@ Security: recursion depth is capped to prevent stack overflow from malicious rul
 
 A value that was not collected decides nothing. A node that holds a value unknown for
 the reason ``UnknownReason.NOT_COLLECTED`` (an attribute a read of a deployed account
-did not return, or one the collector never reads that the converter marks unknown,
-``collector.convert.NOT_READ``) is matched in three values: a
+did not return, one the collector never reads, or any attribute a snapshot does not
+hold at all) is matched in three values: a
 condition is undecided when the part of the value it reads is unknown for that reason;
 the combinators combine in the usual three-valued logic (``not`` of undecided is
 undecided, ``all_of`` is false when a part is false and else undecided when a part is,
@@ -14,10 +14,18 @@ undecided, ``all_of`` is false when a part is false and else undecided when a pa
 ``not`` of ``any_of``); and a rule matches only when its condition is true. Every other
 node, and so every value unknown for any other reason, is matched as it always was, on
 its raw properties, in which an unknown attribute is not set (the "known after apply"
-defect of a Terraform plan, the repository's issue #5, is left as it is). An attribute
-the converter of a snapshot does not write at all is not set there, as in any plan: a
-custom rule on one decides on its absence (review V4a, L-1, which needs a mapping that
-is open and still knows the keys the converter wrote as not set).
+defect of a Terraform plan, the repository's issue #5, is left as it is). Every node of a
+snapshot is matched in three values: its resolved properties are open, so that an
+attribute the converter does not write at all reads as not collected, for a builtin
+rule and a custom one alike, and one it wrote as null reads as not set
+(``parsers.agentcore_snapshot.open_every_map``, ``MapValue.unset``).
+
+A derived fact is no value of the input. A key under ``_tc`` (``RESERVED_KEY``) names a
+fact the normalizer or the role pass worked out, kept in the raw properties with its own
+value, which is ``unknown`` where the input does not decide it; a condition on it is
+decided by that value alone and never by what the resolved properties hold or do not
+hold (``_resolved_at``, the one place the three-valued matcher reads them), so that the
+open properties of a snapshot leave no condition on a fact undecided.
 
 What an operator reads (``_PRESENCE``): ``exists`` and ``not_exists`` read whether the
 value is set, so a list or a mapping that is there exists, whatever one of its members
@@ -37,6 +45,7 @@ from collections.abc import Callable
 from enum import Enum
 from typing import Any, Final
 
+from threatcode.agentcore.model import RESERVED_KEY
 from threatcode.engine.rules.loader import Rule
 from threatcode.ir.nodes import InfraNode, NodeCategory, TrustZone, not_collected_in
 from threatcode.ir.values import (
@@ -255,10 +264,26 @@ def _disjunction(truths: list[_Truth]) -> _Truth:
     return _Truth.UNDECIDED if _Truth.UNDECIDED in truths else _Truth.FALSE
 
 
+def _is_derived_fact(key: object) -> bool:
+    """Whether a key of a condition names a derived fact: ``_tc`` or a path below it."""
+    return isinstance(key, str) and key.split(".", 1)[0] == RESERVED_KEY
+
+
+def _resolved_at(node: InfraNode, key: object) -> Value | None:
+    """The resolved value a condition reads at ``key``; None for a key that is no
+    attribute path and for a derived fact (``_is_derived_fact``), which is decided by its
+    own value in the raw properties. The one place the three-valued matcher reads the
+    resolved properties, so that no fact is ever undecided because of what they hold, or
+    do not hold."""
+    if not isinstance(key, str) or _is_derived_fact(key):
+        return None
+    return node.attribute(key)
+
+
 def _not_collected_at(node: InfraNode, key: object) -> bool:
     """Whether the value a condition reads at ``key`` was not collected, as a whole or
     in a part of it."""
-    return isinstance(key, str) and not_collected_in(node.attribute(key))
+    return not_collected_in(_resolved_at(node, key))
 
 
 # The operators that read whether a value is set, and nothing of the value
@@ -275,9 +300,9 @@ def _presence_not_collected(node: InfraNode, key: object) -> bool:
     mapping the resolved values do; where they do not hold one that the resolved values
     say is there, the raw answer would be wrong, and it is not known either. A leaf
     unknown for another reason is read as before, as not set (issue #5)."""
-    if not isinstance(key, str):
+    resolved = _resolved_at(node, key)
+    if not isinstance(key, str) or resolved is None:
         return False
-    resolved = node.attribute(key)
     if isinstance(resolved, (ListValue, MapValue)) and _resolve_path(node.properties, key) is None:
         return True
     pending: list[Value | None] = [resolved]
@@ -436,7 +461,7 @@ def _property_possible(
         if isinstance(check, dict) and check and isinstance(key, str):
             for op, expected in check.items():
                 paths = [*read, expected] if op == "property_path" else read
-                if any(isinstance(path, str) and never(path) for path in paths):
+                if any(_never_collected(path, never) for path in paths):
                     parts.append((False, False))
                 elif op not in _CHECK_OPERATORS or (
                     op == "matches_any" and not isinstance(expected, list)
@@ -444,11 +469,17 @@ def _property_possible(
                     parts.append((False, True))
                 else:
                     parts.append((True, True))
-        elif any(never(path) for path in read):
+        elif any(_never_collected(path, never) for path in read):
             parts.append((False, False))
         else:
             parts.append((True, True))
     return all(true for true, _ in parts), any(false for _, false in parts)
+
+
+def _never_collected(path: object, never: Callable[[str], bool]) -> bool:
+    """Whether ``never`` takes a path a check reads; never for a derived fact, which is
+    decided by its own value as ``_resolved_at`` says."""
+    return isinstance(path, str) and not _is_derived_fact(path) and never(path)
 
 
 # Logical operators (depth-limited)

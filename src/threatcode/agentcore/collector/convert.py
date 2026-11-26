@@ -134,8 +134,10 @@ OUTSIDE_THE_SCHEMA: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
 """The attributes of a type that a builtin rule reads and the provider's schema does not
 have, by Terraform type. Each is in ``ATTRIBUTES`` all the same, and so marked unknown:
 an attribute a rule reads is collected or marked as not collected, whether or not a
-schema lists it, so that no rule reads one the snapshot does not hold as not set
-(tests/test_collector/test_rule_attributes.py)."""
+schema lists it (tests/test_collector/test_rule_attributes.py), so that a scan names it
+among the settings a snapshot does not hold (``NOT_READ``). No rule would read it as not
+set without it: every attribute the converter does not write reads as not collected
+(``parsers.agentcore_snapshot.open_every_map``)."""
 
 # The attributes of each type that the converter writes, from the provider's schema as
 # Terraform prints it (the plans of tests/fixtures; the drift tests hold the two
@@ -518,8 +520,11 @@ allowlist returns them or the keep-list drops them: each is unknown in every sna
 design, never stated as not collected, as the rest of what the collector does not keep.
 ``_Converter.plan`` refuses a plan that fills one, and the tests hold the table to what
 the converter writes. A rule that reads one decides nothing on it
-(``engine/rules/matcher.py``), and a scan of a snapshot says so once per kind
-(``SETTINGS_WORDS``, ``access_phase.settings_not_collected``)."""
+(``engine/rules/matcher.py``), as on any attribute the converter does not write at all
+(``parsers.agentcore_snapshot.open_every_map``), so the matcher does not need the table;
+it is what a scan of a snapshot names once per kind, the settings a builtin rule reads
+that the snapshot does not hold (``SETTINGS_WORDS``,
+``access_phase.settings_not_collected``)."""
 
 WITHHELD_BY_DESIGN: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
     {

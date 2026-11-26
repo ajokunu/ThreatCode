@@ -13,10 +13,12 @@ from tests.values_support import (
     unknown,
     unknown_map,
 )
+from threatcode.iam.documents import ways_of
 from threatcode.ir._build import (
     BASE_BUDGET,
     BUDGET_PER_INPUT_VALUE,
     MAX_VALUE_DEPTH,
+    Complete,
     ResolutionBudget,
     Unknowns,
     attribute_value,
@@ -25,6 +27,7 @@ from threatcode.ir._build import (
     count_distinct_values,
     literal_value,
     node_attributes,
+    opened_map,
     scalar,
     size_of,
     strongest,
@@ -53,6 +56,7 @@ from threatcode.ir.values import (
     NodeAttribute,
     NodeKey,
     NodeScope,
+    Occurrence,
     PseudoParameter,
     Scalar,
     Unfollowed,
@@ -575,6 +579,116 @@ class TestOpenContainers:
             assert isinstance(found, Scalar)
             (unknown,) = found.segments
             assert isinstance(unknown, Unknown) and unknown.reason is UnknownReason.BUDGET
+
+
+# -- An open mapping that knows some keys it does not list are not set ----------------------
+
+
+class TestKeysKnownNotSet:
+    """``MapValue.unset``: a snapshot states the attributes the collector read, a value or
+    "none" for each, and holds nothing of any other (review V4a, L-1)."""
+
+    CLOSED = MapValue((("arn", text_scalar("arn:aws:secretsmanager:x")),))
+    OPENED = opened_map(
+        CLOSED,
+        "aws_secretsmanager_secret.s",
+        UnknownReason.NOT_COLLECTED,
+        "not written",
+        ("kms_key_id", "policy"),
+        Complete.PLANNED,
+    )
+
+    def test_a_listed_key_has_its_value_a_key_not_set_none_and_any_other_the_rest(self) -> None:
+        opened = self.OPENED
+        assert opened.unset == frozenset({"kms_key_id", "policy"})
+        assert opened.get("arn") == text_scalar("arn:aws:secretsmanager:x")
+        assert opened.get("kms_key_id") is None and opened.get("policy") is None
+        rest = opened.get("recovery_window_in_days")
+        assert isinstance(rest, Scalar)
+        (part,) = rest.segments
+        assert isinstance(part, Unknown) and part.reason is UnknownReason.NOT_COLLECTED
+        assert part.occurrence == Occurrence(
+            "aws_secretsmanager_secret.s", -1, ("recovery_window_in_days",)
+        )
+
+    def test_lookup_and_state_read_it_the_same_way(self) -> None:
+        opened = self.OPENED
+        assert state_of(lookup(opened, "kms_key_id")) is ValueState.ABSENT
+        assert lookup(opened, "kms_key_id.0.anything") is None
+        assert state_of(lookup(opened, "tracing_config")) is ValueState.UNKNOWN
+        assert state_of(lookup(opened, "tracing_config.0.mode")) is ValueState.UNKNOWN
+        assert state_of(lookup(opened, "arn")) is ValueState.KNOWN
+        # Open, so never known as a whole; and it lists only what is set
+        assert state_of(opened) is ValueState.UNKNOWN
+        assert opened.keys() == ("arn",)
+
+    def test_each_key_it_does_not_hold_is_an_unknown_of_its_own(self) -> None:
+        assert self.OPENED.get("a") != self.OPENED.get("b")
+        other = opened_map(
+            self.CLOSED,
+            "aws_secretsmanager_secret.t",
+            UnknownReason.NOT_COLLECTED,
+            "not written",
+            (),
+            Complete.PLANNED,
+        )
+        assert other.get("a") != self.OPENED.get("a")
+
+    def test_the_keys_not_set_are_part_of_what_the_mapping_is(self) -> None:
+        without = MapValue(self.OPENED.entries, self.OPENED.rest)
+        assert without != self.OPENED
+        assert len({without, self.OPENED}) == 2
+        assert without.get("policy") is not None
+
+    def test_a_mapping_that_names_no_key_not_set_hashes_as_before(self) -> None:
+        # What every plan and template mapping hashes to, and so the order it takes in a
+        # set, is what it was before the field existed
+        for value in (self.CLOSED, MapValue(self.OPENED.entries, self.OPENED.rest)):
+            assert hash(value) == hash((MapValue, value.entries, value.rest))
+        assert hash(self.OPENED) == hash(
+            (MapValue, self.OPENED.entries, self.OPENED.rest, self.OPENED.unset)
+        )
+
+    def test_a_closed_mapping_names_no_key_not_set(self) -> None:
+        with pytest.raises(ValueError, match="closed"):
+            MapValue(self.CLOSED.entries, None, frozenset({"policy"}))
+
+    def test_a_listed_key_is_not_also_not_set(self) -> None:
+        with pytest.raises(ValueError, match="lists"):
+            MapValue(self.CLOSED.entries, self.OPENED.rest, frozenset({"arn"}))
+
+    def test_the_maker_needs_a_proof_and_a_closed_mapping_and_keeps_what_is_listed(
+        self,
+    ) -> None:
+        with pytest.raises(TypeError):
+            opened_map(self.CLOSED, "r", UnknownReason.NOT_COLLECTED, "", (), None)  # type: ignore[arg-type]
+        with pytest.raises(ValueError):
+            opened_map(self.OPENED, "r", UnknownReason.NOT_COLLECTED, "", (), Complete.PLANNED)
+        # A key the mapping lists keeps its value, whatever the keys not set say
+        kept = opened_map(
+            self.CLOSED, "r", UnknownReason.NOT_COLLECTED, "", ("arn", "x"), Complete.PLANNED
+        )
+        assert kept.unset == frozenset({"x"}) and kept.get("arn") == self.CLOSED.get("arn")
+
+    def test_a_mapping_with_keys_not_set_is_not_unknown_as_a_whole(self) -> None:
+        empty = opened_map(
+            MapValue(), "r", UnknownReason.NOT_COLLECTED, "", ("policy",), Complete.PLANNED
+        )
+        assert whole_unknown(empty) is None
+        bare = MapValue((), empty.rest)
+        assert whole_unknown(bare) is not None
+
+    def test_every_way_of_a_choice_keeps_the_keys_not_set(self) -> None:
+        choice = Choice((text_scalar("a"), None), "IsProd")
+        value = MapValue((("mode", choice),), self.OPENED.rest, frozenset({"policy"}))
+        ways = ways_of(value)
+        assert ways is not None and len(ways) == 2
+        for way in ways:
+            assert isinstance(way, MapValue) and way.unset == frozenset({"policy"})
+            assert way.get("policy") is None
+        # The way in which the key is not set leaves it out: on an open mapping that reads
+        # as the rest, unknown, never as "set"
+        assert state_of(lookup(ways[1], "mode")) is ValueState.UNKNOWN
 
 
 # -- A resource that is unknown as a whole ------------------------------------------------------
