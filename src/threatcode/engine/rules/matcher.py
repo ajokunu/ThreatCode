@@ -6,15 +6,24 @@ Security: recursion depth is capped to prevent stack overflow from malicious rul
 A value that was not collected decides nothing. A node that holds a value unknown for
 the reason ``UnknownReason.NOT_COLLECTED`` (an attribute a read of a deployed account
 did not return, or that the collector never reads) is matched in three values: a
-condition on a key whose value is, as a whole or in the part the condition reads,
-unknown for that reason is undecided, whatever its operator; the combinators combine
-in the usual three-valued logic (``not`` of undecided is undecided, ``all_of`` is false
-when a part is false and else undecided when a part is, ``any_of`` true when a part is
-true and else undecided when a part is, ``none_of`` the ``not`` of ``any_of``); and a
-rule matches only when its condition is true. Every other node, and so every value
-unknown for any other reason, is matched as it always was, on its raw properties, in
-which an unknown attribute is not set (the "known after apply" defect of a Terraform
-plan, the repository's issue #5, is left as it is).
+condition is undecided when the part of the value it reads is unknown for that reason;
+the combinators combine in the usual three-valued logic (``not`` of undecided is
+undecided, ``all_of`` is false when a part is false and else undecided when a part is,
+``any_of`` true when a part is true and else undecided when a part is, ``none_of`` the
+``not`` of ``any_of``); and a rule matches only when its condition is true. Every other
+node, and so every value unknown for any other reason, is matched as it always was, on
+its raw properties, in which an unknown attribute is not set (the "known after apply"
+defect of a Terraform plan, the repository's issue #5, is left as it is).
+
+What an operator reads (``_PRESENCE``): ``exists`` and ``not_exists`` read whether the
+value is set, so a list or a mapping that is there exists, whatever one of its members
+is, and they are undecided only where the value itself, or an option of it, was not
+collected; ``property_path`` reads the key's value as a whole and whether the path it
+names is set; every other operator, and a direct equality, reads the whole value, so
+a part of it not collected leaves it undecided. A key that names a member reads that
+member alone: a comparison on one member of a block looks at that member, whatever
+the others are. Each operator of a check is decided on its own, and the check is their
+conjunction.
 """
 
 from __future__ import annotations
@@ -22,11 +31,19 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from enum import Enum
-from typing import Any
+from typing import Any, Final
 
 from threatcode.engine.rules.loader import Rule
 from threatcode.ir.nodes import InfraNode, NodeCategory, TrustZone, not_collected_in
-from threatcode.ir.values import Unknown, UnknownReason
+from threatcode.ir.values import (
+    Choice,
+    ListValue,
+    MapValue,
+    Scalar,
+    Unknown,
+    UnknownReason,
+    Value,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -240,6 +257,45 @@ def _not_collected_at(node: InfraNode, key: object) -> bool:
     return isinstance(key, str) and not_collected_in(node.attribute(key))
 
 
+# The operators that read whether a value is set, and nothing of the value
+_PRESENCE: Final = frozenset({"exists", "not_exists"})
+
+
+def _presence_not_collected(node: InfraNode, key: object) -> bool:
+    """Whether it is not known that the value at ``key`` is set, or that it is not,
+    because it was not collected: a leaf with a part not collected, or a choice of
+    which an option is one. A list or a mapping is there, whatever its members are,
+    and a value that is not set is not there.
+
+    The operator is then decided on the raw properties, which hold every list and
+    mapping the resolved values do; where they do not hold one that the resolved values
+    say is there, the raw answer would be wrong, and it is not known either. A leaf
+    unknown for another reason is read as before, as not set (issue #5)."""
+    if not isinstance(key, str):
+        return False
+    resolved = node.attribute(key)
+    if isinstance(resolved, (ListValue, MapValue)) and _resolve_path(node.properties, key) is None:
+        return True
+    pending: list[Value | None] = [resolved]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, Choice):
+            pending.extend(current.options)
+        elif isinstance(current, Scalar) and not_collected_in(current):
+            return True
+    return False
+
+
+def _operator_undecided(node: InfraNode, key: str, op: str, expected: object) -> bool:
+    """Whether the part of the value that one operator of a check reads was not collected
+    (the module says which part each reads)."""
+    if op in _PRESENCE:
+        return _presence_not_collected(node, key)
+    if op == "property_path":
+        return _not_collected_at(node, key) or _presence_not_collected(node, expected)
+    return _not_collected_at(node, key)
+
+
 def _truth(condition: dict[str, Any], node: InfraNode, depth: int) -> _Truth:
     """``evaluate_condition`` in three values; the same limits, the same operators."""
     if depth > MAX_CONDITION_DEPTH:
@@ -251,14 +307,21 @@ def _truth(condition: dict[str, Any], node: InfraNode, depth: int) -> _Truth:
 
 
 def _property_truth(condition: dict[str, Any], node: InfraNode) -> _Truth:
-    """A flat dict of property conditions (implicit AND), each undecided when the value
-    it reads was not collected: the key's, and the path of ``property_path``."""
+    """A flat dict of property conditions (implicit AND). Each operator of a check is
+    undecided when the part of the value it reads was not collected, and is otherwise
+    decided as ``_evaluate_check_operators`` decides it; a direct equality, and a check
+    with no operator, read the value as a whole."""
     truths: list[_Truth] = []
     for key, check in condition.items():
-        read = [key]
-        if isinstance(check, dict) and "property_path" in check:
-            read.append(check["property_path"])
-        if any(_not_collected_at(node, path) for path in read):
+        if isinstance(check, dict) and check and isinstance(key, str):
+            value = _resolve_path(node.properties, key)
+            truths.extend(
+                _Truth.UNDECIDED
+                if _operator_undecided(node, key, op, expected)
+                else _of(_evaluate_check_operators({op: expected}, value, node.properties, key))
+                for op, expected in check.items()
+            )
+        elif _not_collected_at(node, key):
             truths.append(_Truth.UNDECIDED)
         else:
             truths.append(_of(_evaluate_single(key, check, node)))
@@ -295,6 +358,93 @@ _THREE_VALUED: dict[str, Callable[..., _Truth]] = {
     "none_of": _truth_none_of,
     "not": _truth_not,
 }
+
+
+# -- What a condition can be where some values are never collected ---------------------------
+
+# The operators of a check that ``_evaluate_check_operators`` knows; any other is false
+_CHECK_OPERATORS: Final = frozenset(
+    {
+        "not_exists",
+        "exists",
+        "equals",
+        "not_equals",
+        "contains",
+        "not_contains",
+        "matches_any",
+        "greater_than",
+        "less_than",
+        "is_true",
+        "is_empty",
+        "property_path",
+    }
+)
+
+
+def can_hold_without(condition: dict[str, Any], never: Callable[[str], bool]) -> bool:
+    """Whether a rule's condition can be true on a node on which every value at a path that
+    ``never`` takes is not collected as a whole, whatever every other value is.
+
+    Read as ``_truth`` reads a condition, by the same operators, limits and shapes, with
+    each check that reads such a value undecided and every other check either true or
+    false (``_possible``). A rule whose condition cannot be true there fires on no
+    snapshot that holds none of those values: every way it can fire needs one of them.
+    The answer only ever errs towards true, where one check could be true and another
+    false that no value makes both: such a rule is said to fire on what was collected.
+    """
+    return _possible(condition, never, 0)[0]
+
+
+def _possible(
+    condition: dict[str, Any], never: Callable[[str], bool], depth: int
+) -> tuple[bool, bool]:
+    """Whether ``condition`` can be true and whether it can be false (``can_hold_without``)."""
+    if depth > MAX_CONDITION_DEPTH:
+        return False, True
+    op = _detect_operator(condition)
+    if op is None:
+        return _property_possible(condition, never)
+    part = condition[op]
+    if op == "not":
+        if not isinstance(part, dict):
+            return False, True
+        true, false = _possible(part, never, depth + 1)
+        return false, true
+    if not isinstance(part, list):
+        return False, True
+    parts = [_possible(item, never, depth + 1) for item in part]
+    if op == "all_of":
+        return all(true for true, _ in parts), any(false for _, false in parts)
+    either = any(true for true, _ in parts), all(false for _, false in parts)
+    return either if op == "any_of" else (either[1], either[0])
+
+
+def _property_possible(
+    condition: dict[str, Any], never: Callable[[str], bool]
+) -> tuple[bool, bool]:
+    """``_possible`` of a flat dict of property conditions: their conjunction, each operator
+    of a check undecided where the value it reads is never collected
+    (``_operator_undecided``: a path at or below one such value), false for an operator
+    the matcher does not know, and else either."""
+    parts: list[tuple[bool, bool]] = []
+    for key, check in condition.items():
+        read = [key] if isinstance(key, str) else []
+        if isinstance(check, dict) and check and isinstance(key, str):
+            for op, expected in check.items():
+                paths = [*read, expected] if op == "property_path" else read
+                if any(isinstance(path, str) and never(path) for path in paths):
+                    parts.append((False, False))
+                elif op not in _CHECK_OPERATORS or (
+                    op == "matches_any" and not isinstance(expected, list)
+                ):
+                    parts.append((False, True))
+                else:
+                    parts.append((True, True))
+        elif any(never(path) for path in read):
+            parts.append((False, False))
+        else:
+            parts.append((True, True))
+    return all(true for true, _ in parts), any(false for _, false in parts)
 
 
 # Logical operators (depth-limited)

@@ -22,11 +22,12 @@ import pytest
 from threatcode.agentcore.collector.convert import convert
 from threatcode.agentcore.collector.snapshot import load_snapshot
 from threatcode.engine.hybrid import HybridEngine
-from threatcode.engine.rules.loader import load_builtin_rules
+from threatcode.engine.rules.loader import Rule, load_builtin_rules
 from threatcode.engine.rules.matcher import evaluate_condition, matches_rule
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode, NodeCategory, TrustZone
 from threatcode.ir.values import (
+    Choice,
     ListValue,
     Literal,
     MapValue,
@@ -140,8 +141,9 @@ def test_a_part_not_collected_leaves_the_condition_on_its_whole_undecided() -> N
     part of it is, and when it lies below a value that is."""
     block = ListValue((MapValue((("enabled", NOT_COLLECTED), ("mode", _value("on")))),))
     node = _node({}, {"versioning": block}, elsewhere=False)
-    assert _truth({"versioning": {"not_exists": True}}, node) == UNDECIDED
     assert _truth({"versioning": {"is_empty": True}}, node) == UNDECIDED
+    assert _truth({"versioning": {"contains": {"mode": "on"}}}, node) == UNDECIDED
+    assert _truth({"versioning": [{"mode": "on"}]}, node) == UNDECIDED
     assert _truth({"versioning.0.enabled": {"is_true": True}}, node) == UNDECIDED
     # The known part of the same block is read as it always was
     node.properties["versioning"] = [{"mode": "on"}]
@@ -150,6 +152,152 @@ def test_a_part_not_collected_leaves_the_condition_on_its_whole_undecided() -> N
     assert _truth({"versioning.0.enabled": {"is_true": True}}, whole) == UNDECIDED
     open_list = _node({}, {"rules": ListValue((_value("a"),), NOT_COLLECTED)}, elsewhere=False)
     assert _truth({"rules": {"contains": "b"}}, open_list) == UNDECIDED
+
+
+# -- A condition reads the part of the value it is about ------------------------------------
+
+WITHHELD_MEMBER = MapValue((("variables", MapValue((("PASSWORD", NOT_COLLECTED),))),))
+"""A block that is there, of which one member was withheld: the raw properties hold the
+block without the member, as the snapshot's plan leaves it out."""
+BLOCKS: dict[str, tuple[Value, object]] = {
+    "mapping": (WITHHELD_MEMBER, {"variables": {}}),
+    "list": (ListValue((WITHHELD_MEMBER,)), [{"variables": {}}]),
+    "list_with_a_member_withheld": (ListValue((_value("a"), NOT_COLLECTED)), ["a", None]),
+    "open_list": (ListValue((_value("a"),), NOT_COLLECTED), ["a"]),
+    "open_mapping": (MapValue((("a", _value("b")),), NOT_COLLECTED), {"a": "b"}),
+}
+
+
+def _block_node(block: Value, raw: object) -> InfraNode:
+    node = _node({}, {"environment": block}, elsewhere=False)
+    node.properties["environment"] = raw
+    return node
+
+
+@pytest.mark.parametrize("block", sorted(BLOCKS))
+def test_a_block_that_is_there_exists_whatever_a_member_is(block: str) -> None:
+    node = _block_node(*BLOCKS[block])
+    assert _truth({"environment": {"exists": True}}, node) == TRUE
+    assert _truth({"environment": {"exists": False}}, node) == FALSE
+    assert _truth({"environment": {"not_exists": True}}, node) == FALSE
+    assert _truth({"environment": {"not_exists": False}}, node) == TRUE
+    # The block as the path a check names, which is there; and a path that is not
+    assert _truth({"x": {"property_path": "environment"}}, _with_x(node)) == TRUE
+    assert _truth({"x": {"property_path": "absent"}}, node) == FALSE
+
+
+@pytest.mark.parametrize("block", sorted(BLOCKS))
+def test_an_operator_that_reads_the_whole_block_stays_undecided(block: str) -> None:
+    node = _block_node(*BLOCKS[block])
+    for check in (
+        {"is_empty": True},
+        {"is_empty": False},
+        {"is_true": True},
+        {"contains": "PASSWORD"},
+        {"not_contains": "PASSWORD"},
+        {"equals": BLOCKS[block][1]},
+        {"not_equals": BLOCKS[block][1]},
+        {"exists": True, "is_empty": False},
+        {"no_such_operator": 1},
+    ):
+        assert _truth({"environment": check}, node) == UNDECIDED, check
+    assert _truth({"environment": BLOCKS[block][1]}, node) == UNDECIDED
+
+
+def test_a_check_is_the_conjunction_of_what_each_operator_reads() -> None:
+    """An operator that is false for certain decides a check whatever another leaves open."""
+    node = _block_node(*BLOCKS["mapping"])
+    assert _truth({"environment": {"exists": False, "is_empty": False}}, node) == FALSE
+    assert _truth({"environment": {"not_exists": True, "is_empty": True}}, node) == FALSE
+
+
+def test_whether_a_withheld_value_is_set_is_not_known() -> None:
+    """A leaf not collected, a block not collected as a whole, a member past what an open
+    container lists, and a choice of which an option was not collected."""
+    for value, path in (
+        (NOT_COLLECTED, "environment"),
+        (MapValue((("variables", NOT_COLLECTED),)), "environment.variables"),
+        (WITHHELD_MEMBER, "environment.variables.PASSWORD"),
+        (ListValue((_value("a"),), NOT_COLLECTED), "environment.1"),
+        (MapValue((), NOT_COLLECTED), "environment.anything"),
+        (Choice((_value("a"), NOT_COLLECTED)), "environment"),
+        (NOT_COLLECTED, "environment.0.below"),
+    ):
+        node = _node({}, {"environment": value}, elsewhere=False)
+        for check in ({"exists": True}, {"not_exists": True}):
+            assert _truth({path: check}, node) == UNDECIDED, (value, path, check)
+        assert _truth({"x": {"property_path": path}}, _with_x(node)) == UNDECIDED
+
+
+def _with_x(node: InfraNode) -> InfraNode:
+    node.properties["x"] = "a"
+    node.resolved = MapValue((*(node.resolved or MapValue()).entries, ("x", _value("a"))))
+    return node
+
+
+def test_a_block_the_raw_properties_leave_out_is_not_decided_by_them() -> None:
+    """Presence is decided on the raw properties, which hold every block the resolved
+    values hold (``fix14x``: 295 blocks of the snapshot fixtures, none left out); were one
+    left out, it is not known, never "not set"."""
+    node = _block_node(WITHHELD_MEMBER, None)
+    del node.properties["environment"]
+    for check in ({"exists": True}, {"not_exists": True}):
+        assert _truth({"environment": check}, node) == UNDECIDED
+    assert _truth({"x": {"property_path": "environment"}}, _with_x(node)) == UNDECIDED
+
+
+def test_a_comparison_on_one_member_looks_at_that_member() -> None:
+    block = MapValue(
+        (("variables", MapValue((("MODE", _value("on")), ("PASSWORD", NOT_COLLECTED)))),)
+    )
+    node = _block_node(block, {"variables": {"MODE": "on"}})
+    assert _truth({"environment.variables.MODE": {"equals": "on"}}, node) == TRUE
+    assert _truth({"environment.variables.MODE": {"equals": "off"}}, node) == FALSE
+    assert _truth({"environment.variables.MODE": "on"}, node) == TRUE
+    assert _truth({"environment.variables.MODE": {"exists": True}}, node) == TRUE
+    assert _truth({"environment.variables.OTHER": {"exists": True}}, node) == FALSE
+    # On the member that was withheld
+    for check in ({"equals": "x"}, {"not_equals": "x"}, {"exists": True}, {"not_exists": True}):
+        assert _truth({"environment.variables.PASSWORD": check}, node) == UNDECIDED, check
+
+
+def test_a_block_whose_members_are_known_is_read_as_before() -> None:
+    """Without a part not collected, every operator decides on the raw value as it always
+    did, on a node that holds a value not collected elsewhere and on a plain one."""
+    known = {"variables": {"MODE": "on"}}
+    for elsewhere in (False, True):
+        node = _node({"environment": known}, {}, elsewhere=elsewhere)
+        for check, truth in (
+            ({"exists": True}, TRUE),
+            ({"not_exists": True}, FALSE),
+            ({"is_empty": False}, TRUE),
+            ({"contains": "variables"}, TRUE),
+            ({"equals": known}, TRUE),
+            ({"exists": True, "is_empty": True}, FALSE),
+        ):
+            assert _truth({"environment": check}, node) == truth, (elsewhere, check)
+
+
+def test_a_custom_rule_on_a_block_with_a_withheld_member_fires_on_a_snapshot() -> None:
+    """Review V4a: ``environment`` of a function is known to be there, with the value of one
+    variable withheld; ``exists`` fires, ``not_exists`` does not, and a rule on the
+    withheld variable decides nothing."""
+    snapshot = next(path for path in SNAPSHOTS if path.parent.name == "lambda_target_modify")
+    graph = InfraGraph.from_parsed(detect_and_parse(str(snapshot)))
+    (address,) = [a for a, n in graph.nodes.items() if n.resource_type == "aws_lambda_function"]
+    node = graph.nodes[address]
+    assert node.holds_not_collected
+
+    def rule(condition: dict[str, Any]) -> Rule:
+        return Rule("CUSTOM", "t", "d", "tampering", "low", "aws_lambda_function", condition)
+
+    assert matches_rule(rule({"environment": {"exists": True}}), node)
+    assert not matches_rule(rule({"environment": {"not_exists": True}}), node)
+    variables = node.attribute("environment.0.variables")
+    assert isinstance(variables, MapValue) and variables.keys()
+    withheld = f"environment.0.variables.{variables.keys()[0]}"
+    assert not matches_rule(rule({withheld: {"exists": True}}), node)
+    assert not matches_rule(rule({withheld: {"not_exists": True}}), node)
 
 
 def test_a_node_not_collected_as_a_whole_decides_nothing() -> None:
@@ -350,3 +498,125 @@ def test_a_value_not_collected_in_place_of_a_known_one_never_adds_a_finding(
             assert not gained, (change["address"], path, sorted(gained))
             tried += 1
     assert tried
+
+
+# -- What a condition can be where some values are never collected -------------------------
+
+
+def _never(*attributes: str) -> Any:
+    return lambda path: path.split(".", 1)[0] in attributes
+
+
+@pytest.mark.parametrize(
+    ("condition", "holds"),
+    [
+        ({"acl": {"equals": "public-read"}}, False),
+        ({"policy": {"contains": "*"}}, True),
+        ({"any_of": [{"acl": {"equals": "x"}}, {"policy": {"contains": "*"}}]}, True),
+        ({"all_of": [{"acl": {"equals": "x"}}, {"policy": {"contains": "*"}}]}, False),
+        ({"acl": {"exists": True}, "policy": {"contains": "*"}}, False),
+        ({"policy": {"contains": "*", "not_equals": "x"}}, True),
+        ({"acl.0.grant": {"equals": "x"}}, False),
+        ({"not": {"acl": {"equals": "x"}}}, False),
+        ({"not": {"policy": {"contains": "*"}}}, True),
+        ({"none_of": [{"acl": {"equals": "x"}}]}, False),
+        ({"none_of": [{"policy": {"contains": "*"}}, {"acl": {"equals": "x"}}]}, False),
+        ({"not": {"all_of": [{"acl": {"equals": "x"}}, {"policy": {"equals": "y"}}]}}, True),
+        ({"policy": {"property_path": "acl"}}, False),
+        ({"policy": {"no_such_operator": 1}}, False),
+        ({"policy": {"matches_any": "not a list"}}, False),
+        ({"any_of": {"policy": {"contains": "*"}}}, False),
+        ({"all_of": []}, True),
+        ({"any_of": []}, False),
+        ({"acl": "public-read"}, False),
+        ({"policy": "x"}, True),
+    ],
+)
+def test_whether_a_condition_can_hold_without_what_is_never_collected(
+    condition: dict[str, Any], holds: bool
+) -> None:
+    from threatcode.engine.rules.matcher import can_hold_without
+
+    assert can_hold_without(condition, _never("acl")) is holds
+
+
+def test_a_condition_too_deep_can_never_hold() -> None:
+    from threatcode.engine.rules.matcher import can_hold_without
+
+    deep: dict[str, Any] = {"policy": {"contains": "*"}}
+    for _ in range(12):
+        deep = {"all_of": [deep]}
+    assert can_hold_without(deep, _never("acl")) is False
+
+
+@pytest.mark.parametrize("snapshot", SNAPSHOTS, ids=[path.parent.name for path in SNAPSHOTS])
+def test_a_rule_that_fires_on_a_snapshot_is_one_that_can_hold_without_its_unread_settings(
+    snapshot: Path,
+) -> None:
+    """``can_hold_without`` errs only towards true: a builtin rule that fires on a node of a
+    snapshot, where the settings ``convert.NOT_READ`` lists are never collected, is one it
+    says can fire there; and its negation, where it does not fire, can be false."""
+    from threatcode.agentcore.collector.convert import NOT_READ
+    from threatcode.engine.rules.matcher import can_hold_without
+
+    graph = InfraGraph.from_parsed(detect_and_parse(str(snapshot)))
+    for node in graph.nodes.values():
+        unread = NOT_READ.get(node.resource_type, frozenset())
+
+        def never(path: str, unread: frozenset[str] = unread) -> bool:
+            return path.split(".", 1)[0] in unread
+
+        for rule in RULES:
+            if not node.resource_type.startswith(rule.resource_type):
+                continue
+            if matches_rule(rule, node):
+                assert can_hold_without(rule.condition, never), (node.id, rule.id)
+            if matches_rule(replace_condition(rule, {"not": rule.condition}), node):
+                assert can_hold_without({"not": rule.condition}, never), (node.id, rule.id)
+
+
+def replace_condition(rule: Rule, condition: dict[str, Any]) -> Rule:
+    from dataclasses import replace
+
+    return replace(rule, condition=condition)
+
+
+def test_every_block_of_a_snapshot_is_in_its_raw_properties() -> None:
+    checked = 0
+    for snapshot in SNAPSHOTS:
+        graph = InfraGraph.from_parsed(detect_and_parse(str(snapshot)))
+        checked += _blocks_in_raw(graph)
+    assert checked > 100
+
+
+def _blocks_in_raw(graph: InfraGraph) -> int:
+    """How many lists and mappings the resolved values of the graph hold, each asserted to
+    be in the raw properties at the same path."""
+    checked = 0
+    for node in graph.nodes.values():
+        pending: list[tuple[tuple[str, ...], Value | None]] = [((), node.resolved)]
+        while pending:
+            parts, value = pending.pop()
+            if not isinstance(value, (ListValue, MapValue)):
+                continue
+            if parts:
+                checked += 1
+                assert _raw_at(node.properties, parts) is not None, (node.id, parts)
+            children = (
+                ((str(index), item) for index, item in enumerate(value.items))
+                if isinstance(value, ListValue)
+                else iter(value.entries)
+            )
+            pending.extend(((*parts, key), child) for key, child in children)
+    return checked
+
+
+def _raw_at(data: object, parts: tuple[str, ...]) -> object:
+    for part in parts:
+        if isinstance(data, dict):
+            data = data.get(part)
+        elif isinstance(data, list) and part.isdigit() and int(part) < len(data):
+            data = data[int(part)]
+        else:
+            return None
+    return data

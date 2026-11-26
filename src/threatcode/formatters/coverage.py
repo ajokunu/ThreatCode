@@ -41,8 +41,19 @@ GAP_RULE_IDS: frozenset[str] = frozenset(
 
 
 def gap_label(entry: NotEvaluable) -> str:
-    """One entry as a short phrase: ``Queue (resource, properties unreadable)``."""
-    return f"{entry.address} ({entry.kind.value}, {entry.reason.value.replace('_', ' ')})"
+    """One entry as a short phrase: ``Queue (resource, properties unreadable)``; an entry that
+    names a kind of resource (``is_kind_entry``), which is no resource, without the word:
+    ``S3 buckets (settings not collected)``."""
+    reason = entry.reason.value.replace("_", " ")
+    if is_kind_entry(entry):
+        return f"{entry.address} ({reason})"
+    return f"{entry.address} ({entry.kind.value}, {reason})"
+
+
+def kind_word(entry: NotEvaluable) -> str:
+    """What an entry names, in one word: ``resource`` or ``role``, and ``kind`` for an entry
+    that names a kind of resource (``is_kind_entry``), which is no resource."""
+    return "kind" if is_kind_entry(entry) else entry.kind.value
 
 
 def is_kind_entry(entry: NotEvaluable) -> bool:
@@ -91,17 +102,39 @@ def gap_sentence(report: ThreatReport) -> str:
     return f"{text} {kinds}" if kinds else text
 
 
+def _kinds(report: ThreatReport) -> list[str]:
+    """The kinds of resource whose settings a snapshot does not hold, each once."""
+    return list(
+        dict.fromkeys(entry.address for entry in report.not_evaluable if is_kind_entry(entry))
+    )
+
+
 def _kind_sentence(report: ThreatReport) -> str:
-    """The sentence on the kinds of resource whose settings a snapshot does not hold."""
-    names = (entry.address for entry in report.not_evaluable if is_kind_entry(entry))
-    kinds = list(dict.fromkeys(names))
+    """The sentence on the kinds of resource whose settings a snapshot does not hold.
+
+    A rule on those settings was not evaluated, or was evaluated on the collected values
+    only, and the entry of each kind says which: so the sentence says "not in full"."""
+    kinds = _kinds(report)
     if not kinds:
         return ""
     count = "one kind" if len(kinds) == 1 else f"{len(kinds)} kinds"
     return (
         f"The settings of {count} of resource ({', '.join(kinds)}) are not in a snapshot, "
-        "so the rules on them were not evaluated."
+        "so the rules on them were not evaluated in full."
     )
+
+
+def listed(report: ThreatReport) -> str:
+    """How many entries of ``not_evaluable`` there are, as a short phrase: the resources
+    and the roles counted each once as ``gap_sentence`` counts them, and the kinds of
+    resource apart (``1``, ``2 kinds of resource``, ``1 resource and 1 role, and 1 kind
+    of resource``); empty for a report that lists nothing."""
+    counted = {(entry.kind, entry.address) for entry in counted_entries(report)}
+    kinds = len(_kinds(report))
+    if not kinds:
+        return str(len(counted)) if counted else ""
+    of_kinds = f"{kinds} kind{'' if kinds == 1 else 's'} of resource"
+    return f"{_counted(counted)}, and {of_kinds}," if counted else of_kinds
 
 
 def _counted(entries: set[tuple[NotEvaluableKind, str]]) -> str:

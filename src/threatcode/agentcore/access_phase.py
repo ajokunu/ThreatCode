@@ -54,7 +54,7 @@ from threatcode.agentcore.access import (
 from threatcode.agentcore.access_paths import merge_gaps
 from threatcode.agentcore.collector import convert
 from threatcode.engine.rules.loader import load_builtin_rules
-from threatcode.engine.rules.matcher import could_not_be_read
+from threatcode.engine.rules.matcher import can_hold_without, could_not_be_read
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode
 from threatcode.ir.values import GapReason
@@ -186,20 +186,39 @@ def paths_read(condition: object) -> frozenset[str]:
 @dataclass(frozen=True)
 class UnreadSettings:
     """The settings of one kind that builtin rules read and a snapshot never holds:
-    ``kind`` in words for a reader, the ``attributes`` (``convert.NOT_READ``) and the
-    ``rules`` that read them."""
+    ``kind`` in words for a reader, the ``attributes`` (``convert.NOT_READ``), the rules
+    that read them and cannot fire without them (``not_evaluated``: every way such a
+    rule can fire needs one of the settings), and the rules that read them and can also
+    fire on what was collected (``on_collected``: evaluated on the collected values
+    only). Both are derived from the conditions of the rules
+    (``engine.rules.matcher.can_hold_without``)."""
 
     kind: str
     attributes: tuple[str, ...]
-    rules: tuple[str, ...]
+    not_evaluated: tuple[str, ...]
+    on_collected: tuple[str, ...] = ()
+
+    @property
+    def rules(self) -> tuple[str, ...]:
+        """Every rule that reads one of the settings, in the order of their ids."""
+        return tuple(sorted((*self.not_evaluated, *self.on_collected)))
 
     @property
     def detail(self) -> str:
-        return (
+        """What the entry says: the settings, then each list of rules that is not empty."""
+        said = (
             f"the settings of {self.kind} ({', '.join(self.attributes)}) are not in a "
-            "snapshot, because the collector does not read them, so the rules on them "
-            f"were not evaluated: {', '.join(self.rules)}"
+            "snapshot, because the collector does not read them, so "
         )
+        lists: list[str] = []
+        if self.not_evaluated:
+            lists.append(f"the rules on them were not evaluated: {', '.join(self.not_evaluated)}")
+        if self.on_collected:
+            lists.append(
+                "the rules on them that can also fire on collected settings were evaluated on "
+                f"the collected values only: {', '.join(self.on_collected)}"
+            )
+        return said + "; ".join(lists)
 
 
 @functools.cache
@@ -209,27 +228,41 @@ def settings_not_collected() -> Mapping[str, UnreadSettings]:
 
     Derived from the rules and the converter, never typed: a type is here exactly when a
     builtin rule that applies to it (by the prefix ``matches_rule`` compares) reads an
-    attribute of it that ``NOT_READ`` holds. Its words are ``convert.SETTINGS_WORDS``; a
-    type without them is a mistake of the converter, refused here.
+    attribute of it that ``NOT_READ`` holds. Such a rule is not evaluated where its
+    condition cannot be true with those attributes undecided, and is evaluated on the
+    collected values only where it can (``can_hold_without``), as ``S3_PUBLIC_ACCESS``
+    can on a bucket's policy. Its words are ``convert.SETTINGS_WORDS``; a type without
+    them is a mistake of the converter, refused here.
     """
     rules = load_builtin_rules()
     found: dict[str, UnreadSettings] = {}
     for type_name, unread in sorted(convert.NOT_READ.items()):
         attributes: set[str] = set()
-        names: set[str] = set()
+        not_evaluated: set[str] = set()
+        on_collected: set[str] = set()
+
+        def never(path: str, unread: frozenset[str] = unread) -> bool:
+            return path.split(".", 1)[0] in unread
+
         for rule in rules:
             if not type_name.startswith(rule.resource_type):
                 continue
             read = {path.split(".", 1)[0] for path in paths_read(rule.condition)} & unread
             if read:
                 attributes |= read
-                names.add(rule.id)
+                held = can_hold_without(rule.condition, never)
+                (on_collected if held else not_evaluated).add(rule.id)
         if not attributes:
             continue
         words = convert.SETTINGS_WORDS.get(type_name)
         if words is None:
             raise AssertionError(f"{type_name} has settings a rule reads and no words for them")
-        found[type_name] = UnreadSettings(words, tuple(sorted(attributes)), tuple(sorted(names)))
+        found[type_name] = UnreadSettings(
+            words,
+            tuple(sorted(attributes)),
+            tuple(sorted(not_evaluated)),
+            tuple(sorted(on_collected)),
+        )
     return MappingProxyType(found)
 
 
