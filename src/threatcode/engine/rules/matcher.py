@@ -25,16 +25,8 @@ from enum import Enum
 from typing import Any
 
 from threatcode.engine.rules.loader import Rule
-from threatcode.ir.nodes import InfraNode, NodeCategory, TrustZone
-from threatcode.ir.values import (
-    Choice,
-    ListValue,
-    MapValue,
-    Scalar,
-    Unknown,
-    UnknownReason,
-    Value,
-)
+from threatcode.ir.nodes import InfraNode, NodeCategory, TrustZone, not_collected_in
+from threatcode.ir.values import Unknown, UnknownReason
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +40,7 @@ def evaluate_condition(condition: dict[str, Any], node: InfraNode, _depth: int =
     True only when the condition holds; on a node that holds a value not collected,
     a condition that such a value leaves undecided is not true (see the module).
     """
-    if _holds_not_collected(node):
+    if node.holds_not_collected:
         return _truth(condition, node, _depth) is _Truth.TRUE
     if _depth > MAX_CONDITION_DEPTH:
         return False  # Fail closed on excessively nested conditions
@@ -94,10 +86,15 @@ def matches_rule(rule: Rule, node: InfraNode) -> bool:
     """Check if a rule matches a given node.
 
     A node whose properties could not be read is matched on no properties, like a node
-    that sets nothing; see ``could_not_be_read``.
+    that sets nothing; see ``could_not_be_read``. A node whose existence is not known
+    (``InfraNode.existence_known``, a document of a snapshot that was not collected)
+    matches no rule.
     """
     # Check resource type match (prefix matching)
     if not node.resource_type.startswith(rule.resource_type):
+        return False
+    # A node whose existence is not known raises nothing of its own
+    if not node.existence_known:
         return False
     return evaluate_condition(rule.condition, node)
 
@@ -237,48 +234,10 @@ def _disjunction(truths: list[_Truth]) -> _Truth:
     return _Truth.UNDECIDED if _Truth.UNDECIDED in truths else _Truth.FALSE
 
 
-def _not_collected_in(value: Value | None) -> bool:
-    """Whether a part of ``value`` is unknown because it was not collected."""
-    stack: list[Value | None] = [value]
-    while stack:
-        current = stack.pop()
-        if isinstance(current, Scalar):
-            if any(
-                isinstance(segment, Unknown) and segment.reason is UnknownReason.NOT_COLLECTED
-                for segment in current.segments
-            ):
-                return True
-        elif isinstance(current, (ListValue, MapValue)):
-            stack.append(current.rest)
-            if isinstance(current, ListValue):
-                stack.extend(current.items)
-            else:
-                stack.extend(child for _, child in current.entries)
-        elif isinstance(current, Choice):
-            stack.extend(current.options)
-    return False
-
-
-def _holds_not_collected(node: InfraNode) -> bool:
-    """Whether a value of the node's resolved properties was not collected.
-
-    Only such a node is matched in three values; every other is matched by the code
-    that always matched it. Worked out once per resolved tree and kept on the node, as
-    ``ResolvedAttributes`` keeps its indexes: every rule asks it of every node.
-    """
-    resolved = node.resolved
-    kept = node.__dict__.get("_holds_not_collected")
-    if kept is None or kept[0] is not resolved:
-        kept = (resolved, _not_collected_in(resolved))
-        node.__dict__["_holds_not_collected"] = kept
-    found: bool = kept[1]
-    return found
-
-
 def _not_collected_at(node: InfraNode, key: object) -> bool:
     """Whether the value a condition reads at ``key`` was not collected, as a whole or
     in a part of it."""
-    return isinstance(key, str) and _not_collected_in(node.attribute(key))
+    return isinstance(key, str) and not_collected_in(node.attribute(key))
 
 
 def _truth(condition: dict[str, Any], node: InfraNode, depth: int) -> _Truth:

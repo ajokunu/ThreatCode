@@ -278,7 +278,7 @@ def test_a_bucket_that_cannot_be_read_safely_is_a_gap_and_the_run_goes_on(
     assert [line for line in said if "not made" in line]
     report = scan_bytes(engine, written, tmp_path, "buckets")
     assert report.incomplete
-    gaps = {item.address for item in report.not_evaluable}
+    gaps = {item.address for item in report.not_evaluable if item.reason.value == "not_collected"}
     sentences = {gap.sentence for gap in convert(load_snapshot(written)).gaps}
     assert sentences == {
         f"Part of aws_s3_bucket.{name} is not in the input: the policy of the bucket was not "

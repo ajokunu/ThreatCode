@@ -140,11 +140,21 @@ def test_the_complete_snapshot_reports_each_agent_s_way_into_the_other_s_memory(
 def test_a_memory_whose_name_is_not_known_changes_no_finding(tmp_path: Path, variant: Any) -> None:
     """The billing memory's name is not known: each agent's memory, which its
     environment names by its id, is still its own, every path of the complete snapshot
-    is reported with the same certainty and severity and none is added, and the gap
-    that names the billing memory ends the scan as incomplete."""
+    is reported and none is added, and the gap that names the billing memory ends the
+    scan as incomplete. The support agent's paths to the billing memory are conditional
+    (``access.UnreadConfiguration``): a value of its environment that the collector
+    withheld (API_TOKEN) could be the billing memory's name, which was not collected;
+    every other path has the certainty and severity it had."""
     _, complete = scan(tmp_path, _snapshot())
     code, report = scan(tmp_path, variant())
-    assert paths(report) == paths(complete)
+    doubted = {
+        (SUPPORT, BILLING_MEMORY, capability, "conditional", "medium")
+        for capability in ("memory.read", "memory.write")
+    }
+    assert paths(report) - doubted == {
+        path for path in paths(complete) if (path[0], path[1]) != (SUPPORT, BILLING_MEMORY)
+    }
+    assert doubted <= paths(report)
     assert own_memory(report, SUPPORT, SUPPORT_MEMORY) is True
     assert own_memory(report, BILLING, BILLING_MEMORY) is True
     assert own_memory(report, SUPPORT, BILLING_MEMORY) is False

@@ -10,9 +10,9 @@ reads, the plan marks the attribute unknown.
 A rule on a plain attribute (``not_exists``, ``is_empty``) is decided by the rule
 matcher, which leaves a condition on a value not collected undecided and fires a rule
 only on a true condition (``engine/rules/matcher.py``, ``tests/test_engine``); the
-converter's side, the unknown mark, is held here as well. The one rule left a strict
-expected failure reads an attribute the provider's schema does not have, so that the
-plan cannot mark it (``ROTATION``).
+converter's side, the unknown mark, is held here as well. That holds for an attribute
+the provider's schema does not have, as the rotation of a secret, which the converter
+marks all the same (``convert.OUTSIDE_THE_SCHEMA``).
 """
 
 from __future__ import annotations
@@ -188,17 +188,15 @@ NEVER_READ: tuple[tuple[str, str, str, str], ...] = (
         "aws_dynamodb_table.orders",
         "billing_mode",
     ),
+    (
+        "SM_NO_ROTATION",
+        "deployed_stack",
+        "aws_secretsmanager_secret.finance_ledger_credentials",
+        "rotation_rules",
+    ),
 )
 """Rules on a setting the collector never reads (no call of the allowlist returns it):
 the rule, a case, the resource, the attribute the rule reads."""
-
-ROTATION = (
-    "SM_NO_ROTATION reads rotation_rules, which the current provider's schema of "
-    "aws_secretsmanager_secret does not have (the converter writes only what Terraform "
-    "prints, test_convert), so the plan cannot mark it unknown, and the matcher, which "
-    "leaves only a value not collected undecided, reads an attribute that is not there "
-    "as not set: the rule fires on every secret of a plan of the current provider too"
-)
 
 
 def _fixture(case: str) -> Json:
@@ -297,12 +295,6 @@ def test_a_setting_the_collector_never_reads_does_not_fire_the_rule(
     rule: str, case: str, address: str, attribute: str, tmp_path: Path
 ) -> None:
     assert (rule, address) not in _scan(_fixture(case), tmp_path)
-
-
-@pytest.mark.xfail(strict=True, reason=ROTATION)
-def test_rotation_that_is_never_read_does_not_fire_the_rule(tmp_path: Path) -> None:
-    found = _scan(_fixture("deployed_stack"), tmp_path)
-    assert ("SM_NO_ROTATION", "aws_secretsmanager_secret.finance_ledger_credentials") not in found
 
 
 # -- The one reader ------------------------------------------------------------------------------

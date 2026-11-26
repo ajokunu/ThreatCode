@@ -95,6 +95,7 @@ __all__ = [
     "cut_above",
     "declared_type",
     "default_catalog",
+    "entry_configuration",
     "facts_of",
     "graph_roles",
     "identifier_values_of",
@@ -1862,6 +1863,12 @@ ENTRY_CONFIGURATION: Final[Mapping[str, Mapping[tc_facts.Dialect, EntryConfigura
         }
     )
 )
+
+
+def entry_configuration(node: InfraNode, graph: InfraGraph) -> EntryConfiguration | None:
+    """Where an entry states what can name its own, in the dialect of the graph; None for
+    a node of a kind that is no entry (``ENTRY_CONFIGURATION``)."""
+    return _entry_configuration(node, graph)
 
 
 def _entry_configuration(node: InfraNode, graph: InfraGraph) -> EntryConfiguration | None:

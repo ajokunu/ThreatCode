@@ -128,6 +128,12 @@ class NotEvaluableReason(str, Enum):
     # whose policies it does not hold, which may then allow and deny anything. Reading
     # the account again with the permissions the read needs closes the gap.
     NOT_COLLECTED = "not_collected"
+    # The collector never reads the settings of this kind of resource (encryption,
+    # versioning, logging and the like), so no snapshot holds them and the rules on them
+    # decide nothing. Said once per kind, of a label in words ("S3 buckets"), and only of
+    # a snapshot. No scan of a snapshot can close it, and a complete collection is still
+    # complete: it is of the class of what lies outside the input.
+    SETTINGS_NOT_COLLECTED = "settings_not_collected"
 
     @property
     def reason_class(self) -> NotEvaluableClass:
@@ -165,6 +171,7 @@ _REASON_CLASSES: Final[Mapping[NotEvaluableReason, NotEvaluableClass]] = Mapping
         NotEvaluableReason.MANAGED_POLICY_NOT_VENDORED: NotEvaluableClass.OUTSIDE_THE_INPUT,
         NotEvaluableReason.MANAGED_POLICY_UNKNOWN: NotEvaluableClass.OUTSIDE_THE_INPUT,
         NotEvaluableReason.ATTACHMENT_UNRESOLVED: NotEvaluableClass.OUTSIDE_THE_INPUT,
+        NotEvaluableReason.SETTINGS_NOT_COLLECTED: NotEvaluableClass.OUTSIDE_THE_INPUT,
     }
 )
 

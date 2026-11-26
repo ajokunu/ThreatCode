@@ -294,7 +294,7 @@ names of logical ids beyond their use as addresses, or on the hash seed.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Protocol
@@ -319,7 +319,16 @@ from threatcode.iam.roles import (
     deployment_partition,
     policy_value,
 )
-from threatcode.ir.values import Choice, NodeAttribute, PseudoParameter, Scalar, Unknown, Value
+from threatcode.ir.values import (
+    Choice,
+    MapValue,
+    NodeAttribute,
+    PseudoParameter,
+    Scalar,
+    Unknown,
+    UnknownReason,
+    Value,
+)
 from threatcode.models.report import (
     AgentBlastRadius,
     EntryKind,
@@ -852,6 +861,136 @@ def grant_scope(
 
 _CONTAINER_URI: Final = (OwnNamedBy(OwnNamedByKind.CONTAINER_URI),)
 
+NAMED_BY_A_COLLECTED_VALUE: Final = frozenset(
+    {
+        "api_key_credential_provider",
+        "browser",
+        "code_interpreter",
+        "memory",
+        "oauth2_credential_provider",
+        "policy",
+        "policy_engine",
+        "workload_identity",
+        "aws_dynamodb_table",
+        "aws_ecr_repository",
+        "aws_lambda_function",
+        "aws_s3_bucket",
+        "aws_secretsmanager_secret",
+    }
+)
+"""The kinds of target (``Target.resource_kind``: the ``kind`` fact of an AgentCore
+resource, the resource type of any other) whose names, ids and ARNs the collector
+compares an environment value with before it keeps it (amendment A4 of the collector's
+plan, ``collector.allowlist.RESOURCE_NAMES``; tests/test_collector/test_unread_configuration.py
+holds the two together): in a snapshot an environment value can name a resource of these
+kinds only. A value the collector withheld equals none of the identifiers it collected,
+so it is proof against a resource of these kinds only where all of that resource's
+identifiers were collected (``UnreadConfiguration``)."""
+
+
+def _not_collected(value: Value | None) -> bool:
+    """Whether ``value`` is unknown, as a whole, for the reason NOT_COLLECTED."""
+    return isinstance(value, Scalar) and any(
+        isinstance(segment, Unknown) and segment.reason is UnknownReason.NOT_COLLECTED
+        for segment in value.segments
+    )
+
+
+@dataclass(frozen=True)
+class UnreadConfiguration:
+    """What of an entry's configuration that can name its own was not collected, where a
+    snapshot does not hold it (``UnknownReason.NOT_COLLECTED``), and which targets it
+    could have named (``doubt``).
+
+    - ``environment``: the map of environment variables as a whole. It could have named
+      any resource of a kind an environment value can name (``NAMED_BY_A_COLLECTED_VALUE``).
+    - ``withheld``: the variables whose value the collector withheld. Such a value equals
+      none of the names, ids and ARNs the run collected, so it names no resource all of
+      whose identifiers were collected, and could name any other of those kinds: one the
+      snapshot holds with an identifier not known (``uncollected``), and one it does not
+      hold at all, which a grant names by text.
+    - ``container_uri``: the URI of the image. It could have named any repository.
+
+    A value unknown for any other reason (a parameter of a template, a value a plan
+    computes) is none of these. ``uncollected`` is the index of ``StatedNames``, shared by
+    every entry, so that asking costs a lookup.
+    """
+
+    entry: str
+    environment: bool
+    withheld: tuple[str, ...]
+    container_uri: bool
+    uncollected: Mapping[str, tuple[str, ...]]
+
+    def doubt(self, target: Target) -> PathAssumption | None:
+        """The assumption under which ``target``, which is not the entry's own, is taken
+        not to be because what could have named it was not collected; None where what
+        the snapshot holds says whose it is."""
+        kind = target.resource_kind
+        if self.container_uri and adapters.is_repository_type(kind):
+            return self._assumption(target, "the container URI of {entry} was not collected")
+        if kind not in NAMED_BY_A_COLLECTED_VALUE:
+            return None
+        if self.environment:
+            return self._assumption(
+                target, "the environment variables of {entry} were not collected"
+            )
+        if not self.withheld:
+            return None
+        if target.kind is TargetKind.NODE:
+            missing = self.uncollected.get(target.address)
+            if missing is None:
+                return None
+            unread = f"neither was the {' nor the '.join(missing)} of {target.address}"
+        else:
+            unread = f"{target.address} is not in the snapshot"
+        variables = " and ".join(self.withheld)
+        values = "the value" if len(self.withheld) == 1 else "the values"
+        variable = "variable" if len(self.withheld) == 1 else "variables"
+        return self._assumption(
+            target,
+            f"{values} of the environment {variable} {variables} of {{entry}} "
+            f"{'was' if len(self.withheld) == 1 else 'were'} not collected, and {unread}",
+        )
+
+    def _assumption(self, target: Target, what: str) -> PathAssumption:
+        text = (
+            f"{_first_upper(what.format(entry=self.entry))}, so whether {target.address} is "
+            "the agent's own cannot be told, and it is taken not to be."
+        )
+        return PathAssumption(AssumptionKind.NOT_OWN, target.address, text)
+
+
+def unread_configuration(
+    entry: str, node: InfraNode, graph: InfraGraph
+) -> UnreadConfiguration | None:
+    """What of the configuration of the entry at ``node`` was not collected; None where
+    nothing that can name its own was (``UnreadConfiguration``). Its ``uncollected`` is
+    empty: ``ownership`` gives it the index of the analysis."""
+    where = adapters.entry_configuration(node, graph)
+    if where is None:
+        return None
+    variables = node.attribute(where.environment)
+    environment = _not_collected(variables)
+    withheld: tuple[str, ...] = ()
+    if isinstance(variables, MapValue):
+        environment = variables.rest is not None and _not_collected(variables.rest)
+        withheld = tuple(sorted(key for key, value in variables.entries if _not_collected(value)))
+    container_uri = _not_collected(_container_uri(node, where.container_uri))
+    if not (environment or withheld or container_uri):
+        return None
+    return UnreadConfiguration(entry, environment, withheld, container_uri, MappingProxyType({}))
+
+
+def _container_uri(node: InfraNode, path: tuple[str, ...]) -> Value | None:
+    """The container URI at ``path``, or the first block above it that is unknown as a
+    whole: a block that was not collected holds no URI the snapshot knows."""
+    for end in range(1, len(path) + 1):
+        value = node.attribute(path[:end])
+        if value is None or end == len(path) or _not_collected(value):
+            return value
+    return None  # pragma: no cover - the loop returns at the last part
+
 
 @dataclass(frozen=True)
 class Ownership:
@@ -869,7 +1008,9 @@ class Ownership:
     carry the same text (``StatedNames.matched_with``), the assumption under which it is
     taken not to be the entry's own (``AssumptionKind.NOT_OWN``). Whose it is cannot be
     told, so what the entry can do to it is reported, as to a node that is not its own,
-    at conditional certainty at most and under that assumption (``doubt``).
+    at conditional certainty at most and under that assumption (``doubt``). The same
+    holds for every target that a part of the entry's configuration that was not
+    collected could have named (``unread``, ``UnreadConfiguration``).
     """
 
     nodes: frozenset[str]
@@ -878,6 +1019,7 @@ class Ownership:
         default_factory=lambda: MappingProxyType({})
     )
     undetermined: Mapping[str, PathAssumption] = field(default_factory=lambda: MappingProxyType({}))
+    unread: UnreadConfiguration | None = None
 
     def __post_init__(self) -> None:
         if not self.nodes.isdisjoint(self.undetermined):
@@ -909,10 +1051,16 @@ class Ownership:
 
     def doubt(self, target: Target) -> PathAssumption | None:
         """The assumption under which a target that is not the entry's own is taken not to
-        be (``undetermined``); None for every other target, own or not."""
-        if target.kind is not TargetKind.NODE:
+        be: a rival could carry the text that names it (``undetermined``), or what of the
+        entry's configuration could have named it was not collected (``unread``). None
+        for an own target and for every target whose owner the input tells."""
+        if self.owns(target):
             return None
-        return self.undetermined.get(target.address)
+        if target.kind is TargetKind.NODE:
+            found = self.undetermined.get(target.address)
+            if found is not None:
+                return found
+        return self.unread.doubt(target) if self.unread is not None else None
 
 
 def name_could_be(form: PolicyValue, text: str) -> bool:
@@ -1159,6 +1307,23 @@ class OpenNames:
         return None
 
 
+def _identifiers_not_known(node: InfraNode) -> tuple[str, ...]:
+    """Which of the name, the id and the ARN of a node the input does not state as text,
+    in words, for a node of a kind an environment value can name in a snapshot
+    (``NAMED_BY_A_COLLECTED_VALUE``); empty for every other node."""
+    if (adapters.kind_of(node) or node.resource_type) not in NAMED_BY_A_COLLECTED_VALUE:
+        return ()
+    missing: list[str] = []
+    if adapters.name_values_of(node) is not None and not adapters.stated_name_of(node):
+        missing.append("name")
+    for canonical, value in adapters.identifier_values_of(node):
+        text = value.text if isinstance(value, Scalar) else None
+        word = _HOLDS_WORD[OwnNamedWith(canonical)]
+        if not text and word not in missing:
+            missing.append(word)
+    return tuple(missing)
+
+
 class StatedNames:
     """The names the nodes of a graph state, read once per analysis.
 
@@ -1183,7 +1348,15 @@ class StatedNames:
     compared only with the names whose piece it holds.
     """
 
-    __slots__ = ("_asked", "_graph", "_open", "by_identifier", "by_name", "repositories")
+    __slots__ = (
+        "_asked",
+        "_graph",
+        "_open",
+        "by_identifier",
+        "by_name",
+        "repositories",
+        "uncollected",
+    )
 
     def __init__(self, graph: InfraGraph) -> None:
         self._graph = graph
@@ -1193,10 +1366,14 @@ class StatedNames:
         # For each kind, the names that the input does not state all of as text
         self._open: dict[str, OpenNames] = {}
         self._asked: dict[tuple[str, str, str | None], bool] = {}
+        uncollected: dict[str, tuple[str, ...]] = {}
         for address, node in graph.nodes.items():
             kind = adapters.kind_of(node) or node.resource_type
             if kind in NOT_OWNED_KINDS:
                 continue
+            missing = _identifiers_not_known(node)
+            if missing:
+                uncollected[address] = missing
             name = adapters.stated_name_of(node)
             if name:
                 by_name.setdefault(name, {}).setdefault(kind, []).append(address)
@@ -1218,6 +1395,9 @@ class StatedNames:
         self.by_name = by_name
         self.by_identifier = by_identifier
         self.repositories = repositories
+        # The nodes of a type an environment value can name in a snapshot, whose name,
+        # id or ARN the input does not state as text, with which (``UnreadConfiguration``)
+        self.uncollected: Mapping[str, tuple[str, ...]] = MappingProxyType(uncollected)
 
     def _add_open(self, kind: str, owner: str, node: InfraNode, graph: InfraGraph) -> None:
         """Index the name of a node that does not state all of it as text, if its kind has one."""
@@ -1422,10 +1602,15 @@ def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = 
                 own.add(read.address)
     texts = adapters.configured_texts(node, graph)
     images = adapters.container_repositories(node, graph)
+    unread = unread_configuration(entry.address, node, graph)
+    if unread is not None or texts or images:
+        if names is None:
+            names = StatedNames(graph)
+        if unread is not None:
+            unread = replace(unread, uncollected=names.uncollected)
     if not texts and not images:
-        return Ownership(frozenset(own), images)
-    if names is None:
-        names = StatedNames(graph)
+        return Ownership(frozenset(own), images, unread=unread)
+    assert names is not None
     reasons: dict[str, list[OwnNamedBy]] = {}
     # The nodes a value equals an identifier of and does not name: by what, and the rival
     doubts: dict[str, dict[OwnNamedBy, str]] = {}
@@ -1462,7 +1647,7 @@ def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = 
             if address not in nodes
         }
     )
-    return Ownership(nodes, images, named_by, undetermined)
+    return Ownership(nodes, images, named_by, undetermined, unread)
 
 
 # What of a node a value equals, in words (``OwnNamedWith``)
