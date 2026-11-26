@@ -777,7 +777,11 @@ class TestSharedWildcardRole:
         Both are what names an agent's own repository and memory by text
         (``access_adapters.ENTRY_CONFIGURATION`` and ``NAMED_ID_PROPERTIES``), which the
         fact table does not list. Marked unknown, each agent reaches its own repository
-        and memory by a path, definite, and nothing else changes.
+        and memory by a path, and nothing else changes. Each path is conditional, under
+        a ``not_own`` assumption: the memory's name, known only after apply, could be the
+        text its ``MEMORY_ID`` holds (ACCESS-15), and the container URI, known only after
+        apply with no reference, could name the repository (ACCESS-16), so whether either
+        is the agent's own cannot be told.
         """
         plan = noop_plan(keep_list_faithful(shared_stack("inline_policy")))
         got = outcome(scan(engine, plan), SHARED_NAMES)
@@ -793,7 +797,7 @@ class TestSharedWildcardRole:
             )
             for agent in ("billing", "support")
         }
-        assert set(extra.values()) == {"definite"}
+        assert set(extra.values()) == {"conditional"}
         assert got.identity()[1:] == expected.identity()[1:]
 
 

@@ -7,7 +7,8 @@
   resource of the kind could carry the same text (``access_adapters.reference_form``,
   ``StatedNames.matched_with_form``). Two different parameters stay no match, and a
   Terraform plan, which records what an expression reads and not its text, proves no
-  such sameness.
+  such sameness; a value the input does not state, which could be the name, leaves
+  the resource of undetermined owner (ACCESS-16, test_access_own_unstated).
 - Where a value of the agent matches one resource and a second could carry the same
   text, neither is known to be the agent's own: the second is conditional at most under
   ``not_own`` as well, with a sentence that names the value and the resource it matched
@@ -146,39 +147,47 @@ def test_the_same_reference_names_the_memory(engine: HybridEngine, name: Any, va
 
 
 @pytest.mark.parametrize(
-    ("name", "value"),
+    ("name", "value", "certainty"),
     [
-        ({"Ref": "P"}, {"Ref": "Q"}),
-        ("notes", {"Ref": "P"}),
-        # A text a name that is a parameter cannot be: a memory's name holds no hyphen.
-        # One it could be leaves the memory of undetermined owner (ACCESS-15,
-        # test_access_own_unmatched)
-        ({"Ref": "P"}, "no-tes"),
-        (sub("${AWS::StackName}-notes"), sub("${AWS::StackName}-other")),
-        ({"Fn::ImportValue": "Shared"}, {"Fn::ImportValue": "Shared"}),
+        # A value the input does not state, which could be the memory's name: whose the
+        # memory is cannot be told (ACCESS-16, test_access_own_unstated)
+        ({"Ref": "P"}, {"Ref": "Q"}, "conditional"),
+        ("notes", {"Ref": "P"}, "conditional"),
+        ({"Fn::ImportValue": "Shared"}, {"Fn::ImportValue": "Shared"}, "conditional"),
         (
             {"Fn::If": ["Prod", {"Ref": "P"}, "x"]},
             {"Fn::If": ["Prod", {"Ref": "P"}, "x"]},
+            "conditional",
         ),
+        # A text a name that is a parameter cannot be: a memory's name holds no hyphen.
+        # One it could be leaves the memory of undetermined owner (ACCESS-15,
+        # test_access_own_unmatched)
+        ({"Ref": "P"}, "no-tes", "definite"),
+        # The stack's name could be anything, and no memory's name holds a hyphen
+        (sub("${AWS::StackName}-notes"), sub("${AWS::StackName}-other"), "definite"),
     ],
     ids=[
         "two-parameters",
         "text-and-parameter",
-        "parameter-and-text",
-        "other-text",
         "import",
         "if",
+        "parameter-and-text",
+        "other-text",
     ],
 )
 def test_what_is_not_the_same_reference_names_nothing(
-    engine: HybridEngine, name: Any, value: Any
+    engine: HybridEngine, name: Any, value: Any, certainty: str
 ) -> None:
     data = stack(READ, environment={"MEMORY_NAME": value}, Notes=memory(name))
     data["Conditions"] = {"Prod": {"Fn::Equals": [{"Ref": "AWS::Region"}, "us-east-1"]}}
     report = scan(engine, data)
 
-    assert certainties(report, "Notes") == {"definite"}
+    assert certainties(report, "Notes") == {certainty}
     assert own(report, "Notes") is False
+    if certainty == "conditional":
+        assert undetermined(report, "Notes").startswith(
+            "The environment variable MEMORY_NAME of Agent holds a value which "
+        )
 
 
 def test_a_second_memory_that_could_carry_the_text_leaves_both_undetermined(

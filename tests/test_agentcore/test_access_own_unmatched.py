@@ -303,12 +303,20 @@ def test_a_value_the_kind_s_name_pattern_refuses(
     assert_definite_not_own(report, "Target")
 
 
-def test_a_value_that_is_not_text_leaves_nothing_undetermined(engine: HybridEngine) -> None:
-    """A value whose text the input does not state is compared by its form only, and
-    another parameter is another form (``test_access_own_references``)."""
+def test_a_value_that_is_not_text_is_the_mirror_s_to_decide(engine: HybridEngine) -> None:
+    """A value whose text the input does not state is no literal of this rule: another
+    parameter could be the bucket's name all the same, which the mirror of this rule says
+    (ACCESS-16, ``test_access_own_unstated``), with a sentence of its own."""
     data = stack({"X": {"Ref": "Q"}}, Target=resource("bucket", {"Ref": "P"}))
     data["Parameters"]["Q"] = {"Type": "String"}
-    assert_definite_not_own(scan(engine, data), "Target")
+    assert_undetermined(
+        scan(engine, data),
+        "Target",
+        "The environment variable X of Agent holds a value which is not known (a template "
+        "parameter, set when the stack is deployed (Q)), and Target could have that value "
+        f"as its name, {PARAMETER}, so whether Target is the agent's own cannot be told, "
+        "and it is taken not to be.",
+    )
 
 
 def test_where_a_resource_states_the_text_the_rule_of_the_match_decides() -> None:

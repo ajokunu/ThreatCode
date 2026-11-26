@@ -56,12 +56,25 @@ ROLE = "aws_iam_role.agents_shared_runtime"
 
 def plan_of(memory_id: str = BILLING_MEMORY_ID) -> Json:
     """The plan the snapshot case ``shared_wildcard_role`` converts to, with what the
-    billing agent's ``MEMORY_ID`` holds."""
+    billing agent's ``MEMORY_ID`` holds.
+
+    The values the collector withheld (``API_TOKEN``) are left out of the environment of
+    each runtime. Read as a plan, and not as a snapshot, such a value is one known only
+    after apply with no reference, which could be the name of any resource and leaves
+    every target of the agent of undetermined owner (ACCESS-16,
+    ``test_access_own_unstated``); the tests here are about a match and its rivals.
+    """
     from tests.test_collector import snapshot_cases as cases
     from threatcode.agentcore.collector.convert import convert
 
-    plan: Json = convert(cases.shared_wildcard_role(billing_memory=memory_id).snapshot()).plan
-    return copy.deepcopy(plan)
+    plan: Json = copy.deepcopy(
+        convert(cases.shared_wildcard_role(billing_memory=memory_id).snapshot()).plan
+    )
+    for change in plan["resource_changes"]:
+        marks = change["change"]["after_unknown"].get("environment_variables")
+        if isinstance(marks, dict):
+            marks.pop("API_TOKEN", None)
+    return plan
 
 
 def _each(plan: Json, address: str) -> list[tuple[Json, Json, list[Json]]]:
