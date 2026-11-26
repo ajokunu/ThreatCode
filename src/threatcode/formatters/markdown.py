@@ -9,17 +9,18 @@ returned it; a row whose finding a severity filter left out says so, and is not
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from typing import Any
+from collections.abc import Iterable, Mapping
+from typing import Any, Final
 
 from threatcode.formatters._utils import escape_md as _escape_md
 from threatcode.formatters._utils import escape_md_block, md_code_span
-from threatcode.formatters.coverage import gap_sentence
+from threatcode.formatters.coverage import gap_sentence, is_kind_entry, kind_word
 from threatcode.formatters.severity_filter import SeverityFilter
 from threatcode.models.report import (
     AgentBlastRadius,
     NotEvaluable,
     OwnNamedByKind,
+    OwnNamedWith,
     Reach,
     ThreatReport,
 )
@@ -434,6 +435,8 @@ def _reach_cells(reach: Reach, shown: set[str]) -> tuple[str, ...]:
         finding = "unknown reach"
     else:
         finding = "-"
+    if reach.own_undetermined:
+        finding += f"; {_escape_md(reach.own_undetermined)}"
     return (
         _code(reach.capability, in_table=True),
         _code(reach.target, in_table=True),
@@ -448,7 +451,7 @@ def _own_named_by(reach: Reach) -> str:
     """Why an own target is the agent's own, where only a literal value makes it so:
     empty for a target the agent refers to (``Reach.own_named_by``)."""
     reasons = [
-        f"environment variable {_code(named.name, in_table=True)}"
+        f"environment variable {_code(named.name, in_table=True)}{_HOLDS[named.holds]}"
         if named.by is OwnNamedByKind.ENVIRONMENT_VARIABLE
         else "the container URI"
         for named in reach.own_named_by
@@ -456,11 +459,27 @@ def _own_named_by(reach: Reach) -> str:
     return f", named by {' and '.join(reasons)}" if reasons else ""
 
 
+# What a variable that names a target by more than its name holds (``OwnNamedBy.holds``);
+# a variable that holds the target's name is said as before
+_HOLDS: Final[Mapping[OwnNamedWith, str]] = {
+    OwnNamedWith.NAME: "",
+    OwnNamedWith.ID: ", which holds its id",
+    OwnNamedWith.ARN: ", which holds its ARN",
+}
+
+
 def _not_evaluated_section(entries: list[NotEvaluable]) -> list[str]:
+    """The section of what was not evaluated; one that lists a kind of resource
+    (``coverage.is_kind_entry``) says so, and every other is as it always was."""
+    named = (
+        "These resources, roles and kinds of resource were"
+        if any(is_kind_entry(entry) for entry in entries)
+        else "These resources and roles were"
+    )
     return [
         "## Not evaluated",
         "",
-        "These resources and roles were not evaluated, in whole or in part. The absence of "
+        f"{named} not evaluated, in whole or in part. The absence of "
         "a finding on them says nothing about what they allow.",
         "",
         *_not_evaluated_table(entries),
@@ -468,16 +487,22 @@ def _not_evaluated_section(entries: list[NotEvaluable]) -> list[str]:
 
 
 def _not_evaluated_table(entries: Iterable[NotEvaluable]) -> list[str]:
+    listed = list(entries)
+    first = (
+        "Resource, role or kind"
+        if any(is_kind_entry(entry) for entry in listed)
+        else "Resource or role"
+    )
     return _table(
-        ("Resource or role", "Kind", "Reason", "Detail"),
+        (first, "Kind", "Reason", "Detail"),
         (
             (
                 _code(entry.address, in_table=True),
-                entry.kind.value,
+                kind_word(entry),
                 _words(entry.reason.value),
                 _escape_md(entry.detail),
             )
-            for entry in entries
+            for entry in listed
         ),
     )
 

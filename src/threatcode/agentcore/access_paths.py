@@ -157,9 +157,26 @@ class _Candidate:
     ``key`` is the order key of the path that ends in it. One is made for everything a
     role holds, for every entry that acts with the role, so it is a plain object with
     slots and the certainties are worked out by rank where it is made.
+
+    ``doubt`` is the assumption under which a target whose owner cannot be told is
+    taken not to be the entry's own (``Ownership.doubt``), and None otherwise. It bounds
+    the path that ends in the target and the hop it ends with, which are conditional at
+    most: ``hop_certainty`` and ``path_certainty`` are so bounded, and ``through`` is the
+    certainty of the hop without it, which a path that goes on from the target has, for
+    what lies beyond it does not rest on whose the target is.
     """
 
-    __slots__ = ("held", "hop_certainty", "hops", "key", "own", "path_certainty", "state")
+    __slots__ = (
+        "doubt",
+        "held",
+        "hop_certainty",
+        "hops",
+        "key",
+        "own",
+        "path_certainty",
+        "state",
+        "through",
+    )
 
     def __init__(
         self,
@@ -170,6 +187,8 @@ class _Candidate:
         path_certainty: ReachCertainty,
         own: bool,
         hops: int,
+        doubt: PathAssumption | None = None,
+        through: ReachCertainty | None = None,
     ) -> None:
         self.key = key
         self.held = held
@@ -178,6 +197,8 @@ class _Candidate:
         self.path_certainty = path_certainty
         self.own = own
         self.hops = hops
+        self.doubt = doubt
+        self.through = hop_certainty if through is None else through
 
     @property
     def row(self) -> tuple[str, str, str]:
@@ -199,8 +220,9 @@ class _Candidate:
 
 # A row of the blast radius before it is made: whether no threat reports it, then its
 # capability, target and role, its certainty, its hops, whether the target is own, and
-# why, where only a literal value makes it so (``Ownership.reason``)
-_Row = tuple[bool, str, str, str, ReachCertainty, int, bool, tuple[OwnNamedBy, ...]]
+# why, where only a literal value makes it so (``Ownership.reason``), and for a path to a
+# target whose owner cannot be told the sentence of its assumption (``_Candidate.doubt``)
+_Row = tuple[bool, str, str, str, ReachCertainty, int, bool, tuple[OwnNamedBy, ...], str]
 
 _BY_RANK: Final = (ReachCertainty.UNKNOWN, ReachCertainty.CONDITIONAL, ReachCertainty.DEFINITE)
 
@@ -269,7 +291,17 @@ def _own_part(role: RoleModel, slot: str, policy: RolePolicy) -> _Part:
     and the reason of its document, so that it can be taken out for this one; should
     the two ever differ, both are listed, which says the same thing twice and hides
     nothing.
+
+    A policy that a read of the account did not return (``RolePolicy.not_collected``)
+    gets ``NOT_COLLECTED`` from ``why_opaque`` in every slot, and its detail is the label
+    and what was not collected, as the assembly files it, so that the role has that one
+    reason wherever it is listed.
     """
+    if policy.not_collected:
+        detail = f"{policy.label}: {policy.not_collected}"
+        reason = iam_assembly.why_opaque(policy, _PART_REASONS[slot])
+        filed_as = NotEvaluable(role.address, NotEvaluableKind.ROLE, reason, detail)
+        return _Part(role.address, reason, detail, filed_as)
     document = policy.document
     why = document.reason if isinstance(document, OpaquePolicy) else ""
     filed = iam_assembly.why_opaque(policy, _PART_REASONS[slot])
@@ -339,7 +371,10 @@ def merge_gaps(gaps: Iterable[NotEvaluable]) -> tuple[NotEvaluable, ...]:
     """Each resource or role once per reason, in the order of address, kind and reason.
 
     Where one reason was recorded several times for one address (two policies of a role
-    that could not be read), the details are joined.
+    that could not be read), the details are joined, in their sorted order, and each
+    part of them once where it first comes. A gap merged before holds its parts joined
+    already, so merging it again with one of them adds nothing. The parts are not
+    sorted: one detail may hold ``"; "`` itself, and its words stay in their order.
     """
     details: dict[tuple[str, str, str], list[str]] = {}
     first: dict[tuple[str, str, str], NotEvaluable] = {}
@@ -350,24 +385,46 @@ def merge_gaps(gaps: Iterable[NotEvaluable]) -> tuple[NotEvaluable, ...]:
         if gap.detail and gap.detail not in known:
             known.append(gap.detail)
     return tuple(
-        NotEvaluable(
-            first[key].address, first[key].kind, first[key].reason, "; ".join(sorted(details[key]))
-        )
+        NotEvaluable(first[key].address, first[key].kind, first[key].reason, _joined(details[key]))
         for key in sorted(first)
     )
 
 
+def _joined(details: Iterable[str]) -> str:
+    """The details joined with ``"; "``, in sorted order, with each part once."""
+    parts = (part for detail in sorted(details) for part in detail.split(_PART_SEPARATOR))
+    return _PART_SEPARATOR.join(dict.fromkeys(parts))
+
+
+_PART_SEPARATOR: Final = "; "
+
+
 def _unresolved_gap(unresolved: UnresolvedRole) -> NotEvaluable:
-    """The gap of a resource that runs as a role the graph cannot name."""
+    """The gap of a resource that runs as a role the graph cannot name.
+
+    For a role property a read of the account did not return, the detail says only
+    that: why it was not collected is the sentence of the resource's own gap, which the
+    snapshot states for every value it did not collect and with which this one merges
+    (``merge_gaps``), and each sentence of a gap is said once.
+    """
     attribute = ".".join(str(part) for part in unresolved.attribute)
     detail = f"the role is named by {attribute}" if attribute else "the role cannot be named"
-    if unresolved.text:
+    if unresolved.reason is NotEvaluableReason.NOT_COLLECTED:
+        detail += ", which was not collected"
+    elif unresolved.text:
         detail += f" as {unresolved.text}"
     if unresolved.candidates:
         detail += f"; it may be one of {', '.join(unresolved.candidates)}"
     if len(detail) > _DETAIL_LENGTH:
         detail = detail[: _DETAIL_LENGTH - 3] + "..."
-    return NotEvaluable(unresolved.resource, NotEvaluableKind.ROLE, unresolved.reason, detail)
+    # A role property a read of the account did not return is a gap of the resource,
+    # which the input holds and did not collect in full, not of a role
+    kind = (
+        NotEvaluableKind.RESOURCE
+        if unresolved.reason is NotEvaluableReason.NOT_COLLECTED
+        else NotEvaluableKind.ROLE
+    )
+    return NotEvaluable(unresolved.resource, kind, unresolved.reason, detail)
 
 
 class _Walker:
@@ -593,21 +650,27 @@ class _Walker:
         radius = AgentBlastRadius(entry.address, entry.kind, truncated=True, not_evaluable=(gap,))
         return _EntryResult(radius, gaps=[gap])
 
-    def _hop(self, entry: EntryPoint, candidate: _Candidate) -> PathHop:
-        """The hop of a candidate, with everything its certainty rests on."""
+    def _hop(self, entry: EntryPoint, candidate: _Candidate, *, last: bool = True) -> PathHop:
+        """The hop of a candidate, with everything its certainty rests on.
+
+        ``last`` for the hop a path ends with, which whose the target is bounds
+        (``_Candidate.doubt``); not for one that a path goes on from."""
         state, held = candidate.state, candidate.held
+        certainty = candidate.hop_certainty if last else candidate.through
         assumptions: list[PathAssumption] = []
-        if candidate.hop_certainty is not ReachCertainty.DEFINITE:
+        if certainty is not ReachCertainty.DEFINITE:
             if not state.prefix:
                 assumptions.extend(entry.assumptions)
             assumptions.extend(state.assumptions)
             assumptions.extend(held.assumptions)
+            if last and candidate.doubt is not None:
+                assumptions.append(candidate.doubt)
         return PathHop(
             source=state.source,
             destination=held.target.address,
             kind=held.capability.hop,
             capability=held.capability.id,
-            certainty=candidate.hop_certainty,
+            certainty=certainty,
             evidence=held.evidence,
             assumptions=tuple(dict.fromkeys(assumptions)),
             set_aside=held.set_aside,
@@ -713,6 +776,9 @@ class _Walker:
                 is_own = own.owns(held.target)
                 if is_own:
                     own_named_by[target] = own.reason(held.target)
+                # A target whose owner cannot be told is taken not to be the entry's own,
+                # under an assumption that bounds what ends in it at conditional
+                doubt = None if is_own else own.doubt(held.target)
                 only_own, only_others = self._whose(held)
                 if (only_own and not is_own) or (only_others and is_own):
                     continue
@@ -747,6 +813,9 @@ class _Walker:
                             f"whether {entry.address} may use {held.capability.id} on {target}, "
                             "which is reported as conditional"
                         )
+                through_rank = min(held_rank, hop_limit)
+                if doubt is not None:
+                    held_rank = min(held_rank, _rank(ReachCertainty.CONDITIONAL))
                 path_rank = min(held_rank, path_limit)
                 key = (
                     -path_rank,
@@ -764,6 +833,8 @@ class _Walker:
                     _BY_RANK[path_rank],
                     is_own,
                     depth + 1,
+                    doubt,
+                    _BY_RANK[through_rank],
                 )
                 candidates.append(candidate)
                 if held.capability.hop is not HopKind.ASSUME:
@@ -775,7 +846,7 @@ class _Walker:
                 if depth + 1 > MAX_ASSUME_DEPTH:
                     cut.update(role.address for role, _, _ in gained)
                     continue
-                prefix = (*state.prefix, self._hop(entry, candidate))
+                prefix = (*state.prefix, self._hop(entry, candidate, last=False))
                 for role, certainty, assumptions in gained:
                     if role.address not in settled:
                         # A hop that gains the role itself is made by the role it starts
@@ -863,15 +934,18 @@ class _Walker:
                     candidate.hops,
                     candidate.own,
                     own_named_by.get(reached[1], ()) if candidate.own else (),
+                    candidate.doubt.text if candidate.doubt is not None else "",
                 )
             )
         for path in opened:
             reached = (path.capability, path.target, "")
-            rows.append((reached not in threat_ids, *reached, path.certainty, 1, False, ()))
+            rows.append((reached not in threat_ids, *reached, path.certainty, 1, False, (), ""))
         if self._open_gateway is not None:
             for address in self._maybe_forwarded(entry):
                 capability = self._open_gateway.id
-                rows.append((True, capability, address, "", ReachCertainty.UNKNOWN, 1, False, ()))
+                rows.append(
+                    (True, capability, address, "", ReachCertainty.UNKNOWN, 1, False, (), "")
+                )
         for held, state, is_own in unknown:
             rows.append(
                 (
@@ -883,6 +957,7 @@ class _Walker:
                     len(state.prefix) + 1,
                     is_own,
                     own_named_by.get(held.target.address, ()) if is_own else (),
+                    "",
                 )
             )
         rows.sort(key=lambda row: row[:4])
@@ -896,6 +971,7 @@ class _Walker:
                 own=row[6],
                 threat_id=threat_ids.get(row[1:4], ""),
                 own_named_by=row[7],
+                own_undetermined=row[8],
             )
             for row in sorted(rows[:MAX_LISTED_REACH_PER_ENTRY], key=lambda row: row[1:4])
         ]

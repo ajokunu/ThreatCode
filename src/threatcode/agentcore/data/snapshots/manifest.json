@@ -1,9 +1,15 @@
 {
  "allowed_hosts": [
   "docs.aws.amazon.com",
+  "raw.githubusercontent.com",
   "schema.cloudformation.us-east-1.amazonaws.com",
   "servicereference.us-east-1.amazonaws.com"
  ],
+ "allowed_paths": {
+  "raw.githubusercontent.com": [
+   "/boto/botocore/develop/botocore/data/partitions.json"
+  ]
+ },
  "files": [
   {
    "bytes": 1774,
@@ -948,13 +954,25 @@
    "sha256": "a17bd34dc628f434ed5f6fb906c4d1e329267751595d201940f14790c472a00c",
    "source_url": "https://docs.aws.amazon.com/aws-managed-policy/latest/reference/toc-contents.json",
    "transform": "managed-policy-index-v1"
+  },
+  {
+   "bytes": 1136,
+   "describes": "The AWS partitions, the codes of the Regions each lists and its URL suffix, as botocore's partitions.json lists them",
+   "kind": "aws-partitions",
+   "path": "partitions/partitions.json",
+   "retrieved": "2026-11-26",
+   "sha256": "614961408a49280846486f38d2d42378c0c661fbb81d2296b3a13dc9ef2358e6",
+   "source_url": "https://raw.githubusercontent.com/boto/botocore/develop/botocore/data/partitions.json",
+   "transform": "aws-partitions-v1",
+   "upstream_sha256": "3dfaba8a471f98d2ea6f0681c3ef5776a9da9ad92e7934939cacb7457fa196b7"
   }
  ],
  "format": 1,
  "generated_by": "scripts/refresh_agentcore_data.py",
  "retrieved": "2026-11-22",
- "total_bytes": 1004460,
+ "total_bytes": 1005596,
  "transforms": {
+  "aws-partitions-v1": "botocore's partitions.json reduced to, for each partition, its id, the codes of the Regions it lists that its own regionRegex matches, which leaves out the global endpoints such as aws-global, and the dnsSuffix of its outputs, stored as url_suffix (what AWS::URLSuffix is in it). The descriptions of the Regions and every other output are dropped. Another format version, and a kept code that does not have the shape of a Region code (letters, hyphens and a final number), are errors. Canonical JSON.",
   "cfn-return-values-v1": "For each vendored resource type, the example value that the CloudFormation template reference page shows for Ref (null when the page shows none) and the attribute names it lists for Fn::GetAtt. No prose is stored. Canonical JSON.",
   "cfn-schema-v1": "CloudFormation resource type schema reduced to typeName, properties, definitions, required, primaryIdentifier, readOnlyProperties, writeOnlyProperties and createOnlyProperties; inside property schemas only type, enum, const, default, pattern, $ref, items, properties, patternProperties, additionalProperties, required, oneOf, anyOf and allOf are kept. Everything else is dropped: descriptions, handler metadata, tagging, and additionalIdentifiers, which the analysis does not read (it takes what Ref returns from primaryIdentifier and the template reference page, and the Fn::GetAtt attributes from readOnlyProperties). Stored as canonical JSON (sorted keys, no insignificant whitespace, one trailing newline).",
   "iam-service-v2": "IAM service reference reduced to Name, ServiceName, Version, Actions (Name, Resources, ActionConditionKeys, Annotations), Resources (Name, ARNFormats, ConditionKeys), ConditionKeys (Name, Types) and Operations (Name, AuthorizedActions with Service, Name and Context), which say which IAM actions authorize an API operation. The SDK method names of an operation and SupportedBy are dropped. Canonical JSON.",

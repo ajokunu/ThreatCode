@@ -845,6 +845,16 @@ class RolePolicy:
     (``threatcode.iam.assembly.read_policy``); every other opaque policy leaves it
     False, which keeps the reason of a document the input does not hold.
 
+    ``not_collected`` says of a policy that could not be read that a read of the account
+    did not return it: an unknown part of its value has the reason
+    ``UnknownReason.NOT_COLLECTED``, whatever the reasons of its other parts are. It
+    holds what was not collected, in the words the role assembly files the gap of the
+    policy with (``threatcode.iam.assembly``), and is empty for every other policy.
+    ``role_policy`` sets it, so that whoever decides the reason of an opaque policy, the
+    access analysis as well, files it as not collected first and never as a policy that
+    lies outside the input. It is never set for a policy that was read, nor for one
+    whose document the input holds (``stated``).
+
     ``assumptions`` are what the policy rests on. Some are about the policy as a whole:
     that a recovered document is the one deployed, that an attachment made through a
     conditional reference is in place. Its ``document`` then has every statement marked
@@ -885,6 +895,7 @@ class RolePolicy:
     too_many_ways: bool = False
     stated: bool = False
     supplied_from: str = ""
+    not_collected: str = ""
 
     def __post_init__(self) -> None:
         if not self.label:
@@ -915,6 +926,11 @@ class RolePolicy:
         if self.stated and not opaque:
             raise ValueError(
                 f"policy {self.label!r} was read, so it is not one that could not be read"
+            )
+        if self.not_collected and (not opaque or self.stated):
+            raise ValueError(
+                f"policy {self.label!r} was not collected, so it could not be read and the "
+                "input does not hold its document"
             )
         if opaque and (self.alternatives or self.too_many_ways):
             raise ValueError(f"policy {self.label!r} could not be read, so it has no alternatives")
@@ -1106,10 +1122,12 @@ class UnresolvedRole:
     ``resource`` and ``attribute`` say where the role is named and ``text`` what the
     input holds there, for a report (``str`` of the converted value). ``reason`` is
     ``ROLE_NOT_IN_INPUT`` when the value names a role the input does not create (a
-    literal ARN, a parameter, an import) and ``ROLE_REFERENCE_UNKNOWN`` when it cannot
-    be resolved to one role. ``candidates`` are the addresses of the roles it may be,
-    as far as the input says (an ``AnyInstance`` read); the resource is bound to none
-    of them.
+    literal ARN, a parameter, an import), ``ROLE_REFERENCE_UNKNOWN`` when it cannot be
+    resolved to one role, and ``NOT_COLLECTED`` when the value is one a read of the
+    account did not return (``threatcode.iam.assembly.not_collected_detail``): the
+    resource is in the input and was not collected. ``candidates`` are the addresses
+    of the roles it may be, as far as the input says (an ``AnyInstance`` read); the
+    resource is bound to none of them.
     """
 
     resource: str
@@ -1119,9 +1137,16 @@ class UnresolvedRole:
     candidates: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        allowed = (NotEvaluableReason.ROLE_NOT_IN_INPUT, NotEvaluableReason.ROLE_REFERENCE_UNKNOWN)
+        allowed = (
+            NotEvaluableReason.ROLE_NOT_IN_INPUT,
+            NotEvaluableReason.ROLE_REFERENCE_UNKNOWN,
+            NotEvaluableReason.NOT_COLLECTED,
+        )
         if self.reason not in allowed:
-            raise ValueError("a role that cannot be named is not in the input or not resolved")
+            raise ValueError(
+                "a role that cannot be named is not in the input or not resolved, "
+                "or was not collected"
+            )
 
 
 @dataclass(frozen=True)
@@ -1194,7 +1219,9 @@ def role_policy(node: InfraNode, attribute: AttributePath, graph: InfraGraph) ->
       it): ``OpaquePolicy`` with the reason as text, provenance ``OPAQUE``. Whether
       the input holds such a document itself (``RolePolicy.stated``) is decided by
       ``threatcode.iam.assembly.read_policy``, which reads through this function; here
-      it is left False.
+      it is left False. Whether a read of the account did not return it
+      (``RolePolicy.not_collected``) is decided here, by the reasons of the unknown
+      parts of the value, never by their words.
 
     The function never raises for input the resolvers can produce; a document over a
     size limit of the evaluator is opaque with that reason, and says that a limit is
@@ -1208,8 +1235,14 @@ def role_policy(node: InfraNode, attribute: AttributePath, graph: InfraGraph) ->
     policy too, with that reason: the caller decides what an absent document means.
     """
     from threatcode.iam import documents
+    from threatcode.iam.assembly import not_collected_detail
 
-    return documents.read_policy(node, attribute, graph)
+    policy = documents.read_policy(node, attribute, graph)
+    if not isinstance(policy.document, OpaquePolicy):
+        return policy
+    # The one rule of what was not collected, which the role assembly files its gap by
+    missing = not_collected_detail(node.attribute(attribute))
+    return replace(policy, not_collected=missing) if missing else policy
 
 
 def assemble_roles(graph: InfraGraph) -> RoleAssembly:

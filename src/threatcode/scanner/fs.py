@@ -36,9 +36,6 @@ _SKIP_DIRS: frozenset[str] = frozenset(
     }
 )
 
-# Max file size for IaC/lockfile parsing (50 MB matches existing parser limit)
-_MAX_FILE_SIZE = 50 * 1024 * 1024
-
 # IaC file patterns
 _IAC_EXTENSIONS: frozenset[str] = frozenset({".tf", ".json", ".yml", ".yaml"})
 
@@ -100,6 +97,8 @@ def scan_filesystem(
     Returns:
         Dict with per-scanner results and file discovery metadata.
     """
+    from threatcode.parsers import MAX_INPUT_SIZE_BYTES
+
     target = Path(target).resolve()
     if not target.is_dir():
         raise ThreatCodeError(f"Target is not a directory: {target}")
@@ -130,21 +129,30 @@ def scan_filesystem(
 
         for fpath in [*(root_path / f for f in filenames), *mcp_configs]:
             fname = fpath.name
+            found: list[Path] | None = None
+            if fname in LOCKFILE_NAMES:
+                found = lockfiles
+            elif fname == _HELM_CHART_FILE:
+                found = helm_charts
+            elif _is_iac_candidate(fpath):
+                found = iac_files
 
             try:
-                if fpath.stat().st_size > _MAX_FILE_SIZE:
-                    continue
+                size = fpath.stat().st_size
             except OSError:
+                continue
+            # A file a scanner reads goes to it whatever its size, and the scanner reads it
+            # as `threatcode scan` does (detect_and_parse): a snapshot of the AgentCore
+            # collector up to the limit of a snapshot, any other input up to
+            # MAX_INPUT_SIZE_BYTES. A file it refuses is listed with the error, like every
+            # file a scanner could not analyze, never left out unseen. Any other file is
+            # counted only within that limit, as it always was.
+            if found is None and size > MAX_INPUT_SIZE_BYTES:
                 continue
 
             all_files.append(fpath)
-
-            if fname in LOCKFILE_NAMES:
-                lockfiles.append(fpath)
-            elif fname == _HELM_CHART_FILE:
-                helm_charts.append(fpath)
-            elif _is_iac_candidate(fpath):
-                iac_files.append(fpath)
+            if found is not None:
+                found.append(fpath)
 
     logger.info(
         "Discovered %d files (%d lockfiles, %d IaC candidates, %d Helm charts) in %s",

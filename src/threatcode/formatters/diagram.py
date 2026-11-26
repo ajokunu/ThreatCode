@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 import networkx as nx
 
 from threatcode.engine.mitre import TECHNIQUE_DB
-from threatcode.formatters.coverage import gap_sentence
+from threatcode.formatters.coverage import gap_sentence, kind_word, listed
 from threatcode.formatters.diagram_routing import (
     Grid,
     GridNode,
@@ -208,6 +208,11 @@ def _truncate(text: str, max_len: int) -> str:
 # average so truncated text stays inside its column across fallback fonts.
 _AVG_CHAR_WIDTH_EM = 0.6
 _COLUMN_GAP_PX = 8
+
+
+def _column_width(chars: int, font_size: float) -> float:
+    """The width of a column in which ``_fit`` leaves text of ``chars`` characters whole."""
+    return float(math.ceil(chars * font_size * _AVG_CHAR_WIDTH_EM) + _COLUMN_GAP_PX + 1)
 
 
 def _fit(text: str, width_px: float, font_size: float) -> str:
@@ -812,7 +817,7 @@ class DiagramRenderer:
             incomplete = self.report.incomplete
             color = "#b91c1c" if incomplete else "#64748b"
             short = "Scan incomplete" if incomplete else "Not evaluated in full"
-            label = f"{short}: {len(self.report.not_evaluable)} listed below"
+            label = f"{short}: {listed(self.report)} listed below"
             # The total sits at the right end of the bar; the short label leaves it room
             room = w - 16 - _summary_total_width(self.report) - 16 - cx
             if len(label) * 5.6 + 16 > room:
@@ -1403,7 +1408,7 @@ class DiagramRenderer:
         """
         entries = self.report.not_evaluable
         rows = [
-            (entry.address, entry.kind.value, entry.reason.value.replace("_", " "), entry.detail)
+            (entry.address, kind_word(entry), entry.reason.value.replace("_", " "), entry.detail)
             for entry in entries[:NOT_EVALUATED_MAX_ROWS]
         ]
         if len(entries) > NOT_EVALUATED_MAX_ROWS:
@@ -1412,8 +1417,8 @@ class DiagramRenderer:
         return rows
 
     def _not_evaluated_sentence(self) -> list[str]:
-        """The sentence under the title of the section, in at most two lines."""
-        return _wrap(gap_sentence(self.report), self._canvas_w - 32, 9, 2)
+        """The sentence under the title of the section, in at most three lines."""
+        return _wrap(gap_sentence(self.report), self._canvas_w - 32, 9, 3)
 
     def _svg_not_evaluated(self) -> str:
         """List what was not evaluated, whatever severity filter the threats went through."""
@@ -1437,7 +1442,9 @@ class DiagramRenderer:
             )
         y += 28 + len(sentence) * 14 + 6
         col_res_w = (w - 40) * 0.34
-        col_kind_w = 60.0
+        # Wide enough for the longest word of the kind column, ``resource kind`` among
+        # them, and never narrower than it always was
+        col_kind_w = max(60.0, _column_width(max(len(kind) for _, kind, _, _ in rows), 9))
         col_reason_w = (w - 40) * 0.2
         col_detail_w = max(w - 40 - col_res_w - col_kind_w - col_reason_w, 80)
         for i, (address, kind, reason, detail) in enumerate(rows):

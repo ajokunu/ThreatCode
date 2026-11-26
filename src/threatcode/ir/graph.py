@@ -17,7 +17,9 @@ from threatcode.ir.nodes import (
     InfraNode,
     TrustZone,
     categorize_resource,
+    document_not_collected,
     infer_trust_zone,
+    trust_zone_alternatives,
 )
 from threatcode.ir.values import Certainty, Gap, UnknownReason
 from threatcode.parsers.base import ParsedEdge, ParsedOutput, ParsedResource
@@ -144,6 +146,7 @@ class InfraGraph:
             graph._add_resource(resource)
         graph._infer_edges(parsed.resources)
         graph._add_declared_edges(parsed.edges)
+        graph._mark_existence_not_known()
         graph._mark_trust_boundary_crossings()
         graph._assemble_roles()
         if graph.edges_skipped:
@@ -299,6 +302,11 @@ class InfraGraph:
             truncated=resource.truncated,
             existence=resource.existence,
             condition=resource.condition,
+            zone_alternatives=(
+                trust_zone_alternatives(resource.resource_type, properties)
+                if resource.trust_zone is None
+                else frozenset()
+            ),
         )
         self._nodes[resource.address] = node
         self._graph.add_node(resource.address)
@@ -471,17 +479,48 @@ class InfraGraph:
         self._edges.append(edge)
         self._graph.add_edge(source, target, type=edge_type.value)
 
+    def _mark_existence_not_known(self) -> None:
+        """Mark each document of a snapshot whose read did not return as a node whose
+        existence is not known (``InfraNode.existence_known``).
+
+        A document whose read returned and whose value the collector withheld, because it
+        did not fit the form the collector keeps, is there: AWS answered it. Its gap says
+        so (``convert.WITHHELD``), and it keeps a known existence.
+        """
+        candidates = [node for node in self._nodes.values() if document_not_collected(node)]
+        if not candidates:
+            return
+        # Imported here: the converter imports this module
+        from threatcode.agentcore.collector.convert import WITHHELD
+
+        answered = {
+            gap.not_collected.subject
+            for gap in self.gaps
+            if gap.not_collected is not None and gap.not_collected.because == WITHHELD
+        }
+        for node in candidates:
+            if node.id not in answered:
+                node.existence_known = False
+
     def _mark_trust_boundary_crossings(self) -> None:
         for edge in self._edges:
             src_node = self._nodes.get(edge.source)
             tgt_node = self._nodes.get(edge.target)
             if not (src_node and tgt_node):
                 continue
-            zones_differ = src_node.trust_zone != tgt_node.trust_zone
+            # Only a crossing that holds in every zone each end may be in is claimed:
+            # a zone that rests on a fact not known decides no crossing
+            zones_differ = src_node.possible_zones.isdisjoint(tgt_node.possible_zones)
             # Declared boundaries are finer than zone classes: two private
             # subnets in a design are separate boundaries in the same zone
+            # A node whose existence is not known is in every zone (``possible_zones``)
+            # and crosses no declared boundary either
             boundaries_differ = bool(
-                src_node.boundary and tgt_node.boundary and src_node.boundary != tgt_node.boundary
+                src_node.boundary
+                and tgt_node.boundary
+                and src_node.boundary != tgt_node.boundary
+                and src_node.existence_known
+                and tgt_node.existence_known
             )
             if zones_differ or boundaries_differ:
                 edge.metadata["crosses_trust_boundary"] = True

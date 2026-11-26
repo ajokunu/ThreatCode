@@ -25,10 +25,10 @@ from __future__ import annotations
 import copy
 import json
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, Final
 
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 from tests.test_agentcore import test_normalize_support as support
@@ -975,10 +975,37 @@ def weaken(value: Value | None, choices: list[int], hole: Scalar) -> Value | Non
     return MapValue(tuple(entries), value.rest)
 
 
+# The first counterexample this property found: an endpoint's runtime under a choice of a
+# reference and a mapping that may hold anything was unknown, and the reference once the
+# mapping was an unknown scalar (test_normalize_choices.py)
+FIRST_COUNTEREXAMPLE: Final = (
+    Kind.RUNTIME_ENDPOINT,
+    Dialect.CLOUDFORMATION,
+    MapValue(
+        (
+            (
+                "AgentRuntimeId",
+                Choice(
+                    (
+                        Scalar((NodeAttribute("Role", ""),)),
+                        MapValue((), Scalar((Unknown(UnknownReason.BUDGET),))),
+                    )
+                ),
+            ),
+        )
+    ),
+)
+
+
 @settings(
     max_examples=600, deadline=None, suppress_health_check=[HealthCheck.too_slow], database=None
 )
 @given(resolved_properties(), st.lists(st.integers(0, 50), min_size=1, max_size=6), unreadable)
+@example(
+    case=FIRST_COUNTEREXAMPLE,
+    choices=[0, 1],
+    hole=Scalar((Unknown(UnknownReason.NO_UNKNOWN_MARKS),)),
+)
 def test_a_resolved_value_that_says_less_never_gains_a_fact(
     case: tuple[Kind, Dialect, MapValue], choices: list[int], hole: Scalar
 ) -> None:

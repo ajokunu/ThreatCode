@@ -18,7 +18,9 @@ A resolved value is a small tree:
 - ``ListValue`` and ``MapValue``: containers. A container can be open: its ``rest`` is
   then an unknown scalar that stands for every key or index it does not list, because
   the input cannot show that those are not set (a transform may add keys, the plan has
-  no unknown marks, the resolution budget ran out). A mapping with no entries and a
+  no unknown marks, the resolution budget ran out, a snapshot holds only what the
+  collector kept). An open mapping can still know of some keys it does not list that
+  they are not set (``MapValue.unset``). A mapping with no entries, no such keys and a
   ``rest`` is a resource that is unknown as a whole;
 - ``Choice``: one of several values, where the input decides at deploy time
   (CloudFormation ``Fn::If``). An option of ``None`` means "the property is not set".
@@ -100,6 +102,7 @@ __all__ = [
     "NodeAttribute",
     "NodeKey",
     "NodeScope",
+    "NotCollected",
     "Occurrence",
     "PathKey",
     "PathPart",
@@ -201,6 +204,7 @@ class UnknownReason(str, Enum):
     TOO_MANY_ALTERNATIVES = "too_many_alternatives"
     TOO_DEEP = "too_deep"
     BUDGET = "budget"
+    NOT_COLLECTED = "not_collected"
 
     @property
     def explanation(self) -> str:
@@ -268,6 +272,10 @@ _EXPLANATIONS: Final[Mapping[UnknownReason, str]] = {
     UnknownReason.TOO_MANY_ALTERNATIVES: "more Fn::If combinations than are followed",
     UnknownReason.TOO_DEEP: "nested more deeply than values are resolved",
     UnknownReason.BUDGET: "the input holds more values and references than are resolved",
+    UnknownReason.NOT_COLLECTED: (
+        "not collected from the account: the read that returns it was denied, throttled, "
+        "failed, cut short or not made, or the collector withheld what AWS answered"
+    ),
 }
 
 
@@ -475,13 +483,35 @@ class MapValue:
     input cannot show that a key it does not list is not set, for the reason the scalar
     gives. A mapping that is open is never known as a whole, while each entry it does
     list keeps its own state.
+
+    ``unset`` names the keys of an open mapping that the input shows are not set, while
+    it cannot show that of any other key it does not list: a snapshot of a deployed
+    account states the attributes the collector kept, a value or "none" for each, and
+    holds nothing of every other attribute (``parsers.agentcore_snapshot``). A key of
+    ``unset`` is not listed and reads as not set; ``rest`` stands for every key that is
+    neither listed nor in ``unset``. A closed mapping has no ``unset``, because every key
+    it does not list is not set already, so that one mapping has one spelling.
     """
 
     entries: tuple[tuple[str, Value], ...] = ()
     rest: Scalar | None = None
+    unset: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        unset = self.unset
+        if not unset:
+            return
+        if self.rest is None:
+            raise ValueError("a closed mapping names no keys as not set: none it omits is set")
+        if not unset.isdisjoint(key for key, _ in self.entries):
+            raise ValueError("a key a mapping lists is not one it names as not set")
 
     def __hash__(self) -> int:
-        return _hash_once(self, (MapValue, self.entries, self.rest))
+        # A mapping that names no key as not set hashes as one without the field, so that
+        # what every other mapping hashes to, and the order it takes in a set, is as it was
+        if not self.unset:
+            return _hash_once(self, (MapValue, self.entries, self.rest))
+        return _hash_once(self, (MapValue, self.entries, self.rest, self.unset))
 
     @functools.cached_property
     def _index(self) -> dict[str, Value]:
@@ -491,10 +521,10 @@ class MapValue:
         """The value at ``key``; for a key that is not listed, what ``rest`` says of it.
 
         For an open mapping that is the unknown part that stands at ``key``: each key
-        that is not listed is an unknown of its own.
+        that is not listed is an unknown of its own. A key of ``unset`` is not set.
         """
         found = self._index.get(key)
-        if found is not None or self.rest is None:
+        if found is not None or self.rest is None or key in self.unset:
             return found
         return _below(self.rest, (key,))
 
@@ -606,7 +636,8 @@ def lookup(value: Value | None, path: str | Sequence[PathPart]) -> Value | None:
     What lies below a leaf that is not known is unknown, not absent: a path that
     continues below such a leaf returns the leaf, with each unknown part of it as the
     part at the rest of the path (``Unknown.below``). A key or an index that an open
-    container does not list returns its ``rest`` in the same way. Below a ``Choice``
+    container does not list returns its ``rest`` in the same way, unless the mapping
+    names the key as not set (``MapValue.unset``): it is None. Below a ``Choice``
     the result is the choice between what each option holds at the rest of the path.
 
     An index into a list is the index once the input is deployed. After a member that a
@@ -795,6 +826,45 @@ class GapReason(str, Enum):
     # Resources whose derived facts could not be worked out: they keep their kind and
     # are reported as not evaluated (threatcode.agentcore.normalize)
     FACTS_NOT_DERIVED = "facts_not_derived"
+    # The input was collected from a deployed account, and a read of what IAM holds about
+    # a role (its inline and managed policies, attachments, boundary and trust policy)
+    # was refused, failed or was cut short: the role, or every role, may hold policies
+    # the input does not show (``Gap.role_policies_not_collected``)
+    POLICIES_NOT_COLLECTED = "policies_not_collected"
+    # The input was collected from a deployed account, and a read of a resource, of an
+    # attribute of one or of a list of resources was refused, failed or was cut short:
+    # what it would have returned is not in the input (``Gap.resource_not_collected``)
+    NOT_COLLECTED = "not_collected"
+
+
+# The reasons of the gaps that say a read of a deployed account did not return its answer
+_NOT_COLLECTED_REASONS: Final = frozenset(
+    {GapReason.POLICIES_NOT_COLLECTED, GapReason.NOT_COLLECTED}
+)
+
+
+@dataclass(frozen=True)
+class NotCollected:
+    """What a read of a deployed account did not return, for a gap that says so.
+
+    The input holds no answer for it, so a consumer reads it as unknown: never as
+    absent, never as false. ``subject`` names what the gap is about, as a report lists
+    it: the node address of the resource or the role, or for a read that returned no
+    names at all (a list of resources that was refused) a label for what was listed.
+    It is empty only for a gap about the policies of every role. ``what`` says which
+    part was not collected ("the environment variables", "the targets of the gateway")
+    and ``because`` which read did not return it and how ("bedrock-agentcore:GetGateway
+    was denied"). Neither may hold a value the read was to return.
+    """
+
+    subject: str
+    what: str
+    because: str
+
+    @property
+    def detail(self) -> str:
+        """The clause a report gives for it: what was not collected, and why."""
+        return f"{self.what} was not collected: {self.because}"
 
 
 @dataclass(frozen=True)
@@ -805,6 +875,10 @@ class Gap:
     gap is about (a transform, a key, the first resource concerned); ``sentence`` says
     it in words, for a report. That the resolution budget ran out is not a gap of this
     kind: it is reported per resource (``truncated``) and as ``resolution_truncated``.
+
+    A parser over what was collected from a deployed account says that a read did not
+    return its answer with the two constructors ``role_policies_not_collected`` and
+    ``resource_not_collected``; such a gap, and only such a gap, carries ``not_collected``.
     """
 
     reason: GapReason
@@ -812,6 +886,59 @@ class Gap:
     detail: str = ""
     # How many resources or entries it concerns; 0 when it concerns the input as a whole
     count: int = 0
+    # What was not collected, for a gap of the two not-collected reasons and for no other
+    not_collected: NotCollected | None = None
+
+    def __post_init__(self) -> None:
+        about = self.not_collected
+        if (about is not None) is not (self.reason in _NOT_COLLECTED_REASONS):
+            raise ValueError(
+                f"a gap of the reason {self.reason.value} says what was not collected exactly "
+                "when the reason says that something was not collected"
+            )
+        if about is not None and not about.subject and self.reason is GapReason.NOT_COLLECTED:
+            raise ValueError("a gap about a resource that was not collected names its subject")
+        if about is not None and not (about.what and about.because):
+            raise ValueError("a gap that says something was not collected says what and why")
+
+    @classmethod
+    def role_policies_not_collected(cls, role: str, what: str, because: str) -> Gap:
+        """The gap of a read of what IAM holds about ``role`` that did not return it.
+
+        ``role`` is the node address of the role, or empty for every role of the input
+        (a read of the whole account that was refused, or one that was cut short and may
+        have held a policy attached to any role). Each role it concerns holds one policy
+        that may allow and may deny anything, is not evaluable in full and is listed with
+        ``NotEvaluableReason.NOT_COLLECTED``; see ``threatcode.iam.assembly``.
+        """
+        about = NotCollected(role, what, because)
+        whose = f"of {role}" if role else "of every role"
+        return cls(
+            GapReason.POLICIES_NOT_COLLECTED,
+            f"What IAM holds {whose} is not in the input: {about.detail}.",
+            role,
+            1 if role else 0,
+            about,
+        )
+
+    @classmethod
+    def resource_not_collected(cls, subject: str, what: str, because: str) -> Gap:
+        """The gap of a read of ``subject`` that did not return ``what``.
+
+        ``subject`` is required: the node address of the resource, or a label for what
+        a list that returned nothing would have named. The attributes the read would
+        have filled are for the parser to leave unknown; the gap makes the report list
+        the subject with ``NotEvaluableReason.NOT_COLLECTED`` (see
+        ``threatcode.agentcore.access_phase.resource_gaps``).
+        """
+        about = NotCollected(subject, what, because)
+        return cls(
+            GapReason.NOT_COLLECTED,
+            f"Part of {subject} is not in the input: {about.detail}.",
+            subject,
+            1,
+            about,
+        )
 
 
 # -- A value that stands for one node --------------------------------------------------------

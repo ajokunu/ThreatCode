@@ -1275,3 +1275,96 @@ class TestResourcesNotEvaluableInCli:
         assert _scan_is_incomplete({"misconfig": {"resources_not_evaluable": 2}})
         assert _unanalyzed_in_result({"misconfig": {"not_evaluable": "nonsense"}}) == []
         assert _unanalyzed_in_result({"misconfig": {"not_evaluable": ["nonsense"]}}) == []
+
+
+class TestLargeFiles:
+    """``fs`` reads a file as ``threatcode scan`` does, whatever its size: a snapshot of the
+    AgentCore collector up to the limit of a snapshot, and any other input up to the input
+    limit, past which it names the file as failed (COLLECTOR-FIX-10 left it to skip every
+    file over 50 MB without a word; COLLECTOR-FIX-11, L-3)."""
+
+    def test_a_snapshot_over_the_input_limit_is_scanned(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Just over 50 MB, as ``scan`` reads it (tests/test_collector/test_snapshot_size.py).
+        The file is deleted at the end."""
+        from tests.test_collector.test_snapshot_size import MIB, _write_large
+        from threatcode import parsers
+        from threatcode.agentcore.collector import snapshot as snapshot_module
+
+        path = tmp_path / "agentcore-us-east-1.json"
+        try:
+            size = _write_large(path, parsers.MAX_INPUT_SIZE_BYTES + MIB // 2)
+            assert parsers.MAX_INPUT_SIZE_BYTES < size < snapshot_module.MAX_SNAPSHOT_BYTES
+            misconfig = _misconfig(tmp_path)
+            assert misconfig["iac_files_scanned"] == 1
+            assert misconfig["failed_files"] == []
+            assert misconfig["resources_scanned"] > 2_700
+            code, _stdout, stderr = _run_fs(capsys, str(tmp_path), "--scanners", "misconfig")
+            assert code == 1, stderr
+            assert "Scanned 1 files (0 lockfiles, 1 IaC files)" in stderr
+        finally:
+            path.unlink(missing_ok=True)
+        assert not path.exists()
+
+    def test_another_input_over_the_limit_is_named_as_failed(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """The limit is lowered for it, so that the file stays small."""
+        from threatcode import parsers
+
+        (tmp_path / "plan.json").write_text(json.dumps({"format_version": "1.2", "x": "y" * 400}))
+        monkeypatch.setattr(parsers, "MAX_INPUT_SIZE_BYTES", 100)
+        misconfig = _misconfig(tmp_path)
+        assert misconfig["iac_files_scanned"] == 1
+        failed = _failed(misconfig, tmp_path)
+        assert list(failed) == ["plan.json"]
+        assert "exceeding the 0 MB limit" in failed["plan.json"]
+        code, _stdout, stderr = _run_fs(capsys, str(tmp_path), "--scanners", "misconfig")
+        assert code == 3
+        assert "1 IaC file could not be analyzed: plan.json" in stderr
+
+    def test_a_snapshot_over_its_own_limit_is_named_as_failed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Both limits are lowered for it: a snapshot past the limit of a snapshot is refused
+        with that limit named, as the scan refuses it."""
+        from tests.test_collector import snapshot_cases as cases
+        from threatcode import parsers
+        from threatcode.agentcore.collector import snapshot as snapshot_module
+
+        raw = cases.path_of("deployed_stack").read_bytes()
+        (tmp_path / "snapshot.json").write_bytes(raw)
+        monkeypatch.setattr(parsers, "MAX_INPUT_SIZE_BYTES", 100)
+        monkeypatch.setattr(snapshot_module, "MAX_SNAPSHOT_BYTES", len(raw) - 1)
+        failed = _failed(_misconfig(tmp_path), tmp_path)
+        assert list(failed) == ["snapshot.json"]
+        assert "more than the limit of a snapshot" in failed["snapshot.json"]
+
+    def test_a_lockfile_over_the_limit_is_named_as_failed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from threatcode import parsers
+
+        (tmp_path / "package-lock.json").write_text(
+            json.dumps({"lockfileVersion": 3, "packages": {"": {"name": "x" * 400}}})
+        )
+        monkeypatch.setattr(parsers, "MAX_INPUT_SIZE_BYTES", 100)
+        result = scan_filesystem(tmp_path, scanners=("license",))
+        assert result["lockfiles_found"] == 1
+        (failure,) = result["license"]["failed_files"]
+        assert failure["source_file"].endswith("package-lock.json")
+        assert "exceeding the 0 MB limit" in failure["error"]
+
+    def test_a_file_no_scanner_reads_is_counted_only_within_the_limit(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from threatcode import parsers
+
+        (tmp_path / "small.bin").write_bytes(b"x" * 10)
+        (tmp_path / "large.bin").write_bytes(b"x" * 400)
+        monkeypatch.setattr(parsers, "MAX_INPUT_SIZE_BYTES", 100)
+        assert scan_filesystem(tmp_path, scanners=("misconfig",))["files_scanned"] == 1

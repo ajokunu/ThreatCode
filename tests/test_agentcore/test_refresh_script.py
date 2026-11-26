@@ -25,6 +25,8 @@ WORKFLOW = REPO / ".github" / "workflows" / "agentcore-data-drift.yml"
 CFN_HOST = "schema.cloudformation.us-east-1.amazonaws.com"
 IAM_HOST = "servicereference.us-east-1.amazonaws.com"
 DOCS_HOST = "docs.aws.amazon.com"
+GITHUB_HOST = "raw.githubusercontent.com"
+PARTITIONS_FILE_PATH = "/boto/botocore/develop/botocore/data/partitions.json"
 POLICY_DIR = f"{DOCS_HOST}/aws-managed-policy/latest/reference"
 CFN_DOC_DIR = f"{DOCS_HOST}/AWSCloudFormation/latest/TemplateReference"
 
@@ -80,6 +82,28 @@ STS_REFERENCE = {
             "SDK": [{"Name": "sts", "Method": "assume_role", "Package": "Boto3"}],
         },
         {"Name": "GetCallerIdentity", "SDK": [{"Name": "sts", "Method": "get_caller_identity"}]},
+    ],
+}
+# botocore's partitions.json in its form (format 1.1), with what the reduction drops
+PARTITIONS = {
+    "version": "1.1",
+    "partitions": [
+        {
+            "id": "aws",
+            "regionRegex": r"^(us|eu|ap)\-\w+\-\d+$",
+            "regions": {
+                "us-east-1": {"description": "US East (N. Virginia)"},
+                "eu-west-1": {"description": "Europe (Ireland)"},
+                "aws-global": {"description": "AWS Standard global region"},
+            },
+            "outputs": {"dnsSuffix": "amazonaws.com", "name": "aws", "supportsFIPS": True},
+        },
+        {
+            "id": "aws-cn",
+            "regionRegex": r"^cn\-\w+\-\d+$",
+            "regions": {"cn-north-1": {"description": "China (Beijing)"}, "aws-cn-global": {}},
+            "outputs": {"dnsSuffix": "amazonaws.com.cn", "name": "aws-cn"},
+        },
     ],
 }
 ALLOW_ALL = {
@@ -145,7 +169,7 @@ def _policy_listing(names: list[str]) -> tuple[str, str]:
 
 
 class Upstream:
-    """A directory that stands in for the three AWS hosts."""
+    """A directory that stands in for the three AWS hosts and botocore's partitions file."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -156,6 +180,7 @@ class Upstream:
         }
         self.policies: dict[str, dict[str, Any]] = {"PolicyA": ALLOW_ALL, "PolicyB": DENY_SOME}
         self.sts: dict[str, Any] = json.loads(json.dumps(STS_REFERENCE))
+        self.partitions: dict[str, Any] = json.loads(json.dumps(PARTITIONS))
         self.write()
 
     def put(self, relative: str, content: str | bytes) -> None:
@@ -185,6 +210,7 @@ class Upstream:
         self.put(f"{POLICY_DIR}/policy-list.html", page)
         for name, document in self.policies.items():
             self.put(f"{POLICY_DIR}/{name}.html", _policy_page(name, document))
+        self.put(f"{GITHUB_HOST}{PARTITIONS_FILE_PATH}", json.dumps(self.partitions, indent=2))
 
 
 @pytest.fixture
@@ -276,6 +302,29 @@ class TestHostAllowlist:
         with pytest.raises(refresh.DisallowedUrlError):
             refresh.check_url(url)
 
+    def test_on_a_host_of_anyone_s_files_only_the_partitions_file_is_allowed(
+        self, refresh: ModuleType
+    ) -> None:
+        url = f"https://{GITHUB_HOST}{PARTITIONS_FILE_PATH}"
+        assert refresh.check_url(url) == url == refresh.PARTITIONS_URL
+        for other in (
+            f"https://{GITHUB_HOST}/boto/botocore/develop/botocore/data/endpoints.json",
+            f"https://{GITHUB_HOST}/evil/botocore/develop/botocore/data/partitions.json",
+            f"https://{GITHUB_HOST}{PARTITIONS_FILE_PATH}?token=x",
+            f"https://{GITHUB_HOST}{PARTITIONS_FILE_PATH}#x",
+            f"https://{GITHUB_HOST}/boto/botocore/develop/botocore/data/../../../../x/y/z",
+            f"https://{GITHUB_HOST}/boto/botocore/develop/botocore/data/%2e%2e/partitions.json",
+            f"https://{GITHUB_HOST}/",
+        ):
+            with pytest.raises(refresh.DisallowedUrlError, match="only"):
+                refresh.check_url(other)
+        handler = refresh._AllowlistRedirects()
+        request = refresh.urllib.request.Request(url)
+        with pytest.raises(refresh.DisallowedUrlError):
+            handler.redirect_request(
+                request, io.BytesIO(), 302, "Found", {}, f"https://{GITHUB_HOST}/evil/x/y.json"
+            )
+
     def test_nothing_is_sent_to_a_refused_host(
         self, refresh: ModuleType, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -312,7 +361,8 @@ class TestHostAllowlist:
     def test_the_shipped_manifest_names_only_allowed_hosts(self, refresh: ModuleType) -> None:
         for entry in snapshots.manifest().files:
             refresh.check_url(entry.source_url)
-        assert set(refresh.ALLOWED_HOSTS) == {CFN_HOST, IAM_HOST, DOCS_HOST}
+        assert set(refresh.ALLOWED_HOSTS) == {CFN_HOST, IAM_HOST, DOCS_HOST, GITHUB_HOST}
+        assert refresh.ALLOWED_PATHS == {GITHUB_HOST: frozenset({PARTITIONS_FILE_PATH})}
 
 
 class TestWrite:
@@ -326,6 +376,7 @@ class TestWrite:
             "managed_policies/documents/PolicyA.json",
             "managed_policies/index.json",
             "manifest.json",
+            "partitions/partitions.json",
         ]
         data = runner.data_dir
         schema = json.loads((data / "cloudformation/aws-bedrockagentcore-runtime.json").read_text())
@@ -371,6 +422,11 @@ class TestWrite:
             "allow_only": ["PolicyA"],
             "has_deny": ["PolicyB"],
         }
+        # The Regions each partition's own pattern matches, its URL suffix, and nothing else
+        assert json.loads((data / "partitions/partitions.json").read_text()) == {
+            "aws": {"regions": ["eu-west-1", "us-east-1"], "url_suffix": "amazonaws.com"},
+            "aws-cn": {"regions": ["cn-north-1"], "url_suffix": "amazonaws.com.cn"},
+        }
         policy = json.loads((data / "managed_policies/documents/PolicyA.json").read_text())
         assert policy == {
             "name": "PolicyA",
@@ -398,6 +454,11 @@ class TestWrite:
             len(runtime["upstream_sha256"]) == 64
             and runtime["upstream_sha256"] != runtime["sha256"]
         )
+        partitions = by_path["partitions/partitions.json"]
+        assert partitions["source_url"] == f"https://{GITHUB_HOST}{PARTITIONS_FILE_PATH}"
+        upstream = (runner.upstream.root / GITHUB_HOST / PARTITIONS_FILE_PATH[1:]).read_bytes()
+        assert partitions["upstream_sha256"] == hashlib.sha256(upstream).hexdigest()
+        assert manifest["allowed_paths"] == {GITHUB_HOST: [PARTITIONS_FILE_PATH]}
 
     def test_writing_twice_gives_the_same_bytes(self, runner: Runner) -> None:
         before = runner.stored()
@@ -425,7 +486,7 @@ class TestCheck:
     def test_no_drift(self, runner: Runner) -> None:
         before = runner.stored()
         code, out, err = runner("--check")
-        assert (code, err) == (0, "") and out.startswith("no drift: 6 files")
+        assert (code, err) == (0, "") and out.startswith("no drift: 7 files")
         assert runner.stored() == before
 
     def test_a_changed_byte_upstream_is_drift(self, runner: Runner) -> None:
@@ -484,6 +545,24 @@ class TestCheck:
         assert (
             "cloudformation/aws-bedrockagentcore-portal.json: new, CloudFormation resource" in out
         )
+
+    def test_a_new_region_is_drift(self, runner: Runner) -> None:
+        runner.upstream.partitions["partitions"][0]["regions"]["ap-new-1"] = {"description": "x"}
+        runner.upstream.write()
+        code, out, _ = runner("--check")
+        assert code == 1
+        assert "partitions/partitions.json: changed upstream since 2026-11-20" in out
+        assert '+ /aws/regions[]="ap-new-1"' in out
+
+    def test_what_the_reduction_drops_is_no_drift(self, runner: Runner) -> None:
+        """A new description, output or global endpoint changes no stored byte."""
+        (aws, _) = runner.upstream.partitions["partitions"]
+        aws["regions"]["us-east-1"]["description"] = "renamed"
+        aws["regions"]["aws-new-global"] = {}
+        aws["outputs"]["supportsDualStack"] = True
+        runner.upstream.write()
+        code, out, _ = runner("--check")
+        assert code == 0 and out.startswith("no drift")
 
     def test_a_missing_manifest_is_reported(self, runner: Runner) -> None:
         (runner.data_dir / "manifest.json").unlink()
@@ -560,6 +639,35 @@ class TestFailures:
         code, _, err = runner("--check")
         assert code == 2 and "RetiredPolicy" in err
 
+    @pytest.mark.parametrize(
+        ("edit", "message"),
+        [
+            (lambda data: data.update(version="2.0"), "format version '2.0'"),
+            (lambda data: data.update(partitions=[]), "no list of partitions"),
+            (
+                lambda data: data["partitions"][0]["regions"].update({"us-east2-1": {}}),
+                "'us-east2-1' of aws does not have the shape of a Region code",
+            ),
+            (
+                lambda data: data["partitions"][0].update(regionRegex="^(us"),
+                "the regionRegex of aws is not one",
+            ),
+            (lambda data: data["partitions"].pop(0), "no partition aws"),
+            (lambda data: data["partitions"][1]["outputs"].pop("dnsSuffix"), "dnsSuffix"),
+            (lambda data: data["partitions"].append(data["partitions"][1]), "listed twice"),
+        ],
+        ids=["format", "empty", "shape", "regex", "no-aws", "suffix", "twice"],
+    )
+    def test_partitions_in_a_form_the_script_does_not_read_are_an_error(
+        self, runner: Runner, edit: Any, message: str
+    ) -> None:
+        edit(runner.upstream.partitions)
+        runner.upstream.write()
+        before = runner.stored()
+        code, out, err = runner("--check")
+        assert code == 2 and out == "" and message in err, err
+        assert runner.stored() == before
+
     def test_a_bad_date_is_a_usage_error(self, runner: Runner) -> None:
         code, _, err = runner("--date", "yesterday")
         assert code == 2 and "--date" in err
@@ -576,7 +684,19 @@ class TestScript:
                 assert node.level == 0
                 imported.add((node.module or "").split(".")[0])
         assert imported <= set(sys.stdlib_module_names), imported - set(sys.stdlib_module_names)
-        assert not imported & {"subprocess", "os", "shutil", "ctypes", "multiprocessing", "socket"}
+        assert not imported & {
+            "subprocess",
+            "os",
+            "shutil",
+            "ctypes",
+            "multiprocessing",
+            "socket",
+            "importlib",
+            "runpy",
+        }
+        # No module is imported by name at run time, so no AWS SDK either
+        called = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+        assert not called & {"__import__", "exec", "eval"}
         source = SCRIPT.read_text(encoding="utf-8")
         for needle in (
             "AWS_ACCESS_KEY",
@@ -585,7 +705,8 @@ class TestScript:
             "AWS_SESSION",
             "environ",
             ".aws/",
-            "boto",
+            "boto3",
+            "import botocore",
         ):
             assert needle not in source, needle
 

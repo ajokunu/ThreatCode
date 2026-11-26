@@ -107,7 +107,8 @@ shows there:
 
 A reading then decides a fact value, decides nothing, or cannot be told; a fact is
 definite when no reading of it is in the third state and all that decide agree. Under
-``Fn::If`` a fact is definite only when every branch gives the same answer. The facts
+``Fn::If`` a fact is definite only when every branch gives the same answer (``_agreed``);
+for a reference fact a branch that sets nothing gives no answer. The facts
 whose derivation says more than its readings (``Derivation.rule``) have a function of
 their own in ``_EVALUATORS``, which still takes every path from the table.
 
@@ -125,7 +126,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from types import MappingProxyType
 from typing import Any, Final, Protocol, TypeVar, overload
@@ -311,10 +312,11 @@ def resolved_without_facts(resolved: MapValue | None) -> MapValue | None:
     if resolved is None or all(key != TC_KEY for key, _ in resolved.entries):
         return resolved
     kept = tuple((key, value) for key, value in resolved.entries if key != TC_KEY)
-    return MapValue(kept, resolved.rest)
+    return replace(resolved, entries=kept)
 
 
 _ByPath = TypeVar("_ByPath")
+_Answer = TypeVar("_Answer")
 
 
 def paths_without_facts(by_path: Mapping[AttributePath, _ByPath]) -> dict[AttributePath, _ByPath]:
@@ -640,6 +642,19 @@ def _each(
     return _Each(members, rest is not None)
 
 
+def _agreed(answers: Iterable[_Answer], untold: _Answer) -> _Answer:
+    """The one answer of the options of a choice (``Fn::If``); ``untold`` unless they agree.
+
+    The readers of what a path leads to (``_fold``, ``_verdict``, ``_holds_entry`` and
+    ``_addresses``) combine the answers of a choice's options here, so that none of them
+    lets the options it reads decide while it drops another. An option that is
+    unknown, or of a shape the reader cannot read, answers ``untold`` and so leaves the
+    choice untold; a choice with no option tells nothing either.
+    """
+    distinct = set(answers)
+    return distinct.pop() if len(distinct) == 1 else untold
+
+
 def _fold(found: _Found, answer: Callable[[_Leaf], str]) -> str:
     """One answer for everything a path leads to: that of its leaves when they all agree."""
     if isinstance(found, _Leaf):
@@ -647,8 +662,7 @@ def _fold(found: _Found, answer: Callable[[_Leaf], str]) -> str:
     if isinstance(found, _Each) and found.open:
         return UNKNOWN
     members = found.options if isinstance(found, _OneOf) else found.members
-    answers = {_fold(member, answer) for member in members}
-    return answers.pop() if len(answers) == 1 else UNKNOWN
+    return _agreed((_fold(member, answer) for member in members), UNKNOWN)
 
 
 # ---------------------------------------------------------------------------
@@ -690,8 +704,7 @@ def _verdict(found: _Found, reading: Reading) -> _Verdict:
     if isinstance(found, _Leaf):
         return _leaf_verdict(found, reading)
     if isinstance(found, _OneOf):
-        verdicts = {_verdict(option, reading) for option in found.options}
-        return verdicts.pop() if len(verdicts) == 1 else _No.UNDETERMINED
+        return _agreed((_verdict(option, reading) for option in found.options), _No.UNDETERMINED)
     if found.open:
         return _No.UNDETERMINED
     decided: set[str] = set()
@@ -833,36 +846,66 @@ def _reference(view: _View, plan: _Plan) -> str:
         read = _addresses(view.found(source), view)
         if read is None:
             return UNKNOWN
-        addresses |= read
+        if read is not _NOTHING_SET:
+            addresses |= read
     return addresses.pop() if len(addresses) == 1 else UNKNOWN
 
 
-def _addresses(found: _Found, view: _View) -> set[str] | None:
+class _NothingSet(Enum):
+    """What a path of a reference fact leads to when the input shows that nothing is set."""
+
+    NOTHING_SET = "nothing set"
+
+
+_NOTHING_SET: Final = _NothingSet.NOTHING_SET
+
+# What a path of a reference fact reads: the addresses of the resources of the input it
+# reads, none for a value that names no resource of the input (a literal, a parameter, an
+# import), _NOTHING_SET where nothing is set, and None when that cannot be told
+_Reads = frozenset[str] | _NothingSet | None
+
+
+def _addresses(found: _Found, view: _View) -> _Reads:
     """The resources everything a path leads to reads; None when that cannot be told.
 
-    Under ``Fn::If`` these are the resources of every branch: a property that reads one
-    role in one branch and is not set in the other reads that role. A value the input
-    states as text is the resource ``_View.literal_reads`` proves it to be.
+    Under ``Fn::If`` every branch that sets the property must read the same resources
+    (``_agreed``): a branch that reads another resource, a value that names no resource
+    of the input (a literal, a parameter, ``Fn::ImportValue``) or a value that could not
+    be read leaves the property untold. A branch that sets nothing gives no answer, so a
+    property that reads one role in one branch and is not set in the other reads that
+    role. A value the input states as text is the resource ``_View.literal_reads``
+    proves it to be.
     """
     if isinstance(found, _Leaf):
         if found.presence is _Presence.ABSENT:
-            return set()
+            return _NOTHING_SET
         nodes = _nodes_read(found.value) if found.stated else None
         if nodes is None:
             return None
         text = _text(found.value)
         if text is not None:
-            return view.literal_reads(found, text)
-        return set(nodes)
-    if isinstance(found, _Each) and found.open:
+            literal = view.literal_reads(found, text)
+            return None if literal is None else frozenset(literal)
+        return nodes
+    if isinstance(found, _OneOf):
+        answers = [_addresses(option, view) for option in found.options]
+        set_by = [answer for answer in answers if answer is not _NOTHING_SET]
+        if answers and not set_by:
+            return _NOTHING_SET
+        return _agreed(set_by, None)
+    if found.open:
         return None
+    # Every member applies: the property reads what any of them reads
     collected: set[str] = set()
-    for member in found.options if isinstance(found, _OneOf) else found.members:
+    sets_something = False
+    for member in found.members:
         read = _addresses(member, view)
         if read is None:
             return None
-        collected |= read
-    return collected
+        if read is not _NOTHING_SET:
+            sets_something = True
+            collected |= read
+    return frozenset(collected) if sets_something else _NOTHING_SET
 
 
 # -- jwt_issuer_only --------------------------------------------------------------------
@@ -883,8 +926,7 @@ def _holds_entry(found: _Found) -> bool | None:
             return True if _text(found.value) else None
         return True if found.presence is _Presence.SET else None
     if isinstance(found, _OneOf):
-        answers = {_holds_entry(option) for option in found.options}
-        return answers.pop() if len(answers) == 1 else None
+        return _agreed((_holds_entry(option) for option in found.options), None)
     held = [_holds_entry(member) for member in found.members]
     if True in held:
         return True

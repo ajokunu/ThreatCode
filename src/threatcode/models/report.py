@@ -35,6 +35,10 @@ class NotEvaluableKind(str, Enum):
     RESOURCE = "resource"
     # An IAM role: what it can reach is not known, or not in full
     ROLE = "role"
+    # A kind of resource, named in words (``S3 buckets``): what a snapshot of a deployed
+    # account does not hold of every resource of that kind (``SETTINGS_NOT_COLLECTED``).
+    # It is no resource and no role, and is never counted among them
+    RESOURCE_KIND = "resource_kind"
 
 
 class NotEvaluableClass(str, Enum):
@@ -46,8 +50,9 @@ class NotEvaluableClass(str, Enum):
 
     # The input holds the resource or the role, and it could not be analyzed: its
     # properties cannot be read, a budget ran out, a limit of the evaluator was met,
-    # the analysis failed on it. Correcting the input, or ThreatCode, closes the gap,
-    # and until then "no finding" says nothing.
+    # the analysis failed on it, a read of the account it was collected from did not
+    # return. Correcting the input (collecting it again), or ThreatCode, closes the
+    # gap, and until then "no finding" says nothing.
     INPUT_NOT_ANALYZED = "input_not_analyzed"
     # The answer lies outside the input or beyond static analysis: a role or a policy
     # the input only names, a document that is computed when the plan is applied, what
@@ -120,6 +125,23 @@ class NotEvaluableReason(str, Enum):
     # that a defect in the analysis is a visible gap and not a role without findings.
     ANALYSIS_ERROR = "analysis_error"
 
+    # -- resources and roles of an input collected from a deployed account -------------
+    # A read of the account did not return its answer: it was refused, it failed, it
+    # was throttled or its pages were cut short. Said of a resource (or of a label for
+    # what a list would have named) whose part the input does not hold, and of a role
+    # whose policies it does not hold, which may then allow and deny anything. Reading
+    # the account again with the permissions the read needs closes the gap.
+    NOT_COLLECTED = "not_collected"
+    # A snapshot does not hold, by design, settings of this kind of resource that rules
+    # read: the collector never reads them (encryption, versioning, logging and the like),
+    # so the rules on them decide nothing, or it withholds their values but where one
+    # equals the name of a resource it collected that an agent can own (an agent's
+    # environment values), so the rules on them are evaluated on those values only. Said
+    # once per kind, of a label in words ("S3 buckets") with the kind ``RESOURCE_KIND``,
+    # and only of a snapshot. No scan of a snapshot can close it, and a complete
+    # collection is still complete: it is of the class of what lies outside the input.
+    SETTINGS_NOT_COLLECTED = "settings_not_collected"
+
     @property
     def reason_class(self) -> NotEvaluableClass:
         """Which of the two classes the reason is of; see ``NotEvaluableClass``.
@@ -146,6 +168,7 @@ _REASON_CLASSES: Final[Mapping[NotEvaluableReason, NotEvaluableClass]] = Mapping
         NotEvaluableReason.EVALUATION_LIMIT: NotEvaluableClass.INPUT_NOT_ANALYZED,
         NotEvaluableReason.ANALYSIS_ERROR: NotEvaluableClass.INPUT_NOT_ANALYZED,
         NotEvaluableReason.POLICY_UNREADABLE: NotEvaluableClass.INPUT_NOT_ANALYZED,
+        NotEvaluableReason.NOT_COLLECTED: NotEvaluableClass.INPUT_NOT_ANALYZED,
         NotEvaluableReason.REWRITTEN_BY_TRANSFORM: NotEvaluableClass.OUTSIDE_THE_INPUT,
         NotEvaluableReason.ROLE_NOT_IN_INPUT: NotEvaluableClass.OUTSIDE_THE_INPUT,
         NotEvaluableReason.ROLE_REFERENCE_UNKNOWN: NotEvaluableClass.OUTSIDE_THE_INPUT,
@@ -155,6 +178,7 @@ _REASON_CLASSES: Final[Mapping[NotEvaluableReason, NotEvaluableClass]] = Mapping
         NotEvaluableReason.MANAGED_POLICY_NOT_VENDORED: NotEvaluableClass.OUTSIDE_THE_INPUT,
         NotEvaluableReason.MANAGED_POLICY_UNKNOWN: NotEvaluableClass.OUTSIDE_THE_INPUT,
         NotEvaluableReason.ATTACHMENT_UNRESOLVED: NotEvaluableClass.OUTSIDE_THE_INPUT,
+        NotEvaluableReason.SETTINGS_NOT_COLLECTED: NotEvaluableClass.OUTSIDE_THE_INPUT,
     }
 )
 
@@ -215,18 +239,42 @@ class OwnNamedByKind(str, Enum):
     CONTAINER_URI = "container_uri"
 
 
+class OwnNamedWith(str, Enum):
+    """What of a target the whole value of an environment variable equals (``OwnNamedBy``)."""
+
+    # The name the target's ARN is built from
+    NAME = "name"
+    # The id the input states for the target as text, as a plan over deployed
+    # infrastructure and a snapshot of a deployed account do
+    ID = "id"
+    # The ARN the input states for the target as text
+    ARN = "arn"
+
+
 @dataclass(frozen=True)
 class OwnNamedBy:
     """One reason a target is an agent's own by a literal value: ``name`` is the name of
-    the environment variable, and empty for the container URI."""
+    the environment variable, and empty for the container URI. ``holds`` says what of the
+    target the variable's value equals: its name, its id or its ARN. A container URI names
+    a repository by its name only."""
 
     by: OwnNamedByKind
     name: str = ""
+    holds: OwnNamedWith = OwnNamedWith.NAME
+
+    def __post_init__(self) -> None:
+        if self.by is not OwnNamedByKind.ENVIRONMENT_VARIABLE and (
+            self.holds is not OwnNamedWith.NAME
+        ):
+            raise ValueError("only an environment variable names a target by its id or its ARN")
 
     def to_dict(self) -> dict[str, str]:
         found = {"by": self.by.value}
         if self.name:
             found["name"] = self.name
+        # Written only for an id or an ARN, so that a row named by a name stays as it was
+        if self.holds is not OwnNamedWith.NAME:
+            found["holds"] = self.holds.value
         return found
 
 
@@ -246,6 +294,9 @@ class Reach:
     an own target is the agent's own when only a literal value of the agent's
     configuration makes it so (``OwnNamedBy``), and is empty otherwise: for every
     target that is not own, and for one the agent's properties refer to.
+    ``own_undetermined`` is, for a target whose owner cannot be told and that is taken
+    not to be the agent's own, the sentence that says why (the text of the path's
+    ``not_own`` assumption), and is empty for every other target.
     """
 
     capability: str
@@ -256,6 +307,7 @@ class Reach:
     own: bool = False
     threat_id: str = ""
     own_named_by: tuple[OwnNamedBy, ...] = ()
+    own_undetermined: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -272,6 +324,7 @@ class Reach:
                 if self.own_named_by
                 else {}
             ),
+            **({"own_undetermined": self.own_undetermined} if self.own_undetermined else {}),
         }
 
 

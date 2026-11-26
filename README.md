@@ -224,6 +224,14 @@ A plan over infrastructure that exists already states those values, and can give
 Alongside the paths there are 26 single-resource rules and an "Agent blast radius" block that lists everything each agent can touch.
 What could not be evaluated is listed, and ends a scan with exit code 3 when the cause is in the input.
 
+An optional collector reads a deployed account instead of a file: it makes only the read calls of a fixed list, keeps no secret value, and writes a snapshot that `threatcode scan` reads.
+It has not yet been run against a real account by its authors.
+
+```bash
+pip install 'threatcode[aws]'
+threatcode agentcore snapshot --profile audit --region us-west-2
+```
+
 The page [Amazon Bedrock AgentCore](docs/agentcore.md) says how to read a finding, what each certainty means, and what the analysis does not cover.
 
 ---
@@ -253,7 +261,7 @@ The page [Amazon Bedrock AgentCore](docs/agentcore.md) says how to read a findin
 | pubspec.lock | Filename match | Dart Pub dependencies |
 | conan.lock | Filename match | C/C++ Conan dependencies (no OSV vulnerability data) |
 
-Maximum input size: 50 MB.
+Maximum input size: 50 MB, and 256 MiB for a snapshot of the AgentCore collector: `threatcode scan` and `threatcode fs` read a file past 50 MB only when it is a `.json` file that begins as the collector writes one.
 
 ---
 

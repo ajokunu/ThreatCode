@@ -2,14 +2,27 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING, Any
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, Final
 
 from threatcode.agentcore import model as agentcore
 from threatcode.ir.attributes import ResolvedAttributes
 from threatcode.ir.policy_documents import RecoveredDocument
-from threatcode.ir.values import AttributePath, Certainty, MapValue, Read
+from threatcode.ir.values import (
+    AttributePath,
+    Certainty,
+    Choice,
+    ListValue,
+    MapValue,
+    Read,
+    Scalar,
+    Unknown,
+    UnknownReason,
+    Value,
+)
 
 if TYPE_CHECKING:
     from threatcode.parsers.base import Evidence
@@ -231,7 +244,9 @@ AGENTCORE_CATEGORIES: dict[agentcore.Kind, NodeCategory] = {
 }
 
 # The zone of an AgentCore resource by its kind alone. infer_trust_zone moves a gateway
-# that authenticates nobody and a target that is a remote MCP server to the internet zone.
+# that authenticates nobody and a target that is a remote MCP server to the internet zone,
+# each on a definite value only; trust_zone_alternatives names the internet zone as well
+# where that value is not known.
 AGENTCORE_TRUST_ZONES: dict[agentcore.Kind, TrustZone] = {
     agentcore.Kind.RUNTIME: TrustZone.PRIVATE,
     agentcore.Kind.HARNESS: TrustZone.PRIVATE,
@@ -327,7 +342,7 @@ def infer_trust_zone(resource_type: str, properties: dict[str, Any]) -> TrustZon
     # registered for exactly this type
     kind = agentcore.kind_of_terraform_type(resource_type)
     if kind in AGENTCORE_TRUST_ZONES and resource_type not in TRUST_ZONE_MAP:
-        if _is_open_to_the_internet(kind, properties):
+        if _is_open_to_the_internet(kind, properties) is True:
             return TrustZone.INTERNET
         return AGENTCORE_TRUST_ZONES[kind]
 
@@ -338,22 +353,94 @@ def infer_trust_zone(resource_type: str, properties: dict[str, Any]) -> TrustZon
     return TrustZone.PRIVATE
 
 
-def _is_open_to_the_internet(kind: agentcore.Kind, properties: dict[str, Any]) -> bool:
-    """Whether the derived facts put an AgentCore resource outside every trust boundary.
+def trust_zone_alternatives(resource_type: str, properties: dict[str, Any]) -> frozenset[TrustZone]:
+    """The zones other than ``infer_trust_zone``'s that a resource may be in, because a
+    fact that decides its zone is not known; empty when its zone is certain.
+
+    The zone of an AgentCore gateway rests on whether it authenticates its callers, and
+    that of a gateway target on whether it is a remote MCP server. Only a definite value
+    decides either: a gateway whose inbound authorization is not known (not collected,
+    computed in a plan, a parameter of a template) is in its zone by kind or in the
+    internet zone, and so is a target whose kind is not known. ``infer_trust_zone``
+    names the zone by kind for it, and this the internet zone besides, so that no
+    crossing is claimed that one of the two would not make
+    (``InfraGraph._mark_trust_boundary_crossings``).
+    """
+    kind = agentcore.kind_of_terraform_type(resource_type)
+    if kind not in AGENTCORE_TRUST_ZONES or resource_type in TRUST_ZONE_MAP:
+        return frozenset()
+    if _is_open_to_the_internet(kind, properties) is None:
+        return frozenset({TrustZone.INTERNET}) - {infer_trust_zone(resource_type, properties)}
+    return frozenset()
+
+
+def _is_open_to_the_internet(kind: agentcore.Kind, properties: dict[str, Any]) -> bool | None:
+    """Whether the derived facts put an AgentCore resource outside every trust boundary;
+    None when the fact that decides it is not known.
 
     A gateway that authenticates nobody for certain takes requests from anyone, and a
     gateway target that is a remote MCP server is an endpoint a third party runs, as a
     remote MCP server of a client configuration is. The facts are those the normalizer
-    wrote under ``_tc``; one that is unknown or missing moves nothing.
+    wrote under ``_tc``. Only a definite value decides: a fact that is unknown or
+    missing moves nothing here, and makes the zone uncertain
+    (``trust_zone_alternatives``). A kind whose zone rests on no fact is never open.
     """
-    resource = agentcore.resource_from_facts(agentcore.facts_of(properties))
-    if resource is None or resource.KIND is not kind:
+    if kind not in (agentcore.Kind.GATEWAY, agentcore.Kind.GATEWAY_TARGET):
         return False
-    if isinstance(resource, agentcore.Gateway):
+    resource = agentcore.resource_from_facts(agentcore.facts_of(properties))
+    if isinstance(resource, agentcore.Gateway) and kind is agentcore.Kind.GATEWAY:
+        if resource.inbound_auth is agentcore.InboundAuth.UNKNOWN:
+            return None
         return resource.inbound_auth is agentcore.InboundAuth.NONE
-    if isinstance(resource, agentcore.GatewayTarget):
+    if isinstance(resource, agentcore.GatewayTarget) and kind is agentcore.Kind.GATEWAY_TARGET:
+        if resource.target_kind is agentcore.TargetKind.UNKNOWN:
+            return None
         return resource.target_kind is agentcore.TargetKind.MCP_SERVER
+    return None
+
+
+def not_collected_in(value: Value | None) -> bool:
+    """Whether a part of ``value`` is unknown because it was not collected
+    (``UnknownReason.NOT_COLLECTED``), as a whole or anywhere inside it."""
+    stack: list[Value | None] = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, Scalar):
+            if any(
+                isinstance(segment, Unknown) and segment.reason is UnknownReason.NOT_COLLECTED
+                for segment in current.segments
+            ):
+                return True
+        elif isinstance(current, (ListValue, MapValue)):
+            stack.append(current.rest)
+            if isinstance(current, ListValue):
+                stack.extend(current.items)
+            else:
+                stack.extend(child for _, child in current.entries)
+        elif isinstance(current, Choice):
+            stack.extend(current.options)
     return False
+
+
+ATTACHED_DOCUMENTS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "aws_bedrockagentcore_resource_policy": "policy",
+        "aws_dynamodb_resource_policy": "policy",
+        "aws_ecr_repository_policy": "policy",
+    }
+)
+"""The resource types that are nothing but one document attached to another resource,
+with the attribute that holds it. A snapshot of a deployed account holds a node of one
+of them whose document was not collected when the read of it did not return: whether
+the resource has that document at all is then not known (``InfraNode.existence_known``,
+which ``InfraGraph.from_parsed`` sets). Every such type the AgentCore converter writes
+is here (tests/test_collector/test_existence_unknown.py)."""
+
+
+def document_not_collected(node: InfraNode) -> bool:
+    """Whether ``node`` is one of ``ATTACHED_DOCUMENTS`` whose document was not collected."""
+    document = ATTACHED_DOCUMENTS.get(node.resource_type)
+    return document is not None and not_collected_in(node.attribute((document,)))
 
 
 @dataclass
@@ -380,7 +467,47 @@ class InfraNode(ResolvedAttributes):
     # decides it; see ParsedResource.existence
     existence: Certainty = Certainty.DEFINITE
     condition: str = ""
+    # The zones other than trust_zone that the node may be in, because a fact that
+    # decides its zone is not known; see trust_zone_alternatives
+    zone_alternatives: frozenset[TrustZone] = frozenset()
+    # False for a node whose existence is not known: a document attached to another
+    # resource (``ATTACHED_DOCUMENTS``) that a snapshot holds because the read of it did
+    # not return, so that whether the resource has one is not known. Such a node takes
+    # part in the access analysis as any other (a document that may be there may deny a
+    # request) and raises nothing of its own: no rule matches it, and no trust boundary
+    # is crossed from or into it (``possible_zones``). ``InfraGraph.from_parsed`` sets it;
+    # every node of a plan or a template exists as its ``existence`` says.
+    existence_known: bool = True
+    # Whether ``resolved`` holds a value not collected, kept with the tree it was worked
+    # out on; read through ``holds_not_collected``
+    _not_collected: tuple[MapValue | None, bool] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     @property
     def stride_element(self) -> str:
         return self.category.stride_element
+
+    @property
+    def possible_zones(self) -> frozenset[TrustZone]:
+        """Every zone the node may be in: its zone, and the alternatives; every zone for a
+        node whose existence is not known (``existence_known``), so that no crossing is
+        claimed from or into it."""
+        if not self.existence_known:
+            return frozenset(TrustZone)
+        return frozenset({self.trust_zone}) | self.zone_alternatives
+
+    @property
+    def holds_not_collected(self) -> bool:
+        """Whether a value of the resolved properties was not collected (``not_collected_in``).
+
+        Worked out once per resolved tree, the first time it is asked, and kept with that
+        tree: a tree that is replaced is read again. Every rule asks it of every node it
+        applies to (``engine.rules.matcher``), so a scan reads each node's values once.
+        """
+        resolved = self.resolved
+        kept = self._not_collected
+        if kept is None or kept[0] is not resolved:
+            kept = (resolved, not_collected_in(resolved))
+            self._not_collected = kept
+        return kept[1]

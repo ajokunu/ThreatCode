@@ -809,6 +809,7 @@ class TestReasonClasses:
         NotEvaluableReason.EVALUATION_LIMIT,
         NotEvaluableReason.ANALYSIS_ERROR,
         NotEvaluableReason.POLICY_UNREADABLE,
+        NotEvaluableReason.NOT_COLLECTED,
     }
     OUTSIDE_THE_INPUT = {
         NotEvaluableReason.REWRITTEN_BY_TRANSFORM,
@@ -820,6 +821,7 @@ class TestReasonClasses:
         NotEvaluableReason.MANAGED_POLICY_NOT_VENDORED,
         NotEvaluableReason.MANAGED_POLICY_UNKNOWN,
         NotEvaluableReason.ATTACHMENT_UNRESOLVED,
+        NotEvaluableReason.SETTINGS_NOT_COLLECTED,
     }
 
     def test_the_two_classes_are_the_ones_the_decision_names(self) -> None:

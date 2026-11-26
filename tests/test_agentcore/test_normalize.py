@@ -1761,6 +1761,8 @@ class TestTheReasonsAValueIsUnknownFor:
         UnknownReason.TOO_MANY_ALTERNATIVES,
         UnknownReason.TOO_DEEP,
         UnknownReason.BUDGET,
+        # A read of the account did not return it: whether anything is set is unknown
+        UnknownReason.NOT_COLLECTED,
     }
 
     def test_every_reason_is_in_exactly_one_group(self) -> None:
@@ -1911,6 +1913,10 @@ class TestFactsTheInputWrites:
         unchanged = MapValue((("bucket", text_scalar("b")),))
         assert normalize.resolved_without_facts(unchanged) is unchanged
         assert kept == {("bucket",): 2, (): 3}
+        # An open mapping that knows keys it does not list are not set keeps them
+        not_set = MapValue(((TC_KEY, text_scalar("x")),), hole, frozenset({"policy"}))
+        stripped = normalize.resolved_without_facts(not_set)
+        assert stripped.unset == frozenset({"policy"}) and stripped.get("policy") is None
 
     # What an input would plant to raise a finding it does not deserve, and to pass for
     # an execution role with every AgentCore action

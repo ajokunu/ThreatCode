@@ -29,7 +29,7 @@ from threatcode.agentcore import access
 from threatcode.cli import EXIT_INCOMPLETE_SCAN, EXIT_USAGE_ERROR, cli
 from threatcode.iam.assembly import _ASSUME_ACTIONS
 from threatcode.iam.roles import MAX_ALTERNATIVES
-from threatcode.models.report import NotEvaluableClass
+from threatcode.models.report import NotEvaluableClass, NotEvaluableKind
 from threatcode.models.threat import CONDITIONAL_CONFIDENCE, DEFINITE_CONFIDENCE, HopKind
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -196,3 +196,11 @@ def test_the_exit_codes_of_the_table() -> None:
     assert sorted(rows) == [0, 1, EXIT_USAGE_ERROR, EXIT_INCOMPLETE_SCAN]
     assert rows[EXIT_USAGE_ERROR].startswith("Usage error")
     assert rows[EXIT_INCOMPLETE_SCAN].startswith("The scan is incomplete")
+
+
+def test_the_api_reference_lists_every_kind_and_class_of_an_entry_not_evaluated() -> None:
+    page = (ROOT / "docs" / "api-reference.md").read_text(encoding="utf-8")
+    (kinds,) = re.findall(r"^  `kind` is (.+)$", page, re.MULTILINE)
+    (classes,) = re.findall(r"^  `reason_class` is (.+)$", page, re.MULTILINE)
+    assert re.findall(r"`(\w+)` for ", kinds) == [kind.value for kind in NotEvaluableKind]
+    assert set(re.findall(r"`(\w+)`", classes)) == {value.value for value in NotEvaluableClass}

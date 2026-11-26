@@ -357,7 +357,9 @@ def _ways_under(
             for done in maps
             for choice in choices
         ]
-    return [ir.MapValue(entries, value.rest) for entries in maps]
+    # A key whose option is "not set" is left out of that way, which on an open mapping
+    # reads as its rest: unknown, never "set" (no snapshot mapping holds a choice)
+    return [replace(value, entries=entries) for entries in maps]
 
 
 def conditional_as_a_whole(policy: RolePolicy, assumptions: Sequence[PathAssumption]) -> RolePolicy:

@@ -20,7 +20,11 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from threatcode.models.report import NotEvaluable, NotEvaluableKind, ThreatReport
+from threatcode.models.report import (
+    NotEvaluable,
+    NotEvaluableKind,
+    ThreatReport,
+)
 from threatcode.models.threat import ROLE_NOT_EVALUABLE_RULE_ID, ReachCertainty, Threat
 
 # The rule id of the finding the engine raises for a resource that could not be read
@@ -36,34 +40,103 @@ GAP_RULE_IDS: frozenset[str] = frozenset(
 
 
 def gap_label(entry: NotEvaluable) -> str:
-    """One entry as a short phrase: ``Queue (resource, properties unreadable)``."""
-    return f"{entry.address} ({entry.kind.value}, {entry.reason.value.replace('_', ' ')})"
+    """One entry as a short phrase, with what it names in the words of ``kind_word``:
+    ``Queue (resource, properties unreadable)``, ``S3 buckets (resource kind, settings not
+    collected)``."""
+    reason = entry.reason.value.replace("_", " ")
+    return f"{entry.address} ({kind_word(entry)}, {reason})"
+
+
+def kind_word(entry: NotEvaluable) -> str:
+    """What an entry names, in the words every format uses for the ``kind`` of the JSON
+    report: ``resource``, ``role``, and ``resource kind`` for an entry that names a kind of
+    resource (``is_kind_entry``), which is no resource."""
+    return entry.kind.value.replace("_", " ")
+
+
+def is_kind_entry(entry: NotEvaluable) -> bool:
+    """True for an entry that names a kind of resource, not a resource or a role.
+
+    A snapshot does not hold some settings of some kinds of resource, and a scan says so
+    once per kind (kind ``resource_kind``, reason ``settings_not_collected``, the address
+    a kind in words, such as ``Lambda functions``). Such an entry is not counted among the
+    resources and roles.
+    """
+    return entry.kind is NotEvaluableKind.RESOURCE_KIND
+
+
+def counted_entries(report: ThreatReport) -> list[NotEvaluable]:
+    """The entries of ``not_evaluable`` that are a resource or a role, not a kind."""
+    return [entry for entry in report.not_evaluable if not is_kind_entry(entry)]
 
 
 def gap_sentence(report: ThreatReport) -> str:
-    """One sentence on what was not evaluated; empty when everything was.
+    """The sentences on what was not evaluated; empty when everything was.
 
-    It counts the resources and the roles, each once however many reasons it has, and
-    says whether that leaves the scan incomplete. The entries themselves are named by
-    each format in its own way.
+    The first counts the resources and the roles, each once however many reasons it has,
+    and says whether that leaves the scan incomplete; it is left out when only kinds of
+    resource are listed. The second says which kinds of resource have settings that a
+    snapshot does not hold; a kind is never counted as a resource. The entries
+    themselves are named by each format in its own way.
     """
-    entries = report.not_evaluable
+    entries = counted_entries(report)
+    kinds = _kind_sentence(report)
     if not entries:
-        return ""
+        return kinds
     counted = _counted({(entry.kind, entry.address) for entry in entries})
     if report.incomplete:
         missing = _counted(
             {(entry.kind, entry.address) for entry in entries if entry.leaves_scan_incomplete}
         )
-        return (
+        text = (
             f"The scan is incomplete: {missing} in the input could not be analyzed, and the "
             "absence of a finding on what was not analyzed says nothing "
             f"({counted} not evaluated in all)."
         )
-    return (
-        f"{counted[0].upper()}{counted[1:]} not evaluated in full: the answer lies outside "
-        "the input, so what is reported for them is a lower bound."
+    else:
+        text = (
+            f"{counted[0].upper()}{counted[1:]} not evaluated in full: the answer lies outside "
+            "the input, so what is reported for them is a lower bound."
+        )
+    return f"{text} {kinds}" if kinds else text
+
+
+def _kinds(report: ThreatReport) -> list[str]:
+    """The kinds of resource whose settings a snapshot does not hold, each once."""
+    return list(
+        dict.fromkeys(entry.address for entry in report.not_evaluable if is_kind_entry(entry))
     )
+
+
+def _kind_sentence(report: ThreatReport) -> str:
+    """The sentence on the kinds of resource of which a snapshot does not hold settings.
+
+    Some settings: those the collector never reads, and the values of an environment map
+    that it withholds but where one equals the name, the id or the ARN of a resource of a
+    kind an agent can own that it collected. A rule on them was not evaluated, or was
+    evaluated on the collected values only, and the entry of each kind says which: so the
+    sentence says "not in full"."""
+    kinds = _kinds(report)
+    if not kinds:
+        return ""
+    count = "one kind" if len(kinds) == 1 else f"{len(kinds)} kinds"
+    return (
+        f"Some settings of {count} of resource ({', '.join(kinds)}) are not in a snapshot, "
+        "so the rules on them were not evaluated in full."
+    )
+
+
+def listed(report: ThreatReport) -> str:
+    """How many entries of ``not_evaluable`` there are, as a short phrase: the resources
+    and the roles counted each once as ``gap_sentence`` counts them, and the kinds of
+    resource apart (``1``, ``2 kinds of resource``, ``1 resource and 1 role, and 1 kind
+    of resource``); empty for a report that lists nothing."""
+    counted = {(entry.kind, entry.address) for entry in counted_entries(report)}
+    kinds = len(_kinds(report))
+    if not kinds:
+        return str(len(counted)) if counted else ""
+    of_kinds = f"{kinds} kind{'' if kinds == 1 else 's'} of resource"
+    return f"{_counted(counted)}, and {of_kinds}," if counted else of_kinds
 
 
 def _counted(entries: set[tuple[NotEvaluableKind, str]]) -> str:

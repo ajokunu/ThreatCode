@@ -25,8 +25,9 @@ from threatcode.exceptions import (
     ThreatCodeError,
     UnsupportedFormatError,
 )
-from threatcode.ir.values import ValueState
+from threatcode.ir.values import Gap, GapReason, ValueState
 from threatcode.parsers import (
+    _FORMAT_LABELS,
     _REGISTRY,
     _detect_cloudformation,
     _load_structured,
@@ -901,7 +902,34 @@ EMPTY_INPUTS: list[tuple[str, str, str]] = [
     ),
     (".mcp.json", '{"mcpServers": {}}', "an MCP client config"),
     ("requirements.txt", "# nothing pinned yet\n", "a lockfile"),
+    ("Chart.yaml", "apiVersion: v2\nname: empty\nversion: 0.1.0\n", "a Helm chart"),
 ]
+
+# The built-in dialects whose input without resources is not in EMPTY_INPUTS, and where
+# that is shown instead
+EMPTY_ELSEWHERE: dict[str, str] = {
+    # Refused before the parsers are tried, with a message of its own
+    # (TestInputWithoutResources.test_cloudformation_without_resources_is_refused_first)
+    "cloudformation": "a CloudFormation template",
+    # A snapshot of an account that holds nothing, every read answered (tests/test_collector/
+    # test_convert.py, test_a_complete_snapshot_of_an_empty_account_is_refused)
+    "agentcore_snapshot": "an AgentCore snapshot",
+    # Every manifest the detector claims is a resource, and so is every Dockerfile
+    "kubernetes": "a Kubernetes manifest",
+    "dockerfile": "a Dockerfile",
+}
+
+# The gap reasons that say a read of a deployed account did not return its answer: an input
+# that states one is scanned, as incomplete, even when it holds no resources
+NOT_COLLECTED_REASONS = (GapReason.POLICIES_NOT_COLLECTED, GapReason.NOT_COLLECTED)
+
+
+def _gap_of(reason: GapReason) -> Gap:
+    if reason is GapReason.POLICIES_NOT_COLLECTED:
+        return Gap.role_policies_not_collected("", "the policies", "a read was denied")
+    if reason is GapReason.NOT_COLLECTED:
+        return Gap.resource_not_collected("the runtimes", "the list", "a read was denied")
+    return Gap(reason, "Something is not in the result.", "detail", 1)
 
 
 class TestInputWithoutResources:
@@ -954,6 +982,50 @@ class TestInputWithoutResources:
             with pytest.raises(ParseError) as excinfo:
                 threatcode.scan(path)
             assert not isinstance(excinfo.value, NoResourcesError)
+
+    def test_every_built_in_dialect_is_shown_refused_without_resources(self) -> None:
+        """A new dialect cannot be left out of the tests of this rule."""
+        shown = {label for _name, _content, label in EMPTY_INPUTS}
+        assert shown.isdisjoint(EMPTY_ELSEWHERE.values())
+        assert shown | set(EMPTY_ELSEWHERE.values()) == set(_FORMAT_LABELS.values())
+        assert {_FORMAT_LABELS[kind] for kind in EMPTY_ELSEWHERE} == set(EMPTY_ELSEWHERE.values())
+
+    def test_cloudformation_without_resources_is_refused_first(
+        self, tmp_path: Path, run_cli: Any
+    ) -> None:
+        path = _write(tmp_path / "template.yaml", 'AWSTemplateFormatVersion: "2010-09-09"\n')
+        code, stdout, stderr = run_cli("scan", str(path), "--no-llm")
+        assert code == 1 and stdout == ""
+        assert "template.yaml is a CloudFormation template with no resources" in stderr
+
+    @pytest.mark.parametrize("format_type", sorted(_FORMAT_LABELS))
+    def test_no_resources_and_no_gap_is_refused_in_every_dialect(self, format_type: str) -> None:
+        parsed = ParsedOutput(source_path="input", format_type=format_type)
+        with pytest.raises(NoResourcesError, match=f"recognized as {_FORMAT_LABELS[format_type]}"):
+            require_resources(parsed, "input")
+
+    @pytest.mark.parametrize("format_type", sorted(_FORMAT_LABELS))
+    @pytest.mark.parametrize(
+        "reason", [reason for reason in GapReason if reason not in NOT_COLLECTED_REASONS]
+    )
+    def test_a_gap_that_is_not_a_read_not_collected_does_not_save_it(
+        self, format_type: str, reason: GapReason
+    ) -> None:
+        """A gap of any other reason is about what the input holds, not about what was not
+        read: an input that states one and holds no resources is still nothing to scan."""
+        parsed = ParsedOutput(source_path="input", format_type=format_type, gaps=[_gap_of(reason)])
+        with pytest.raises(NoResourcesError):
+            require_resources(parsed, "input")
+
+    @pytest.mark.parametrize("format_type", sorted(_FORMAT_LABELS))
+    @pytest.mark.parametrize("reason", NOT_COLLECTED_REASONS)
+    def test_a_read_not_collected_makes_it_an_input_to_scan(
+        self, format_type: str, reason: GapReason
+    ) -> None:
+        """It holds no resources because what would have named them was not read; the
+        scan of it lists the gap and ends as incomplete (tests/test_collector)."""
+        gaps = [_gap_of(GapReason.NO_UNKNOWN_MARKS), _gap_of(reason)]
+        require_resources(ParsedOutput(source_path="in", format_type=format_type, gaps=gaps), "in")
 
     def test_require_resources_raises_no_resources_error(self, tmp_path: Path) -> None:
         path = _write(tmp_path / "variables.tf", 'variable "region" {}\n')

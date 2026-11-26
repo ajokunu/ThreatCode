@@ -14,7 +14,11 @@ the ways the intent does not cover, each through the whole engine:
   condition, makes a path conditional when it would deny, and changes nothing when it
   would not;
 - a policy written on the target itself in a plan is read when the configuration
-  assigns it, and a value the provider computes is no policy of the input.
+  assigns it, and a value the provider computes is no policy of the input;
+- a policy the input does not show is a policy that may deny: a value the
+  configuration assigns and the plan leaves unknown, a parameter of a template, and the
+  computed policy of a resource that exists already make the path conditional and
+  name the policy; only a position the input shows to be empty is no policy.
 """
 
 from __future__ import annotations
@@ -613,6 +617,95 @@ class TestAPolicyOnTheTargetInAPlan:
         labels = {policy.label for policy in attached.of(secret.id)}
         assert labels == {"aws_secretsmanager_secret_policy.payroll#policy"}
         assert attached.maybe_on(secret.id) == ()
+
+
+# -- A policy the input does not show ----------------------------------------------------------
+
+DEPLOYED = "deployed_stack"
+LEDGER = "aws_secretsmanager_secret.ledger"
+OPS = "aws_bedrockagentcore_agent_runtime.ops"
+PLAN_REPORTS = "aws_s3_bucket.reports"
+
+
+def computed(address: str, attribute: str) -> Any:
+    """A plan attribute the provider computes, with no expression of the configuration."""
+
+    def edit(data: dict[str, Any]) -> None:
+        for resource in data["planned_values"]["root_module"]["resources"]:
+            if resource["address"] == address:
+                resource["values"].pop(attribute, None)
+        for change in data["resource_changes"]:
+            if change["address"] == address:
+                for side in ("before", "after"):
+                    if isinstance(change["change"].get(side), dict):
+                        change["change"][side].pop(attribute, None)
+                change["change"]["after_unknown"][attribute] = True
+
+    return edit
+
+
+def assigned(address: str, attribute: str, *references: str) -> Any:
+    """A plan attribute the configuration assigns by an expression the plan does not hold."""
+
+    def edit(data: dict[str, Any]) -> None:
+        for resource in data["configuration"]["root_module"]["resources"]:
+            if resource["address"] == address:
+                resource["expressions"][attribute] = {"references": list(references)}
+
+    return edit
+
+
+class TestAPolicyTheInputDoesNotShow:
+    """Unknown is never absent: a policy that is not known may deny (X-1)."""
+
+    def test_a_position_the_input_shows_empty_is_no_policy(self, engine: HybridEngine) -> None:
+        """A plan over deployed infrastructure states the secret's policy as empty text."""
+        path = paths(scan(engine, load(DEPLOYED, PLAN), PLAN))[(OPS, LEDGER)]
+
+        assert path.certainty is ReachCertainty.DEFINITE
+        assert not rests_on(path)
+
+    def test_the_computed_policy_of_a_resource_that_exists_may_deny(
+        self, engine: HybridEngine
+    ) -> None:
+        """Its ARN is known, so the value the provider computes is the policy it has."""
+        data = changed(DEPLOYED, PLAN, computed(LEDGER, "policy"))
+
+        path = paths(scan(engine, data, PLAN))[(OPS, LEDGER)]
+
+        assert path.certainty is ReachCertainty.CONDITIONAL
+        assert (AssumptionKind.LIMITED_BY, f"{LEDGER}#policy") in rests_on(path)
+
+    def test_a_policy_assigned_and_unknown_at_plan_time_may_deny(
+        self, engine: HybridEngine
+    ) -> None:
+        reporter = (PLAN_REPORTER, PLAN_REPORTS)
+        as_planned = paths(scan(engine, load(FIXTURE, PLAN), PLAN))[reporter]
+        data = changed(
+            FIXTURE,
+            PLAN,
+            assigned(PLAN_REPORTS, "policy", "aws_s3_bucket.archive.arn", "aws_s3_bucket.archive"),
+        )
+
+        path = paths(scan(engine, data, PLAN))[reporter]
+
+        label = (AssumptionKind.LIMITED_BY, f"{PLAN_REPORTS}#policy")
+        assert label not in rests_on(as_planned)  # created, and no expression sets it
+        assert path.certainty is ReachCertainty.CONDITIONAL
+        assert label in rests_on(path)
+
+    def test_a_parameter_of_a_template_may_deny(self, engine: HybridEngine) -> None:
+        data = changed(FIXTURE, TEMPLATE, prop(IMAGES, "RepositoryPolicyText", value={"Ref": "P"}))
+        data.setdefault("Parameters", {})["P"] = {"Type": "String"}
+
+        pulls = [
+            path for path in paths(scan(engine, data, TEMPLATE)).values() if path.target == IMAGES
+        ]
+
+        assert len(pulls) == 2
+        for path in pulls:
+            assert path.certainty is ReachCertainty.CONDITIONAL
+            assert f"{IMAGES}#RepositoryPolicyText" in {subject for _, subject in rests_on(path)}
 
 
 def test_every_kind_of_target_in_the_fixture_carries_the_policy_the_input_attaches() -> None:
