@@ -224,6 +224,33 @@ def test_a_second_memory_that_states_the_same_id_leaves_both_undetermined() -> N
     ]
 
 
+def test_a_memory_whose_name_cannot_be_the_id_of_a_contested_match_is_no_rival() -> None:
+    """Two memories state the id the billing agent holds; a third memory whose name is
+    computed cannot be named so, since a memory's name holds no hyphen
+    (``StatedNames.could_carry`` for a match by id): what the agent can do to it is
+    definite, with no assumption."""
+    third = "aws_bedrockagentcore_memory.third"
+
+    def other_memory(values: Json) -> None:
+        values["id"] = "third_memory-Zz9Yy8Xx7W"
+        values["arn"] = values["arn"].replace("support_memory-GhIjKl5678", values["id"])
+
+    plan = plan_of()
+    twin(plan, BILLING_MEMORY, COPY, lambda values: None)
+    twin(plan, SUPPORT_MEMORY, third, other_memory)
+    computed_name(plan, third)
+    report = analyze(graph_of(plan))
+    found = paths_to(report, third)
+    assert found
+    assert {threat.path.certainty for threat in found.values()} == {ReachCertainty.DEFINITE}
+    assert not [doubt for threat in found.values() for doubt in doubts(threat)]
+    assert {row.own_undetermined for row in rows_to(report, third).values()} == {""}
+    # The two that state it are both undetermined
+    assert {threat.path.certainty for threat in paths_to(report, COPY).values()} == {
+        ReachCertainty.CONDITIONAL
+    }
+
+
 def test_a_match_nobody_rivals_is_the_agent_s_own_with_no_assumption() -> None:
     report = analyze(graph_of(plan_of()))
     assert paths_to(report, BILLING_MEMORY) == {}

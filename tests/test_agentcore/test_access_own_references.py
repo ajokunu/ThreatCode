@@ -11,7 +11,8 @@
 - Where a value of the agent matches one resource and a second could carry the same
   text, neither is known to be the agent's own: the second is conditional at most under
   ``not_own`` as well, with a sentence that names the value and the resource it matched
-  (``access.Rivals``). A resource that no value matches is unchanged.
+  (``access.Rivals``). A resource that no value matches, and whose name cannot be the
+  text of one, is unchanged (one whose name could be is test_access_own_unmatched).
 - The name of a secret is an identifier the analysis compares: an environment value
   equal to it names the secret, in a template, a plan and a snapshot alike.
 - So is the name of a credential provider, the last part of its ARN, which the collector
@@ -149,7 +150,10 @@ def test_the_same_reference_names_the_memory(engine: HybridEngine, name: Any, va
     [
         ({"Ref": "P"}, {"Ref": "Q"}),
         ("notes", {"Ref": "P"}),
-        ({"Ref": "P"}, "notes"),
+        # A text a name that is a parameter cannot be: a memory's name holds no hyphen.
+        # One it could be leaves the memory of undetermined owner (ACCESS-15,
+        # test_access_own_unmatched)
+        ({"Ref": "P"}, "no-tes"),
         (sub("${AWS::StackName}-notes"), sub("${AWS::StackName}-other")),
         ({"Fn::ImportValue": "Shared"}, {"Fn::ImportValue": "Shared"}),
         (
@@ -362,9 +366,12 @@ def test_a_rival_without_a_name_is_conditional(engine: HybridEngine) -> None:
 
 
 def test_a_resource_no_value_matches_is_unchanged(engine: HybridEngine) -> None:
+    """No memory states the value, and none can have it as its name (a memory's name holds
+    no hyphen): both are not the agent's own for certain. A value that the parameter
+    could be leaves ``Other`` of undetermined owner (ACCESS-15, test_access_own_unmatched)."""
     data = stack(
         READ,
-        environment={"MEMORY_NAME": "elsewhere"},
+        environment={"MEMORY_NAME": "else-where"},
         Notes=memory("notes"),
         Other=memory({"Ref": "Q"}),
     )
@@ -582,7 +589,7 @@ def test_a_secret_name_is_a_name_the_analysis_reads() -> None:
     graph = InfraGraph.from_parsed(CloudFormationParser().parse(data))
     node = graph.nodes["Vault"]
 
-    assert access_adapters.stated_name_of(node) == "service/credentials"
+    assert access_adapters.stated_name_of(node, graph) == "service/credentials"
     # The vendored schema gives a secret's Name no pattern: any text may be one
     assert access_adapters.name_pattern("aws_secretsmanager_secret") is None
 

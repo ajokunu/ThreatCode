@@ -615,9 +615,9 @@ def _parent_facts() -> Mapping[str, str]:
 
 _PARENT_FACTS: Final[Mapping[str, str]] = _parent_facts()
 # The IAM resource types whose id is the name the input gives followed by a hyphen and
-# characters AWS adds, and the property that states that name in either dialect. The
-# id of a secret is its name and six characters (identity table: ``name-suffix``).
-_SUFFIXED: Final[Mapping[str, tuple[str, ...]]] = {"secretsmanager:Secret": ("Name", "name")}
+# characters AWS adds, and the property that states that name in a template and in a
+# plan. The id of a secret is its name and six characters (identity table: ``name-suffix``).
+_SUFFIXED: Final[Mapping[str, tuple[str, str]]] = {"secretsmanager:Secret": ("Name", "name")}
 # How many characters AWS adds to the name of a secret, after the hyphen
 _SUFFIX_LENGTH: Final = GENERATED_SUFFIX_LENGTH
 _SUFFIX_SHAPE: Final = iam_roles.AttributeShape(GENERATED_SUFFIX, literal=True, colons=0)
@@ -645,31 +645,51 @@ _NO_PATH: Final = "/"
 
 
 @functools.cache
-def _name_properties(resource_type: str) -> tuple[str, ...]:
-    """The properties that state the name of a resource of a type, in either dialect.
+def _name_properties(resource_type: str, dialect: tc_facts.Dialect) -> tuple[str, ...]:
+    """The properties that state the name of a resource of a type, in one dialect.
 
     In a template it is the one property ``Ref`` returns, for a type whose ``Ref`` is
-    its name (``identity.Identity.ref``); in a plan the attributes the identity table
-    lists as the name.
+    its name (``identity.Identity.ref``); in a plan, and in a snapshot, which is read
+    as one, the attributes the identity table lists as the name. A reader that hands
+    on what it reads, text or not, asks in the dialect of the graph (``_dialect``): on
+    a snapshot, whose map is open beyond what the converter wrote, a property of the
+    other dialect reads as not collected, which says nothing about the name.
     """
     found: list[str] = []
-    row = identity.template_identity(resource_type)
-    if row is not None and row.ref == iam_roles.NAME:
-        try:
-            returned = snapshots.ref_returns(row.cloudformation)
-        except snapshots.SnapshotError:
-            returned = ()
-        if len(returned) == 1:
-            found.append(returned[0])
+    if dialect is tc_facts.Dialect.CLOUDFORMATION:
+        row = identity.template_identity(resource_type)
+        if row is not None and row.ref == iam_roles.NAME:
+            try:
+                returned = snapshots.ref_returns(row.cloudformation)
+            except snapshots.SnapshotError:
+                returned = ()
+            if len(returned) == 1:
+                found.append(returned[0])
+        return tuple(found)
     row = identity.plan_identity(resource_type)
     if row is not None:
         found.extend(name for name, canonical in row.attributes if canonical == iam_roles.NAME)
     return tuple(found)
 
 
+def _name_properties_of_either_dialect(resource_type: str) -> tuple[str, ...]:
+    """The name properties of a type in both dialects (``_name_properties``), for a reader
+    that takes only text: a property of the other dialect is never text in a parsed
+    graph (a template has no plan attribute, a plan no template property, and on a
+    snapshot such a property reads as not collected), so it cannot mislead one."""
+    return tuple(
+        dict.fromkeys(
+            (
+                *_name_properties(resource_type, tc_facts.Dialect.CLOUDFORMATION),
+                *_name_properties(resource_type, tc_facts.Dialect.TERRAFORM),
+            )
+        )
+    )
+
+
 def _stated_name(node: InfraNode) -> str | None:
     """The name of a node, where the input states it as text."""
-    for name in _name_properties(node.resource_type):
+    for name in _name_properties_of_either_dialect(node.resource_type):
         value = node.attribute((name,))
         text = value.text if isinstance(value, ir.Scalar) else None
         if text:
@@ -1062,7 +1082,7 @@ def stated_identity(node: InfraNode) -> frozenset[str]:
     the attribute does: the text of an ARN or an id that AWS made is the text of no
     other resource.
     """
-    names: list[str] = list(_name_properties(node.resource_type))
+    names: list[str] = list(_name_properties_of_either_dialect(node.resource_type))
     row = identity.plan_identity(node.resource_type)
     if row is not None:
         names.extend(name for name, _ in row.attributes)
@@ -1533,7 +1553,7 @@ def _is_another(node: InfraNode, path: str, candidate: InfraNode, graph: InfraGr
         return False
     named_by = NAMED_BY.get((node.resource_type, path))
     properties = (
-        *_name_properties(candidate.resource_type),
+        *_name_properties_of_either_dialect(candidate.resource_type),
         *(named_by.name_properties if named_by is not None else ()),
     )
     names: set[str] = set()
@@ -1688,15 +1708,22 @@ NAMED_ARN_PROPERTIES: Final[Mapping[str, tuple[str, str]]] = MappingProxyType(
 )
 
 
-def _suffixed_name_properties(resource_type: str) -> tuple[str, ...]:
-    """The properties that state the name of a resource whose id AWS makes from that name,
-    a hyphen and characters it adds (``_SUFFIXED``: a secret's ``Name`` and ``name``), so
-    that the name is what its ARN is built from; empty for every other type."""
+def _suffixed_name_properties(resource_type: str) -> tuple[str, str] | None:
+    """The properties, in a template and in a plan, that state the name of a resource whose
+    id AWS makes from that name, a hyphen and characters it adds (``_SUFFIXED``: a
+    secret's ``Name`` and ``name``), so that the name is what its ARN is built from;
+    None for every other type."""
     row = identity.template_identity(resource_type) or identity.plan_identity(resource_type)
-    return _SUFFIXED.get(row.iam_resource, ()) if row is not None else ()
+    return _SUFFIXED.get(row.iam_resource) if row is not None else None
 
 
-def name_values_of(node: InfraNode) -> tuple[ir.Value | None, ...] | None:
+def _in_dialect(properties: tuple[str, str], dialect: tc_facts.Dialect) -> str:
+    """The one of a property's two spellings, (template, plan), that a dialect writes."""
+    template, plan = properties
+    return template if dialect is tc_facts.Dialect.CLOUDFORMATION else plan
+
+
+def name_values_of(node: InfraNode, graph: InfraGraph) -> tuple[ir.Value | None, ...] | None:
     """The values of the properties that state the name the ARN of a node is built from.
 
     The name property of the identity table (``_name_properties``: ``RepositoryName``,
@@ -1709,27 +1736,36 @@ def name_values_of(node: InfraNode) -> tuple[ir.Value | None, ...] | None:
     unknown parts for one the input does not state all of. None, instead of a tuple, for
     a node of a kind that has no such property.
 
+    Each property is read as the dialect of ``graph`` spells it (``_dialect``), and only
+    so: on a snapshot, open beyond what the converter wrote, the template's spelling
+    would read as not collected and stand for the name in what is said about it.
+
     The vendored CloudFormation schema of a secret gives its ``Name`` no pattern, so
     nothing rules out what text a secret's name is (``name_pattern``).
     """
-    names = list(_name_properties(node.resource_type))
+    dialect = _dialect(graph)
+    names = list(_name_properties(node.resource_type, dialect))
     kind = kind_of(node)
     if kind is not None:
-        names.extend(NAMED_ID_PROPERTIES.get(kind, ()))
-        names.extend(NAMED_ARN_PROPERTIES.get(kind, ()))
-    names.extend(_suffixed_name_properties(node.resource_type))
+        for table in (NAMED_ID_PROPERTIES, NAMED_ARN_PROPERTIES):
+            properties = table.get(kind)
+            if properties is not None:
+                names.append(_in_dialect(properties, dialect))
+    suffixed = _suffixed_name_properties(node.resource_type)
+    if suffixed is not None:
+        names.append(_in_dialect(suffixed, dialect))
     if not names:
         return None
     return tuple(node.attribute((name,)) for name in dict.fromkeys(names))
 
 
-def stated_name_of(node: InfraNode) -> str | None:
+def stated_name_of(node: InfraNode, graph: InfraGraph) -> str | None:
     """The name the ARN of a node is built from, where the input states all of it as text.
 
     The first of ``name_values_of`` that is text. None for a name that is not stated,
     or not all of it as text.
     """
-    for value in name_values_of(node) or ():
+    for value in name_values_of(node, graph) or ():
         text = value.text if isinstance(value, ir.Scalar) else None
         if text:
             return text
@@ -2127,7 +2163,7 @@ def is_repository_type(resource_type: str) -> bool:
     return row is not None and row.iam_resource == _ECR_REPOSITORY
 
 
-def repository_of_node(node: InfraNode) -> ImageRepository | None:
+def repository_of_node(node: InfraNode, graph: InfraGraph) -> ImageRepository | None:
     """The repository a node of the input is, by the name it states; None without one.
 
     The account and the Region are stated only where the input states the ARN of the
@@ -2136,7 +2172,7 @@ def repository_of_node(node: InfraNode) -> ImageRepository | None:
     """
     if not is_repository_type(node.resource_type):
         return None
-    name = stated_name_of(node)
+    name = stated_name_of(node, graph)
     if not name:
         return None
     stated = repository_of_arn(iam_roles.node_arn(node))

@@ -1008,26 +1008,70 @@ class Contested:
     form: PolicyValue | None = None
 
 
+@dataclass(frozen=True)
+class Unmatched:
+    """A literal value of an entry, of which no node of the kinds in ``stated`` is the
+    rival rule's to decide, and which every other node whose name the input does not
+    state may carry (``Rivals``).
+
+    ``text`` is the value: the value of the environment variables ``variables``, or the
+    repository part of the container URI (``container_uri``), which names a repository
+    and nothing else. ``stated`` holds the kinds of which a node states the text as its
+    name, id or ARN, or for a container URI the kind of a repository the URI names by
+    its name: there the value matched a node, and which other nodes of the kind could
+    carry its text is the rule of the match (``Contested``, ``StatedNames.rivalled``).
+    """
+
+    text: str
+    stated: frozenset[str]
+    variables: tuple[str, ...] = ()
+    container_uri: bool = False
+
+    def __post_init__(self) -> None:
+        if bool(self.variables) == self.container_uri:
+            raise ValueError("a value is held by environment variables or by the container URI")
+
+
 class Rivals:
-    """The other nodes a contested match leaves of undetermined owner (``Ownership.doubt``).
+    """The other nodes a value of an entry leaves of undetermined owner (``Ownership.doubt``).
 
     Where a value of an entry equals an identifier of one node and another node could
     carry the same text, neither is known to be the entry's own: the matched node is in
     ``Ownership.undetermined``, and every node that could carry the text is found here
     when a path ends in it, by the rule that found the match blocked
-    (``StatedNames.could_carry``, ``StatedNames.could_carry_form``). A node that another
-    value names, or that the entry refers to, is its own and never asked about. Each
-    node is asked once and the answer kept, so that the cost does not grow with the
-    number of paths that end in it.
+    (``StatedNames.could_carry``, ``StatedNames.could_carry_form``).
+
+    Where no node of a kind states the text of a literal value (``Unmatched``), the
+    input proves a node of that kind not to be the entry's own only where its name, the
+    one identifier it does not state that is compared, cannot be that text: a node
+    whose name the input does not state (a parameter, ``${AWS::StackName}``, a value
+    known only after apply, none at all, which AWS then makes) and could be the text
+    (``StatedNames.could_have_as_name``) is of undetermined owner as well. Its id and
+    its ARN, which the input does not state either, are not compared, as they are not
+    for a rival (``StatedNames.rivalled``): in a template and in a plan that creates a
+    resource no value names one by them. A value whose text the input does not state
+    leaves nothing undetermined this way.
+
+    A node that another value names, or that the entry refers to, is its own and never
+    asked about. Each node is asked once and the answer kept, so that the cost does not
+    grow with the number of paths that end in it.
     """
 
-    __slots__ = ("_found", "contested", "entry", "names")
+    __slots__ = ("_alone", "_found", "contested", "entry", "names", "unmatched")
 
-    def __init__(self, entry: str, contested: tuple[Contested, ...], names: StatedNames) -> None:
+    def __init__(
+        self,
+        entry: str,
+        contested: tuple[Contested, ...],
+        names: StatedNames,
+        unmatched: tuple[Unmatched, ...] = (),
+    ) -> None:
         self.entry = entry
         self.contested = contested
         self.names = names
+        self.unmatched = unmatched
         self._found: dict[str, PathAssumption | None] = {}
+        self._alone: dict[str, PathAssumption | None] = {}
 
     def doubt(self, address: str) -> PathAssumption | None:
         """The assumption under which the node at ``address`` is taken not to be the
@@ -1053,6 +1097,30 @@ class Rivals:
         self._found[address] = found
         return found
 
+    def unmatched_doubt(self, address: str) -> PathAssumption | None:
+        """The assumption under which the node at ``address`` is taken not to be the
+        entry's own because its name could be the text of a literal value that no node
+        of its kind states (the first such value, in the order of the values); None
+        where it could be none of them."""
+        if address in self._alone:
+            return self._alone[address]
+        found: PathAssumption | None = None
+        kind = self.names.kind_at(address)
+        for value in self.unmatched:
+            if kind is None:
+                break
+            if kind in value.stated:
+                continue
+            if value.container_uri and not adapters.is_repository_type(kind):
+                continue
+            if self.names.could_have_as_name(address, value.text):
+                found = unmatched_assumption(
+                    self.entry, address, value, self.names.carrying(address)
+                )
+                break
+        self._alone[address] = found
+        return found
+
 
 @dataclass(frozen=True)
 class Ownership:
@@ -1072,8 +1140,10 @@ class Ownership:
     told, so what the entry can do to it is reported, as to a node that is not its own,
     at conditional certainty at most and under that assumption (``doubt``). The same
     holds for every other node that could carry the text of such a match (``rivals``):
-    neither is known to be the entry's own. And it holds for every target that a part
-    of the entry's configuration that was not collected could have named (``unread``,
+    neither is known to be the entry's own; for every node whose name the input does
+    not state and could be the text of a literal value that no node of its kind states
+    (``rivals``, ``Unmatched``); and for every target that a part of the entry's
+    configuration that was not collected could have named (``unread``,
     ``UnreadConfiguration``).
     """
 
@@ -1117,18 +1187,25 @@ class Ownership:
     def doubt(self, target: Target) -> PathAssumption | None:
         """The assumption under which a target that is not the entry's own is taken not to
         be: a rival could carry the text that names it (``undetermined``), it could carry
-        the text of a value that matches another node (``rivals``), or what of the
-        entry's configuration could have named it was not collected (``unread``). None
-        for an own target and for every target whose owner the input tells."""
+        the text of a value that matches another node (``rivals``), what of the entry's
+        configuration could have named it was not collected (``unread``), or its name,
+        which the input does not state, could be a literal value that no node of its
+        kind states (``Rivals.unmatched_doubt``), asked last so that it only fills what
+        the others leave. None for an own target and for every target whose owner the
+        input tells."""
         if self.owns(target):
             return None
-        if target.kind is TargetKind.NODE:
+        node = target.kind is TargetKind.NODE
+        if node:
             found = self.undetermined.get(target.address)
             if found is None and self.rivals is not None:
                 found = self.rivals.doubt(target.address)
             if found is not None:
                 return found
-        return self.unread.doubt(target) if self.unread is not None else None
+        unread = self.unread.doubt(target) if self.unread is not None else None
+        if unread is not None or not node or self.rivals is None:
+            return unread
+        return self.rivals.unmatched_doubt(target.address)
 
 
 def name_could_be(form: PolicyValue, text: str) -> bool:
@@ -1396,14 +1473,16 @@ class OpenNames:
         return None
 
 
-def _identifiers_not_known(node: InfraNode) -> tuple[str, ...]:
+def _identifiers_not_known(node: InfraNode, graph: InfraGraph) -> tuple[str, ...]:
     """Which of the name, the id and the ARN of a node the input does not state as text,
     in words, for a node of a kind an environment value can name in a snapshot
     (``NAMED_BY_A_COLLECTED_VALUE``); empty for every other node."""
     if (adapters.kind_of(node) or node.resource_type) not in NAMED_BY_A_COLLECTED_VALUE:
         return ()
     missing: list[str] = []
-    if adapters.name_values_of(node) is not None and not adapters.stated_name_of(node):
+    if adapters.name_values_of(node, graph) is not None and not adapters.stated_name_of(
+        node, graph
+    ):
         missing.append("name")
     for canonical, value in adapters.identifier_values_of(node):
         text = value.text if isinstance(value, Scalar) else None
@@ -1475,17 +1554,17 @@ class StatedNames:
         self._open_ended: dict[str, list[str]] = {}
         self._stated: dict[str, tuple[str, tuple[tuple[OwnNamedWith, str], ...]]] = {}
         self._form_rivals: dict[tuple[str, PolicyValue, str], str | None] = {}
-        self._carried: dict[tuple[str, str, OwnNamedWith, str], bool] = {}
+        self._carried: dict[tuple[str, str], bool] = {}
         uncollected: dict[str, tuple[str, ...]] = {}
         for address, node in graph.nodes.items():
             kind = adapters.kind_of(node) or node.resource_type
             if kind in NOT_OWNED_KINDS:
                 continue
-            missing = _identifiers_not_known(node)
+            missing = _identifiers_not_known(node, graph)
             if missing:
                 uncollected[address] = missing
             stated: list[tuple[OwnNamedWith, str]] = []
-            name = adapters.stated_name_of(node)
+            name = adapters.stated_name_of(node, graph)
             if name:
                 by_name.setdefault(name, {}).setdefault(kind, []).append(address)
                 stated.append((OwnNamedWith.NAME, name))
@@ -1506,7 +1585,7 @@ class StatedNames:
             self._kinds.setdefault(kind, []).append(address)
             self._stated[address] = (kind, tuple(dict.fromkeys(stated)))
             self._file_ends(kind, address, [text for _, text in stated])
-            repository = adapters.repository_of_node(node)
+            repository = adapters.repository_of_node(node, graph)
             if repository is not None:
                 repositories.setdefault(repository.repository, []).append(
                     (address, kind, repository)
@@ -1560,7 +1639,7 @@ class StatedNames:
 
     def _add_open(self, kind: str, owner: str, node: InfraNode, graph: InfraGraph) -> None:
         """Index the name of a node that does not state all of it as text, if its kind has one."""
-        values = adapters.name_values_of(node)
+        values = adapters.name_values_of(node, graph)
         if values is None:
             return
         names = self._open.setdefault(kind, OpenNames())
@@ -1637,7 +1716,7 @@ class StatedNames:
                 "a resource of the same kind whose name the input does not state could "
                 "have that text as its name"
             )
-        return f"{owner} could have that text as its name, {_why_not_stated(node)}"
+        return f"{owner} could have that text as its name, {_why_not_stated(node, self._graph)}"
 
     def kind_at(self, address: str) -> str | None:
         """The kind of the node at ``address`` as the index files it; None for a node it
@@ -1653,9 +1732,27 @@ class StatedNames:
         kind = self.kind_at(owner)
         if kind is None or what is OwnNamedWith.ARN:
             return False
-        if what is OwnNamedWith.ID and not adapters.name_could_be_text(kind, text):
+        if what is OwnNamedWith.ID:
+            return self.could_have_as_name(owner, text)
+        return self._open_name_could_be(owner, kind, text)
+
+    def could_have_as_name(self, owner: str, text: str) -> bool:
+        """Whether the node at ``owner`` could have ``text`` as a name the input does not
+        state: the vendored form of its kind's names admits the text
+        (``access_adapters.name_could_be_text``), and its name with unknown parts could
+        be it, or it has none (``OpenNames.could_carry``). False for a node whose name
+        the input states, and for one of a kind without a name. The rule of ``rivalled``
+        for a match by id, and the one by which a literal value that no node of a kind
+        states leaves a node of that kind of undetermined owner (``Rivals``)."""
+        kind = self.kind_at(owner)
+        if kind is None or not adapters.name_could_be_text(kind, text):
             return False
-        key = (owner, text, what, kind)
+        return self._open_name_could_be(owner, kind, text)
+
+    def _open_name_could_be(self, owner: str, kind: str, text: str) -> bool:
+        """Whether the name the input does not state of the node at ``owner``, of ``kind``,
+        could be ``text`` (``OpenNames.could_carry``), worked out once for each."""
+        key = (owner, text)
         found = self._carried.get(key)
         if found is None:
             names = self._open.get(kind)
@@ -1663,11 +1760,19 @@ class StatedNames:
             self._carried[key] = found
         return found
 
+    def stated_kinds(self, text: str) -> frozenset[str]:
+        """The kinds of which a node states ``text`` as its name, or as its id or ARN."""
+        return frozenset(self.by_name.get(text, {})) | frozenset(self.by_identifier.get(text, {}))
+
     def carrying(self, owner: str) -> str:
         """Why the node at ``owner`` could have a text as its name, as a clause: what of its
         name the input does not state (``_why_not_stated``)."""
         node = self._graph.nodes.get(owner)
-        why = _why_not_stated(node) if node is not None else "which the input does not state"
+        why = (
+            _why_not_stated(node, self._graph)
+            if node is not None
+            else "which the input does not state"
+        )
         return f"{owner} could have that text as its name, {why}"
 
     def could_carry_form(self, owner: str, form: PolicyValue) -> str | None:
@@ -1859,7 +1964,7 @@ def _name_form(node: InfraNode, graph: InfraGraph) -> PolicyValue | None:
     """The form of the name of a node whose name the input does not state as text, where it
     is the same text wherever that form stands (``access_adapters.reference_form``): the
     one name value that is set. None for any other name."""
-    values = [value for value in adapters.name_values_of(node) or () if value is not None]
+    values = [value for value in adapters.name_values_of(node, graph) or () if value is not None]
     if len(values) != 1:
         return None
     return adapters.reference_form(values[0], graph)
@@ -1924,25 +2029,32 @@ def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = 
             OwnNamedBy(OwnNamedByKind.ENVIRONMENT_VARIABLE, name, what) for name in variables
         )
 
+    # The literal values, each with the kinds whose rule is that of a match
+    unmatched: list[Unmatched] = []
     for text, variables in texts.items():
         for address, what, rival in names.matched_with(text):
             kind = names.kind_at(address) or ""
             named = by_variables(variables, what)
             match(address, rival, Contested(kind, address, named, what, text=text))
+        unmatched.append(Unmatched(text, names.stated_kinds(text), variables=variables))
     for form, variables in forms.items():
         for address, what, rival in names.matched_with_form(form):
             kind = names.kind_at(address) or ""
             named = by_variables(variables, what)
             match(address, rival, Contested(kind, address, named, what, form=form))
     for image in images:
+        text = "".join(image.repository)
+        pulled: set[str] = set()
         for address, rival in names.pulled_with(image):
             kind = names.kind_at(address) or ""
-            text = "".join(image.repository)
+            pulled.add(kind)
             match(
                 address,
                 rival,
                 Contested(kind, address, _CONTAINER_URI, OwnNamedWith.NAME, text=text),
             )
+        if len(text) <= MAX_PATTERN_LENGTH:
+            unmatched.append(Unmatched(text, frozenset(pulled), container_uri=True))
     reasons = {
         address: found
         for address, found in reasons.items()
@@ -1961,7 +2073,11 @@ def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = 
             if address not in nodes
         }
     )
-    rivals = Rivals(entry.address, tuple(dict.fromkeys(contested)), names) if contested else None
+    rivals = (
+        Rivals(entry.address, tuple(dict.fromkeys(contested)), names, tuple(unmatched))
+        if contested or unmatched
+        else None
+    )
     return Ownership(nodes, images, named_by, undetermined, unread, rivals)
 
 
@@ -1973,10 +2089,10 @@ _HOLDS_WORD: Final[Mapping[OwnNamedWith, str]] = {
 }
 
 
-def _why_not_stated(node: InfraNode) -> str:
+def _why_not_stated(node: InfraNode, graph: InfraGraph) -> str:
     """Why the input does not state the name of a node, as a clause that starts with
     ``which``: the first part of its name that is not text, or that none is set."""
-    values = [value for value in adapters.name_values_of(node) or () if value is not None]
+    values = [value for value in adapters.name_values_of(node, graph) or () if value is not None]
     if not values:
         return "which the input does not set, so AWS makes one when it creates the resource"
     pending: list[Value | None] = list(values)
@@ -2038,6 +2154,32 @@ def rival_assumption(entry: str, target: str, contest: Contested, clause: str) -
     text = (
         f"{_first_upper(' and '.join(held))}, and {clause}, so whether {target} is the "
         "agent's own cannot be told, and it is taken not to be."
+    )
+    return PathAssumption(AssumptionKind.NOT_OWN, target, text)
+
+
+def unmatched_assumption(entry: str, target: str, value: Unmatched, clause: str) -> PathAssumption:
+    """The assumption under which a node that could carry the text of a literal value no
+    node of its kind states is taken not to be the entry's own (``Rivals``): one sentence
+    that names what of the entry holds the value, and why ``target`` could carry the same
+    text (``clause``). The text itself is never written: an environment value can be a
+    secret."""
+    if value.container_uri:
+        held = (
+            f"the container URI of {entry} names a repository by a text that matches no "
+            "repository of the input"
+        )
+    else:
+        variables = value.variables
+        if len(variables) == 1:
+            held = f"the environment variable {variables[0]} of {entry} holds a text"
+        else:
+            listed = ", ".join(variables[:-1]) + f" and {variables[-1]}"
+            held = f"the environment variables {listed} of {entry} hold a text"
+        held += f" that no resource of the same kind as {target} states as its name, id or ARN"
+    text = (
+        f"{_first_upper(held)}, and {clause}, so whether {target} is the agent's own cannot "
+        "be told, and it is taken not to be."
     )
     return PathAssumption(AssumptionKind.NOT_OWN, target, text)
 
@@ -2107,7 +2249,9 @@ def own_targets(
     blast radius says which value made a target the entry's own, and what of the target
     it equals (``Ownership.named_by``).
     ``Ownership`` adds the repositories outside the input that the URI names by a
-    literal ARN.
+    literal ARN, and says which targets that are not the entry's own may be: a node of
+    a kind of which no node states the text of a literal value is proven not to be the
+    entry's own only where its name cannot be that text (``Rivals``).
     """
     return ownership(entry, graph, names).nodes
 
