@@ -24,7 +24,12 @@ from threatcode.formatters.coverage import (
 )
 from threatcode.formatters.diagram import format_diagram
 from threatcode.formatters.markdown import format_markdown
-from threatcode.models.report import ThreatReport
+from threatcode.models.report import (
+    NotEvaluable,
+    NotEvaluableKind,
+    NotEvaluableReason,
+    ThreatReport,
+)
 from threatcode.models.threat import Severity, Threat, ThreatSource
 
 
@@ -85,6 +90,93 @@ class TestGapSentence:
 
     def test_the_label(self) -> None:
         assert gap_label(agent_reports.RESOURCE_GAP) == ("Queue (resource, properties unreadable)")
+
+
+def _kind(name: str) -> NotEvaluable:
+    return NotEvaluable(
+        name,
+        NotEvaluableKind.RESOURCE,
+        NotEvaluableReason.SETTINGS_NOT_COLLECTED,
+        f"the settings of {name} are not in a snapshot",
+    )
+
+
+_ONE_KIND = (
+    "The settings of one kind of resource (Lambda functions) are not in a snapshot, "
+    "so the rules on them were not evaluated."
+)
+_TWO_KINDS = (
+    "The settings of 2 kinds of resource (Lambda functions, Secrets Manager secrets) "
+    "are not in a snapshot, so the rules on them were not evaluated."
+)
+
+
+class TestKindsAreNotResources:
+    """An entry whose address is a kind in words is said once per kind, never counted."""
+
+    def test_one_kind_alone(self) -> None:
+        report = ThreatReport(scanned_resources=1)
+        report.not_evaluable = [_kind("Lambda functions")]
+        assert gap_sentence(report) == _ONE_KIND
+
+    def test_two_kinds_alone(self) -> None:
+        report = ThreatReport(scanned_resources=1)
+        report.not_evaluable = [_kind("Lambda functions"), _kind("Secrets Manager secrets")]
+        sentence = gap_sentence(report)
+        assert sentence == _TWO_KINDS
+        assert "resources not evaluated" not in sentence
+
+    def test_a_repeated_kind_is_named_once(self) -> None:
+        report = ThreatReport(scanned_resources=1)
+        report.not_evaluable = [_kind("Lambda functions"), _kind("Lambda functions")]
+        assert gap_sentence(report) == _ONE_KIND
+
+    def test_beside_the_sentence_on_resources_and_roles(self) -> None:
+        report = agent_reports.agent_report()
+        base = gap_sentence(report)
+        report.not_evaluable = [*report.not_evaluable, _kind("Lambda functions")]
+        assert gap_sentence(report) == f"{base} {_ONE_KIND}"
+        assert base.startswith("1 role not evaluated in full")
+
+    def test_in_an_incomplete_scan_the_count_leaves_the_kinds_out(self) -> None:
+        report = agent_reports.agent_report(resource_gap=True)
+        base = gap_sentence(report)
+        report.not_evaluable = [
+            *report.not_evaluable,
+            _kind("Lambda functions"),
+            _kind("Secrets Manager secrets"),
+        ]
+        assert report.incomplete
+        assert "(1 resource and 1 role not evaluated in all)." in base
+        assert gap_sentence(report) == f"{base} {_TWO_KINDS}"
+
+    def test_only_kinds_never_make_a_scan_incomplete(self) -> None:
+        report = ThreatReport(scanned_resources=1)
+        report.not_evaluable = [_kind("S3 buckets")]
+        assert "incomplete" not in gap_sentence(report)
+
+    def test_bitbucket_does_not_count_a_kind_as_not_evaluated(self) -> None:
+        report = ThreatReport(scanned_resources=1)
+        report.not_evaluable = [_kind("Lambda functions"), agent_reports.ROLE_GAP]
+        payload = json.loads(format_bitbucket(report))["report"]
+        data = {item["title"]: item["value"] for item in payload["data"]}
+        assert data["Not Evaluated"] == 1
+        assert _ONE_KIND in payload["details"]
+
+    def test_markdown_matrix_and_diagram_carry_the_sentence(self) -> None:
+        report = ThreatReport(scanned_resources=1, timestamp="t")
+        report.not_evaluable = [_kind("Lambda functions"), _kind("Secrets Manager secrets")]
+        assert _TWO_KINDS.replace("(", "\\(").replace(")", "\\)") in format_markdown(report)
+        assert _TWO_KINDS in json.loads(format_attack_navigator(report))["description"]
+        root = ElementTree.fromstring(format_diagram(report, agent_reports.agent_graph()))
+        ns = "{http://www.w3.org/2000/svg}"
+        section = next(g for g in root.iter(f"{ns}g") if g.get("class") == "not-evaluated")
+        words = " ".join(
+            text.text or ""
+            for text in section
+            if text.tag == f"{ns}text" and text.get("font-size") == "9"
+        )
+        assert words == _TWO_KINDS
 
 
 class TestAgentCounts:
@@ -231,6 +323,26 @@ class TestReportWithoutGapsOrAgents:
 
 
 class TestDiagramSection:
+    def test_both_sentences_of_an_incomplete_scan_with_kinds_are_not_cut(self) -> None:
+        report = ThreatReport(scanned_resources=2, timestamp="t")
+        report.not_evaluable = [
+            agent_reports.RESOURCE_GAP,
+            agent_reports.ROLE_GAP,
+            _kind("Lambda functions"),
+            _kind("Secrets Manager secrets"),
+        ]
+        two_nodes = agent_reports._graph(agent_reports._NODES[:2], ())
+        root = ElementTree.fromstring(format_diagram(report, two_nodes))
+        ns = "{http://www.w3.org/2000/svg}"
+        section = next(g for g in root.iter(f"{ns}g") if g.get("class") == "not-evaluated")
+        sentence = [
+            text.text or ""
+            for text in section
+            if text.tag == f"{ns}text" and text.get("font-size") == "9"
+        ]
+        assert " ".join(sentence) == gap_sentence(report)
+        assert _TWO_KINDS in gap_sentence(report)
+
     def test_the_sentence_wraps_on_a_narrow_canvas_and_is_not_cut(self) -> None:
         report = ThreatReport(scanned_resources=2, timestamp="t")
         report.not_evaluable = [agent_reports.RESOURCE_GAP, agent_reports.ROLE_GAP]

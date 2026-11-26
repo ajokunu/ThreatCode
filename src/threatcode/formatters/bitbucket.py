@@ -19,7 +19,7 @@ import hashlib
 import json
 from typing import Any
 
-from threatcode.formatters.coverage import gap_label, gap_reported, gap_sentence
+from threatcode.formatters.coverage import counted_entries, gap_label, gap_reported, gap_sentence
 from threatcode.formatters.severity_filter import SeverityFilter, active_filter
 from threatcode.models.report import NotEvaluable, ThreatReport
 from threatcode.models.threat import Severity, Threat
@@ -81,7 +81,7 @@ def _build_report(
         if len(details) > _MAX_DETAILS:
             details = details[: _MAX_DETAILS - 3] + "..."
         data.append(
-            {"title": "Not Evaluated", "type": "NUMBER", "value": len(report.not_evaluable)}
+            {"title": "Not Evaluated", "type": "NUMBER", "value": len(counted_entries(report))}
         )
         data.append({"title": "Scan Complete", "type": "BOOLEAN", "value": not report.incomplete})
 
