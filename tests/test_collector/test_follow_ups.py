@@ -345,40 +345,37 @@ evaluable is the gap itself, no claim, and is never counted as gained (``NO_CLAI
 
 _NOT_KNOWN_AS_OWN = (
     "the {what} of the runtime, which tells the agent's own {target} from another, is not "
-    "collected, and the access analysis reads a value that is not known as one that names "
-    "nothing: the agent's own {target} is reached as one that is not its own, definite, "
-    "where its owner is undetermined (``agentcore/access.py`` ``ownership``, which reads "
-    "``access_adapters.configured_texts`` and ``container_repositories`` and leaves out "
-    "what is unknown; ``Ownership.undetermined`` with a ``not_own`` assumption is the "
-    "place for it)"
+    "collected: whose each {target} its role reaches is cannot be told, so the path to the "
+    "agent's own {target} is reported, conditional, under a not_own assumption that says "
+    "what was not collected (``access.UnreadConfiguration``), with a gap"
 )
-DEFECTS: dict[str, Gain] = {
-    "shared_wildcard_role:GetAgentRuntime:environmentVariables": Gain(
-        _NOT_KNOWN_AS_OWN.format(what="environment", target="memory"),
-        frozenset({"AGENTCORE_PATH_MEMORY_READ", "AGENTCORE_PATH_MEMORY_WRITE"}),
-        definite=True,
-    ),
-    **{
-        f"shared_wildcard_role:GetAgentRuntime:{path}": Gain(
-            _NOT_KNOWN_AS_OWN.format(what="container URI", target="image repository"),
-            frozenset({"AGENTCORE_PATH_IMAGE_PULL"}),
-            definite=True,
-        )
-        for path in (
-            "agentRuntimeArtifact",
-            "agentRuntimeArtifact.containerConfiguration",
-            "agentRuntimeArtifact.containerConfiguration.containerUri",
-        )
-    },
-}
+GAINS.update(
+    {
+        "shared_wildcard_role:GetAgentRuntime:environmentVariables": Gain(
+            _NOT_KNOWN_AS_OWN.format(what="environment", target="memory"),
+            frozenset({"AGENTCORE_PATH_MEMORY_READ", "AGENTCORE_PATH_MEMORY_WRITE"}),
+        ),
+        **{
+            f"shared_wildcard_role:GetAgentRuntime:{path}": Gain(
+                _NOT_KNOWN_AS_OWN.format(what="container URI", target="image repository"),
+                frozenset({"AGENTCORE_PATH_IMAGE_PULL"}),
+            )
+            for path in (
+                "agentRuntimeArtifact",
+                "agentRuntimeArtifact.containerConfiguration",
+                "agentRuntimeArtifact.containerConfiguration.containerUri",
+            )
+        },
+    }
+)
+
+DEFECTS: dict[str, Gain] = {}
 """Gains that are defects, not yet fixed, each with where it lies; the test holds them
-exactly, so that it fails once one is fixed and the entry is to be removed. The two
-before these, a rule decided on a value not collected (``engine/rules/matcher.py``) and a
-withheld ARN the converter rebuilt, with a resource policy of unknown existence written
-as a node (``collector/convert.py``), are fixed. These four were found once every value
-was withheld in every case that holds it (``positions``): withheld in the first case
-that holds it, each gains nothing. A new defect found by this test is listed
-here, with where it lies, until it is fixed."""
+exactly, so that it fails once one is fixed and the entry is to be removed. None is left:
+the last four, the agent's own memory and image repository reached as not its own,
+definite, where its environment or its container URI was not collected, are the
+conditional gains of ``GAINS`` since ``access.UnreadConfiguration``. A new defect found
+by this test is listed here, with where it lies, until it is fixed."""
 
 NO_CLAIM: Final = frozenset({"AGENTCORE_ROLE_NOT_EVALUABLE"})
 
@@ -868,6 +865,33 @@ def paths_of(found: set[FindingAt]) -> set[FindingAt]:
     return {finding for finding in found if finding[0][2]}
 
 
+BILLING_MEMORY = "aws_bedrockagentcore_memory.billing_memory_AbCdEf1234"
+SUPPORT_MEMORY = "aws_bedrockagentcore_memory.support_memory_GhIjKl5678"
+
+
+def paths_held_but_doubted(
+    report: ThreatReport, before: set[FindingAt], doubted: set[tuple[str, str]]
+) -> None:
+    """The path findings of ``before`` and no other, none surer or more severe, and those
+    from an agent to a target of ``doubted`` (agent, target) and only those changed: each
+    conditional under a ``not_own`` assumption that says that a value of the agent and
+    the name of the target were not collected (``access.UnreadConfiguration``). A value
+    of an agent's environment that the collector withheld could be a name it did not
+    collect."""
+    after = paths_of(certain(report))
+    expected = paths_of(before)
+    assert {key for key, _ in after} == {key for key, _ in expected}
+    assert not risen(expected, after)
+    assert {(key[2], key[3]) for key, _ in after - expected} == doubted
+    for threat in report.threats:
+        if threat.path is None or (threat.path.entry, threat.path.target) not in doubted:
+            continue
+        assert threat.path.certainty.value == "conditional"
+        (assumption,) = (a for a in threat.path.hops[-1].assumptions if a.kind.value == "not_own")
+        assert "was not collected" in assumption.text, assumption.text
+        assert f"neither was the name of {threat.path.target}" in assumption.text
+
+
 def own(report: ThreatReport, agent: str, target: str) -> bool:
     (radius,) = (r for r in report.agent_blast_radius if r.agent == agent)
     rows = {row.own for row in radius.reach if row.target == target}
@@ -881,7 +905,9 @@ def test_a_denied_read_of_one_agent_s_memory_changes_nothing_about_the_other_s(
     """Review V3, blocker: with ``GetMemory`` of the billing memory denied, the scan
     reported the support agent reaching its own memory, which its environment names by
     its id, as a definite path. Now every finding is the complete snapshot's, the
-    support memory is the support agent's own, and the gap names the billing memory."""
+    support memory is the support agent's own, and the gap names the billing memory. The
+    support agent's path to the billing memory is conditional: a value of its environment
+    that was withheld could be the billing memory's name, which was not collected."""
     out, scans = directories
     _, before_certain, _ = baseline(monkeypatch, out, scans, "shared_wildcard_role")
 
@@ -904,10 +930,11 @@ def test_a_denied_read_of_one_agent_s_memory_changes_nothing_about_the_other_s(
     run = collect(monkeypatch, out, "memory_denied", None)
     report, _ = scan(run.raw, scans)
     assert not run.complete and report.incomplete
-    # Every path is the complete snapshot's, and only the rules on the billing memory's
-    # configuration, which was not read, are gone
-    assert paths_of(certain(report)) == paths_of(before_certain)
-    assert certain(report) <= before_certain
+    # Every path is the complete snapshot's, the support agent's path to the billing
+    # memory, whose name was not collected, conditional; and only the rules on the
+    # billing memory's configuration, which was not read, are gone
+    paths_held_but_doubted(report, before_certain, {(SUPPORT, BILLING_MEMORY)})
+    assert certain(report) - paths_of(certain(report)) <= before_certain
     support_memory = "aws_bedrockagentcore_memory.support_memory_GhIjKl5678"
     billing_memory = "aws_bedrockagentcore_memory.billing_memory_AbCdEf1234"
     assert own(report, SUPPORT, support_memory) is True
@@ -930,9 +957,12 @@ def test_two_memories_whose_names_are_not_collected_are_each_their_agent_s_own(
     ]
     assert len(names) == 2 and not any(isinstance(name, str) for name in names), names
     assert not run.complete and report.incomplete
-    assert certain(report) == before_certain
-    assert own(report, SUPPORT, "aws_bedrockagentcore_memory.support_memory_GhIjKl5678")
-    assert own(report, BILLING, "aws_bedrockagentcore_memory.billing_memory_AbCdEf1234")
+    paths_held_but_doubted(
+        report, before_certain, {(SUPPORT, BILLING_MEMORY), (BILLING, SUPPORT_MEMORY)}
+    )
+    assert certain(report) - paths_of(certain(report)) == before_certain - paths_of(before_certain)
+    assert own(report, SUPPORT, SUPPORT_MEMORY)
+    assert own(report, BILLING, BILLING_MEMORY)
 
 
 def test_a_memory_whose_name_is_not_collected_beside_a_secret_a_value_names(
@@ -940,7 +970,9 @@ def test_a_memory_whose_name_is_not_collected_beside_a_secret_a_value_names(
 ) -> None:
     """The billing agent's environment holds the secret's ARN, and the memories' names
     are not collected: the secret is still the billing agent's own, and nothing about
-    either agent's findings changes."""
+    either agent's findings changes but that each path to a memory that is not the agent's
+    own is conditional, as a withheld value of its environment could be that memory's
+    name."""
     out, scans = directories
     secret = cases.secret_arn(*cases.WAREHOUSE)
     monkeypatch.setitem(
@@ -963,7 +995,14 @@ def test_a_memory_whose_name_is_not_collected_beside_a_secret_a_value_names(
     )
     report, _ = scan(run.raw, scans)
     assert not run.complete and report.incomplete
-    assert certain(report) == certain(complete)
+    before = certain(complete)
+    # The billing agent's environment names no memory here, so its own is not its own
+    paths_held_but_doubted(
+        report,
+        before,
+        {(SUPPORT, BILLING_MEMORY), (BILLING, SUPPORT_MEMORY), (BILLING, BILLING_MEMORY)},
+    )
+    assert certain(report) - paths_of(certain(report)) == before - paths_of(before)
     assert own(report, BILLING, address) is True
 
 

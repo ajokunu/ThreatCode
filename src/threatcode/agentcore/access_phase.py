@@ -6,7 +6,8 @@ was not evaluated: the roles the analysis could not evaluate in full, every reso
 whose properties could not be read (the engine reports those as
 ``RESOURCE_NOT_EVALUABLE``), every resource the normalizer failed on, and in an input
 collected from a deployed account every read that did not return its answer
-(``NotEvaluableReason.NOT_COLLECTED``).
+(``NotEvaluableReason.NOT_COLLECTED``) and each kind whose settings the collector never
+reads (``NotEvaluableReason.SETTINGS_NOT_COLLECTED``).
 
 For a graph without an AgentCore entry point the analysis finds nothing and asks
 nothing, so the phase changes a report only where a resource was not evaluated.
@@ -35,7 +36,10 @@ it and of the stages that did not fail.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Final
 
 from threatcode.agentcore import access_adapters as adapters
@@ -48,6 +52,8 @@ from threatcode.agentcore.access import (
     entry_points,
 )
 from threatcode.agentcore.access_paths import merge_gaps
+from threatcode.agentcore.collector import convert
+from threatcode.engine.rules.loader import load_builtin_rules
 from threatcode.engine.rules.matcher import could_not_be_read
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import InfraNode
@@ -61,8 +67,9 @@ from threatcode.models.report import (
     ThreatReport,
 )
 from threatcode.models.threat import Threat
+from threatcode.parsers.agentcore_snapshot import FORMAT_TYPE as SNAPSHOT_FORMAT
 
-__all__ = ["resource_gaps", "run"]
+__all__ = ["UnreadSettings", "paths_read", "resource_gaps", "run", "settings_not_collected"]
 
 _DETAIL_LENGTH: Final = 200
 # What a gap is filed under when not even the agents of the input can be named
@@ -137,7 +144,116 @@ def resource_gaps(graph: InfraGraph) -> list[NotEvaluable]:
                 )
             )
     found.extend(_not_collected(graph))
+    found.extend(_settings_not_collected(graph))
     return found
+
+
+# The combinators of a rule condition, in the order the matcher looks for them
+# (``engine.rules.matcher._detect_operator``): the first a dict holds is the one evaluated
+_COMBINATORS: Final = ("all_of", "any_of", "none_of", "not")
+
+
+def paths_read(condition: object) -> frozenset[str]:
+    """The property paths a rule condition reads, dotted as the condition writes them.
+
+    Every key of a flat dict of property conditions, and the path of its
+    ``property_path`` check, under each combinator (``all_of``, ``any_of``, ``none_of``,
+    ``not``) at any depth: what ``evaluate_condition`` may look at, whatever it finds. A
+    dict with an operator is read as the matcher reads it, by that operator alone
+    (tests/test_engine/test_paths_read.py holds the two together).
+    """
+    found: set[str] = set()
+    pending: list[object] = [condition]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, list):
+            pending.extend(current)
+            continue
+        if not isinstance(current, dict):
+            continue
+        op = next((name for name in _COMBINATORS if name in current), None)
+        if op:
+            pending.append(current[op])
+            continue
+        for key, check in current.items():
+            if isinstance(key, str):
+                found.add(key)
+            if isinstance(check, dict) and isinstance(check.get("property_path"), str):
+                found.add(check["property_path"])
+    return frozenset(found)
+
+
+@dataclass(frozen=True)
+class UnreadSettings:
+    """The settings of one kind that builtin rules read and a snapshot never holds:
+    ``kind`` in words for a reader, the ``attributes`` (``convert.NOT_READ``) and the
+    ``rules`` that read them."""
+
+    kind: str
+    attributes: tuple[str, ...]
+    rules: tuple[str, ...]
+
+    @property
+    def detail(self) -> str:
+        return (
+            f"the settings of {self.kind} ({', '.join(self.attributes)}) are not in a "
+            "snapshot, because the collector does not read them, so the rules on them "
+            f"were not evaluated: {', '.join(self.rules)}"
+        )
+
+
+@functools.cache
+def settings_not_collected() -> Mapping[str, UnreadSettings]:
+    """By Terraform type the converter writes, the settings that a builtin rule reads and
+    the converter never fills (``convert.NOT_READ``), with the rules that read them.
+
+    Derived from the rules and the converter, never typed: a type is here exactly when a
+    builtin rule that applies to it (by the prefix ``matches_rule`` compares) reads an
+    attribute of it that ``NOT_READ`` holds. Its words are ``convert.SETTINGS_WORDS``; a
+    type without them is a mistake of the converter, refused here.
+    """
+    rules = load_builtin_rules()
+    found: dict[str, UnreadSettings] = {}
+    for type_name, unread in sorted(convert.NOT_READ.items()):
+        attributes: set[str] = set()
+        names: set[str] = set()
+        for rule in rules:
+            if not type_name.startswith(rule.resource_type):
+                continue
+            read = {path.split(".", 1)[0] for path in paths_read(rule.condition)} & unread
+            if read:
+                attributes |= read
+                names.add(rule.id)
+        if not attributes:
+            continue
+        words = convert.SETTINGS_WORDS.get(type_name)
+        if words is None:
+            raise AssertionError(f"{type_name} has settings a rule reads and no words for them")
+        found[type_name] = UnreadSettings(words, tuple(sorted(attributes)), tuple(sorted(names)))
+    return MappingProxyType(found)
+
+
+def _settings_not_collected(graph: InfraGraph) -> list[NotEvaluable]:
+    """In a snapshot of a deployed account, one entry for each kind the graph holds whose
+    settings builtin rules read and the collector does not (``settings_not_collected``).
+
+    Of the class of what lies outside the input: no scan of the snapshot can close it,
+    so it never makes the scan incomplete. Said of no other input: a plan and a template
+    state what they set.
+    """
+    if graph.format_type != SNAPSHOT_FORMAT:
+        return []
+    held = {node.resource_type for node in graph.nodes.values()}
+    return [
+        NotEvaluable(
+            unread.kind,
+            NotEvaluableKind.RESOURCE,
+            NotEvaluableReason.SETTINGS_NOT_COLLECTED,
+            unread.detail,
+        )
+        for type_name, unread in settings_not_collected().items()
+        if type_name in held
+    ]
 
 
 def _not_collected(graph: InfraGraph) -> list[NotEvaluable]:

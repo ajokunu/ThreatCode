@@ -38,6 +38,7 @@ from threatcode.agentcore.collector import snapshot as snapshot_model
 from threatcode.agentcore.collector.allowlist import ALLOWLIST, LeafKind, spec_for
 from threatcode.agentcore.collector.convert import (
     ATTRIBUTES,
+    OUTSIDE_THE_SCHEMA,
     ROOT_CALLS,
     UNKNOWN,
     ConvertError,
@@ -265,8 +266,10 @@ def test_a_snapshot_reports_what_the_fixture_s_terraform_form_reports(
     # own (test_own_by_identifier.py), so the paths are gone and the snapshot reports
     # what the Terraform form reports
     assert not extra
-    assert got.identity()[1:] == expected.identity()[1:]
-    assert not got.not_evaluable
+    assert got.identity()[1:3] == expected.identity()[1:3]
+    assert not expected.not_evaluable
+    # Nothing but the kinds whose settings no snapshot holds (test_rule_attributes.py)
+    assert {reason for _, reason in got.not_evaluable} <= {"settings_not_collected"}
 
 
 @pytest.mark.parametrize("case", MIRRORS)
@@ -628,11 +631,18 @@ def _fixture_attributes() -> dict[str, set[str]]:
 
 
 def test_every_attribute_the_converter_writes_is_one_terraform_prints() -> None:
-    """The attribute names are held to plans Terraform wrote, not to the docs alone."""
+    """The attribute names are held to plans Terraform wrote, not to the docs alone; the
+    only others are those a rule reads that the schema does not have (``OUTSIDE_THE_SCHEMA``),
+    and those are not in the schema indeed."""
     printed = _fixture_attributes()
-    for kind, attributes in ATTRIBUTES.items():
+    assert set(OUTSIDE_THE_SCHEMA) <= set(ATTRIBUTES)
+    for kind, all_attributes in ATTRIBUTES.items():
+        outside = OUTSIDE_THE_SCHEMA.get(kind, frozenset())
+        assert outside <= all_attributes, kind
+        attributes = all_attributes - outside
         if kind in printed:
             assert attributes <= printed[kind], (kind, sorted(attributes - printed[kind]))
+            assert not outside & printed[kind], (kind, sorted(outside & printed[kind]))
         else:
             row = identity.plan_identity(kind)
             assert row is not None, kind

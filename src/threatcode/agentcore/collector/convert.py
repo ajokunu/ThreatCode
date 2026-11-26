@@ -120,13 +120,28 @@ class Unknown:
 
 UNKNOWN: Final = Unknown()
 
+OUTSIDE_THE_SCHEMA: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
+    {
+        # The rotation of a secret is a resource of its own in the current provider
+        # (aws_secretsmanager_secret_rotation); SM_NO_ROTATION and SM_LONG_ROTATION read
+        # it on the secret, where the provider's older schema had it
+        "aws_secretsmanager_secret": frozenset({"rotation_rules"}),
+    }
+)
+"""The attributes of a type that a builtin rule reads and the provider's schema does not
+have, by Terraform type. Each is in ``ATTRIBUTES`` all the same, and so marked unknown:
+an attribute a rule reads is collected or marked as not collected, whether or not a
+schema lists it, so that no rule reads one the snapshot does not hold as not set
+(tests/test_collector/test_rule_attributes.py)."""
+
 # The attributes of each type that the converter writes, from the provider's schema as
 # Terraform prints it (the plans of tests/fixtures; the drift tests hold the two
-# together). Each one the converter does not fill is marked unknown.
+# together), and those of ``OUTSIDE_THE_SCHEMA``. Each one the converter does not fill
+# is marked unknown.
 _TAGGED: Final = ("tags", "tags_all")
 ATTRIBUTES: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
     {
-        name: frozenset(attributes)
+        name: frozenset(attributes) | OUTSIDE_THE_SCHEMA.get(name, frozenset())
         for name, attributes in {
             "aws_iam_role": (
                 "arn",
@@ -380,6 +395,140 @@ ATTRIBUTES: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
     }
 )
 """The attributes the converter states or marks unknown, by Terraform type."""
+
+NOT_READ: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
+    {
+        name: frozenset(attributes)
+        for name, attributes in {
+            "aws_iam_role": (
+                "create_date",
+                "description",
+                "max_session_duration",
+                "path",
+                "unique_id",
+                *_TAGGED,
+            ),
+            "aws_iam_policy": (
+                "attachment_count",
+                "description",
+                "path",
+                "policy_id",
+                *_TAGGED,
+            ),
+            "aws_bedrockagentcore_agent_runtime": (
+                "description",
+                "filesystem_configuration",
+                "lifecycle_configuration",
+                "platform_version",
+                "request_header_configuration",
+                *_TAGGED,
+            ),
+            "aws_bedrockagentcore_agent_runtime_endpoint": ("description", *_TAGGED),
+            "aws_bedrockagentcore_harness": (
+                "allowed_tools",
+                "max_iterations",
+                "max_tokens",
+                "memory",
+                "model",
+                "skill",
+                "system_prompt",
+                "timeout_seconds",
+                "tool",
+                "truncation",
+                *_TAGGED,
+            ),
+            "aws_bedrockagentcore_gateway": (
+                "description",
+                "gateway_url",
+                "interceptor_configuration",
+                "protocol_configuration",
+                *_TAGGED,
+            ),
+            "aws_bedrockagentcore_gateway_target": (
+                "description",
+                "metadata_configuration",
+                "name",
+                "private_endpoint",
+            ),
+            "aws_bedrockagentcore_code_interpreter": ("certificate", "description", *_TAGGED),
+            "aws_bedrockagentcore_browser": (
+                "browser_signing",
+                "certificate",
+                "description",
+                "enterprise_policy",
+                "recording",
+                *_TAGGED,
+            ),
+            "aws_bedrockagentcore_memory": (
+                "description",
+                "event_expiry_duration",
+                "indexed_key",
+                "stream_delivery_resources",
+                *_TAGGED,
+            ),
+            "aws_bedrockagentcore_policy_engine": ("description", "name", *_TAGGED),
+            "aws_bedrockagentcore_policy": ("description", "name", "validation_mode"),
+            "aws_bedrockagentcore_resource_policy": (),
+            "aws_bedrockagentcore_workload_identity": (
+                "allowed_resource_oauth2_return_urls",
+                *_TAGGED,
+            ),
+            "aws_bedrockagentcore_oauth2_credential_provider": (),
+            "aws_bedrockagentcore_api_key_credential_provider": (),
+            "aws_secretsmanager_secret": ("description", "replica", "rotation_rules", *_TAGGED),
+            "aws_ecr_repository": (
+                "encryption_configuration",
+                "image_scanning_configuration",
+                "image_tag_mutability",
+                "repository_url",
+                *_TAGGED,
+            ),
+            "aws_ecr_repository_policy": (),
+            "aws_s3_bucket": (
+                "acl",
+                "logging",
+                "server_side_encryption_configuration",
+                "versioning",
+                *_TAGGED,
+            ),
+            "aws_dynamodb_table": (
+                "billing_mode",
+                "point_in_time_recovery",
+                "server_side_encryption",
+                *_TAGGED,
+            ),
+            "aws_dynamodb_resource_policy": (),
+            "aws_lambda_function": (
+                "dead_letter_config",
+                "image_uri",
+                "kms_key_arn",
+                "package_type",
+                "qualified_arn",
+                "vpc_config",
+                *_TAGGED,
+            ),
+        }.items()
+    }
+)
+"""The attributes of each type that the converter never fills, because no call of the
+allowlist returns them or the keep-list drops them: each is unknown in every snapshot by
+design, never stated as not collected, as the rest of what the collector does not keep.
+``_Converter.plan`` refuses a plan that fills one, and the tests hold the table to what
+the converter writes. A rule that reads one decides nothing on it
+(``engine/rules/matcher.py``), and a scan of a snapshot says so once per kind
+(``SETTINGS_WORDS``, ``access_phase.settings_not_collected``)."""
+
+SETTINGS_WORDS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "aws_s3_bucket": "S3 buckets",
+        "aws_dynamodb_table": "DynamoDB tables",
+        "aws_lambda_function": "Lambda functions",
+        "aws_secretsmanager_secret": "Secrets Manager secrets",
+    }
+)
+"""The words a report uses for a kind whose settings a builtin rule reads and the
+collector does not (``NOT_READ``): one for each such kind, which the tests derive from
+the rules (tests/test_collector/test_rule_attributes.py)."""
 
 
 # -- Values with unknown parts ---------------------------------------------------------------
@@ -1294,6 +1443,8 @@ class _Converter:
         configured: list[dict[str, object]] = []
         for instance in self.instances:
             kind, name = instance.address.split(".", 1)
+            if any(instance.values[attribute] is not UNKNOWN for attribute in NOT_READ[kind]):
+                raise AssertionError(f"{kind} written with an attribute the collector never reads")
             head = {
                 "address": instance.address,
                 "mode": "managed",
