@@ -539,17 +539,11 @@ def test_relabelling_an_opened_resource_keeps_the_keys_known_not_set() -> None:
     assert after.unset == before.unset and after.rest is not None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "access_adapters._name_properties reads a name under its CloudFormation and its "
-        "Terraform property names on every node; on a snapshot, open beyond what the "
-        "converter wrote, the CloudFormation name (Name) reads as not collected, and "
-        "access._why_not_stated explains the withheld name by it. Fixed when the readers "
-        "ask in the dialect of the graph (access_adapters._dialect)"
-    ),
-)
 def test_why_a_withheld_name_is_not_known_is_the_reason_of_that_name(tmp_path: Path) -> None:
+    """The name is read as the dialect of the graph spells it
+    (``access_adapters.name_values_of``): on a snapshot, open beyond what the converter
+    wrote, the template's spelling (``Name``) reads as not written, and the sentence
+    that says why the withheld name is not known says it of the name that was withheld."""
     from tests.test_agentcore import test_access_own_references as own
     from tests.test_agentcore.test_access_own_undetermined import BILLING, SUPPORT_MEMORY
 

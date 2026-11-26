@@ -141,9 +141,9 @@ class TestOwnTargetsScale:
         stated_name_of = access_adapters.stated_name_of
         is_named_by = access_adapters.ImageRepository.is_named_by
 
-        def counting_name(node: Any) -> str | None:
+        def counting_name(node: Any, graph: Any) -> str | None:
             calls["named"] += 1
-            return stated_name_of(node)
+            return stated_name_of(node, graph)
 
         def counting_compare(self: access_adapters.ImageRepository, other: Any) -> bool:
             calls["compared"] += 1

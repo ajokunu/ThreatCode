@@ -56,12 +56,25 @@ ROLE = "aws_iam_role.agents_shared_runtime"
 
 def plan_of(memory_id: str = BILLING_MEMORY_ID) -> Json:
     """The plan the snapshot case ``shared_wildcard_role`` converts to, with what the
-    billing agent's ``MEMORY_ID`` holds."""
+    billing agent's ``MEMORY_ID`` holds.
+
+    The values the collector withheld (``API_TOKEN``) are left out of the environment of
+    each runtime. Read as a plan, and not as a snapshot, such a value is one known only
+    after apply with no reference, which could be the name of any resource and leaves
+    every target of the agent of undetermined owner (ACCESS-16,
+    ``test_access_own_unstated``); the tests here are about a match and its rivals.
+    """
     from tests.test_collector import snapshot_cases as cases
     from threatcode.agentcore.collector.convert import convert
 
-    plan: Json = convert(cases.shared_wildcard_role(billing_memory=memory_id).snapshot()).plan
-    return copy.deepcopy(plan)
+    plan: Json = copy.deepcopy(
+        convert(cases.shared_wildcard_role(billing_memory=memory_id).snapshot()).plan
+    )
+    for change in plan["resource_changes"]:
+        marks = change["change"]["after_unknown"].get("environment_variables")
+        if isinstance(marks, dict):
+            marks.pop("API_TOKEN", None)
+    return plan
 
 
 def _each(plan: Json, address: str) -> list[tuple[Json, Json, list[Json]]]:
@@ -222,6 +235,33 @@ def test_a_second_memory_that_states_the_same_id_leaves_both_undetermined() -> N
         for doubt in doubts(threat)
         if doubt.subject == SUPPORT_MEMORY
     ]
+
+
+def test_a_memory_whose_name_cannot_be_the_id_of_a_contested_match_is_no_rival() -> None:
+    """Two memories state the id the billing agent holds; a third memory whose name is
+    computed cannot be named so, since a memory's name holds no hyphen
+    (``StatedNames.could_carry`` for a match by id): what the agent can do to it is
+    definite, with no assumption."""
+    third = "aws_bedrockagentcore_memory.third"
+
+    def other_memory(values: Json) -> None:
+        values["id"] = "third_memory-Zz9Yy8Xx7W"
+        values["arn"] = values["arn"].replace("support_memory-GhIjKl5678", values["id"])
+
+    plan = plan_of()
+    twin(plan, BILLING_MEMORY, COPY, lambda values: None)
+    twin(plan, SUPPORT_MEMORY, third, other_memory)
+    computed_name(plan, third)
+    report = analyze(graph_of(plan))
+    found = paths_to(report, third)
+    assert found
+    assert {threat.path.certainty for threat in found.values()} == {ReachCertainty.DEFINITE}
+    assert not [doubt for threat in found.values() for doubt in doubts(threat)]
+    assert {row.own_undetermined for row in rows_to(report, third).values()} == {""}
+    # The two that state it are both undetermined
+    assert {threat.path.certainty for threat in paths_to(report, COPY).values()} == {
+        ReachCertainty.CONDITIONAL
+    }
 
 
 def test_a_match_nobody_rivals_is_the_agent_s_own_with_no_assumption() -> None:
