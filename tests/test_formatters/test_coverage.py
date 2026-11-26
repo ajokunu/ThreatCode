@@ -21,6 +21,8 @@ from threatcode.formatters.coverage import (
     AgentCounts,
     gap_label,
     gap_sentence,
+    kind_word,
+    listed,
 )
 from threatcode.formatters.diagram import format_diagram
 from threatcode.formatters.markdown import format_markdown
@@ -101,13 +103,15 @@ def _kind(name: str) -> NotEvaluable:
     )
 
 
+# A rule on those settings was not evaluated, or was evaluated on the collected values only
+# (``access_phase.UnreadSettings``): "not in full" holds of both (ACCESS-14, K-2)
 _ONE_KIND = (
     "The settings of one kind of resource (Lambda functions) are not in a snapshot, "
-    "so the rules on them were not evaluated."
+    "so the rules on them were not evaluated in full."
 )
 _TWO_KINDS = (
     "The settings of 2 kinds of resource (Lambda functions, Secrets Manager secrets) "
-    "are not in a snapshot, so the rules on them were not evaluated."
+    "are not in a snapshot, so the rules on them were not evaluated in full."
 )
 
 
@@ -177,6 +181,81 @@ class TestKindsAreNotResources:
             if text.tag == f"{ns}text" and text.get("font-size") == "9"
         )
         assert words == _TWO_KINDS
+
+
+class TestAKindIsNoResource:
+    """A kind of resource is named without the word "resource", and counted apart from the
+    resources and the roles (ACCESS-14, K-2)."""
+
+    def test_the_label_of_a_kind(self) -> None:
+        assert gap_label(_kind("S3 buckets")) == "S3 buckets (settings not collected)"
+        assert gap_label(agent_reports.RESOURCE_GAP) == "Queue (resource, properties unreadable)"
+
+    def test_the_word_for_what_an_entry_names(self) -> None:
+        assert kind_word(_kind("S3 buckets")) == "kind"
+        assert kind_word(agent_reports.RESOURCE_GAP) == "resource"
+        assert kind_word(agent_reports.ROLE_GAP) == "role"
+
+    def test_bitbucket_and_the_matrix_label_a_kind_without_the_word(self) -> None:
+        report = ThreatReport(scanned_resources=1, timestamp="t")
+        report.not_evaluable = [_kind("S3 buckets")]
+        bitbucket = format_bitbucket(report)
+        matrix = format_attack_navigator(report)
+        for text in (bitbucket, matrix):
+            assert "S3 buckets (settings not collected)" in text
+        assert "S3 buckets (resource" not in matrix
+
+    def test_what_is_listed_counts_resources_and_roles_once_and_kinds_apart(self) -> None:
+        report = ThreatReport(scanned_resources=1)
+        assert listed(report) == ""
+        report.not_evaluable = [
+            agent_reports.ROLE_GAP,
+            replace(agent_reports.ROLE_GAP, detail="another policy"),
+        ]
+        assert listed(report) == "1"
+        report.not_evaluable = [_kind("S3 buckets"), _kind("S3 buckets")]
+        assert listed(report) == "1 kind of resource"
+        report.not_evaluable = [
+            agent_reports.ROLE_GAP,
+            agent_reports.RESOURCE_GAP,
+            _kind("S3 buckets"),
+            _kind("Lambda functions"),
+        ]
+        assert listed(report) == "1 resource and 1 role, and 2 kinds of resource,"
+
+    def _pill_and_rows(self, report: ThreatReport) -> tuple[str, list[str]]:
+        root = ElementTree.fromstring(format_diagram(report, agent_reports.agent_graph()))
+        ns = "{http://www.w3.org/2000/svg}"
+        (flag,) = [g for g in root.iter(f"{ns}g") if g.get("class") == "not-evaluated-flag"]
+        (label,) = [text.text or "" for text in flag.iter(f"{ns}text")]
+        rows = [
+            [text.text or "" for text in row.iter(f"{ns}text")][1]
+            for row in root.iter(f"{ns}g")
+            if row.get("class") == "not-evaluated-row"
+        ]
+        return label, rows
+
+    def test_the_diagram_pill_counts_as_the_sentence_does(self) -> None:
+        report = ThreatReport(scanned_resources=1, timestamp="t")
+        report.not_evaluable = [_kind("Lambda functions"), _kind("Secrets Manager secrets")]
+        label, rows = self._pill_and_rows(report)
+        assert label == "Not evaluated in full: 2 kinds of resource listed below"
+        assert rows == ["kind", "kind"]
+        report.not_evaluable = [
+            agent_reports.ROLE_GAP,
+            replace(agent_reports.ROLE_GAP, detail="another policy"),
+            _kind("Lambda functions"),
+        ]
+        label, rows = self._pill_and_rows(report)
+        assert label == "Not evaluated in full: 1 role, and 1 kind of resource, listed below"
+        assert rows == ["role", "role", "kind"]
+
+    def test_the_diagram_pill_of_resources_and_roles_is_as_before(self) -> None:
+        report = ThreatReport(scanned_resources=1, timestamp="t")
+        report.not_evaluable = [agent_reports.ROLE_GAP]
+        label, rows = self._pill_and_rows(report)
+        assert label == "Not evaluated in full: 1 listed below"
+        assert rows == ["role"]
 
 
 class TestAgentCounts:

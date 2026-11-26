@@ -89,6 +89,7 @@ __all__ = [
     "arn_format_of",
     "can_name_a_resource",
     "composed_arn",
+    "configured_forms",
     "configured_texts",
     "container_repositories",
     "continued_by",
@@ -110,6 +111,7 @@ __all__ = [
     "policy_engine_assumption",
     "repository_of_arn",
     "repository_of_node",
+    "reference_form",
     "repository_of_uri",
     "pattern_admits",
     "resource_policies",
@@ -1670,20 +1672,33 @@ NAMED_ID_PROPERTIES: Final[Mapping[str, tuple[str, str]]] = MappingProxyType(
 )
 
 
+def _suffixed_name_properties(resource_type: str) -> tuple[str, ...]:
+    """The properties that state the name of a resource whose id AWS makes from that name,
+    a hyphen and characters it adds (``_SUFFIXED``: a secret's ``Name`` and ``name``), so
+    that the name is what its ARN is built from; empty for every other type."""
+    row = identity.template_identity(resource_type) or identity.plan_identity(resource_type)
+    return _SUFFIXED.get(row.iam_resource, ()) if row is not None else ()
+
+
 def name_values_of(node: InfraNode) -> tuple[ir.Value | None, ...] | None:
     """The values of the properties that state the name the ARN of a node is built from.
 
     The name property of the identity table (``_name_properties``: ``RepositoryName``,
-    ``BucketName``, ``FunctionName``) or, for an AgentCore kind whose id AWS makes from
-    the name, the property ``NAMED_ID_PROPERTIES`` gives, in that order, each as the
-    input holds it: None for one that is not set, a value with unknown parts for one
-    the input does not state all of. None, instead of a tuple, for a node of a kind
-    that has no such property.
+    ``BucketName``, ``FunctionName``); for an AgentCore kind whose id AWS makes from the
+    name, the property ``NAMED_ID_PROPERTIES`` gives; and for a secret, whose ARN AWS
+    builds from its name, a hyphen and six characters, the name ``_SUFFIXED`` gives. In
+    that order, each as the input holds it: None for one that is not set, a value with
+    unknown parts for one the input does not state all of. None, instead of a tuple, for
+    a node of a kind that has no such property.
+
+    The vendored CloudFormation schema of a secret gives its ``Name`` no pattern, so
+    nothing rules out what text a secret's name is (``name_pattern``).
     """
     names = list(_name_properties(node.resource_type))
     kind = kind_of(node)
     if kind is not None:
         names.extend(NAMED_ID_PROPERTIES.get(kind, ()))
+    names.extend(_suffixed_name_properties(node.resource_type))
     if not names:
         return None
     return tuple(node.attribute((name,)) for name in dict.fromkeys(names))
@@ -1893,6 +1908,70 @@ def can_name_a_resource(text: str) -> bool:
     if not text.strip() or _NUMBER.fullmatch(text.strip()):
         return False
     return text.strip().lower() not in NEVER_A_NAME
+
+
+def reference_form(value: ir.Value | None, graph: InfraGraph) -> PolicyValue | None:
+    """The form of a value that is the same text wherever the same form stands, though the
+    input does not state all of it; None for every other value.
+
+    Such a value is one leaf, outside an option of ``Fn::If``, made of text and at least
+    one of: a pseudo parameter, a template parameter, and a reference to an attribute of
+    a node of the input that holds for certain. Two such values with the same form are
+    the same text once the input is deployed: the same parameter is one text, the same
+    attribute of the same resource is one text. A part unknown for any other reason (a
+    value known only after apply, a value not collected, an import, a condition) has no
+    such form, and neither has a value whose text the input states: that is compared as
+    text (``configured_texts``). The form is the one the IAM matcher compares
+    (``iam.roles.policy_value``), so that a reference is one segment however the input
+    spelled it.
+
+    A Terraform plan records what an expression refers to, not its text, so no value of
+    a plan that it leaves to the provider has such a form: two values that read the same
+    attribute may still be different text.
+    """
+    if not isinstance(value, ir.Scalar) or value.text is not None:
+        return None
+    for segment in value.segments:
+        if isinstance(segment, (ir.Literal, ir.PseudoParameter)):
+            continue
+        if isinstance(segment, ir.NodeAttribute) and segment.certainty is ir.Certainty.DEFINITE:
+            continue
+        if (
+            isinstance(segment, ir.Unknown)
+            and segment.reason is ir.UnknownReason.PARAMETER
+            and segment.occurrence is None
+            and segment.detail
+        ):
+            continue
+        return None
+    # Such parts convert without an assumption (a computed read or a reference under a
+    # condition is no such part); a reference to an address that is no node of the graph
+    # converts to an anonymous segment, which equals nothing, and has no form
+    form = iam_roles.policy_value(value, graph, ValuePosition.OTHER).value
+    if any(isinstance(segment, Unresolved) and not segment.ref for segment in form.segments):
+        return None
+    return form
+
+
+def configured_forms(node: InfraNode, graph: InfraGraph) -> Mapping[PolicyValue, tuple[str, ...]]:
+    """The values of a node's environment variables that are no text but have a form
+    (``reference_form``), each with the variables that hold it (sorted).
+
+    The same map as ``configured_texts`` reads, at its exact path, and nothing else; a
+    map that is not known as a whole holds no value.
+    """
+    where = _entry_configuration(node, graph)
+    if where is None:
+        return MappingProxyType({})
+    variables = node.attribute(where.environment)
+    if not isinstance(variables, ir.MapValue):
+        return MappingProxyType({})
+    found: dict[PolicyValue, list[str]] = {}
+    for key, value in variables.entries:
+        form = reference_form(value, graph)
+        if form is not None:
+            found.setdefault(form, []).append(key)
+    return MappingProxyType({form: tuple(sorted(keys)) for form, keys in found.items()})
 
 
 def configured_texts(node: InfraNode, graph: InfraGraph) -> Mapping[str, tuple[str, ...]]:

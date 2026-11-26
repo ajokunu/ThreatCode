@@ -453,8 +453,16 @@ def test_a_match_by_name_beside_an_interpreter_named_by_a_parameter_is_condition
     )
     row = rows_to(report, "WarehouseInterpreter", "AnalystRuntime")["interpreter.invoke"]
     assert row.own is False and row.certainty is ReachCertainty.CONDITIONAL
+    # The rival is not known to be another's either (ACCESS-14, K-3): it is conditional,
+    # under an assumption that names the value and the interpreter it matched
     other = rows_to(report, "OtherInterpreter", "AnalystRuntime")["interpreter.invoke"]
-    assert other.certainty is ReachCertainty.DEFINITE
+    assert other.own is False and other.certainty is ReachCertainty.CONDITIONAL
+    assert other.own_undetermined == (
+        "The environment variable INTERPRETER_NAME of AnalystRuntime holds the name of "
+        "WarehouseInterpreter, and OtherInterpreter could have that text as its name, which "
+        "is not known (a template parameter, set when the stack is deployed (OtherName)), so "
+        "whether OtherInterpreter is the agent's own cannot be told, and it is taken not to be."
+    )
     graph = InfraGraph.from_parsed(detect_and_parse(_template(tmp_path, {"Ref": "OtherName"})))
     ((address, what, rival),) = StatedNames(graph).matched_with("warehouse_interpreter")
     assert (address, what) == ("WarehouseInterpreter", OwnNamedWith.NAME)

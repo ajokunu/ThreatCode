@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 import networkx as nx
 
 from threatcode.engine.mitre import TECHNIQUE_DB
-from threatcode.formatters.coverage import gap_sentence
+from threatcode.formatters.coverage import gap_sentence, kind_word, listed
 from threatcode.formatters.diagram_routing import (
     Grid,
     GridNode,
@@ -812,7 +812,7 @@ class DiagramRenderer:
             incomplete = self.report.incomplete
             color = "#b91c1c" if incomplete else "#64748b"
             short = "Scan incomplete" if incomplete else "Not evaluated in full"
-            label = f"{short}: {len(self.report.not_evaluable)} listed below"
+            label = f"{short}: {listed(self.report)} listed below"
             # The total sits at the right end of the bar; the short label leaves it room
             room = w - 16 - _summary_total_width(self.report) - 16 - cx
             if len(label) * 5.6 + 16 > room:
@@ -1403,7 +1403,7 @@ class DiagramRenderer:
         """
         entries = self.report.not_evaluable
         rows = [
-            (entry.address, entry.kind.value, entry.reason.value.replace("_", " "), entry.detail)
+            (entry.address, kind_word(entry), entry.reason.value.replace("_", " "), entry.detail)
             for entry in entries[:NOT_EVALUATED_MAX_ROWS]
         ]
         if len(entries) > NOT_EVALUATED_MAX_ROWS:
