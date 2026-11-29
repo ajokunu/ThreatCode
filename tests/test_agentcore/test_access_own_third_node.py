@@ -8,11 +8,13 @@ template's ``!GetAtt Rand.Value`` of a custom resource and ``${Bucket}-logs``.
 
 The rule (``access_adapters.names_by_reference``, ``access_adapters.unstated_part``):
 
-- a value that is, as a whole, one reference to an identifier of a node (its ARN, id or
-  name by the identity table, or what a ``Ref`` returns for a resource of an AWS type,
-  its physical id, but not for a custom resource; for a container URI also the
-  repository's URI) names that node, which is the agent's own by the reference, and
-  settles what the value is, as before;
+- a value that is, as a whole, one reference to an identifier of a node (its ARN or id
+  by the identity table, or an id or an ARN that ``Ref`` returns; for a container URI also
+  the repository's URI) names that node, which is the agent's own by the reference, and
+  settles what the value is, as before; one reference to a node's name names that node,
+  and for every other target stands for the name (ACCESS-19, M2,
+  ``test_access_own_name_reference``), and a ``Ref`` whose return the identity table does
+  not say (a queue, a topic, a parameter store entry, a custom resource) could be any text;
 - the same expression on both sides, the same references with the same text around
   them, names the resource whose name it is, as the same parameter does (ACCESS-14,
   ``access_adapters.reference_form``);
@@ -146,18 +148,20 @@ def test_a_reference_with_text_beside_it_is_not_compared_as_text(
 @pytest.mark.parametrize(
     ("value", "referred"),
     [
-        ({"Ref": "Logs"}, "Logs"),
         (get_att("Logs", "Arn"), "Logs"),
         (get_att("Notes", "MemoryId"), "Notes"),
         (get_att("Notes", "MemoryArn"), "Notes"),
+        ({"Ref": "Notes"}, "Notes"),
     ],
-    ids=["ref", "arn", "memory-id", "memory-arn"],
+    ids=["arn", "memory-id", "memory-arn", "memory-ref"],
 )
 def test_a_lone_reference_to_an_identifier_settles_the_value(
     engine: HybridEngine, value: Json, referred: str
 ) -> None:
-    """As before: the reference names the resource it refers to, its own, whose name AWS
-    makes here, and the value is that identifier, so the other bucket is not its own."""
+    """As before: the reference names the resource it refers to, its own, and the value is
+    its ARN or its id (a memory's ``Ref`` is its ARN), so the other bucket is not its own.
+    A ``Ref`` to the bucket, whose ``Ref`` is its name, which AWS makes here, stands for that
+    name instead (ACCESS-19, M2, ``test_access_own_name_reference``)."""
     data = stack(
         {"X": value},
         Logs=resource("bucket", None),
@@ -171,21 +175,28 @@ def test_a_lone_reference_to_an_identifier_settles_the_value(
 
 @pytest.mark.parametrize(
     ("resource_type", "properties"),
-    [("AWS::SQS::Queue", {}), ("AWS::SNS::Topic", {}), ("AWS::SSM::Parameter", {"Type": "String"})],
+    [
+        ("AWS::SQS::Queue", {}),
+        ("AWS::SNS::Topic", {}),
+        ("AWS::SSM::Parameter", {"Type": "String", "Name": "beta-two", "Value": "v"}),
+    ],
     ids=["queue", "topic", "parameter"],
 )
-def test_a_ref_to_a_resource_of_any_aws_type_settles_the_value(
+def test_a_ref_whose_return_the_identity_table_does_not_say_could_be_any_text(
     engine: HybridEngine, resource_type: str, properties: Json
 ) -> None:
-    """A ``Ref`` returns the physical id of a resource of an AWS type, whether or not the
-    identity table lists the type: a queue's URL, a topic's ARN, a parameter's name. The
-    value is that identifier, and the bucket is not the agent's own."""
+    """A ``Ref`` returns the physical id of a resource, which for some types is its name (a
+    parameter store entry's, review V7a's M2) and for others another text (a queue's URL, a
+    topic's ARN). The identity table has no row for these types, so the scan does not know
+    which, nor which property holds the name: the value could be any text, and the bucket,
+    which a parameter named ``beta-two`` would name, is of undetermined owner (ACCESS-19).
+    Before, such a ``Ref`` settled the value, and the bucket was a definite path."""
     data = stack(
         {"X": {"Ref": "Thing"}},
         Thing={"Type": resource_type, "Properties": properties},
         Other=resource("bucket", "beta-two"),
     )
-    assert_definite_not_own(scan(engine, data), "Other")
+    assert_undetermined(scan(engine, data), "Other", built("Thing", "Other"))
 
 
 @pytest.mark.parametrize("resource_type", ["Custom::Thing", "AWS::CloudFormation::CustomResource"])
