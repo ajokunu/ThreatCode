@@ -65,11 +65,15 @@ ENGINE = f"{P}engine-Engn000000"
 FUNCTION = arn("lambda", f"function:{P}tool")
 SECRET_A = arn("secretsmanager", f"secret:{P}interpreter_secret-AbCdEf")
 SECRET_B = arn("secretsmanager", f"secret:{P}passrole_secret-GhIjKl")
+VERSION_A = "a1b2c3d4-5678-4abc-9def-1111aaaa2222"
+VERSION_B = "0f1e2d3c-4b5a-4968-8776-abcdef012345"
+"""The version ids of the two secrets, as Secrets Manager makes them."""
 BUCKET_HERE = f"tc-aclab-{RUN}-data"
 BUCKET_THERE = f"tc-aclab-{RUN}-logs"
 TABLE = f"{P}orders"
 
 
+CLI_VERSION: Final = "2.34.63"
 STACK_CALL: Final = ("cloudformation", "describe-stacks", "--stack-name", f"tc-aclab-{RUN}")
 NO_STACK: Final = {
     "error": "ValidationError",
@@ -213,10 +217,21 @@ def deployment(*, path_name: bool = False) -> dict[tuple[str, ...], Any]:
             *([PATH_NAME] if path_name else []),
         )
     ]
+    # The deploy stores the marker text in both secrets: ListSecrets lists that version by
+    # its id, a UUID (awscli/examples/secretsmanager/list-secrets.rst)
     secrets = [
-        {"ARN": SECRET_A, "Name": f"{P}interpreter_secret", "Description": CANARIES[2]},
+        {
+            "ARN": SECRET_A,
+            "Name": f"{P}interpreter_secret",
+            "Description": CANARIES[2],
+            "SecretVersionsToStages": {VERSION_A: ["AWSCURRENT"]},
+        },
         {"ARN": arn("secretsmanager", "secret:prod-database-AbCdEf"), "Name": "prod-database"},
-        {"ARN": SECRET_B, "Name": f"{P}passrole_secret"},
+        {
+            "ARN": SECRET_B,
+            "Name": f"{P}passrole_secret",
+            "SecretVersionsToStages": {VERSION_B: ["AWSCURRENT", "AWSPENDING"]},
+        },
     ]
     answers: dict[tuple[str, ...], Any] = {
         ("sts", "get-caller-identity"): fake_tools.empty_world()["identity"],
@@ -702,12 +717,16 @@ class FakeAws:
     calls: list[tuple[str, ...]] = field(default_factory=list)
     """Every call asked, as service, operation and arguments, with ``@`` and the Region
     for a Region that is not the run's."""
+    otherwise: str | None = None
+    """The error code of a call the answers do not hold; None: the test fails at once."""
 
     def run(self, service: str, operation: str, *arguments: str) -> Any:
         key = (service, operation, *arguments)
         if self.region != REGION:
             key = (*key, "@", self.region)
         self.calls.append(key)
+        if key not in self.answers and self.otherwise is not None:
+            raise CommandFailedError("aws", f"{service} {operation}", 254, self.otherwise)
         if key not in self.answers:
             raise AssertionError(f"the recorder asked for what the deployment does not hold: {key}")
         answer = copy.deepcopy(self.answers[key])
@@ -723,6 +742,10 @@ class FakeAws:
         if isinstance(answer, dict):
             answer = {key: value for key, value in answer.items() if value is not None}
         return answer
+
+    def cli_version(self) -> str | None:
+        """As ``Aws.cli_version``: the version of the AWS CLI V7b read (2.34.63)."""
+        return CLI_VERSION
 
     def run_or_none(self, service: str, operation: str, *arguments: str) -> Any:
         """As ``Aws.run_or_none``: a resource that does not exist answers None."""
