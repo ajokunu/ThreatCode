@@ -49,12 +49,12 @@ The role aws_iam_role.support holds image.pull through a grant that is not confi
 
 ## Information Disclosure
 
-### :blue_circle: Agent reaches a resource that is not its own \(image.pull\)
+### :blue_circle: Agent reaches a resource that may not be its own \(image.pull\)
 
 **Severity:** Low | **Resource:** `aws_bedrockagentcore_agent_runtime.support` | **Source:** path
 **MITRE ATT&CK:** T1530
 
-aws_bedrockagentcore_agent_runtime.support is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on aws_ecr_repository.payments, which is not its own. Pull another agent's container image, with its code and whatever is baked in. Hops: 1. aws_bedrockagentcore_agent_runtime.support -\> aws_ecr_repository.payments: image.pull \(access, conditional\), allowed by ecr:BatchGetImage on arn:aws:ecr:us-east-1:123456789012:repository/* \(statement 0 of aws_iam_role_policy.support#policy\); ecr:GetDownloadUrlForLayer on arn:aws:ecr:us-east-1:123456789012:repository/* \(statement 0 of aws_iam_role_policy.support#policy\); ecr:GetAuthorizationToken on * \(statement 5 of aws_iam_role_policy.support#policy\). It holds if: The value is known only after apply and reads aws_iam_role.support; it is taken to be exactly the ARN of that resource, which a plan cannot show. The value is known only after apply and reads aws_iam_role.support; it is taken to be exactly the name of that resource, which a plan cannot show. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.
+aws_bedrockagentcore_agent_runtime.support is an agent and is taken to be prompt-injected. Whoever controls it can use image.pull on aws_ecr_repository.payments, which may not be its own. Pull another agent's container image, with its code and whatever is baked in. Hops: 1. aws_bedrockagentcore_agent_runtime.support -\> aws_ecr_repository.payments: image.pull \(access, conditional\), allowed by ecr:BatchGetImage on arn:aws:ecr:us-east-1:123456789012:repository/* \(statement 0 of aws_iam_role_policy.support#policy\); ecr:GetDownloadUrlForLayer on arn:aws:ecr:us-east-1:123456789012:repository/* \(statement 0 of aws_iam_role_policy.support#policy\); ecr:GetAuthorizationToken on * \(statement 5 of aws_iam_role_policy.support#policy\). It holds if: The value is known only after apply and reads aws_iam_role.support; it is taken to be exactly the ARN of that resource, which a plan cannot show. The container URI of aws_bedrockagentcore_agent_runtime.support names its repository by a value which is not known \(known only after apply; the plan JSON records what the expression refers to, not its text\), and aws_ecr_repository.payments states a name that value could be, so whether aws_ecr_repository.payments is the agent's own cannot be told, and it is taken not to be. The value is known only after apply and reads aws_iam_role.support; it is taken to be exactly the name of that resource, which a plan cannot show. The region the input is deployed to is taken to be us-east-1, which the policy writes out. The account the input is deployed to is taken to be 123456789012, which the policy writes out.
 
 **Attack path** `c5e8cc51dcdf` (conditional, 1 hop): `aws_bedrockagentcore_agent_runtime.support` -> `aws_ecr_repository.payments`
 
@@ -65,6 +65,7 @@ aws_bedrockagentcore_agent_runtime.support is an agent and is taken to be prompt
 The path holds when all of this is true:
 
 - The value is known only after apply and reads aws_iam_role.support; it is taken to be exactly the ARN of that resource, which a plan cannot show. (`node:aws_iam_role.support#arn`)
+- The container URI of aws_bedrockagentcore_agent_runtime.support names its repository by a value which is not known \(known only after apply; the plan JSON records what the expression refers to, not its text\), and aws_ecr_repository.payments states a name that value could be, so whether aws_ecr_repository.payments is the agent's own cannot be told, and it is taken not to be. (`aws_ecr_repository.payments`)
 - The value is known only after apply and reads aws_iam_role.support; it is taken to be exactly the name of that resource, which a plan cannot show. (`node:aws_iam_role.support#name`)
 - The region the input is deployed to is taken to be us-east-1, which the policy writes out. (`pseudo:AWS::Region`)
 - The account the input is deployed to is taken to be 123456789012, which the policy writes out. (`pseudo:AWS::AccountId`)
@@ -110,5 +111,5 @@ What each agent can reach if it is prompt-injected, or called by anyone when it 
 
 | Capability | Target | Certainty | Role | Hops | Finding |
 | --- | --- | --- | --- | --- | --- |
-| `image.pull` | `aws_ecr_repository.payments` | conditional | `aws_iam_role.support` | 1 | `c5e8cc51dcdf` |
+| `image.pull` | `aws_ecr_repository.payments` | conditional | `aws_iam_role.support` | 1 | `c5e8cc51dcdf`; The container URI of aws_bedrockagentcore_agent_runtime.support names its repository by a value which is not known \(known only after apply; the plan JSON records what the expression refers to, not its text\), and aws_ecr_repository.payments states a name that value could be, so whether aws_ecr_repository.payments is the agent's own cannot be told, and it is taken not to be. |
 | `image.pull` | `aws_ecr_repository.support` | conditional | `aws_iam_role.support` | 1 | own resource |

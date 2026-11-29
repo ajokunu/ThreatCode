@@ -1001,6 +1001,25 @@ def _container_uri(node: InfraNode, path: tuple[str, ...]) -> Value | None:
 
 
 @dataclass(frozen=True)
+class Chosen:
+    """Which values of an entry are one of several (``ir.Choice``): the environment
+    variables ``variables`` and, with ``uri``, the container URI. A sentence says that
+    such a value can hold a text, never that it holds it: it holds it in one case."""
+
+    variables: frozenset[str] = frozenset()
+    uri: bool = False
+
+    def holds(self, named: OwnNamedBy) -> str:
+        """The verb for what ``named`` holds: ``holds``, or ``can hold`` for a choice."""
+        if named.by is OwnNamedByKind.CONTAINER_URI:
+            return "can pull from" if self.uri else "pulls from"
+        return "can hold" if named.name in self.variables else "holds"
+
+
+NO_CHOICE: Final = Chosen()
+
+
+@dataclass(frozen=True)
 class Contested:
     """A value of an entry that equals an identifier of the node at ``matched``, of
     ``kind``, and does not name it, because another node could carry the same text: the
@@ -1087,12 +1106,13 @@ class Rivals:
 
     The mirror holds for a value of the entry whose text the input does not state
     (``Unstated``): a template parameter, a value imported, a value a plan knows only
-    after apply with no reference, a value built with such a part, or from pseudo
-    parameters, which are compared by their known form. The input proves a target not
-    to be the entry's own only where none of its identifiers could be that value: a
-    target whose name, stated or not, could be it where the vendored form of its
-    kind's names admits what is known of the value, or whose stated id or ARN could
-    be it, is of undetermined owner (``StatedNames.could_carry_unstated``). An
+    after apply, any other part the scan does not evaluate, a reference that does not
+    settle the value (``access_adapters.names_by_reference``), a value built with such a
+    part, or from pseudo parameters, which are compared by their known form. The input
+    proves a target not to be the entry's own only where none of its identifiers could be
+    that value: a target whose name, stated or not, could be it where the vendored form
+    of its kind's names admits what is known of the value, or whose stated id or ARN
+    could be it, is of undetermined owner (``StatedNames.could_carry_unstated``). An
     environment value bears on nodes only, as a literal one names nodes only; a
     container URI bears on repositories only, by its repository part, those of the
     input and those a grant names by ARN.
@@ -1106,6 +1126,7 @@ class Rivals:
         "_alone",
         "_found",
         "_unstated",
+        "chosen",
         "contested",
         "entry",
         "names",
@@ -1120,12 +1141,14 @@ class Rivals:
         names: StatedNames,
         unmatched: tuple[Unmatched, ...] = (),
         unstated: tuple[Unstated, ...] = (),
+        chosen: Chosen = NO_CHOICE,
     ) -> None:
         self.entry = entry
         self.contested = contested
         self.names = names
         self.unmatched = unmatched
         self.unstated = unstated
+        self.chosen = chosen
         self._found: dict[str, PathAssumption | None] = {}
         self._alone: dict[str, PathAssumption | None] = {}
         self._unstated: dict[str, PathAssumption | None] = {}
@@ -1149,7 +1172,7 @@ class Rivals:
             ):
                 clause = self.names.carrying(address)
             if clause is not None:
-                found = rival_assumption(self.entry, address, contest, clause)
+                found = rival_assumption(self.entry, address, contest, clause, self.chosen)
                 break
         self._found[address] = found
         return found
@@ -1172,7 +1195,7 @@ class Rivals:
                 continue
             if self.names.could_have_as_name(address, value.text):
                 found = unmatched_assumption(
-                    self.entry, address, value, self.names.carrying(address)
+                    self.entry, address, value, self.names.carrying(address), self.chosen
                 )
                 break
         self._alone[address] = found
@@ -1180,13 +1203,14 @@ class Rivals:
 
     def unstated_doubt(self, target: Target) -> PathAssumption | None:
         """The assumption under which ``target`` is taken not to be the entry's own because
-        an identifier of it could be a value of the entry that the input does not state
-        (the first such value, in the order of the values); None where none could be."""
+        an identifier of it could be a value of the entry that the input does not state;
+        None where none could be. The sentence names every such value, in a stable order
+        (``unstated_assumption``)."""
         if target.address in self._unstated:
             return self._unstated[target.address]
-        found: PathAssumption | None = None
+        bearing: list[tuple[Unstated, str]] = []
         repository = adapters.is_repository_type(target.resource_kind)
-        for value in self.unstated:
+        for value in sorted(self.unstated, key=_holder_order):
             if value.container_uri and not repository:
                 continue
             clause: str | None = None
@@ -1197,8 +1221,8 @@ class Rivals:
             elif value.container_uri and target.scope is not None:
                 clause = self._external_repository(target, value.value)
             if clause is not None:
-                found = unstated_assumption(self.entry, target.address, value, clause)
-                break
+                bearing.append((value, clause))
+        found = unstated_assumption(self.entry, target.address, bearing) if bearing else None
         self._unstated[target.address] = found
         return found
 
@@ -1249,6 +1273,7 @@ class Ownership:
     undetermined: Mapping[str, PathAssumption] = field(default_factory=lambda: MappingProxyType({}))
     unread: UnreadConfiguration | None = None
     rivals: Rivals | None = field(default=None, compare=False)
+    chosen_images: tuple[adapters.ImageRepository, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.nodes.isdisjoint(self.undetermined):
@@ -1267,6 +1292,16 @@ class Ownership:
             return False
         named = adapters.repository_of_arn(target.scope)
         return named is not None and any(image.is_named_by(named) for image in self.images)
+
+    def _chosen_image(self, target: Target) -> bool:
+        """Whether ``target``, outside the input, is a repository that some option of the
+        container URI pulls from (``chosen_images``)."""
+        if not self.chosen_images or target.scope is None:
+            return False
+        if not adapters.is_repository_type(target.resource_kind):
+            return False
+        named = adapters.repository_of_arn(target.scope)
+        return named is not None and any(image.is_named_by(named) for image in self.chosen_images)
 
     def reason(self, target: Target) -> tuple[OwnNamedBy, ...]:
         """Why an own target is the entry's own, where only a literal value makes it so.
@@ -1297,6 +1332,8 @@ class Ownership:
                 found = self.rivals.doubt(target.address)
             if found is not None:
                 return found
+        elif self.rivals is not None and self._chosen_image(target):
+            return chosen_assumption(self.rivals.entry, target.address, _CONTAINER_URI)
         unread = self.unread.doubt(target) if self.unread is not None else None
         if unread is not None or self.rivals is None:
             return unread
@@ -2235,15 +2272,20 @@ def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = 
     texts = adapters.configured_texts(node, graph)
     forms = adapters.configured_forms(node, graph)
     images = adapters.container_repositories(node, graph)
+    choices = adapters.configured_choices(node, graph)
+    uri_options = adapters.container_choice(node, graph)
+    chosen = Chosen(frozenset(choices), bool(uri_options))
     unread = unread_configuration(entry.address, node, graph)
     if unread is not None:
         unread = replace(unread, uncollected=names.uncollected)
     unstated = _unstated(node, graph, names)
-    if not texts and not forms and not images and not unstated:
+    if not texts and not forms and not images and not unstated and not choices and not uri_options:
         return Ownership(frozenset(own), images, unread=unread)
     reasons: dict[str, list[OwnNamedBy]] = {}
     # The nodes a value equals an identifier of and does not name: by what, and the rival
     doubts: dict[str, dict[OwnNamedBy, str]] = {}
+    # The nodes some option of a choice names and not every one: by what
+    conditional: dict[str, list[OwnNamedBy]] = {}
     # The matches a rival blocks, whose rivals are of undetermined owner as well
     contested: list[Contested] = []
 
@@ -2275,12 +2317,19 @@ def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = 
             kind = names.kind_at(address) or ""
             named = by_variables(variables, what)
             match(address, rival, Contested(kind, address, named, what, form=form))
-    for image in images:
+
+    def pull(image: adapters.ImageRepository) -> set[str]:
+        """Match one repository the URI, or an option of it, pulls from; the addresses
+        it names."""
         text = "".join(image.repository)
         pulled: set[str] = set()
+        named: set[str] = set()
         for address, rival in names.pulled_with(image):
             kind = names.kind_at(address) or ""
             pulled.add(kind)
+            if rival is None:
+                named.add(address)
+                continue
             match(
                 address,
                 rival,
@@ -2288,6 +2337,71 @@ def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = 
             )
         if len(text) <= MAX_PATTERN_LENGTH:
             unmatched.append(Unmatched(text, frozenset(pulled), container_uri=True))
+        return named
+
+    for image in images:
+        for address in pull(image):
+            reasons.setdefault(address, []).extend(_CONTAINER_URI)
+
+    def combine(each: list[dict[str, list[OwnNamedBy]]]) -> None:
+        """What the options of one choice name, together: a node that every option names
+        is named; one that some option names and not every one is named under a
+        condition (ACCESS-18, A-2)."""
+        every = set.intersection(*(set(found) for found in each)) if each else set()
+        for found in each:
+            for address, named in found.items():
+                if address in every:
+                    reasons.setdefault(address, []).extend(named)
+                else:
+                    conditional.setdefault(address, []).extend(named)
+
+    # A choice: each option is a value of its own, and the options are put together
+    for variable, options in choices.items():
+        each: list[dict[str, list[OwnNamedBy]]] = []
+        for option in options:
+            found: dict[str, list[OwnNamedBy]] = {}
+            option_text = option.text if isinstance(option, Scalar) else None
+            if option_text is not None and adapters.can_name_a_resource(option_text):
+                for address, what, rival in names.matched_with(option_text):
+                    kind = names.kind_at(address) or ""
+                    held = by_variables((variable,), what)
+                    if rival is None:
+                        found.setdefault(address, []).extend(held)
+                    else:
+                        contest = Contested(kind, address, held, what, text=option_text)
+                        match(address, rival, contest)
+                if not adapters.taken_to_be_a_region(option_text, names):
+                    stated = names.stated_kinds(option_text)
+                    unmatched.append(Unmatched(option_text, stated, variables=(variable,)))
+            option_form = adapters.reference_form(option, graph)
+            if option_form is not None:
+                for address, what, rival in names.matched_with_form(option_form):
+                    kind = names.kind_at(address) or ""
+                    held = by_variables((variable,), what)
+                    if rival is None:
+                        found.setdefault(address, []).extend(held)
+                    else:
+                        contest = Contested(kind, address, held, what, form=option_form)
+                        match(address, rival, contest)
+            each.append(found)
+        combine(each)
+    each_image: list[dict[str, list[OwnNamedBy]]] = [
+        dict.fromkeys(pull(image), list(_CONTAINER_URI)) if image is not None else {}
+        for image in uri_options
+    ]
+    combine(each_image)
+    stated_options = [image for image in uri_options if image is not None]
+    chosen_images: tuple[adapters.ImageRepository, ...] = ()
+    if stated_options:
+        first = stated_options[0]
+        if len(stated_options) == len(uri_options) and all(
+            image.is_named_by(first) and first.is_named_by(image) for image in stated_options
+        ):
+            # Every option pulls from the one repository: a repository outside the input
+            # that a grant names by its ARN is the entry's own as for a stated URI
+            images = (*images, first)
+        else:
+            chosen_images = tuple(dict.fromkeys(stated_options))
     reasons = {
         address: found
         for address, found in reasons.items()
@@ -2299,19 +2413,30 @@ def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = 
     nodes = frozenset(own | set(named_by))
     # A node that a value names, or that the entry refers to, is its own, whatever
     # another value leaves open
-    undetermined = MappingProxyType(
-        {
-            address: not_own_assumption(entry.address, address, found)
-            for address, found in sorted(doubts.items())
-            if address not in nodes
-        }
-    )
+    found_doubts = {
+        address: not_own_assumption(entry.address, address, found, chosen)
+        for address, found in doubts.items()
+        if address not in nodes
+    }
+    for address, options_named in conditional.items():
+        if address not in nodes and address not in found_doubts:
+            found_doubts[address] = chosen_assumption(
+                entry.address, address, tuple(dict.fromkeys(options_named))
+            )
+    undetermined = MappingProxyType(dict(sorted(found_doubts.items())))
     rivals = (
-        Rivals(entry.address, tuple(dict.fromkeys(contested)), names, tuple(unmatched), unstated)
-        if contested or unmatched or unstated
+        Rivals(
+            entry.address,
+            tuple(dict.fromkeys(contested)),
+            names,
+            tuple(unmatched),
+            unstated,
+            chosen,
+        )
+        if contested or unmatched or unstated or chosen_images
         else None
     )
-    return Ownership(nodes, images, named_by, undetermined, unread, rivals)
+    return Ownership(nodes, images, named_by, undetermined, unread, rivals, chosen_images)
 
 
 def _unstated(node: InfraNode, graph: InfraGraph, names: StatedNames) -> tuple[Unstated, ...]:
@@ -2366,7 +2491,21 @@ def _why_not_stated(node: InfraNode, graph: InfraGraph) -> str:
     return "which the input does not state as text"
 
 
-def not_own_assumption(entry: str, target: str, found: Mapping[OwnNamedBy, str]) -> PathAssumption:
+def _held(entry: str, target: str, named: OwnNamedBy, chosen: Chosen) -> str:
+    """What of ``entry`` holds an identifier of ``target``, as a clause: the environment
+    variable and what of the target it holds, or the container URI; a value that is a
+    choice can hold it (``Chosen``)."""
+    if named.by is OwnNamedByKind.CONTAINER_URI:
+        return f"the container URI of {entry} {chosen.holds(named)} {target}"
+    return (
+        f"the environment variable {named.name} of {entry} {chosen.holds(named)} the "
+        f"{_HOLDS_WORD[named.holds]} of {target}"
+    )
+
+
+def not_own_assumption(
+    entry: str, target: str, found: Mapping[OwnNamedBy, str], chosen: Chosen = NO_CHOICE
+) -> PathAssumption:
     """The assumption under which a node that a value of an entry equals an identifier
     of, and does not name, is taken not to be the entry's own (``Ownership.undetermined``).
 
@@ -2374,15 +2513,7 @@ def not_own_assumption(entry: str, target: str, found: Mapping[OwnNamedBy, str])
     other node could carry the same text and why (``found``, by value, as
     ``StatedNames.matched_with`` gives it), and that whose it is cannot be told.
     """
-    held = []
-    for named in found:
-        if named.by is OwnNamedByKind.CONTAINER_URI:
-            held.append(f"the container URI of {entry} pulls from {target}")
-        else:
-            held.append(
-                f"the environment variable {named.name} of {entry} holds the "
-                f"{_HOLDS_WORD[named.holds]} of {target}"
-            )
+    held = [_held(entry, target, named, chosen) for named in found]
     rivals = " and ".join(dict.fromkeys(found.values()))
     text = (
         f"{_first_upper(' and '.join(held))}, and {rivals}, so whether {target} is the "
@@ -2391,20 +2522,14 @@ def not_own_assumption(entry: str, target: str, found: Mapping[OwnNamedBy, str])
     return PathAssumption(AssumptionKind.NOT_OWN, target, text)
 
 
-def rival_assumption(entry: str, target: str, contest: Contested, clause: str) -> PathAssumption:
+def rival_assumption(
+    entry: str, target: str, contest: Contested, clause: str, chosen: Chosen = NO_CHOICE
+) -> PathAssumption:
     """The assumption under which a node that could carry the text of a contested match
     is taken not to be the entry's own (``Rivals``): one sentence that names the values
     of the entry, the node whose identifier they equal, and why ``target`` could carry
     the same text (``clause``)."""
-    held = []
-    for named in contest.named:
-        if named.by is OwnNamedByKind.CONTAINER_URI:
-            held.append(f"the container URI of {entry} pulls from {contest.matched}")
-        else:
-            held.append(
-                f"the environment variable {named.name} of {entry} holds the "
-                f"{_HOLDS_WORD[named.holds]} of {contest.matched}"
-            )
+    held = [_held(entry, contest.matched, named, chosen) for named in contest.named]
     text = (
         f"{_first_upper(' and '.join(held))}, and {clause}, so whether {target} is the "
         "agent's own cannot be told, and it is taken not to be."
@@ -2412,24 +2537,30 @@ def rival_assumption(entry: str, target: str, contest: Contested, clause: str) -
     return PathAssumption(AssumptionKind.NOT_OWN, target, text)
 
 
-def unmatched_assumption(entry: str, target: str, value: Unmatched, clause: str) -> PathAssumption:
+def unmatched_assumption(
+    entry: str, target: str, value: Unmatched, clause: str, chosen: Chosen = NO_CHOICE
+) -> PathAssumption:
     """The assumption under which a node that could carry the text of a literal value no
     node of its kind states is taken not to be the entry's own (``Rivals``): one sentence
     that names what of the entry holds the value, and why ``target`` could carry the same
     text (``clause``). The text itself is never written: an environment value can be a
-    secret."""
+    secret. A value that is a choice can hold the text (``Chosen``)."""
     if value.container_uri:
+        names = "can name" if chosen.uri else "names"
         held = (
-            f"the container URI of {entry} names a repository by a text that matches no "
+            f"the container URI of {entry} {names} a repository by a text that matches no "
             "repository of the input"
         )
     else:
         variables = value.variables
+        can = all(variable in chosen.variables for variable in variables)
         if len(variables) == 1:
-            held = f"the environment variable {variables[0]} of {entry} holds a text"
+            verb = "can hold" if can else "holds"
+            held = f"the environment variable {variables[0]} of {entry} {verb} a text"
         else:
             listed = ", ".join(variables[:-1]) + f" and {variables[-1]}"
-            held = f"the environment variables {listed} of {entry} hold a text"
+            verb = "can hold" if can else "hold"
+            held = f"the environment variables {listed} of {entry} {verb} a text"
         held += f" that no resource of the same kind as {target} states as its name, id or ARN"
     text = (
         f"{_first_upper(held)}, and {clause}, so whether {target} is the agent's own cannot "
@@ -2438,13 +2569,73 @@ def unmatched_assumption(entry: str, target: str, value: Unmatched, clause: str)
     return PathAssumption(AssumptionKind.NOT_OWN, target, text)
 
 
-def unstated_assumption(entry: str, target: str, value: Unstated, clause: str) -> PathAssumption:
+def chosen_assumption(entry: str, target: str, named: tuple[OwnNamedBy, ...]) -> PathAssumption:
+    """The assumption under which a target that some option of a value of an entry names,
+    and not every one, is taken not to be the entry's own (ACCESS-18, A-2): one sentence
+    that names the values and what of the target they hold, that each is one of several,
+    chosen when the input is deployed, and that not every one of them names the target."""
+    held = [_held(entry, target, item, NO_CHOICE) for item in named]
+    each = "it is" if len(held) == 1 else "each is"
+    text = (
+        f"{_first_upper(' and '.join(held))} only under a condition, as {each} one of "
+        f"several values, chosen when the input is deployed, and not every one of them names "
+        f"{target}, so whether {target} is the agent's own cannot be told, and it is taken "
+        "not to be."
+    )
+    return PathAssumption(AssumptionKind.NOT_OWN, target, text)
+
+
+def _holder_order(value: Unstated) -> tuple[int, tuple[str, ...]]:
+    """The order in which the values of an entry are named: its environment variables by
+    name, then its map of them as a whole, then its container URI."""
+    if value.variables:
+        return (0, value.variables)
+    return (1 if value.environment else 2, ())
+
+
+# How many more environment variables a sentence names by name; past it, it says how many
+OTHER_VARIABLES_NAMED: Final = 4
+
+
+def _others(values: Sequence[Unstated]) -> str:
+    """What of the entry holds the values after the first that bear on a target, as a
+    clause: the environment variables by name (at most ``OTHER_VARIABLES_NAMED``, then how
+    many more), its map of them as a whole, and its container URI."""
+    variables = sorted({variable for value in values for variable in value.variables})
+    parts: list[str] = []
+    if variables:
+        shown = variables[:OTHER_VARIABLES_NAMED]
+        rest = len(variables) - len(shown)
+        if rest:
+            more = "variable" if rest == 1 else "variables"
+            listed = ", ".join(shown) + f" and {rest} more {more}"
+        elif len(shown) == 1:
+            listed = shown[0]
+        else:
+            listed = ", ".join(shown[:-1]) + f" and {shown[-1]}"
+        word = "variable" if len(variables) == 1 else "variables"
+        parts.append(f"of the environment {word} {listed}")
+    if any(value.environment for value in values):
+        parts.append("of any variable of its map of environment variables")
+    if any(value.container_uri for value in values):
+        parts.append("of its container URI")
+    holders = len(variables) + any(value.environment for value in values)
+    holders += any(value.container_uri for value in values)
+    return ("the value " if holders == 1 else "the values ") + " and ".join(parts)
+
+
+def unstated_assumption(
+    entry: str, target: str, bearing: Sequence[tuple[Unstated, str]]
+) -> PathAssumption:
     """The assumption under which a target that an identifier of which could be a value of
     the entry that the input does not state is taken not to be the entry's own
     (``Rivals.unstated_doubt``): one sentence that names what of the entry holds the
-    value and what of it the input does not state (``access_adapters.UnstatedValue.why``),
-    and why ``target`` could have that value (``clause``). What the value holds is never
-    written."""
+    first such value (``bearing``, in the order of ``_holder_order``) and what of it the
+    input does not state (``access_adapters.UnstatedValue.why``), and why ``target``
+    could have that value (its clause); then, where more values bear on the target, what
+    holds each of the others (``_others``), so that every value is named and the
+    sentence stays short. What a value holds is never written."""
+    value, clause = bearing[0]
     why = value.value.why
     if value.container_uri:
         held = f"the container URI of {entry} names its repository by a value {why}"
@@ -2460,9 +2651,16 @@ def unstated_assumption(entry: str, target: str, value: Unstated, clause: str) -
         else:
             listed = ", ".join(variables[:-1]) + f" and {variables[-1]}"
             held = f"the environment variables {listed} of {entry} hold a value {why}"
+    also = ""
+    if len(bearing) > 1:
+        others = _others([other for other, _ in bearing[1:]])
+        also = (
+            f", and {others}, which the input does not state either, could be an "
+            f"identifier of {target} as well"
+        )
     text = (
-        f"{_first_upper(held)}, and {clause}, so whether {target} is the agent's own cannot "
-        "be told, and it is taken not to be."
+        f"{_first_upper(held)}, and {clause}{also}, so whether {target} is the agent's own "
+        "cannot be told, and it is taken not to be."
     )
     return PathAssumption(AssumptionKind.NOT_OWN, target, text)
 
@@ -2524,10 +2722,14 @@ def own_targets(
     Never by a substring or a prefix, and never from a value with a part the input
     does not state (a parameter, an unknown value), with one exception: a value of an
     environment variable that is the same unresolved reference as the name of the node
-    (the same template parameter, pseudo parameter or reference to an attribute, read
-    from the normalized value: ``access_adapters.reference_form``) is the same text for
-    certain, and names the node under the same rule: where no other node of the kind
-    could have that text (``StatedNames.matched_with_form``). A literal that equals a
+    (the same template parameter, pseudo parameter or reference to an attribute, with
+    the same text around it, read from the normalized value:
+    ``access_adapters.reference_form``) is the same text for certain, and names the node
+    under the same rule: where no other node of the kind could have that text
+    (``StatedNames.matched_with_form``). A value that is one of several (``ir.Choice``)
+    is compared option by option: a node every option names is the entry's own, and one
+    that some option names and not every one is of undetermined owner
+    (``chosen_assumption``, ACCESS-18, A-2). A literal that equals a
     name is read as naming it, even where the input meant something else by it; the
     blast radius says which value made a target the entry's own, and what of the target
     it equals (``Ownership.named_by``).

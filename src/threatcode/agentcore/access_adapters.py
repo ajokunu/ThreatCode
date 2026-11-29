@@ -94,12 +94,14 @@ __all__ = [
     "NodeArns",
     "RoleArns",
     "arn_format_of",
-    "LEFT_REASONS",
+    "NAMES_NO_RESOURCE",
     "UNREAD_REASONS",
     "UNSTATED_REASONS",
     "UnstatedValue",
     "can_name_a_resource",
+    "configured_choices",
     "configured_unstated",
+    "container_choice",
     "container_unstated",
     "form_could_be_name",
     "ANY_VALUE",
@@ -108,6 +110,7 @@ __all__ = [
     "taken_to_be_a_region",
     "pseudo_name",
     "unstated_part",
+    "options_of",
     "unstated_value",
     "composed_arn",
     "configured_forms",
@@ -2110,7 +2113,8 @@ def configured_texts(node: InfraNode, graph: InfraGraph) -> Mapping[str, tuple[s
     (``ENTRY_CONFIGURATION``), counts: no other property of the entry, whatever its
     name, and nothing outside its properties. Of that map, a value counts only where
     the input states all of it as text (not a parameter, a reference, a value computed
-    at plan time, or an option of ``Fn::If``), and only where it can be a name
+    at plan time, or a choice, whose options ``configured_choices`` gives), and only
+    where it can be a name
     (``can_name_a_resource``). A Region code counts as any other text here: what it
     names is compared, and only the doubt it leaves is the Region rule's
     (``taken_to_be_a_region``). A map that is not known as a whole holds no value.
@@ -2131,75 +2135,110 @@ def configured_texts(node: InfraNode, graph: InfraGraph) -> Mapping[str, tuple[s
 
 # -- A value of an entry that the input does not state -----------------------------------------
 
-UNSTATED_REASONS: Final = frozenset(
-    {
-        ir.UnknownReason.PARAMETER,
-        ir.UnknownReason.IMPORT_VALUE,
-        ir.UnknownReason.COMPUTED,
-        ir.UnknownReason.EXPRESSION_NOT_IN_PLAN,
-    }
-)
-"""The reasons for which a part of an entry's value is text the input does not state and
-that could be any text: a template parameter, a value imported with ``Fn::ImportValue``,
-and a value a plan knows only after apply with no reference (``COMPUTED``; and
-``EXPRESSION_NOT_IN_PLAN`` where nothing it reads is a node, ``unstated_part``). Where a
-part of a plan reads a node, that reference settles what the value is
-(``access.own_targets``), as it did before."""
 UNREAD_REASONS: Final = frozenset({ir.UnknownReason.NOT_COLLECTED})
 """What a snapshot did not collect, which ``access.UnreadConfiguration`` speaks of."""
-LEFT_REASONS: Final = frozenset(
-    {
-        ir.UnknownReason.FIND_IN_MAP,
-        ir.UnknownReason.UNSUPPORTED_INTRINSIC,
-        ir.UnknownReason.MALFORMED_INTRINSIC,
-        ir.UnknownReason.NOT_DOCUMENTED,
-        ir.UnknownReason.MALFORMED_INPUT,
-        ir.UnknownReason.UNDEFINED_REFERENCE,
-        ir.UnknownReason.TRANSFORM,
-        ir.UnknownReason.DYNAMIC_REFERENCE,
-        ir.UnknownReason.CONDITION,
-        ir.UnknownReason.NO_UNKNOWN_MARKS,
-        ir.UnknownReason.WRITE_ONLY,
-        ir.UnknownReason.LOCAL_VALUE,
-        ir.UnknownReason.REFERENCE_CHAIN,
-        ir.UnknownReason.DYNAMIC_BLOCK,
-        ir.UnknownReason.HCL_NOT_EVALUATED,
-        ir.UnknownReason.MALFORMED_POLICY,
-        ir.UnknownReason.TOO_MANY_ALTERNATIVES,
-        ir.UnknownReason.TOO_DEEP,
-        ir.UnknownReason.BUDGET,
-    }
+NAMES_NO_RESOURCE: Final[Mapping[ir.UnknownReason, str]] = MappingProxyType({})
+"""The reasons a part of an entry's value is unknown for that prove, by themselves, that
+the value names no resource, each with why; such a value names nothing and leaves
+nothing undetermined.
+
+None does. Every other reason says only that the scan did not, or could not, evaluate
+the part: a value looked up with ``Fn::FindInMap``, a dynamic reference
+(``{{resolve:...}}``), a transform or a macro, an intrinsic function the scan does not
+evaluate or whose result the documentation does not state, a condition, a value a plan
+leaves out or holds through a local value, a chain of references or a dynamic block,
+raw HCL, and a limit of the resolver are all text that exists once the input is
+deployed, which the input does not state. A part of a shape the scan does not know
+(``MALFORMED_INTRINSIC``, ``MALFORMED_INPUT``, ``MALFORMED_POLICY``) and a reference to
+a name the template does not define (``UNDEFINED_REFERENCE``) may still deploy, through a
+macro or a shape the scan does not read, so they prove nothing either. A reason that is
+put here has to say why its value cannot name a resource (a test holds that)."""
+UNSTATED_REASONS: Final = (
+    frozenset(ir.UnknownReason) - UNREAD_REASONS - frozenset(NAMES_NO_RESOURCE)
 )
-"""The reasons a part of an entry's value is unknown for that leave it as it was: such a
-value names nothing, and leaves nothing undetermined. Every reason is in exactly one of
-``UNSTATED_REASONS``, ``UNREAD_REASONS`` and this set (a test holds them together), so
-that a reason added later is placed by a decision."""
+"""The reasons for which a part of an entry's value is text the input does not state and
+that could be any text: every reason, by construction, but what a snapshot did not
+collect (``UNREAD_REASONS``) and a reason that proves the value to name nothing
+(``NAMES_NO_RESOURCE``), so that a reason added to ``ir.UnknownReason`` later is one the
+input does not state unless someone writes otherwise. A template parameter, an import, a
+value a plan knows only after apply, a lookup in a mapping and a dynamic reference are
+such parts alike, whatever they read (``unstated_part``); only a value that is, as a
+whole, one reference to an identifier of a node is settled by it
+(``names_by_reference``)."""
 
 
-def _reads_a_node(segment: ir.Unknown) -> bool:
-    return any(isinstance(read, (ir.NodeAttribute, ir.AnyInstance)) for read in segment.reads)
+# The attributes of an ECR repository that are its URI, which a container URI that reads
+# one names the repository by
+_REPOSITORY_URI: Final = frozenset({"RepositoryUri", "repository_url"})
+_IDENTIFIERS: Final = frozenset({identity.ARN, identity.ID, identity.NAME, identity.REF})
+# The resource type of a template's custom resource whose type is written in the AWS
+# namespace; its provider chooses its physical id, as for every ``Custom::`` type
+_CUSTOM_RESOURCE: Final = "aws_cloudformation_custom_resource"
+
+
+def reads_its_identifier(read: ir.Read, graph: InfraGraph, *, uri: bool = False) -> bool:
+    """Whether a read is of an identifier of the node it reads: its ARN, id or name, as the
+    identity table says (``iam.roles.attribute_shape``); what a CloudFormation ``Ref``
+    returns for a resource of an AWS type, which is its physical id whether or not the
+    table lists the type (a queue's URL, a topic's ARN); and with ``uri`` the URI of an
+    ECR repository. A read of any other attribute (a random value, the value of a
+    parameter store entry), the ``Ref`` of a custom resource, whose provider chooses it,
+    a read of a whole resource, of some instance of a block (``ir.AnyInstance``) or of
+    something not followed is not."""
+    if not isinstance(read, ir.NodeAttribute):
+        return False
+    node = graph.get_node(read.address)
+    if node is None:
+        return False
+    if uri and is_repository_type(node.resource_type) and read.attribute in _REPOSITORY_URI:
+        return True
+    if read.access is ir.Access.REF:
+        kind = node.resource_type
+        return kind.startswith("aws_") and kind != _CUSTOM_RESOURCE
+    shape = iam_roles.attribute_shape(node.resource_type, read.access, read.attribute)
+    return shape.literal and shape.canonical in _IDENTIFIERS
+
+
+def names_by_reference(
+    segments: Sequence[ir.Segment], graph: InfraGraph, *, uri: bool = False
+) -> bool:
+    """Whether a value is, as a whole, one reference to an identifier of a node
+    (``reads_its_identifier``), with nothing beside it: such a value names that node,
+    which is the entry's own by the reference (``access.own_targets``), and settles what
+    the value is, so that it leaves nothing else undetermined.
+
+    That is one segment that is the reference, as a template writes it. A Terraform plan
+    holds no such value: a part it knows only after apply records what the expression
+    refers to, never its text, so ``aws_s3_bucket.logs.bucket`` and
+    ``"${aws_s3_bucket.logs.bucket}-x"`` read alike, and nothing says that the value is
+    the attribute it reads (``ir.Unknown.reads``). Such a part could be any text
+    (``unstated_part``); the node it reads is the entry's own by the reference all the
+    same."""
+    if len(segments) != 1:
+        return False
+    (segment,) = segments
+    return isinstance(segment, ir.NodeAttribute) and reads_its_identifier(segment, graph, uri=uri)
 
 
 def unstated_part(segment: ir.Segment) -> bool:
     """Whether a part of an entry's value is text the input does not state, which could be
-    any text: an unknown part of a reason of ``UNSTATED_REASONS`` (one that a plan knows
-    only after apply only where nothing it reads is a node), or a pseudo parameter
-    without a known form, such as ``AWS::StackName``
-    (``access_regions.KNOWN_FORM_PSEUDO_PARAMETERS``)."""
+    any text: an unknown part of a reason of ``UNSTATED_REASONS``, whatever it reads; a
+    reference to an attribute of a node, whose text the scan does not compute; or a
+    pseudo parameter without a known form, such as ``AWS::StackName``
+    (``access_regions.KNOWN_FORM_PSEUDO_PARAMETERS``). A value that is, as a whole, one
+    reference to an identifier of a node is settled by it before its parts are asked
+    about (``names_by_reference``), and one that is the same expression as a node's
+    name names that node (``reference_form``)."""
     if isinstance(segment, ir.PseudoParameter):
         return segment.name not in KNOWN_FORM_PSEUDO_PARAMETERS
-    if not isinstance(segment, ir.Unknown) or segment.reason not in UNSTATED_REASONS:
-        return False
-    return segment.reason is not ir.UnknownReason.EXPRESSION_NOT_IN_PLAN or not _reads_a_node(
-        segment
-    )
-
-
-def _settled_or_left(segment: ir.Segment) -> bool:
-    """Whether a part leaves its value as it was: a reference to a node, a part a plan
-    reads a node for, a part of a reason of ``LEFT_REASONS``, or one not collected."""
     if isinstance(segment, ir.NodeAttribute):
         return True
+    return isinstance(segment, ir.Unknown) and segment.reason in UNSTATED_REASONS
+
+
+def _left(segment: ir.Segment) -> bool:
+    """Whether a part leaves its value as it was: one not collected
+    (``access.UnreadConfiguration``), or one of a reason of ``NAMES_NO_RESOURCE``."""
     return isinstance(segment, ir.Unknown) and not unstated_part(segment)
 
 
@@ -2232,6 +2271,9 @@ def _why_unstated(segments: Sequence[ir.Segment]) -> str:
         if isinstance(segment, ir.Unknown) and unstated_part(segment):
             return f"which is not known ({segment.explanation})"
     for segment in segments:
+        if isinstance(segment, ir.NodeAttribute):
+            return f"which is built from an attribute of {segment.address}"
+    for segment in segments:
         if isinstance(segment, ir.PseudoParameter):
             return f"which holds {segment.name}, set when the stack is deployed"
     return "which the input does not state"  # pragma: no cover - only called on such a value
@@ -2241,14 +2283,15 @@ def _unstated_scalar(
     value: ir.Scalar, graph: InfraGraph, stated: StatedValues
 ) -> UnstatedValue | None:
     """A scalar of an entry the input does not state (``unstated_value``); None for one it
-    states, one taken to name nothing, and one a reference settles or that is left,
-    which includes one a snapshot did not collect (``access.UnreadConfiguration``)."""
+    states, one taken to name nothing, one that a reference to an identifier of a node
+    is as a whole (``names_by_reference``), and one that is left, which is one a
+    snapshot did not collect (``access.UnreadConfiguration``)."""
     segments = value.segments
-    if value.text is not None:
+    if value.text is not None or names_by_reference(segments, graph):
         return None
     unstated = any(unstated_part(segment) for segment in segments)
-    if not unstated and any(_settled_or_left(segment) for segment in segments):
-        # Text, pseudo parameters of a known form and a reference or a part left
+    if not unstated and any(_left(segment) for segment in segments):
+        # Text, pseudo parameters of a known form and a part left
         return None
     form = iam_roles.policy_value(value, graph, ValuePosition.OTHER).value
     if _whole_region_or_account(value) and not stated.states_form(form):
@@ -2271,35 +2314,59 @@ def unstated_value(
     Region or an account and to name nothing where no resource's name is the same
     pseudo parameter (``StatedValues.states_form``); where one is, the value names it
     (``configured_forms``) and is compared with every other resource by its known form,
-    as any such value is. An ``Fn::If`` is unstated where one of its options is, and
-    then has the forms of each of its options that is unstated or is text that can name
-    a resource (``can_name_a_resource``) and is not taken to be a Region
-    (``taken_to_be_a_region``); an option that a reference settles, or that is left, is
-    what it was. A value with a part that a reference settles, or one of
-    ``LEFT_REASONS``, and no part that could be any text, is left as it was, and so is
-    an ``Fn::If`` none of whose options is unstated.
+    as any such value is. A choice (``Fn::If``) is unstated where one of its options is
+    (``options_of``), and then has the forms of each of its options that is unstated: an
+    option that is text, or that has the form of a reference, is compared as such a value
+    is, option by option (``access.ownership``, ACCESS-18, A-2), and one that a reference
+    settles (``names_by_reference``), or that is left, is what it was. A value with a
+    part that was not collected and no part that could be any text is left as it was,
+    and so is a choice none of whose options is unstated.
     """
     if isinstance(value, ir.Scalar):
         return _unstated_scalar(value, graph, stated)
     if not isinstance(value, ir.Choice):
         return None
-    found = [unstated_value(option, graph, stated) for option in value.options]
-    if not any(item is not None for item in found):
-        return None
     forms: list[PolicyValue] = []
-    for option, unstated in zip(value.options, found):
-        if unstated is not None:
-            forms.extend(unstated.forms)
-            continue
-        text = option.text if isinstance(option, ir.Scalar) else None
-        if (
-            text is not None
-            and can_name_a_resource(text)
-            and not taken_to_be_a_region(text, stated)
-        ):
-            forms.append(PolicyValue.known(text))
+    for option in options_of(value):
+        found = unstated_value(option, graph, stated)
+        if found is not None:
+            forms.extend(found.forms)
+    if not forms:
+        return None
     return UnstatedValue(
         tuple(dict.fromkeys(forms)), "which is one of several, chosen when the input is deployed"
+    )
+
+
+def options_of(value: ir.Choice) -> tuple[ir.Value | None, ...]:
+    """The options of a choice, with each option that is a choice itself replaced by its
+    own options, in order: what the value can be once the input is deployed. ``None`` is
+    an option that leaves the property not set (``AWS::NoValue``)."""
+    found: list[ir.Value | None] = []
+    pending: list[ir.Value | None] = list(reversed(value.options))
+    while pending:
+        option = pending.pop()
+        if isinstance(option, ir.Choice):
+            pending.extend(reversed(option.options))
+        else:
+            found.append(option)
+    return tuple(found)
+
+
+def configured_choices(
+    node: InfraNode, graph: InfraGraph
+) -> Mapping[str, tuple[ir.Value | None, ...]]:
+    """The environment variables of a node whose value is one of several (``ir.Choice``),
+    each with its options (``options_of``), in the order of the map, read from the same
+    map as ``configured_texts``. Each option is compared as a whole value is
+    (``access.ownership``): a target that every option names is the entry's own, and one
+    that some option names and not every one is of undetermined owner."""
+    where = _entry_configuration(node, graph)
+    variables = node.attribute(where.environment) if where is not None else None
+    if not isinstance(variables, ir.MapValue):
+        return MappingProxyType({})
+    return MappingProxyType(
+        {key: options_of(value) for key, value in variables.entries if isinstance(value, ir.Choice)}
     )
 
 
@@ -2333,18 +2400,19 @@ def environment_unstated(node: InfraNode, graph: InfraGraph) -> UnstatedValue | 
     """The map of an entry's environment variables, where the input does not state it as a
     whole; None for every other map.
 
-    The input says which: a Terraform plan knows the map only after apply, and the
-    configuration sets an expression for it (``UnknownReason.EXPRESSION_NOT_IN_PLAN``),
-    so a person set it, and any variable of it could hold any value (``ANY_VALUE``),
-    which each kind's name is compared with as any value the input does not state is.
-    What the plan records that the expression reads settles nothing here: a variable of
-    the map may hold what it reads or anything else, and a node it reads is the entry's
-    own by that reference anyway. A map known only after apply that the configuration
-    does not set (``UnknownReason.COMPUTED``) is the provider's default and names
-    nothing, whatever the type of the entry (a provider plans the unset map of a
-    harness so, and the unset map of a runtime as null). A map a snapshot did not
-    collect is ``access.UnreadConfiguration``'s, and one unknown for any other reason
-    is left as it was.
+    A map unknown as a whole for a reason of ``UNSTATED_REASONS`` was set by a person in
+    a way the scan does not read (a Terraform plan that knows it only after apply and
+    whose configuration sets an expression for it, ``UnknownReason.EXPRESSION_NOT_IN_PLAN``;
+    a plan without unknown marks that leaves it out; a transform), so any variable of it
+    could hold any value (``ANY_VALUE``), which each kind's name is compared with as any
+    value the input does not state is. What the plan records that the expression reads
+    settles nothing here: a variable of the map may hold what it reads or anything else,
+    and a node it reads is the entry's own by that reference anyway. One exception is
+    decided (ACCESS-17, W-1): a map known only after apply that the configuration does
+    not set (``UnknownReason.COMPUTED``) is the provider's default and names nothing,
+    whatever the type of the entry (a provider plans the unset map of a harness so, and
+    the unset map of a runtime as null). A map a snapshot did not collect is
+    ``access.UnreadConfiguration``'s.
     """
     where = _entry_configuration(node, graph)
     variables = node.attribute(where.environment) if where is not None else None
@@ -2353,7 +2421,8 @@ def environment_unstated(node: InfraNode, graph: InfraGraph) -> UnstatedValue | 
     (segment,) = variables.segments
     if (
         not isinstance(segment, ir.Unknown)
-        or segment.reason is not ir.UnknownReason.EXPRESSION_NOT_IN_PLAN
+        or segment.reason not in UNSTATED_REASONS
+        or segment.reason is ir.UnknownReason.COMPUTED
     ):
         return None
     return UnstatedValue((ANY_VALUE,), f"which is not known ({segment.explanation})")
@@ -2540,11 +2609,17 @@ def container_repositories(node: InfraNode, graph: InfraGraph) -> tuple[ImageRep
     that holds a URI names nothing. The URI counts where the input states it in text
     and pseudo parameters alone, outside an option of ``Fn::If``, and has the form of
     an ECR image URI; or where it states so its host and its repository part, and
-    the tag or the digest after them is not stated (``_uri_parts``).
+    the tag or the digest after them is not stated (``_uri_parts``). A choice is read
+    option by option (``container_choice``).
     """
     value = _container_value(node, graph)
     if not isinstance(value, ir.Scalar):
         return ()
+    return _repository_of_value(value, graph)
+
+
+def _repository_of_value(value: ir.Scalar, graph: InfraGraph) -> tuple[ImageRepository, ...]:
+    """The repository a container URI pulls from (``container_repositories``)."""
     converted = iam_roles.policy_value(value, graph, ValuePosition.OTHER)
     if converted.assumptions:
         return ()
@@ -2560,6 +2635,27 @@ def container_repositories(node: InfraNode, graph: InfraGraph) -> tuple[ImageRep
     if host is None or not name:
         return ()
     return (ImageRepository(name, *host),)
+
+
+def container_choice(node: InfraNode, graph: InfraGraph) -> tuple[ImageRepository | None, ...]:
+    """The repository each option of the container URI of an entry pulls from, where the
+    URI is one of several (``ir.Choice``); empty for a URI that is no choice.
+
+    Each option is read as a whole URI is (``container_repositories``): its repository
+    where the input states it, and None for an option that states none (one the input
+    does not state, which ``container_unstated`` speaks of, one a reference settles, or
+    one that is no ECR image URI). A repository that every option pulls from is the
+    entry's own, and one that some option pulls from and not every one is of
+    undetermined owner (``access.ownership``, ACCESS-18, A-2).
+    """
+    value = _container_value(node, graph)
+    if not isinstance(value, ir.Choice):
+        return ()
+    found: list[ImageRepository | None] = []
+    for option in options_of(value):
+        named = _repository_of_value(option, graph) if isinstance(option, ir.Scalar) else ()
+        found.append(named[0] if named else None)
+    return tuple(found)
 
 
 def _container_value(node: InfraNode, graph: InfraGraph) -> ir.Value | None:
@@ -2616,13 +2712,24 @@ def _unstated_uri(value: ir.Scalar, graph: InfraGraph) -> UnstatedValue | None:
     if parts is None:
         return None
     head = (*(parts.host or ()), *parts.repository)
+    host_unstated = any(unstated_part(segment) for segment in parts.host or ())
+    named = names_by_reference(parts.repository, graph, uri=True)
+    if named and not host_unstated:
+        # A reference names the repository
+        return None
     if not any(unstated_part(segment) for segment in head):
-        # Stated up to the tag, or settled by a reference, or left
+        # Stated up to the tag, or left
         return None
     repository = _converted(parts.repository, graph)
+    if named:
+        # The reference names its repository; a host that could be any text could hold a
+        # ``/`` and make the repository part longer, ending in that name
+        unknown_host = _why_unstated(parts.host or ())
+        long_form = PolicyValue((Unresolved(), Known("/"), *repository.segments))
+        return UnstatedValue((long_form,), unknown_host)
     if parts.host is None:
         forms: tuple[PolicyValue, ...] = (repository,)
-    elif any(unstated_part(segment) for segment in parts.host):
+    elif host_unstated:
         forms = (repository, PolicyValue((Unresolved(), Known("/"), *repository.segments)))
     else:
         host = _atoms(_converted(parts.host, graph))
@@ -2635,9 +2742,9 @@ def _unstated_uri(value: ir.Scalar, graph: InfraGraph) -> UnstatedValue | None:
 
 def container_unstated(node: InfraNode, graph: InfraGraph) -> UnstatedValue | None:
     """The repository part of the container URI of an entry, where the input does not
-    state it; None where it does (``container_repositories``), where a reference
-    settles it, and where it has no repository part or a host the input states that is
-    not one of ECR.
+    state it; None where it does (``container_repositories``), where a reference to a
+    repository settles it, and where it has no repository part or a host the input
+    states that is not one of ECR.
 
     The URI bears on repositories only, by its repository part, which is unstated where
     it or the host before it has a part that could be any text (``unstated_part``): a
@@ -2646,12 +2753,15 @@ def container_unstated(node: InfraNode, graph: InfraGraph) -> UnstatedValue | No
     ``/`` as well, and the repository part could then be longer: its forms are what
     the text after the host's first ``/`` says, and any text, ``/`` and that. A URI none
     of whose text holds a ``/`` has a repository part that could be any text, up to the
-    tag its text may state. A reference in the host or the repository part, such as
-    ``${Repo.RepositoryUri}``, settles which repository it is, as it did before, unless
-    a part beside it could be any text: as for an environment value, a reference with
-    such a part beside it settles nothing (``unstated_value``). An ``Fn::If`` is
-    unstated where one of its options is, with the forms of that option and the
-    repository part of each option that states one.
+    tag its text may state. A repository part that is one reference to the name or the
+    URI of a repository, such as ``${Repo.RepositoryUri}`` or ``${Repo}``, after a host
+    with no part that could be any text, settles which repository it is, as it did
+    before (``names_by_reference``); any other reference in the host or the repository
+    part could be any text, as in an environment value: a reference with text beside it,
+    one to an attribute that is no identifier, and a part a plan knows only after apply,
+    whatever it reads (``unstated_part``). A choice is unstated
+    where one of its options is, with the forms of each such option; an option that
+    states its repository is compared as a stated URI is (``container_choice``).
     """
     value = _container_value(node, graph)
     if isinstance(value, ir.Scalar):
@@ -2659,20 +2769,11 @@ def container_unstated(node: InfraNode, graph: InfraGraph) -> UnstatedValue | No
     if not isinstance(value, ir.Choice):
         return None
     forms: list[PolicyValue] = []
-    unstated = False
-    for option in value.options:
-        if not isinstance(option, ir.Scalar):
-            continue
-        found = _unstated_uri(option, graph)
+    for option in options_of(value):
+        found = _unstated_uri(option, graph) if isinstance(option, ir.Scalar) else None
         if found is not None:
-            unstated = True
             forms.extend(found.forms)
-            continue
-        converted = iam_roles.policy_value(option, graph, ValuePosition.OTHER).value
-        stated = repository_of_uri(converted)
-        if stated is not None and all(len(atom) == 1 for atom in stated.repository):
-            forms.append(PolicyValue.known("".join(stated.repository)))
-    if not unstated:
+    if not forms:
         return None
     return UnstatedValue(
         tuple(dict.fromkeys(forms)), "which is one of several, chosen when the input is deployed"
