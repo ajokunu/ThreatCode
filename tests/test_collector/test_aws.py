@@ -1480,6 +1480,33 @@ class TestCollection:
         assert {"outcome": "absent", "code": "ResourceNotFoundException"} in results
         assert {"outcome": "absent", "code": "PolicyNotFoundException"} in results
 
+    @pytest.mark.parametrize("operation", ["get-policy", "get-policy-version"])
+    def test_iam_s_code_for_a_policy_that_does_not_exist_is_absent(
+        self, out_dir: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+    ) -> None:
+        """IAM sends ``NoSuchEntity``, the code of its model's ``NoSuchEntityException``
+        shape, and botocore's ClientError carries that code (LAB-FIX-7, item 8)."""
+        require_botocore()
+        from tests.test_collector.botocore_support import service_model
+
+        iam = service_model("iam")
+        model = iam.operation_model(operation_of(iam, operation))
+        assert "NoSuchEntity" in {error.error_code for error in model.error_shapes}
+        entries = edit(
+            recording(), operation, lambda entry: entry.update(error_code="NoSuchEntity")
+        )
+        if operation == "get-policy":
+            # No version is read of a policy that does not exist
+            entries = [entry for entry in entries if entry["operation"] != "get-policy-version"]
+        for entry in entries:
+            if entry["operation"] == operation:
+                del entry["response"]
+        result, stubs, _ = run(monkeypatch, out_dir, entries)
+        stubs.assert_done()
+        (policy,) = by_operation(out_dir / "snap.json", model.name)
+        assert policy == {"outcome": "absent", "code": "NoSuchEntity"}
+        assert not any(gap.startswith(f"iam {model.name}:") for gap in result.gaps)
+
     def test_an_absent_code_of_another_operation_is_a_failure(
         self, out_dir: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1488,11 +1515,11 @@ class TestCollection:
         entries = edit(
             recording(),
             "get-memory",
-            lambda entry: entry.update(error_code="NoSuchEntityException"),
+            lambda entry: entry.update(error_code="NoSuchEntity"),
         )
         result, _, _ = run(monkeypatch, out_dir, entries)
         (memory,) = by_operation(out_dir / "snap.json", "GetMemory")
-        assert memory == {"outcome": "failed", "code": "NoSuchEntityException"}
+        assert memory == {"outcome": "failed", "code": "NoSuchEntity"}
         assert not result.complete
 
     def test_a_connection_error_is_retried_then_a_failure_named_by_its_class(

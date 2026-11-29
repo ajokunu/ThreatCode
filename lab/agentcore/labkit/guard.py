@@ -277,6 +277,13 @@ _FORCED: Final[dict[str, dict[str, str]]] = {
     "aws": {
         "AWS_PAGER": "",
         "AWS_CLI_AUTO_PROMPT": "off",
+        # Errors as "An error occurred (Code) when calling the X operation: message", the
+        # one form runner._ERROR_LINE reads. The AWS CLI takes the format from this
+        # variable before the profile's cli_error_format, which may say json, yaml, text
+        # or table (awscli 2.34.63, clidriver.py _construct_cli_error_format_chain);
+        # "legacy" writes the text of the error and nothing else (errorhandler.py
+        # _display_structured_error). A CLI without the setting ignores the variable
+        "AWS_CLI_ERROR_FORMAT": "legacy",
         # No instance or container credentials, and AWS's own endpoints only
         "AWS_EC2_METADATA_DISABLED": "true",
         "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS": "true",

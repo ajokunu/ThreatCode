@@ -522,6 +522,7 @@ def test_child_processes_see_no_credential_from_the_environment(
         assert set(call["aws_variables"]) <= {
             "AWS_PAGER",
             "AWS_CLI_AUTO_PROMPT",
+            "AWS_CLI_ERROR_FORMAT",
             "AWS_EC2_METADATA_DISABLED",
             "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS",
         }

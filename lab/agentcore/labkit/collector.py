@@ -33,7 +33,10 @@ What is recorded:
   and ``index.json``, and beside them, never inside the recording, two of the lab's
   own: the record of the run's stack (``STACK_FILE``) when the run used CloudFormation,
   and the run's Terraform state, scrubbed (``STATE_FILE``), when it used Terraform.
-  Neither holds a secret value, because the secrets are created empty.
+  Neither holds a secret value: the stack and the Terraform configuration create the two
+  secrets without one, and the deploy then stores the marker text, which is not a secret,
+  with ``secretsmanager put-secret-value``, outside both. ListSecrets lists the version
+  that stores it, by an id the scrubber replaces (``MAPS``).
 
 ``sts get-caller-identity`` is asked once. The recording holds its answer with
 the account only; the caller's ARN is replaced by a stand-in of the same form,
@@ -54,7 +57,7 @@ from typing import Any, Final, Literal
 
 from labkit import guard, naming, scrub
 from labkit import record as run_record
-from labkit.runner import Aws, CommandFailedError
+from labkit.runner import DENIED_CODES, Aws, CommandFailedError
 
 Say = Callable[[str], None]
 
@@ -199,7 +202,7 @@ _CALLS: Final[tuple[Call, ...]] = (
         "iam",
         "get-policy",
         parameters={"PolicyArn": Parameter("--policy-arn", AWS_MANAGED_POLICY_ARN, arn="aws")},
-        absent=frozenset({"NoSuchEntityException"}),
+        absent=frozenset({"NoSuchEntity"}),
     ),
     Call(
         "iam",
@@ -210,7 +213,7 @@ _CALLS: Final[tuple[Call, ...]] = (
             "PolicyArn": Parameter("--policy-arn", AWS_MANAGED_POLICY_ARN, arn="aws"),
             "VersionId": Parameter("--version-id", POLICY_VERSION),
         },
-        absent=frozenset({"NoSuchEntityException"}),
+        absent=frozenset({"NoSuchEntity"}),
     ),
     _ac_list("ListAgentRuntimes", "list-agent-runtimes", "agentRuntimes"),
     _ac_get(
@@ -483,6 +486,78 @@ empty tuple: the entry is itself the name. A listing that is not here lists the 
 a resource of the run (the endpoints of its runtime, the targets of its gateway, the
 policies of its policy engine) and is kept whole."""
 
+
+@dataclass(frozen=True)
+class MapMember:
+    """A member of an answer that botocore's model makes a map: its keys are data, such as
+    the version ids of a secret or the names of environment variables, not member names."""
+
+    kept: bool
+    """Whether the collector keeps the keys (an ``allowlist.LeafKind.ENVIRONMENT`` map).
+    Then a key the scrubber changed is one the collector would keep otherwise, and the
+    recording no longer stands for the answer. The keys of every other map may be
+    scrubbed: the collector drops the map, and botocore takes any key of the right length."""
+    key_min: int = 0
+    """The shortest key the model allows, which Stubber checks when the answer is replayed."""
+
+
+_TAGS = MapMember(kept=False, key_min=1)
+_JWT = "authorizerConfiguration.customJWTAuthorizer"
+_JWT_MAPS: Final = {
+    f"{_JWT}.advertisedScopeMapping": _TAGS,
+    f"{_JWT}.privateEndpoint.managedVpcResource.tags": _TAGS,
+    f"{_JWT}.privateEndpointOverrides[].privateEndpoint.managedVpcResource.tags": _TAGS,
+}
+_SCHEMAS: Final = (
+    "targetConfiguration.mcp.lambda.toolSchema.inlinePayload[].inputSchema",
+    "targetConfiguration.mcp.lambda.toolSchema.inlinePayload[].outputSchema",
+)
+MAPS: Final[Mapping[tuple[str, str], Mapping[str, MapMember]]] = MappingProxyType(
+    {
+        (_AC, "GetAgentRuntime"): {
+            "environmentVariables": MapMember(kept=True, key_min=1),
+            **_JWT_MAPS,
+        },
+        (_AC, "GetGateway"): dict(_JWT_MAPS),
+        (_AC, "GetGatewayTarget"): {
+            **{f"{schema}.properties": MapMember(kept=False) for schema in _SCHEMAS},
+            "targetConfiguration.http.passthrough.staticQueryParameters": _TAGS,
+            "targetConfiguration.http.connector.parameters": _TAGS,
+            "credentialProviderConfigurations[].credentialProvider.oauthCredentialProvider"
+            ".customParameters": _TAGS,
+            "privateEndpoint.managedVpcResource.tags": _TAGS,
+        },
+        (_AC, "GetHarness"): {
+            "harness.tools[].config.remoteMcp.headers": _TAGS,
+            "harness.tools[].config.agentCoreGateway.outboundAuth.oauth.customParameters": _TAGS,
+            "harness.environmentVariables": MapMember(kept=True, key_min=1),
+            **{f"harness.{path}": rule for path, rule in _JWT_MAPS.items()},
+            "harness.memory.agentCoreMemoryConfiguration.retrievalConfig": MapMember(kept=False),
+        },
+        ("lambda", "GetFunctionConfiguration"): {
+            "Environment.Variables": MapMember(kept=True),
+        },
+        ("secretsmanager", "ListSecrets"): {
+            "SecretList[].SecretVersionsToStages": MapMember(kept=False, key_min=32),
+        },
+    }
+)
+"""Every member of an answer of ``CALLS`` that botocore's model makes a map, by its path:
+``[]`` after a list, ``{}`` after a map for its values. ``tests/test_lab`` holds it to the
+models, operation by operation, and ``kept`` to the collector's environment maps."""
+
+RECURSIONS: Final[Mapping[tuple[str, str], Mapping[str, str]]] = MappingProxyType(
+    {
+        (_AC, "GetGatewayTarget"): {
+            **{f"{schema}.properties{{}}": schema for schema in _SCHEMAS},
+            **{f"{schema}.items": schema for schema in _SCHEMAS},
+        },
+    }
+)
+"""Where a shape of an answer holds itself again, and the path where it stands first: a
+schema of a gateway target's tool holds schemas, as its properties and its items. A path
+below a recursion is read as the same path below its first place."""
+
 # Where the collector makes an exception, and what it reads from here
 _AWS_MANAGED: Final = re.compile(r"arn:aws(?:-[a-z]+)*:iam::aws:policy/.+")
 REPOSITORY_DIR: Final = Path(__file__).resolve().parents[3]
@@ -552,11 +627,17 @@ def partition_of_region(region: str) -> str:
 
 
 def _encoded_policy(value: Any) -> Any:
-    """A policy document as IAM sends it: JSON text, URL-encoded.
+    """A policy document as IAM sends it: JSON text, URL-encoded, so that botocore's
+    decoding gives back exactly the document the AWS CLI printed.
 
     The AWS CLI prints the policy documents of IAM as JSON objects, because botocore
-    decodes them after every IAM call; the decoding unquotes the text first. Only ``%``
-    has to be quoted for the text to unquote to itself."""
+    decodes them after every IAM call: ``json.loads(urllib.parse.unquote(text))``
+    (``botocore.handlers.decode_quoted_jsondoc``). ``unquote`` turns ``%XX`` into a
+    character and leaves everything else as it is, ``+`` and a space included, so with
+    every ``%`` written ``%25`` the text unquotes to itself: ``100%41off`` stays
+    ``100%41off`` and does not become ``100Aoff``. ``json.dumps`` writes a character that
+    is not ASCII as a ``\\u`` escape, which ``unquote`` leaves and ``json.loads`` reads
+    back. The text keeps the shape of JSON, so the scrubber reads it as a document."""
     if isinstance(value, (dict, list)):
         return json.dumps(value).replace("%", "%25")
     return value
@@ -829,7 +910,17 @@ class Recorder:
                 self.problem(f"{where}: failed without an error code of AWS ({code})")
                 return None
             entry["error_code"] = code
-            if code not in call.absent:
+            if code in call.absent:
+                return None
+            if call.absent and code not in DENIED_CODES:
+                # Such as the code AgentCore answers for a runtime or an endpoint without a
+                # resource policy, which no lab run has seen yet (RUNBOOK, step 4)
+                self.problem(
+                    f"{where}: {code}, which is not a code the collector reads as the thing "
+                    f"not existing ({', '.join(sorted(call.absent))}), so the collector lists "
+                    "this read as a gap"
+                )
+            else:
                 self.problem(f"{where}: {code}")
             return None
         if not isinstance(answer, dict):
@@ -1049,11 +1140,13 @@ class Recorder:
 def unreplayable(
     entries: list[dict[str, Any]], scrubbed: list[dict[str, Any]], account: str
 ) -> list[str]:
-    """The calls whose arguments the scrubber changed, beyond the account id.
+    """The calls whose arguments the scrubber changed, beyond the account id, and those
+    whose answer it changed in a way a replay can tell (``answer_changes``).
 
     The collector derives each argument from an earlier answer, and the scrubber changes
     the answer and the argument alike: a value it withholds there is one the collector
     does not call with when the recording is replayed, so that call would be left over."""
+    keys = {(call.cli_service, call.cli_operation): call.key for call in CALLS.values()}
     found: list[str] = []
     for raw, kept in zip(entries, scrubbed):
         where = f"{raw['service']} {raw['operation']}"
@@ -1066,33 +1159,104 @@ def unreplayable(
                 f"{where}: the scrubber changed a value the call carries, so the recording "
                 "cannot replay it"
             )
-        if not _same_members(raw.get("response"), kept.get("response")):
-            found.append(
-                f"{where}: the scrubber withheld the name of a member or a map key of the "
-                "answer, so the recording cannot replay it as AWS gave it"
-            )
+        key = keys[(raw["service"], raw["operation"])]
+        found += [
+            f"{where}: {change}"
+            for change in answer_changes(key, raw.get("response"), kept.get("response"))
+        ]
     return found
 
 
-def _same_members(raw: Any, kept: Any) -> bool:
-    """Whether every object of a scrubbed answer has the members of the answer it came from.
+def model_path(key: tuple[str, str], path: str) -> str:
+    """``path`` as the model spells it, with every recursion (``RECURSIONS``) folded."""
+    folded = True
+    while folded:
+        folded = False
+        for point, first in RECURSIONS.get(key, {}).items():
+            if path == point or path.startswith((f"{point}.", f"{point}[", f"{point}{{")):
+                path, folded = first + path[len(point) :], True
+    return path
 
-    The scrubber withholds a member name it does not know, as it withholds any other text;
-    in an answer, that name is a member of botocore's model or a key of a map, such as the
-    name of an environment variable, and a recording without it is no longer the answer."""
+
+def _member(path: str, name: str) -> str:
+    return f"{path}.{name}" if path else name
+
+
+def _skeleton(key: tuple[str, str], value: Any, path: str = "") -> Any:
+    """The member names of an answer, without its values and without the keys of a map
+    whose keys may be scrubbed (``MapMember.kept`` false), whose values it lists sorted."""
+    if isinstance(value, dict):
+        rule = MAPS.get(key, {}).get(model_path(key, path))
+        if rule is not None and not rule.kept:
+            inner = [_skeleton(key, item, f"{path}{{}}") for item in value.values()]
+            return ["map", sorted(json.dumps(item, sort_keys=True) for item in inner)]
+        below = f"{path}{{}}" if rule is not None else None
+        return {
+            name: _skeleton(key, item, below if below is not None else _member(path, name))
+            for name, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_skeleton(key, item, f"{path}[]") for item in value]
+    return None
+
+
+def answer_changes(key: tuple[str, str], raw: Any, kept: Any, path: str = "") -> list[str]:
+    """What the scrubber changed of an answer that a replay can tell, by the path.
+
+    It withholds a member name it does not know, as it withholds any other text. A
+    member name is one of botocore's model, and an answer without it is no longer one
+    the model allows. A key of a map (``MAPS``) is data: the scrubber may change it, as
+    it changes a version id of a secret into a stand-in, unless the collector keeps the
+    keys of that map, or the key becomes shorter than the model allows."""
+    rule = MAPS.get(key, {}).get(model_path(key, path)) if isinstance(raw, dict) else None
+    if isinstance(raw, dict) and isinstance(kept, dict) and rule is not None:
+        if rule.kept and set(raw) != set(kept):
+            return [
+                f"the scrubber withheld a key of {path}, which the collector keeps, so "
+                "the recording cannot stand for the answer"
+            ]
+        if not rule.kept and any(len(name) < rule.key_min for name in kept):
+            return [
+                f"the scrubber made a key of {path} shorter than botocore's model allows, "
+                "so the recording cannot replay it"
+            ]
+        if not rule.kept:
+            if _skeleton(key, raw, path) == _skeleton(key, kept, path):
+                return []
+            return [
+                f"the scrubber withheld or replaced a member in a value of {path}, so the "
+                "recording cannot replay it"
+            ]
+        return [
+            change
+            for name in raw
+            for change in answer_changes(key, raw[name], kept[name], f"{path}{{}}")
+        ]
     if isinstance(raw, dict):
-        return (
-            isinstance(kept, dict)
-            and set(raw) == set(kept)
-            and all(_same_members(raw[key], kept[key]) for key in raw)
-        )
+        if not isinstance(kept, dict):
+            return [
+                f"the scrubber replaced {path or 'the answer'} with a text, so the recording "
+                "cannot replay it"
+            ]
+        if set(raw) != set(kept):
+            return [
+                f"the scrubber withheld the name of a member of {path or 'the answer'}, so "
+                "the recording cannot replay it"
+            ]
+        return [
+            change
+            for name in raw
+            for change in answer_changes(key, raw[name], kept[name], _member(path, name))
+        ]
     if isinstance(raw, list):
-        return (
-            isinstance(kept, list)
-            and len(raw) == len(kept)
-            and all(_same_members(a, b) for a, b in zip(raw, kept))
-        )
-    return True
+        if not isinstance(kept, list) or len(raw) != len(kept):
+            return [f"the scrubber changed the list {path}, so the recording cannot replay it"]
+        return [
+            change
+            for raw_item, kept_item in zip(raw, kept)
+            for change in answer_changes(key, raw_item, kept_item, f"{path}[]")
+        ]
+    return []
 
 
 def _refuse_an_earlier_recording(settings: guard.Settings) -> None:
@@ -1131,6 +1295,8 @@ def record(settings: guard.Settings, *, say: Say = guard.say) -> int:
         return clients[region]
 
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # The CLI prints what its own models hold; a replay names a member botocore lacks by it
+    cli_version = aws.cli_version() or "unknown"
     say(f"Recording the calls of threatcode agentcore snapshot about run {settings.run_id}.")
     recorder = Recorder(
         aws_in=aws_in,
@@ -1167,6 +1333,7 @@ def record(settings: guard.Settings, *, say: Say = guard.say) -> int:
                 "recorded_utc": stamp,
                 "region": settings.region,
                 "run_id": settings.run_id,
+                "aws_cli_version": cli_version,
                 "account": "the account id is replaced by 123456789012 in every file",
                 "files": [RECORDING_FILE, *sorted(beside)],
                 "calls": len(recorder.entries),

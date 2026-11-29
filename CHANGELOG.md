@@ -56,7 +56,8 @@
   The corpus has been run on 59 repositories, in two scans, and `docs/agentcore.md` holds the results.
 - **A proof lab kit for the AgentCore paths** (`lab/agentcore`): scripts, two stacks and a runbook that deploy a vulnerable and a fixed stack into an AWS account of your own and check each reported path from inside an agent runtime.
   The kit was written without being run, and no result of it is reported anywhere.
-  Its recorder makes exactly the calls of `threatcode agentcore snapshot` and writes them in the format of the collector's recorded test answers, and the runbook's recording step also runs the collector against the lab and compares the two.
+  Its recorder makes the calls of `threatcode agentcore snapshot`, in its order, for the run's own resources only, a listing of the account cut down to the run's entries, and writes them in the format of the collector's recorded test answers.
+  The runbook's recording step also runs the collector against the lab, replays the recording through it offline and compares the two, call by call, in outcome and in content.
 - **A permissions boundary is evaluated**: the IAM evaluator reads a role's boundary as one more set of statements that every request must pass.
   A boundary that allows a request for certain no longer caps it at conditional, and the evidence of the grant names the statement of the boundary that lets it through (`boundary` in the JSON, and in the description of the finding); one that only may allow it still caps it, and one that cannot allow it removes the identity grants, as before.
   On the fixture `permissions_boundary` the six memory and image paths of the CloudFormation forms are now definite.
@@ -132,6 +133,7 @@
   It now says that no threats at or above the level are shown, and how many findings the filter left out; the summary line says how many attack paths it left out.
 
 ### Fixed
+- **The collector reads IAM's answer for a managed policy that does not exist as absent**: `GetPolicy` and `GetPolicyVersion` took `NoSuchEntityException`, the name of the error in botocore's model, for the code of a policy that does not exist, while IAM sends `NoSuchEntity`, the code that shape gives, so such an answer was a failed read and made the snapshot incomplete; it is now absent, and the test that holds the absent codes to the models compares the codes AWS sends.
 - **A value of which a part was not collected is filed as not collected**: a policy value that mixed a part a read of the account did not return with a part unknown for another reason, such as the budget of the resolver, was filed as an opaque policy, a reason that places it outside the input, and the record of a permissions boundary that names a policy whose document was not collected, of the policy that stands for a role's policies that were not collected, and of the rest of a list of attached policies did not say that it was not collected.
   Such a value is now filed as not collected, with what was not collected, so the scan is incomplete and ends with exit code 3.
   A document that states what AWS refuses and of which a part was not collected no longer makes the role assembly raise an error.

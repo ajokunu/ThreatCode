@@ -4,7 +4,8 @@ Every AWS CLI operation the lab uses is listed here, as read-only or as
 changing. A script that only reads builds its ``Aws`` with
 ``allow_changes=False`` and then cannot start a changing operation at all; an
 operation that is in neither list cannot be started by anyone. The lists are
-also what the two operator policies in ``iam/`` are checked against.
+also what the two operator policies in ``iam/`` are checked against. The one
+other command is ``aws --version`` (``Aws.cli_version``), which asks AWS nothing.
 
 No command is ever given to a shell: arguments are lists, the profile and the
 Region are on every command line, and the environment comes from
@@ -131,6 +132,7 @@ DENIED_CODES: Final = frozenset(
 )
 
 DEFAULT_TIMEOUT_SECONDS: Final = 300
+_CLI_VERSION = re.compile(r"(?<![A-Za-z0-9])aws-cli/(?P<version>[0-9]{1,4}(?:\.[0-9]{1,6}){1,3})\b")
 
 
 class OperationNotAllowedError(Exception):
@@ -329,6 +331,28 @@ class Aws:
             raise CommandFailedError(
                 "aws", f"{service} {operation}", 0, "NotJson", "the answer is not JSON"
             ) from exc
+
+    def cli_version(self) -> str | None:
+        """The version of the AWS CLI, from ``aws --version``, which asks AWS nothing; None
+        when it does not say one. The recorder writes it beside a recording, because the
+        CLI prints the members of its own models, which may be newer than botocore's."""
+        require_tool("aws")
+        try:
+            finished = subprocess.run(
+                ["aws", "--version"],
+                env=guard.child_environment("aws"),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=60,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return None
+        # Version 2 writes it to standard output, version 1 to standard error
+        found = _CLI_VERSION.search(f"{finished.stdout}\n{finished.stderr}")
+        return found.group("version") if finished.returncode == 0 and found else None
 
     def run_or_none(self, service: str, operation: str, *arguments: str) -> Any:
         """Like ``run``, but a resource that does not exist answers None."""

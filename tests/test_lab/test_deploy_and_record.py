@@ -699,8 +699,12 @@ def test_the_recording_is_read_only_scrubbed_and_about_this_run_only(tools: Tool
     for identifying in fake_tools.IDENTIFYING:
         assert identifying not in done.stdout + done.stderr
 
-    # Only operations that read; and no secret value is ever asked for
-    for operation in tools.operations():
+    # Only operations that read, and the version of the CLI; no secret value is asked for
+    operations = tools.operations()
+    assert operations.count("aws --version") == 1
+    for operation in operations:
+        if operation == "aws --version":
+            continue
         verb = operation.split()[2]
         assert verb.startswith(("get-", "list-", "describe-")), operation
     assert "aws secretsmanager get-secret-value" not in tools.operations()
@@ -716,6 +720,7 @@ def test_the_recording_is_read_only_scrubbed_and_about_this_run_only(tools: Tool
     ]
     index = _read(target / "index.json")
     assert index["problems"] == []
+    assert index["aws_cli_version"] == fake_tools.CLI_VERSION
     assert index["files"] == [
         "account.json",
         "cloudformation.describe-stacks.json",
@@ -784,6 +789,24 @@ def test_a_recording_with_a_failed_call_says_so(tools: Tools) -> None:
     assert "PROBLEM: iam get-account-authorization-details: AccessDenied" in done.stdout
     index = _read(out_dir() / RUN_ID / "collector" / "index.json")
     assert "iam get-account-authorization-details: AccessDenied" in index["problems"]
+
+
+def test_the_error_format_of_the_cli_is_pinned_over_the_profile(tools: Tools) -> None:
+    """A profile with ``cli_error_format = json`` makes the AWS CLI write an error as a JSON
+    document, which holds no "An error occurred (Code)" line to read the code from; the
+    kit pins the format for every call, and the variable comes before the profile."""
+    tools.deploy("fixed")
+    tools.change(
+        fail={"iam get-account-authorization-details": "AccessDenied"},
+        profile_cli_error_format="json",
+    )
+    done = run_script(BIN / "record-collector.sh", *BASE_ARGUMENTS)
+    assert done.returncode == 1
+    assert "PROBLEM: iam get-account-authorization-details: AccessDenied" in done.stdout
+    assert "without an error code" not in done.stdout
+    for call in tools.calls():
+        assert "AWS_CLI_ERROR_FORMAT" in call["aws_variables"]
+    assert guard.child_environment("aws")["AWS_CLI_ERROR_FORMAT"] == "legacy"
 
 
 @pytest.mark.parametrize("dialect", ["cloudformation", "terraform"])

@@ -632,7 +632,9 @@ _SPECS: tuple[OperationSpec, ...] = (
         parameters={"PolicyArn": Arn(AWS_MANAGED_POLICY_ARN, owner="aws")},
         keep=_keep(("Policy.Arn", A.ARN), ("Policy.DefaultVersionId", A.ID)),
         reason="The default version of an AWS managed policy that is attached and not vendored.",
-        absent_codes=frozenset({"NoSuchEntityException"}),
+        # The code IAM sends is the ``code`` of the model's error shape, not its name
+        # (``NoSuchEntityException``): botocore's ClientError carries the code
+        absent_codes=frozenset({"NoSuchEntity"}),
     ),
     OperationSpec(
         service="iam",
@@ -648,7 +650,7 @@ _SPECS: tuple[OperationSpec, ...] = (
             ("PolicyVersion.Document", A.POLICY_DOCUMENT),
         ),
         reason="The document of an AWS managed policy, which AWS publishes.",
-        absent_codes=frozenset({"NoSuchEntityException"}),
+        absent_codes=frozenset({"NoSuchEntity"}),
     ),
     # --- AgentCore runtimes ----------------------------------------------
     _ac(

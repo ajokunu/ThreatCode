@@ -24,15 +24,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from labkit import collector, guard, naming, runner
+from labkit import collector, guard, naming, runner, scrub
 
-from tests.test_collector.botocore_support import require_botocore
+from tests.test_collector.botocore_support import REQUIRE_ENV, require_botocore
 from tests.test_collector.test_aws import (  # noqa: F401 - fixtures, used by name
     CLI_SERVICES,
     NOW,
     PROFILE,
     Stubs,
     assert_no_stub_error,
+    by_operation,
     calls_of,
     home,
     no_network,
@@ -246,22 +247,80 @@ def _record(
 
 
 def _replay(
-    monkeypatch: pytest.MonkeyPatch, out: Path, entries: list[Json]
+    monkeypatch: pytest.MonkeyPatch,
+    out: Path,
+    entries: list[Json],
+    *,
+    cli_version: str = recorder_world.CLI_VERSION,
 ) -> tuple[aws.Result, Stubs]:
-    require_botocore()
+    """The recording through the collector, with Stubber; a test may replay more than once.
+
+    A member of an answer that botocore's model does not hold, as an AWS CLI newer than
+    the botocore of the replay prints it, fails the replay with its name and both versions
+    (``unknown_members``), before Stubber would refuse it without naming it."""
+    botocore = require_botocore()
+    unknown = unknown_members(entries)
+    if unknown:
+        pytest.fail(
+            f"the recording holds members that botocore {botocore.__version__} does not "
+            f"model, as an AWS CLI newer than it prints them (the recording names AWS CLI "
+            f"{cli_version}): {'; '.join(unknown)}. Install a botocore at least as new as "
+            "that CLI into .venv and replay again; the recording itself is as AWS answered.",
+            pytrace=False,
+        )
+    original = aws._new_client
     stubs = Stubs(queues(entries))
     stubs.install(monkeypatch)
     out.mkdir(mode=0o700)
-    result = aws.take_snapshot(
-        profile=PROFILE,
-        region=recorder_world.REGION,
-        output=out / "snap.json",
-        allow_inside_git=False,
-        keep_account_ids=False,
-        say=lambda _: None,
-        now=NOW,
-    )
+    try:
+        result = aws.take_snapshot(
+            profile=PROFILE,
+            region=recorder_world.REGION,
+            output=out / "snap.json",
+            allow_inside_git=False,
+            keep_account_ids=False,
+            say=lambda _: None,
+            now=NOW,
+        )
+    finally:
+        monkeypatch.setattr(aws, "_new_client", original)
     return result, stubs
+
+
+def _unknown(shape: Any, value: Any, path: str) -> list[str]:
+    if shape is None:
+        return []
+    if shape.type_name == "structure" and isinstance(value, dict):
+        found: list[str] = []
+        for name, item in value.items():
+            where = f"{path}.{name}" if path else name
+            found += [where] if name not in shape.members else []
+            found += _unknown(shape.members.get(name), item, where)
+        return found
+    if shape.type_name == "list" and isinstance(value, list):
+        return [where for item in value for where in _unknown(shape.member, item, f"{path}[]")]
+    if shape.type_name == "map" and isinstance(value, dict):
+        return [
+            where for item in value.values() for where in _unknown(shape.value, item, f"{path}{{}}")
+        ]
+    return []
+
+
+def unknown_members(entries: list[Json]) -> list[str]:
+    """Each member of a recorded answer that botocore's model of its call does not hold:
+    the service, the operation and the path, once each. A key of a map is no member."""
+    from tests.test_collector.botocore_support import service_model
+    from tests.test_collector.test_aws import operation_of
+
+    found: dict[str, None] = {}
+    for entry in entries:
+        if "response" not in entry:
+            continue
+        model = service_model(CLI_SERVICES.get(entry["service"], entry["service"]))
+        output = model.operation_model(operation_of(model, entry["operation"])).output_shape
+        for path in _unknown(output, entry["response"], ""):
+            found[f"{entry['service']} {entry['operation']}: {path}"] = None
+    return list(found)
 
 
 def _written(target: Path) -> dict[str, str]:
@@ -373,6 +432,61 @@ def test_a_recording_of_the_lab_replays_through_the_collector_with_no_edit(
     assert lab_reads <= _made(result)
 
 
+AWKWARD_TEXTS = ("100%41off", "50%", "a+b", "a b", "caf\u00e9 \u65e5\u672c", "%25%2B%20")
+"""Texts that URL encoding changes: an escape, a percent sign, a plus, a space, text that
+is not ASCII, and escapes of the three."""
+
+
+def _awkward_document() -> Json:
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Sid": "Awkward",
+                "Effect": "Allow",
+                "Action": "s3:GetObject",
+                "Resource": [f"arn:aws:s3:::tc-aclab-r1a-data/{text}" for text in AWKWARD_TEXTS],
+                "Condition": {"StringLike": {"s3:prefix": list(AWKWARD_TEXTS)}},
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize("text", AWKWARD_TEXTS)
+def test_a_policy_document_is_encoded_as_iam_sends_it(text: str) -> None:
+    """botocore's own decoding of IAM's policy documents gives back the document."""
+    require_botocore()
+    from botocore.handlers import decode_quoted_jsondoc
+
+    document = {"Statement": [{"Resource": text, text: [text]}]}
+    encoded = collector._encoded_policy(document)
+    assert isinstance(encoded, str) and encoded.startswith("{")
+    assert decode_quoted_jsondoc(encoded) == document
+
+
+@pytest.mark.usefixtures("home")
+def test_a_policy_document_replays_as_it_was_printed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """End to end, before the scrubber: the inline policy of a role, as the AWS CLI printed
+    it, is the document the collector keeps when the recording is replayed."""
+    answers = recorder_world.lab_deployment()
+    (gaad,) = [
+        answer
+        for key, answer in answers.items()
+        if key[1] == "get-account-authorization-details" and len(key) == 5
+    ]
+    role = gaad["RoleDetailList"][0]
+    role["RolePolicyList"][0]["PolicyDocument"] = _awkward_document()
+    _recorder, entries = _raw(answers)
+    result, stubs = _replay(monkeypatch, tmp_path / "out", entries)
+    stubs.assert_done()
+    assert result.exit_code == aws.EXIT_COMPLETE, result.gaps
+    (details,) = by_operation(result.path, "GetAccountAuthorizationDetails")
+    kept = details["pages"][0]["data"]["RoleDetailList"][0]["RolePolicyList"][0]
+    assert kept["PolicyDocument"] == _awkward_document()
+
+
 def test_nothing_secret_identifying_or_of_others_reaches_a_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -430,6 +544,49 @@ def test_a_denied_call_is_recorded_and_makes_the_recording_fail(
     assert [e for e in entries if e["operation"] == "list-harnesses"][0]["error_code"] == (
         "AccessDeniedException"
     )
+
+
+@pytest.mark.parametrize("code", ["ValidationException", "PolicyNotFoundException"])
+@pytest.mark.usefixtures("home")
+def test_another_code_for_a_runtime_without_a_resource_policy_is_a_gap_and_a_problem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str
+) -> None:
+    """No lab run has seen which code AgentCore answers for a runtime or an endpoint that
+    has no resource policy; the collector reads ResourceNotFoundException so. Any other
+    code is a problem of the recording that names it, the recording holds it, and its
+    replay is incomplete with a gap per read: never a crash and never a pass."""
+    answers = recorder_world.lab_deployment()
+    asked = 0
+    for key in list(answers):
+        policy_of = ("bedrock-agentcore-control", "get-resource-policy")
+        if key[:2] == policy_of and ":runtime/" in key[3] and "error" in answers[key]:
+            answers[key] = {"error": code}
+            asked += 1
+    assert asked == 3
+    code_of_record, target, said, _fakes = _record(tmp_path, monkeypatch, answers)
+    assert code_of_record == guard.EXIT_FAILED
+    line = (
+        f"bedrock-agentcore-control get-resource-policy: {code}, which is not a code the "
+        "collector reads as the thing not existing (ResourceNotFoundException), so the "
+        "collector lists this read as a gap"
+    )
+    assert f"  PROBLEM: {line}" in said
+    index = json.loads((target / collector.INDEX_FILE).read_text())
+    assert index["problems"] == [line]
+    entries: list[Json] = json.loads((target / collector.RECORDING_FILE).read_text())
+    recorded = [
+        entry.get("error_code")
+        for entry in entries
+        if (entry["service"], entry["operation"])
+        == ("bedrock-agentcore-control", "get-resource-policy")
+        and "error_code" in entry
+    ]
+    assert recorded == [code, code, code]  # the policy of agent A's endpoint is read
+    result, stubs = _replay(monkeypatch, tmp_path / "out", entries)
+    stubs.assert_done()
+    assert_no_stub_error(result.path)
+    assert result.exit_code == aws.EXIT_INCOMPLETE
+    assert result.gaps == (f"bedrock-agentcore-control GetResourcePolicy: failed ({code})",) * 3
 
 
 def test_a_name_with_a_path_in_it_never_reaches_a_file(
@@ -506,7 +663,7 @@ def test_a_value_the_scrubber_changes_in_an_argument_is_a_problem(
     ]
 
 
-def test_a_member_name_the_scrubber_withholds_is_a_problem(
+def test_a_key_the_collector_keeps_that_the_scrubber_withholds_is_a_problem(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An environment variable whose name is no word of the kit: its key is withheld, the
@@ -519,9 +676,207 @@ def test_a_member_name_the_scrubber_withholds_is_a_problem(
     assert code == guard.EXIT_FAILED
     index = json.loads((target / collector.INDEX_FILE).read_text())
     assert index["problems"] == [
-        "bedrock-agentcore-control get-agent-runtime: the scrubber withheld the name of a "
-        "member or a map key of the answer, so the recording cannot replay it as AWS gave it"
+        "bedrock-agentcore-control get-agent-runtime: the scrubber withheld a key of "
+        "environmentVariables, which the collector keeps, so the recording cannot stand for "
+        "the answer"
     ]
+
+
+def test_a_member_name_the_scrubber_withholds_is_a_problem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A member that is no word of the kit, as a newer model may add: its name is withheld,
+    and an answer without it is not one the model allows."""
+    answers = recorder_world.lab_deployment()
+    answers[("bedrock-agentcore-control", "get-memory", "--memory-id", recorder_world.MEMORY)][
+        "memory"
+    ]["qxZzvSetting"] = "on"
+    code, target, said, _fakes = _record(tmp_path, monkeypatch, answers)
+    assert code == guard.EXIT_FAILED
+    index = json.loads((target / collector.INDEX_FILE).read_text())
+    assert index["problems"] == [
+        "bedrock-agentcore-control get-memory: the scrubber withheld the name of a member of "
+        "memory, so the recording cannot replay it"
+    ]
+
+
+def test_the_version_ids_of_a_secret_are_data_the_scrubber_may_replace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The deploy stores the marker text in both secrets, so ListSecrets lists a version of
+    each, keyed by its id (review V7b, 1): the scrubber writes a stand-in for the id, and
+    that is no problem, since the collector drops the map and botocore takes the stand-in."""
+    code, target, said, _fakes = _record(tmp_path, monkeypatch, recorder_world.lab_deployment())
+    assert code == guard.EXIT_OK, said
+    entries: list[Json] = json.loads((target / collector.RECORDING_FILE).read_text())
+    (listed,) = [entry for entry in entries if entry["operation"] == "list-secrets"]
+    versions = [secret["SecretVersionsToStages"] for secret in listed["response"]["SecretList"]]
+    assert versions == [
+        {"00000000-0000-4000-8000-aaaa00000001": ["AWSCURRENT"]},
+        {"00000000-0000-4000-8000-aaaa00000002": ["AWSCURRENT", "AWSPENDING"]},
+    ]
+    for planted in (recorder_world.VERSION_A, recorder_world.VERSION_B):
+        assert planted not in (target / collector.RECORDING_FILE).read_text()
+
+
+def _gateway_target(answers: dict[tuple[str, ...], Any]) -> Json:
+    key = (
+        "bedrock-agentcore-control",
+        "get-gateway-target",
+        "--gateway-identifier",
+        recorder_world.GATEWAY,
+        "--target-id",
+        recorder_world.TARGET,
+    )
+    target: Json = answers[key]
+    return target
+
+
+def _schema(target: Json) -> Json:
+    schema: Json = target["targetConfiguration"]["mcp"]["lambda"]["toolSchema"]["inlinePayload"][0][
+        "inputSchema"
+    ]
+    return schema
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        # Keys of a map the collector drops, at any depth of a schema: no problem
+        (lambda schema: schema.update(properties={"qxOddName": {"type": "string"}}), None),
+        (
+            lambda schema: schema.update(
+                properties={
+                    "qxOuter": {
+                        "type": "object",
+                        "properties": {"qxInner": {"type": "string"}},
+                        "items": {"type": "object", "properties": {"qxDeep": {"type": "string"}}},
+                    }
+                }
+            ),
+            None,
+        ),
+        # A member name in a value of such a map is still a member name
+        (
+            lambda schema: schema.update(properties={"qxOddName": {"qxZzvMember": "string"}}),
+            "the scrubber withheld or replaced a member in a value of "
+            "targetConfiguration.mcp.lambda.toolSchema.inlinePayload[].inputSchema.properties",
+        ),
+    ],
+    ids=["a key", "a key in a schema of a schema", "a member in a value"],
+)
+def test_a_map_of_a_schema_is_read_at_every_depth(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[Json], None],
+    problem: str | None,
+) -> None:
+    answers = recorder_world.deployment()
+    change(_schema(_gateway_target(answers)))
+    _recorder, entries = _raw(answers)
+    (raw,) = [entry for entry in entries if entry["operation"] == "get-gateway-target"]
+    scrubber = scrub.Scrubber(account=recorder_world.ACCOUNT, mode=scrub.FIXTURE)
+    kept = json.loads(scrubber.render(raw))
+    found = collector.answer_changes(
+        ("bedrock-agentcore-control", "GetGatewayTarget"), raw["response"], kept["response"]
+    )
+    assert found == ([f"{problem}, so the recording cannot replay it"] if problem else [])
+    assert "qxOddName" not in json.dumps(kept) and "qxDeep" not in json.dumps(kept)
+
+
+def test_a_structure_the_scrubber_redacts_whole_is_a_problem() -> None:
+    """The authorization data of a gateway target is a structure under a name the scrubber
+    reads as a credential's: it writes a text in its place, which no model allows there."""
+    answers = recorder_world.deployment()
+    _gateway_target(answers)["authorizationData"] = {
+        "oauth2": {"authorizationUrl": "https://example.invalid/authorize", "userId": "u"}
+    }
+    _recorder, entries = _raw(answers)
+    (raw,) = [entry for entry in entries if entry["operation"] == "get-gateway-target"]
+    scrubber = scrub.Scrubber(account=recorder_world.ACCOUNT, mode=scrub.FIXTURE)
+    kept = json.loads(scrubber.render(raw))
+    assert kept["response"]["authorizationData"] == scrub.REDACTED
+    assert collector.answer_changes(
+        ("bedrock-agentcore-control", "GetGatewayTarget"), raw["response"], kept["response"]
+    ) == ["the scrubber replaced authorizationData with a text, so the recording cannot replay it"]
+
+
+def test_a_key_the_scrubber_makes_shorter_than_the_model_allows_is_a_problem() -> None:
+    """A version id that is no UUID, as a ClientRequestToken of 32 to 64 characters may
+    make it: the scrubber withholds it, and the stand-in is shorter than botocore allows."""
+    answers = recorder_world.lab_deployment()
+    listed = answers[("secretsmanager", "list-secrets")]
+    listed["SecretList"][0]["SecretVersionsToStages"] = {"qx" * 20: ["AWSCURRENT"]}
+    recorder, entries = _raw(answers)
+    scrubber = scrub.Scrubber(account=recorder_world.ACCOUNT, mode=scrub.FIXTURE)
+    assert collector.unreplayable(
+        entries, json.loads(scrubber.render(entries)), recorder.account
+    ) == [
+        "secretsmanager list-secrets: the scrubber made a key of "
+        "SecretList[].SecretVersionsToStages shorter than botocore's model allows, so the "
+        "recording cannot replay it"
+    ]
+
+
+def _maps_of(
+    shape: Any, path: str, first: dict[str, str], found: Json, key: tuple[str, str]
+) -> None:
+    """Every map of an output shape by its path, and where a shape holds itself again."""
+    if shape is None:
+        return
+    if shape.name in first:
+        found["recursions"].setdefault(key, {})[path] = first[shape.name]
+        return
+    first = {**first, shape.name: path}
+    if shape.type_name == "structure":
+        for name, member in shape.members.items():
+            _maps_of(member, f"{path}.{name}" if path else name, first, found, key)
+    elif shape.type_name == "list":
+        _maps_of(shape.member, f"{path}[]", first, found, key)
+    elif shape.type_name == "map":
+        found["maps"].setdefault(key, {})[path] = shape.key.metadata.get("min", 0)
+        _maps_of(shape.value, f"{path}{{}}", first, found, key)
+
+
+def test_the_maps_of_the_answers_are_those_of_botocore_s_models() -> None:
+    """Every map member of every answer of ``CALLS``, the follow-ups among them, with the
+    shortest key the model allows; the maps whose keys the collector keeps are its
+    environment maps."""
+    require_botocore()
+    from tests.test_collector.botocore_support import service_model
+
+    found: Json = {"maps": {}, "recursions": {}}
+    follow_ups = {
+        (r[0], r[1])
+        for paths in collector.FOLLOW_UPS.values()
+        for reads in paths.values()
+        for r in reads
+    }
+    assert follow_ups <= set(collector.CALLS)
+    for key in collector.CALLS:
+        output = service_model(key[0]).operation_model(key[1]).output_shape
+        _maps_of(output, "", {}, found, key)
+    assert {
+        key: {path: rule.key_min for path, rule in maps.items()}
+        for key, maps in collector.MAPS.items()
+    } == found["maps"]
+    assert {key: dict(points) for key, points in collector.RECURSIONS.items()} == found[
+        "recursions"
+    ]
+    environments = {
+        (key, path)
+        for key, spec in ALLOWLIST.items()
+        for path, leaf in allowlist.leaf_paths(spec.tree)
+        if leaf.kind is allowlist.LeafKind.ENVIRONMENT
+    }
+    kept = {
+        (key, path)
+        for key, maps in collector.MAPS.items()
+        for path, rule in maps.items()
+        if rule.kept
+    }
+    assert kept == environments
+    assert len(found["maps"]) == 6 and sum(len(maps) for maps in found["maps"].values()) == 22
 
 
 def _output_members(shape: Any, seen: frozenset[str] = frozenset()) -> set[str]:
@@ -756,25 +1111,191 @@ RECORDED_RUN = "THREATCODE_LAB_RECORDING"
 """The ``collector`` directory of a run, holding ``account.json`` and ``index.json`` from
 ``bin/record-collector.sh`` and ``snapshot.json`` from ``threatcode agentcore snapshot``."""
 
+NOT_COMPARED: dict[str, str] = {
+    "source": (
+        "when, with which versions and of which account each snapshot was taken: the live "
+        "one is the collector's own run, the other a replay of the recording; that the "
+        "collector which ran live is the code of the replay is checked on its own"
+    ),
+    "the calls that name no resource of the run": (
+        "the recorder asks only about the run's resources, and the collector reads the whole "
+        "account; every live call that names one is compared"
+    ),
+    "the entries of an account-wide listing that are not the run's": (
+        "the recorder keeps only the run's entries (OWNED_BY, and Recorder._cut_iam for "
+        "IAM), and the same cut is made of the live listing before the two are compared"
+    ),
+    "the pages of a paged call, and the order of the entries of a listing": (
+        "the AWS CLI joins the pages of a listing into one answer, while the collector reads "
+        "pages of its own size, so the entries of the pages are compared as one set"
+    ),
+    "which account an account id names": (
+        "the collector numbers the account ids it replaces in the order it meets them, over "
+        "the whole account live and over the run's calls on replay, so both sides write "
+        "every account id as <account>"
+    ),
+    "a text the scrubber withholds": (
+        "the recording holds <withheld> where the scrubber withheld a text, and the live "
+        "snapshot gets the same scrubbing before it is compared, so a difference in such a "
+        "text cannot be seen"
+    ),
+}
+"""What the comparison of a recorded run with the live snapshot leaves out, and why. It
+compares the rest: for each call of the replay, the outcome and every kept value and
+every withheld path, after the scrubber of the recorder (in its transcript form, which
+writes no numbered stand-in) has scrubbed both sides."""
 
-def _outcomes(path: Path, account: str) -> dict[str, tuple[str, str]]:
-    """Each call of a snapshot, its account id written as ``ACCOUNT``, with its outcome."""
-    snapshot = json.loads(path.read_text(encoding="utf-8"))
-    replaced = snapshot["source"]["account"]
-    found: dict[str, tuple[str, str]] = {}
-    for call in snapshot["calls"]:
-        result = call["result"]
-        key = json.dumps(
-            [call["service"], call["operation"], call["parameters"]], sort_keys=True
-        ).replace(replaced, account)
-        found[key] = (result["outcome"], result.get("code") or result.get("reason") or "")
+_WITHHELD_BY_THE_COLLECTOR = "withheld_by_the_collector"
+
+
+def _with_withheld(page: Json) -> Any:
+    """The kept data of a page, with a marker at every path the collector withheld."""
+    data = copy.deepcopy(page["data"])
+    for path in page.get("withheld", []):
+        steps = re.findall(r"[^.\[\]]+|\[[0-9]+\]", path)
+        level: Any = data
+        for step in steps[:-1]:
+            level = level[int(step[1:-1])] if step.startswith("[") else level.setdefault(step, {})
+        last = steps[-1]
+        if last.startswith("["):
+            level[int(last[1:-1])] = _WITHHELD_BY_THE_COLLECTOR
+        else:
+            level[last] = _WITHHELD_BY_THE_COLLECTOR
+    return data
+
+
+def _call_key(call: Json, account: str) -> str:
+    return json.dumps(
+        [call["service"], call["operation"], call["parameters"]], sort_keys=True
+    ).replace(account, "ACCOUNT")
+
+
+def _what_it_says(call: Json, recorder: collector.Recorder) -> Json:
+    """The outcome of a call and everything its pages keep, as one answer cut to the run."""
+    result = call["result"]
+    said: Json = {key: value for key, value in result.items() if key != "pages"}
+    pages = [_with_withheld(page) for page in result.get("pages", [])]
+    key = (call["service"], call["operation"])
+    lab_call = collector.CALLS[key]
+    if lab_call.paging is not None:
+        joined: Json = {}
+        for page in pages:
+            for name, value in page.items():
+                joined.setdefault(name, []).extend(value if isinstance(value, list) else [value])
+        cut = recorder._cut(lab_call, joined)
+        said["entries"] = {
+            name: sorted(json.dumps(entry, sort_keys=True) for entry in entries)
+            for name, entries in cut.items()
+        }
+    else:
+        said["pages"] = pages
+    return said
+
+
+def recorded_run_differences(live: Json, replayed: Json, index: Json) -> list[str]:
+    """What the replay of a recording and the live snapshot say differently about the
+    run's resources (``NOT_COMPARED`` says what is left out)."""
+    run = index["run_id"]
+    recorder = collector.Recorder(
+        aws_in=lambda region: None,  # type: ignore[arg-type,return-value]
+        names=naming.Names(run),
+        region=index["region"],
+        partition=replayed["source"]["partition"],
+        account="",
+        say=lambda _: None,
+    )
+    scrubber = scrub.Scrubber(mode=scrub.TRANSCRIPT, known=(run, index["region"]))
+    seen = {_call_key(call, live["source"]["account"]): call for call in live["calls"]}
+    versions = (
+        f"recorded with AWS CLI {index.get('aws_cli_version', 'unknown')}, replayed with "
+        f"botocore {replayed['source']['botocore_version']}, live with botocore "
+        f"{live['source']['botocore_version']}"
+    )
+    found: list[str] = []
+    asked: set[str] = set()
+    for call in replayed["calls"]:
+        key = _call_key(call, replayed["source"]["account"])
+        asked.add(key)
+        where = f"{call['service']} {call['operation']} {json.dumps(call['parameters'])}"
+        if key not in seen:
+            found.append(f"{where}: on replay, and not made live")
+            continue
+        replay_says = scrubber.data(_what_it_says(call, recorder))
+        live_says = scrubber.data(_what_it_says(seen[key], recorder))
+        if replay_says != live_says:
+            found.append(
+                f"{where}: the replay says {json.dumps(replay_says, sort_keys=True)}, the "
+                f"live snapshot {json.dumps(live_says, sort_keys=True)} ({versions})"
+            )
+    for key, call in seen.items():
+        if key not in asked and (f"tc_aclab_{run}_" in key or f"tc-aclab-{run}-" in key):
+            found.append(f"{call['service']} {call['operation']}: made live, not recorded")
     return found
 
 
-def _listed_names(path: Path, run: str) -> set[str]:
-    """Every name, id and ARN of the run that a page of a snapshot holds."""
-    text = path.read_text(encoding="utf-8")
-    return set(re.findall(rf"(?:tc_aclab_{run}_|tc-aclab-{run}-)[A-Za-z0-9_-]+", text))
+def unexpected_gaps(live_path: Path, run: str) -> list[str]:
+    """The gaps of the live snapshot that a run of the lab is not expected to have, each as
+    ``threatcode agentcore snapshot`` printed it.
+
+    Expected are denials, and only of reads about what is not the run's: the lab identity
+    reads the lab's names only, so an AWS managed policy that a role outside the lab
+    attaches and ThreatCode does not ship (``iam GetPolicy: denied (AccessDenied)``), or
+    the policy of a bucket, a table, a secret or a repository that is not the lab's, is
+    denied. A gap of any other kind, or a denial of a read about the run, is unexpected."""
+    from threatcode.agentcore.collector.snapshot import Absent, Denied, Ok, load_snapshot
+
+    snapshot = load_snapshot(live_path.read_bytes())
+    found: list[str] = []
+    for call in snapshot.calls:
+        names_the_run = any(
+            f"tc_aclab_{run}_" in text or f"tc-aclab-{run}-" in text
+            for text in map(str, call.parameters.values())
+        )
+        if not isinstance(call.result, (Ok, Absent)) and (
+            not isinstance(call.result, Denied) or names_the_run
+        ):
+            found.append(aws._gap_line(call))
+        if call.needed_withheld:
+            found.append(aws._withheld_line(call))
+        if call.missing_required:
+            found.append(aws._left_out_line(call))
+    return found
+
+
+def check_recorded_run(
+    directory: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> list[str]:
+    """RUNBOOK step 4 on the files of one run: what fails, as lines; none is the pass."""
+    index = json.loads((directory / collector.INDEX_FILE).read_text(encoding="utf-8"))
+    failures = [f"the recorder: {problem}" for problem in index["problems"]]
+    entries: list[Json] = json.loads((directory / collector.RECORDING_FILE).read_text())
+    live_path = directory / "snapshot.json"
+    live = json.loads(live_path.read_text(encoding="utf-8"))
+    from tests.test_collector import test_aws
+    from threatcode import __version__
+
+    # The collector that ran live is the code this replay tests
+    if live["source"]["threatcode_version"] != __version__:
+        failures.append(
+            f"the live snapshot was taken by ThreatCode {live['source']['threatcode_version']}"
+            f", and this is {__version__}"
+        )
+    # The Region of the run is the one the stubbed clients are made in
+    monkeypatch.setattr(recorder_world, "REGION", index["region"])
+    monkeypatch.setattr(test_aws, "REGION", index["region"])
+    result, stubs = _replay(
+        monkeypatch,
+        tmp_path / "replay",
+        entries,
+        cli_version=index.get("aws_cli_version", "unknown"),
+    )
+    stubs.assert_done()
+    assert_no_stub_error(result.path)
+    failures += [f"the replay: {gap}" for gap in result.gaps]
+    replayed = json.loads(result.path.read_text(encoding="utf-8"))
+    failures += recorded_run_differences(live, replayed, index)
+    failures += [f"the live snapshot: {gap}" for gap in unexpected_gaps(live_path, index["run_id"])]
+    return failures
 
 
 @pytest.mark.skipif(
@@ -784,38 +1305,229 @@ def _listed_names(path: Path, run: str) -> set[str]:
 def test_a_recorded_run_replays_to_what_the_collector_saw_live(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The pass of RUNBOOK step 4: the recording replays with no edit, and to the calls and
-    outcomes the collector got from AWS for the run's resources."""
-    directory = Path(os.environ[RECORDED_RUN]).expanduser()
-    index = json.loads((directory / collector.INDEX_FILE).read_text(encoding="utf-8"))
-    assert index["problems"] == [], index["problems"]
-    entries: list[Json] = json.loads((directory / collector.RECORDING_FILE).read_text())
-    live = directory / "snapshot.json"
-    from tests.test_collector import test_aws
+    """The pass of RUNBOOK step 4: the recording replays complete with no edit, to what the
+    collector got from AWS about the run's resources, and the live snapshot has no gap a
+    run of the lab is not expected to have. It fails, and never skips, without botocore."""
+    monkeypatch.setenv(REQUIRE_ENV, "1")
+    failures = check_recorded_run(
+        Path(os.environ[RECORDED_RUN]).expanduser(), tmp_path, monkeypatch
+    )
+    assert failures == [], "\n".join(failures)
 
-    # The Region of the run is the one the stubbed clients are made in
-    monkeypatch.setattr(recorder_world, "REGION", index["region"])
-    monkeypatch.setattr(test_aws, "REGION", index["region"])
-    result, stubs = _replay(monkeypatch, tmp_path / "out", entries)
-    stubs.assert_done()
-    assert_no_stub_error(result.path)
-    assert result.exit_code == aws.EXIT_COMPLETE, result.gaps
-    # The collector that ran live is the code this replay tested
+
+def test_the_check_of_step_4_fails_without_botocore(tmp_path: Path) -> None:
+    """RUNBOOK step 4 runs the check with ``THREATCODE_LAB_RECORDING`` set; where botocore
+    is missing, a skip would end pytest with exit code 0, which reads as a pass."""
+    import subprocess
+    import sys
+
     from threatcode import __version__
 
-    assert json.loads(live.read_text())["source"]["threatcode_version"] == __version__
-    replayed = _outcomes(result.path, "ACCOUNT")
-    seen = _outcomes(live, "ACCOUNT")
-    run = index["run_id"]
-    # Every call of the replay was made live, with the same outcome
-    for key, outcome in replayed.items():
-        assert seen.get(key) == outcome, key
-    # Every live call that names a resource of the run is in the recording
-    for key, outcome in seen.items():
-        if f"tc_aclab_{run}_" in key or f"tc-aclab-{run}-" in key:
-            assert replayed.get(key) == outcome, key
-    # And the run's resources the collector saw live are the ones recorded
-    assert _listed_names(result.path, run) == _listed_names(live, run)
+    plugins = tmp_path / "plugins"
+    plugins.mkdir()
+    (plugins / "lab_without_botocore.py").write_text(
+        'import sys\nsys.modules["botocore"] = None\nsys.modules["boto3"] = None\n'
+    )
+    run = tmp_path / "collector"
+    run.mkdir()
+    (run / collector.INDEX_FILE).write_text(
+        json.dumps({"problems": [], "region": recorder_world.REGION, "run_id": "r1a"})
+    )
+    (run / collector.RECORDING_FILE).write_text("[]")
+    (run / "snapshot.json").write_text(json.dumps({"source": {"threatcode_version": __version__}}))
+    environment = {
+        key: value for key, value in os.environ.items() if key not in (REQUIRE_ENV, "PYTHONPATH")
+    }
+    environment.update(PYTHONPATH=str(plugins), **{RECORDED_RUN: str(run)})
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "-p",
+            "lab_without_botocore",
+            f"{Path(__file__)}::test_a_recorded_run_replays_to_what_the_collector_saw_live",
+        ],
+        cwd=LAB_DIR.parents[1],
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "1 failed" in done.stdout and "skipped" not in done.stdout
+    assert "botocore is not installed" in done.stdout
+
+
+class _WholeAccount(collector.Recorder):
+    """The collector's calls in its order (the recorder's, which the tests above hold to
+    it), about the whole account: no listing is cut to the run."""
+
+    def _cut(self, call: collector.Call, answer: Json) -> Json:
+        assert call.paging is not None
+        return {name: answer[name] for name in call.paging.lists if name in answer}
+
+
+def _live_snapshot(
+    world: dict[tuple[str, ...], Any], out: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """What ``threatcode agentcore snapshot`` writes for a deployment, as the lab identity:
+    every read the deployment does not answer is denied, as the lab identity's reads of
+    what is not the lab's are."""
+    fakes: dict[str, FakeAws] = {}
+    recorder = _WholeAccount(
+        aws_in=lambda region: fakes.setdefault(
+            region, FakeAws(region, world, otherwise="AccessDeniedException")
+        ),
+        names=naming.Names(recorder_world.RUN),
+        region=recorder_world.REGION,
+        partition="aws",
+        account=recorder_world.ACCOUNT,
+        say=lambda _: None,
+    )
+    recorder.collect(guard.caller_from_answer(world[("sts", "get-caller-identity")]))
+    result, stubs = _replay(monkeypatch, out, json.loads(json.dumps(recorder.entries)))
+    stubs.assert_done()
+    return result.path
+
+
+def _lab_with_neighbours() -> dict[tuple[str, ...], Any]:
+    """What the lab makes, beside another run and a role outside the lab that attaches an
+    AWS managed policy ThreatCode does not ship, which the lab identity may not read."""
+    world = recorder_world.lab_deployment()
+    page_2 = (
+        "iam",
+        "get-account-authorization-details",
+        "--filter",
+        "Role",
+        "LocalManagedPolicy",
+        "--marker",
+        "page-2-marker",
+    )
+    world[page_2]["RoleDetailList"][0]["AttachedManagedPolicies"] = [
+        {"PolicyName": "ThreatCodeFixtureNotVendored", "PolicyArn": recorder_world.NOT_VENDORED_ARN}
+    ]
+    for key in list(world):
+        if key[:2] in {("iam", "get-policy"), ("iam", "get-policy-version")}:
+            del world[key]
+    return world
+
+
+def _recorded_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    live_world: dict[tuple[str, ...], Any] | None = None,
+) -> Path:
+    """A run's collector directory: the recording of the lab, and the live snapshot."""
+    world = _lab_with_neighbours()
+    code, target, said, _fakes = _record(tmp_path, monkeypatch, world)
+    assert code == guard.EXIT_OK, said
+    live = _live_snapshot(live_world or world, tmp_path / "live", monkeypatch)
+    (target / "snapshot.json").write_bytes(live.read_bytes())
+    return target
+
+
+@pytest.mark.usefixtures("home")
+def test_a_recording_of_the_lab_beside_its_live_snapshot_passes_step_4(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = _recorded_run(tmp_path, monkeypatch)
+    live = json.loads((target / "snapshot.json").read_text())
+    # The live snapshot read the whole account, with the denials the lab identity gets
+    outcomes = {(c["operation"], c["result"]["outcome"]) for c in live["calls"]}
+    assert ("GetPolicy", "denied") in outcomes and ("GetMemory", "denied") in outcomes
+    assert check_recorded_run(target, tmp_path, monkeypatch) == []
+
+
+@pytest.mark.usefixtures("home")
+def test_a_recording_that_says_another_thing_than_aws_said_live_fails_step_4(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The divergence review V7b made: the recording's inline policy says DeleteMemory where
+    the live snapshot says GetMemory. Outcomes and names agree; the content does not."""
+    target = _recorded_run(tmp_path, monkeypatch)
+    entries: list[Json] = json.loads((target / collector.RECORDING_FILE).read_text())
+    for entry in entries:
+        if entry["operation"] == "get-account-authorization-details":
+            role = entry["response"]["RoleDetailList"][0]
+            document = json.loads(role["RolePolicyList"][0]["PolicyDocument"])
+            document["Statement"][0]["Action"] = "bedrock-agentcore:DeleteMemory"
+            role["RolePolicyList"][0]["PolicyDocument"] = json.dumps(document)
+    (target / collector.RECORDING_FILE).write_text(json.dumps(entries))
+    failures = check_recorded_run(target, tmp_path, monkeypatch)
+    assert len(failures) == 1, failures
+    assert failures[0].startswith("iam GetAccountAuthorizationDetails ")
+    assert "DeleteMemory" in failures[0] and "GetMemory" in failures[0]
+
+
+@pytest.mark.parametrize(
+    ("change", "gap"),
+    [
+        (
+            # A read about the run that the lab identity may make, denied live
+            lambda world: world.pop(
+                ("bedrock-agentcore-control", "get-memory", "--memory-id", recorder_world.MEMORY)
+            ),
+            "bedrock-agentcore-control GetMemory: denied (AccessDeniedException)",
+        ),
+        (
+            # A gap that is no denial, about what is not the run's
+            lambda world: world.update(
+                {
+                    (
+                        "bedrock-agentcore-control",
+                        "list-agent-runtime-endpoints",
+                        "--agent-runtime-id",
+                        f"{recorder_world.OTHER}agent_a-RtZ0000000",
+                    ): {"error": "ThrottlingException"}
+                }
+            ),
+            "bedrock-agentcore-control ListAgentRuntimeEndpoints: throttled (ThrottlingException)",
+        ),
+    ],
+    ids=["a denial of a read about the run", "a throttled read of another run"],
+)
+@pytest.mark.usefixtures("home")
+def test_a_gap_a_run_of_the_lab_is_not_expected_to_have_fails_step_4(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[dict[tuple[str, ...], Any]], None],
+    gap: str,
+) -> None:
+    """RUNBOOK step 4 expects of the live snapshot denials of reads about what is not the
+    run's, and no other gap; a gap line names no resource, so the snapshot is read."""
+    live_world = _lab_with_neighbours()
+    change(live_world)
+    target = _recorded_run(tmp_path, monkeypatch, live_world)
+    failures = check_recorded_run(target, tmp_path, monkeypatch)
+    assert f"the live snapshot: {gap}" in failures
+
+
+@pytest.mark.usefixtures("home")
+def test_a_member_botocore_does_not_model_is_named_with_both_versions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An AWS CLI newer than the botocore of the replay prints members botocore does not
+    know; Stubber would refuse the answer without naming the member (review V7b)."""
+    botocore = require_botocore()
+    _recorder, entries = _raw(recorder_world.lab_deployment())
+    for entry in entries:
+        if entry["operation"] == "get-memory":
+            entry["response"]["memory"]["newerCliMember"] = {"enabled": True}
+        if entry["operation"] == "list-secrets":
+            # A key of a map is data, never a member
+            entry["response"]["SecretList"][0]["SecretVersionsToStages"]["qx-any-key"] = []
+    with pytest.raises(pytest.fail.Exception) as failed:
+        _replay(monkeypatch, tmp_path / "out", entries, cli_version="2.99.0")
+    message = str(failed.value)
+    assert "bedrock-agentcore-control get-memory: memory.newerCliMember" in message
+    assert "qx-any-key" not in message
+    assert f"botocore {botocore.__version__}" in message and "AWS CLI 2.99.0" in message
+    assert not (tmp_path / "out").exists()
 
 
 @pytest.mark.parametrize("name", collector.FILES)
@@ -865,6 +1577,82 @@ _STATE: Json = {
 }
 """The state of a run with Terraform, with secret values planted where a state can hold
 them, and the account id."""
+
+
+def test_a_state_that_is_a_symbolic_link_is_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The state of the run is read only where Terraform writes it, never through a link to
+    another file, which could be any file of the machine (review V7b, R14)."""
+    elsewhere = tmp_path / "elsewhere.json"
+    elsewhere.write_text(json.dumps({"resources": [{"note": recorder_world.CANARIES[0]}]}))
+    run_dir = tmp_path / "runs" / recorder_world.RUN
+    (run_dir / "terraform").mkdir(parents=True)
+    (run_dir / "terraform" / "terraform.tfstate").symlink_to(elsewhere)
+    answers = recorder_world.lab_deployment()
+    answers[recorder_world.STACK_CALL] = recorder_world.NO_STACK
+    code, target, said, _fakes = _record(tmp_path, monkeypatch, answers)
+    assert code == guard.EXIT_FAILED
+    index = json.loads((target / collector.INDEX_FILE).read_text())
+    assert index["problems"] == [
+        "the Terraform state of the run is a symbolic link; it was not read"
+    ]
+    assert index["files"] == [collector.RECORDING_FILE]
+    assert not (target / collector.STATE_FILE).exists()
+    for text in _written(target).values():
+        assert recorder_world.CANARIES[0] not in text
+
+
+def test_a_read_asked_for_twice_is_made_and_recorded_once() -> None:
+    """The collector makes each read once (``snapshot.record_key``), so the recorder does
+    too, and hands back the answer it recorded (review V7b, R19)."""
+    fake = FakeAws(recorder_world.REGION, recorder_world.lab_deployment())
+    recorder = collector.Recorder(
+        aws_in=lambda region: fake,
+        names=naming.Names(recorder_world.RUN),
+        region=recorder_world.REGION,
+        partition="aws",
+        account=recorder_world.ACCOUNT,
+        say=lambda _: None,
+    )
+    memory = ("bedrock-agentcore-control", "GetMemory")
+    first = recorder.ask(memory, memoryId=recorder_world.MEMORY)
+    again = recorder.ask(memory, memoryId=recorder_world.MEMORY)
+    assert first is again and first is not None
+    assert len(recorder.entries) == 1
+    assert [call[1] for call in fake.calls] == ["get-memory"]
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        ("444455556666", recorder_world.REGION, "another_account"),
+        (recorder_world.ACCOUNT, recorder_world.ELSEWHERE, "another_region"),
+    ],
+    ids=["another account", "another Region"],
+)
+@pytest.mark.usefixtures("home")
+def test_a_function_of_another_account_or_region_is_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: tuple[str, str, str]
+) -> None:
+    """A gateway target may name a Lambda function by any ARN; the collector reads one
+    account and one Region and records the call as not made, and so does the recorder,
+    whatever the name of the function (review V7b, R11). The lab makes no gateway."""
+    account, region, reason = where
+    function = f"arn:aws:lambda:{region}:{account}:function:{recorder_world.P}tool"
+    answers = recorder_world.deployment()
+    target = _gateway_target(answers)
+    target["targetConfiguration"]["mcp"]["lambda"]["lambdaArn"] = function
+    answers.pop(
+        ("lambda", "get-function-configuration", "--function-name", recorder_world.FUNCTION)
+    )
+    recorder, entries = _raw(answers)
+    assert "get-function-configuration" not in {entry["operation"] for entry in entries}
+    assert recorder.problems == []
+    result, stubs = _replay(monkeypatch, tmp_path / "out", entries)
+    stubs.assert_done()
+    assert_no_stub_error(result.path)
+    assert result.gaps == (f"lambda GetFunctionConfiguration: not_made ({reason})",)
 
 
 def test_a_terraform_run_keeps_its_state_scrubbed_beside_the_recording(
@@ -932,15 +1720,52 @@ def test_the_runbook_s_snapshot_command_is_one_the_cli_takes() -> None:
     from threatcode.cli import cli
 
     runbook = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
-    lines = [line for line in runbook.splitlines() if line.startswith("threatcode agentcore ")]
+    lines = [line for line in runbook.splitlines() if " agentcore snapshot " in line]
+    lines = [line for line in lines if not line.startswith(("-", " "))]
     assert len(lines) == 1
     words = shlex.split(lines[0].split(";", 1)[0])
-    assert words[:3] == ["threatcode", "agentcore", "snapshot"]
+    # The one environment of the prerequisites, with the aws extra
+    assert words[:3] == [".venv/bin/threatcode", "agentcore", "snapshot"]
+    assert ".venv/bin/pip install -e '.[aws,dev]'" in runbook
     snapshot = cli.commands["agentcore"].commands["snapshot"]  # type: ignore[attr-defined]
     context = snapshot.make_context("snapshot", words[3:])
     assert context.params["profile"] == "tc-lab" and context.params["region"] == "us-west-2"
     assert str(context.params["output_path"]).endswith("/r1a/collector/snapshot.json")
     assert "-k recorded_run" in runbook
-    assert (
-        "test_a_recorded_run_replays_to_what_the_collector_saw_live" in Path(__file__).read_text()
+    assert ".venv/bin/pytest -q -p no:cacheprovider tests/test_lab/test_recorder_collector.py" in (
+        runbook
     )
+    # The check selects the one test that reads the run, and no other
+    selected = re.findall(r"^def (test_\w*recorded_run\w*)\(", Path(__file__).read_text(), re.M)
+    assert selected == ["test_a_recorded_run_replays_to_what_the_collector_saw_live"]
+    # No ThreatCode command of the runbook runs from another environment
+    for line in runbook.splitlines():
+        if re.match(r"(?:[A-Z_]+=\S+ )?(?:threatcode|pytest)\b", line):
+            raise AssertionError(f"a command outside .venv: {line}")
+
+
+def test_the_runbook_s_step_4_states_gaps_that_can_be_told_and_its_policies_come_first() -> None:
+    """A gap line names service, operation and code, never a resource (review V7b, 3), so
+    the runbook states the lines it expects, in the collector's own words, and says what to
+    do when they differ. The policies the recording needs are set before the deploy, while
+    nothing bills (review V7b, 4)."""
+    from threatcode.agentcore.collector.snapshot import Call, Denied
+
+    runbook = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
+    step = runbook.split("### 4. ", 1)[1].split("\n### ", 1)[0]
+    denied = Call(
+        service="iam",
+        operation="GetPolicy",
+        parameters={"PolicyArn": "arn:aws:iam::aws:policy/AWSSupportServiceRolePolicy"},
+        result=Denied(outcome="denied", code="AccessDenied"),
+    )
+    assert f"`{aws._gap_line(denied)}`" in step
+    assert "tc_aclab_r1a_`" not in step
+    assert "When the gaps differ" in step and "do not go on to step 5" in step
+    for outcome in ("failed", "throttled", "truncated", "not_made", "withheld", "left out"):
+        assert f"`{outcome}`" in step, outcome
+    assert "administrator" not in step
+    prerequisites = runbook.split("## Prerequisites", 1)[1].split("\n## ", 1)[0]
+    assert "before the first deploy" in prerequisites
+    for added in COLLECTOR_GRANTS:
+        assert f"`{added}`" in prerequisites, added
