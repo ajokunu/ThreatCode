@@ -56,6 +56,7 @@
   The corpus has been run on 59 repositories, in two scans, and `docs/agentcore.md` holds the results.
 - **A proof lab kit for the AgentCore paths** (`lab/agentcore`): scripts, two stacks and a runbook that deploy a vulnerable and a fixed stack into an AWS account of your own and check each reported path from inside an agent runtime.
   The kit was written without being run, and no result of it is reported anywhere.
+  Its recorder makes exactly the calls of `threatcode agentcore snapshot` and writes them in the format of the collector's recorded test answers, and the runbook's recording step also runs the collector against the lab and compares the two.
 - **A permissions boundary is evaluated**: the IAM evaluator reads a role's boundary as one more set of statements that every request must pass.
   A boundary that allows a request for certain no longer caps it at conditional, and the evidence of the grant names the statement of the boundary that lets it through (`boundary` in the JSON, and in the description of the finding); one that only may allow it still caps it, and one that cannot allow it removes the identity grants, as before.
   On the fixture `permissions_boundary` the six memory and image paths of the CloudFormation forms are now definite.
