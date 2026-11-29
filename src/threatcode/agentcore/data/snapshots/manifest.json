@@ -957,8 +957,9 @@
   },
   {
    "bytes": 1136,
-   "describes": "The AWS partitions, the codes of the Regions each lists and its URL suffix, as botocore's partitions.json lists them",
+   "describes": "The AWS partitions, the codes of the Regions each lists and its URL suffix, as botocore's partitions.json lists them; this copy was not downloaded (made_from)",
    "kind": "aws-partitions",
+   "made_from": "Not downloaded: reduced on 2026-11-26 by scripts/refresh_agentcore_data.py (aws-partitions-v1, through its offline reader) from botocore/data/partitions.json of the installed botocore 1.44.11, whose SHA-256 is upstream_sha256. source_url is the file a refresh downloads; a refresh rewrites this entry from what it downloads.",
    "path": "partitions/partitions.json",
    "retrieved": "2026-11-26",
    "sha256": "614961408a49280846486f38d2d42378c0c661fbb81d2296b3a13dc9ef2358e6",

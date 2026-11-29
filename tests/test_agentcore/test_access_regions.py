@@ -196,6 +196,71 @@ def test_the_table_is_the_file_its_manifest_records() -> None:
     } == dict(partitions())
 
 
+# The botocore release the stored file was made from, as its manifest entry says, and the
+# SHA-256 of that release's partitions.json
+MADE_FROM = "1.44.11"
+MADE_FROM_SHA256 = "3dfaba8a471f98d2ea6f0681c3ef5776a9da9ad92e7934939cacb7457fa196b7"
+
+
+def _shipped_entry() -> dict[str, Any]:
+    """The manifest's entry of the file, with every field the manifest holds."""
+    manifest = json.loads(_data.read_bytes(snapshots.MANIFEST_PATH))
+    (entry,) = [item for item in manifest["files"] if item["path"] == PARTITIONS_FILE]
+    assert isinstance(entry, dict)
+    return entry
+
+
+def test_the_manifest_says_the_file_was_not_downloaded() -> None:
+    """Review V7a: the entry said that the file was fetched from botocore's default branch
+    on the day it was made, but it was reduced from the botocore installed then (ACCESS-17,
+    T-1). The entry says how it was made, in ``made_from`` and in what the loader reads of
+    it (``describes``), and names ``source_url`` only as what a refresh downloads. A refresh
+    that downloads the file writes an entry of its own, which says nothing of the kind and
+    claims nothing that did not happen: the test speaks only of the entry made by hand."""
+    entry = _shipped_entry()
+    if (entry["retrieved"], entry["upstream_sha256"]) != ("2026-11-26", MADE_FROM_SHA256):
+        pytest.skip("the file was refreshed since; its entry records the download")
+    made_from = entry["made_from"]
+    assert made_from.startswith("Not downloaded: ")
+    assert f"of the installed botocore {MADE_FROM}, whose SHA-256 is upstream_sha256" in made_from
+    assert f"reduced on {entry['retrieved']} by scripts/refresh_agentcore_data.py" in made_from
+    assert "source_url is the file a refresh downloads" in made_from
+    (loaded,) = [item for item in snapshots.manifest().files if item.path == PARTITIONS_FILE]
+    assert loaded.describes.endswith("this copy was not downloaded (made_from)")
+
+
+def test_the_refresh_script_makes_the_file_from_the_botocore_its_entry_names(
+    refresh: Any, tmp_path: Path
+) -> None:
+    """What the entry says is so: the refresh script's own reduction of the partitions.json
+    of that botocore release is the stored file byte for byte, its SHA-256 is the entry's
+    ``upstream_sha256``, and the script's check, which reads the shipped manifest, finds
+    nothing to say of the file. Run with the aws extra, at that release."""
+    try:
+        import botocore
+    except ImportError:
+        if os.environ.get(REQUIRE_ENV) == "1":
+            pytest.fail(f"botocore is not installed and {REQUIRE_ENV}=1")
+        pytest.skip("botocore is not installed (the aws extra)")
+    if botocore.__version__ != MADE_FROM:
+        pytest.skip(
+            f"botocore {botocore.__version__} is installed, the file was made from {MADE_FROM}"
+        )
+    if _shipped_entry()["upstream_sha256"] != MADE_FROM_SHA256:
+        pytest.skip("the file was refreshed since; its entry records the download")
+    raw = (Path(botocore.__file__).parent / "data" / "partitions.json").read_bytes()
+    url = refresh.PARTITIONS_URL.split("://", 1)[1]
+    offline = tmp_path.joinpath(*url.split("/"))
+    offline.parent.mkdir(parents=True)
+    offline.write_bytes(raw)
+    (stored,) = refresh._build_partitions(refresh.offline_fetcher(tmp_path))
+    entry = _shipped_entry()
+    assert stored.data == _data.read_bytes(f"{snapshots.SNAPSHOT_DIR}/{PARTITIONS_FILE}")
+    assert stored.upstream_sha256 == entry["upstream_sha256"] == hashlib.sha256(raw).hexdigest()
+    result = refresh.check_snapshot(refresh.default_data_dir(), [stored])
+    assert [line for line in (*result.integrity, *result.drift) if PARTITIONS_FILE in line] == []
+
+
 def test_a_changed_byte_of_the_file_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     """The table is never read from bytes the manifest does not record."""
     real = _data.read_bytes

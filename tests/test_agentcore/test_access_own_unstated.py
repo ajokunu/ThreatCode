@@ -453,7 +453,9 @@ def test_a_reference_in_the_uri_settles_it(engine: HybridEngine) -> None:
 
 def test_a_reference_with_a_part_beside_it_settles_nothing(engine: HybridEngine) -> None:
     """``${Repo.RepositoryUri}-${P}`` is another repository than Repo, which could be any
-    whose name holds a hyphen; Repo stays the agent's own by the reference."""
+    whose name holds a hyphen. The reference, with text beside it, names nothing by itself,
+    so Repo, whose name holds none, is not the agent's own (ACCESS-19, item 8 of review V7a;
+    before, it was the agent's own by the reference)."""
     uri = {"Fn::Join": ["", [get_att("Repo", "RepositoryUri"), "-", {"Ref": "P"}, ":latest"]]}
     data = with_uri(
         stack(
@@ -462,7 +464,7 @@ def test_a_reference_with_a_part_beside_it_settles_nothing(engine: HybridEngine)
         uri,
     )
     report = scan(engine, data)
-    assert {row.own for row in rows(report, "Repo")} == {True}
+    assert_definite_not_own(report, "Repo")
     assert_undetermined(
         report, "Blue", pulled(GIVEN, "Blue states a name that value could be", "Blue")
     )

@@ -334,6 +334,7 @@ from threatcode.ir.values import (
     Unknown,
     UnknownReason,
     Value,
+    path_key,
 )
 from threatcode.models.report import (
     AgentBlastRadius,
@@ -1107,7 +1108,8 @@ class Rivals:
     The mirror holds for a value of the entry whose text the input does not state
     (``Unstated``): a template parameter, a value imported, a value a plan knows only
     after apply, any other part the scan does not evaluate, a reference that does not
-    settle the value (``access_adapters.names_by_reference``), a value built with such a
+    settle the value (``access_adapters.names_by_reference``), among them one to a name
+    the input does not state (``access_adapters.name_reference``), a value built with such a
     part, or from pseudo parameters, which are compared by their known form. The input
     proves a target not to be the entry's own only where none of its identifiers could be
     that value: a target whose name, stated or not, could be it where the vendored form
@@ -2249,6 +2251,28 @@ def _texts_may_be_equal(first: PolicyValue, second: PolicyValue) -> bool:
         return True
 
 
+Named = dict[str, list[OwnNamedBy]]
+"""The nodes a value names, each with what of the entry names it."""
+
+
+def together(each: Sequence[tuple[Named, Named]]) -> tuple[Named, Named]:
+    """What the options of one choice name together, each option given as what it names in
+    every case of its own and what it names in some case only: a node that every option
+    names in every case is named in every case, and any other node an option names is named
+    in some case only (ACCESS-18, A-2; ACCESS-19, M1, for a choice of maps whose options
+    hold choices of their own)."""
+    every = set.intersection(*(set(certain) for certain, _ in each)) if each else set()
+    certain_found: Named = {}
+    some_found: Named = {}
+    for certain, possible in each:
+        for address, named in certain.items():
+            into = certain_found if address in every else some_found
+            into.setdefault(address, []).extend(named)
+        for address, named in possible.items():
+            some_found.setdefault(address, []).extend(named)
+    return certain_found, some_found
+
+
 def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = None) -> Ownership:
     """What is the entry's own: ``own_targets``, the repositories its image is in, and
     why each target that only a literal value names is its own.
@@ -2260,9 +2284,12 @@ def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = 
     node = graph.get_node(entry.address)
     if node is None:
         return Ownership(frozenset(own))
-    for reads in node.references.values():
+    # A read of the container URI with text beside it names nothing by itself (ACCESS-19)
+    beside_text = adapters.container_reads_beside_text(node, graph)
+    for path, reads in node.references.items():
+        key = path_key(path)
         for read in reads:
-            if not isinstance(read, NodeAttribute):
+            if not isinstance(read, NodeAttribute) or (key, read) in beside_text:
                 continue
             referred = graph.get_node(read.address)
             if referred is not None and adapters.kind_of(referred) not in NOT_OWNED_KINDS:
@@ -2274,12 +2301,17 @@ def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = 
     images = adapters.container_repositories(node, graph)
     choices = adapters.configured_choices(node, graph)
     uri_options = adapters.container_choice(node, graph)
-    chosen = Chosen(frozenset(choices), bool(uri_options))
+    maps = adapters.environment_options(node, graph)
+    # A variable of a map that is one of several holds a value only under a condition
+    chosen_keys = {
+        key for option in maps if isinstance(option, MapValue) for key, _ in option.entries
+    }
+    chosen = Chosen(frozenset(choices) | frozenset(chosen_keys), bool(uri_options))
     unread = unread_configuration(entry.address, node, graph)
     if unread is not None:
         unread = replace(unread, uncollected=names.uncollected)
     unstated = _unstated(node, graph, names)
-    if not texts and not forms and not images and not unstated and not choices and not uri_options:
+    if not (texts or forms or images or unstated or choices or uri_options or maps):
         return Ownership(frozenset(own), images, unread=unread)
     reasons: dict[str, list[OwnNamedBy]] = {}
     # The nodes a value equals an identifier of and does not name: by what, and the rival
@@ -2305,18 +2337,43 @@ def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = 
     # to be a Region names nothing, so it leaves nothing undetermined either, and one that
     # a node states is compared as any other (``access_adapters.taken_to_be_a_region``)
     unmatched: list[Unmatched] = []
-    for text, variables in texts.items():
+
+    def text_named(text: str, variables: tuple[str, ...]) -> Named:
+        """What a literal value held by ``variables`` names cleanly; a match a rival blocks
+        is contested (``match``), and the value leaves of undetermined owner what a text
+        no node of a kind states would (``Unmatched``)."""
+        found: Named = {}
         for address, what, rival in names.matched_with(text):
             kind = names.kind_at(address) or ""
             named = by_variables(variables, what)
-            match(address, rival, Contested(kind, address, named, what, text=text))
+            if rival is None:
+                found.setdefault(address, []).extend(named)
+            else:
+                match(address, rival, Contested(kind, address, named, what, text=text))
         if not adapters.taken_to_be_a_region(text, names):
             unmatched.append(Unmatched(text, names.stated_kinds(text), variables=variables))
-    for form, variables in forms.items():
+        return found
+
+    def form_named(form: PolicyValue, variables: tuple[str, ...]) -> Named:
+        """What a value of a form (``access_adapters.reference_form``) names cleanly."""
+        found: Named = {}
         for address, what, rival in names.matched_with_form(form):
             kind = names.kind_at(address) or ""
             named = by_variables(variables, what)
-            match(address, rival, Contested(kind, address, named, what, form=form))
+            if rival is None:
+                found.setdefault(address, []).extend(named)
+            else:
+                match(address, rival, Contested(kind, address, named, what, form=form))
+        return found
+
+    def add(into: dict[str, list[OwnNamedBy]], found: Named) -> None:
+        for address, named in found.items():
+            into.setdefault(address, []).extend(named)
+
+    for text, variables in texts.items():
+        add(reasons, text_named(text, variables))
+    for form, variables in forms.items():
+        add(reasons, form_named(form, variables))
 
     def pull(image: adapters.ImageRepository) -> set[str]:
         """Match one repository the URI, or an option of it, pulls from; the addresses
@@ -2343,53 +2400,57 @@ def ownership(entry: EntryPoint, graph: InfraGraph, names: StatedNames | None = 
         for address in pull(image):
             reasons.setdefault(address, []).extend(_CONTAINER_URI)
 
-    def combine(each: list[dict[str, list[OwnNamedBy]]]) -> None:
+    def option_named(option: Value | None, variable: str) -> Named:
+        """What one option of a choice held by ``variable`` names cleanly, compared as a
+        whole value is: its text, and its form."""
+        found: Named = {}
+        option_text = adapters.text_of(option, graph)
+        if option_text is not None and adapters.can_name_a_resource(option_text):
+            add(found, text_named(option_text, (variable,)))
+        option_form = adapters.reference_form(option, graph)
+        if option_form is not None:
+            add(found, form_named(option_form, (variable,)))
+        return found
+
+    def map_named(variables: MapValue) -> tuple[Named, Named]:
+        """What one map of environment variables, an option of a map that is one of
+        several, names cleanly in every case and in some case (``together``)."""
+        certain: Named = {}
+        for text, held in adapters.texts_of_map(variables, graph).items():
+            add(certain, text_named(text, held))
+        for form, held in adapters.forms_of_map(variables, graph).items():
+            add(certain, form_named(form, held))
+        possible: Named = {}
+        for variable, options in adapters.choices_of_map(variables).items():
+            every, some = together([(option_named(option, variable), {}) for option in options])
+            add(certain, every)
+            add(possible, some)
+        return certain, possible
+
+    def combine(each: list[tuple[Named, Named]]) -> None:
         """What the options of one choice name, together: a node that every option names
         is named; one that some option names and not every one is named under a
         condition (ACCESS-18, A-2)."""
-        every = set.intersection(*(set(found) for found in each)) if each else set()
-        for found in each:
-            for address, named in found.items():
-                if address in every:
-                    reasons.setdefault(address, []).extend(named)
-                else:
-                    conditional.setdefault(address, []).extend(named)
+        every, some = together(each)
+        add(reasons, every)
+        add(conditional, some)
 
     # A choice: each option is a value of its own, and the options are put together
     for variable, options in choices.items():
-        each: list[dict[str, list[OwnNamedBy]]] = []
-        for option in options:
-            found: dict[str, list[OwnNamedBy]] = {}
-            option_text = option.text if isinstance(option, Scalar) else None
-            if option_text is not None and adapters.can_name_a_resource(option_text):
-                for address, what, rival in names.matched_with(option_text):
-                    kind = names.kind_at(address) or ""
-                    held = by_variables((variable,), what)
-                    if rival is None:
-                        found.setdefault(address, []).extend(held)
-                    else:
-                        contest = Contested(kind, address, held, what, text=option_text)
-                        match(address, rival, contest)
-                if not adapters.taken_to_be_a_region(option_text, names):
-                    stated = names.stated_kinds(option_text)
-                    unmatched.append(Unmatched(option_text, stated, variables=(variable,)))
-            option_form = adapters.reference_form(option, graph)
-            if option_form is not None:
-                for address, what, rival in names.matched_with_form(option_form):
-                    kind = names.kind_at(address) or ""
-                    held = by_variables((variable,), what)
-                    if rival is None:
-                        found.setdefault(address, []).extend(held)
-                    else:
-                        contest = Contested(kind, address, held, what, form=option_form)
-                        match(address, rival, contest)
-            each.append(found)
-        combine(each)
-    each_image: list[dict[str, list[OwnNamedBy]]] = [
-        dict.fromkeys(pull(image), list(_CONTAINER_URI)) if image is not None else {}
-        for image in uri_options
-    ]
-    combine(each_image)
+        combine([(option_named(option, variable), {}) for option in options])
+    # A map that is one of several: each option is a map of its own, compared as a map is,
+    # and the options are put together (ACCESS-19, M1); an option that sets no map, or one
+    # unknown as a whole, names nothing
+    if maps:
+        combine(
+            [map_named(option) if isinstance(option, MapValue) else ({}, {}) for option in maps]
+        )
+    combine(
+        [
+            (dict.fromkeys(pull(image), list(_CONTAINER_URI)) if image is not None else {}, {})
+            for image in uri_options
+        ]
+    )
     stated_options = [image for image in uri_options if image is not None]
     chosen_images: tuple[adapters.ImageRepository, ...] = ()
     if stated_options:
@@ -2449,7 +2510,7 @@ def _unstated(node: InfraNode, graph: InfraGraph, names: StatedNames) -> tuple[U
     environment = adapters.environment_unstated(node, graph)
     if environment is not None:
         found.append(Unstated(environment, environment=True))
-    image = adapters.container_unstated(node, graph)
+    image = adapters.container_unstated(node, graph, names)
     if image is not None:
         found.append(Unstated(image, container_uri=True))
     return tuple(found)
@@ -2682,7 +2743,10 @@ def own_targets(
     the entry, definite or conditional (the role it runs as, its memory, its image
     repository, a code interpreter it is handed). A conditional reference counts,
     because a Terraform plan has no other kind; unknown reach (``AnyInstance``) and
-    reads that were not followed do not. References of other nodes to the entry do not
+    reads that were not followed do not, and neither does a read of the container URI with
+    text beside it, which names nothing by itself: ``<host>/team/${Repo}:latest`` pulls
+    from ``team/<Repo's name>`` (``access_adapters.container_reads_beside_text``,
+    ACCESS-19). References of other nodes to the entry do not
     make them its own, and neither does a second step: what the entry's memory refers
     to is not the entry's.
 
@@ -2726,10 +2790,12 @@ def own_targets(
     the same text around it, read from the normalized value:
     ``access_adapters.reference_form``) is the same text for certain, and names the node
     under the same rule: where no other node of the kind could have that text
-    (``StatedNames.matched_with_form``). A value that is one of several (``ir.Choice``)
-    is compared option by option: a node every option names is the entry's own, and one
-    that some option names and not every one is of undetermined owner
-    (``chosen_assumption``, ACCESS-18, A-2). A literal that equals a
+    (``StatedNames.matched_with_form``). A value that is, as a whole, one reference to a
+    node's name is that name for every other node (``access_adapters.text_of``, ACCESS-19,
+    M2). A value that is one of several (``ir.Choice``), at any level of the map of
+    environment variables, is compared option by option: a node every option names is the
+    entry's own, and one that some option names and not every one is of undetermined owner
+    (``chosen_assumption``, ACCESS-18, A-2; ``together``, ACCESS-19, M1). A literal that equals a
     name is read as naming it, even where the input meant something else by it; the
     blast radius says which value made a target the entry's own, and what of the target
     it equals (``Ownership.named_by``).
