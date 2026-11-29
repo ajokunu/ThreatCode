@@ -57,7 +57,7 @@ Root cannot be limited by any policy, leaves no named owner in CloudTrail, and a
 
 ## What the operator policy allows, and what it does not
 
-It has 24 statements in two customer managed policies, each within the size limit of a managed policy.
+It has 25 statements in two customer managed policies, each within the size limit of a managed policy.
 `tc_aclab_operator_agentcore` (`lab-operator-agentcore-policy.json`) holds every statement on AgentCore and on the log groups AgentCore makes; `tc_aclab_operator` (`lab-operator-policy.json`) holds all the rest.
 A statement is in exactly one of them, and `tests/test_lab` checks both the line between them and the size of each.
 
@@ -82,6 +82,12 @@ A statement is in exactly one of them, and `tests/test_lab` checks both the line
 - AgentCore data plane: `InvokeAgentRuntime` on the lab runtimes, which is how a proof prompts an agent, and stopping sessions.
 - CloudWatch Logs: delete the log groups AgentCore creates for the lab runtimes.
 - Listing calls that cannot be scoped to a name, for the inventory and for the check that the account holds nothing else.
+- The reads of `threatcode agentcore snapshot` that a run of the lab leads to, which `bin/record-collector.sh` makes as well, so that the lab can record them and run the collector itself (step 4 of `RUNBOOK.md`).
+  The listings that cannot be scoped to a name are on `*`: `iam:GetAccountAuthorizationDetails`, `s3:ListAllMyBuckets` and `dynamodb:ListTables` in `CollectorAccountListings`, and the listings of harnesses, gateways, browsers, policy engines and the two kinds of credential providers in `AgentCoreLists`.
+  `bedrock-agentcore:GetResourcePolicy` is in `LabRuntimesAndTheirEndpoints`, on the lab's runtimes and their endpoints.
+  `GetAccountAuthorizationDetails` answers with every role and customer managed policy of the account and their documents, which is why the collector needs it; it returns no secret value.
+  The collector's reads of a harness, a gateway and its targets, a browser, a policy engine, a bucket's or a table's policy, a Lambda function and an AWS managed policy are left out: the lab identity can create none of them and attach no managed policy, so no run leads to them, and the reads of a harness and of a function would return an environment map, which can hold secret values.
+  On an account that holds such resources the collector reports those reads as denied, which names a resource that is not the lab's.
 
 It does not allow attaching managed policies, creating or changing any managed policy, putting a boundary on a role or taking one off, creating users or access keys, changing any role outside the name prefix or without the boundary, reading any secret, invoking any model, or any call on a memory, code interpreter or runtime that is not the lab's.
 

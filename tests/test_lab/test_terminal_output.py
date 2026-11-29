@@ -116,7 +116,7 @@ def test_a_child_writes_nothing_to_the_terminal_itself(tools: Tools) -> None:
 FAILURES = [
     # script, extra arguments, the call that fails, what must still be told
     ("bin/inventory.sh", (), "iam list-roles", "AccessDenied"),
-    ("bin/record-collector.sh", (), "iam get-role", "AccessDenied"),
+    ("bin/record-collector.sh", (), "iam get-account-authorization-details", "AccessDenied"),
     ("bin/panic-teardown.sh", (ACK_FLAG,), "logs delete-log-group", "AccessDenied"),
     ("bin/teardown-cloudformation.sh", (ACK_FLAG,), "cloudformation delete-stack", "AccessDenied"),
     ("bin/teardown-terraform.sh", (ACK_FLAG,), "terraform destroy", "terraform destroy failed"),
@@ -355,7 +355,10 @@ def test_what_a_whole_run_shows_and_keeps_names_nobody(tools: Tools) -> None:
         for path in (out_dir() / RUN_ID).rglob("*")
         if path.is_file() and "terraform" not in path.relative_to(out_dir() / RUN_ID).parts[:1]
     ]
-    assert len(kept) > 30
+    # The run record, a scan input, the transcripts, and the recording in two files
+    names = {path.relative_to(out_dir() / RUN_ID).as_posix() for path in kept}
+    assert {"collector/account.json", "collector/index.json", "run.json"} <= names
+    assert len([name for name in names if name.startswith("transcripts/")]) >= 2
     for path in kept:
         _assert_names_nobody(path.read_text(encoding="utf-8"))
         if path.suffix == ".json":

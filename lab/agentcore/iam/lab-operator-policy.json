@@ -160,6 +160,16 @@
       "Resource": "*"
     },
     {
+      "Sid": "CollectorAccountListings",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetAccountAuthorizationDetails",
+        "s3:ListAllMyBuckets",
+        "dynamodb:ListTables"
+      ],
+      "Resource": "*"
+    },
+    {
       "Sid": "TagSweep",
       "Effect": "Allow",
       "Action": "tag:GetResources",
