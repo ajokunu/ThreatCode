@@ -101,7 +101,7 @@ These are estimates; nothing has been timed.
 - Deploy with Terraform: 10 to 20 minutes, plus the provider download on the first run.
 - One proof: 1 to 3 minutes; the pass-role proof up to 10, because it waits for a code interpreter to be created and deleted.
 - All seven proofs on one stack: 15 to 30 minutes.
-- Recording for the collector: about 1 minute.
+- Recording for the collector, the snapshot and the replay: about 3 minutes.
 - Teardown: 5 to 15 minutes.
 - The whole verification, both stacks in both dialects: half a day with reading the results.
 
@@ -199,13 +199,40 @@ It exits 1 when it could not run, or when a call ended in an error that is neith
 A denial that names the permissions boundary as its reason also counts as such an error: it says nothing about the role's own policy, and the transcript says so.
 On the vulnerable stack an exit code of 4 means a reported path could not be performed: keep the transcript, it is a false positive and becomes a regression fixture.
 
-### 4. Record for the collector
+### 4. Record for the collector, and run the collector
+
+This step needs the version of the two operator policies that holds the collector's reads.
+On an account set up before 2026-11-29, an administrator first sets both policies to the files of this kit, as "What the administrator does on an account that already holds the first policy" in `iam/README.md` shows, and waits a minute.
+What is new: the statement `CollectorAccountListings` in `tc_aclab_operator`, and in `tc_aclab_operator_agentcore` six listings in `AgentCoreLists` and `bedrock-agentcore:GetResourcePolicy` in `LabRuntimesAndTheirEndpoints`; without them the recording ends with `AccessDeniedException`.
+
+From `lab/agentcore`, record; then, from the repository root and with the same profile, take a snapshot as a user would, and scan it.
 
 ```bash
-bin/record-collector.sh "${LAB[@]}"
+bin/record-collector.sh "${LAB[@]}"; echo "exit code: $?"
+cd ../..
+threatcode agentcore snapshot --profile tc-lab --region us-west-2 --output ~/threatcode-lab-runs/agentcore/r1a/collector/snapshot.json; echo "exit code: $?"
+threatcode scan ~/threatcode-lab-runs/agentcore/r1a/collector/snapshot.json --no-llm --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-vulnerable-snapshot.json
+THREATCODE_LAB_RECORDING=~/threatcode-lab-runs/agentcore/r1a/collector .venv/bin/pytest -q -p no:cacheprovider tests/test_lab/test_recorder_collector.py -k recorded_run
+cd lab/agentcore
 ```
 
-It is read-only.
+All four only read.
+The recorder makes the calls `threatcode agentcore snapshot` makes, in its order, through the AWS CLI, about the resources of this run only, and writes them scrubbed to `collector/account.json`, in the format of the collector's test fixture, with `collector/index.json`.
+The snapshot is what the collector itself reads from the whole account; the scan reads the boundary from it, so it needs no `--managed-policy`.
+The last command replays the recording through the collector offline, with botocore's Stubber and no edit, and compares the replay with the snapshot.
+
+What counts as a pass, all of it:
+
+- The recorder exits 0, and `index.json` lists no problem.
+  A problem names the call: an `AccessDeniedException` means a statement is missing from the lab identity, and "the scrubber changed a value" or "withheld the name of a member" means that the recording cannot stand for that answer; keep the files and report it.
+- `threatcode agentcore snapshot` exits 0 or 3, and no gap it lists names `tc_aclab_r1a_`.
+  Exit code 3 is expected: the lab identity reads nothing but the lab's names, and the account holds what is not the lab's, such as the service-linked roles AWS makes and the lab identity's own role, whose AWS managed policies it may not read.
+- The replay passes: every recorded call is asked by the collector with the same parameters and nothing else, the replay is complete, every call of the replay was made live with the same outcome, every live call that names a resource of the run is in the recording with the same outcome, and the run's names in both snapshots are the same.
+- The scan of the snapshot reports, for `agent_a` and `agent_b`, every path that the scan of the template in step 2 reports, with the same capability and target.
+  It may report a path as less certain where the snapshot says what it could not read; a path it reports that the template scan does not, or one it leaves out, is a finding to report.
+
+If any of the four fails, do not go on to step 5: the recording is of the vulnerable stack, and it can be made again, read-only, only while that stack stands.
+Then the recording can replace or extend `tests/fixtures/agentcore_collector/account.json`, after it is read once in full.
 
 ### 5. Apply the fixed stack
 
@@ -263,7 +290,7 @@ threatcode scan ~/threatcode-lab-runs/agentcore/r1a/scan-inputs/terraform-plan.v
 ```
 
 For the fixed stack, scan `terraform-plan.fixed.json` the same way.
-Run `bin/record-collector.sh` before the teardown: it also keeps a scrubbed copy of the Terraform state.
+Run step 4 before the teardown, with a new run id, or after moving the directory `collector` of the run away: neither the recorder nor `threatcode agentcore snapshot` writes over what it wrote before.
 
 ## What to watch during the first run
 
@@ -354,9 +381,9 @@ Everything is under `~/threatcode-lab-runs/agentcore/<run id>/`, readable by you
 - `run.json`: the run record.
   It holds no identifier in clear, is written as it is, and is not meant to be published.
 - `transcripts/<stack>-<dialect>/<proof>-<time>.json`: one file per proof run, holding each prompt, each agent answer, what was expected and the verdict.
-- `collector/`: one file per read-only API answer about the lab's own resources, for the tests of the planned collector command, with an `index.json`.
-  The operations are the list, get and describe calls of AgentCore, IAM, ECR, Secrets Manager and CloudFormation on resources of this run; a list answer is cut down to this run's entries before it is written; no secret is read.
-- `collector/terraform.tfstate.json`: the Terraform state, scrubbed, when the run used Terraform.
+- `collector/account.json`: the calls of `threatcode agentcore snapshot` about the run's resources, each with its answer or the error code AWS gave, scrubbed, in the format of the collector's test fixture; `collector/index.json` says when, in which Region, and what went wrong.
+  A list answer is cut down to this run's entries before it is written, no secret is read, and an answer that names a resource of another run stops the recording before anything is written.
+- `collector/snapshot.json`: the snapshot `threatcode agentcore snapshot` wrote in step 4; it is redacted by the collector, not by the scrubber, and holds the names of the account's resources.
 - `scan-inputs/terraform-plan.<stack>.json`: the Terraform plan as JSON, scrubbed.
 - `terraform/`: Terraform's working copy and its state, written by Terraform itself and not scrubbed; do not share it, and delete it after the teardown.
 
@@ -406,7 +433,7 @@ The first run settles them; note the answers.
 - Whether AgentCore evaluates `aws:ResourceTag/Project` for the operator's statement `TaggedInterpreters`, which reading the tags of a code interpreter and deleting it rely on.
 - Whether the Resource Groups Tagging API lists AgentCore code interpreters; the inventory finds them by their own tags either way, and by the tagging API too where it does.
 - Whether `pip check` and the hashed install run in the base image as written; the build stops on a mismatch, so a mistake shows up before anything is pushed.
-- What `Ref` returns for a runtime and a code interpreter: the stack outputs `AgentARuntimeRef` and `InterpreterRef` record it, and `bin/record-collector.sh` keeps them.
+- What `Ref` returns for a runtime and a code interpreter: the stack outputs `AgentARuntimeRef` and `InterpreterRef` record it; read them in the CloudFormation console before the teardown.
 - The exact names of the log groups and workload identities AgentCore creates, and the form of the ids of runtimes, memories and code interpreters; the scripts expect the name, a hyphen and what the service adds.
 - How long sessions really run and what they cost; compare the bill with `COSTS.md`.
 

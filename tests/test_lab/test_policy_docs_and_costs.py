@@ -115,9 +115,7 @@ OPERATION_ACTIONS: dict[tuple[str, str], set[str]] = {
     },
     ("bedrock-agentcore", "invoke-agent-runtime"): {"bedrock-agentcore:InvokeAgentRuntime"},
     ("iam", "list-roles"): {"iam:ListRoles"},
-    ("iam", "get-role"): {"iam:GetRole"},
     ("iam", "list-role-policies"): {"iam:ListRolePolicies"},
-    ("iam", "get-role-policy"): {"iam:GetRolePolicy"},
     ("iam", "list-attached-role-policies"): {"iam:ListAttachedRolePolicies"},
     ("iam", "list-role-tags"): {"iam:ListRoleTags"},
     ("iam", "get-policy"): {"iam:GetPolicy"},
@@ -130,12 +128,58 @@ OPERATION_ACTIONS: dict[tuple[str, str], set[str]] = {
     ("ecr", "get-login-password"): {"ecr:GetAuthorizationToken"},
     ("ecr", "delete-repository"): {"ecr:DeleteRepository"},
     ("secretsmanager", "list-secrets"): {"secretsmanager:ListSecrets"},
-    ("secretsmanager", "describe-secret"): {"secretsmanager:DescribeSecret"},
     ("secretsmanager", "put-secret-value"): {"secretsmanager:PutSecretValue"},
     ("secretsmanager", "delete-secret"): {"secretsmanager:DeleteSecret"},
     ("logs", "describe-log-groups"): {"logs:DescribeLogGroups"},
     ("logs", "delete-log-group"): {"logs:DeleteLogGroup"},
     ("resourcegroupstaggingapi", "get-resources"): {"tag:GetResources"},
+    # The calls of the collector that the recorder makes (labkit/collector.py); the test
+    # below holds each to the collector's own allowlist
+    ("iam", "get-account-authorization-details"): {"iam:GetAccountAuthorizationDetails"},
+    ("bedrock-agentcore-control", "get-resource-policy"): {"bedrock-agentcore:GetResourcePolicy"},
+    ("bedrock-agentcore-control", "list-harnesses"): {"bedrock-agentcore:ListHarnesses"},
+    ("bedrock-agentcore-control", "get-harness"): {"bedrock-agentcore:GetHarness"},
+    ("bedrock-agentcore-control", "list-gateways"): {"bedrock-agentcore:ListGateways"},
+    ("bedrock-agentcore-control", "get-gateway"): {"bedrock-agentcore:GetGateway"},
+    ("bedrock-agentcore-control", "list-gateway-targets"): {"bedrock-agentcore:ListGatewayTargets"},
+    ("bedrock-agentcore-control", "get-gateway-target"): {"bedrock-agentcore:GetGatewayTarget"},
+    ("bedrock-agentcore-control", "list-browsers"): {"bedrock-agentcore:ListBrowsers"},
+    ("bedrock-agentcore-control", "get-browser"): {"bedrock-agentcore:GetBrowser"},
+    ("bedrock-agentcore-control", "list-policy-engines"): {"bedrock-agentcore:ListPolicyEngines"},
+    ("bedrock-agentcore-control", "get-policy-engine"): {"bedrock-agentcore:GetPolicyEngine"},
+    ("bedrock-agentcore-control", "list-policies"): {"bedrock-agentcore:ListPolicies"},
+    ("bedrock-agentcore-control", "list-oauth2-credential-providers"): {
+        "bedrock-agentcore:ListOauth2CredentialProviders"
+    },
+    ("bedrock-agentcore-control", "list-api-key-credential-providers"): {
+        "bedrock-agentcore:ListApiKeyCredentialProviders"
+    },
+    ("secretsmanager", "get-resource-policy"): {"secretsmanager:GetResourcePolicy"},
+    ("ecr", "get-repository-policy"): {"ecr:GetRepositoryPolicy"},
+    ("s3api", "list-buckets"): {"s3:ListAllMyBuckets"},
+    ("s3api", "get-bucket-policy"): {"s3:GetBucketPolicy"},
+    ("dynamodb", "list-tables"): {"dynamodb:ListTables"},
+    ("dynamodb", "get-resource-policy"): {"dynamodb:GetResourcePolicy"},
+    ("lambda", "get-function-configuration"): {"lambda:GetFunctionConfiguration"},
+}
+
+# Operations the recorder can start and the lab identity is not given, with the reason: no
+# resource of a run leads to them, because the lab identity can create no harness, gateway,
+# browser, policy engine, bucket, table or Lambda function, so they would be grants that are
+# never used (tests/test_lab/test_recorder_collector.py checks that every grant for the
+# collector is used). Two of them would also read an environment map, which can hold secret
+# values. A recording that met one would say AccessDeniedException.
+NOT_GRANTED: dict[tuple[str, str], str] = {
+    ("bedrock-agentcore-control", "get-harness"): "no harness; an environment map",
+    ("lambda", "get-function-configuration"): "no Lambda function; an environment map",
+    ("bedrock-agentcore-control", "get-gateway"): "no gateway",
+    ("bedrock-agentcore-control", "list-gateway-targets"): "no gateway",
+    ("bedrock-agentcore-control", "get-gateway-target"): "no gateway",
+    ("bedrock-agentcore-control", "get-browser"): "no browser",
+    ("bedrock-agentcore-control", "get-policy-engine"): "no policy engine",
+    ("bedrock-agentcore-control", "list-policies"): "no policy engine",
+    ("s3api", "get-bucket-policy"): "no bucket",
+    ("dynamodb", "get-resource-policy"): "no table",
 }
 
 # What CloudFormation and Terraform do with the caller's permissions to create, read,
@@ -165,7 +209,6 @@ INFRASTRUCTURE_ACTIONS = {
     "ecr:PutLifecyclePolicy",
     "ecr:GetLifecyclePolicy",
     "ecr:DeleteLifecyclePolicy",
-    "ecr:GetRepositoryPolicy",
     "ecr:PutImageScanningConfiguration",
     "ecr:PutImageTagMutability",
     "ecr:BatchGetImage",
@@ -178,7 +221,11 @@ INFRASTRUCTURE_ACTIONS = {
     "secretsmanager:UpdateSecret",
     "secretsmanager:TagResource",
     "secretsmanager:UntagResource",
-    "secretsmanager:GetResourcePolicy",
+    # CloudFormation and Terraform read what they manage: the recorder used to read these
+    # too, and now reads what the collector reads instead
+    "iam:GetRole",
+    "iam:GetRolePolicy",
+    "secretsmanager:DescribeSecret",
     "bedrock-agentcore:CreateAgentRuntime",
     "bedrock-agentcore:UpdateAgentRuntime",
     "bedrock-agentcore:CreateAgentRuntimeEndpoint",
@@ -211,7 +258,7 @@ def test_the_policy_is_a_policy() -> None:
     policy = _policy()
     # No statement is in both files, and a Sid names one statement of the two
     sids = [statement["Sid"] for statement in policy["Statement"]]
-    assert len(sids) == len(set(sids)) == 24
+    assert len(sids) == len(set(sids)) == 25
     for statement in policy["Statement"]:
         assert set(statement) <= {"Sid", "Effect", "Action", "Resource", "Condition"}
         assert statement["Effect"] == "Allow"
@@ -239,6 +286,9 @@ def test_every_operation_the_scripts_can_start_is_covered_by_the_policy() -> Non
     assert set(OPERATION_ACTIONS) == runner.READ_ONLY | runner.CHANGING
     granted = _granted()
     for operation, needed in OPERATION_ACTIONS.items():
+        if operation in NOT_GRANTED:
+            assert not needed & granted, f"{operation}: granted, though {NOT_GRANTED[operation]}"
+            continue
         assert needed <= granted, f"{operation}: the policy lacks {sorted(needed - granted)}"
 
 
@@ -249,7 +299,7 @@ def test_the_policy_holds_what_the_vendored_reference_lists_for_agentcore_operat
     operations = [
         "".join(part.capitalize() for part in operation.split("-"))
         for service, operation in sorted(runner.READ_ONLY | runner.CHANGING)
-        if service.startswith("bedrock-agentcore")
+        if service.startswith("bedrock-agentcore") and (service, operation) not in NOT_GRANTED
     ]
     # What CloudFormation and Terraform call for the lab's resources
     operations += [
@@ -270,7 +320,12 @@ def test_the_policy_holds_what_the_vendored_reference_lists_for_agentcore_operat
 
 
 def test_the_policy_holds_nothing_without_a_reason() -> None:
-    from_scripts = {action for needed in OPERATION_ACTIONS.values() for action in needed}
+    from_scripts = {
+        action
+        for operation, needed in OPERATION_ACTIONS.items()
+        if operation not in NOT_GRANTED
+        for action in needed
+    }
     assert _granted() == from_scripts | INFRASTRUCTURE_ACTIONS
     assert not from_scripts & INFRASTRUCTURE_ACTIONS
 
@@ -300,8 +355,15 @@ def test_every_action_exists_and_sits_where_it_can_be_scoped() -> None:
         and snapshots.action_scope(action).scoping is snapshots.ActionScoping.RESOURCE_TYPES
     }
     # Listing every repository, and listing the workload identities (see the test below),
-    # are the calls on * that could name a resource
-    assert scopable == {"ecr:DescribeRepositories", "bedrock-agentcore:ListWorkloadIdentities"}
+    # are the calls on * that could name a resource; and the two listings of credential
+    # providers, which the reference scopes to a token vault: what AWS evaluates them on is
+    # not known, and the collector's own policy grants them on * as well
+    assert scopable == {
+        "ecr:DescribeRepositories",
+        "bedrock-agentcore:ListWorkloadIdentities",
+        "bedrock-agentcore:ListOauth2CredentialProviders",
+        "bedrock-agentcore:ListApiKeyCredentialProviders",
+    }
 
 
 # Options with which a call of the inventory names one resource instead of listing them
@@ -626,6 +688,10 @@ def test_every_role_the_operator_can_create_or_change_needs_the_boundary() -> No
             "ecr:DeleteLifecyclePolicy",
             "ecr:GetRepositoryPolicy",
             "secretsmanager:GetResourcePolicy",
+            # The collector reads the resource policies of the lab's runtimes, and lists the
+            # policy engines; it changes none
+            "bedrock-agentcore:GetResourcePolicy",
+            "bedrock-agentcore:ListPolicyEngines",
         ), action
 
 
@@ -1086,7 +1152,8 @@ def test_the_code_of_the_kit_is_python_3_10_and_uses_the_standard_library_only()
     standard = {
         "__future__", "argparse", "collections", "dataclasses", "datetime", "functools",
         "hashlib", "hmac", "http", "json", "os", "pathlib", "re", "secrets", "shutil",
-        "subprocess", "sys", "tempfile", "threading", "time", "traceback", "typing", "uuid",
+        "subprocess", "sys", "tempfile", "threading", "time", "traceback", "types", "typing",
+        "uuid",
     }  # fmt: skip
     files = [*sorted((LAB_DIR / "labkit").glob("*.py")), LAB_DIR / "labctl.py"]
     files += sorted((LAB_DIR / "agent").glob("*.py"))

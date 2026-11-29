@@ -757,7 +757,38 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
                 world, "runtimes", "agentRuntimeId", _one(options, "--agent-runtime-id"), op
             )
         if operation == "list-agent-runtime-endpoints":
-            return {"runtimeEndpoints": [{"name": "DEFAULT", "status": "READY"}]}
+            runtime = _find(
+                world, "runtimes", "agentRuntimeId", _one(options, "--agent-runtime-id"), op
+            )
+            return {
+                "runtimeEndpoints": [
+                    {
+                        "name": "DEFAULT",
+                        "status": "READY",
+                        "liveVersion": "1",
+                        "agentRuntimeArn": runtime["agentRuntimeArn"],
+                        "agentRuntimeEndpointArn": f"{runtime['agentRuntimeArn']}"
+                        "/runtime-endpoint/DEFAULT",
+                    }
+                ]
+            }
+        if operation == "get-resource-policy":
+            raise FailError("ResourceNotFoundException", op, "the resource has no policy")
+        if operation in (
+            "list-harnesses",
+            "list-gateways",
+            "list-browsers",
+            "list-policy-engines",
+            "list-oauth2-credential-providers",
+            "list-api-key-credential-providers",
+        ):
+            key = {
+                "list-harnesses": "harnesses",
+                "list-gateways": "items",
+                "list-browsers": "browserSummaries",
+                "list-policy-engines": "policyEngines",
+            }.get(operation, "credentialProviders")
+            return {key: []}
         if operation == "delete-agent-runtime":
             runtime_id = _one(options, "--agent-runtime-id")
             _drop(world, "runtimes", "agentRuntimeId", runtime_id, op)
@@ -843,6 +874,46 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
                 "contentType": "application/json",
                 "runtimeSessionId": _one(options, "--runtime-session-id"),
             }
+
+    if pair == "iam get-account-authorization-details":
+        boundary = f"arn:aws:iam::{ACCOUNT}:policy/{BOUNDARY_NAME}"
+        return {
+            "RoleDetailList": [
+                {
+                    "RoleName": role["RoleName"],
+                    "Arn": role["Arn"],
+                    "RoleId": "AROA" + "ROLEID" * 2 + "1234",
+                    "Path": "/",
+                    "AssumeRolePolicyDocument": {"Statement": []},
+                    "RolePolicyList": [
+                        {
+                            "PolicyName": name,
+                            "PolicyDocument": {
+                                "Statement": [{"Resource": _arn("ecr", "repository/*")}]
+                            },
+                        }
+                        for name in role["inline"]
+                    ],
+                    "AttachedManagedPolicies": [{"PolicyArn": arn} for arn in role["attached"]],
+                    "PermissionsBoundary": {
+                        "PermissionsBoundaryType": "Policy",
+                        "PermissionsBoundaryArn": boundary,
+                    },
+                }
+                for role in world["roles"]
+            ],
+            "Policies": [
+                {
+                    "PolicyName": name,
+                    "Arn": f"arn:aws:iam::{ACCOUNT}:policy/{name}",
+                    "DefaultVersionId": "v3",
+                    "PolicyVersionList": [
+                        {"Document": document, "VersionId": "v3", "IsDefaultVersion": True}
+                    ],
+                }
+                for name, document in world["policies"].items()
+            ],
+        }
 
     if service == "iam":
         role_name = _one(options, "--role-name")
@@ -943,6 +1014,16 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
                 "RepositoryNotFoundException",
             )
             return {}
+        if operation == "get-repository-policy":
+            _find(
+                world,
+                "repositories",
+                "repositoryName",
+                _one(options, "--repository-name"),
+                op,
+                "RepositoryNotFoundException",
+            )
+            raise FailError("RepositoryPolicyNotFoundException", op, "no policy")
         if operation == "get-login-password":
             sys.stdout.write(ECR_PASSWORD + "\n")
             return None
@@ -954,6 +1035,8 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
         secret = next((s for s in world["secrets"] if secret_id in (s["Name"], s["ARN"])), None)
         if secret is None:
             raise FailError("ResourceNotFoundException", op, "no such secret")
+        if operation == "get-resource-policy":
+            return {"ARN": secret["ARN"], "Name": secret["Name"]}
         if operation == "describe-secret":
             return {
                 "Name": secret["Name"],
@@ -982,6 +1065,12 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
         if operation == "delete-log-group":
             _drop(world, "log_groups", "logGroupName", _one(options, "--log-group-name"), op)
             return None
+
+    # The lab has no bucket and no table
+    if pair == "s3api list-buckets":
+        return {"Buckets": [], "Owner": {"DisplayName": NOISE_ROLE, "ID": NOISE_HEX}}
+    if pair == "dynamodb list-tables":
+        return {"TableNames": []}
 
     if pair == "resourcegroupstaggingapi get-resources":
         # --tag-filters Key=K,Values=V ...: a resource is listed if it carries every one
