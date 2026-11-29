@@ -39,7 +39,13 @@
         "bedrock-agentcore:ListAgentRuntimeEndpoints",
         "bedrock-agentcore:ListMemories",
         "bedrock-agentcore:ListCodeInterpreters",
-        "bedrock-agentcore:ListWorkloadIdentities"
+        "bedrock-agentcore:ListWorkloadIdentities",
+        "bedrock-agentcore:ListHarnesses",
+        "bedrock-agentcore:ListGateways",
+        "bedrock-agentcore:ListBrowsers",
+        "bedrock-agentcore:ListPolicyEngines",
+        "bedrock-agentcore:ListOauth2CredentialProviders",
+        "bedrock-agentcore:ListApiKeyCredentialProviders"
       ],
       "Resource": "*"
     },
@@ -52,6 +58,7 @@
         "bedrock-agentcore:DeleteAgentRuntime",
         "bedrock-agentcore:CreateAgentRuntimeEndpoint",
         "bedrock-agentcore:GetAgentRuntimeEndpoint",
+        "bedrock-agentcore:GetResourcePolicy",
         "bedrock-agentcore:UpdateAgentRuntimeEndpoint",
         "bedrock-agentcore:DeleteAgentRuntimeEndpoint",
         "bedrock-agentcore:InvokeAgentRuntime",

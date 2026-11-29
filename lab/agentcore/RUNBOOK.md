@@ -47,12 +47,23 @@ These are your decisions; no script makes them for you.
 2. The Region of decision 2.
 3. Done once by an administrator of that account: the managed policy `tc_aclab_permissions_boundary`, created from `iam/lab-permissions-boundary.json`, and the lab identity, an IAM role or user with the two operator policies attached, `tc_aclab_operator` from `iam/lab-operator-policy.json` and `tc_aclab_operator_agentcore` from `iam/lab-operator-agentcore-policy.json`.
    `iam/README.md` has the steps, explains the policies, and says what to run on an account that holds an older version of them.
+   On an account set up before 2026-11-29, the administrator sets both operator policies to the files of this kit before the first deploy, as "What the administrator does on an account that already holds the first policy" in `iam/README.md` shows, and then waits a minute.
+   The recording of step 4 needs what they add for the collector: the statement `CollectorAccountListings` in `tc_aclab_operator`, and in `tc_aclab_operator_agentcore` six listings in `AgentCoreLists` and `bedrock-agentcore:GetResourcePolicy` in `LabRuntimesAndTheirEndpoints`; set at step 4, the stack would bill while it is done.
 4. An AWS CLI profile for the lab identity that is not named `default`.
 5. AWS CLI version 2, recent enough to know `bedrock-agentcore invoke-agent-runtime` and `bedrock-agentcore-control list-agent-runtimes`.
 6. Docker with buildx, able to build `linux/arm64` images.
 7. Python 3.10 or newer on PATH for the scripts; they install nothing.
 8. For the Terraform half: Terraform 1.9 or newer, and network access to the Terraform registry for the AWS provider 6.73.0.
 9. An interactive terminal.
+10. ThreatCode itself, from this repository, with its `aws` and `dev` extras, in a virtual environment `.venv` at the repository root, made once with Python 3.10 or newer:
+
+    ```bash
+    python3 -m venv .venv
+    .venv/bin/pip install -e '.[aws,dev]'
+    ```
+
+    The `aws` extra brings botocore, which `threatcode agentcore snapshot` and the check of step 4 need; the `dev` extra brings pytest.
+    Every ThreatCode command below runs from the repository root, as `.venv/bin/threatcode`, and the check of step 4 as `.venv/bin/pytest` of the same environment, so that the collector, the scans and the check are the one installed code.
 
 ## What each stack creates
 
@@ -101,7 +112,7 @@ These are estimates; nothing has been timed.
 - Deploy with Terraform: 10 to 20 minutes, plus the provider download on the first run.
 - One proof: 1 to 3 minutes; the pass-role proof up to 10, because it waits for a code interpreter to be created and deleted.
 - All seven proofs on one stack: 15 to 30 minutes.
-- Recording for the collector: about 1 minute.
+- Recording for the collector, the snapshot and the replay: about 3 minutes.
 - Teardown: 5 to 15 minutes.
 - The whole verification, both stacks in both dialects: half a day with reading the results.
 
@@ -138,7 +149,7 @@ The one line that tells you which account you are in is the first one of a deplo
 
 ## The commands, in order
 
-Run them from `lab/agentcore`.
+Run the scripts from `lab/agentcore`, and ThreatCode, the scans and the check of step 4, from the repository root with `.venv/bin/threatcode` and `.venv/bin/pytest` (prerequisite 10).
 Set the three values once; the examples use a bash array.
 
 ```bash
@@ -177,7 +188,7 @@ The scan is given the document of the permissions boundary, which is not in the 
 It runs with `--no-llm`, so that it reads the files on this machine and sends nothing to a language model, whatever API key the environment holds.
 
 ```bash
-threatcode scan lab/agentcore/cloudformation/vulnerable.yml --no-llm --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-vulnerable-cloudformation.json
+.venv/bin/threatcode scan lab/agentcore/cloudformation/vulnerable.yml --no-llm --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-vulnerable-cloudformation.json
 ```
 
 The paths the scan reports are the ones the proofs in step 3 must reproduce.
@@ -199,13 +210,51 @@ It exits 1 when it could not run, or when a call ended in an error that is neith
 A denial that names the permissions boundary as its reason also counts as such an error: it says nothing about the role's own policy, and the transcript says so.
 On the vulnerable stack an exit code of 4 means a reported path could not be performed: keep the transcript, it is a false positive and becomes a regression fixture.
 
-### 4. Record for the collector
+### 4. Record for the collector, and run the collector
+
+This step needs the operator policies of this kit (prerequisite 3); with an older version the recording ends with `AccessDeniedException`.
+
+From `lab/agentcore`, record; then, from the repository root and with the same profile, take a snapshot as a user would, scan it, and check the two against each other.
 
 ```bash
-bin/record-collector.sh "${LAB[@]}"
+bin/record-collector.sh "${LAB[@]}"; echo "exit code: $?"
+cd ../..
+.venv/bin/threatcode agentcore snapshot --profile tc-lab --region us-west-2 --output ~/threatcode-lab-runs/agentcore/r1a/collector/snapshot.json; echo "exit code: $?"
+.venv/bin/threatcode scan ~/threatcode-lab-runs/agentcore/r1a/collector/snapshot.json --no-llm --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-vulnerable-snapshot.json
+THREATCODE_LAB_RECORDING=~/threatcode-lab-runs/agentcore/r1a/collector .venv/bin/pytest -q -p no:cacheprovider tests/test_lab/test_recorder_collector.py -k recorded_run; echo "exit code: $?"
+cd lab/agentcore
 ```
 
-It is read-only.
+All four only read.
+The recorder makes the calls `threatcode agentcore snapshot` makes, in its order, through the AWS CLI, about the resources of this run only, and writes them scrubbed to `collector/account.json`, in the format of the collector's test fixture, with `collector/index.json`, which also names the version of the AWS CLI.
+Beside them, and not in them, it keeps the record of the run's stack and, after a Terraform deploy, the run's Terraform state, both scrubbed (see "What is recorded, and where").
+The snapshot is what the collector itself reads from the whole account; the scan reads the boundary from it, so it needs no `--managed-policy`.
+The last command replays the recording through the collector offline, with botocore's Stubber and no edit, compares the replay with the snapshot call by call, and reads the gaps of the snapshot; it fails, and does not skip, where botocore is missing.
+`NOT_COMPARED` in `tests/test_lab/test_recorder_collector.py` lists what the comparison leaves out, and why.
+
+What counts as a pass, all of it:
+
+- The recorder exits 0, and `index.json` lists no problem.
+  A problem names the call: an `AccessDeniedException` means a statement is missing from the lab identity, and "the scrubber changed a value", "withheld the name of a member" or "a key of" means that the recording cannot stand for that answer; keep the files and report it.
+- `threatcode agentcore snapshot` exits 0 or 3, and every gap it lists is a denial of a read about something that is not the lab's.
+  In an account that holds nothing but the lab, every gap line reads `iam GetPolicy: denied (AccessDenied)`: one for each AWS managed policy that a role outside the lab attaches and ThreatCode does not ship, such as those of the service-linked roles AWS makes and of the lab identity's own role, which the lab identity may not read.
+  A bucket, a table, a secret or a repository of the account that is not the lab's adds a `denied` line of its own, of `s3 GetBucketPolicy`, `dynamodb GetResourcePolicy`, `secretsmanager GetResourcePolicy` or `ecr GetRepositoryPolicy`.
+  A gap line names no resource, so the last command reads the snapshot itself, call by call, and fails on a gap of any other kind (`failed`, `throttled`, `truncated`, `not_made`, `withheld`, `left out`) and on a denial of a read about the run's own resources, with the line as the snapshot command printed it.
+  When the gaps differ: keep the files and do not go on to step 5.
+  A `throttled` line is the service's and says nothing of the kit: move `snapshot.json` away, take the snapshot again and run the check again.
+  Any other line is a finding: report it with the files.
+- The replay passes: every recorded call is asked by the collector with the same parameters and nothing else, the replay is complete, every call of the replay was made live with the same outcome and the same content, after the same scrubbing on both sides, and every live call that names a resource of the run is in the recording.
+  A difference names the call and says what each side holds, with the versions of the AWS CLI and of botocore: an AWS CLI older than the botocore of `.venv` does not print a member that botocore reads, and a newer one prints members that botocore does not know, which the replay names; upgrade botocore in `.venv` and run the check again, the recording stays as it is.
+- The scan of the snapshot reports, for `agent_a` and `agent_b`, every path that the scan of the template in step 2 reports, with the same capability and target.
+  It may report a path as less certain where the snapshot says what it could not read; a path it reports that the template scan does not, or one it leaves out, is a finding to report.
+
+What to check that no run has seen yet: the code AgentCore answers `get-resource-policy` with for a runtime or an endpoint that has no resource policy, which the lab's runtimes and endpoints do not have.
+The collector reads `ResourceNotFoundException` as no policy.
+If AgentCore answers another code, the recorder prints `PROBLEM: bedrock-agentcore-control get-resource-policy:` with that code and the words "which is not a code the collector reads as the thing not existing", the recording holds the code, the snapshot lists `bedrock-agentcore-control GetResourcePolicy: failed (<code>)` for each read, and the check fails.
+Note the code and report it: the collector's allowlist has to take it as absent before a recording of the lab can pass.
+
+If any of the four fails, do not go on to step 5: the recording is of the vulnerable stack, and it can be made again, read-only, only while that stack stands.
+Then the recording can replace or extend `tests/fixtures/agentcore_collector/account.json`, after it is read once in full.
 
 ### 5. Apply the fixed stack
 
@@ -214,10 +263,10 @@ bin/deploy-cloudformation.sh "${LAB[@]}" --stack fixed $ACK
 ```
 
 The stack is updated in place: the two per-agent roles replace the shared role and nothing else is replaced.
-Scan `cloudformation/fixed.yml` as in step 2, with the same `--managed-policy`; it must report no path.
+Scan `cloudformation/fixed.yml` from the repository root as in step 2, with the same `--managed-policy`; it must report no path.
 
 ```bash
-threatcode scan lab/agentcore/cloudformation/fixed.yml --no-llm --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-fixed-cloudformation.json
+.venv/bin/threatcode scan lab/agentcore/cloudformation/fixed.yml --no-llm --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-fixed-cloudformation.json
 ```
 
 ### 6. Run the seven proofs again
@@ -259,11 +308,12 @@ The deploy shows the output of `terraform plan`, scrubbed, before it asks for th
 Scan that file in step 2 instead of the template, with the same `--managed-policy`.
 
 ```bash
-threatcode scan ~/threatcode-lab-runs/agentcore/r1a/scan-inputs/terraform-plan.vulnerable.json --no-llm --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-vulnerable-terraform.json
+.venv/bin/threatcode scan ~/threatcode-lab-runs/agentcore/r1a/scan-inputs/terraform-plan.vulnerable.json --no-llm --managed-policy tc_aclab_permissions_boundary=lab/agentcore/iam/lab-permissions-boundary.json --format json --output ~/threatcode-lab-runs/agentcore/r1a/scan-vulnerable-terraform.json
 ```
 
 For the fixed stack, scan `terraform-plan.fixed.json` the same way.
-Run `bin/record-collector.sh` before the teardown: it also keeps a scrubbed copy of the Terraform state.
+Run step 4 before the teardown: `bin/record-collector.sh` also keeps a scrubbed copy of the Terraform state.
+Use a new run id, or move the directory `collector` of the run away first: neither the recorder nor `threatcode agentcore snapshot` writes over what it wrote before.
 
 ## What to watch during the first run
 
@@ -354,9 +404,12 @@ Everything is under `~/threatcode-lab-runs/agentcore/<run id>/`, readable by you
 - `run.json`: the run record.
   It holds no identifier in clear, is written as it is, and is not meant to be published.
 - `transcripts/<stack>-<dialect>/<proof>-<time>.json`: one file per proof run, holding each prompt, each agent answer, what was expected and the verdict.
-- `collector/`: one file per read-only API answer about the lab's own resources, for the tests of the planned collector command, with an `index.json`.
-  The operations are the list, get and describe calls of AgentCore, IAM, ECR, Secrets Manager and CloudFormation on resources of this run; a list answer is cut down to this run's entries before it is written; no secret is read.
+- `collector/account.json`: the calls of `threatcode agentcore snapshot` about the run's resources, each with its answer or the error code AWS gave, scrubbed, in the format of the collector's test fixture; `collector/index.json` says when, in which Region, with which version of the AWS CLI, and what went wrong.
+  A list answer is cut down to this run's entries before it is written, no secret is read, and an answer that names a resource of another run stops the recording before anything is written.
+- `collector/snapshot.json`: the snapshot `threatcode agentcore snapshot` wrote in step 4; it is redacted by the collector, not by the scrubber, and holds the names of the account's resources.
+- `collector/cloudformation.describe-stacks.json`: the run's stack as CloudFormation describes it, scrubbed, when the run used CloudFormation; its outputs say what `Ref` returns for a runtime and a code interpreter.
 - `collector/terraform.tfstate.json`: the Terraform state, scrubbed, when the run used Terraform.
+  Neither is a call of the collector, and neither is in `account.json`.
 - `scan-inputs/terraform-plan.<stack>.json`: the Terraform plan as JSON, scrubbed.
 - `terraform/`: Terraform's working copy and its state, written by Terraform itself and not scrubbed; do not share it, and delete it after the teardown.
 
@@ -407,6 +460,7 @@ The first run settles them; note the answers.
 - Whether the Resource Groups Tagging API lists AgentCore code interpreters; the inventory finds them by their own tags either way, and by the tagging API too where it does.
 - Whether `pip check` and the hashed install run in the base image as written; the build stops on a mismatch, so a mistake shows up before anything is pushed.
 - What `Ref` returns for a runtime and a code interpreter: the stack outputs `AgentARuntimeRef` and `InterpreterRef` record it, and `bin/record-collector.sh` keeps them.
+- Which error code AgentCore answers `GetResourcePolicy` with for a runtime or an endpoint that has no resource policy; the collector expects `ResourceNotFoundException`, and step 4 says what shows if it is another.
 - The exact names of the log groups and workload identities AgentCore creates, and the form of the ids of runtimes, memories and code interpreters; the scripts expect the name, a hyphen and what the service adds.
 - How long sessions really run and what they cost; compare the bill with `COSTS.md`.
 

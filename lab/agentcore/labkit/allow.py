@@ -136,6 +136,22 @@ LETTERS_AND_DIGITS: Final = frozenset(
         "v1",
         "v2",
         "x86",
+        # The AWS CLI's name of S3, and the member names with digits in the answers of the
+        # calls the recorder makes for the collector (see words.txt)
+        "s3api",
+        "codesha256",
+        "configsha256",
+        "directs3read",
+        "ipv6allowedfordualstack",
+        "requiremmdsv2",
+        "requireservices3endpoint",
+        "s3bucketmount",
+        "s3bucketowner",
+        "s3bucketregion",
+        "s3filesaccesspoint",
+        "s3filesconfig",
+        "s3filesconfiguration",
+        "s3location",
     }
 )
 

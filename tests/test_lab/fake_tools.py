@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Any
 
 ACCOUNT = "9" * 12
+CLI_VERSION = "2.34.63"
 CALLER_ROLE = "LabOperatorRole"
 CALLER_SESSION = "someone@example.com"
 CALLER_USER_ID = "AROA" + "FAKE" * 4 + "1"
@@ -757,7 +758,38 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
                 world, "runtimes", "agentRuntimeId", _one(options, "--agent-runtime-id"), op
             )
         if operation == "list-agent-runtime-endpoints":
-            return {"runtimeEndpoints": [{"name": "DEFAULT", "status": "READY"}]}
+            runtime = _find(
+                world, "runtimes", "agentRuntimeId", _one(options, "--agent-runtime-id"), op
+            )
+            return {
+                "runtimeEndpoints": [
+                    {
+                        "name": "DEFAULT",
+                        "status": "READY",
+                        "liveVersion": "1",
+                        "agentRuntimeArn": runtime["agentRuntimeArn"],
+                        "agentRuntimeEndpointArn": f"{runtime['agentRuntimeArn']}"
+                        "/runtime-endpoint/DEFAULT",
+                    }
+                ]
+            }
+        if operation == "get-resource-policy":
+            raise FailError("ResourceNotFoundException", op, "the resource has no policy")
+        if operation in (
+            "list-harnesses",
+            "list-gateways",
+            "list-browsers",
+            "list-policy-engines",
+            "list-oauth2-credential-providers",
+            "list-api-key-credential-providers",
+        ):
+            key = {
+                "list-harnesses": "harnesses",
+                "list-gateways": "items",
+                "list-browsers": "browserSummaries",
+                "list-policy-engines": "policyEngines",
+            }.get(operation, "credentialProviders")
+            return {key: []}
         if operation == "delete-agent-runtime":
             runtime_id = _one(options, "--agent-runtime-id")
             _drop(world, "runtimes", "agentRuntimeId", runtime_id, op)
@@ -843,6 +875,46 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
                 "contentType": "application/json",
                 "runtimeSessionId": _one(options, "--runtime-session-id"),
             }
+
+    if pair == "iam get-account-authorization-details":
+        boundary = f"arn:aws:iam::{ACCOUNT}:policy/{BOUNDARY_NAME}"
+        return {
+            "RoleDetailList": [
+                {
+                    "RoleName": role["RoleName"],
+                    "Arn": role["Arn"],
+                    "RoleId": "AROA" + "ROLEID" * 2 + "1234",
+                    "Path": "/",
+                    "AssumeRolePolicyDocument": {"Statement": []},
+                    "RolePolicyList": [
+                        {
+                            "PolicyName": name,
+                            "PolicyDocument": {
+                                "Statement": [{"Resource": _arn("ecr", "repository/*")}]
+                            },
+                        }
+                        for name in role["inline"]
+                    ],
+                    "AttachedManagedPolicies": [{"PolicyArn": arn} for arn in role["attached"]],
+                    "PermissionsBoundary": {
+                        "PermissionsBoundaryType": "Policy",
+                        "PermissionsBoundaryArn": boundary,
+                    },
+                }
+                for role in world["roles"]
+            ],
+            "Policies": [
+                {
+                    "PolicyName": name,
+                    "Arn": f"arn:aws:iam::{ACCOUNT}:policy/{name}",
+                    "DefaultVersionId": "v3",
+                    "PolicyVersionList": [
+                        {"Document": document, "VersionId": "v3", "IsDefaultVersion": True}
+                    ],
+                }
+                for name, document in world["policies"].items()
+            ],
+        }
 
     if service == "iam":
         role_name = _one(options, "--role-name")
@@ -943,6 +1015,16 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
                 "RepositoryNotFoundException",
             )
             return {}
+        if operation == "get-repository-policy":
+            _find(
+                world,
+                "repositories",
+                "repositoryName",
+                _one(options, "--repository-name"),
+                op,
+                "RepositoryNotFoundException",
+            )
+            raise FailError("RepositoryPolicyNotFoundException", op, "no policy")
         if operation == "get-login-password":
             sys.stdout.write(ECR_PASSWORD + "\n")
             return None
@@ -954,6 +1036,8 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
         secret = next((s for s in world["secrets"] if secret_id in (s["Name"], s["ARN"])), None)
         if secret is None:
             raise FailError("ResourceNotFoundException", op, "no such secret")
+        if operation == "get-resource-policy":
+            return {"ARN": secret["ARN"], "Name": secret["Name"]}
         if operation == "describe-secret":
             return {
                 "Name": secret["Name"],
@@ -963,7 +1047,13 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
             }
         if operation == "put-secret-value":
             world["secret_values"][secret["Name"]] = _one(options, "--secret-string")
-            return {"Name": secret["Name"]}
+            # A new version, which ListSecrets then lists by its id, a UUID
+            digest = hashlib.sha256(secret["Name"].encode()).hexdigest()
+            version = (
+                f"{digest[:8]}-{digest[8:12]}-4{digest[13:16]}-8{digest[17:20]}-{digest[20:32]}"
+            )
+            secret["SecretVersionsToStages"] = {version: ["AWSCURRENT"]}
+            return {"Name": secret["Name"], "VersionId": version}
         if operation == "delete-secret":
             if "--force-delete-without-recovery" not in options:
                 secret["DeletedDate"] = "2026-11-21T00:00:00Z"
@@ -982,6 +1072,12 @@ def fake_aws(arguments: list[str], world: dict[str, Any], state: Path) -> Any:  
         if operation == "delete-log-group":
             _drop(world, "log_groups", "logGroupName", _one(options, "--log-group-name"), op)
             return None
+
+    # The lab has no bucket and no table
+    if pair == "s3api list-buckets":
+        return {"Buckets": [], "Owner": {"DisplayName": NOISE_ROLE, "ID": NOISE_HEX}}
+    if pair == "dynamodb list-tables":
+        return {"TableNames": []}
 
     if pair == "resourcegroupstaggingapi get-resources":
         # --tag-filters Key=K,Values=V ...: a resource is listed if it carries every one
@@ -1207,6 +1303,30 @@ def write_whole(path: Path, text: str) -> None:
     os.replace(temporary, path)
 
 
+def _error_text(failure: FailError, world: dict[str, Any]) -> str:
+    """An error of AWS as the AWS CLI writes it to standard error.
+
+    The format is the CLI's: the variable ``AWS_CLI_ERROR_FORMAT`` first, then the
+    profile's ``cli_error_format`` (here ``world["profile_cli_error_format"]``), then
+    ``enhanced`` (awscli 2.34.63, clidriver.py ``_construct_cli_error_format_chain``).
+    ``legacy`` and ``enhanced`` write the text of the error, which is all an error of the
+    stand-in holds; the structured formats write its code and message as a document.
+    """
+    chosen = (
+        os.environ.get("AWS_CLI_ERROR_FORMAT")
+        or world.get("profile_cli_error_format")
+        or "enhanced"
+    ).lower()
+    if chosen in ("json", "yaml", "text", "table"):
+        return (
+            "\n" + json.dumps({"Code": failure.code, "Message": failure.message}, indent=4) + "\n"
+        )
+    return (
+        f"\nAn error occurred ({failure.code}) when calling the {failure.operation} "
+        f"operation: {failure.message}\n"
+    )
+
+
 def main() -> int:
     tool, arguments = sys.argv[1], sys.argv[2:]
     state = Path(os.environ["FAKE_LAB_STATE"])
@@ -1221,6 +1341,10 @@ def main() -> int:
         "cwd": os.getcwd(),
     }
     try:
+        if tool == "aws" and arguments == ["--version"]:
+            # As version 2 of the AWS CLI prints it, on standard output; it asks AWS nothing
+            sys.stdout.write(f"aws-cli/{CLI_VERSION} Python/3.14.0 Darwin/25.6.0 source/arm64\n")
+            return 0
         if tool == "aws":
             # A call for another Region sees that Region: the roles, and what was made there
             region = REGION
@@ -1238,10 +1362,7 @@ def main() -> int:
                 record["failed"] = "cli"
                 return 255
             except FailError as failure:
-                sys.stderr.write(
-                    f"\nAn error occurred ({failure.code}) when calling the {failure.operation} "
-                    f"operation: {failure.message}\n"
-                )
+                sys.stderr.write(_error_text(failure, world))
                 record["failed"] = failure.code
                 return 254
             finally:

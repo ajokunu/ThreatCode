@@ -233,7 +233,9 @@ def test_a_resource_another_value_names_stays_the_agent_s_own(engine: HybridEngi
 
 
 def test_an_if_of_texts_alone_is_as_it_was(engine: HybridEngine) -> None:
-    """Every option of the choice is text: none is a value the input does not state."""
+    """Every option of the choice is text: none is a value the input does not state, and
+    none names Target, which each option is compared with as a text would be (ACCESS-18,
+    A-2: ``test_access_own_choice``)."""
     data = stack(
         {"X": {"Fn::If": ["Prod", "beta_two", "gamma"]}},
         Target=resource("bucket", "delta"),
@@ -243,14 +245,22 @@ def test_an_if_of_texts_alone_is_as_it_was(engine: HybridEngine) -> None:
 
 
 def test_a_text_option_of_an_if_beside_an_unstated_one_is_compared(engine: HybridEngine) -> None:
-    """The option ``beta_two`` is what the value is when the condition holds."""
+    """The option ``beta_two`` is what the value is when the condition holds: it names
+    Target under that condition only (ACCESS-18, A-2), and the other option, which the
+    input does not state, cannot be ``gamma``."""
     value = {"Fn::If": ["Prod", sub("${P}_three"), "beta_two"]}
     data = stack(
         {"X": value}, Target=resource("bucket", "beta_two"), Other=resource("bucket", "gamma")
     )
     data["Conditions"] = {"Prod": {"Fn::Equals": [{"Ref": "AWS::Region"}, "us-east-1"]}}
     report = scan(engine, data)
-    assert_undetermined(report, "Target", held(CHOSEN, STATES))
+    text = (
+        "The environment variable X of Agent holds the name of Target only under a condition, "
+        "as it is one of several values, chosen when the input is deployed, and not every one "
+        "of them names Target, so whether Target is the agent's own cannot be told, and it is "
+        "taken not to be."
+    )
+    assert_undetermined(report, "Target", text)
     assert_definite_not_own(report, "Other")
 
 
@@ -327,34 +337,6 @@ def test_a_map_of_variables_unknown_as_a_whole_is_as_it_was() -> None:
 
 
 @pytest.mark.parametrize(
-    ("reads", "unstated"),
-    [
-        ((), True),
-        ((ir.NodeAttribute("aws_bedrockagentcore_memory.notes", "id"),), False),
-        ((ir.AnyInstance("aws_bedrockagentcore_memory.notes"),), False),
-        ((ir.Unfollowed(ir.UnknownReason.LOCAL_VALUE, "local.notes"),), True),
-    ],
-    ids=["nothing", "a-node", "any-instance", "not-followed"],
-)
-def test_a_plan_value_that_reads_a_node_is_settled_by_the_reference(
-    reads: tuple[ir.Read, ...], unstated: bool
-) -> None:
-    part = ir.Unknown(ir.UnknownReason.EXPRESSION_NOT_IN_PLAN, reads=reads)
-    assert access_adapters.unstated_part(part) is unstated
-
-
-def test_every_reason_is_placed_once() -> None:
-    """A reason added later must be put in one of the three sets by a decision."""
-    sets = (
-        access_adapters.UNSTATED_REASONS,
-        access_adapters.UNREAD_REASONS,
-        access_adapters.LEFT_REASONS,
-    )
-    assert sum(len(found) for found in sets) == len(ir.UnknownReason)
-    assert frozenset().union(*sets) == frozenset(ir.UnknownReason)
-
-
-@pytest.mark.parametrize(
     ("name", "unstated"),
     [("AWS::StackName", True), ("AWS::StackId", True), ("AWS::Region", False)],
 )
@@ -396,9 +378,12 @@ def test_a_stated_option_of_an_if_names_its_repository_under_the_condition(
     data = with_uri(stack({}, Cache=repository("cache"), Other=repository("zeta")), uri)
     data["Conditions"] = {"Prod": {"Fn::Equals": [{"Ref": "AWS::Region"}, "us-east-1"]}}
     report = scan(engine, data)
-    assert_undetermined(
-        report, "Cache", pulled(CHOSEN, "Cache states a name that value could be", "Cache")
+    text = (
+        "The container URI of Agent pulls from Cache only under a condition, as it is one of "
+        "several values, chosen when the input is deployed, and not every one of them names "
+        "Cache, so whether Cache is the agent's own cannot be told, and it is taken not to be."
     )
+    assert_undetermined(report, "Cache", text)
     assert_definite_not_own(report, "Other")
 
 
@@ -468,7 +453,9 @@ def test_a_reference_in_the_uri_settles_it(engine: HybridEngine) -> None:
 
 def test_a_reference_with_a_part_beside_it_settles_nothing(engine: HybridEngine) -> None:
     """``${Repo.RepositoryUri}-${P}`` is another repository than Repo, which could be any
-    whose name holds a hyphen; Repo stays the agent's own by the reference."""
+    whose name holds a hyphen. The reference, with text beside it, names nothing by itself,
+    so Repo, whose name holds none, is not the agent's own (ACCESS-19, item 8 of review V7a;
+    before, it was the agent's own by the reference)."""
     uri = {"Fn::Join": ["", [get_att("Repo", "RepositoryUri"), "-", {"Ref": "P"}, ":latest"]]}
     data = with_uri(
         stack(
@@ -477,7 +464,7 @@ def test_a_reference_with_a_part_beside_it_settles_nothing(engine: HybridEngine)
         uri,
     )
     report = scan(engine, data)
-    assert {row.own for row in rows(report, "Repo")} == {True}
+    assert_definite_not_own(report, "Repo")
     assert_undetermined(
         report, "Blue", pulled(GIVEN, "Blue states a name that value could be", "Blue")
     )

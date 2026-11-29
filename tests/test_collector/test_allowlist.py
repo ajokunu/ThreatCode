@@ -528,7 +528,10 @@ class TestDrift:
     @pytest.mark.parametrize("spec", SPECS, ids=IDS)
     def test_absent_codes_are_modeled_or_explained(self, spec: allowlist.OperationSpec) -> None:
         operation = service_model(spec.service).operation_model(spec.operation)
-        modeled = {error.name for error in operation.error_shapes}
+        # The code AWS sends, which botocore's ClientError carries: the error shape's
+        # ``code`` where the model gives one (IAM's NoSuchEntityException sends
+        # NoSuchEntity), else its name
+        modeled = {error.error_code for error in operation.error_shapes}
         for code in spec.absent_codes:
             assert code in modeled or (spec.service, spec.operation, code) in (
                 ABSENT_CODES_NOT_MODELED
@@ -536,13 +539,26 @@ class TestDrift:
         if not any(isinstance(rule, Matching) for rule in spec.parameters.values()):
             assert not spec.absent_codes, "a call that names nothing cannot miss it"
 
+    def test_the_absent_codes_the_operations_do_not_model_are_codes_of_the_service(
+        self,
+    ) -> None:
+        """S3's operations list no errors; its model lists the codes it sends in the
+        documentation of ``Error.Code``, and names ``NoSuchBucket`` as an error shape."""
+        assert {service for service, _, _ in ABSENT_CODES_NOT_MODELED} == {"s3"}
+        s3 = service_model("s3")
+        listed = s3.shape_for("Error").members["Code"].documentation
+        for _, operation, code in ABSENT_CODES_NOT_MODELED:
+            assert not s3.operation_model(operation).error_shapes
+            assert f"<i>Code:</i> {code}</p>" in listed, code
+        assert s3.shape_for("NoSuchBucket").error_code == "NoSuchBucket"
+
     @pytest.mark.parametrize("spec", SPECS, ids=IDS)
     def test_modeled_throttling_and_denial_codes_are_known(
         self, spec: allowlist.OperationSpec
     ) -> None:
         operation = service_model(spec.service).operation_model(spec.operation)
         for error in operation.error_shapes:
-            name = error.name
+            name = error.error_code
             if "Throttl" in name or "TooManyRequests" in name:
                 assert name in THROTTLING_CODES
             if "AccessDenied" in name or "Unauthorized" in name:

@@ -166,11 +166,11 @@ def test_an_option_of_an_if_that_is_a_region_code_is_compared_where_a_resource_s
 ) -> None:
     """The Region rule for a text option of an ``Fn::If`` beside an option the input does
     not state (ACCESS-16, O-1): the option ``us-east-1`` is taken to be the Region where no
-    resource states it, and is compared where one does."""
+    resource states it, and is compared where one does, as a text is (ACCESS-18, A-2): it
+    is the name of Named, which Data, whose name holds the stack's name, could have too."""
     value = {"Fn::If": ["Prod", "us-east-1", sub("${AWS::AccountId}-x")]}
     # A name that could be us-east-1, and never twelve digits and -x
     open_name = sub("${AWS::StackName}-1")
-    chosen = "which is one of several, chosen when the input is deployed"
     alone = stack({"X": value}, Data=resource("bucket", open_name))
     alone["Conditions"] = {"Prod": {"Fn::Equals": [{"Ref": "AWS::Region"}, "us-east-1"]}}
     assert_definite_not_own(scan(engine, alone), "Data")
@@ -180,8 +180,8 @@ def test_an_option_of_an_if_that_is_a_region_code_is_compared_where_a_resource_s
     stated["Conditions"] = alone["Conditions"]
     report = scan(engine, stated)
     text = (
-        f"The environment variable X of Agent holds a value {chosen}, and Data could have that "
-        "value as its name, which holds AWS::StackName, set when the stack is deployed, so "
+        "The environment variable X of Agent can hold the name of Named, and Data could have "
+        "that text as its name, which holds AWS::StackName, set when the stack is deployed, so "
         "whether Data is the agent's own cannot be told, and it is taken not to be."
     )
     assert_undetermined(report, "Data", text)

@@ -661,6 +661,8 @@ def _read(path: Path) -> dict[str, Any]:
 
 
 def test_the_recording_is_read_only_scrubbed_and_about_this_run_only(tools: Tools) -> None:
+    """The stand-in CLI end to end; tests/test_lab/test_recorder_collector.py replays a
+    recording through the collector."""
     tools.deploy("vulnerable")
     world = tools.world
     fake_tools.add_lab(world, "zz9", "vulnerable", runtimes=True)
@@ -682,6 +684,7 @@ def test_the_recording_is_read_only_scrubbed_and_about_this_run_only(tools: Tool
         }
     )
     tools.world = world
+    # The lab's own records, kept beside the recording: the state and the stack
     state = out_dir() / RUN_ID / "terraform" / "terraform.tfstate"
     state.parent.mkdir(parents=True)
     state.write_text(
@@ -696,8 +699,12 @@ def test_the_recording_is_read_only_scrubbed_and_about_this_run_only(tools: Tool
     for identifying in fake_tools.IDENTIFYING:
         assert identifying not in done.stdout + done.stderr
 
-    # Only operations that read; and no secret value is ever asked for
-    for operation in tools.operations():
+    # Only operations that read, and the version of the CLI; no secret value is asked for
+    operations = tools.operations()
+    assert operations.count("aws --version") == 1
+    for operation in operations:
+        if operation == "aws --version":
+            continue
         verb = operation.split()[2]
         assert verb.startswith(("get-", "list-", "describe-")), operation
     assert "aws secretsmanager get-secret-value" not in tools.operations()
@@ -705,45 +712,65 @@ def test_the_recording_is_read_only_scrubbed_and_about_this_run_only(tools: Tool
 
     target = out_dir() / RUN_ID / "collector"
     files = sorted(path.name for path in target.iterdir())
-    index = _read(target / "index.json")
-    assert sorted([*index["files"], "index.json"]) == files
-    assert index["problems"] == []
-    assert "terraform.tfstate.json" in files
-    for expected in (
-        "bedrock-agentcore-control.list-agent-runtimes.json",
-        "bedrock-agentcore-control.get-agent-runtime.agent_a.json",
-        "bedrock-agentcore-control.get-memory.memory_b.json",
-        "bedrock-agentcore-control.get-code-interpreter.interpreter.json",
-        "bedrock-agentcore-control.list-tags-for-resource.agent_b.json",
-        "iam.get-role.shared_role.json",
-        "iam.get-role-policy.shared_role.starter_toolkit_original.json",
-        "iam.list-attached-role-policies.interpreter_role.json",
-        "ecr.describe-repositories.json",
-        "secretsmanager.describe-secret.interpreter_secret.json",
+    assert files == [
+        "account.json",
         "cloudformation.describe-stacks.json",
+        "index.json",
+        "terraform.tfstate.json",
+    ]
+    index = _read(target / "index.json")
+    assert index["problems"] == []
+    assert index["aws_cli_version"] == fake_tools.CLI_VERSION
+    assert index["files"] == [
+        "account.json",
+        "cloudformation.describe-stacks.json",
+        "terraform.tfstate.json",
+    ]
+    entries: list[dict[str, Any]] = json.loads((target / "account.json").read_text("utf-8"))
+    assert index["calls"] == len(entries)
+    asked = [(entry["service"], entry["operation"]) for entry in entries]
+    assert asked[0] == ("sts", "get-caller-identity")
+    for expected in (
+        ("iam", "get-account-authorization-details"),
+        ("bedrock-agentcore-control", "list-agent-runtimes"),
+        ("bedrock-agentcore-control", "get-agent-runtime"),
+        ("bedrock-agentcore-control", "get-resource-policy"),
+        ("bedrock-agentcore-control", "get-memory"),
+        ("bedrock-agentcore-control", "get-code-interpreter"),
+        ("bedrock-agentcore-control", "list-api-key-credential-providers"),
+        ("secretsmanager", "get-resource-policy"),
+        ("ecr", "get-repository-policy"),
+        ("s3api", "list-buckets"),
+        ("dynamodb", "list-tables"),
     ):
-        assert expected in files, expected
+        assert expected in asked, expected
     for name in files:
         text = (target / name).read_text(encoding="utf-8")
         for foreign in (*fake_tools.IDENTIFYING, "zz9", "OrganizationAccountAccessRole", "prod/"):
             assert foreign not in text, (name, foreign)
         assert (target / name).stat().st_mode & 0o777 == 0o600
-    roles = _read(target / "iam.list-roles.json")
-    assert [role["RoleName"] for role in roles["response"]["Roles"]] == [
+    by_operation = {entry["operation"]: entry for entry in entries}
+    details = by_operation["get-account-authorization-details"]["response"]
+    assert [role["RoleName"] for role in details["RoleDetailList"]] == [
         f"tc_aclab_{RUN_ID}_interpreter_role",
         f"tc_aclab_{RUN_ID}_passrole_target_role",
         f"tc_aclab_{RUN_ID}_shared_role",
     ]
-    assert roles["response"]["Roles"][0]["Arn"].startswith("arn:aws:iam::123456789012:role/")
-    assert (roles["service"], roles["operation"]) == ("iam", "list-roles")
-    policy = _read(target / "iam.get-role-policy.shared_role.starter_toolkit_original.json")
-    statement = policy["response"]["PolicyDocument"]["Statement"][0]
+    assert details["RoleDetailList"][0]["Arn"].startswith("arn:aws:iam::123456789012:role/")
+    assert [policy["PolicyName"] for policy in details["Policies"]] == [fake_tools.BOUNDARY_NAME]
+    inline = details["RoleDetailList"][2]["RolePolicyList"][0]["PolicyDocument"]
+    statement = json.loads(inline)["Statement"][0]
     assert statement["Resource"] == "arn:aws:ecr:us-west-2:123456789012:repository/*"
+    # The owner of the account is not the run's
+    assert by_operation["list-buckets"]["response"] == {"Buckets": []}
+    # The stack and the state are beside the recording, and not in it
+    assert "describe-stacks" not in by_operation
     stack = _read(target / "cloudformation.describe-stacks.json")
     assert stack["response"]["Stacks"][0]["Outputs"][0]["OutputKey"] == "AgentARuntimeRef"
     assert _read(target / "terraform.tfstate.json")["resources"][0]["arn"] == (
         "arn:aws:iam::123456789012:role/tc_aclab_r1a_shared_role"
     )
+    assert "AgentARuntimeRef" not in (target / "account.json").read_text("utf-8")
 
 
 def test_a_recording_of_nothing_is_not_a_recording(tools: Tools) -> None:
@@ -756,12 +783,30 @@ def test_a_recording_of_nothing_is_not_a_recording(tools: Tools) -> None:
 
 def test_a_recording_with_a_failed_call_says_so(tools: Tools) -> None:
     tools.deploy("fixed")
-    tools.change(fail={"iam get-role": "AccessDenied"})
+    tools.change(fail={"iam get-account-authorization-details": "AccessDenied"})
     done = run_script(BIN / "record-collector.sh", *BASE_ARGUMENTS)
     assert done.returncode == 1
-    assert "PROBLEM: iam get-role: AccessDenied" in done.stdout
+    assert "PROBLEM: iam get-account-authorization-details: AccessDenied" in done.stdout
     index = _read(out_dir() / RUN_ID / "collector" / "index.json")
-    assert "iam get-role: AccessDenied" in index["problems"]
+    assert "iam get-account-authorization-details: AccessDenied" in index["problems"]
+
+
+def test_the_error_format_of_the_cli_is_pinned_over_the_profile(tools: Tools) -> None:
+    """A profile with ``cli_error_format = json`` makes the AWS CLI write an error as a JSON
+    document, which holds no "An error occurred (Code)" line to read the code from; the
+    kit pins the format for every call, and the variable comes before the profile."""
+    tools.deploy("fixed")
+    tools.change(
+        fail={"iam get-account-authorization-details": "AccessDenied"},
+        profile_cli_error_format="json",
+    )
+    done = run_script(BIN / "record-collector.sh", *BASE_ARGUMENTS)
+    assert done.returncode == 1
+    assert "PROBLEM: iam get-account-authorization-details: AccessDenied" in done.stdout
+    assert "without an error code" not in done.stdout
+    for call in tools.calls():
+        assert "AWS_CLI_ERROR_FORMAT" in call["aws_variables"]
+    assert guard.child_environment("aws")["AWS_CLI_ERROR_FORMAT"] == "legacy"
 
 
 @pytest.mark.parametrize("dialect", ["cloudformation", "terraform"])

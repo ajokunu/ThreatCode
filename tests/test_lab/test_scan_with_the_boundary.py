@@ -132,7 +132,8 @@ def test_the_fixed_template_reports_no_path() -> None:
 def test_the_runbook_gives_the_scan_the_boundary_document() -> None:
     runbook = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
     for line in runbook.splitlines():
-        if line.startswith("threatcode scan "):
+        # The snapshot of step 4 holds the boundary itself, as the collector read it
+        if line.startswith(".venv/bin/threatcode scan ") and SNAPSHOT_SCAN not in line:
             assert OPTION in line, line
     assert OPTION in runbook
     for scanned in ("cloudformation/fixed.yml", "terraform-plan.<stack>.json"):
@@ -142,6 +143,9 @@ def test_the_runbook_gives_the_scan_the_boundary_document() -> None:
     assert "Scan the plan and not `main.tf`" in runbook
     assert Path(BOUNDARY_FILE).is_file()
 
+
+SNAPSHOT_SCAN = "threatcode scan ~/threatcode-lab-runs/agentcore/r1a/collector/snapshot.json "
+"""The scan of the snapshot of step 4, which holds the boundary as the collector read it."""
 
 # Every place where the kit writes a scan command, and what a command of it looks like
 _SCAN_COMMAND = re.compile(r"threatcode\s+scan\b[^\n`]*")
@@ -170,9 +174,9 @@ def test_every_scan_command_of_the_kit_sends_nothing_to_a_language_model() -> No
             assert "--no-llm" in found.group(0).split(), (path, found.group(0))
         assert not _SCAN_ARGUMENTS.search(text), f"{path} builds a scan command"
     runbook = [command for name, command in commands if name == "RUNBOOK.md"]
-    assert len(runbook) == 3, runbook
+    assert len(runbook) == 4, runbook
     for command in runbook:
-        assert OPTION in command, command
+        assert OPTION in command or SNAPSHOT_SCAN in command, command
 
 
 def test_the_runbook_scan_command_builds_no_language_model_client(
@@ -190,7 +194,9 @@ def test_the_runbook_scan_command_builds_no_language_model_client(
     monkeypatch.setattr(cli, "_build_llm_client", no_client)
     runbook = (LAB_DIR / "RUNBOOK.md").read_text(encoding="utf-8")
     line = next(
-        line for line in runbook.splitlines() if line.startswith("threatcode scan lab/agentcore/")
+        line
+        for line in runbook.splitlines()
+        if line.startswith(".venv/bin/threatcode scan lab/agentcore/")
     )
     arguments = shlex.split(line)[2:]
     output = tmp_path / "scan.json"

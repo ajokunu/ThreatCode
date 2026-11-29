@@ -185,8 +185,15 @@ def test_what_is_not_the_same_reference_names_nothing(
     assert certainties(report, "Notes") == {certainty}
     assert own(report, "Notes") is False
     if certainty == "conditional":
+        # An option of a choice that is text is compared as a text is (ACCESS-18, A-2):
+        # the memory's name, one option of which is ``x``, could be it
+        said = (
+            "can hold a text that no resource of the same kind as Notes states"
+            if "Fn::If" in value
+            else "holds a value which "
+        )
         assert undetermined(report, "Notes").startswith(
-            "The environment variable MEMORY_NAME of Agent holds a value which "
+            f"The environment variable MEMORY_NAME of Agent {said}"
         )
 
 

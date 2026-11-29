@@ -201,3 +201,17 @@ StatusCode RequestID RequestId HTTPStatusCode HostId ErrorCode
 
 # More plain words
 doc docs readme changelog todo misc etc eg ie vs aka
+
+# The words of the member names in the answers of the calls the recorder makes for the
+# collector (labkit/collector.py, CALLS), as botocore's model spells them. A member name
+# that is withheld would turn into a key the model does not know, and the recording would
+# not replay; tests/test_lab checks every member name of those answers.
+accelerator accessed acl advertised ai alternate architectures asset association attachable
+audience authorizing bridge cedar certificates claim claims composite concurrency configs
+connector consolidation dead delivery discovery domains durable efs enforcement enterprise
+environments ephemeral episodic exclusion extraction filesystem gemini historical hooks hosting
+inference instruction instructions interception interceptor isolation iterations kinesis
+lattice lite master min namespaces oauth optimization owning pagination params passthrough
+preference ratio reflection relevance resolution rotated routing scopes score semantic signin
+skills sliding smithy snap stickiness strategies subnets summarization synchronized temperature
+tenancy topic truncation vendor waf warmup
