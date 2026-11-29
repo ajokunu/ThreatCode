@@ -215,6 +215,8 @@ def _record(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     answers: dict[tuple[str, ...], Any] | None = None,
+    *,
+    state: Json | None = None,
 ) -> tuple[int, Path, list[str], dict[str, FakeAws]]:
     from labkit import record as run_record
 
@@ -234,6 +236,10 @@ def _record(
         out_dir=tmp_path / "runs",
         acknowledged=False,
     )
+    if state is not None:
+        # What a run with Terraform leaves in its working copy
+        (settings.run_dir / "terraform").mkdir(parents=True, exist_ok=True)
+        (settings.run_dir / "terraform" / "terraform.tfstate").write_text(json.dumps(state))
     said: list[str] = []
     code = collector.record(settings, say=said.append)
     return code, settings.run_dir / "collector", said, fakes
@@ -340,8 +346,10 @@ def test_a_recording_of_the_lab_replays_through_the_collector_with_no_edit(
     entries: list[Json] = json.loads((target / collector.RECORDING_FILE).read_text())
     index = json.loads((target / collector.INDEX_FILE).read_text())
     assert index["problems"] == [] and index["calls"] == len(entries)
-    assert index["files"] == [collector.RECORDING_FILE]
+    assert index["files"] == [collector.RECORDING_FILE, collector.STACK_FILE]
     assert {entry["recorded_utc"] for entry in entries} == {index["recorded_utc"]}
+    # The lab's record of its stack is beside the recording, never in it
+    assert "describe-stacks" not in {entry["operation"] for entry in entries}
     result, stubs = _replay(monkeypatch, tmp_path / "out", entries)
     stubs.assert_done()
     assert_no_stub_error(result.path)
@@ -369,9 +377,9 @@ def test_nothing_secret_identifying_or_of_others_reaches_a_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Every kind, with names the scrubber does not know: it withholds them, and says so
-    _code, target, said, _fakes = _record(tmp_path, monkeypatch)
+    _code, target, said, _fakes = _record(tmp_path, monkeypatch, state=_STATE)
     written = _written(target)
-    assert set(written) == {collector.RECORDING_FILE, collector.INDEX_FILE}
+    assert set(written) == set(collector.FILES)
     for name, text in written.items():
         for planted in (
             *recorder_world.CANARIES,
@@ -433,7 +441,7 @@ def test_a_name_with_a_path_in_it_never_reaches_a_file(
     assert code == guard.EXIT_FAILED
     assert any("a name the lab never makes was left out" in line for line in said)
     written = _written(target)
-    assert set(written) == {collector.RECORDING_FILE, collector.INDEX_FILE}
+    assert set(written) == {collector.RECORDING_FILE, collector.INDEX_FILE, collector.STACK_FILE}
     for text in written.values():
         assert "escape" not in text and "../" not in text
     # Nothing was asked about it, and nothing was written outside the run's directory
@@ -810,15 +818,111 @@ def test_a_recorded_run_replays_to_what_the_collector_saw_live(
     assert _listed_names(result.path, run) == _listed_names(live, run)
 
 
-def test_a_recording_is_never_written_over(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("name", collector.FILES)
+def test_a_recording_is_never_written_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
     """The recording of a stack that is torn down since is the only one there is."""
+    target = tmp_path / "runs" / recorder_world.RUN / "collector"
+    target.mkdir(parents=True)
+    (target / name).write_text("earlier", encoding="utf-8")
+    with pytest.raises(guard.Refusal) as refused:
+        _record(tmp_path, monkeypatch, recorder_world.lab_deployment(), state=_STATE)
+    assert "is not written over" in str(refused.value)
+    assert _written(target) == {name: "earlier"}
+
+
+_STATE: Json = {
+    "version": 4,
+    "resources": [
+        {
+            "type": "aws_iam_role",
+            "instances": [
+                {
+                    "attributes": {
+                        "arn": f"arn:aws:iam::{recorder_world.ACCOUNT}:role/"
+                        f"{recorder_world.P}shared_role",
+                        "description": recorder_world.CANARIES[2],
+                    }
+                }
+            ],
+        },
+        {
+            "type": "aws_secretsmanager_secret_version",
+            "instances": [{"attributes": {"secret_string": recorder_world.CANARIES[0]}}],
+        },
+        {
+            "type": "aws_bedrockagentcore_agent_runtime",
+            "instances": [
+                {
+                    "attributes": {
+                        "environment_variables": {"LAB_PASSWORD": recorder_world.CANARIES[1]}
+                    }
+                }
+            ],
+        },
+    ],
+}
+"""The state of a run with Terraform, with secret values planted where a state can hold
+them, and the account id."""
+
+
+def test_a_terraform_run_keeps_its_state_scrubbed_beside_the_recording(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers = recorder_world.lab_deployment()
+    answers[recorder_world.STACK_CALL] = recorder_world.NO_STACK
+    code, target, said, _fakes = _record(tmp_path, monkeypatch, answers, state=_STATE)
+    assert code == guard.EXIT_OK, said
+    written = _written(target)
+    assert set(written) == {collector.RECORDING_FILE, collector.INDEX_FILE, collector.STATE_FILE}
+    index = json.loads(written[collector.INDEX_FILE])
+    assert index["files"] == [collector.RECORDING_FILE, collector.STATE_FILE]
+    state = json.loads(written[collector.STATE_FILE])
+    role = state["resources"][0]["instances"][0]["attributes"]["arn"]
+    assert role == f"arn:aws:iam::123456789012:role/{recorder_world.P}shared_role"
+    for name, text in written.items():
+        for planted in (*recorder_world.CANARIES, *fake_tools.IDENTIFYING):
+            assert planted not in text, (name, planted)
+    assert "aws_iam_role" not in written[collector.RECORDING_FILE]
+    assert "describe-stacks" not in written[collector.RECORDING_FILE]
+
+
+def test_a_cloudformation_run_keeps_the_record_of_its_stack_beside_the_recording(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     code, target, said, _fakes = _record(tmp_path, monkeypatch, recorder_world.lab_deployment())
     assert code == guard.EXIT_OK, said
-    before = _written(target)
-    with pytest.raises(guard.Refusal) as refused:
-        _record(tmp_path, monkeypatch, recorder_world.lab_deployment())
-    assert "is not written over" in str(refused.value)
-    assert _written(target) == before
+    written = _written(target)
+    assert collector.STATE_FILE not in written
+    stack = json.loads(written[collector.STACK_FILE])
+    assert (stack["service"], stack["operation"]) == ("cloudformation", "describe-stacks")
+    outputs = {o["OutputKey"]: o["OutputValue"] for o in stack["response"]["Stacks"][0]["Outputs"]}
+    assert outputs == {
+        "AgentARuntimeRef": recorder_world.RUNTIME_A,
+        "InterpreterRef": recorder_world.INTERPRETER,
+    }
+    assert "AgentARuntimeRef" not in written[collector.RECORDING_FILE]
+    assert "describe-stacks" not in written[collector.RECORDING_FILE]
+
+
+@pytest.mark.parametrize("where", ["state", "stack"])
+def test_a_record_of_the_lab_that_names_another_run_stops_the_recording(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    answers = recorder_world.lab_deployment()
+    state = copy.deepcopy(_STATE)
+    other = f"{recorder_world.OTHER}shared_role"
+    if where == "state":
+        state["resources"][0]["instances"][0]["attributes"]["name"] = other
+    else:
+        stack = answers[recorder_world.STACK_CALL]["Stacks"][0]
+        stack["Outputs"].append({"OutputKey": "Other", "OutputValue": other})
+    code, target, said, _fakes = _record(tmp_path, monkeypatch, answers, state=state)
+    assert code == guard.EXIT_FAILED
+    assert any(line.startswith("STOPPED:") for line in said)
+    assert not any("zz9" in line for line in said)
+    assert not target.exists() or not list(target.iterdir())
 
 
 def test_the_runbook_s_snapshot_command_is_one_the_cli_takes() -> None:

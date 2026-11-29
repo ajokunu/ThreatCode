@@ -29,8 +29,11 @@ What is recorded:
   permissions boundary) are kept with them. An answer that still names a
   resource of another run stops the recording before anything is written;
 - no secret value: the collector reads none, and so neither does this;
-- no file name made of a name AWS answered: there are two files, always
-  ``account.json`` and ``index.json``.
+- no file name made of a name AWS answered: the files are always ``account.json``
+  and ``index.json``, and beside them, never inside the recording, two of the lab's
+  own: the record of the run's stack (``STACK_FILE``) when the run used CloudFormation,
+  and the run's Terraform state, scrubbed (``STATE_FILE``), when it used Terraform.
+  Neither holds a secret value, because the secrets are created empty.
 
 ``sts get-caller-identity`` is asked once. The recording holds its answer with
 the account only; the caller's ARN is replaced by a stand-in of the same form,
@@ -58,6 +61,13 @@ Say = Callable[[str], None]
 RECORDING_FORMAT: Final = 1
 RECORDING_FILE: Final = "account.json"
 INDEX_FILE: Final = "index.json"
+STACK_FILE: Final = "cloudformation.describe-stacks.json"
+"""The lab's own record of its stack, beside the recording: what ``Ref`` returns for a
+runtime and a code interpreter, in the outputs. No call of the collector."""
+STATE_FILE: Final = "terraform.tfstate.json"
+"""The Terraform state of the run, scrubbed, beside the recording, when the run used
+Terraform: an input of ThreatCode's own tests. No call of the collector."""
+FILES: Final = (RECORDING_FILE, INDEX_FILE, STACK_FILE, STATE_FILE)
 
 # ---------------------------------------------------------------------------
 # The calls of the collector (``allowlist.ALLOWLIST``), as the AWS CLI makes them
@@ -998,6 +1008,43 @@ class Recorder:
         functions = self.agentcore()
         self.targets(functions)
 
+    # -- the lab's own records, beside the recording -------------------------
+
+    def lab_records(self, run_dir: Path) -> dict[str, Any]:
+        """The record of the run's stack and the run's Terraform state, by file name, as
+        far as the run has them. They are not calls of the collector, so they never go
+        into the recording."""
+        records: dict[str, Any] = {}
+        try:
+            stack = self.aws_in(self.region).run_or_none(
+                "cloudformation", "describe-stacks", "--stack-name", self.names.stack
+            )
+        except CommandFailedError as exc:
+            self.problem(f"cloudformation describe-stacks: {exc.shown_code}")
+            stack = None
+        if stack is not None:
+            # The outputs show what Ref returns for a runtime and a code interpreter
+            records[STACK_FILE] = {
+                "format": RECORDING_FORMAT,
+                "recorded_utc": self.stamp,
+                "service": "cloudformation",
+                "operation": "describe-stacks",
+                "arguments": ["--stack-name", self.names.stack],
+                "response": stack,
+            }
+        state = run_dir / "terraform" / "terraform.tfstate"
+        if state.is_symlink():
+            self.problem("the Terraform state of the run is a symbolic link; it was not read")
+        elif state.is_file():
+            try:
+                records[STATE_FILE] = json.loads(state.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, ValueError):
+                self.problem("the Terraform state of the run could not be read as JSON")
+        for name, content in records.items():
+            if self._names_another_run(content):
+                self.foreign.append(name)
+        return records
+
 
 def unreplayable(
     entries: list[dict[str, Any]], scrubbed: list[dict[str, Any]], account: str
@@ -1050,7 +1097,7 @@ def _same_members(raw: Any, kept: Any) -> bool:
 
 def _refuse_an_earlier_recording(settings: guard.Settings) -> None:
     folder = settings.run_dir / "collector"
-    for name in (RECORDING_FILE, INDEX_FILE):
+    for name in FILES:
         if (folder / name).exists() or (folder / name).is_symlink():
             raise guard.Refusal(
                 f"{guard.shown_path(folder / name)} exists: a recording of this run was made "
@@ -1060,7 +1107,7 @@ def _refuse_an_earlier_recording(settings: guard.Settings) -> None:
 
 
 def record(settings: guard.Settings, *, say: Say = guard.say) -> int:
-    """Record the lab of this run. Read-only; writes two scrubbed files into the run directory.
+    """Record the lab of this run. Read-only; writes scrubbed files into the run directory.
 
     It never writes over a recording: a run's recording may be the only one of a stack that
     is torn down since, so one that exists is refused before anything is asked."""
@@ -1095,6 +1142,7 @@ def record(settings: guard.Settings, *, say: Say = guard.say) -> int:
         stamp=stamp,
     )
     recorder.collect(caller)
+    records = recorder.lab_records(settings.run_dir)
     if recorder.foreign:
         say(
             "STOPPED: an answer of "
@@ -1112,6 +1160,7 @@ def record(settings: guard.Settings, *, say: Say = guard.say) -> int:
         recording = scrubber.render(recorder.entries)
         for problem in unreplayable(recorder.entries, json.loads(recording), caller.account):
             recorder.problem(problem)
+        beside = {name: scrubber.render(content) for name, content in records.items()}
         index = scrubber.render(
             {
                 "format": RECORDING_FORMAT,
@@ -1119,7 +1168,7 @@ def record(settings: guard.Settings, *, say: Say = guard.say) -> int:
                 "region": settings.region,
                 "run_id": settings.run_id,
                 "account": "the account id is replaced by 123456789012 in every file",
-                "files": [RECORDING_FILE],
+                "files": [RECORDING_FILE, *sorted(beside)],
                 "calls": len(recorder.entries),
                 "problems": recorder.problems,
             }
@@ -1129,6 +1178,8 @@ def record(settings: guard.Settings, *, say: Say = guard.say) -> int:
         return guard.EXIT_FAILED
     _refuse_an_earlier_recording(settings)
     scrub.write_private(target / RECORDING_FILE, recording)
+    for name, text in sorted(beside.items()):
+        scrub.write_private(target / name, text)
     scrub.write_private(target / INDEX_FILE, index)
     say(
         f"Wrote {len(recorder.entries)} recorded calls to "

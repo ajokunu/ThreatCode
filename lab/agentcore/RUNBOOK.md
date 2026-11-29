@@ -218,6 +218,7 @@ cd lab/agentcore
 
 All four only read.
 The recorder makes the calls `threatcode agentcore snapshot` makes, in its order, through the AWS CLI, about the resources of this run only, and writes them scrubbed to `collector/account.json`, in the format of the collector's test fixture, with `collector/index.json`.
+Beside them, and not in them, it keeps the record of the run's stack and, after a Terraform deploy, the run's Terraform state, both scrubbed (see "What is recorded, and where").
 The snapshot is what the collector itself reads from the whole account; the scan reads the boundary from it, so it needs no `--managed-policy`.
 The last command replays the recording through the collector offline, with botocore's Stubber and no edit, and compares the replay with the snapshot.
 
@@ -290,7 +291,8 @@ threatcode scan ~/threatcode-lab-runs/agentcore/r1a/scan-inputs/terraform-plan.v
 ```
 
 For the fixed stack, scan `terraform-plan.fixed.json` the same way.
-Run step 4 before the teardown, with a new run id, or after moving the directory `collector` of the run away: neither the recorder nor `threatcode agentcore snapshot` writes over what it wrote before.
+Run step 4 before the teardown: `bin/record-collector.sh` also keeps a scrubbed copy of the Terraform state.
+Use a new run id, or move the directory `collector` of the run away first: neither the recorder nor `threatcode agentcore snapshot` writes over what it wrote before.
 
 ## What to watch during the first run
 
@@ -384,6 +386,9 @@ Everything is under `~/threatcode-lab-runs/agentcore/<run id>/`, readable by you
 - `collector/account.json`: the calls of `threatcode agentcore snapshot` about the run's resources, each with its answer or the error code AWS gave, scrubbed, in the format of the collector's test fixture; `collector/index.json` says when, in which Region, and what went wrong.
   A list answer is cut down to this run's entries before it is written, no secret is read, and an answer that names a resource of another run stops the recording before anything is written.
 - `collector/snapshot.json`: the snapshot `threatcode agentcore snapshot` wrote in step 4; it is redacted by the collector, not by the scrubber, and holds the names of the account's resources.
+- `collector/cloudformation.describe-stacks.json`: the run's stack as CloudFormation describes it, scrubbed, when the run used CloudFormation; its outputs say what `Ref` returns for a runtime and a code interpreter.
+- `collector/terraform.tfstate.json`: the Terraform state, scrubbed, when the run used Terraform.
+  Neither is a call of the collector, and neither is in `account.json`.
 - `scan-inputs/terraform-plan.<stack>.json`: the Terraform plan as JSON, scrubbed.
 - `terraform/`: Terraform's working copy and its state, written by Terraform itself and not scrubbed; do not share it, and delete it after the teardown.
 
@@ -433,7 +438,7 @@ The first run settles them; note the answers.
 - Whether AgentCore evaluates `aws:ResourceTag/Project` for the operator's statement `TaggedInterpreters`, which reading the tags of a code interpreter and deleting it rely on.
 - Whether the Resource Groups Tagging API lists AgentCore code interpreters; the inventory finds them by their own tags either way, and by the tagging API too where it does.
 - Whether `pip check` and the hashed install run in the base image as written; the build stops on a mismatch, so a mistake shows up before anything is pushed.
-- What `Ref` returns for a runtime and a code interpreter: the stack outputs `AgentARuntimeRef` and `InterpreterRef` record it; read them in the CloudFormation console before the teardown.
+- What `Ref` returns for a runtime and a code interpreter: the stack outputs `AgentARuntimeRef` and `InterpreterRef` record it, and `bin/record-collector.sh` keeps them.
 - The exact names of the log groups and workload identities AgentCore creates, and the form of the ids of runtimes, memories and code interpreters; the scripts expect the name, a hyphen and what the service adds.
 - How long sessions really run and what they cost; compare the bill with `COSTS.md`.
 

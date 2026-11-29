@@ -70,6 +70,14 @@ BUCKET_THERE = f"tc-aclab-{RUN}-logs"
 TABLE = f"{P}orders"
 
 
+STACK_CALL: Final = ("cloudformation", "describe-stacks", "--stack-name", f"tc-aclab-{RUN}")
+NO_STACK: Final = {
+    "error": "ValidationError",
+    "message": f"Stack with id tc-aclab-{RUN} does not exist",
+}
+"""What CloudFormation answers for the stack of a run that used Terraform."""
+
+
 def _policy(*statements: dict[str, Any]) -> dict[str, Any]:
     return {"Version": "2012-10-17", "Statement": list(statements)}
 
@@ -212,6 +220,20 @@ def deployment(*, path_name: bool = False) -> dict[tuple[str, ...], Any]:
     ]
     answers: dict[tuple[str, ...], Any] = {
         ("sts", "get-caller-identity"): fake_tools.empty_world()["identity"],
+        # The lab's own record of its stack: no call of the collector
+        STACK_CALL: {
+            "Stacks": [
+                {
+                    "StackName": f"tc-aclab-{RUN}",
+                    "StackId": arn("cloudformation", f"stack/tc-aclab-{RUN}/1"),
+                    "StackStatus": "CREATE_COMPLETE",
+                    "Outputs": [
+                        {"OutputKey": "AgentARuntimeRef", "OutputValue": RUNTIME_A},
+                        {"OutputKey": "InterpreterRef", "OutputValue": INTERPRETER},
+                    ],
+                }
+            ]
+        },
         ("iam", "get-account-authorization-details", "--filter", "Role", "LocalManagedPolicy"): {
             "RoleDetailList": [
                 _role(f"{P}shared_role", attached=(NOT_VENDORED_ARN, VENDORED_ARN)),
@@ -689,14 +711,24 @@ class FakeAws:
         if key not in self.answers:
             raise AssertionError(f"the recorder asked for what the deployment does not hold: {key}")
         answer = copy.deepcopy(self.answers[key])
-        if isinstance(answer, dict) and set(answer) == {"error"}:
+        if isinstance(answer, dict) and set(answer) <= {"error", "message"} and "error" in answer:
             raise CommandFailedError(
                 "aws",
                 f"{service} {operation}",
                 254,
                 answer["error"],
-                f"{fake_tools.denial('example:' + operation, 'x')} {CANARIES[4]}",
+                answer.get("message")
+                or f"{fake_tools.denial('example:' + operation, 'x')} {CANARIES[4]}",
             )
         if isinstance(answer, dict):
             answer = {key: value for key, value in answer.items() if value is not None}
         return answer
+
+    def run_or_none(self, service: str, operation: str, *arguments: str) -> Any:
+        """As ``Aws.run_or_none``: a resource that does not exist answers None."""
+        try:
+            return self.run(service, operation, *arguments)
+        except CommandFailedError as exc:
+            if exc.not_found:
+                return None
+            raise

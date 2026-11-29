@@ -670,11 +670,29 @@ def test_the_recording_is_read_only_scrubbed_and_about_this_run_only(tools: Tool
         {"RoleName": "OrganizationAccountAccessRole", "Arn": "arn:x", "inline": [], "attached": []}
     )
     world["secrets"].append({"Name": "prod/database", "ARN": "arn:prod-secret"})
+    world["stacks"].append(
+        {
+            "StackName": f"tc-aclab-{RUN_ID}",
+            "StackId": f"arn:aws:cloudformation:us-west-2:{ACCOUNT}:stack/s/1",
+            "StackStatus": "CREATE_COMPLETE",
+            "Outputs": [
+                {
+                    "OutputKey": "AgentARuntimeRef",
+                    "OutputValue": f"tc_aclab_{RUN_ID}_agent_a-RtA0000000",
+                }
+            ],
+        }
+    )
     tools.world = world
-    # The Terraform state is not what the collector reads, and is no longer copied
+    # The lab's own records, kept beside the recording: the state and the stack
     state = out_dir() / RUN_ID / "terraform" / "terraform.tfstate"
     state.parent.mkdir(parents=True)
-    state.write_text(json.dumps({"resources": []}), encoding="utf-8")
+    state.write_text(
+        json.dumps(
+            {"resources": [{"arn": f"arn:aws:iam::{ACCOUNT}:role/tc_aclab_r1a_shared_role"}]}
+        ),
+        encoding="utf-8",
+    )
 
     done = run_script(BIN / "record-collector.sh", *BASE_ARGUMENTS)
     assert done.returncode == 0, done.stdout + done.stderr
@@ -690,9 +708,19 @@ def test_the_recording_is_read_only_scrubbed_and_about_this_run_only(tools: Tool
 
     target = out_dir() / RUN_ID / "collector"
     files = sorted(path.name for path in target.iterdir())
-    assert files == ["account.json", "index.json"]
+    assert files == [
+        "account.json",
+        "cloudformation.describe-stacks.json",
+        "index.json",
+        "terraform.tfstate.json",
+    ]
     index = _read(target / "index.json")
-    assert index["problems"] == [] and index["files"] == ["account.json"]
+    assert index["problems"] == []
+    assert index["files"] == [
+        "account.json",
+        "cloudformation.describe-stacks.json",
+        "terraform.tfstate.json",
+    ]
     entries: list[dict[str, Any]] = json.loads((target / "account.json").read_text("utf-8"))
     assert index["calls"] == len(entries)
     asked = [(entry["service"], entry["operation"]) for entry in entries]
@@ -730,6 +758,14 @@ def test_the_recording_is_read_only_scrubbed_and_about_this_run_only(tools: Tool
     assert statement["Resource"] == "arn:aws:ecr:us-west-2:123456789012:repository/*"
     # The owner of the account is not the run's
     assert by_operation["list-buckets"]["response"] == {"Buckets": []}
+    # The stack and the state are beside the recording, and not in it
+    assert "describe-stacks" not in by_operation
+    stack = _read(target / "cloudformation.describe-stacks.json")
+    assert stack["response"]["Stacks"][0]["Outputs"][0]["OutputKey"] == "AgentARuntimeRef"
+    assert _read(target / "terraform.tfstate.json")["resources"][0]["arn"] == (
+        "arn:aws:iam::123456789012:role/tc_aclab_r1a_shared_role"
+    )
+    assert "AgentARuntimeRef" not in (target / "account.json").read_text("utf-8")
 
 
 def test_a_recording_of_nothing_is_not_a_recording(tools: Tools) -> None:
