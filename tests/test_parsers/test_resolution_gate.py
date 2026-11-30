@@ -4,13 +4,19 @@
 default-decided ``Fn::If`` and a variable default as the value, and its reference index
 binds a reference without an instance key to every instance. The resolution beside them
 (``threatcode.ir.attributes.Resolution``) is read from the raw input and takes none of
-them as proof. It runs only on a unit that holds an AgentCore resource, and it reaches no
-report: every other unit, and every report, is what 1.0.0 makes of it.
+them as proof. It runs only on a unit that holds an AgentCore resource, so every other unit
+is what 1.0.0 makes of it. None of its fields reaches a report format or the graph export,
+and on an AgentCore input it changes only what the AgentCore rules find (and the zone of an
+AgentCore gateway or target that the derived facts decide): every other finding and the graph
+are what the input gives without it.
 """
 
 from __future__ import annotations
 
 import json
+import os
+import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +26,8 @@ import threatcode
 import threatcode.parsers.cloudformation as cloudformation
 import threatcode.parsers.terraform_hcl as terraform_hcl
 import threatcode.parsers.terraform_plan as terraform_plan
-from threatcode.formatters import render
+from threatcode.engine.rules.loader import BUILTIN_RULES_DIR, load_rules_from_file
+from threatcode.formatters import RenderOptions, render, visible_format_names
 from threatcode.ir._build import text_scalar
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.resolved import (
@@ -30,6 +37,7 @@ from threatcode.ir.resolved import (
     Unknown,
     UnknownReason,
 )
+from threatcode.models.analysis import AnalysisResult
 from threatcode.pipeline import prepare_request, run_scan
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
@@ -87,6 +95,98 @@ def _unknown_reason(value: object) -> UnknownReason:
     (segment,) = value.segments
     assert isinstance(segment, Unknown)
     return segment.reason
+
+
+# The rules that read the facts the normalizer derives from the resolution: only their
+# findings may differ when the resolution is left out
+AGENTCORE_RULES = frozenset(
+    rule.id for rule in load_rules_from_file(BUILTIN_RULES_DIR / "aws" / "bedrock_agentcore.yml")
+)
+# The counts of the report, which the findings of the AgentCore rules move
+_COUNTS = ("summary", "summary_base", "total_threats")
+# Step 9 adds the agents' blast radius and the notices of what could not be evaluated, and
+# the agent paths as threats of their own source; they read the resolution by design, and
+# this comparison leaves them out (the agent paths with the AgentCore findings) once they exist
+_AGENT_ANALYSIS = ("agent_blast_radius", "not_evaluable")
+# The AgentCore types whose zone a definite derived fact moves to the internet zone
+# (``threatcode.ir.catalog.aws.zone_override``); without the facts each keeps its kind's zone
+_ZONED_BY_FACTS = frozenset({"aws_bedrockagentcore_gateway", "aws_bedrockagentcore_gateway_target"})
+# The edge fields that follow the zones of its two ends
+_EDGE_ZONES = ("source_zone", "target_zone", "crosses_boundary")
+
+
+def _gate_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Resolve no unit, as on an input without an AgentCore resource."""
+    monkeypatch.setattr(cloudformation, "holds_agentcore", lambda _template: False)
+    monkeypatch.setattr(terraform_plan, "_holds_agentcore", lambda _data, _planned: False)
+    monkeypatch.setattr(terraform_hcl, "_holds_agentcore", lambda _scope: False)
+
+
+def _scan(path: Path) -> tuple[dict[str, Any], AnalysisResult]:
+    """The JSON report of a scan with the graph (``--include-graph``), and its analysis."""
+    prepared = prepare_request([path], llm=False, no_timestamp=True)
+    analysis = run_scan(prepared.request).analysis
+    options = RenderOptions(include_graph=True)
+    rendered: dict[str, Any] = json.loads(render("json", analysis, options))
+    return rendered, analysis
+
+
+def _agentcore(report: dict[str, Any]) -> list[dict[str, Any]]:
+    return [threat for threat in report["threats"] if threat["rule_id"] in AGENTCORE_RULES]
+
+
+def _others(report: dict[str, Any]) -> list[dict[str, Any]]:
+    return [threat for threat in report["threats"] if threat["rule_id"] not in AGENTCORE_RULES]
+
+
+def _by_severity(threats: list[dict[str, Any]]) -> Counter[str]:
+    return Counter(str(threat["severity"]) for threat in threats)
+
+
+def _assert_same_graph(resolved: dict[str, Any], plain: dict[str, Any]) -> None:
+    """Nodes and edges are the same, but for the zone the derived facts give a gateway or
+    a target (and the zones of its edges)."""
+    plain_nodes = {node["id"]: node for node in plain["nodes"]}
+    assert [node["id"] for node in resolved["nodes"]] == list(plain_nodes)
+    moved: set[str] = set()
+    for node in resolved["nodes"]:
+        other = plain_nodes[node["id"]]
+        if node["zone"] != other["zone"]:
+            assert node["type"] in _ZONED_BY_FACTS, node["id"]
+            assert node["zone"] == "internet", node["id"]
+            moved.add(node["id"])
+        assert {**node, "zone": other["zone"]} == other
+    assert len(resolved["edges"]) == len(plain["edges"])
+    for edge, other in zip(resolved["edges"], plain["edges"], strict=True):
+        if moved & {edge["source"], edge["target"]}:
+            edge = {**edge, **{key: other[key] for key in _EDGE_ZONES}}
+        assert edge == other
+
+
+def _assert_only_agentcore_findings_differ(resolved: dict[str, Any], plain: dict[str, Any]) -> None:
+    """Every finding of a rule that is not an AgentCore rule, the graph and the rest of
+    the report are the same with the resolution and without it."""
+    assert _others(resolved) == _others(plain)
+    _assert_same_graph(resolved["graph"], plain["graph"])
+    # The counts move by the AgentCore findings and nothing else
+    for report in (resolved, plain):
+        assert report["total_threats"] == len(report["threats"])
+    for key in ("summary", "summary_base"):
+        expected = Counter(plain[key]) - _by_severity(_agentcore(plain))
+        expected += _by_severity(_agentcore(resolved))
+        assert resolved[key] == {severity: count for severity, count in expected.items() if count}
+    left = {"threats", "graph", *_COUNTS, *_AGENT_ANALYSIS}
+    for key in (set(resolved) | set(plain)) - left:
+        assert resolved.get(key) == plain.get(key), key
+
+
+def _render_all(analysis: AnalysisResult) -> dict[str, str]:
+    """Every format of the analysis, and the graph export with the properties."""
+    options = RenderOptions(include_graph=True)
+    rendered = {name: render(name, analysis, options) for name in visible_format_names()}
+    exported = analysis.graph.to_export_dict(include_properties=True)
+    rendered["export"] = json.dumps(exported, default=str, sort_keys=True)
+    return rendered
 
 
 class TestDefaultsAreNoProof:
@@ -364,8 +464,86 @@ class TestWhatADefaultLeavesOut:
             (tmp_path / "mod" / "deeper").chmod(0o755)
         assert strict == plain
 
+    @staticmethod
+    def _unread_module(tmp_path: Path, default: str, broken: str) -> Path:
+        """A unit with an agent that calls a module outside it, gated by a default; the
+        module holds a file that does not parse, or cannot be listed."""
+        (tmp_path / "root").mkdir()
+        (tmp_path / "mod").mkdir()
+        (tmp_path / "mod" / "main.tf").write_text('resource "aws_s3_bucket" "b" {\n}\n')
+        (tmp_path / "mod" / "agent.tf").write_text(
+            'resource "aws_bedrockagentcore_agent_runtime" "hidden" {\n  agent_runtime_name =\n'
+        )
+        if broken == "listing":
+            (tmp_path / "mod" / "agent.tf").unlink()
+        (tmp_path / "root" / "main.tf").write_text(
+            f'variable "on" {{\n  default = {default}\n}}\n'
+            'module "m" {\n  count = var.on ? 1 : 0\n  source = "../mod"\n}\n'
+            'resource "aws_bedrockagentcore_agent_runtime" "kept" {\n'
+            '  agent_runtime_name = "y"\n}\n'
+        )
+        return tmp_path / "root"
+
+    @staticmethod
+    def _errors(root: Path) -> tuple[list[dict[str, str]], int]:
+        report, _ = _report(root)
+        return report["coverage"]["errors"], report["exit_code"]
+
+    def test_a_file_that_fails_to_parse_in_a_module_only_the_strict_reading_opens(
+        self, tmp_path: Path
+    ) -> None:
+        # 1.0.0 does not open the module, so an agent in the broken file would be absent
+        # without a word; the scan says what it could not read, as when 1.0.0 opens it
+        root = self._unread_module(tmp_path, "false", "file")
+        errors, exit_code = self._errors(root)
+        assert exit_code == 2
+        assert [(error["file"], error["code"]) for error in errors] == [
+            ("../mod/agent.tf", "parse.failed")
+        ]
+        assert errors[0]["message"].startswith("Invalid HCL in agent.tf")
+        # The oracle: a default that opens the module in 1.0.0 too gives the same error
+        (root / "main.tf").write_text((root / "main.tf").read_text().replace("false", "true"))
+        assert self._errors(root) == (errors, 2)
+
+    @pytest.mark.skipif(
+        sys.platform == "win32", reason="no permission bit makes a directory unreadable on Windows"
+    )
+    def test_a_module_only_the_strict_reading_opens_and_cannot_list(self, tmp_path: Path) -> None:
+        if os.geteuid() == 0:
+            pytest.skip("root can read every directory")
+        root = self._unread_module(tmp_path, "false", "listing")
+        (tmp_path / "mod").chmod(0)
+        try:
+            errors, exit_code = self._errors(root)
+        finally:
+            (tmp_path / "mod").chmod(0o755)
+        assert exit_code == 2
+        assert [(error["file"], error["code"]) for error in errors] == [("../mod", "parse.failed")]
+        assert errors[0]["message"].startswith("Cannot read directory mod")
+
+    def test_of_what_the_strict_reading_says_only_a_file_it_could_not_read_reaches_the_unit(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A module only the strict reading opens calls a module that neither reading
+        # follows; the strict reading notes the skip, and the scan is still 1.0.0's
+        (tmp_path / "mod").mkdir()
+        (tmp_path / "mod" / "main.tf").write_text(
+            'module "vpc" {\n  source = "terraform-aws-modules/vpc/aws"\n}\n'
+        )
+        (tmp_path / "root").mkdir()
+        (tmp_path / "root" / "main.tf").write_text(
+            'variable "on" {\n  default = false\n}\n'
+            'module "m" {\n  count = var.on ? 1 : 0\n  source = "../mod"\n}\n'
+            'resource "aws_bedrockagentcore_agent_runtime" "r" {\n}\n'
+        )
+        resolved, analysis = _scan(tmp_path / "root")
+        assert analysis.graph.unit_resolutions
+        _gate_off(monkeypatch)
+        plain, _ = _scan(tmp_path / "root")
+        _assert_only_agentcore_findings_differ(resolved, plain)
+
     @pytest.mark.parametrize("module", [False, True], ids=["resource", "module"])
-    def test_the_report_is_the_same_without_the_records(
+    def test_the_records_change_no_finding_but_the_agentcore_rules(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, module: bool
     ) -> None:
         runtime = 'resource "aws_bedrockagentcore_agent_runtime" "gone" {\n'
@@ -376,12 +554,12 @@ class TestWhatADefaultLeavesOut:
         else:
             gated = runtime + "  count = var.on ? 1 : 0\n}\n"
         (tmp_path / "main.tf").write_text('variable "on" {\n  default = false\n}\n' + gated)
-        resolved, graph = _report(tmp_path)
-        assert graph.unit_resolutions
-        monkeypatch.setattr(terraform_hcl, "_holds_agentcore", lambda _scope: False)
-        plain, graph = _report(tmp_path)
-        assert graph.unit_resolutions == {}
-        assert plain == resolved
+        resolved, analysis = _scan(tmp_path)
+        assert len(analysis.graph.unit_resolutions["."].left_out) == 1
+        _gate_off(monkeypatch)
+        plain, analysis = _scan(tmp_path)
+        assert analysis.graph.unit_resolutions == {}
+        _assert_only_agentcore_findings_differ(resolved, plain)
 
 
 class TestTheGate:
@@ -411,43 +589,77 @@ class TestTheGate:
 
 class TestNothingReachesAReport:
     @pytest.mark.parametrize("fixture", AGENTCORE_INPUTS, ids=str)
-    def test_the_report_is_the_same_without_the_resolution(
+    def test_only_the_agentcore_findings_differ_without_the_resolution(
         self, fixture: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         path = FIXTURES / "agentcore" / fixture
-        resolved, graph = _report(path)
-        assert graph.unit_resolutions
-        monkeypatch.setattr(cloudformation, "holds_agentcore", lambda _template: False)
-        monkeypatch.setattr(terraform_plan, "_holds_agentcore", lambda _data, _planned: False)
-        monkeypatch.setattr(terraform_hcl, "_holds_agentcore", lambda _scope: False)
-        plain, graph = _report(path)
-        assert graph.unit_resolutions == {}
-        assert plain == resolved
+        resolved, analysis = _scan(path)
+        assert analysis.graph.unit_resolutions
+        _gate_off(monkeypatch)
+        plain, analysis = _scan(path)
+        assert analysis.graph.unit_resolutions == {}
+        _assert_only_agentcore_findings_differ(resolved, plain)
 
-    def test_the_graph_export_carries_no_resolution(self) -> None:
-        path = FIXTURES / "agentcore" / "shared_wildcard_role" / "template.json"
-        graph = _analyze(path)
+    def test_the_comparison_sees_what_the_resolution_changes(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Not empty on either side: other rules find something, the AgentCore rules find
+        # more with the resolution, and a gateway that authenticates nobody and a remote
+        # MCP server target move to the internet zone
+        assert len(AGENTCORE_RULES) > 20
+        root = FIXTURES / "agentcore"
+        paths = [root / "shared_wildcard_role" / "template.json"]
+        paths.append(root / "anonymous_gateway" / "template.json")
+        resolved = [_scan(path)[0] for path in paths]
+        _gate_off(monkeypatch)
+        plain = [_scan(path)[0] for path in paths]
+        assert _others(resolved[0]) == _others(plain[0]) != []
+        for on, off in zip(resolved, plain, strict=True):
+            assert len(_agentcore(on)) > len(_agentcore(off))
+        zones = [
+            sorted(
+                (node["type"], node["zone"])
+                for node in report["graph"]["nodes"]
+                if node["type"] in _ZONED_BY_FACTS
+            )
+            for report in (resolved[1], plain[1])
+        ]
+        gateway, target = sorted(_ZONED_BY_FACTS)
+        assert zones == [
+            [(gateway, "internet"), (target, "internet")],
+            [(gateway, "dmz"), (target, "private")],
+        ]
+
+    @pytest.mark.parametrize("fixture", AGENTCORE_INPUTS, ids=str)
+    def test_no_format_and_no_export_reads_the_resolution(self, fixture: str) -> None:
+        # The findings are made: a format or the export that read a resolution, a stand-in
+        # or a left-out record would render differently once they are gone
+        _, analysis = _scan(FIXTURES / "agentcore" / fixture)
+        graph = analysis.graph
+        assert graph.unit_resolutions
         assert any(node.resolution is not None for node in graph.nodes.values())
-        exported = graph.to_export_dict(include_properties=True)
+        rendered = _render_all(analysis)
         for node in graph.nodes.values():
             node.resolution = None
-        assert graph.to_export_dict(include_properties=True) == exported
-        text = json.dumps(exported, default=str)
-        for word in ('"resolution"', '"resolved"', '"reads"', "Occurrence("):
-            assert word not in text
+        graph.unit_resolutions = {}
+        assert _render_all(analysis) == rendered
+        for word in ('"resolution"', '"resolved"', '"reads"', '"left_out"', "Occurrence("):
+            assert word not in rendered["json"]
+            assert word not in rendered["export"]
 
-    def test_scan_with_the_graph_is_the_same_without_the_resolution(
+    def test_scan_with_the_graph_differs_only_in_the_agentcore_findings(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from click.testing import CliRunner
 
         from threatcode.cli import cli
 
-        path = FIXTURES / "agentcore" / "shared_wildcard_role" / "template.json"
+        path = FIXTURES / "agentcore" / "anonymous_gateway" / "template.json"
         arguments = ["scan", str(path), "--no-llm", "--no-timestamp", "--include-graph"]
         resolved = CliRunner().invoke(cli, arguments)
-        monkeypatch.setattr(cloudformation, "holds_agentcore", lambda _template: False)
+        _gate_off(monkeypatch)
         plain = CliRunner().invoke(cli, arguments)
-        assert resolved.exit_code == plain.exit_code
-        assert resolved.stdout == plain.stdout
-        assert "graph" in json.loads(resolved.stdout)
+        # A finding of an AgentCore rule at high fails the gate only with the resolution
+        assert (resolved.exit_code, plain.exit_code) == (1, 0)
+        reports = [json.loads(run.stdout) for run in (resolved, plain)]
+        _assert_only_agentcore_findings_differ(*reports)

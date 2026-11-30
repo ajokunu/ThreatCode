@@ -1179,6 +1179,33 @@ class TestTransforms:
         expected = {} if condition is None else {"FunRole": Certainty.CONDITIONAL}
         assert _resource(parsed, "After").resolution.dependency_certainty == expected
 
+    def test_a_generated_resource_without_a_source_exists_only_conditionally(self) -> None:
+        # The implicit API of an Api event names a serverless resource that the template
+        # does not hold, so nothing shows that it exists; every source here is definite
+        event = {"Type": "Api", "Properties": {"Path": "/", "Method": "get"}}
+        parsed = CloudFormationParser(resolve=True).parse(
+            {
+                "Transform": SERVERLESS,
+                "Resources": {
+                    "Fun": {
+                        "Type": "AWS::Serverless::Function",
+                        "Properties": {"Handler": "app.handler", "Events": {"Get": event}},
+                    },
+                    "After": {"Type": "AWS::SQS::Queue", "DependsOn": "ServerlessRestApi"},
+                },
+            }
+        )
+        api = _resource(parsed, "ServerlessRestApi")
+        assert api.meta["sam_origin"] == "ServerlessRestApi"
+        assert api.resolution.unresolved is not None
+        assert (api.resolution.existence, api.resolution.condition) == (Certainty.CONDITIONAL, "")
+        assert _resource(parsed, "After").resolution.dependency_certainty == {
+            "ServerlessRestApi": Certainty.CONDITIONAL
+        }
+        # A sibling that the same expansion generated from a source the template holds
+        # exists as its source does
+        assert _resource(parsed, "FunRole").resolution.existence is Certainty.DEFINITE
+
     def _served(self, **extra: Any) -> ParsedOutput:
         """A function with an S3 event on one bucket; the transform writes into that bucket."""
         return CloudFormationParser(resolve=True).parse(

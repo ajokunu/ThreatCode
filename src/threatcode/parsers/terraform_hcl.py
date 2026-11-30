@@ -654,6 +654,11 @@ class TerraformHCLParser(BaseParser):
         Whether the unit holds an AgentCore resource is decided on the strict reading
         (``_strict_scope``) as well as on 1.0.0's, so that a variable default that leaves a
         module or a resource out never decides that the unit holds no agent.
+
+        A file that fails to parse in a module only the strict reading opens is, on a
+        resolved unit, a ``parse.failed`` error of the unit as it is in a module 1.0.0
+        opens, because an agent in it would otherwise be absent without a word. On a unit
+        that is not resolved the scan stays what 1.0.0 makes of it.
         """
         if self._resolve is False:
             drop_planted_facts(output.resources)
@@ -662,6 +667,11 @@ class TerraformHCLParser(BaseParser):
         if self._resolve or _holds_agentcore(scope) or _holds_agentcore(strict):
             output.resolution = _resolve_unit(
                 output.resources, strict, _SourceTexts(texts), self._budget_limit
+            )
+            output.diagnostics.extend(
+                diagnostic
+                for diagnostic in strict.session.diagnostics
+                if diagnostic.level == "error" and diagnostic.code == "parse.failed"
             )
         else:
             drop_planted_facts(output.resources)
@@ -928,8 +938,9 @@ def _attach_modules(scope: _Scope, session: _Session, stack: list[str]) -> None:
                 if not session.no_variables:
                     raise
                 # The resolution pass reads modules that 1.0.0 left out; one it cannot
-                # list must not fail a scan that 1.0.0 passes
-                _skip_module(session, address, shown, str(exc), label, block.start_line)
+                # list must not fail a scan that 1.0.0 passes, and is the error it is
+                # where 1.0.0 lists it only on a resolved unit (``_resolved``)
+                session.diagnose("error", "parse.failed", str(exc), str(child_dir))
                 continue
             session.documents[real], _ = _read_documents(files, session)
         session.instances += 1
