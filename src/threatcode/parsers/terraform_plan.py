@@ -42,12 +42,18 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+from threatcode.agentcore.model import TERRAFORM_PREFIX
 from threatcode.diagnostics import Diagnostic, register_code
 from threatcode.exceptions import ParseError
+from threatcode.ir._build import budget_for
 from threatcode.ir.addressing import base_address, components
+from threatcode.ir.attributes import Resolution, UnitResolution
+from threatcode.ir.resolved import Gap, GapReason
 from threatcode.parsers._json_lines import json_line_index
 from threatcode.parsers._text import decode_input
 from threatcode.parsers.base import BaseParser, Mode, ParsedOutput, ParsedResource
+from threatcode.parsers.terraform_addresses import planned_instance
+from threatcode.parsers.terraform_refs import PlanResolver
 from threatcode.values import Unknown
 
 logger = logging.getLogger(__name__)
@@ -579,7 +585,19 @@ PRODUCED: Mapping[str, frozenset[str]] = MappingProxyType({})
 
 
 class TerraformPlanParser(BaseParser):
-    """Parse output of `terraform show -json <planfile>`."""
+    """Parse output of `terraform show -json <planfile>`.
+
+    A plan that holds an AgentCore resource is also resolved from ``configuration``,
+    ``planned_values`` and ``after_unknown`` (``terraform_refs.PlanResolver``): each
+    managed resource carries a ``resolution`` and the output a ``UnitResolution``, for the
+    AgentCore analysis. What the rules read is the same either way. ``resolve`` True
+    resolves every plan and False none; ``budget_limit`` replaces the resolution budget
+    sized by the plan.
+    """
+
+    def __init__(self, budget_limit: int | None = None, resolve: bool | None = None) -> None:
+        self._budget_limit = budget_limit
+        self._resolve = resolve
 
     def parse(self, data: Any, source_path: str = "", text: str | None = None) -> ParsedOutput:
         """Parse a loaded plan.
@@ -591,7 +609,8 @@ class TerraformPlanParser(BaseParser):
         if not isinstance(data, dict):
             raise ParseError("Terraform plan JSON must be an object")
 
-        planned = self._collect_planned(data)
+        skipped: list[str] = []
+        planned = self._collect_planned(data, skipped)
         config = _Config(data)
         resolver = _Resolver([p.address for p in planned], config)
         changes = self._index_changes(data)
@@ -651,6 +670,9 @@ class TerraformPlanParser(BaseParser):
                 )
             )
 
+        unit = None
+        if self._resolve if self._resolve is not None else _holds_agentcore(data, planned):
+            unit = _attach_resolution(data, planned, resources, skipped, self._budget_limit)
         return ParsedOutput(
             resources=resources,
             source_path=source_path,
@@ -660,27 +682,35 @@ class TerraformPlanParser(BaseParser):
                 "terraform_version": data.get("terraform_version", ""),
             },
             diagnostics=diagnostics,
+            resolution=unit,
         )
 
     # -- planned_values ---------------------------------------------------------------
 
-    def _collect_planned(self, data: dict[str, Any]) -> list[_Planned]:
-        """Every resource instance of planned_values, the root module first."""
+    def _collect_planned(self, data: dict[str, Any], skipped: list[str]) -> list[_Planned]:
+        """Every resource instance of planned_values, the root module first.
+
+        The address of each module nested too deeply to be read is added to ``skipped``.
+        """
         planned_values = data.get("planned_values")
         found: list[_Planned] = []
         if isinstance(planned_values, dict):
             self._walk_module(
-                planned_values.get("root_module"), "/planned_values/root_module", found, 0
+                planned_values.get("root_module"), "/planned_values/root_module", found, 0, skipped
             )
         return found
 
-    def _walk_module(self, module: Any, pointer: str, out: list[_Planned], depth: int) -> None:
+    def _walk_module(
+        self, module: Any, pointer: str, out: list[_Planned], depth: int, skipped: list[str]
+    ) -> None:
         if not isinstance(module, dict):
             return
         if depth > MAX_MODULE_DEPTH:
             logger.warning(
                 "Module nesting depth %d exceeds limit %d - skipping", depth, MAX_MODULE_DEPTH
             )
+            address = module.get("address")
+            skipped.append(address if isinstance(address, str) and address else pointer)
             return
         resources = module.get("resources")
         if isinstance(resources, list):
@@ -692,7 +722,9 @@ class TerraformPlanParser(BaseParser):
         children = module.get("child_modules")
         if isinstance(children, list):
             for position, child in enumerate(children):
-                self._walk_module(child, f"{pointer}/child_modules/{position}", out, depth + 1)
+                self._walk_module(
+                    child, f"{pointer}/child_modules/{position}", out, depth + 1, skipped
+                )
 
     @staticmethod
     def _address_of(res: dict[str, Any], module: dict[str, Any]) -> str:
@@ -842,6 +874,110 @@ class TerraformPlanParser(BaseParser):
         if isinstance(actions, list) and all(isinstance(a, str) for a in actions):
             meta["change_actions"] = list(actions)
         return meta
+
+
+def _holds_agentcore(data: dict[str, Any], planned: list[_Planned]) -> bool:
+    """Whether the plan holds an AgentCore resource: planned, changed or configured."""
+    types: list[object] = [p.resource.get("type") for p in planned]
+    types += [entry.get("type") for entry in _dicts(data.get("resource_changes"))]
+    return any(isinstance(kind, str) and kind.startswith(TERRAFORM_PREFIX) for kind in types) or (
+        _configures_agentcore(data.get("configuration"))
+    )
+
+
+def _configures_agentcore(configuration: object) -> bool:
+    """Whether a module of ``configuration`` declares an AgentCore resource."""
+    root = configuration.get("root_module") if isinstance(configuration, dict) else None
+    stack: list[tuple[object, int]] = [(root, 0)]
+    seen: set[int] = set()
+    while stack:
+        module, depth = stack.pop()
+        if not isinstance(module, dict) or id(module) in seen or depth > MAX_MODULE_DEPTH:
+            continue
+        seen.add(id(module))
+        for resource in _dicts(module.get("resources")):
+            kind = resource.get("type")
+            if isinstance(kind, str) and kind.startswith(TERRAFORM_PREFIX):
+                return True
+        calls = module.get("module_calls")
+        for call in calls.values() if isinstance(calls, dict) else ():
+            if isinstance(call, dict):
+                stack.append((call.get("module"), depth + 1))
+    return False
+
+
+def _attach_resolution(
+    data: dict[str, Any],
+    planned: list[_Planned],
+    resources: list[ParsedResource],
+    skipped: list[str],
+    budget_limit: int | None,
+) -> UnitResolution:
+    """Give every managed resource its resolution, and return the unit's.
+
+    ``resources`` are built one per entry of ``planned``, in its order. A data source is
+    context and gets none: what is read through it is followed by the resolver, and a
+    policy document it renders is recovered for the attribute it is assigned to.
+    """
+    instances = [planned_instance(p.resource) for p in planned]
+    budget = budget_for(data, budget_limit)
+    resolver = PlanResolver(data, instances, budget)
+    managed = 0
+    for resource, instance in zip(resources, instances, strict=True):
+        if resource.mode == "data" or instance.mode == "data":
+            continue
+        managed += 1
+        found = resolver.resolve(instance)
+        resource.resolution = Resolution(
+            address=resource.address,
+            resolved=found.resolved,
+            reads=found.references,
+            recovered_policies=found.recovered,
+            dependencies=list(found.dependencies),
+            dependency_certainty=found.dependency_certainty,
+            truncated=found.truncated,
+        )
+    gaps: list[Gap] = []
+    if resolver.unmarked:
+        gaps.append(
+            Gap(
+                GapReason.NO_UNKNOWN_MARKS,
+                f"the plan holds no after_unknown for {len(resolver.unmarked)} of "
+                f"{managed} resources (the first is {resolver.unmarked[0]}): what "
+                "their planned values leave out is reported as unknown, not as absent",
+                detail=resolver.unmarked[0],
+                count=len(resolver.unmarked),
+            )
+        )
+    if resolver.unreadable:
+        gaps.append(
+            Gap(
+                GapReason.PROPERTIES_NOT_READABLE,
+                f"the planned values of {len(resolver.unreadable)} of {managed} "
+                f"resources are not an object (the first is {resolver.unreadable[0]}): "
+                "they cannot be read, so these resources are reported as unknown, not as "
+                "resources that set nothing",
+                detail=resolver.unreadable[0],
+                count=len(resolver.unreadable),
+            )
+        )
+    if skipped:
+        gaps.append(
+            Gap(
+                GapReason.MODULES_TOO_DEEP,
+                f"modules nested more than {MAX_MODULE_DEPTH} levels deep were not read "
+                f"(the first is {skipped[0]}): the resources in them were not analyzed",
+                detail=skipped[0],
+                count=len(skipped),
+            )
+        )
+    return UnitResolution(
+        format_type="terraform_plan",
+        gaps=gaps,
+        truncated=resolver.truncated,
+        steps=budget.spent,
+        step_limit=budget.limit,
+    )
 
 
 def _load_line_index(source_path: str, text: str | None) -> dict[str, int]:

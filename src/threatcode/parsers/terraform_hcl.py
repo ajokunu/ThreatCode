@@ -45,16 +45,35 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Callable, Mapping
+import re
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+from threatcode.agentcore.model import TERRAFORM_PREFIX
 from threatcode.constants import is_terraform_json_name, is_terraform_name
 from threatcode.diagnostics import Diagnostic, Level, register_code
 from threatcode.exceptions import ParseError
+from threatcode.ir._build import (
+    MAX_VALUE_DEPTH,
+    Complete,
+    Proof,
+    ResolutionBudget,
+    Unknowns,
+    absent,
+    budget_for,
+    closed_list,
+    closed_map,
+    collect_references,
+    known_scalar,
+    open_list,
+    open_map,
+)
 from threatcode.ir.addressing import strip_attribute_suffix
+from threatcode.ir.attributes import Resolution, UnitResolution
+from threatcode.ir.resolved import Certainty, ListValue, MapValue, Scalar, UnknownReason, Value
 from threatcode.parsers import _hcl_adapter
 from threatcode.parsers._hcl_adapter import HclBlock, HclDocument
 from threatcode.parsers._hcl_eval import (
@@ -71,6 +90,7 @@ from threatcode.parsers._hcl_eval import (
 from threatcode.parsers._hcl_values import canonical_json
 from threatcode.parsers._text import decode_input
 from threatcode.parsers.base import BaseParser, ParsedOutput, ParsedResource
+from threatcode.parsers.loading import refuse_lone_surrogates
 from threatcode.values import Unknown, is_unknown
 
 logger = logging.getLogger(__name__)
@@ -152,6 +172,13 @@ class _Session:
     limits: dict[str, int] = field(default_factory=dict)
     # Resources dropped because a variable default of the scanned module sets their count to 0
     disabled: list[_Disabled] = field(default_factory=list)
+    # The mode of the resolution pass (``_resolve_unit``): only what a block states itself
+    # is evaluated. No ``var.*`` is resolved, neither from tfvars nor from a default nor
+    # from a module call, because a deployment can set every one of them; and no
+    # ``local.*``, module output or data source either, because their text is written
+    # elsewhere, where the checks of the pass (a heredoc, an escape, an expression that
+    # python-hcl2 shows as text) do not look
+    no_variables: bool = False
 
     def begin(self) -> None:
         self.misses = []
@@ -211,6 +238,9 @@ class _Scope(Context):
         self.declared: set[tuple[str, str]] = set()
         self.data_blocks: dict[tuple[str, str], HclBlock] = {}
         self.module_instances_unknown = False
+        # Whether the count or for_each of the module call that made this scope is not
+        # known, so that the call may create no instance of the module
+        self.call_instances_unknown = False
         self._variable_cache: dict[str, tuple[Any, str, list[_Miss], set[str]]] = {}
         # Everything resolved through _memoized: locals, module inputs, outputs, data
         # documents and the references inside them, keyed by kind and name
@@ -234,9 +264,8 @@ class _Scope(Context):
                 self.variables[block.labels[0]] = _Variable(body.get("default"), "default" in body)
             elif block.kind == "locals":
                 self.locals_raw.update(block.body)
-            elif block.kind == "output":
-                if "value" in block.body:
-                    self.outputs[block.labels[0]] = block.body["value"]
+            elif block.kind == "output" and "value" in block.body:
+                self.outputs[block.labels[0]] = block.body["value"]
 
     # -- Context --------------------------------------------------------------------------
 
@@ -320,6 +349,8 @@ class _Scope(Context):
 
     def variable(self, name: str) -> Any:
         self.session.lookups += 1
+        if self.session.no_variables:
+            return Unknown(f"var.{name}")
         if self.parent is not None and name in self.inputs:
             parent = self.parent
             raw = self.inputs[name]
@@ -352,6 +383,8 @@ class _Scope(Context):
 
     def local(self, name: str) -> Any:
         self.session.lookups += 1
+        if self.session.no_variables:
+            return Unknown(f"local.{name}")
         if name not in self.locals_raw:
             self.session.misses.append(_Miss(self.path, "local", name, "undeclared"))
             return Unknown(f"local.{name}")
@@ -363,7 +396,7 @@ class _Scope(Context):
     def module_output(self, module: str, output: str) -> Any:
         child = self.children.get(module)
         unknown = Unknown(f"module.{module}.{output}")
-        if child is None or output not in child.outputs:
+        if child is None or output not in child.outputs or self.session.no_variables:
             return unknown
         raw = child.outputs[output]
         return self._memoized(
@@ -371,7 +404,7 @@ class _Scope(Context):
         )
 
     def data_value(self, kind: str, name: str, attribute: str) -> Any:
-        if kind != _POLICY_DOCUMENT or attribute != "json":
+        if kind != _POLICY_DOCUMENT or attribute != "json" or self.session.no_variables:
             return NOT_BOUND
         block = self.data_blocks.get((kind, name))
         if block is None:
@@ -542,17 +575,27 @@ class TerraformHCLParser(BaseParser):
     See the module docstring for how variables, references and modules are handled.
     """
 
+    def __init__(self, budget_limit: int | None = None, resolve: bool | None = None) -> None:
+        """``resolve`` True resolves every unit and False none; by default a unit is
+        resolved when it holds an AgentCore resource (see ``_resolve_unit``).
+        ``budget_limit`` replaces the resolution budget sized by the unit."""
+        self._budget_limit = budget_limit
+        self._resolve = resolve
+
     def parse(self, data: Any, source_path: str = "") -> ParsedOutput:
         """Parse a dictionary read from Terraform's JSON syntax."""
         if not isinstance(data, dict):
             raise ParseError("HCL parse result must be a dict")
         document = _hcl_adapter.load_json_syntax(data, None, Path(source_path).name or "<input>")
-        return self._parse_single(document, source_path)
+        # Terraform's JSON syntax has no heredoc
+        return self._parse_single(document, source_path, "")
 
     def parse_text(self, text: str, source_path: str = "") -> ParsedOutput:
         """Parse text that was already decoded, so the file is read from disk once."""
-        document = self._load_text(text, Path(source_path).name or "<input>")
-        return self._parse_single(document, source_path)
+        name = Path(source_path).name or "<input>"
+        document = self._load_text(text, name)
+        heredocs_possible = "" if is_terraform_json_name(name) else text
+        return self._parse_single(document, source_path, heredocs_possible)
 
     def parse_file(self, path: Path) -> ParsedOutput:
         return self.parse_text(decode_input(path), str(path))
@@ -576,7 +619,7 @@ class TerraformHCLParser(BaseParser):
             raise ParseError(message, file=name)
         tfvars, tfvars_files = _read_tfvars(path, session)
         scope = _Scope(session, "", path, None, None, tfvars, directory_mode=True)
-        return self._finish(
+        output = self._finish(
             scope,
             documents,
             session,
@@ -584,6 +627,22 @@ class TerraformHCLParser(BaseParser):
             {"files": [Path(label).name for label, _ in documents]},
             tfvars_files,
         )
+        return self._resolved(output, scope, documents, {})
+
+    def _resolved(
+        self,
+        output: ParsedOutput,
+        scope: _Scope,
+        documents: list[tuple[str, HclDocument]],
+        texts: dict[str, str],
+    ) -> ParsedOutput:
+        """``output`` with a resolution, when the unit is to be resolved; see ``__init__``."""
+        wanted = self._resolve if self._resolve is not None else _holds_agentcore(scope)
+        if wanted:
+            output.resolution = _resolve_unit(
+                output.resources, scope, documents, _SourceTexts(texts), self._budget_limit
+            )
+        return output
 
     # -- internals ------------------------------------------------------------------------
 
@@ -593,13 +652,14 @@ class TerraformHCLParser(BaseParser):
             return _hcl_adapter.load_json_syntax(_load_json_syntax(text, name), text, name)
         return _hcl_adapter.load(text, name)
 
-    def _parse_single(self, document: HclDocument, source_path: str) -> ParsedOutput:
+    def _parse_single(self, document: HclDocument, source_path: str, text: str) -> ParsedOutput:
         session = _Session()
         file_path = Path(source_path) if source_path else None
         directory = file_path.parent if file_path is not None and file_path.is_file() else None
         scope = _Scope(session, "", directory, None, None, None, directory_mode=False)
         label = source_path
-        return self._finish(scope, [(label, document)], session, source_path, {}, [])
+        output = self._finish(scope, [(label, document)], session, source_path, {}, [])
+        return self._resolved(output, scope, [(label, document)], {label: text})
 
     def _finish(
         self,
@@ -708,6 +768,12 @@ def _load_json_syntax(text: str, name: str) -> dict[str, Any]:
         raise ParseError(f"Invalid JSON in {name}: nested too deeply to read") from e
     if not isinstance(data, dict):
         raise ParseError(f"{name}: a Terraform JSON file must hold an object")
+    try:
+        # A \u escape of a lone surrogate gives text that fails where it is encoded, so
+        # the scan would end without a report; the file is refused like broken JSON
+        refuse_lone_surrogates(data)
+    except ParseError as e:
+        raise ParseError(f"Invalid JSON in {name}: {e}") from e
     return data
 
 
@@ -844,6 +910,7 @@ def _attach_modules(scope: _Scope, session: _Session, stack: list[str]) -> None:
         for file_label, document in session.documents[real]:
             child.add_document(file_label, document)
         child.module_instances_unknown = "count" in body or "for_each" in body
+        child.call_instances_unknown = bool(instances.meta.get("instances_unknown"))
         scope.children[name] = child
         session.followed_modules.append(address)
         _attach_modules(child, session, [*stack, real])
@@ -1268,3 +1335,422 @@ def _infer_provider(resource_type: str) -> str:
         "azurerm": "hashicorp/azurerm",
         "google": "hashicorp/google",
     }.get(prefix, prefix)
+
+
+# --- resolution for the AgentCore analysis ------------------------------------------------
+#
+# A unit that holds an AgentCore resource is also resolved: each managed resource gets a
+# ``Resolution`` whose values are those 1.0.0's evaluator gives in a mode that evaluates
+# only what the block states itself (``_Session.no_variables``): no ``var.*``, because a
+# variable default, a value from tfvars and a module input are not proof of what is
+# deployed, and no ``local.*``, module output or data source, whose text the checks
+# below do not see. What the evaluator leaves as ``values.Unknown`` is unknown, with the
+# reason "hcl_not_evaluated". Where the parsed file does not show a value exactly, it is
+# unknown as well:
+#
+# - a heredoc: the file's text is what Terraform deploys with a line end that the parsed
+#   value does not keep, so an attribute assigned a heredoc is unknown;
+# - an object whose keys are not all plain names: python-hcl2 writes a key that is an
+#   expression, ``(var.key) = 1``, as if it were the name ``var.key``;
+# - a number whose text cannot be told for certain (``_number_text``);
+# - what a ``dynamic`` block generates: the blocks written out are the first items of an
+#   open list.
+#
+# A block whose count or for_each is not known, or that sits in a module whose call's
+# count or for_each is not known, exists only conditionally. No reference between
+# resources is followed: what an expression reads is unknown, and a plan JSON carries it.
+
+_HEREDOC_HEADER = re.compile(r"<<-?[ \t]*[A-Za-z_][\w-]*[ \t]*\r?$", re.MULTILINE)
+# A line that assigns a heredoc to an attribute and does nothing else
+_ASSIGNED = re.compile(r"[ \t]*([A-Za-z_][\w-]*)[ \t]*=[ \t]*")
+_PLAIN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+_DYNAMIC = "dynamic"
+_EVERY_STRING = "*"
+
+
+class _SourceTexts:
+    """The text of each file a unit's blocks come from, for the heredocs in it."""
+
+    def __init__(self, given: dict[str, str]) -> None:
+        self._texts: dict[str, str | None] = dict(given)
+
+    def text(self, label: str) -> str | None:
+        """The file's text; "" when it can hold no heredoc; None when it cannot be read."""
+        if label not in self._texts:
+            path = Path(label)
+            if is_terraform_json_name(path.name):
+                self._texts[label] = ""
+            else:
+                try:
+                    found = decode_input(path, allow_empty=True) if path.is_file() else None
+                except (OSError, ParseError):
+                    found = None
+                self._texts[label] = found
+        return self._texts[label]
+
+    def heredocs(self, label: str, block: HclBlock) -> frozenset[str]:
+        """The names that ``block`` assigns a heredoc to, at any depth.
+
+        ``_EVERY_STRING`` among them when a heredoc stands anywhere else in the block (an
+        argument of a function, an item of a list or of an object written on one line),
+        or when the block's text cannot be read: then no string of the block is shown
+        exactly. A name is unknown wherever it stands in the block, which takes in more
+        than the one place, and never less.
+        """
+        text = self.text(label)
+        if text == "":
+            return frozenset()
+        if text is None or block.start_line is None or block.end_line is None:
+            return frozenset({_EVERY_STRING})
+        lines = text.split("\n")[block.start_line - 1 : block.end_line]
+        names: set[str] = set()
+        for line in lines:
+            for header in _HEREDOC_HEADER.finditer(line):
+                assigned = _ASSIGNED.fullmatch(line[: header.start()])
+                names.add(assigned.group(1) if assigned else _EVERY_STRING)
+        return frozenset(names)
+
+
+def _holds_agentcore(scope: _Scope) -> bool:
+    """Whether the module, or a module it follows, declares an AgentCore resource."""
+    stack = [scope]
+    while stack:
+        current = stack.pop()
+        if any(block.labels[0].startswith(TERRAFORM_PREFIX) for _, block in current.blocks):
+            return True
+        stack.extend(current.children.values())
+    return False
+
+
+def _resolve_unit(
+    resources: list[ParsedResource],
+    parsed: _Scope,
+    documents: list[tuple[str, HclDocument]],
+    texts: _SourceTexts,
+    budget_limit: int | None,
+) -> UnitResolution:
+    """Give every managed resource of ``resources`` its resolution; return the unit's.
+
+    The unit is read again in the mode that resolves no variable, with the same files
+    and modules, and each managed resource gets the resolution of the block with its
+    address. A resource that the second reading does not have (a module that a variable
+    default made 1.0.0 follow) is unknown as a whole and exists only conditionally.
+    """
+    session = _Session(no_variables=True)
+    scope = _Scope(
+        session, "", parsed.directory, None, None, None, directory_mode=parsed.directory_mode
+    )
+    for label, document in documents:
+        scope.add_document(label, document)
+    _attach_modules(scope, session, [os.path.realpath(scope.directory)] if scope.directory else [])
+    blocks = list(_resource_blocks(scope))
+    budget = budget_for([block.body for _, _, block in blocks], budget_limit)
+    found: dict[str, Resolution] = {}
+    for owner, label, block in blocks:
+        address = _address(owner, block)
+        if address not in found:
+            found[address] = _resolve_block(
+                owner, address, block, budget, texts.heredocs(label, block)
+            )
+    for resource in resources:
+        if resource.mode == "data":
+            continue
+        resolution = found.get(resource.address)
+        if resolution is None:
+            resolution = Resolution(
+                address=resource.address,
+                resolved=Unknowns(resource.address).whole(
+                    UnknownReason.HCL_NOT_EVALUATED,
+                    "the resource is there only by the value of a variable",
+                ),
+                existence=Certainty.CONDITIONAL,
+            )
+        resource.resolution = resolution
+    return UnitResolution(
+        format_type="terraform_hcl",
+        truncated=budget.exhausted,
+        steps=budget.spent,
+        step_limit=budget.limit,
+    )
+
+
+def _resource_blocks(scope: _Scope) -> Iterator[tuple[_Scope, str, HclBlock]]:
+    """Every resource block of ``scope`` and of the modules it follows, in parse order."""
+    for label, block in scope.blocks:
+        if block.kind == "resource":
+            yield scope, label, block
+    for child in scope.children.values():
+        yield from _resource_blocks(child)
+
+
+def _address(scope: _Scope, block: HclBlock) -> str:
+    rtype, name = block.labels
+    return f"{scope.path}.{rtype}.{name}" if scope.path else f"{rtype}.{name}"
+
+
+def _resolve_block(
+    scope: _Scope,
+    address: str,
+    block: HclBlock,
+    budget: ResolutionBudget,
+    heredocs: frozenset[str],
+) -> Resolution:
+    """The resolution of one resource block, read in the mode that resolves no variable."""
+    body = {key: value for key, value in block.body.items() if key not in _META_ARGUMENTS}
+    unknowns = Unknowns(address)
+    resolver = _BodyResolver(scope, budget, unknowns, heredocs)
+    resolved = unknowns.whole(UnknownReason.BUDGET) if budget.exhausted else resolver.body(body)
+    return Resolution(
+        address=address,
+        resolved=resolved,
+        reads=collect_references(resolved),
+        existence=_existence(scope, block.body),
+        truncated=budget.exhausted,
+    )
+
+
+def _existence(scope: _Scope, body: Mapping[str, Any]) -> Certainty:
+    """Definite when every instance count on the way to the block is known not to be 0."""
+    current: _Scope | None = scope
+    while current is not None:
+        if current.call_instances_unknown:
+            return Certainty.CONDITIONAL
+        current = current.parent
+    if "count" in body:
+        number = _as_int(evaluate_value(body["count"], scope))
+        return Certainty.DEFINITE if number is not None and number > 0 else Certainty.CONDITIONAL
+    if "for_each" in body:
+        keys = _keys_of(evaluate_value(body["for_each"], scope))
+        return Certainty.DEFINITE if keys else Certainty.CONDITIONAL
+    return Certainty.DEFINITE
+
+
+class _BodyResolver:
+    """Resolves the body of one block: what the file shows exactly is known."""
+
+    def __init__(
+        self, scope: _Scope, budget: ResolutionBudget, unknowns: Unknowns, heredocs: frozenset[str]
+    ) -> None:
+        self._scope = scope
+        self._budget = budget
+        self._unknowns = unknowns
+        # The names a heredoc is assigned to, unknown wherever they stand
+        self._heredocs = heredocs
+        # No string of the block is shown exactly (a heredoc stands where it is not
+        # assigned to a name)
+        self._no_strings = _EVERY_STRING in heredocs
+
+    def body(self, body: Mapping[str, Any]) -> MapValue:
+        """The resolved top-level body; see the class docstring."""
+        value = self._mapping(body, 0)
+        if isinstance(value, MapValue):
+            return value
+        return open_map((), value)
+
+    def _not_evaluated(self, detail: str = "") -> Scalar:
+        return self._unknowns.scalar(UnknownReason.HCL_NOT_EVALUATED, detail)
+
+    def _value(self, raw: object, depth: int) -> Value | None:
+        # One unit per value that is looked at, a null included
+        if not self._budget.spend():
+            return self._unknowns.over_budget()
+        if raw is None:
+            # null is how Terraform writes "not set"
+            return absent(Complete.NO_VALUE)
+        if depth >= MAX_VALUE_DEPTH:
+            return self._unknowns.too_deep()
+        if isinstance(raw, Mapping):
+            return self._mapping(raw, depth)
+        if isinstance(raw, list):
+            return self._list(raw, depth)
+        if isinstance(raw, str) and self._no_strings:
+            return self._not_evaluated("a heredoc stands in the block")
+        if isinstance(raw, str) and "\\" in raw:
+            # The parsed file keeps a backslash escape as written, so the text is not
+            # what Terraform makes of it
+            return self._not_evaluated("an escape sequence")
+        if isinstance(raw, str) and _quote_outside_interpolation(raw):
+            # python-hcl2 4.x takes the outer quotes off an expression that starts and
+            # ends with a quoted string ("a" == var.x ? "b" : "c"), which then reads as
+            # a literal; no literal holds a quote that is not escaped
+            return self._not_evaluated("an expression the parsed file shows as text")
+        evaluated = evaluate_value(raw, self._scope)
+        if isinstance(evaluated, (Mapping, list, tuple)) and _holds_unknown(evaluated):
+            # The evaluator keeps the shape of what jsonencode encodes when a part of it
+            # is not known, so a collection with an unknown part may stand for text
+            return self._not_evaluated("a value built from what is not known")
+        return self._evaluated(evaluated, depth)
+
+    def _mapping(self, raw: Mapping[Any, Any], depth: int) -> MapValue | Scalar:
+        if not all(isinstance(key, str) and _PLAIN_NAME.fullmatch(key) for key in raw):
+            # A key may be an expression, which the parsed file shows as if it were a name
+            return self._not_evaluated("an object whose keys are not all plain names")
+        generated = _generated_names(raw.get(_DYNAMIC))
+        entries: list[tuple[str, Value]] = []
+        for key, child in raw.items():
+            if self._budget.exhausted:
+                # The keys that were not reached are unknown, not missing
+                return open_map(entries, self._unknowns.over_budget())
+            if generated and key == _DYNAMIC:
+                continue
+            value: Value | None
+            if key in self._heredocs:
+                value = self._not_evaluated("a heredoc")
+            else:
+                value = self._value(child, depth + 1)
+            if key in generated:
+                generated.remove(key)
+                value = _with_generated(value, self._generated(key))
+            if value is not None:
+                entries.append((str(key), value))
+        # Blocks that only a dynamic block makes
+        for name in generated:
+            if not self._budget.spend():
+                return open_map(entries, self._unknowns.over_budget())
+            entries.append((name, open_list((), self._generated(name))))
+        return closed_map(entries, Complete.READ_WHOLE)
+
+    def _list(self, raw: list[Any], depth: int) -> ListValue:
+        items: list[Value] = []
+        for child in raw:
+            if self._budget.exhausted:
+                return open_list(items, self._unknowns.over_budget())
+            value = self._value(child, depth + 1)
+            if value is None:
+                # null keeps its place in a list, and it is no text
+                value = self._not_evaluated("null in a list")
+            items.append(value)
+        return closed_list(items, Complete.READ_WHOLE)
+
+    def _generated(self, name: str) -> Scalar:
+        return self._not_evaluated(f'the blocks a dynamic "{name}" block generates')
+
+    def _evaluated(self, value: object, depth: int) -> Value | None:
+        """What the evaluator gave for one expression, as a resolved value."""
+        if is_unknown(value):
+            return self._not_evaluated(value.reference)
+        if value is None:
+            return absent(Complete.NO_VALUE)
+        if isinstance(value, bool):
+            return known_scalar(value, Proof.STATED)
+        if isinstance(value, (int, float)):
+            number = _number_text(value)
+            return self._not_evaluated() if number is None else known_scalar(number, Proof.STATED)
+        if isinstance(value, str):
+            return known_scalar(value, Proof.STATED)
+        if depth >= MAX_VALUE_DEPTH:
+            return self._unknowns.too_deep()
+        if isinstance(value, Mapping):
+            entries: list[tuple[str, Value]] = []
+            for key, child in value.items():
+                if not isinstance(key, str) or not self._budget.spend():
+                    return self._not_evaluated("an object the evaluator built")
+                found = self._evaluated(child, depth + 1)
+                if found is not None:
+                    entries.append((key, found))
+            return closed_map(entries, Complete.READ_WHOLE)
+        if isinstance(value, (list, tuple)):
+            items: list[Value] = []
+            for child in value:
+                if not self._budget.spend():
+                    return open_list(items, self._unknowns.over_budget())
+                found = self._evaluated(child, depth + 1)
+                items.append(found if found is not None else self._not_evaluated("null in a list"))
+            return closed_list(items, Complete.READ_WHOLE)
+        # A type the evaluator does not produce
+        return self._not_evaluated()
+
+
+def _holds_unknown(value: object) -> bool:
+    """Whether an evaluated value holds a ``values.Unknown`` at any depth.
+
+    Without a depth limit, unlike ``has_unknown``: what evaluation builds is bounded in
+    size (``MAX_COLLECTION_SIZE``), and a part deeper than a limit must not count as known.
+    """
+    stack = [value]
+    while stack:
+        current = stack.pop()
+        if is_unknown(current):
+            return True
+        if isinstance(current, Mapping):
+            stack.extend(current.values())
+        elif isinstance(current, (list, tuple)):
+            stack.extend(current)
+    return False
+
+
+def _quote_outside_interpolation(text: str) -> bool:
+    """Whether ``text`` holds a double quote outside every ``${...}`` and ``%{...}``.
+
+    Inside an interpolation a quoted string is skipped whole, so a brace in it does not
+    count. Text whose interpolations do not close counts as holding one: it is not shown
+    to be a literal.
+    """
+    depth = 0
+    position = 0
+    length = len(text)
+    while position < length:
+        char = text[position]
+        if depth == 0:
+            if text.startswith(("$${", "%%{"), position):
+                position += 3
+                continue
+            if text.startswith(("${", "%{"), position):
+                depth = 1
+                position += 2
+                continue
+            if char == '"':
+                return True
+        elif char == '"':
+            closing = text.find('"', position + 1)
+            if closing < 0:
+                return True
+            position = closing
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+        position += 1
+    return depth != 0
+
+
+def _generated_names(listed: object) -> list[str]:
+    """The names of the blocks that the ``dynamic`` blocks of a body generate.
+
+    A ``dynamic`` key that does not have the shape python-hcl2 gives dynamic blocks is an
+    ordinary attribute, and nothing is returned for it.
+    """
+    if not isinstance(listed, list) or not listed:
+        return []
+    names: dict[str, None] = {}
+    for entry in listed:
+        if not isinstance(entry, Mapping) or not all(isinstance(name, str) for name in entry):
+            return []
+        for name in entry:
+            names.setdefault(name)
+    return list(names)
+
+
+def _with_generated(written: Value | None, generated: Scalar) -> Value:
+    """The blocks written out under a name, followed by what a dynamic block adds."""
+    if isinstance(written, ListValue):
+        return written if written.rest is not None else open_list(written.items, generated)
+    # Not a list of blocks: what the name holds as a whole depends on the dynamic block
+    return generated
+
+
+def _number_text(value: int | float) -> str | None:
+    """The text of a number; None when its text cannot be told for certain.
+
+    Terraform has one number type and writes a whole number without a fraction, so
+    ``1.0`` is ``1``. A float that Python writes with an exponent, or that is not
+    finite, is left unknown.
+    """
+    if isinstance(value, int):
+        return str(value)
+    if value != value or value in (float("inf"), float("-inf")):
+        return None
+    if value.is_integer():
+        return str(int(value)) if abs(value) < 2**53 else None
+    text = repr(value)
+    return None if "e" in text or "E" in text else text

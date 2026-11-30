@@ -16,6 +16,7 @@ from threatcode.diagnostics import Diagnostic, Level
 from threatcode.exceptions import ConfigError, ThreatCodeError
 from threatcode.ir import exposure, iam, reachability
 from threatcode.ir.addressing import split_location
+from threatcode.ir.attributes import UnitResolution
 from threatcode.ir.edges import (
     COMPUTED_METADATA_KEYS,
     REACHABILITY,
@@ -275,6 +276,10 @@ class InfraGraph:
         self.node_units: dict[str, str] = {}
         # Ids of the nodes whose zone the input declared; no later pass moves them
         self.zone_declared: set[str] = set()
+        # unit label (as in node_units) -> what resolving that input found about it as a
+        # whole, for each unit that holds an AgentCore resource (ParsedOutput.resolution).
+        # The AgentCore analysis reads it per unit; nothing of 1.0.0 does
+        self.unit_resolutions: dict[str, UnitResolution] = {}
         self._edges_skipped = 0
         self._adjacency_size = -1
         self._out: dict[str, list[InfraEdge]] = {}
@@ -334,6 +339,8 @@ class InfraGraph:
         units: list[_Unit] = []
         for position, parsed in enumerate(parsed_units, start=1):
             unit = _Unit(parsed, label=parsed.source_path or f"unit{position}")
+            if parsed.resolution is not None:
+                self.unit_resolutions[unit.label] = parsed.resolution
             for resource in parsed.resources:
                 self._add_resource(resource, unit, qualify=resource.address in collisions)
             unit.index = ReferenceIndex(unit.by_key)
@@ -720,6 +727,7 @@ class InfraGraph:
             start_line=start_line,
             end_line=resource.end_line,
             mode=resource.mode,
+            resolution=resource.resolution,
         )
         self._nodes[node_id] = node
         self._graph.add_node(node_id)

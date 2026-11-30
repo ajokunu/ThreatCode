@@ -1,19 +1,27 @@
-"""Read access to the resolved properties of a resource.
+"""The resolution of a resource: its properties with every reference followed.
 
-``ParsedResource`` and ``InfraNode`` carry the same resolved data and answer the same
-questions about it; ``ResolvedAttributes`` holds those answers once.
+1.0.0's parsers translate a resource's properties for its rules, and in doing so take a
+parameter default, a default-decided ``Fn::If`` or a variable default as the value. The
+AgentCore analysis must never take any of them as proof, so the parsers of a unit that
+holds an AgentCore resource also resolve the raw input into a ``Resolution`` per resource
+(``ParsedResource.resolution`` and ``InfraNode.resolution``) and a ``UnitResolution`` for
+the input as a whole (``ParsedOutput.resolution``). Every other unit has neither, and its
+scan is what it was.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
-from threatcode.ir._build import attribute_value, unreadable_properties, whole_unknown
+from threatcode.ir._build import whole_unknown
 from threatcode.ir.policy_documents import PolicyDocument, RecoveredDocument, policy_document
 from threatcode.ir.resolved import (
     AnyInstance,
     AttributePath,
+    Certainty,
+    Gap,
     MapValue,
     PathKey,
     PathPart,
@@ -21,23 +29,56 @@ from threatcode.ir.resolved import (
     Unknown,
     Value,
     ValueState,
+    lookup,
     path_key,
     state_of,
 )
 
-__all__ = ["ResolvedAttributes"]
+__all__ = ["Resolution", "StandIn", "UnitResolution"]
 
 
-class ResolvedAttributes:
-    """What can be asked of a resource whose properties were resolved.
+@dataclass
+class Resolution:
+    """One resource with every reference followed, and what can be asked of it.
 
-    The fields are declared by the dataclasses that mix this in.
+    ``resolved`` is the resource's properties as the input states them, with each
+    reference followed and each value that the input does not decide unknown, with its
+    reason (``threatcode.ir.resolved``). It is read from the raw input, never from the
+    properties a parser translated for the rules: a parameter default, a default-decided
+    ``Fn::If`` and a variable default are not proof of what is deployed. A mapping with
+    no entries that is open is a resource that is unknown as a whole (``unresolved``).
+
+    ``address`` is the resource's address inside its input, before the graph qualifies
+    it; every unknown part of the tree is numbered for it.
     """
 
-    properties: dict[str, Any]
-    references: dict[AttributePath, tuple[Read, ...]]
-    resolved: MapValue | None
-    recovered_policies: dict[AttributePath, RecoveredDocument]
+    address: str
+    resolved: MapValue
+    # What each attribute reads, by its path inside ``resolved``: nodes, unknown reach,
+    # and what could not be followed. The Terraform meta-arguments count and for_each are
+    # under the paths ("count",) and ("for_each",).
+    reads: dict[AttributePath, tuple[Read, ...]] = field(default_factory=dict)
+    # Policy documents rebuilt for attributes whose value is unknown, by attribute path;
+    # read them through ``policy_document``, which says that they are assumed
+    recovered_policies: dict[AttributePath, RecoveredDocument] = field(default_factory=dict)
+    # The resources the resolver found this one bound to: for a Terraform plan the
+    # instances its expressions refer to with definite or conditional certainty and what
+    # depends_on names; for a template what DependsOn names. Unknown reach (AnyInstance)
+    # is in ``reads`` and is not a dependency. 1.0.0's ``ParsedResource.dependencies``
+    # drive the graph's edges; these do not.
+    dependencies: list[str] = field(default_factory=list)
+    # How sure each dependency is, by address; a dependency that is not listed is definite
+    dependency_certainty: dict[str, Certainty] = field(default_factory=dict)
+    # Whether the resource exists once the input is deployed. Conditional for a
+    # CloudFormation resource with a Condition (``condition`` names it), whatever the
+    # parameter defaults make of it, and for a Terraform block whose count or for_each
+    # the input does not decide
+    existence: Certainty = Certainty.DEFINITE
+    condition: str = ""
+    # True when the resolution budget ran out before this resource was resolved in full:
+    # what was not resolved is unknown with the reason "budget", and its reads and
+    # dependencies may be incomplete. A consumer reports such a resource as not evaluable.
+    truncated: bool = False
 
     def attribute(self, path: str | Sequence[PathPart]) -> Value | None:
         """The resolved value at an attribute path; None when the attribute is not set.
@@ -46,7 +87,7 @@ class ResolvedAttributes:
         ("network_configuration.0.network_mode"). Every method that takes a path reads
         it the same way; see ``threatcode.ir.resolved.path_key``.
         """
-        return attribute_value(self.resolved, self.properties, path, self._address)
+        return lookup(self.resolved, path)
 
     def attribute_state(self, path: str | Sequence[PathPart]) -> ValueState:
         """Whether the attribute at ``path`` is known, unknown or absent."""
@@ -62,13 +103,13 @@ class ResolvedAttributes:
         recovered = self._by_path_key("recovered_policies").get(path_key(path))
         return policy_document(self.attribute(path), recovered)
 
-    def reads(self, path: str | Sequence[PathPart]) -> tuple[Read, ...]:
-        """What the attribute at ``path`` reads: the entry of ``references`` for that path.
+    def reads_at(self, path: str | Sequence[PathPart]) -> tuple[Read, ...]:
+        """What the attribute at ``path`` reads: the entry of ``reads`` for that path.
 
-        ``references`` is keyed by paths whose list indexes are numbers. This takes a
-        path in any spelling, as every other method here does.
+        ``reads`` is keyed by paths whose list indexes are numbers. This takes a path in
+        any spelling, as every other method here does.
         """
-        found: tuple[Read, ...] = self._by_path_key("references").get(path_key(path), ())
+        found: tuple[Read, ...] = self._by_path_key("reads").get(path_key(path), ())
         return found
 
     def _by_path_key(self, name: str) -> dict[PathKey, Any]:
@@ -91,20 +132,8 @@ class ResolvedAttributes:
 
     @property
     def unresolved(self) -> Unknown | None:
-        """Why the resource is unknown as a whole; None when its properties were resolved.
-
-        A resource that no parser resolved and whose raw properties are not a mapping is
-        unknown as a whole too: they cannot be read (reason "malformed_input").
-        """
-        if self.resolved is None and not isinstance(self.properties, Mapping):
-            return whole_unknown(unreadable_properties(self._address))
+        """Why the resource is unknown as a whole; None when its properties were resolved."""
         return whole_unknown(self.resolved)
-
-    @property
-    def _address(self) -> str:
-        """The address of the resource: ``address`` of a parsed resource, ``id`` of a node."""
-        found = getattr(self, "address", None) or getattr(self, "id", "")
-        return found if isinstance(found, str) else ""
 
     def unknown_reach(self) -> tuple[AnyInstance, ...]:
         """The blocks of which some instance may be read, without the input saying which.
@@ -112,8 +141,53 @@ class ResolvedAttributes:
         These are not dependencies: see ``AnyInstance``.
         """
         found: dict[AnyInstance, None] = {}
-        for reads in self.references.values():
+        for reads in self.reads.values():
             for read in reads:
                 if isinstance(read, AnyInstance):
                     found.setdefault(read)
         return tuple(found)
+
+
+@dataclass(frozen=True)
+class StandIn:
+    """A resource the input states and 1.0.0's parser skipped.
+
+    1.0.0 skips a CloudFormation resource whose Properties are not a mapping
+    (``cfn.skipped_resource``). The analysis must not read an agent or a role that names
+    such a resource as naming nothing (``role_not_in_input``): the stand-in says that the
+    resource is there and cannot be read (``properties_unreadable``).
+    """
+
+    # The logical id, and the type as the input names it and as the graph would
+    address: str
+    input_type: str
+    resource_type: str
+    # Unknown as a whole, with the reason "malformed_input"
+    resolution: Resolution
+
+
+@dataclass
+class UnitResolution:
+    """What resolving one input found about the input as a whole.
+
+    Present on a ``ParsedOutput`` exactly when its resources carry a ``Resolution``.
+    """
+
+    # The format of the input, as ParsedOutput.format_type says it
+    format_type: str = ""
+    # What the input holds that is not in the result, or only as unknown, with a typed
+    # reason each; ``sentences`` says them in words
+    gaps: list[Gap] = field(default_factory=list)
+    # True when the resolution budget ran out: references between resources are then
+    # incomplete, and every resource that was not resolved in full is ``truncated``
+    truncated: bool = False
+    # The units of work resolution spent and the units it had (``ResolutionBudget``)
+    steps: int = 0
+    step_limit: int = 0
+    # Resources the input states that 1.0.0's parser skipped, in input order
+    stand_ins: list[StandIn] = field(default_factory=list)
+
+    @property
+    def sentences(self) -> list[str]:
+        """The gaps in words, in their order."""
+        return [gap.sentence for gap in self.gaps]

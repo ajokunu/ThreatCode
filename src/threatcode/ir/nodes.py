@@ -27,6 +27,7 @@ from threatcode.ir.catalog import (
 from threatcode.ir.catalog.types import NodeCategory, TrustZone
 
 if TYPE_CHECKING:
+    from threatcode.ir.attributes import Resolution
     from threatcode.parsers.base import Evidence, Mode
 
 __all__ = [
@@ -122,6 +123,9 @@ class InfraNode:
     end_line: int | None = None
     mode: Mode = "managed"  # "data" for a looked-up data source
     exposure: Exposure = "unknown"
+    # The resource read from the raw input, for the AgentCore analysis; set only on the
+    # nodes of a unit that holds an AgentCore resource. See ParsedResource.resolution
+    resolution: Resolution | None = None
 
     @property
     def stride_element(self) -> str:

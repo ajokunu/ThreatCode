@@ -10,9 +10,18 @@ about occurrences compare real parts.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
+from pathlib import Path
 
+from threatcode.ir.graph import InfraGraph
+from threatcode.ir.nodes import InfraNode
 from threatcode.ir.resolved import MapValue, Read, Scalar, Unknown, UnknownReason
+from threatcode.parsers import detect_and_parse
+from threatcode.parsers.base import ParsedOutput, ParsedResource
+from threatcode.parsers.cloudformation import CloudFormationParser
+from threatcode.parsers.terraform_hcl import TerraformHCLParser
+from threatcode.parsers.terraform_plan import TerraformPlanParser
 
 
 class AnyOccurrence(Unknown):
@@ -73,3 +82,51 @@ def plain(value: object) -> object:
     if isinstance(value, Choice):
         return Choice(tuple(plain(option) for option in value.options))  # type: ignore[misc]
     return value
+
+
+def parse_resolved(path: Path) -> ParsedOutput:
+    """Parse a file or a Terraform directory as ``detect_and_parse`` does, with every unit
+    resolved: a unit without an AgentCore resource gets a resolution only when its parser
+    is asked for one (``resolve=True``)."""
+    parsed = detect_and_parse(path)
+    if parsed.resolution is not None:
+        return parsed
+    if parsed.format_type == "cloudformation":
+        return CloudFormationParser(resolve=True).parse_file(path)
+    if parsed.format_type == "terraform_plan":
+        text = path.read_text(encoding="utf-8")
+        return TerraformPlanParser(resolve=True).parse(json.loads(text), str(path), text)
+    if parsed.format_type == "terraform_hcl":
+        hcl = TerraformHCLParser(resolve=True)
+        return hcl.parse_directory(path) if path.is_dir() else hcl.parse_file(path)
+    raise AssertionError(f"{path} is not an input that is resolved: {parsed.format_type}")
+
+
+def graph_truncated(graph: InfraGraph) -> bool:
+    """Whether the resolution budget ran out on a unit of the graph."""
+    return any(unit.truncated for unit in graph.unit_resolutions.values())
+
+
+def graph_sentences(graph: InfraGraph) -> list[str]:
+    """The gaps of every resolved unit of the graph, in words, in unit order."""
+    return [sentence for unit in graph.unit_resolutions.values() for sentence in unit.sentences]
+
+
+def truncated_nodes(graph: InfraGraph) -> list[InfraNode]:
+    """The nodes on which the resolution budget ran out."""
+    return [
+        node
+        for node in graph.nodes.values()
+        if node.resolution is not None and node.resolution.truncated
+    ]
+
+
+def stated_resources(parsed: ParsedOutput, template: object) -> list[ParsedResource]:
+    """The resources of a parsed template that the template states.
+
+    1.0.0 writes out what the AWS SAM transform generates (``<Function>Role`` and the
+    like); the template does not state those, and their resolution is unknown as a whole.
+    """
+    stated = template.get("Resources") if isinstance(template, dict) else None
+    names = stated if isinstance(stated, dict) else {}
+    return [resource for resource in parsed.resources if resource.address in names]

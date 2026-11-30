@@ -40,6 +40,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from tests.test_parsers.terraform_plans import Json, block, change, const, plan, planned, refs
+from tests.values_support import stated_resources
 from threatcode.ir.resolved import Scalar, ValueState
 from threatcode.parsers.base import ParsedResource
 from threatcode.parsers.cloudformation import CloudFormationParser
@@ -135,10 +136,10 @@ def assert_never_contradicted(
         present |= present_paths(meaning)
     for path in sorted(present, key=repr):
         if path:
-            state = resource.attribute_state(path)
+            state = resource.resolution.attribute_state(path)
             assert state is not ValueState.ABSENT, ("absent, and set", path, what)
     for path in asked:
-        value = resource.attribute(path) if path else None
+        value = resource.resolution.attribute(path) if path else None
         if isinstance(value, Scalar) and value.text is not None:
             for meaning in meanings:
                 meant = at(meaning, path)
@@ -452,9 +453,9 @@ class TestCloudFormation:
     def test_what_a_template_deploys_as_is_never_absent_and_known_is_exact(
         self, template: Json
     ) -> None:
-        parsed = CloudFormationParser().parse(template)
+        parsed = CloudFormationParser(resolve=True).parse(template)
         meanings = [expand(template, deployment) for deployment in DEPLOYMENTS]
-        for resource in parsed.resources:
+        for resource in stated_resources(parsed, template):
             stated = template["Resources"][resource.address].get("Properties", {})
             assert_never_contradicted(
                 resource,
@@ -478,7 +479,7 @@ class TestCloudFormation:
         }
         if transform is not None:
             template["Transform"] = transform
-        (queue,) = CloudFormationParser().parse(template).resources
+        (queue,) = CloudFormationParser(resolve=True).parse(template).resources
         meanings = [expand(template, deployment)["Queue"] for deployment in DEPLOYMENTS]
         assert_never_contradicted(
             queue, meanings, leaf_paths(template["Resources"]["Queue"]["Properties"]), value
@@ -521,10 +522,10 @@ class TestCloudFormation:
             "Conditions": {name: {"Fn::Equals": ["a", "b"]} for name in CONDITIONS},
             "Resources": resources,
         }
-        parsed = CloudFormationParser().parse(template)
+        parsed = CloudFormationParser(resolve=True).parse(template)
         meanings = [expand(template, deployment) for deployment in DEPLOYMENTS]
         written = set()
-        for resource in parsed.resources:
+        for resource in stated_resources(parsed, template):
             stated = template["Resources"][resource.address].get("Properties", {})
             mine = [meaning[resource.address] for meaning in meanings]
             assert_never_contradicted(resource, mine, leaf_paths(stated), resource.address)
@@ -621,7 +622,7 @@ class TestTerraformPlans:
         self, generated: tuple[Json, list[tuple[str, dict[str, Any]]]]
     ) -> None:
         document, applied = generated
-        parsed = TerraformPlanParser().parse(document)
+        parsed = TerraformPlanParser(resolve=True).parse(document)
         for address, final in applied:
             resource = next(r for r in parsed.resources if r.address == address)
             assert_never_contradicted(resource, [final], leaf_paths(final), (address, document))
@@ -703,7 +704,7 @@ class TestRawTerraform:
         text, meanings = generated
         source: Path = tmp_path_factory.mktemp("meaning") / "main.tf"
         source.write_text(text, encoding="utf-8")
-        (resource,) = TerraformHCLParser().parse_file(source).resources
+        (resource,) = TerraformHCLParser(resolve=True).parse_file(source).resources
         asked = sorted({path for meaning in meanings for path in leaf_paths(meaning)}, key=repr)
         assert_never_contradicted(resource, meanings, asked, text)
 

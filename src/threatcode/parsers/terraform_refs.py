@@ -271,6 +271,20 @@ class _Selection(NamedTuple):
 _EVERY: Final = _Selection(certainty=Certainty.CONDITIONAL, every=True)
 
 
+@dataclass(frozen=True)
+class _Constants:
+    """The constant arguments of the configuration blocks of one name; see ``_pairing``."""
+
+    # (argument, constant) -> the blocks that set the argument to the constant, in order
+    by_constant: dict[tuple[str, int], list[int]]
+    # How many constant arguments each block sets
+    needed: list[int]
+    # The arguments set to a constant by some block
+    keys: frozenset[str]
+    # The blocks that set no constant, which every planned block fits
+    unconstrained: list[int]
+
+
 class _Pairing(NamedTuple):
     """Which planned blocks each configuration block may describe; see ``_pairing``."""
 
@@ -635,9 +649,11 @@ class PlanResolver:
         for reads_at_path in references.values():
             for read in reads_at_path:
                 # Unknown reach is not a dependency; see the module docstring
-                if isinstance(read, NodeAttribute):
-                    if dependencies.get(read.address) is not Certainty.DEFINITE:
-                        dependencies[read.address] = read.certainty
+                if (
+                    isinstance(read, NodeAttribute)
+                    and dependencies.get(read.address) is not Certainty.DEFINITE
+                ):
+                    dependencies[read.address] = read.certainty
         for address in self._inherited_dependencies(instance.module):
             dependencies[address] = Certainty.DEFINITE
         dependencies.pop(instance.address, None)
@@ -680,19 +696,7 @@ class PlanResolver:
         if depth > MAX_VALUE_DEPTH or not self._budget.spend():
             return
         if is_expression(node):
-            reads = self._expression(node, scope, (), False).references
-            if _holds_blocks(planned):
-                # Blocks written for an attribute (the ingress rules of a security
-                # group) are one expression in a plan, which names what the blocks
-                # written out refer to and nothing of what a dynamic block refers to
-                name = str(path[-1]) if path else ""
-                reads = (*reads, Unfollowed(UnknownReason.DYNAMIC_BLOCK, name))
-            walk.record(path, (*reads, *extra) if extra else reads, conditional)
-            document = self._document(node, scope, ())
-            if document is not None and not extra:
-                walk.documents[path] = document
-            if _set_beyond_the_plan(node, path, exact=not conditional):
-                walk.beyond_plan.add(path)
+            self._walk_expression(node, planned, path, scope, walk, conditional, extra)
         elif isinstance(node, Mapping):
             for key, child in node.items():
                 below = planned.get(key) if isinstance(planned, Mapping) else None
@@ -709,62 +713,117 @@ class PlanResolver:
                 )
         elif isinstance(node, list):
             blocks = [block for block in node if isinstance(block, Mapping)]
-            if not isinstance(planned, list):
-                # The blocks are not in planned values; keep their configuration order
-                for index, block in enumerate(blocks):
-                    self._walk(
-                        block,
-                        None,
-                        (*path, index),
-                        resource_type,
-                        scope,
-                        walk,
-                        conditional,
-                        depth + 1,
-                        extra,
-                    )
-                return
-            ordered = (resource_type, _block_names(path)) in _ORDERED_BLOCKS
-            pairing = self._pairing(blocks, planned, ordered)
-            generated: tuple[Read, ...] = ()
-            if pairing.uncertain:
-                name = str(path[-1]) if path else ""
-                generated = (Unfollowed(UnknownReason.DYNAMIC_BLOCK, name),)
-                # What a planned block that fits no configuration block may read: what
-                # the configuration blocks read that fit no planned block, or what a
-                # dynamic block reads. One tuple for all of them.
-                rewritten = self._unpaired_reads(
-                    [blocks[index] for index in pairing.unpaired], scope, walk
-                )
-                unfitted = strongest((*rewritten.references, *generated, *extra))
-                for target in sorted(pairing.uncertain):
-                    if not self._budget.spend():
-                        break
-                    block_path = (*path, target)
-                    walk.uncertain.add(block_path)
-                    if target in pairing.unfitted:
-                        walk.record(block_path, unfitted, True)
-                        for key in rewritten.ephemeral:
-                            walk.beyond_plan.add((*block_path, key))
-                    else:
-                        walk.record(block_path, (*generated, *extra), True)
-            for index, block in enumerate(blocks):
-                for target, exact in pairing.pairs[index]:
-                    self._walk(
-                        block,
-                        planned[target],
-                        (*path, target),
-                        resource_type,
-                        scope,
-                        walk,
-                        conditional or not exact,
-                        depth + 1,
-                        (*extra, *generated) if target in pairing.uncertain else extra,
-                    )
+            self._walk_blocks(
+                blocks, planned, path, resource_type, scope, walk, conditional, depth, extra
+            )
 
-    def _unpaired_reads(
-        self, blocks: Sequence[Mapping[str, Any]], scope: _Scope, walk: _InstanceWalk
-    ) -> _UnpairedReads:
+    def _walk_expression(
+        self,
+        node: Mapping[str, Any],
+        planned: object,
+        path: AttributePath,
+        scope: _Scope,
+        walk: _InstanceWalk,
+        conditional: bool,
+        extra: tuple[Read, ...],
+    ) -> None:
+        """Record what one argument reads, its policy document and whether it is set
+        beyond the plan; see ``_walk``."""
+        reads = self._expression(node, scope, (), False).references
+        if _holds_blocks(planned):
+            # Blocks written for an attribute (the ingress rules of a security group) are
+            # one expression in a plan, which names what the blocks written out refer to
+            # and nothing of what a dynamic block refers to
+            name = str(path[-1]) if path else ""
+            reads = (*reads, Unfollowed(UnknownReason.DYNAMIC_BLOCK, name))
+        walk.record(path, (*reads, *extra) if extra else reads, conditional)
+        document = self._document(node, scope, ())
+        if document is not None and not extra:
+            walk.documents[path] = document
+        if _set_beyond_the_plan(node, path, exact=not conditional):
+            walk.beyond_plan.add(path)
+
+    def _walk_blocks(
+        self,
+        blocks: list[Mapping[str, Any]],
+        planned: object,
+        path: AttributePath,
+        resource_type: str,
+        scope: _Scope,
+        walk: _InstanceWalk,
+        conditional: bool,
+        depth: int,
+        extra: tuple[Read, ...],
+    ) -> None:
+        """Walk the configuration blocks of one name against the planned blocks they
+        describe; see ``_walk`` and ``_pairing``."""
+        if not isinstance(planned, list):
+            # The blocks are not in planned values; keep their configuration order
+            for index, block in enumerate(blocks):
+                self._walk(
+                    block,
+                    None,
+                    (*path, index),
+                    resource_type,
+                    scope,
+                    walk,
+                    conditional,
+                    depth + 1,
+                    extra,
+                )
+            return
+        ordered = (resource_type, _block_names(path)) in _ORDERED_BLOCKS
+        pairing = self._pairing(blocks, planned, ordered)
+        generated: tuple[Read, ...] = ()
+        if pairing.uncertain:
+            name = str(path[-1]) if path else ""
+            generated = (Unfollowed(UnknownReason.DYNAMIC_BLOCK, name),)
+            self._record_uncertain(blocks, pairing, path, scope, walk, (*generated, *extra))
+        for index, block in enumerate(blocks):
+            for target, exact in pairing.pairs[index]:
+                self._walk(
+                    block,
+                    planned[target],
+                    (*path, target),
+                    resource_type,
+                    scope,
+                    walk,
+                    conditional or not exact,
+                    depth + 1,
+                    (*extra, *generated) if target in pairing.uncertain else extra,
+                )
+
+    def _record_uncertain(
+        self,
+        blocks: list[Mapping[str, Any]],
+        pairing: _Pairing,
+        path: AttributePath,
+        scope: _Scope,
+        walk: _InstanceWalk,
+        generated: tuple[Read, ...],
+    ) -> None:
+        """Record what each planned block that is not paired for certain may read.
+
+        ``generated`` is what a dynamic block reads, with what every argument below reads.
+        A planned block that fits no configuration block may read what the configuration
+        blocks read that fit no planned block, or what a dynamic block reads: one tuple
+        for all of them.
+        """
+        rewritten = self._unpaired_reads([blocks[index] for index in pairing.unpaired], scope)
+        unfitted = strongest((*rewritten.references, *generated))
+        for target in sorted(pairing.uncertain):
+            if not self._budget.spend():
+                break
+            block_path = (*path, target)
+            walk.uncertain.add(block_path)
+            if target in pairing.unfitted:
+                walk.record(block_path, unfitted, True)
+                for key in rewritten.ephemeral:
+                    walk.beyond_plan.add((*block_path, key))
+            else:
+                walk.record(block_path, generated, True)
+
+    def _unpaired_reads(self, blocks: Sequence[Mapping[str, Any]], scope: _Scope) -> _UnpairedReads:
         """What configuration blocks that fit no planned block read, as conditional reads.
 
         Also the arguments among them that read an ephemeral value, which only a
@@ -776,9 +835,12 @@ class PlanResolver:
         try:
             for block in blocks:
                 for key, node in block.items():
-                    if is_expression(node) and "constant_value" not in node:
-                        if any(name.startswith(_EPHEMERAL_PREFIX) for name in node["references"]):
-                            ephemeral.setdefault(str(key))
+                    if (
+                        is_expression(node)
+                        and "constant_value" not in node
+                        and any(name.startswith(_EPHEMERAL_PREFIX) for name in node["references"])
+                    ):
+                        ephemeral.setdefault(str(key))
                 for argument in self._arguments(block, 0):
                     reads = self._expression(argument, scope, (), False).references
                     found.extend(weaken(read) for read in reads)
@@ -786,6 +848,52 @@ class PlanResolver:
             # The budget ran out: what follows is unknown for that reason
             pass
         return _UnpairedReads(strongest(found), tuple(ephemeral))
+
+    def _constant_arguments(self, blocks: Sequence[Mapping[str, Any]]) -> _Constants | None:
+        """Which configuration blocks set an argument to a given constant, and how many
+        constants each block sets: a planned block fits a configuration block when it has
+        every one of them. None when the budget runs out."""
+        by_constant: dict[tuple[str, int], list[int]] = {}
+        needed: list[int] = []
+        for index, block in enumerate(blocks):
+            count = 0
+            for key, node in block.items():
+                if not self._budget.spend():
+                    return None
+                if is_expression(node) and node.get("constant_value") is not None:
+                    count += 1
+                    by_constant.setdefault((str(key), self._constant(node)), []).append(index)
+            needed.append(count)
+        return _Constants(
+            by_constant,
+            needed,
+            frozenset(key for key, _ in by_constant),
+            [index for index, count in enumerate(needed) if count == 0],
+        )
+
+    def _fitting(
+        self,
+        blocks: Sequence[Mapping[str, Any]],
+        planned_block: Mapping[str, Any],
+        constants: _Constants,
+    ) -> list[int]:
+        """The configuration blocks one planned block fits, in order; see ``_pairing``."""
+        hits: dict[int, int] = {}
+        for key in planned_block:
+            if key not in constants.keys:
+                continue
+            found = constants.by_constant.get((key, self._planned(planned_block, key)), ())
+            if not self._budget.spend(1 + len(found)):
+                break
+            for index in found:
+                hits[index] = hits.get(index, 0) + 1
+        candidates = sorted(
+            [index for index, count in hits.items() if count == constants.needed[index]]
+            + constants.unconstrained
+        )
+        if not self._budget.spend(len(candidates)):
+            return []
+        return [index for index in candidates if self._nested_fit(blocks[index], planned_block, 0)]
 
     def _pairing(
         self, blocks: Sequence[Mapping[str, Any]], planned: Sequence[object], ordered: bool
@@ -822,23 +930,10 @@ class PlanResolver:
                 pairs[index].append((index, True))
             return _Pairing(pairs, frozenset(), frozenset(), ())
 
-        # Which configuration blocks set an argument to a given constant, and how many
-        # constants each block sets: a planned block fits a configuration block when it
-        # has every one of them
-        by_constant: dict[tuple[str, int], list[int]] = {}
-        needed: list[int] = []
-        for index, block in enumerate(blocks):
-            count = 0
-            for key, node in block.items():
-                if not self._budget.spend():
-                    everything = frozenset(range(len(planned)))
-                    return _Pairing(pairs, everything, everything, ())
-                if is_expression(node) and node.get("constant_value") is not None:
-                    count += 1
-                    by_constant.setdefault((str(key), self._constant(node)), []).append(index)
-            needed.append(count)
-        unconstrained = [index for index, count in enumerate(needed) if count == 0]
-        constant_keys = {key for key, _ in by_constant}
+        constants = self._constant_arguments(blocks)
+        if constants is None:
+            everything = frozenset(range(len(planned)))
+            return _Pairing(pairs, everything, everything, ())
 
         unfitted: list[int] = []
         for target, planned_block in enumerate(planned):
@@ -847,25 +942,7 @@ class PlanResolver:
                 break
             fitting: list[int] = []
             if isinstance(planned_block, Mapping):
-                hits: dict[int, int] = {}
-                for key in planned_block:
-                    if key not in constant_keys:
-                        continue
-                    found = by_constant.get((key, self._planned(planned_block, key)), ())
-                    if not self._budget.spend(1 + len(found)):
-                        break
-                    for index in found:
-                        hits[index] = hits.get(index, 0) + 1
-                candidates = sorted(
-                    [index for index, count in hits.items() if count == needed[index]]
-                    + unconstrained
-                )
-                if self._budget.spend(len(candidates)):
-                    fitting = [
-                        index
-                        for index in candidates
-                        if self._nested_fit(blocks[index], planned_block, 0)
-                    ]
+                fitting = self._fitting(blocks, planned_block, constants)
             if fitting:
                 for index in fitting:
                     pairs[index].append((target, len(fitting) == 1))
@@ -920,9 +997,12 @@ class PlanResolver:
             if not self._budget.spend():
                 # Not ruled out; see _nested_fit
                 return True
-            if is_expression(node) and node.get("constant_value") is not None:
-                if self._constant(node) != self._planned(planned, str(key)):
-                    return False
+            if (
+                is_expression(node)
+                and node.get("constant_value") is not None
+                and self._constant(node) != self._planned(planned, str(key))
+            ):
+                return False
         return True
 
     def _constant(self, expression: Mapping[str, Any]) -> int:
@@ -1242,7 +1322,7 @@ class PlanResolver:
             if len(members) > len(blocks):
                 yield name
             elif len(members) == len(blocks):
-                for block, member in zip(blocks, members):
+                for block, member in zip(blocks, members, strict=True):
                     yield from self._generated(block, member, name, depth + 1)
 
     def _within_the_limit(
@@ -1701,72 +1781,96 @@ class PlanResolver:
         if depth >= MAX_VALUE_DEPTH:
             return walk.unknowns.too_deep()
         if isinstance(value, Mapping):
-            if marks_unknown and not isinstance(unknown, Mapping):
-                return self._misplaced(path, walk)
-            flags = unknown if isinstance(unknown, Mapping) else {}
-            keys: list[object] = list(value)
-            if marked:
-                keys.extend(key for key in flags if key not in value)
-                # Terraform writes null for an argument it holds no value for. A plan
-                # that leaves the key out instead says no more than that
-                keys.extend(
-                    key
-                    for key in walk.children.get(path, ())
-                    if isinstance(key, str)
-                    and key not in value
-                    and key not in flags
-                    and (*path, key) in walk.beyond_plan
-                )
-            else:
-                # Without marks, what the configuration assigns and the plan leaves out
-                # is listed too, so that it carries what it reads
-                keys.extend(
-                    key
-                    for key in walk.children.get(path, ())
-                    if isinstance(key, str) and key not in value
-                )
-            entries: list[tuple[str, Value]] = []
-            for key in keys:
-                if self._budget.exhausted:
-                    return open_map(entries, walk.unknowns.over_budget())
-                child = self._build(
-                    value.get(key), flags.get(key), (*path, str(key)), walk, depth + 1, marked
-                )
-                if child is not None:
-                    entries.append((str(key), child))
-            if not marked:
-                # Without marks, a key the plan leaves out may be one that is unknown
-                return open_map(entries, walk.unknowns.scalar(UnknownReason.NO_UNKNOWN_MARKS))
-            return closed_map(entries, Complete.PLANNED)
+            return self._build_mapping(value, unknown, path, walk, depth, marked, marks_unknown)
         if isinstance(value, list):
-            marks = _sequence(unknown)
-            aligned = isinstance(unknown, list) and len(marks) == len(value)
-            if marks_unknown and not aligned:
-                # Which members the marks mean cannot be told
-                return self._misplaced(path, walk)
-            items: list[Value] = []
-            for index, member in enumerate(value):
-                if self._budget.exhausted:
-                    return open_list(items, walk.unknowns.over_budget())
-                child = self._build(
-                    member,
-                    marks[index] if aligned else None,
-                    (*path, index),
-                    walk,
-                    depth + 1,
-                    marked,
-                )
-                if child is None:
-                    # Terraform writes null for a list member it does not know yet
-                    child = self._unknown(
-                        (*path, index), walk, UnknownReason.EXPRESSION_NOT_IN_PLAN
-                    )
-                items.append(child)
-            # A plan lists every member of a list, the unknown ones as null
-            return closed_list(items, Complete.PLANNED)
+            return self._build_list(value, unknown, path, walk, depth, marked, marks_unknown)
         if marks_unknown:
             return self._misplaced(path, walk)
         return known_scalar(str(value), Proof.PLANNED)
+
+    def _build_mapping(
+        self,
+        value: Mapping[Any, Any],
+        unknown: object,
+        path: AttributePath,
+        walk: _InstanceWalk,
+        depth: int,
+        marked: bool,
+        marks_unknown: bool,
+    ) -> Value:
+        """``_build`` for a planned mapping."""
+        if marks_unknown and not isinstance(unknown, Mapping):
+            return self._misplaced(path, walk)
+        flags = unknown if isinstance(unknown, Mapping) else {}
+        keys: list[object] = list(value)
+        if marked:
+            keys.extend(key for key in flags if key not in value)
+            # Terraform writes null for an argument it holds no value for. A plan
+            # that leaves the key out instead says no more than that
+            keys.extend(
+                key
+                for key in walk.children.get(path, ())
+                if isinstance(key, str)
+                and key not in value
+                and key not in flags
+                and (*path, key) in walk.beyond_plan
+            )
+        else:
+            # Without marks, what the configuration assigns and the plan leaves out
+            # is listed too, so that it carries what it reads
+            keys.extend(
+                key
+                for key in walk.children.get(path, ())
+                if isinstance(key, str) and key not in value
+            )
+        entries: list[tuple[str, Value]] = []
+        for key in keys:
+            if self._budget.exhausted:
+                return open_map(entries, walk.unknowns.over_budget())
+            child = self._build(
+                value.get(key), flags.get(key), (*path, str(key)), walk, depth + 1, marked
+            )
+            if child is not None:
+                entries.append((str(key), child))
+        if not marked:
+            # Without marks, a key the plan leaves out may be one that is unknown
+            return open_map(entries, walk.unknowns.scalar(UnknownReason.NO_UNKNOWN_MARKS))
+        return closed_map(entries, Complete.PLANNED)
+
+    def _build_list(
+        self,
+        value: list[Any],
+        unknown: object,
+        path: AttributePath,
+        walk: _InstanceWalk,
+        depth: int,
+        marked: bool,
+        marks_unknown: bool,
+    ) -> Value:
+        """``_build`` for a planned list."""
+        marks = _sequence(unknown)
+        aligned = isinstance(unknown, list) and len(marks) == len(value)
+        if marks_unknown and not aligned:
+            # Which members the marks mean cannot be told
+            return self._misplaced(path, walk)
+        items: list[Value] = []
+        for index, member in enumerate(value):
+            if self._budget.exhausted:
+                return open_list(items, walk.unknowns.over_budget())
+            child = self._build(
+                member,
+                marks[index] if aligned else None,
+                (*path, index),
+                walk,
+                depth + 1,
+                marked,
+            )
+            if child is None:
+                # Terraform writes null for a list member it does not know yet
+                child = self._unknown((*path, index), walk, UnknownReason.EXPRESSION_NOT_IN_PLAN)
+            items.append(child)
+        # A plan lists every member of a list, the unknown ones as null
+        return closed_list(items, Complete.PLANNED)
 
     def _misplaced(self, path: AttributePath, walk: _InstanceWalk) -> Value:
         """The value of an attribute whose unknown marks do not have the shape of its value.

@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.values_support import parse_resolved
 from threatcode.ir._build import (
     text_scalar,
 )
@@ -35,7 +36,6 @@ from threatcode.ir.resolved import (
     node_scope,
     state_of,
 )
-from threatcode.parsers import detect_and_parse
 from threatcode.parsers.base import ParsedOutput, ParsedResource
 
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "terraform_refs" / "dynamic_statements"
@@ -52,7 +52,7 @@ def bucket_a(certainty: Certainty = Certainty.DEFINITE) -> NodeAttribute:
 
 @pytest.fixture(scope="module")
 def plan() -> ParsedOutput:
-    return detect_and_parse(FIXTURE / "plan.json")
+    return parse_resolved(FIXTURE / "plan.json")
 
 
 def resource(parsed: ParsedOutput, address: str) -> ParsedResource:
@@ -62,8 +62,8 @@ def resource(parsed: ParsedOutput, address: str) -> ParsedResource:
 def statements(parsed: ParsedOutput, name: str) -> list[MapValue]:
     """The statements of the document recovered for one role policy of the fixture."""
     policy = resource(parsed, f"aws_iam_role_policy.{name}")
-    assert policy.attribute_state("policy") is ValueState.UNKNOWN
-    document = policy.policy_document("policy")
+    assert policy.resolution.attribute_state("policy") is ValueState.UNKNOWN
+    document = policy.resolution.policy_document("policy")
     assert isinstance(document, RecoveredDocument), document
     found = [member.value for member in elements(document.document.get("Statement"))]
     assert all(isinstance(statement, MapValue) for statement in found)
@@ -163,11 +163,11 @@ class TestGeneratedStatements:
         # Bucket b cannot appear: the plan does not hold it. That something is missing
         # does appear, as a read that was not followed
         policy = resource(plan, f"aws_iam_role_policy.{name}")
-        assert policy.references[("policy",)] == reads
-        assert BUCKET_B not in policy.dependencies
-        unknown = only_unknown(policy.attribute("policy"))
+        assert policy.resolution.reads[("policy",)] == reads
+        assert BUCKET_B not in policy.resolution.dependencies
+        unknown = only_unknown(policy.resolution.attribute("policy"))
         assert GENERATED_STATEMENT in unknown.reads
-        assert node_scope(policy.attribute("policy")) is None
+        assert node_scope(policy.resolution.attribute("policy")) is None
 
 
 class TestGeneratedBlocksOfAnAttribute:
@@ -190,14 +190,15 @@ class TestGeneratedBlocksOfAnAttribute:
     ) -> None:
         web = resource(plan, "aws_security_group.web")
         admin = NodeAttribute("aws_security_group.admin", "id")
-        assert web.references[("ingress",)] == (admin, GENERATED_INGRESS)
-        assert web.dependencies == ["aws_security_group.admin"]
+        assert web.resolution.reads[("ingress",)] == (admin, GENERATED_INGRESS)
+        assert web.resolution.dependencies == ["aws_security_group.admin"]
         descriptions = [
-            lookup(web.attribute("ingress"), f"{index}.description") for index in range(3)
+            lookup(web.resolution.attribute("ingress"), f"{index}.description")
+            for index in range(3)
         ]
         assert descriptions == [text_scalar("admin"), text_scalar("peer"), text_scalar("peer")]
         for index in range(3):
-            groups = web.attribute(f"ingress.{index}.security_groups")
+            groups = web.resolution.attribute(f"ingress.{index}.security_groups")
             assert state_of(groups) is ValueState.UNKNOWN
             assert only_unknown(groups).reads == (admin, GENERATED_INGRESS)
             # Two of the three rules read the peer group, which the plan does not name

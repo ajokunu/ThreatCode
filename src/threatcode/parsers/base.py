@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from threatcode._paths import posix_separators
 from threatcode.diagnostics import Diagnostic
+from threatcode.ir.attributes import Resolution, UnitResolution
 
 # Where a resource's properties come from; see ParsedResource.evidence
 Evidence = Literal["config", "design"]
@@ -50,6 +51,10 @@ class ParsedResource:
     # Bookkeeping about how the resource was expressed (count, for_each,
     # depends_on, provider alias, lifecycle). Never visible to rules
     meta: dict[str, Any] = field(default_factory=dict)
+    # The resource read from the raw input with every reference followed, for the
+    # AgentCore analysis; set only on the resources of a unit that holds an AgentCore
+    # resource (``ParsedOutput.resolution``), None everywhere else. Never visible to rules
+    resolution: Resolution | None = None
 
     def __post_init__(self) -> None:
         # Windows paths come from pathlib with backslashes; no report or address carries them
@@ -80,6 +85,9 @@ class ParsedOutput:
     metadata: dict[str, Any] = field(default_factory=dict)
     edges: list[ParsedEdge] = field(default_factory=list)
     diagnostics: list[Diagnostic] = field(default_factory=list)
+    # What resolving the input found about it as a whole; set exactly when its resources
+    # carry a resolution (see ParsedResource.resolution), None everywhere else
+    resolution: UnitResolution | None = None
 
     def __post_init__(self) -> None:
         self.source_path = posix_separators(self.source_path)

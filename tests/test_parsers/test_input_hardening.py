@@ -23,6 +23,7 @@ from click.testing import CliRunner
 
 from threatcode.cli import cli
 from threatcode.exceptions import ParseError, UnsupportedFormatError
+from threatcode.ir.resolved import ValueState
 from threatcode.parsers import _REGISTRY, _detect_cloudformation, _preparse, detect_and_parse
 from threatcode.parsers._yaml import MAX_FLOW_DEPTH, MAX_INTEGER_LENGTH, MAX_TAG_PREFIX_LENGTH
 
@@ -818,21 +819,55 @@ class TestLoneSurrogates:
         (bucket,) = detect_and_parse(_write(tmp_path / "text.json", text)).resources
         assert bucket.address == "B\\ud800"
 
-    def test_a_walked_json_file_with_a_lone_surrogate_is_an_input_error(
+    @pytest.mark.parametrize("escape", ["\\udc00", "\\udfff", "\\uDFFF"])
+    @pytest.mark.parametrize("where", [0, 1], ids=["key", "value"])
+    def test_a_lone_low_surrogate_is_refused_too(
+        self, tmp_path: Path, where: int, escape: str
+    ) -> None:
+        """U+DC00 to U+DFFF crash a scan as U+D800 to U+DBFF do."""
+        name, text = SURROGATE_INPUTS[where]
+        path = _write(tmp_path / name, text.replace(LONE, escape))
+        with pytest.raises(ParseError, match="not valid Unicode: a lone surrogate"):
+            detect_and_parse(path)
+
+    def test_a_walked_json_file_no_parser_claims_is_passed_over_as_in_1_0_0(
         self, tmp_path: Path, run_cli: Any
     ) -> None:
-        """A deliberate change from 1.0.0, which passed such a file over as not infrastructure.
-
-        A file with text that is not Unicode is refused like a template whose syntax is
-        broken, because the alternative cannot tell a template from other JSON: as an
-        ``UnsupportedFormatError`` a valid template would be counted as not infrastructure
-        and vanish from a directory scan.
-        """
+        """Nothing of a file that no parser claims reaches the report, so a lone surrogate in
+        it is no input error: the scan ends as 1.0.0 ends it (plans/port-1.0.0.md, A8a)."""
         _write(tmp_path / "template.yml", BUCKET_YAML)
         _write(tmp_path / "data.json", '{"name": "x' + LONE + '"}')
+        out = tmp_path / "out" / "report.json"
+        out.parent.mkdir()
+        code, _stdout, stderr = run_cli(
+            "scan", str(tmp_path), "--no-llm", "--no-timestamp", "-o", str(out)
+        )
+        assert code == 1, stderr
+        report = json.loads(out.read_text(encoding="utf-8"))
+        assert report["coverage"]["errors"] == []
+        assert {t["resource_address"] for t in report["threats"]} == {"PublicBucket"}
+
+    def test_a_walked_json_file_a_parser_claims_is_an_input_error(
+        self, tmp_path: Path, run_cli: Any
+    ) -> None:
+        _write(tmp_path / "template.yml", BUCKET_YAML)
+        _write(tmp_path / "data.json", SURROGATE_INPUTS[0][1])
         report = _input_error(tmp_path, tmp_path / "out", run_cli)
         assert _errors(report) == [("data.json", "parse.failed")]
         assert {t["resource_address"] for t in report["threats"]} == {"PublicBucket"}
+
+    def test_a_lone_surrogate_in_a_module_s_tf_json_is_an_input_error(
+        self, tmp_path: Path, run_cli: Any
+    ) -> None:
+        """A ``.tf.json`` of a directory module is read by the HCL parser, not the registry:
+        1.0.0 crashed on it with no report (plans/port-1.0.0.md, A8b)."""
+        module = tmp_path / "module"
+        module.mkdir()
+        _write(module / "main.tf.json", SURROGATE_INPUTS[3][1])
+        _write(module / "other.tf", 'resource "aws_s3_bucket" "ok" {\n  bucket = "y"\n}\n')
+        report = _input_error(module, tmp_path / "out", run_cli)
+        assert _errors(report) == [("main.tf.json", "parse.failed")]
+        assert {t["resource_address"] for t in report["threats"]} >= {"aws_s3_bucket.ok"}
 
     @pytest.mark.parametrize("escape", ["\\ud800", "\\ud835\\udc00"], ids=["lone", "pair"])
     def test_yaml_refuses_it_with_and_without_libyaml(
@@ -1126,6 +1161,29 @@ class TestByteOrderMark:
 
         assert "S3_PUBLIC_ACCESS" in {t["rule_id"] for t in threats}
         assert {t["resource_address"] for t in threats} == {"aws_s3_bucket.public"}
+
+    def test_a_terraform_file_with_a_byte_order_mark_resolves_like_its_twin(
+        self, tmp_path: Path
+    ) -> None:
+        """The mark is dropped before the text is read: every literal is still shown.
+
+        Restored from the branch (plans/port-1.0.0.md, A8c) on the resolution of port step 6.
+        """
+        from threatcode.parsers.terraform_hcl import TerraformHCLParser
+
+        plain = _write(tmp_path / "plain.tf", BUCKET_HCL)
+        marked = tmp_path / "marked.tf"
+        marked.write_text(BUCKET_HCL, encoding="utf-8-sig")
+
+        parser = TerraformHCLParser(resolve=True)
+        with_mark, without = parser.parse_file(marked), parser.parse_file(plain)
+
+        assert [r.resolution for r in with_mark.resources] == [
+            r.resolution for r in without.resources
+        ]
+        (bucket,) = with_mark.resources
+        assert bucket.resolution is not None
+        assert bucket.resolution.attribute_state("acl") is ValueState.KNOWN
 
     def test_a_byte_order_mark_inside_a_terraform_file_is_not_dropped(self, tmp_path: Path) -> None:
         path = _write(tmp_path / "main.tf", BUCKET_HCL.replace("bucket =", "\ufeffbucket ="))

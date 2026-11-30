@@ -53,7 +53,6 @@ from threatcode.ir.resolved import (
     Unknown,
     UnknownReason,
     Value,
-    lookup,
     path_key,
     reads_of,
 )
@@ -157,14 +156,10 @@ def count_distinct_values(data: object) -> int:
     while stack and count < _MAX_COUNTED_VALUES:
         value = stack.pop()
         count += 1
-        if isinstance(value, Mapping):
-            if id(value) not in seen:
-                seen.add(id(value))
-                stack.extend(value.values())
-        elif isinstance(value, (list, tuple)):
-            if id(value) not in seen:
-                seen.add(id(value))
-                stack.extend(value)
+        if not isinstance(value, (Mapping, list, tuple)) or id(value) in seen:
+            continue
+        seen.add(id(value))
+        stack.extend(value.values() if isinstance(value, Mapping) else value)
     return count
 
 
@@ -290,7 +285,8 @@ class Unknowns:
 def unreadable_properties(resource: str) -> MapValue:
     """The resolved properties of a resource whose properties are not a mapping.
 
-    For a parser that resolves nothing itself; see ``attribute_value`` and ``InfraGraph``.
+    For a resource whose properties a parser cannot read (a CloudFormation stand-in, a
+    snapshot entry of another shape).
     """
     return Unknowns(resource).whole(
         UnknownReason.MALFORMED_INPUT, "the properties of the resource are not a mapping"
@@ -531,39 +527,6 @@ def parse_policy_json(
         proof,
     )
     return value if isinstance(value, MapValue) else None
-
-
-def attribute_value(
-    resolved: MapValue | None,
-    properties: Mapping[str, object],
-    path: str | Sequence[PathPart],
-    resource: str = "",
-) -> Value | None:
-    """Look up ``path`` in the resolved properties of a resource.
-
-    A resource whose parser resolves nothing (``resolved`` is None) is read from its raw
-    ``properties``, where every value that is set is known. Properties that are not a
-    mapping cannot be read, which does not show that nothing is set: every path is then
-    unknown, with the reason "malformed_input".
-    """
-    parts = path_key(path)
-    if resolved is not None:
-        return lookup(resolved, parts)
-    if not isinstance(properties, Mapping):
-        unreadable = unreadable_properties(resource)
-        return lookup(unreadable, parts) if parts else unreadable.rest
-    current: object = properties
-    for part in parts:
-        if isinstance(current, Mapping):
-            current = current.get(part)
-        elif isinstance(current, (list, tuple)):
-            index = int(part) if part.isascii() and part.isdigit() else None
-            if index is None or index >= len(current):
-                return absent(Complete.READ_WHOLE)
-            current = current[index]
-        else:
-            return absent(Complete.READ_WHOLE)
-    return literal_value(current, budget_for(current), Unknowns(resource))
 
 
 # -- Reading trees, for the parsers ----------------------------------------------------------------

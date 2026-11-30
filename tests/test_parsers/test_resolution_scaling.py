@@ -188,11 +188,11 @@ def plan_units(document: Json) -> int:
 
 
 def cloudformation(document: Any) -> ParsedOutput:
-    return CloudFormationParser().parse(document)
+    return CloudFormationParser(resolve=True).parse(document)
 
 
 def terraform(document: Any) -> ParsedOutput:
-    return TerraformPlanParser().parse(document)
+    return TerraformPlanParser(resolve=True).parse(document)
 
 
 def only(parsed: ParsedOutput, name: str) -> ParsedResource:
@@ -298,10 +298,10 @@ class TestWideJoins:
         # 80,000 members, 400 KB: 147 seconds when segments were joined one by one
         with deadline(30):
             parsed = cloudformation(join_of_text(80_000))
-        value = only(parsed, "Role").attribute("Value")
+        value = only(parsed, "Role").resolution.attribute("Value")
         assert isinstance(value, Scalar)
         assert value.text == ",".join(["x"] * 80_000)
-        assert "resolution_truncated" not in parsed.metadata
+        assert not parsed.resolution.truncated
 
     @pytest.mark.parametrize(
         "build", [join_of_text, join_of_references, sub_of_variables], ids=lambda f: f.__name__
@@ -464,13 +464,13 @@ class TestInstanceSelection:
 
     def test_every_indexed_reference_is_kept(self) -> None:
         policy = only(terraform(indexed_references(2_000)), "aws_iam_role_policy.p")
-        reads = policy.references[("policy",)]
+        reads = policy.resolution.reads[("policy",)]
         assert len(reads) == 2_000
         assert all(
             isinstance(read, NodeAttribute) and read.certainty is Certainty.DEFINITE
             for read in reads
         )
-        assert len(policy.dependencies) == 2_000
+        assert len(policy.resolution.dependencies) == 2_000
 
 
 class TestPairedForEach:
@@ -487,23 +487,23 @@ class TestPairedForEach:
             for resource in parsed.resources
             if resource.resource_type == "aws_bedrockagentcore_agent_runtime"
         ]
-        reach = {id(resource.references[("role_arn",)][1]) for resource in runtimes}
+        reach = {id(resource.resolution.reads[("role_arn",)][1]) for resource in runtimes}
         assert len(runtimes) == 300 and len(reach) == 1
-        block_reach = runtimes[0].references[("role_arn",)][1]
+        block_reach = runtimes[0].resolution.reads[("role_arn",)][1]
         assert isinstance(block_reach, AnyInstance) and len(block_reach.addresses) == 300
         # Each agent is bound to its own role only
-        assert all(len(resource.dependencies) == 1 for resource in runtimes)
+        assert all(len(resource.resolution.dependencies) == 1 for resource in runtimes)
 
     def test_a_plan_of_several_megabytes_resolves_whole(self) -> None:
         # About 3 MB of plan JSON: 4,000 agents, each with a role and a policy of its own
         document = paired_agents(4_000)
         with deadline(30):
             parsed = terraform(document)
-        assert "resolution_truncated" not in parsed.metadata
-        assert not any(resource.truncated for resource in parsed.resources)
+        assert not parsed.resolution.truncated
+        assert not any(resource.resolution.truncated for resource in parsed.resources)
         last = only(parsed, 'aws_bedrockagentcore_agent_runtime.agent["agent03999"]')
-        assert last.dependencies == ['aws_iam_role.agent["agent03999"]']
-        assert last.attribute_state("role_arn") is ValueState.UNKNOWN
+        assert last.resolution.dependencies == ['aws_iam_role.agent["agent03999"]']
+        assert last.resolution.attribute_state("role_arn") is ValueState.UNKNOWN
 
 
 class TestWideSplats:
@@ -516,18 +516,18 @@ class TestWideSplats:
     def test_what_many_expressions_read_from_one_block_is_one_tuple(self) -> None:
         parsed = terraform(splat_over(500, roles=30))
         roles = [r for r in parsed.resources if r.resource_type == "aws_iam_role"]
-        tuples = {id(role.references[(name,)]) for role in roles for name in ("read", "list")}
+        tuples = {id(role.resolution.reads[(name,)]) for role in roles for name in ("read", "list")}
         assert len(tuples) == 1
-        assert len(roles[0].references[("read",)]) == 500
+        assert len(roles[0].resolution.reads[("read",)]) == 500
 
     def test_the_fan_out_that_once_ran_out_of_budget_resolves_whole(self) -> None:
         # 300 roles that each read 1,000 buckets three times: 900,000 references
         with deadline(30):
             parsed = terraform(splat_over(1_000, roles=300))
-        assert "resolution_truncated" not in parsed.metadata
+        assert not parsed.resolution.truncated
         last = only(parsed, "aws_iam_role.r[299]")
-        assert not last.truncated
-        assert len(last.dependencies) == 1_000
+        assert not last.resolution.truncated
+        assert len(last.resolution.dependencies) == 1_000
 
 
 # -- Long chains ---------------------------------------------------------------------------------
@@ -584,9 +584,9 @@ class TestLongChains:
         with deadline(30):
             parsed = terraform(document)
             spent = plan_units(document)
-        assert "resolution_truncated" not in parsed.metadata
+        assert not parsed.resolution.truncated
         last = only(parsed, "module.m15.aws_s3_bucket.inner")
-        (read,) = last.references[("bucket",)]
+        (read,) = last.resolution.reads[("bucket",)]
         assert isinstance(read, NodeAttribute) and read.address == "aws_kms_key.root"
         assert spent < 2_000
 
@@ -597,12 +597,13 @@ class TestLongChains:
             resource
             for resource in parsed.resources
             if any(
-                isinstance(read, Unfollowed) for read in resource.references.get(("bucket",), ())
+                isinstance(read, Unfollowed)
+                for read in resource.resolution.reads.get(("bucket",), ())
             )
         ]
         # The first sixteen modules are within the limit; the others say why they are not
         assert len(cut) == 400 - 16
-        assert "resolution_truncated" not in parsed.metadata
+        assert not parsed.resolution.truncated
 
 
 # -- Work that once hid from the budget ----------------------------------------------------------
@@ -658,12 +659,12 @@ class TestNestedConditions:
         values = count_distinct_values(document)
         with counted(most_calls(2 * values, values)) as work:
             parsed = cloudformation(document)
-        steps = parsed.metadata["resolution_steps"]
+        steps = parsed.resolution.steps
         assert steps <= 2 * values
         assert work.calls <= most_calls(steps, values)
-        value = only(parsed, "Role").attribute("Value")
+        value = only(parsed, "Role").resolution.attribute("Value")
         assert isinstance(value, Choice) and len(value.options) == 61
-        assert "resolution_truncated" not in parsed.metadata
+        assert not parsed.resolution.truncated
 
     def test_units_grow_with_the_width_of_the_branches(self) -> None:
         def units(size: int) -> int:
@@ -690,12 +691,12 @@ class TestBlockPairingCost:
         values = count_distinct_values(document)
         with counted(most_calls(linear_steps(document), values)) as work:
             parsed = terraform(document)
-        steps = parsed.metadata["resolution_steps"]
+        steps = parsed.resolution.steps
         assert steps <= linear_steps(document)
         assert work.calls <= most_calls(steps, values)
         group = only(parsed, "aws_security_group.sg")
-        assert group.attribute_state("ingress.0.k.299") is ValueState.KNOWN
-        assert not group.truncated
+        assert group.resolution.attribute_state("ingress.0.k.299") is ValueState.KNOWN
+        assert not group.resolution.truncated
 
     def test_units_grow_with_the_number_of_blocks(self) -> None:
         assert_linear_units(
@@ -778,6 +779,6 @@ class TestBlockPairingCost:
         values = count_distinct_values(document)
         with counted(most_calls(BASE_BUDGET, values)) as work:
             parsed = terraform(document)
-        steps = parsed.metadata["resolution_steps"]
+        steps = parsed.resolution.steps
         assert size * size <= steps
         assert work.calls <= most_calls(steps, values)

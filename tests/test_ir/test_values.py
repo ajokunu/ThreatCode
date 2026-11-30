@@ -13,7 +13,6 @@ from tests.values_support import (
     unknown,
     unknown_map,
 )
-from threatcode.iam.documents import ways_of
 from threatcode.ir._build import (
     BASE_BUDGET,
     BUDGET_PER_INPUT_VALUE,
@@ -21,7 +20,6 @@ from threatcode.ir._build import (
     Complete,
     ResolutionBudget,
     Unknowns,
-    attribute_value,
     budget_for,
     collect_references,
     count_distinct_values,
@@ -32,9 +30,11 @@ from threatcode.ir._build import (
     size_of,
     strongest,
     text_scalar,
+    unreadable_properties,
     weaken,
     whole_unknown,
 )
+from threatcode.ir.attributes import Resolution
 from threatcode.ir.nodes import InfraNode, NodeCategory, TrustZone
 from threatcode.ir.policy_documents import (
     DocumentChoice,
@@ -427,52 +427,40 @@ class TestAttributeOnResourcesAndNodes:
             name="a",
             provider="aws",
             properties={"name": "agent"},
-            resolved=self.RESOLVED,
+            resolution=Resolution(
+                address="aws_bedrockagentcore_agent_runtime.a", resolved=self.RESOLVED
+            ),
         )
-        assert resource.attribute_state("name") is ValueState.KNOWN
-        assert resource.attribute_state("role_arn") is ValueState.UNKNOWN
-        assert resource.attribute_state("description") is ValueState.ABSENT
-        assert resource.attribute("name") == text_scalar("agent")
+        assert resource.resolution.attribute_state("name") is ValueState.KNOWN
+        assert resource.resolution.attribute_state("role_arn") is ValueState.UNKNOWN
+        assert resource.resolution.attribute_state("description") is ValueState.ABSENT
+        assert resource.resolution.attribute("name") == text_scalar("agent")
 
-    def test_a_resource_without_resolution_is_read_from_its_raw_properties(self) -> None:
+    def test_a_resource_without_resolution_reads_nothing(self) -> None:
+        # 1.0.0 resolves no unit without an AgentCore resource: its resources carry no
+        # resolution, and nothing is read from their raw properties in its place
         resource = ParsedResource(
             resource_type="kubernetes_deployment",
             address="deployment/web",
             name="web",
             provider="kubernetes",
-            properties={"spec": {"replicas": 2, "containers": [{"image": "nginx"}]}, "x": None},
+            properties={"spec": {"replicas": 2}},
         )
-        assert resource.resolved is None
-        assert resource.references == {}
-        assert resource.attribute("spec.replicas") == text_scalar("2")
-        assert resource.attribute(("spec", "containers", 0, "image")) == text_scalar("nginx")
-        assert resource.attribute_state("spec.containers.1") is ValueState.ABSENT
-        assert resource.attribute_state("x") is ValueState.ABSENT
-        assert resource.attribute_state("spec.replicas.deeper") is ValueState.ABSENT
+        assert resource.resolution is None
 
-    @pytest.mark.parametrize("properties", [["a"], "text", 7, None])
-    def test_raw_properties_that_are_not_a_mapping_are_unknown_not_absent(
-        self, properties: Any
-    ) -> None:
-        # No parser resolved them and they cannot be read: that does not show that
-        # nothing is set
-        resource = ParsedResource(
-            resource_type="custom_widget",
-            address="custom_widget.a",
-            name="a",
-            provider="custom",
-            properties=properties,
-        )
-        assert resource.resolved is None
+    def test_properties_that_are_not_a_mapping_are_unknown_not_absent(self) -> None:
+        # What a parser says of a resource whose properties cannot be read: that does not
+        # show that nothing is set
+        resolution = Resolution(address="custom_widget.a", resolved=unreadable_properties("a"))
         unreadable = unknown(
             UnknownReason.MALFORMED_INPUT, "the properties of the resource are not a mapping"
         )
-        assert resource.unresolved == unreadable
+        assert resolution.unresolved == unreadable
         assert "does not have the documented shape" in unreadable.explanation
-        for path in ("spec", "spec.replicas", ("containers", 0, "image"), ()):
-            assert resource.attribute(path) == Scalar((unreadable,)), path
-            assert resource.attribute_state(path) is ValueState.UNKNOWN, path
-        document = resource.policy_document("policy")
+        for path in ("spec", "spec.replicas", ("containers", 0, "image")):
+            assert resolution.attribute(path) == Scalar((unreadable,)), path
+            assert resolution.attribute_state(path) is ValueState.UNKNOWN, path
+        document = resolution.policy_document("policy")
         assert isinstance(document, OpaqueDocument)
         assert document.reason is UnknownReason.MALFORMED_INPUT
 
@@ -484,13 +472,14 @@ class TestAttributeOnResourcesAndNodes:
             category=NodeCategory.UNKNOWN,
             trust_zone=TrustZone.PRIVATE,
             properties={"name": "agent"},
-            resolved=self.RESOLVED,
-            references={("role_arn",): (ROLE_REF,)},
+            resolution=Resolution(
+                address="a", resolved=self.RESOLVED, reads={("role_arn",): (ROLE_REF,)}
+            ),
         )
-        assert node.attribute_state("role_arn") is ValueState.UNKNOWN
-        assert node.attribute_state("missing") is ValueState.ABSENT
-        assert node.attribute("name") == text_scalar("agent")
-        assert node.references[("role_arn",)] == (ROLE_REF,)
+        assert node.resolution.attribute_state("role_arn") is ValueState.UNKNOWN
+        assert node.resolution.attribute_state("missing") is ValueState.ABSENT
+        assert node.resolution.attribute("name") == text_scalar("agent")
+        assert node.resolution.reads[("role_arn",)] == (ROLE_REF,)
 
     def test_defaults_are_empty(self) -> None:
         node = InfraNode(
@@ -500,9 +489,10 @@ class TestAttributeOnResourcesAndNodes:
             category=NodeCategory.UNKNOWN,
             trust_zone=TrustZone.PRIVATE,
         )
-        assert node.references == {}
-        assert node.resolved is None
-        assert attribute_value(None, {}, "anything") is None
+        assert node.resolution is None
+        resolution = Resolution(address="a", resolved=MapValue())
+        assert resolution.reads == {} and resolution.dependencies == []
+        assert resolution.attribute("anything") is None
 
 
 # -- Open containers: a key that is not listed is unknown, not absent -------------------------
@@ -679,6 +669,9 @@ class TestKeysKnownNotSet:
         assert whole_unknown(bare) is not None
 
     def test_every_way_of_a_choice_keeps_the_keys_not_set(self) -> None:
+        # Imported here: the IAM documents read the report model of port step 9
+        from threatcode.iam.documents import ways_of
+
         choice = Choice((text_scalar("a"), None), "IsProd")
         value = MapValue((("mode", choice),), self.OPENED.rest, frozenset({"policy"}))
         ways = ways_of(value)
@@ -703,16 +696,17 @@ class TestWholeUnknown:
             name="Role",
             provider="aws",
             properties={"Fn::Transform": {"Name": "AWS::Include"}},
-            resolved=resolved,
-            references=collect_references(resolved),
+            resolution=Resolution(
+                address="Role", resolved=resolved, reads=collect_references(resolved)
+            ),
         )
-        unresolved = resource.unresolved
+        unresolved = resource.resolution.unresolved
         assert unresolved == unknown(UnknownReason.TRANSFORM, "AWS::Include", (BUCKET_ARN,))
         assert "transform" in unresolved.explanation and "AWS::Include" in unresolved.explanation
         for path in ("Policies", "Policies.0.PolicyDocument.Statement", "AssumeRolePolicyDocument"):
-            assert resource.attribute_state(path) is ValueState.UNKNOWN, path
+            assert resource.resolution.attribute_state(path) is ValueState.UNKNOWN, path
         # What it reads as written is kept, at the path of the resource itself
-        assert resource.references == {(): (BUCKET_ARN,)}
+        assert resource.resolution.reads == {(): (BUCKET_ARN,)}
 
     def test_a_resource_with_resolved_properties_is_not_unknown_as_a_whole(self) -> None:
         assert whole_unknown(None) is None
@@ -728,11 +722,12 @@ class TestWholeUnknown:
             name="Role",
             category=NodeCategory.IAM,
             trust_zone=TrustZone.MANAGEMENT,
-            resolved=unknown_map(UnknownReason.BUDGET),
-            truncated=True,
+            resolution=Resolution(
+                address="Role", resolved=unknown_map(UnknownReason.BUDGET), truncated=True
+            ),
         )
-        assert node.unresolved == unknown(UnknownReason.BUDGET)
-        assert node.attribute_state("anything.at.all") is ValueState.UNKNOWN
+        assert node.resolution.unresolved == unknown(UnknownReason.BUDGET)
+        assert node.resolution.attribute_state("anything.at.all") is ValueState.UNKNOWN
 
 
 # -- Reads: identity apart from certainty, unknown reach, what was not followed ----------------
@@ -792,10 +787,14 @@ class TestReads:
             address='aws_iam_role_policy.agent["billing"]',
             name="agent",
             provider="aws",
-            references={("policy",): (OWN, REACH), ("role",): (ROLE_REF,), ("x",): (REACH,)},
+            resolution=Resolution(
+                address='aws_iam_role_policy.agent["billing"]',
+                resolved=MapValue(),
+                reads={("policy",): (OWN, REACH), ("role",): (ROLE_REF,), ("x",): (REACH,)},
+            ),
         )
-        assert resource.unknown_reach() == (REACH,)
-        assert ParsedResource("t", "a", "a", "p").unknown_reach() == ()
+        assert resource.resolution.unknown_reach() == (REACH,)
+        assert Resolution("a", MapValue()).unknown_reach() == ()
 
     def test_an_unknown_part_explains_itself(self) -> None:
         plain = unknown(UnknownReason.BUDGET)
@@ -983,8 +982,11 @@ class TestPolicyDocument:
             address="aws_iam_role_policy.read",
             name="read",
             provider="aws",
-            resolved=resolved,
-            recovered_policies={("policy",): RECOVERED},
+            resolution=Resolution(
+                address="aws_iam_role_policy.read",
+                resolved=resolved,
+                recovered_policies={("policy",): RECOVERED},
+            ),
         )
         node = InfraNode(
             id="aws_iam_role_policy.read",
@@ -992,17 +994,22 @@ class TestPolicyDocument:
             name="read",
             category=NodeCategory.IAM,
             trust_zone=TrustZone.MANAGEMENT,
-            resolved=resolved,
-            recovered_policies={("policy",): RECOVERED},
+            resolution=Resolution(
+                address="aws_iam_role_policy.read",
+                resolved=resolved,
+                recovered_policies={("policy",): RECOVERED},
+            ),
         )
         for owner in (resource, node):
-            assert owner.policy_document("policy") is RECOVERED
-            assert owner.policy_document(("policy",)) is RECOVERED
-            assert owner.policy_document("trust") == RenderedDocument(POLICY_TREE)
-            assert owner.policy_document("missing") is None
+            assert owner.resolution.policy_document("policy") is RECOVERED
+            assert owner.resolution.policy_document(("policy",)) is RECOVERED
+            assert owner.resolution.policy_document("trust") == RenderedDocument(POLICY_TREE)
+            assert owner.resolution.policy_document("missing") is None
             # The assumed document is not part of the resolved properties
-            assert owner.attribute_state("policy") is ValueState.UNKNOWN
-            assert owner.attribute_state("policy.Statement.0.Action") is ValueState.UNKNOWN
+            assert owner.resolution.attribute_state("policy") is ValueState.UNKNOWN
+            assert (
+                owner.resolution.attribute_state("policy.Statement.0.Action") is ValueState.UNKNOWN
+            )
 
 
 class TestANamedChoice:

@@ -65,6 +65,16 @@ def name_of(call: ast.Call) -> str:
     return ""
 
 
+def imports_name(tree: ast.Module, module: str, name: str) -> bool:
+    """Whether ``tree`` imports ``name`` from ``module``, and not also from ``ir.resolved``."""
+    sources = {
+        node.module
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and any(alias.name == name for alias in node.names)
+    }
+    return module in sources and "threatcode.ir.resolved" not in sources
+
+
 def parsed(module: str) -> ast.Module:
     return ast.parse((SOURCE / module).read_text(encoding="utf-8"))
 
@@ -106,12 +116,13 @@ class TestValuesAreMadeInOnePlace:
 
     def test_no_unknown_part_is_made_outside_the_maker(self, module: str) -> None:
         # An unknown part made by hand has no occurrence: it equals every other one
-        # that was written the same way
-        made = [
-            where(module, call)
-            for call in calls(parsed(module))
-            if name_of(call) in ("Unknown", "unknown_map")
-        ]
+        # that was written the same way. A module that takes ``Unknown`` from
+        # ``threatcode.values`` (1.0.0's marker for the rules, a str) makes that one,
+        # which is not a resolved value
+        tree = parsed(module)
+        theirs = imports_name(tree, "threatcode.values", "Unknown")
+        names = {"unknown_map"} if theirs else {"Unknown", "unknown_map"}
+        made = [where(module, call) for call in calls(tree) if name_of(call) in names]
         assert made == []
 
     def test_no_container_is_made_outside_the_makers(self, module: str) -> None:
@@ -231,7 +242,7 @@ class TestThePublicNames:
         assert public == set(resolved.__all__)
 
     def test_the_other_two_modules_export_their_types(self) -> None:
-        assert attributes.__all__ == ["ResolvedAttributes"]
+        assert attributes.__all__ == ["Resolution", "StandIn", "UnitResolution"]
         assert set(policy_documents.__all__) == {
             "DocumentChoice",
             "OpaqueDocument",

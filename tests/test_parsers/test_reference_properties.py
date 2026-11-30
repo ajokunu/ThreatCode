@@ -24,13 +24,18 @@ import threatcode.ir._build as build_module
 import threatcode.ir.resolved as resolved_module
 from tests.test_parsers.terraform_plans import Json, address, block, change, plan, planned, refs
 from tests.values_support import (
+    graph_truncated,
+    stated_resources,
+    truncated_nodes,
     unknown,
 )
+from threatcode.exceptions import ParseError
 from threatcode.ir._build import (
     collect_references,
     count_distinct_values,
     size_of,
 )
+from threatcode.ir.attributes import Resolution
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.resolved import (
     AnyInstance,
@@ -49,10 +54,11 @@ from threatcode.ir.resolved import (
     reads_of,
     state_of,
 )
-from threatcode.parsers.base import ParsedOutput
+from threatcode.parsers.base import ParsedOutput, ParsedResource
 from threatcode.parsers.cloudformation import CloudFormationParser
+from threatcode.parsers.cloudformation_refs import resolve_template
 from threatcode.parsers.terraform_hcl import TerraformHCLParser
-from threatcode.parsers.terraform_plan import TerraformPlanParser
+from threatcode.parsers.terraform_plan import TerraformPlanParser, _attach_resolution
 
 EXTRA_EXAMPLES = os.environ.get("THREATCODE_PROPERTY_EXAMPLES")
 PROPERTY = settings(
@@ -144,8 +150,16 @@ def rename_outcome(outcome: Outcome, names: dict[str, str]) -> Outcome:
     )
 
 
+def resolved_resources(parsed: ParsedOutput) -> list[ParsedResource]:
+    """The resources that carry a resolution: every one but a data source of a plan."""
+    return [r for r in parsed.resources if r.resolution is not None]
+
+
 def outcomes(parsed: ParsedOutput) -> dict[str, Outcome]:
-    return {r.address: (r.resolved, r.references, r.dependencies) for r in parsed.resources}
+    return {
+        r.address: (r.resolution.resolved, r.resolution.reads, r.resolution.dependencies)
+        for r in resolved_resources(parsed)
+    }
 
 
 # -- CloudFormation: generated templates ---------------------------------------------------
@@ -238,7 +252,7 @@ def template(specs: list[Any], names: list[str], order: list[int] | None = None)
 
 
 def cloudformation(document: Json) -> dict[str, Outcome]:
-    return outcomes(CloudFormationParser().parse(document))
+    return outcomes(CloudFormationParser(resolve=True).parse(document))
 
 
 class TestCloudFormationMetamorphic:
@@ -411,7 +425,7 @@ def terraform_plan(
 
 
 def terraform(document: Json) -> dict[str, Outcome]:
-    return outcomes(TerraformPlanParser().parse(document))
+    return outcomes(TerraformPlanParser(resolve=True).parse(document))
 
 
 def plan_names(count: int) -> list[tuple[str, str]]:
@@ -568,21 +582,20 @@ def exercise(parsed: ParsedOutput) -> int:
     """Read every resolved tree the ways a consumer does; return how much was built."""
     graph = InfraGraph.from_parsed(parsed)
     size = 0
-    for resource in parsed.resources:
-        size += size_of(resource.resolved)
-        assert resource.resolved is not None
-        state_of(resource.resolved)
-        elements(resource.resolved)
-        assert collect_references(resource.resolved).keys() >= set()
-        for path in resource.references:
-            lookup(resource.resolved, path)
-            resource.attribute_state(path)
-        for key in list(resource.resolved.keys())[:3]:
-            resource.attribute((key, 0, "x"))
-            resource.attribute(f"{key}.x.0")
+    for resource in resolved_resources(parsed):
+        size += size_of(resource.resolution.resolved)
+        state_of(resource.resolution.resolved)
+        elements(resource.resolution.resolved)
+        assert collect_references(resource.resolution.resolved).keys() >= set()
+        for path in resource.resolution.reads:
+            lookup(resource.resolution.resolved, path)
+            resource.resolution.attribute_state(path)
+        for key in list(resource.resolution.resolved.keys())[:3]:
+            resource.resolution.attribute((key, 0, "x"))
+            resource.resolution.attribute(f"{key}.x.0")
         node = graph.get_node(resource.address)
-        if node is not None:
-            node.attribute_state("x")
+        if node is not None and node.resolution is not None:
+            node.resolution.attribute_state("x")
     return size
 
 
@@ -666,22 +679,55 @@ ROBUST = settings(PROPERTY, max_examples=2 * PROPERTY.max_examples)
 ANY_SHAPE = st.one_of(JUNK_MAPPING, JUNK)
 
 
+def plan_unless_refused(document: Any) -> ParsedOutput | None:
+    """The plan parsed with its resolution; None when 1.0.0's parser refuses it itself.
+
+    1.0.0's parser raises on some junk (``depends_on: 1``); a scan reports that as the
+    input error ``parse.failed``. On every plan it accepts, the resolution never raises.
+    """
+    try:
+        TerraformPlanParser(resolve=False).parse(document)
+    except Exception:  # noqa: BLE001 - whatever 1.0.0 refuses is its own input error
+        return None
+    return TerraformPlanParser(resolve=True).parse(document)
+
+
+def resolution_of(parsed: ParsedOutput, address_: str) -> Resolution | None:
+    """The resolution of a resource, or of the stand-in of one that 1.0.0 skipped."""
+    for resource in parsed.resources:
+        if resource.address == address_:
+            return resource.resolution
+    unit = parsed.resolution
+    for stand_in in unit.stand_ins if unit is not None else ():
+        if stand_in.address == address_:
+            return stand_in.resolution
+    return None
+
+
 def assert_unreadable_is_unknown(parsed: ParsedOutput, address_: str, stated: Any) -> None:
     """Properties that are not a mapping make their resource unknown, never empty.
 
     ``stated`` is what the input holds as the properties of the resource at ``address_``.
     The raw properties a rule matches on are a mapping whatever the input held.
+    1.0.0 skips such a CloudFormation resource, and the unit keeps a stand-in for it;
+    python-hcl2's adapter drops an HCL body that is not a mapping.
     """
-    resource = next(r for r in parsed.resources if r.address == address_)
-    assert isinstance(resource.properties, dict)
+    for resource in parsed.resources:
+        assert isinstance(resource.properties, dict)
     if stated is None or isinstance(stated, dict):
         return
-    assert resource.unresolved is not None, stated
-    assert resource.unresolved.reason is resolved_module.UnknownReason.MALFORMED_INPUT, stated
-    assert resource.attribute_state("x") is resolved_module.ValueState.UNKNOWN
+    resolution = resolution_of(parsed, address_)
+    if resolution is None:
+        assert parsed.format_type == "terraform_hcl", stated
+        return
+    assert resolution.unresolved is not None, stated
+    assert resolution.unresolved.reason is resolved_module.UnknownReason.MALFORMED_INPUT, stated
+    assert resolution.attribute_state("x") is resolved_module.ValueState.UNKNOWN
     node = InfraGraph.from_parsed(parsed).get_node(address_)
-    assert node is not None and node.unresolved == resource.unresolved
-    assert any("cannot be read" in gap for gap in parsed.metadata["resolution_gaps"])
+    if node is not None:
+        assert node.resolution is not None
+        assert node.resolution.unresolved == resolution.unresolved
+    assert any("cannot be read" in gap for gap in parsed.resolution.sentences)
 
 
 class TestNeverRaises:
@@ -690,7 +736,7 @@ class TestNeverRaises:
     def test_cloudformation_properties_of_any_shape_with_anything_inside(
         self, first: Any, second: Any, parameters: Any
     ) -> None:
-        parsed = CloudFormationParser().parse(junk_template(first, second, parameters))
+        parsed = CloudFormationParser(resolve=True).parse(junk_template(first, second, parameters))
         exercise(parsed)
         assert_unreadable_is_unknown(parsed, "A", first)
         assert_unreadable_is_unknown(parsed, "B", second)
@@ -700,7 +746,9 @@ class TestNeverRaises:
     def test_terraform_plan_parts_of_any_shape(
         self, values: Any, configuration: Any, changes: Any
     ) -> None:
-        parsed = TerraformPlanParser().parse(junk_plan(values, configuration, changes))
+        parsed = plan_unless_refused(junk_plan(values, configuration, changes))
+        if parsed is None:
+            return
         exercise(parsed)
         assert_unreadable_is_unknown(parsed, "aws_a.x", values)
 
@@ -730,22 +778,26 @@ class TestNeverRaises:
             {"address": "data.aws_iam_policy_document.d", "change": {"after_unknown": unknown}},
             {"address": "module.m.aws_a.z", "change": {"after_unknown": first}},
         ]
-        parsed = TerraformPlanParser().parse(junk_plan(values, configuration, changes))
+        parsed = plan_unless_refused(junk_plan(values, configuration, changes))
+        if parsed is None:
+            return
         exercise(parsed)
         assert_unreadable_is_unknown(parsed, "aws_a.x", values)
 
     @ROBUST
     @given(properties=ANY_SHAPE)
     def test_hcl_properties_of_any_shape(self, properties: Any) -> None:
-        parsed = TerraformHCLParser().parse({"resource": [{"aws_a": {"x": properties}}]})
+        parsed = TerraformHCLParser(resolve=True).parse(
+            {"resource": [{"aws_a": {"x": properties}}]}
+        )
         exercise(parsed)
-        resource = parsed.resources[0]
-        assert isinstance(resource.properties, dict)
-        if not isinstance(properties, dict):
-            # A body that is null is not a body either
-            assert resource.unresolved is not None
-            assert resource.unresolved.reason is resolved_module.UnknownReason.MALFORMED_INPUT
-            assert resource.attribute_state("x") is resolved_module.ValueState.UNKNOWN
+        if not parsed.resources:
+            # python-hcl2's adapter drops a body that is not a mapping (1.0.0's behaviour)
+            assert not isinstance(properties, dict)
+            return
+        for resource in parsed.resources:
+            assert isinstance(resource.properties, dict)
+            assert resource.resolution is not None
 
 
 class TestStaysWithinTheBudget:
@@ -766,7 +818,7 @@ class TestStaysWithinTheBudget:
     @given(first=ANY_SHAPE, second=ANY_SHAPE, parameters=JUNK)
     def test_cloudformation(self, first: Any, second: Any, parameters: Any) -> None:
         document = junk_template(first, second, parameters)
-        assert exercise(CloudFormationParser().parse(document)) <= self.limit(document)
+        assert exercise(CloudFormationParser(resolve=True).parse(document)) <= self.limit(document)
 
     @ROBUST
     @given(
@@ -791,7 +843,9 @@ class TestStaysWithinTheBudget:
         configuration = shaped_configuration(first, second, third, call, outputs)
         changes = [{"address": "aws_a.x", "change": {"after_unknown": unknown}}]
         document = junk_plan(values, configuration, changes)
-        assert exercise(TerraformPlanParser().parse(document)) <= self.limit(document)
+        parsed = plan_unless_refused(document)
+        if parsed is not None:
+            assert exercise(parsed) <= self.limit(document)
 
     def test_a_value_shared_many_times_over_is_cut_off(self) -> None:
         # 2 ** 40 leaves for a walker, 41 lists in memory: what a YAML alias bomb becomes
@@ -800,9 +854,14 @@ class TestStaysWithinTheBudget:
         for _ in range(40):
             bomb = [bomb, bomb]
         document = junk_template({"Value": bomb}, {}, {})
-        parsed = CloudFormationParser().parse(document)
-        assert parsed.metadata["resolution_truncated"] is True
-        assert exercise(parsed) <= self.limit(document)
+        # 1.0.0's parser refuses it before anything is resolved; the resolver on its own
+        # is cut off within its budget
+        with pytest.raises(ParseError, match="more than 3,000,000 values"):
+            CloudFormationParser(resolve=True).parse(document)
+        resolution = resolve_template(document)
+        assert resolution.unit.truncated is True
+        size = sum(size_of(r.resolved) for r in resolution.resources.values())
+        assert size <= self.limit(document)
 
     def test_a_value_that_contains_itself_is_cut_off(self) -> None:
         loop: dict[str, Any] = {"Fn::Join": ["", []]}
@@ -810,8 +869,8 @@ class TestStaysWithinTheBudget:
         properties: dict[str, Any] = {"Value": loop}
         properties["Self"] = properties
         document = junk_template(properties, {}, {})
-        parsed = CloudFormationParser().parse(document)
-        assert parsed.metadata["resolution_truncated"] is True
+        parsed = CloudFormationParser(resolve=True).parse(document)
+        assert parsed.resolution.truncated is True
         assert exercise(parsed) <= self.limit(document)
 
     def test_terraform_values_that_contain_themselves_are_cut_off(self) -> None:
@@ -830,8 +889,18 @@ class TestStaysWithinTheBudget:
             },
             [{"address": "aws_a.x", "change": {"after_unknown": unknown}}],
         )
-        parsed = TerraformPlanParser().parse(document)
-        assert parsed.metadata["resolution_truncated"] is True
+        # 1.0.0's parser walks such expressions without end (a plan read from a file
+        # shares nothing); the resolver on its own is cut off within its budget
+        parser = TerraformPlanParser(resolve=True)
+        skipped: list[str] = []
+        planned = parser._collect_planned(document, skipped)
+        resources = [
+            ParsedResource(p.resource["type"], p.address, p.resource["name"], "aws")
+            for p in planned
+        ]
+        unit = _attach_resolution(document, planned, resources, skipped, None)
+        assert unit.truncated is True
+        parsed = ParsedOutput(resources=resources, format_type="terraform_plan", resolution=unit)
         assert exercise(parsed) <= self.limit(document)
 
 
@@ -899,7 +968,7 @@ def put_at(root: Any, path: tuple[Any, ...], value: Any) -> Any:
 
 
 def states_of(resource: Any, paths: list[AttributePath]) -> States:
-    return {path: resource.attribute_state(path) for path in paths}
+    return {path: resource.resolution.attribute_state(path) for path in paths}
 
 
 def assert_nothing_hidden(before: States, after: States, what: Any) -> None:
@@ -1000,7 +1069,7 @@ class TestWhatCannotBeProcessedIsNeverAbsent:
         target = data.draw(st.sampled_from(names))
         properties = document["Resources"][target]["Properties"]
         paths = attribute_paths(properties)
-        before = states_of(_only(CloudFormationParser().parse(document), target), paths)
+        before = states_of(_only(CloudFormationParser(resolve=True).parse(document), target), paths)
 
         site = data.draw(st.sampled_from(sites(properties)))
         node = node_at(properties, site)
@@ -1016,7 +1085,7 @@ class TestWhatCannotBeProcessedIsNeverAbsent:
         mutated = {**document, "Resources": {**document["Resources"]}}
         mutated["Resources"][target] = {**document["Resources"][target], "Properties": changed}
 
-        after = states_of(_only(CloudFormationParser().parse(mutated), target), paths)
+        after = states_of(_only(CloudFormationParser(resolve=True).parse(mutated), target), paths)
         assert_nothing_hidden(before, after, (site, kind, name))
 
     @PROPERTY
@@ -1036,7 +1105,7 @@ class TestWhatCannotBeProcessedIsNeverAbsent:
             document["Resources"][names[0]]["Type"] = "AWS::Serverless::Function"
         before = {
             name: states_of(
-                _only(CloudFormationParser().parse(document), name),
+                _only(CloudFormationParser(resolve=True).parse(document), name),
                 attribute_paths(document["Resources"][name]["Properties"]),
             )
             for name in names
@@ -1052,8 +1121,8 @@ class TestWhatCannotBeProcessedIsNeverAbsent:
         else:
             for name in names:
                 document["Resources"][name]["Fn::Transform"] = INCLUDE
-        parsed = CloudFormationParser().parse(document)
-        assert [resource.address for resource in parsed.resources] == names
+        parsed = CloudFormationParser(resolve=True).parse(document)
+        assert [resource.address for resource in stated_resources(parsed, document)] == names
         for name in names:
             after = states_of(_only(parsed, name), list(before[name]))
             assert_nothing_hidden(before[name], after, (name, where, transform))
@@ -1065,7 +1134,7 @@ class TestWhatCannotBeProcessedIsNeverAbsent:
     ) -> None:
         names = plan_names(len(specs))
         document = terraform_plan(specs, names)
-        full = TerraformPlanParser().parse(document)
+        full = TerraformPlanParser(resolve=True).parse(document)
         paths = {
             resource.address: plan_paths(document, resource.address) for resource in full.resources
         }
@@ -1078,7 +1147,7 @@ class TestWhatCannotBeProcessedIsNeverAbsent:
         index = data.draw(st.integers(min_value=0, max_value=len(document["resource_changes"]) - 1))
         block_index = data.draw(st.integers(min_value=0, max_value=len(specs) - 1))
         mutated = PLAN_MUTATIONS[mutation](document, index, block_index)
-        parsed = TerraformPlanParser().parse(mutated)
+        parsed = TerraformPlanParser(resolve=True).parse(mutated)
         assert [resource.address for resource in parsed.resources] == list(before)
         for resource in parsed.resources:
             after = states_of(resource, paths[resource.address])
@@ -1156,7 +1225,7 @@ def without_true(node: Any) -> Any:
 
 def _marked_instance(values: Any, marks: Any) -> Any:
     document = plan([planned("aws_x", "y", **values)], [], changes=[change("aws_x.y", marks)])
-    return _only(TerraformPlanParser().parse(document), "aws_x.y")
+    return _only(TerraformPlanParser(resolve=True).parse(document), "aws_x.y")
 
 
 class TestNoUnknownMarkIsIgnored:
@@ -1171,7 +1240,7 @@ class TestNoUnknownMarkIsIgnored:
         resource = _marked_instance(values, marks)
         for path in _value_paths(marks, ()):
             if path and marks_true(node_at(marks, path)):
-                assert resource.attribute_state(path) is UNKNOWN, (path, values, marks)
+                assert resource.resolution.attribute_state(path) is UNKNOWN, (path, values, marks)
 
     @PROPERTY
     @given(
@@ -1181,7 +1250,7 @@ class TestNoUnknownMarkIsIgnored:
     def test_marks_that_mark_nothing_are_no_marks(self, values: Any, marks: Any) -> None:
         # Marks of any shape in which nothing is unknown read as an empty after_unknown
         quiet = _marked_instance(values, without_true(marks))
-        assert quiet.resolved == _marked_instance(values, {}).resolved
+        assert quiet.resolution.resolved == _marked_instance(values, {}).resolution.resolved
 
     @PROPERTY
     @given(
@@ -1197,11 +1266,16 @@ class TestNoUnknownMarkIsIgnored:
 
 
 def _only(parsed: ParsedOutput, address_: str) -> Any:
-    return next(resource for resource in parsed.resources if resource.address == address_)
+    """The resource at ``address_``, or the stand-in of one that 1.0.0 skipped."""
+    found = next((r for r in parsed.resources if r.address == address_), None)
+    if found is not None:
+        return found
+    unit = parsed.resolution
+    return next(s for s in (unit.stand_ins if unit is not None else ()) if s.address == address_)
 
 
 def _hcl(properties: Any, limit: int | None = None) -> Any:
-    parsed = TerraformHCLParser(budget_limit=limit).parse(
+    parsed = TerraformHCLParser(budget_limit=limit, resolve=True).parse(
         {"resource": [{"aws_thing": {"x": properties}}]}
     )
     (resource,) = parsed.resources
@@ -1310,9 +1384,9 @@ class TestASmallBudgetNeverHides:
     def test_cloudformation(self, specs: list[Any], data: Any) -> None:
         names = [f"Resource{index}" for index in range(len(specs))]
         document = property_template(specs, names)
-        full = CloudFormationParser().parse(document)
+        full = CloudFormationParser(resolve=True).parse(document)
         limit = data.draw(self.limits(document))
-        cut = CloudFormationParser(budget_limit=limit).parse(document)
+        cut = CloudFormationParser(budget_limit=limit, resolve=True).parse(document)
         self.check(document, full, cut, limit)
         for name in names:
             paths = attribute_paths(document["Resources"][name]["Properties"])
@@ -1324,9 +1398,9 @@ class TestASmallBudgetNeverHides:
     @given(specs=PLAN_SPEC, data=st.data())
     def test_terraform(self, specs: list[Any], data: Any) -> None:
         document = terraform_plan(specs, plan_names(len(specs)))
-        full = TerraformPlanParser().parse(document)
+        full = TerraformPlanParser(resolve=True).parse(document)
         limit = data.draw(self.limits(document))
-        cut = TerraformPlanParser(budget_limit=limit).parse(document)
+        cut = TerraformPlanParser(budget_limit=limit, resolve=True).parse(document)
         self.check(document, full, cut, limit)
         for resource in full.resources:
             paths = plan_paths(document, resource.address)
@@ -1338,9 +1412,9 @@ class TestASmallBudgetNeverHides:
     @given(properties=HCL_PROPERTIES, data=st.data())
     def test_hcl(self, properties: Any, data: Any) -> None:
         document = {"resource": [{"aws_thing": {"x": properties, "y": properties}}]}
-        full = TerraformHCLParser().parse(document)
+        full = TerraformHCLParser(resolve=True).parse(document)
         limit = data.draw(self.limits(document))
-        cut = TerraformHCLParser(budget_limit=limit).parse(document)
+        cut = TerraformHCLParser(budget_limit=limit, resolve=True).parse(document)
         self.check(document, full, cut, limit)
         paths = attribute_paths(properties)
         for before, after in zip(full.resources, cut.resources):
@@ -1350,13 +1424,15 @@ class TestASmallBudgetNeverHides:
     def check(document: Any, full: ParsedOutput, cut: ParsedOutput, limit: int) -> None:
         """A cut is always visible, and without one the result is the full one."""
         assert [r.address for r in cut.resources] == [r.address for r in full.resources]
-        assert not any(resource.truncated for resource in full.resources)
-        truncated = [resource.address for resource in cut.resources if resource.truncated]
-        if cut.metadata.get("resolution_truncated"):
+        assert not any(resource.resolution.truncated for resource in full.resources)
+        truncated = [
+            resource.address for resource in cut.resources if resource.resolution.truncated
+        ]
+        if cut.resolution.truncated:
             assert truncated, limit
             graph = InfraGraph.from_parsed(cut)
-            assert graph.metadata["resolution_truncated"] is True
-            assert {node.id for node in graph.truncated_nodes()} == set(truncated)
+            assert graph_truncated(graph)
+            assert {node.id for node in truncated_nodes(graph)} == set(truncated)
         else:
             assert not truncated
             assert outcomes(cut) == outcomes(full)

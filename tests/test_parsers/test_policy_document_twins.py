@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.values_support import parse_resolved
 from threatcode.ir._build import (
     text_scalar,
 )
@@ -33,7 +34,6 @@ from threatcode.ir.resolved import (
     lookup,
     state_of,
 )
-from threatcode.parsers import detect_and_parse
 from threatcode.parsers.base import ParsedOutput
 
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "terraform_refs" / "policy_twins"
@@ -57,14 +57,14 @@ TWINS = [
 
 @pytest.fixture(scope="module")
 def twins() -> ParsedOutput:
-    return detect_and_parse(FIXTURE / "plan.json")
+    return parse_resolved(FIXTURE / "plan.json")
 
 
 def rendered(parsed: ParsedOutput, name: str) -> MapValue:
     """The document of the known twin, as the provider rendered it."""
     policy = next(r for r in parsed.resources if r.address == f"aws_iam_role_policy.{name}_known")
-    assert policy.attribute_state("policy") is ValueState.KNOWN
-    document = policy.policy_document("policy")
+    assert policy.resolution.attribute_state("policy") is ValueState.KNOWN
+    document = policy.resolution.policy_document("policy")
     assert isinstance(document, RenderedDocument), document
     return document.document
 
@@ -73,8 +73,8 @@ def recovered(parsed: ParsedOutput, name: str) -> MapValue:
     """The document of the deferred twin, as it was recovered from the plan."""
     address = f"aws_iam_role_policy.{name}_deferred"
     policy = next(r for r in parsed.resources if r.address == address)
-    assert policy.attribute_state("policy") is ValueState.UNKNOWN
-    document = policy.policy_document("policy")
+    assert policy.resolution.attribute_state("policy") is ValueState.UNKNOWN
+    document = policy.resolution.policy_document("policy")
     assert isinstance(document, RecoveredDocument), document
     assert document.source == f"data.aws_iam_policy_document.{name}_deferred"
     return document.document

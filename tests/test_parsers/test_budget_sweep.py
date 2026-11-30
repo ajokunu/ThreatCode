@@ -28,6 +28,7 @@ from tests.test_parsers.test_reference_properties import (
     exercise,
     outcomes,
     plan_paths,
+    resolved_resources,
     states_of,
 )
 from threatcode.ir.policy_documents import RecoveredDocument
@@ -50,54 +51,63 @@ Paths = Callable[[Any, str], list[Any]]
 def enough(parser: Parser, document: Any) -> int:
     """The least limit under which ``document`` resolves without a cut."""
     limit = 1
-    while parser(limit).parse(document).metadata.get("resolution_truncated"):
+    while parser(limit).parse(document).resolution.truncated:
         limit *= 2
         # These inputs need a few hundred units; a cut that no budget lifts is a defect
         assert limit <= 1 << 20, "the input is cut under every budget"
     low, high = limit // 2, limit
     while low + 1 < high:
         middle = (low + high) // 2
-        if parser(middle).parse(document).metadata.get("resolution_truncated"):
+        if parser(middle).parse(document).resolution.truncated:
             low = middle
         else:
             high = middle
     return high
 
 
+def stated_in(document: Any, address: str) -> bool:
+    """Whether the input states the resource: every one but what SAM generates."""
+    resources = document.get("Resources") if isinstance(document, dict) else None
+    return not isinstance(resources, dict) or address in resources
+
+
 def sweep(parser: Parser, document: Any, paths_of: Paths) -> int:
     """Hold the result under every limit to the rules; return how many limits cut it."""
     full = parser(None).parse(document)
-    assert "resolution_truncated" not in full.metadata
-    paths = {resource.address: paths_of(document, resource.address) for resource in full.resources}
+    assert not full.resolution.truncated
+    resolved = resolved_resources(full)
+    paths = {resource.address: paths_of(document, resource.address) for resource in resolved}
     before = {
-        resource.address: states_of(resource, paths[resource.address])
-        for resource in full.resources
+        resource.address: states_of(resource, paths[resource.address]) for resource in resolved
     }
     needed = enough(parser, document)
     cuts = 0
     for limit in range(needed + 2):
         cut = parser(limit).parse(document)
         assert [r.address for r in cut.resources] == [r.address for r in full.resources]
-        truncated = [resource for resource in cut.resources if resource.truncated]
-        if cut.metadata.get("resolution_truncated"):
+        # A resource that only 1.0.0's expansion of AWS SAM writes is unknown as a whole,
+        # and no budget resolves it
+        kept = [r for r in resolved_resources(cut) if stated_in(document, r.address)]
+        truncated = [resource for resource in kept if resource.resolution.truncated]
+        if cut.resolution.truncated:
             cuts += 1
             assert limit < needed
             assert truncated, limit
             # Once the budget is gone, every later resource is marked
-            first = cut.resources.index(truncated[0])
-            assert truncated == cut.resources[first:], limit
+            first = kept.index(truncated[0])
+            assert truncated == kept[first:], limit
         else:
             assert limit >= needed
             assert not truncated
             assert outcomes(cut) == outcomes(full), limit
-        for resource in cut.resources:
+        for resource in kept:
             after = states_of(resource, paths[resource.address])
             assert_nothing_hidden(before[resource.address], after, (limit, resource.address))
-            for document_ in resource.recovered_policies.values():
+            for document_ in resource.resolution.recovered_policies.values():
                 assert isinstance(document_, RecoveredDocument)
                 assert document_.certainty is Certainty.CONDITIONAL
-            for path in resource.recovered_policies:
-                assert resource.attribute_state(path) is ValueState.UNKNOWN
+            for path in resource.resolution.recovered_policies:
+                assert resource.resolution.attribute_state(path) is ValueState.UNKNOWN
         exercise(cut)
     assert cuts == needed
     return cuts
@@ -107,7 +117,7 @@ def sweep(parser: Parser, document: Any, paths_of: Paths) -> int:
 
 
 def plan_parser(limit: int | None) -> BaseParser:
-    return TerraformPlanParser(budget_limit=limit)
+    return TerraformPlanParser(budget_limit=limit, resolve=True)
 
 
 def recovered_policy_plan() -> Json:
@@ -265,12 +275,19 @@ class TestTerraformPlans:
 
     def test_a_document_is_recovered_whole_or_not_at_all(self) -> None:
         document = recovered_policy_plan()
-        full = TerraformPlanParser().parse(document).resources[1].policy_document("policy")
+        full = (
+            TerraformPlanParser(resolve=True)
+            .parse(document)
+            .resources[1]
+            .resolution.policy_document("policy")
+        )
         assert isinstance(full, RecoveredDocument)
         seen = set()
         for limit in range(enough(plan_parser, document) + 1):
-            policy = TerraformPlanParser(budget_limit=limit).parse(document).resources[1]
-            found = policy.policy_document("policy")
+            policy = (
+                TerraformPlanParser(budget_limit=limit, resolve=True).parse(document).resources[1]
+            )
+            found = policy.resolution.policy_document("policy")
             seen.add(type(found).__name__)
             if isinstance(found, RecoveredDocument):
                 # Never a part of the document: a statement that is missing would read
@@ -282,9 +299,9 @@ class TestTerraformPlans:
         document = module_chain_plan()
         reasons = set()
         for limit in range(enough(plan_parser, document)):
-            cut = TerraformPlanParser(budget_limit=limit).parse(document)
+            cut = TerraformPlanParser(budget_limit=limit, resolve=True).parse(document)
             for resource in cut.resources:
-                for reads in resource.references.values():
+                for reads in resource.resolution.reads.values():
                     reasons.update(read.reason for read in reads if isinstance(read, Unfollowed))
         assert reasons == {UnknownReason.BUDGET}
 
@@ -293,11 +310,13 @@ class TestTerraformPlans:
 
 
 def template_parser(limit: int | None) -> BaseParser:
-    return CloudFormationParser(budget_limit=limit)
+    return CloudFormationParser(budget_limit=limit, resolve=True)
 
 
 def template_paths(document: Json, name: str) -> list[Any]:
-    return attribute_paths(document["Resources"][name].get("Properties") or {})
+    # A resource that only 1.0.0's expansion of AWS SAM writes states no properties
+    stated = document["Resources"].get(name, {})
+    return attribute_paths(stated.get("Properties") or {})
 
 
 def policies_template() -> Json:
@@ -355,16 +374,21 @@ class TestCloudFormationTemplates:
     def test_a_resource_a_macro_rewrites_is_unknown_under_every_limit(self) -> None:
         document = macro_template()
         for limit in range(enough(template_parser, document) + 1):
-            for resource in CloudFormationParser(budget_limit=limit).parse(document).resources:
-                assert resource.unresolved is not None, (limit, resource.address)
-                assert resource.unresolved.reason in (UnknownReason.TRANSFORM, UnknownReason.BUDGET)
+            for resource in (
+                CloudFormationParser(budget_limit=limit, resolve=True).parse(document).resources
+            ):
+                assert resource.resolution.unresolved is not None, (limit, resource.address)
+                assert resource.resolution.unresolved.reason in (
+                    UnknownReason.TRANSFORM,
+                    UnknownReason.BUDGET,
+                )
 
 
 # -- Raw HCL ---------------------------------------------------------------------------------
 
 
 def hcl_parser(limit: int | None) -> BaseParser:
-    return TerraformHCLParser(budget_limit=limit)
+    return TerraformHCLParser(budget_limit=limit, resolve=True)
 
 
 def hcl_paths(document: Json, name: str) -> list[Any]:
@@ -391,7 +415,11 @@ class TestRawHcl:
     def test_blocks_of_a_dynamic_block_are_unknown_under_every_limit(self) -> None:
         document = hcl_document()
         for limit in range(enough(hcl_parser, document) + 1):
-            parsed: ParsedOutput = TerraformHCLParser(budget_limit=limit).parse(document)
+            parsed: ParsedOutput = TerraformHCLParser(budget_limit=limit, resolve=True).parse(
+                document
+            )
             for resource in parsed.resources:
-                assert resource.attribute_state("egress") is ValueState.UNKNOWN, limit
-                assert resource.attribute_state("egress.0.from_port") is ValueState.UNKNOWN
+                assert resource.resolution.attribute_state("egress") is ValueState.UNKNOWN, limit
+                assert (
+                    resource.resolution.attribute_state("egress.0.from_port") is ValueState.UNKNOWN
+                )

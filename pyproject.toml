@@ -84,8 +84,7 @@ threatcode = ["py.typed", "engine/rules/builtin/**/*.yml"]
 target-version = "py310"
 line-length = 100
 # Port ledger (temporary, plans/port-1.0.0.md step 2): branch files that fail the widened
-# lint until their port step brings them in, and terraform_hcl.py, whose SIM102 at line 237
-# ruff 0.17 reports on 1.0.0 itself (step 6 edits that file). Step 14 removes the list.
+# lint until their port step brings them in. Step 14 removes the list.
 extend-exclude = [
     "corpus/agentcore/container/unit_driver.py",
     "corpus/agentcore/corpus_common.py",
@@ -119,11 +118,7 @@ extend-exclude = [
     "src/threatcode/agentcore/snapshots.py",
     "src/threatcode/agentcore/tc_facts.py",
     "src/threatcode/iam/assembly.py",
-    "src/threatcode/ir/_build.py",
     "src/threatcode/parsers/agentcore_snapshot.py",
-    "src/threatcode/parsers/cloudformation_refs.py",
-    "src/threatcode/parsers/terraform_hcl.py",
-    "src/threatcode/parsers/terraform_refs.py",
     "tests/test_scanner/test_fs_cdk_out.py",
 ]
 

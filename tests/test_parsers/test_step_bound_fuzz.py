@@ -26,19 +26,27 @@ The examples are derived from the test names, as in ``test_reference_properties`
 from __future__ import annotations
 
 import os
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+import threatcode.parsers.cloudformation as cloudformation
+import threatcode.parsers.terraform_hcl as terraform_hcl
+import threatcode.parsers.terraform_plan as terraform_plan
 from tests.test_parsers.terraform_plans import Json, block, change, const, plan, planned, refs
 from tests.test_parsers.work_count import counted, most_calls
-from threatcode.ir._build import count_distinct_values
+from threatcode.ir._build import budget_for, count_distinct_values
+from threatcode.ir.attributes import Resolution, UnitResolution
 from threatcode.ir.resolved import UnknownReason, ValueState
-from threatcode.parsers.base import ParsedOutput
+from threatcode.parsers._hcl_adapter import HclBlock
+from threatcode.parsers.base import ParsedOutput, ParsedResource
 from threatcode.parsers.cloudformation import CloudFormationParser
-from threatcode.parsers.terraform_hcl import TerraformHCLParser
+from threatcode.parsers.cloudformation_refs import resolve_template
 from threatcode.parsers.terraform_plan import TerraformPlanParser
 
 EXTRA_EXAMPLES = os.environ.get("THREATCODE_PROPERTY_EXAMPLES")
@@ -62,18 +70,56 @@ def step_limit(document: Any) -> int:
     return STEPS_PER_VALUE * count_distinct_values(document) + STEPS_FLOOR
 
 
+# The entry point of the resolution in each parser. 1.0.0's own parse of the input comes
+# first and is not resolution: only what these do is counted
+RESOLUTION_ENTRIES = (
+    (cloudformation, "_attach_resolution"),
+    (terraform_plan, "_attach_resolution"),
+    (terraform_hcl, "_resolve_unit"),
+)
+
+
+@contextmanager
+def resolution_counted(allowed: int) -> Iterator[list[int]]:
+    """Count the calls of the resolution only, and stop it past ``allowed`` calls.
+
+    The list it gives holds the calls of each resolution run inside the block.
+    """
+    calls: list[int] = []
+
+    def counting(original: Callable[..., Any]) -> Callable[..., Any]:
+        def run(*args: Any, **kwargs: Any) -> Any:
+            with counted(allowed) as work:
+                result = original(*args, **kwargs)
+            calls.append(work.calls)
+            return result
+
+        return run
+
+    with ExitStack() as stack:
+        for module, name in RESOLUTION_ENTRIES:
+            stack.enter_context(patch.object(module, name, counting(getattr(module, name))))
+        yield calls
+
+
 def assert_work_is_charged(parse: Any, document: Any, limit: int) -> ParsedOutput:
-    """Parse under a budget of ``limit`` steps; no more work than the steps pay for."""
+    """Parse under a budget of ``limit`` steps; the resolution does no more work than the
+    steps pay for."""
     values = count_distinct_values(document)
-    with counted(most_calls(limit, values)) as work:
+    with resolution_counted(most_calls(limit, values)) as calls:
         parsed: ParsedOutput = parse(limit).parse(document)
-    steps = parsed.metadata["resolution_steps"]
-    assert parsed.metadata["resolution_step_limit"] == limit
+    (spent,) = calls
+    steps = parsed.resolution.steps
+    assert parsed.resolution.step_limit == limit
     assert steps <= limit
-    assert work.calls <= most_calls(steps, values), (work.calls, steps, values)
-    if parsed.metadata.get("resolution_truncated"):
+    assert spent <= most_calls(steps, values), (spent, steps, values)
+    if parsed.resolution.truncated:
         # What the budget did not reach is unknown for that reason, on a marked resource
-        assert any(resource.truncated for resource in parsed.resources)
+        assert any(
+            resource.resolution.truncated
+            for resource in parsed.resources
+            if resource.resolution is not None
+        )
     return parsed
 
 
@@ -188,12 +234,12 @@ class TestCloudFormation:
     ) -> None:
         limit = int(step_limit(document) * fraction)
         parsed = assert_work_is_charged(
-            lambda steps: CloudFormationParser(budget_limit=steps), document, limit
+            lambda steps: CloudFormationParser(budget_limit=steps, resolve=True), document, limit
         )
-        if not parsed.metadata.get("resolution_truncated"):
+        if not parsed.resolution.truncated:
             # Within the budget, what the template states is never absent
             bucket = next(r for r in parsed.resources if r.address == "Bucket")
-            assert bucket.attribute_state("BucketName") is not ValueState.ABSENT
+            assert bucket.resolution.attribute_state("BucketName") is not ValueState.ABSENT
 
     @pytest.mark.parametrize("kind", sorted(WRAPPERS))
     @pytest.mark.parametrize(("depth", "width"), [(40, 40), (90, 10), (10, 300)])
@@ -221,7 +267,9 @@ class TestCloudFormation:
             },
         }
         assert_work_is_charged(
-            lambda steps: CloudFormationParser(budget_limit=steps), document, step_limit(document)
+            lambda steps: CloudFormationParser(budget_limit=steps, resolve=True),
+            document,
+            step_limit(document),
         )
 
     @pytest.mark.parametrize("kind", ["base64", "select", "transform", "for_each"])
@@ -241,7 +289,9 @@ class TestCloudFormation:
             },
         }
         assert_work_is_charged(
-            lambda steps: CloudFormationParser(budget_limit=steps), document, step_limit(document)
+            lambda steps: CloudFormationParser(budget_limit=steps, resolve=True),
+            document,
+            step_limit(document),
         )
 
 
@@ -270,18 +320,30 @@ class TestAValueSharedManyTimesOver:
                 }
             }
         }
-        parsed = assert_work_is_charged(
-            lambda steps: CloudFormationParser(budget_limit=steps), document, step_limit(document)
-        )
-        assert parsed.metadata["resolution_truncated"] is True
-        assert parsed.resources[0].attribute_state("Value") is ValueState.UNKNOWN
+        limit = step_limit(document)
+        values = count_distinct_values(document)
+        with counted(most_calls(limit, values)) as work:
+            resolution = resolve_template(document, limit)
+        assert resolution.unit.steps <= limit
+        assert work.calls <= most_calls(resolution.unit.steps, values)
+        assert resolution.unit.truncated is True
+        assert resolution.resources["Role"].attribute_state("Value") is ValueState.UNKNOWN
 
     def test_in_raw_terraform(self, leaf: Any) -> None:
-        document = {"resource": [{"aws_x": {"y": {"v": shared_many_times_over(leaf)}}}]}
-        parsed = assert_work_is_charged(
-            lambda steps: TerraformHCLParser(budget_limit=steps), document, step_limit(document)
-        )
-        assert parsed.metadata["resolution_truncated"] is True
+        # python-hcl2 and 1.0.0's adapter hand the resolver a tree; the body of a block
+        # is resolved under the budget all the same
+        body = {"v": shared_many_times_over(leaf)}
+        limit = step_limit(body)
+        values = count_distinct_values(body)
+        scope = terraform_hcl._Scope(terraform_hcl._Session(no_variables=True))
+        budget = budget_for(body, limit)
+        with counted(most_calls(limit, values)) as work:
+            resolution = terraform_hcl._resolve_block(
+                scope, "aws_x.y", HclBlock("resource", ("aws_x", "y"), body), budget, frozenset()
+            )
+        assert work.calls <= most_calls(budget.spent, values)
+        assert resolution.truncated is True
+        assert resolution.attribute_state("v") is ValueState.UNKNOWN
 
     def test_in_the_planned_values_of_a_plan(self, leaf: Any) -> None:
         value = shared_many_times_over(leaf if not isinstance(leaf, dict) else None)
@@ -291,12 +353,7 @@ class TestAValueSharedManyTimesOver:
                 [block("aws_x", "y")],
                 changes=[change("aws_x.y", marks)] if marks is not None else None,
             )
-            parsed = assert_work_is_charged(
-                lambda steps: TerraformPlanParser(budget_limit=steps),
-                document,
-                step_limit(document),
-            )
-            assert parsed.metadata["resolution_truncated"] is True
+            assert plan_resolution_is_charged(document).truncated is True
 
     def test_in_the_marks_of_a_plan(self, leaf: Any) -> None:
         # after_unknown is walked once per resource, before any value is built
@@ -306,9 +363,23 @@ class TestAValueSharedManyTimesOver:
             [block("aws_x", "y", count_expression=const(50))],
             changes=[change(f"aws_x.y[{index}]", {"v": marks}) for index in range(50)],
         )
-        assert_work_is_charged(
-            lambda steps: TerraformPlanParser(budget_limit=steps), document, step_limit(document)
-        )
+        plan_resolution_is_charged(document)
+
+
+def plan_resolution_is_charged(document: Json) -> UnitResolution:
+    """Resolve a plan under its step limit without 1.0.0's parse of it, which walks a
+    value shared many times over without a budget of its own; return the unit."""
+    limit = step_limit(document)
+    values = count_distinct_values(document)
+    skipped: list[str] = []
+    planned = TerraformPlanParser()._collect_planned(document, skipped)
+    resources = [ParsedResource("aws_x", p.address, "y", "aws") for p in planned]
+    with counted(most_calls(limit, values)) as work:
+        unit = terraform_plan._attach_resolution(document, planned, resources, skipped, limit)
+    assert unit.steps <= limit
+    assert work.calls <= most_calls(unit.steps, values), (work.calls, unit.steps, values)
+    assert all(isinstance(r.resolution, Resolution) for r in resources)
+    return unit
 
 
 # -- Terraform plans: nested and repeated blocks, instances, modules and documents -------------
@@ -472,7 +543,7 @@ class TestTerraformPlans:
     ) -> None:
         limit = int(step_limit(document) * fraction)
         assert_work_is_charged(
-            lambda steps: TerraformPlanParser(budget_limit=steps), document, limit
+            lambda steps: TerraformPlanParser(budget_limit=steps, resolve=True), document, limit
         )
 
     @FUZZ
@@ -482,11 +553,15 @@ class TestTerraformPlans:
     ) -> None:
         limit = int(step_limit(document) * fraction)
         parsed = assert_work_is_charged(
-            lambda steps: TerraformPlanParser(budget_limit=steps), document, limit
+            lambda steps: TerraformPlanParser(budget_limit=steps, resolve=True), document, limit
         )
         for resource in parsed.resources:
-            if resource.truncated and resource.unresolved is not None:
-                assert resource.unresolved.reason is UnknownReason.BUDGET
+            resolution = resource.resolution
+            if resolution is None:
+                # A data source of the plan is context; it is not resolved
+                assert resource.mode == "data"
+            elif resolution.truncated and resolution.unresolved is not None:
+                assert resolution.unresolved.reason is UnknownReason.BUDGET
 
     @pytest.mark.parametrize("keys", ["same", "own", "mixed", "none"])
     @pytest.mark.parametrize(
@@ -523,7 +598,9 @@ class TestTerraformPlans:
             changes=[change("aws_network_acl.acl", {"rule": [_marks(1)] * planned_blocks})],
         )
         assert_work_is_charged(
-            lambda steps: TerraformPlanParser(budget_limit=steps), document, step_limit(document)
+            lambda steps: TerraformPlanParser(budget_limit=steps, resolve=True),
+            document,
+            step_limit(document),
         )
 
     @pytest.mark.parametrize(("instances", "outputs", "readers"), [(40, 30, 40), (200, 5, 60)])
@@ -556,7 +633,9 @@ class TestTerraformPlans:
             module_calls={"m": {"count_expression": const(instances), "module": module}},
         )
         assert_work_is_charged(
-            lambda steps: TerraformPlanParser(budget_limit=steps), document, step_limit(document)
+            lambda steps: TerraformPlanParser(budget_limit=steps, resolve=True),
+            document,
+            step_limit(document),
         )
 
     @pytest.mark.parametrize("width", [2_000, 20_000])
@@ -567,7 +646,9 @@ class TestTerraformPlans:
             changes=[change("aws_x.y", {"members": [False] * width})],
         )
         assert_work_is_charged(
-            lambda steps: TerraformPlanParser(budget_limit=steps), document, step_limit(document)
+            lambda steps: TerraformPlanParser(budget_limit=steps, resolve=True),
+            document,
+            step_limit(document),
         )
 
 
@@ -599,7 +680,22 @@ class TestRawTerraform:
     def test_nested_and_repeated_bodies_cost_what_the_budget_charges(
         self, document: Json, fraction: float
     ) -> None:
+        # The bodies share their parts, which 1.0.0's adapter copies without a budget of
+        # its own (a file cannot hold such a body); they are resolved directly
         limit = int(step_limit(document) * fraction)
-        assert_work_is_charged(
-            lambda steps: TerraformHCLParser(budget_limit=steps), document, limit
-        )
+        hcl_resolution_is_charged(document, limit)
+
+
+def hcl_resolution_is_charged(document: Json, limit: int) -> None:
+    """Resolve every body of ``document`` under one budget of ``limit`` steps, as
+    ``_resolve_unit`` does; no more work than the steps pay for."""
+    bodies = list(document["resource"][0]["aws_x"].items())
+    scope = terraform_hcl._Scope(terraform_hcl._Session(no_variables=True))
+    budget = budget_for([body for _, body in bodies], limit)
+    values = count_distinct_values(document)
+    with counted(most_calls(limit, values)) as work:
+        for name, body in bodies:
+            block = HclBlock("resource", ("aws_x", name), body)
+            terraform_hcl._resolve_block(scope, f"aws_x.{name}", block, budget, frozenset())
+    assert budget.spent <= limit
+    assert work.calls <= most_calls(budget.spent, values), (work.calls, budget.spent, values)

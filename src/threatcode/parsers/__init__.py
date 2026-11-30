@@ -171,6 +171,10 @@ def detect_and_parse(path: str | Path) -> ParsedOutput:
             logger.debug("Detector '%s' failed for %s: %s", entry.name, path.name, exc)
             continue
         if claimed:
+            if suffix in _JSON_SUFFIXES and _SURROGATE_ESCAPE.search(text):
+                # Only a file a parser claims: one that no parser reads is passed over as
+                # 1.0.0 passes it over, whatever its strings hold
+                _refuse_lone_surrogates(path, data)
             return _run_parser(entry, path, text, data)
 
     raise _unsupported(path, data)
@@ -326,23 +330,24 @@ def _load_json(path: Path, text: str) -> Any:
             ) from e
     except RecursionError as e:
         raise UnsupportedFormatError(f"Invalid JSON in {path.name}: nesting is too deep") from e
-    if _SURROGATE_ESCAPE.search(text):
-        _refuse_lone_surrogates(path, data)
     return data
 
 
 # A \u escape of a code point from U+D800 to U+DFFF. Only an escape can put a surrogate into
 # decoded JSON, because the file was read as strict UTF-8, so text without one is not walked.
 _SURROGATE_ESCAPE = re.compile(r"\\u[dD][89a-fA-F]")
+# The suffixes whose text _preparse can load as JSON; YAML refuses surrogates as it loads
+_JSON_SUFFIXES = frozenset({".json", *_AMBIGUOUS_SUFFIXES})
 
 
 def _refuse_lone_surrogates(path: Path, data: Any) -> None:
-    """Raise ParseError when the decoded JSON holds a lone surrogate.
+    """Raise ParseError when the decoded JSON of a file a parser claims holds a lone surrogate.
 
     Python carries it in a ``str`` that fails the first time it is encoded, and a resource
     address is hashed as UTF-8, so a scan would end in a crash without a report. This is a
-    ``ParseError`` and not an ``UnsupportedFormatError``: the file is valid JSON, so a
-    directory scan must not take it for a file that is not infrastructure and pass it over.
+    ``ParseError`` and not an ``UnsupportedFormatError``: the file is valid JSON and a
+    parser claimed it, so the scan is incomplete and says so. A file that no parser claims
+    is passed over as it always was, because nothing of it reaches the report.
     """
     try:
         refuse_lone_surrogates(data)

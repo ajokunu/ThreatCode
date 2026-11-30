@@ -28,6 +28,7 @@ from typing import Any
 
 from threatcode.diagnostics import Diagnostic
 from threatcode.exceptions import ParseError
+from threatcode.ir.attributes import StandIn
 from threatcode.parsers import _sam
 from threatcode.parsers._cfn_properties import (
     RAW_KEY,
@@ -41,6 +42,11 @@ from threatcode.parsers._json_lines import json_line_index
 from threatcode.parsers._text import decode_input
 from threatcode.parsers._yaml import load_yaml_documents
 from threatcode.parsers.base import BaseParser, ParsedEdge, ParsedOutput, ParsedResource
+from threatcode.parsers.cloudformation_refs import (
+    generated_resolution,
+    holds_agentcore,
+    resolve_template,
+)
 
 NESTED_STACK_TYPE = "AWS::CloudFormation::Stack"
 
@@ -183,7 +189,18 @@ PRODUCED: Mapping[str, frozenset[str]] = MappingProxyType({"*": frozenset({RAW_K
 
 
 class CloudFormationParser(BaseParser):
-    """Parse CloudFormation YAML or JSON templates, including AWS SAM templates."""
+    """Parse CloudFormation YAML or JSON templates, including AWS SAM templates.
+
+    A template that states an AgentCore resource is also resolved from the template as
+    written (``cloudformation_refs.resolve_template``): each resource carries a
+    ``resolution`` and the output a ``UnitResolution``, for the AgentCore analysis. What
+    the rules read is the same either way. ``resolve`` True resolves every template and
+    False none; ``budget_limit`` replaces the resolution budget sized by the template.
+    """
+
+    def __init__(self, budget_limit: int | None = None, resolve: bool | None = None) -> None:
+        self._budget_limit = budget_limit
+        self._resolve = resolve
 
     def parse(self, data: Any, source_path: str = "", text: str | None = None) -> ParsedOutput:
         """Parse a loaded template; ``text`` is what it was loaded from, for its lines."""
@@ -231,7 +248,10 @@ class CloudFormationParser(BaseParser):
         run.adopt(expansion)
         for logical_id, definition in expansion.resources.items():
             run.add_resource(str(logical_id), definition)
-        return run.output()
+        output = run.output()
+        if self._resolve if self._resolve is not None else holds_agentcore(data):
+            _attach_resolution(output, data, self._budget_limit)
+        return output
 
 
 class _Run:
@@ -474,6 +494,34 @@ class _Run:
                 f"The template has {self.skipped} resource entr"
                 f"{'y' if self.skipped == 1 else 'ies'} and none could be modelled",
             )
+
+
+def _attach_resolution(
+    output: ParsedOutput, template: Mapping[str, Any], budget_limit: int | None
+) -> None:
+    """Give every resource of ``output`` its resolution, and the output the unit's.
+
+    The template is resolved as written, and each resource gets the resolution of the
+    entry with its logical id. A resource that only 1.0.0's expansion of AWS SAM wrote is
+    unknown as a whole. An entry that 1.0.0 skipped although its type is text gets a
+    stand-in, so that what names it reads as a resource that cannot be read.
+    """
+    resolution = resolve_template(template, budget_limit)
+    for resource in output.resources:
+        found = resolution.resources.get(resource.address)
+        resource.resolution = found or generated_resolution(resource.address)
+    parsed = {resource.address for resource in output.resources}
+    block = template.get("Resources")
+    for logical_id, definition in block.items() if isinstance(block, Mapping) else ():
+        address = str(logical_id)
+        found = resolution.resources.get(address)
+        if found is None or address in parsed or not isinstance(definition, Mapping):
+            continue
+        cfn_type = definition.get("Type")
+        if isinstance(cfn_type, str) and cfn_type.strip():
+            mapped = resolve_type(cfn_type, {}).resource_type
+            resolution.unit.stand_ins.append(StandIn(address, cfn_type, mapped, found))
+    output.resolution = resolution.unit
 
 
 @lru_cache(maxsize=1)
