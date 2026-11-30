@@ -21,13 +21,19 @@ What is here:
 How the normalized form is stored: a copy of a resource's properties carries
 the derived facts under the reserved key ``_tc``, one entry per fact, so a rule
 reads ``_tc.inbound_auth``. ``Resource.to_facts`` writes that mapping and
-``resource_from_facts`` reads it back. The stored values are JSON values:
+``resource_from_facts`` reads it back. The stored values are:
 
-- a tri-state fact is ``true``, ``false`` or the string ``"unknown"``;
-- an enum fact is the value of its enum, a lower-case string, ``"unknown"``
-  included;
-- a reference fact is the address of a resource of the same input, or
-  ``"unknown"``.
+- a tri-state fact is ``true`` or ``false``;
+- an enum fact is the value of its enum, a lower-case string;
+- a reference fact is the address of a resource of the same input;
+- a fact the input does not determine, of any type, is a
+  ``threatcode.values.Unknown`` whose reference is ``_tc.<fact>``, so that
+  1.0.0's rule matcher reads it as its third truth value and no rule fires on it.
+
+This module and ``to_facts`` spell "unknown" as ``UNKNOWN`` (the string
+``"unknown"``); ``threatcode.agentcore.normalize.with_facts`` stores that
+spelling as the ``Unknown``, and the readers here read both, and any value a
+field does not know, as unknown.
 
 What each fact means and how it is derived in each dialect is the table in
 ``threatcode.agentcore.tc_facts``; the fields of the classes here and the
@@ -36,11 +42,10 @@ entries of that table (``tc_facts.FACTS``) are kept equal by the tests.
 ``_tc`` is reserved: it is always computed and never read from the input. The
 readers below take the mapping the normalizer and the role pass wrote; a
 ``_tc`` that a template or a plan holds is dropped before any fact is written
-and never reaches them. Three facts under ``_tc`` have no field here, because
-other modules define and read them: ``grants_all_actions`` and
-``trust_allows_anyone`` of the general IAM rules and the normalizer's
-``normalization_problem`` (``tc_facts.OTHER_FACTS``). A reader that meets a
-key it has no field for ignores it.
+and never reaches them. One fact under ``_tc`` has no field here, because
+another module defines and reads it: the normalizer's ``normalization_problem``
+(``tc_facts.OTHER_FACTS``). A reader that meets a key it has no field for
+ignores it.
 """
 
 from __future__ import annotations
@@ -51,6 +56,8 @@ from dataclasses import dataclass, fields
 from enum import Enum
 from types import MappingProxyType
 from typing import Any, ClassVar
+
+from threatcode.values import is_unknown
 
 RESERVED_KEY = "_tc"
 """The properties key that holds the derived facts of a resource. It is written by the
@@ -274,11 +281,12 @@ OPTIONAL_ROLE_KINDS: tuple[Kind, ...] = (Kind.CODE_INTERPRETER, Kind.BROWSER)
 class TriState(Enum):
     """True, false, or not known.
 
-    Not a ``str`` and not truthy on purpose. Under ``_tc`` a tri-state fact is the
-    JSON value ``true`` or ``false`` or the string ``"unknown"``, which is what
-    ``as_property`` gives; a member written into the properties as it is would be none
-    of the three, and ``if fact:`` would read unknown as true. Both mistakes fail
-    loudly: the first when the properties are serialized, the second at once.
+    Not a ``str`` and not truthy on purpose. A tri-state fact is the JSON value
+    ``true`` or ``false`` or the string ``"unknown"``, which is what ``as_property``
+    gives, and which ``normalize.with_facts`` stores under ``_tc`` as 1.0.0's
+    ``Unknown``; a member written into the properties as it is would be none of the
+    three, and ``if fact:`` would read unknown as true. Both mistakes fail loudly: the
+    first when the properties are serialized, the second at once.
     """
 
     TRUE = "true"
@@ -418,8 +426,11 @@ def _decode(expected: object, value: object) -> object:
                 if member.value == value:
                     return member
         return expected(UNKNOWN)
-    # a reference: the address of a resource of the same input, or None
-    return value if isinstance(value, str) and value and value != UNKNOWN else None
+    # a reference: the address of a resource of the same input, or None. A stored Unknown
+    # is text as well, and is no address
+    if not isinstance(value, str) or not value or value == UNKNOWN or is_unknown(value):
+        return None
+    return value
 
 
 # ---------------------------------------------------------------------------

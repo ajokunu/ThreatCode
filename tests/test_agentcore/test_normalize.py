@@ -43,6 +43,7 @@ from threatcode.agentcore.validators import SchemaRow
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.ir import nodes
 from threatcode.ir._build import Unknowns, text_scalar
+from threatcode.ir.catalog import aws as catalog_aws
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import NodeCategory, TrustZone, categorize_resource, infer_trust_zone
 from threatcode.ir.resolved import (
@@ -56,9 +57,10 @@ from threatcode.ir.resolved import (
     Unknown,
     UnknownReason,
 )
+from threatcode.parsers._cfn_properties import RAW_KEY
 from threatcode.parsers.base import ParsedOutput, ParsedResource
 from threatcode.parsers.cloudformation import CloudFormationParser
-from threatcode.parsers.terraform_hcl import LiteralString, TerraformHCLParser
+from threatcode.parsers.terraform_hcl import TerraformHCLParser
 from threatcode.parsers.terraform_plan import TerraformPlanParser
 
 
@@ -119,7 +121,7 @@ def cfn(kind: Kind, properties: Any, **others: Any) -> dict[str, Any]:
 
 def facts_of(parsed: ParsedOutput, address: str) -> dict[str, Any]:
     (resource,) = (item for item in parsed.resources if item.address == address)
-    stored = resource.properties[TC_KEY]
+    stored = support.facts_in(resource.properties)
     assert isinstance(stored, dict)
     return stored
 
@@ -236,25 +238,12 @@ def tf(kind: Kind, values: Any, unknown: Any = None, expressions: Any = None, **
     return facts_of(parsed, f"{type_name}.subject")
 
 
-def quoted(body: Any) -> Any:
-    """A body with its quoted strings marked as the literals the parse tree shows.
-
-    A string that holds an interpolation or a directive is an expression, as
-    python-hcl2 writes one; every other string stands for one quoted string token.
-    """
-    if isinstance(body, str):
-        return body if "${" in body or "%{" in body else LiteralString(body)
-    if isinstance(body, dict):
-        return {key: quoted(value) for key, value in body.items()}
-    if isinstance(body, list):
-        return [quoted(value) for value in body]
-    return body
-
-
 def hcl(kind: Kind, body: Any) -> dict[str, Any]:
-    """The facts of one resource of a raw ``.tf`` file, as its parse tree shows its body."""
+    """The facts of one resource of a raw Terraform file, written in Terraform's JSON
+    syntax: a string without an interpolation or a directive is a literal, and every
+    other one an expression."""
     type_name = model.resource_type(kind).terraform
-    parsed = TerraformHCLParser().parse({"resource": [{type_name: {"subject": quoted(body)}}]})
+    parsed = TerraformHCLParser().parse({"resource": {type_name: {"subject": body}}})
     return facts_of(parsed, f"{type_name}.subject")
 
 
@@ -446,7 +435,7 @@ class TestEveryReadingOfTheTable:
                     continue
                 address = resource["address"]
                 rebuilt = tf(kind, resource["values"], unknown[address], expressions[address])
-                wanted = dict(real[address].properties[TC_KEY])
+                wanted = support.facts_in(real[address].properties)
                 for fact in tc_facts.facts_of_kind(kind):
                     # The plan built here does not hold what the real one refers to
                     if fact.type is FactType.REFERENCE or fact.deriver is Deriver.GRAPH:
@@ -675,7 +664,7 @@ class TestWhatTheInputDoesNotShow:
         names = model.resource_type(kind)
         source = names.cloudformation if dialect is Dialect.CLOUDFORMATION else names.terraform
         resolved = MapValue(tuple(entries.items()))
-        found = normalize.normalize(dialect, source, {}, resolved).properties[TC_KEY]
+        found = support.facts_in(normalize.normalize(dialect, source, {}, resolved).properties)
         assert isinstance(found, dict)
         return found
 
@@ -1461,7 +1450,8 @@ class TestReferences:
             for form, file in support.FORMS.items():
                 addresses = {item.address for item in support.parsed(name, file).resources}
                 for resource in support.parsed(name, file).resources:
-                    for key, value in resource.properties.get(TC_KEY, {}).items():
+                    stored = support.stored_facts(resource.properties) or {}
+                    for key, value in stored.items():
                         if tc_facts.fact(key).type is FactType.REFERENCE:
                             assert value == UNKNOWN or value in addresses, (name, form, key)
 
@@ -1574,14 +1564,14 @@ class TestLinkFacts:
     def test_the_hook_leaves_the_fact_out_and_the_pass_adds_it_once(self) -> None:
         cloudformation = model.resource_type(Kind.RESOURCE_POLICY).cloudformation
         alone = normalize.normalize(Dialect.CLOUDFORMATION, cloudformation, {}, None)
-        assert "attached_to_inbound_auth" not in alone.properties[TC_KEY]
+        assert "attached_to_inbound_auth" not in support.facts_in(alone.properties)
 
         resource = ParsedResource("aws_bedrockagentcore_resource_policy", "P", "P", "aws")
         resource.properties = alone.properties
         assert link_facts([resource]) == []
         linked = resource.properties
-        assert linked[TC_KEY]["attached_to_inbound_auth"] == UNKNOWN
-        assert alone.properties[TC_KEY] != linked[TC_KEY]
+        assert support.facts_in(linked)["attached_to_inbound_auth"] == UNKNOWN
+        assert support.facts_in(alone.properties) != support.facts_in(linked)
         assert link_facts([resource]) == []
         assert resource.properties == linked
 
@@ -1597,7 +1587,7 @@ class TestLinkFacts:
 
         link_facts([first, second, attached])
 
-        assert attached.properties[TC_KEY]["attached_to_inbound_auth"] == UNKNOWN
+        assert support.facts_in(attached.properties)["attached_to_inbound_auth"] == UNKNOWN
 
     def test_resources_without_facts_and_with_broken_facts_are_left_alone(self) -> None:
         bucket = ParsedResource("aws_s3_bucket", "B", "B", "aws", {"bucket": "uploads"})
@@ -1622,8 +1612,8 @@ class TestWhatTheHookReturns:
             from_plan = normalize.normalize(Dialect.TERRAFORM, row.terraform, {}, None)
 
             assert from_template.resource_type == from_plan.resource_type == row.terraform
-            assert from_template.properties[TC_KEY][KIND_FACT] == row.kind.value
-            assert from_plan.properties[TC_KEY][KIND_FACT] == row.kind.value
+            assert support.facts_in(from_template.properties)[KIND_FACT] == row.kind.value
+            assert support.facts_in(from_plan.properties)[KIND_FACT] == row.kind.value
 
     def test_a_template_resource_gets_the_terraform_type_and_not_the_converted_name(self) -> None:
         parsed = cfn_parse(
@@ -1658,12 +1648,14 @@ class TestWhatTheHookReturns:
 
         assert found == Normalized(kept, {**properties, TC_KEY: {KIND_FACT: "other"}})
 
-    def test_an_unlisted_agentcore_type_of_a_template_keeps_its_converted_name(self) -> None:
+    def test_an_unlisted_agentcore_type_of_a_template_keeps_its_cloudformation_name(self) -> None:
+        """1.0.0 names a type its table does not list after the template, and says so."""
         parsed = cfn_parse({"Pay": {"Type": "AWS::BedrockAgentCore::PaymentManager"}})
         (pay,) = (resource for resource in parsed.resources if resource.address == "Pay")
 
-        assert pay.resource_type == "aws_bedrockagentcore_payment_manager"
-        assert pay.properties == {TC_KEY: {KIND_FACT: "other"}}
+        assert pay.resource_type == "AWS::BedrockAgentCore::PaymentManager"
+        assert support.facts_in(pay.properties) == {KIND_FACT: "other"}
+        assert "cfn.unmapped_type" in {diagnostic.code for diagnostic in parsed.diagnostics}
 
     @pytest.mark.parametrize(
         ("dialect", "type_name"),
@@ -1696,7 +1688,7 @@ class TestWhatTheHookReturns:
         for name in support.NAMES:
             for file in support.FORMS.values():
                 for resource in support.parsed(name, file).resources:
-                    stored_facts = resource.properties.get(TC_KEY)
+                    stored_facts = support.stored_facts(resource.properties)
                     if stored_facts is None or KIND_FACT not in stored_facts:
                         continue
                     typed = model.resource_from_facts(stored_facts)
@@ -1725,7 +1717,7 @@ class TestWhatTheHookReturns:
         assert properties == {"NetworkConfiguration": {"NetworkMode": "PUBLIC"}}
         assert found.properties is not properties
         assert found.properties["NetworkConfiguration"] is nested
-        assert found.properties[TC_KEY]["network_mode"] == "public"
+        assert support.facts_in(found.properties)["network_mode"] == "public"
 
 
 class TestTheReasonsAValueIsUnknownFor:
@@ -1780,7 +1772,9 @@ class TestTheReasonsAValueIsUnknownFor:
             (Dialect.TERRAFORM, row.terraform, "execution_role_arn"),
         ):
             resolved = MapValue(((name, value),))
-            found = normalize.normalize(dialect, type_name, {}, resolved).properties[TC_KEY]
+            found = support.facts_in(
+                normalize.normalize(dialect, type_name, {}, resolved).properties
+            )
             assigned = reason in self.ASSIGNED and dialect is Dialect.TERRAFORM
             expected: bool | str = True if reason in self.SET or assigned else UNKNOWN
             assert found["has_execution_role"] == expected, (dialect, reason)
@@ -1824,7 +1818,9 @@ class TestFactsTheInputWrites:
         for resources in (from_template, from_plan, from_file):
             (found,) = (item for item in resources if item.resource_type == "aws_s3_bucket")
             assert TC_KEY not in found.properties
-            assert found.properties in ({"BucketName": "b"}, {"bucket": "b"})
+            # 1.0.0 keeps a template's raw properties under _cfn, as the template wrote them
+            kept = {key: value for key, value in found.properties.items() if key != RAW_KEY}
+            assert kept == {"bucket": "b"}
 
     def test_nothing_resolved_or_read_from_a_planted_key_is_kept_in_any_parser(self) -> None:
         """Review A, F4: a planted ``_tc`` left its values in ``resolved`` and its reads in
@@ -1884,19 +1880,25 @@ class TestFactsTheInputWrites:
         )
         raw = {"resource": [{"aws_s3_bucket": {"subject": {"bucket": "b", TC_KEY: planted}}}]}
 
-        from_template = cfn_parse(template_resources).resources
-        from_plan = TerraformPlanParser().parse(plan).resources
-        from_file = TerraformHCLParser().parse(raw).resources
+        # Resolved whether or not they hold an AgentCore resource
+        from_template = CloudFormationParser(resolve=True).parse(template(template_resources))
+        from_plan = TerraformPlanParser(resolve=True).parse(plan).resources
+        from_file = TerraformHCLParser(resolve=True).parse(raw).resources
 
-        for resources in (from_template, from_plan, from_file):
+        for resources in (from_template.resources, from_plan, from_file):
             for found in resources:
-                assert TC_KEY not in (found.resolved.keys() if found.resolved else ()), found
-                assert all(path[:1] != (TC_KEY,) for path in found.references), found
-                assert all(path[:1] != (TC_KEY,) for path in found.recovered_policies), found
+                resolution = found.resolution
+                if resolution is None:  # a data source is context and carries none
+                    assert found.mode == "data", found
+                    continue
+                assert TC_KEY not in resolution.resolved.keys(), found
+                assert all(path[:1] != (TC_KEY,) for path in resolution.reads), found
+                assert all(path[:1] != (TC_KEY,) for path in resolution.recovered_policies)
         # The bucket of the plan is open nowhere, so the key it no longer lists is not set
         (bucket,) = (item for item in from_plan if item.address == "aws_s3_bucket.subject")
-        assert bucket.attribute(TC_KEY) is None
-        assert bucket.attribute("bucket") is not None
+        assert bucket.resolution is not None
+        assert bucket.resolution.attribute(TC_KEY) is None
+        assert bucket.resolution.attribute("bucket") is not None
 
     def test_the_strip_drops_the_key_and_keeps_everything_else(self) -> None:
         resolved = MapValue((("bucket", text_scalar("b")), (TC_KEY, text_scalar("x"))), rest=None)
@@ -1957,10 +1959,10 @@ class TestFactsTheInputWrites:
             plan = plan_of("aws_bedrockagentcore_gateway", gateway, others=others)
             parsed = TerraformPlanParser().parse(plan)
         else:
-            blocks = [
-                {"aws_bedrockagentcore_gateway": {"subject": quoted(gateway)}},
-                {"aws_iam_role": {"planted": quoted(role)}},
-            ]
+            blocks = {
+                "aws_bedrockagentcore_gateway": {"subject": gateway},
+                "aws_iam_role": {"planted": role},
+            }
             parsed = TerraformHCLParser().parse({"resource": blocks})
         report = HybridEngine().analyze(InfraGraph.from_parsed(parsed))
         return [threat.to_dict() for threat in report.threats]
@@ -2022,9 +2024,18 @@ class TestAResourceThatIsUnknownAsAWhole:
 
     @pytest.mark.parametrize("properties", [["AuthorizerType", "NONE"], "NONE", 7, True])
     def test_properties_that_are_not_a_mapping(self, properties: Any) -> None:
+        """1.0.0 skips the entry; the unit's stand-in for it is unknown as a whole."""
         parsed = cfn_parse({SUBJECT: {"Type": self.GATEWAY, "Properties": properties}})
 
-        assert _all_unknown(facts_of(parsed, SUBJECT), Kind.GATEWAY)
+        assert SUBJECT not in {resource.address for resource in parsed.resources}
+        assert parsed.resolution is not None
+        (stand_in,) = parsed.resolution.stand_ins
+        assert (stand_in.address, stand_in.resource_type) == (
+            SUBJECT,
+            "aws_bedrockagentcore_gateway",
+        )
+        unresolved = stand_in.resolution.unresolved
+        assert unresolved is not None and unresolved.reason is UnknownReason.MALFORMED_INPUT
 
     def test_properties_a_condition_or_a_parameter_decides(self) -> None:
         for properties in (PARAM, condition({"AuthorizerType": "NONE"}, {"KmsKeyArn": "arn"})):
@@ -2054,14 +2065,28 @@ class TestAResourceThatIsUnknownAsAWhole:
         parsed = CloudFormationParser(budget_limit=0).parse(template({SUBJECT: subject}))
 
         assert _all_unknown(facts_of(parsed, SUBJECT), Kind.GATEWAY)
-        assert parsed.metadata["resolution_truncated"] is True
+        assert parsed.resolution is not None and parsed.resolution.truncated is True
 
     def test_planned_values_that_are_not_an_object(self) -> None:
         for values in (["authorizer_type"], "NONE", 7):
             assert _all_unknown(tf(Kind.GATEWAY, values), Kind.GATEWAY), values
 
     def test_a_body_of_a_raw_file_that_is_not_a_mapping(self) -> None:
-        assert _all_unknown(hcl(Kind.GATEWAY, ["authorizer_type"]), Kind.GATEWAY)
+        """1.0.0 drops the body; the unit's stand-in for it is unknown as a whole."""
+        address = "aws_bedrockagentcore_gateway.subject"
+        for body in (["authorizer_type"], "NONE", 7):
+            parsed = TerraformHCLParser().parse(
+                {"resource": {"aws_bedrockagentcore_gateway": {"subject": body}}}
+            )
+            assert address not in {resource.address for resource in parsed.resources}
+            assert parsed.resolution is not None
+            (stand_in,) = parsed.resolution.stand_ins
+            assert stand_in.address == address
+            unresolved = stand_in.resolution.unresolved
+            assert unresolved is not None and unresolved.reason is UnknownReason.MALFORMED_INPUT
+            assert [gap.reason for gap in parsed.resolution.gaps] == [
+                GapReason.PROPERTIES_NOT_READABLE
+            ]
 
     @pytest.mark.parametrize(
         "resolved",
@@ -2082,7 +2107,7 @@ class TestAResourceThatIsUnknownAsAWhole:
                 (Dialect.TERRAFORM, row.terraform),
             ):
                 found = normalize.normalize(dialect, name, {}, resolved)
-                assert _all_unknown(found.properties[TC_KEY], row.kind), (name, resolved)
+                assert _all_unknown(support.facts_in(found.properties), row.kind), (name, resolved)
 
     def test_no_rule_fires_on_a_resource_that_is_unknown_as_a_whole(self) -> None:
         subject = {"Type": self.GATEWAY, "Properties": {"AuthorizerType": "NONE"}}
@@ -2090,7 +2115,7 @@ class TestAResourceThatIsUnknownAsAWhole:
 
         fired = {threat.rule_id for threat in HybridEngine().analyze(graph).threats}
 
-        assert not fired & support.RULE_IDS
+        assert not fired & support.rule_ids()
         assert graph.nodes[SUBJECT].trust_zone is TrustZone.DMZ
 
 
@@ -2110,7 +2135,7 @@ class TestAFailure:
 
         found = normalize.normalize(Dialect.CLOUDFORMATION, cloudformation, properties, None)
 
-        stored_facts = found.properties[TC_KEY]
+        stored_facts = support.facts_in(found.properties)
         problem = stored_facts.pop(PROBLEM_FACT)
         assert found.resource_type == "aws_bedrockagentcore_gateway"
         assert _all_unknown(stored_facts, Kind.GATEWAY)
@@ -2131,22 +2156,25 @@ class TestAFailure:
         from_plan = TerraformPlanParser().parse(plan_of("aws_bedrockagentcore_gateway", {}))
         from_file = TerraformHCLParser().parse(raw)
 
-        (gap,) = from_template.metadata["resolution_gaps"]
+        assert from_template.resolution is not None
+        (gap,) = from_template.resolution.sentences
         assert gap.startswith("the AgentCore facts of 2 of 5 resources could not be derived")
         assert f"the first is {SUBJECT}" in gap and "not evaluated" in gap
         for parsed in (from_plan, from_file):
-            (gap,) = parsed.metadata["resolution_gaps"]
+            assert parsed.resolution is not None
+            (gap,) = parsed.resolution.sentences
             assert "aws_bedrockagentcore_gateway.subject" in gap
         # Each parser hands the same on as a typed gap, for whoever counts and not reads
-        (typed,) = from_template.gaps
+        (typed,) = from_template.resolution.gaps
         assert (typed.reason, typed.detail, typed.count) == (
             GapReason.FACTS_NOT_DERIVED,
             SUBJECT,
             2,
         )
-        assert typed.sentence == from_template.metadata["resolution_gaps"][0]
+        assert typed.sentence == from_template.resolution.sentences[0]
         for parsed in (from_plan, from_file):
-            (typed,) = parsed.gaps
+            assert parsed.resolution is not None
+            (typed,) = parsed.resolution.gaps
             assert typed.reason is GapReason.FACTS_NOT_DERIVED and typed.count == 1
 
     def test_no_rule_fires_on_the_resource(self, broken: None) -> None:
@@ -2158,7 +2186,7 @@ class TestAFailure:
 
         threats = HybridEngine().analyze(graph).threats
         fired = {threat.rule_id for threat in threats if threat.resource_address == SUBJECT}
-        assert not fired & support.RULE_IDS
+        assert not fired & support.rule_ids()
 
     def test_resources_of_other_types_are_parsed_as_ever(self, broken: None) -> None:
         parsed = cfn_parse({"Bucket": {"Type": "AWS::S3::Bucket", "Properties": {"A": "b"}}})
@@ -2202,8 +2230,8 @@ class TestAFailure:
             if name == "aws_s3_bucket" or name is None:
                 assert found == Normalized(None, properties)
             else:
-                assert found.properties[TC_KEY][KIND_FACT] == "gateway"
-                assert PROBLEM_FACT not in found.properties[TC_KEY]
+                assert support.facts_in(found.properties)[KIND_FACT] == "gateway"
+                assert PROBLEM_FACT not in support.facts_in(found.properties)
 
 
 # -- The tables -----------------------------------------------------------------------------
@@ -2342,13 +2370,15 @@ class TestTheTables:
 
 class TestCategoriesAndZones:
     def test_every_kind_the_model_describes_has_a_category_and_a_zone(self) -> None:
-        assert set(nodes.AGENTCORE_CATEGORIES) == set(KINDS)
-        assert set(nodes.AGENTCORE_TRUST_ZONES) == set(KINDS)
+        assert set(catalog_aws.AGENTCORE_CATEGORIES) == set(KINDS)
+        assert set(catalog_aws.AGENTCORE_TRUST_ZONES) == set(KINDS)
 
     def test_a_node_gets_the_category_and_zone_of_its_kind(self) -> None:
         for row in model.RESOURCE_TYPES:
-            assert categorize_resource(row.terraform) is nodes.AGENTCORE_CATEGORIES[row.kind]
-            assert infer_trust_zone(row.terraform, {}) is nodes.AGENTCORE_TRUST_ZONES[row.kind]
+            assert categorize_resource(row.terraform) is catalog_aws.AGENTCORE_CATEGORIES[row.kind]
+            assert (
+                infer_trust_zone(row.terraform, {}) is catalog_aws.AGENTCORE_TRUST_ZONES[row.kind]
+            )
 
     def test_a_type_is_not_taken_for_the_one_it_starts_with(self) -> None:
         """A gateway type is a prefix of the gateway target type, and so on."""
@@ -2418,22 +2448,24 @@ class TestCategoriesAndZones:
         assert infer_trust_zone("aws_s3_bucket", {TC_KEY: gateway}) is TrustZone.DATA
         assert infer_trust_zone("aws_bedrockagentcore_gateway", {TC_KEY: "none"}) is TrustZone.DMZ
 
-    def test_a_zone_registered_for_exactly_the_type_wins(self) -> None:
+    def test_a_zone_registered_for_exactly_the_type_yields_to_a_definite_fact(self) -> None:
+        """1.0.0's order: a property override decides before any table, a registered entry
+        included, so a gateway that authenticates nobody stays on the internet."""
         gateway = "aws_bedrockagentcore_gateway"
         open_gateway = {TC_KEY: {KIND_FACT: "gateway", "inbound_auth": "none"}}
+        zone, category = nodes.TRUST_ZONE_MAP[gateway], nodes.CATEGORY_MAP[gateway]
         nodes.register_trust_zone(gateway, TrustZone.PRIVATE)
         nodes.register_category(gateway, NodeCategory.COMPUTE)
         try:
-            assert infer_trust_zone(gateway, open_gateway) is TrustZone.PRIVATE
+            assert infer_trust_zone(gateway, open_gateway) is TrustZone.INTERNET
+            assert infer_trust_zone(gateway, {}) is TrustZone.PRIVATE
             assert categorize_resource(gateway) is NodeCategory.COMPUTE
             assert infer_trust_zone(f"{gateway}_target", {}) is TrustZone.PRIVATE
             assert categorize_resource(f"{gateway}_target") is NodeCategory.NETWORK
         finally:
-            del nodes.TRUST_ZONE_MAP[gateway]
-            del nodes.CATEGORY_MAP[gateway]
-            nodes._rebuild_trust_zone_prefixes()
-            nodes._rebuild_category_prefixes()
-        assert infer_trust_zone(gateway, open_gateway) is TrustZone.INTERNET
+            nodes.register_trust_zone(gateway, zone)
+            nodes.register_category(gateway, category)
+        assert infer_trust_zone(gateway, {}) is TrustZone.DMZ
 
     def test_the_zones_of_every_other_type_are_as_before(self) -> None:
         assert infer_trust_zone("aws_iam_role", {}) is TrustZone.MANAGEMENT
@@ -2487,7 +2519,9 @@ def test_an_unknown_part_keeps_what_it_reads_out_of_the_text(tmp_path: Path) -> 
 
     def role(dialect: Dialect, name: str, key: str, value: Scalar) -> Any:
         resolved = MapValue(((key, value),))
-        return normalize.normalize(dialect, name, {}, resolved).properties[TC_KEY]["execution_role"]
+        return support.facts_in(normalize.normalize(dialect, name, {}, resolved).properties)[
+            "execution_role"
+        ]
 
     assert role(Dialect.CLOUDFORMATION, runtime.cloudformation, "RoleArn", function) == UNKNOWN
     assert role(Dialect.TERRAFORM, runtime.terraform, "role_arn", expression) == "Role"

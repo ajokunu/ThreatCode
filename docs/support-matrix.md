@@ -90,7 +90,7 @@ Nested stacks keep a node and are reported as a gap, intrinsics that need the de
 
 ### CloudFormation type table
 
-The 142<!-- count:cfn_types --> mapped types, and the built-in rules that fire on each:
+The 156<!-- count:cfn_types --> mapped types, and the built-in rules that fire on each:
 
 <!-- gen:cloudformation -->
 | CloudFormation type | Modeled as | Rules |
@@ -113,6 +113,20 @@ The 142<!-- count:cfn_types --> mapped types, and the built-in rules that fire o
 | `AWS::AutoScaling::AutoScalingGroup` | `aws_autoscaling_group` | parsed, no rule yet |
 | `AWS::AutoScaling::LaunchConfiguration` | `aws_launch_configuration` | `EC2_IMDSV1` |
 | `AWS::AutoScaling::ScalingPolicy` | `aws_autoscaling_policy` | parsed, no rule yet |
+| `AWS::BedrockAgentCore::ApiKeyCredentialProvider` | `aws_bedrockagentcore_api_key_credential_provider` | parsed, no rule yet |
+| `AWS::BedrockAgentCore::BrowserCustom` | `aws_bedrockagentcore_browser` | parsed, no rule yet |
+| `AWS::BedrockAgentCore::CodeInterpreterCustom` | `aws_bedrockagentcore_code_interpreter` | parsed, no rule yet |
+| `AWS::BedrockAgentCore::Gateway` | `aws_bedrockagentcore_gateway` | parsed, no rule yet |
+| `AWS::BedrockAgentCore::GatewayTarget` | `aws_bedrockagentcore_gateway_target` | parsed, no rule yet |
+| `AWS::BedrockAgentCore::Harness` | `aws_bedrockagentcore_harness` | parsed, no rule yet |
+| `AWS::BedrockAgentCore::Memory` | `aws_bedrockagentcore_memory` | parsed, no rule yet |
+| `AWS::BedrockAgentCore::OAuth2CredentialProvider` | `aws_bedrockagentcore_oauth2_credential_provider` | parsed, no rule yet |
+| `AWS::BedrockAgentCore::Policy` | `aws_bedrockagentcore_policy` | parsed, no rule yet |
+| `AWS::BedrockAgentCore::PolicyEngine` | `aws_bedrockagentcore_policy_engine` | parsed, no rule yet |
+| `AWS::BedrockAgentCore::ResourcePolicy` | `aws_bedrockagentcore_resource_policy` | parsed, no rule yet |
+| `AWS::BedrockAgentCore::Runtime` | `aws_bedrockagentcore_agent_runtime` | parsed, no rule yet |
+| `AWS::BedrockAgentCore::RuntimeEndpoint` | `aws_bedrockagentcore_agent_runtime_endpoint` | parsed, no rule yet |
+| `AWS::BedrockAgentCore::WorkloadIdentity` | `aws_bedrockagentcore_workload_identity` | parsed, no rule yet |
 | `AWS::CloudFormation::Stack` | `aws_cloudformation_stack` | parsed, no rule yet |
 | `AWS::CloudFront::Distribution` | `aws_cloudfront_distribution` | `CLOUDFRONT_NO_GEO_RESTRICTION`, `CLOUDFRONT_NO_HTTPS`, `CLOUDFRONT_NO_LOGGING`, `CLOUDFRONT_NO_WAF` |
 | `AWS::CloudFront::OriginAccessControl` | `aws_cloudfront_origin_access_control` | parsed, no rule yet |

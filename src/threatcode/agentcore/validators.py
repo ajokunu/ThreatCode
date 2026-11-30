@@ -296,7 +296,7 @@ def is_agentcore_rule(rule: Rule, path: Path | None = None) -> bool:
     metadata = rule.metadata if isinstance(rule.metadata, dict) else {}
     return (
         _mentions_agentcore(rule.id)
-        or _mentions_agentcore(rule.resource_type)
+        or _mentions_agentcore(rule.resource_types)
         or _mentions_agentcore(rule.condition)
         or _mentions_agentcore(metadata)
         or FACTS_KEY in metadata

@@ -85,13 +85,19 @@ Site = tuple[Any, ...]
 def check_facts(parsed: ParsedOutput, where: object = "") -> dict[str, dict[str, Any]]:
     """The facts of every AgentCore resource of a parsed input, each checked for its type."""
     addresses = {resource.address for resource in parsed.resources}
+    # A reference fact may name an entry 1.0.0 skipped: it is in the input, as a stand-in
+    if parsed.resolution is not None:
+        addresses |= {stand_in.address for stand_in in parsed.resolution.stand_ins}
     found: dict[str, dict[str, Any]] = {}
     for resource in parsed.resources:
-        kind = model.kind_of_terraform_type(resource.resource_type)
+        # 1.0.0 keeps the CloudFormation name of a type its table does not list
+        kind = model.kind_of_terraform_type(
+            resource.resource_type
+        ) or model.kind_of_cloudformation_type(resource.resource_type)
         if kind is None:
             assert TC_KEY not in resource.properties, (where, resource.address)
             continue
-        stored = resource.properties[TC_KEY]
+        stored = support.facts_in(resource.properties)
         found[resource.address] = stored
         check_stored(kind, stored, (where, resource.address), addresses)
     return found
@@ -320,9 +326,15 @@ def test_a_resource_without_properties_or_with_odd_ones_raises_nothing(name: str
             mutated = copy.deepcopy(base)
             mutated["Resources"][logical_id]["Properties"] = properties
             found = parse_template(mutated)
-            # Null properties are a resource that sets nothing; any other shape is unknown
-            unknown_as_a_whole = not isinstance(properties, dict) or "Ref" in properties
-            if properties is not None and unknown_as_a_whole:
+            # Null properties are a resource that sets nothing. Properties that are not a
+            # mapping make 1.0.0 skip the entry, and the unit holds a stand-in for it that
+            # is unknown as a whole; any other shape is a resource unknown as a whole
+            if properties is not None and not isinstance(properties, dict):
+                assert logical_id not in found, (logical_id, properties)
+                resolution = CloudFormationParser().parse(copy.deepcopy(mutated)).resolution
+                assert resolution is not None
+                assert logical_id in {stand_in.address for stand_in in resolution.stand_ins}
+            elif properties is not None and "Ref" in properties:
                 assert all(
                     value == UNKNOWN for key, value in found[logical_id].items() if key != KIND_FACT
                 ), (logical_id, properties)
@@ -364,7 +376,7 @@ def test_a_template_whose_every_agentcore_property_is_a_parameter_has_no_finding
         fired = {
             threat.rule_id
             for threat in engine.analyze(InfraGraph.from_parsed(parsed)).threats
-            if threat.rule_id in support.RESOURCE_RULE_IDS
+            if threat.rule_id in support.resource_rule_ids()
         }
         absent_only = {
             "AGENTCORE_GATEWAY_NO_POLICY_ENGINE",
@@ -571,8 +583,9 @@ def resolved_resources() -> Iterator[tuple[str, Kind, Dialect, MapValue]]:
         dialect = Dialect.CLOUDFORMATION if path.name.startswith("template") else Dialect.TERRAFORM
         for resource in detect_and_parse(path).resources:
             kind = model.kind_of_terraform_type(resource.resource_type)
-            if kind not in (None, Kind.OTHER) and resource.resolved is not None:
-                yield f"{label}:{resource.address}", kind, dialect, resource.resolved
+            resolution = resource.resolution
+            if kind not in (None, Kind.OTHER) and resolution is not None:
+                yield f"{label}:{resource.address}", kind, dialect, resolution.resolved
     for number, (kind, properties) in enumerate(CRAFTED):
         value = literal_value(properties, budget_for(properties), Unknowns(""))
         assert isinstance(value, MapValue)
@@ -791,7 +804,12 @@ def test_generated_properties_of_a_template_raise_nothing(
 
     assert template == before
     found = check_facts(parsed)
-    assert found["Subject"][KIND_FACT] == kind.value
+    if "Subject" in found:
+        assert found["Subject"][KIND_FACT] == kind.value
+    else:
+        # Properties that are not a mapping make 1.0.0 skip the entry: a stand-in holds it
+        assert parsed.resolution is not None
+        assert "Subject" in {stand_in.address for stand_in in parsed.resolution.stand_ins}
 
 
 @st.composite
@@ -936,7 +954,7 @@ def normalized(kind: Kind, dialect: Dialect, resolved: Any) -> dict[str, Any]:
     found = normalize.normalize(dialect, source, properties, resolved)
     assert properties == {"Name": "subject"}
     assert found.resource_type == names.terraform
-    stored = found.properties[TC_KEY]
+    stored = support.facts_in(found.properties)
     check_stored(kind, stored, (kind, dialect))
     return dict(stored)
 
@@ -1108,7 +1126,7 @@ def test_link_facts_raises_on_nothing_it_is_given(given_resources: list[tuple[An
         elif resource.properties != original:
             # Only facts are added, and only to a mapping of facts that was there
             assert isinstance(original, dict) and isinstance(original.get(TC_KEY), dict)
-            added = set(resource.properties[TC_KEY]) - set(original[TC_KEY])
+            added = set(support.facts_in(resource.properties)) - set(original[TC_KEY])
             assert added <= {"attached_to_inbound_auth"}
             assert {k: v for k, v in resource.properties.items() if k != TC_KEY} == {
                 k: v for k, v in original.items() if k != TC_KEY
@@ -1127,7 +1145,7 @@ def test_a_resource_whose_address_is_not_text_is_not_linked_and_raises_nothing()
     assert normalize.link_facts([listed, mapped, good, attached]) == []
 
     assert listed.properties == runtime and mapped.properties == policy
-    assert attached.properties[TC_KEY]["attached_to_inbound_auth"] == "aws_iam"
+    assert support.facts_in(attached.properties)["attached_to_inbound_auth"] == "aws_iam"
 
 
 def test_a_plan_with_an_address_that_is_not_text_does_not_fail_in_the_normalizer() -> None:
@@ -1152,4 +1170,4 @@ def test_a_plan_with_an_address_that_is_not_text_does_not_fail_in_the_normalizer
     parsed = TerraformPlanParser().parse(plan)
 
     (gateway,) = parsed.resources
-    assert gateway.properties[TC_KEY]["inbound_auth"] == "none"
+    assert support.facts_in(gateway.properties)["inbound_auth"] == "none"

@@ -41,7 +41,8 @@ from threatcode.agentcore.snapshots import EnumMatch
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.ir.graph import InfraGraph
 from threatcode.parsers import detect_and_parse
-from threatcode.parsers.loading import load_yaml, node_budget, to_plain_tree
+from threatcode.parsers._yaml import load_yaml_documents
+from threatcode.parsers.loading import node_budget, to_plain_tree
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "agentcore"
 README = FIXTURES / "README.md"
@@ -203,9 +204,9 @@ def _tree(path: Path) -> dict[str, Any]:
     if path.suffix == ".json":
         tree = to_plain_tree(json.loads(content), max_nodes=node_budget(len(content)))
     else:
-        documents = load_yaml(content, source_name=path.name)
+        documents = load_yaml_documents(content, source=path.name)
         assert len(documents) == 1, f"{path}: expected one YAML document"
-        tree = documents[0]
+        tree = to_plain_tree(documents[0], max_nodes=node_budget(len(content)))
     assert isinstance(tree, dict), f"{path}: not a mapping"
     return tree
 

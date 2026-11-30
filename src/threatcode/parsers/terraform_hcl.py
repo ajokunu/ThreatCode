@@ -50,9 +50,10 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Final
 
 from threatcode.agentcore.model import TERRAFORM_PREFIX
+from threatcode.agentcore.normalize import Dialect, drop_planted_facts, normalize_unit
 from threatcode.constants import is_terraform_json_name, is_terraform_name
 from threatcode.diagnostics import Diagnostic, Level, register_code
 from threatcode.exceptions import ParseError
@@ -72,8 +73,17 @@ from threatcode.ir._build import (
     open_map,
 )
 from threatcode.ir.addressing import strip_attribute_suffix
-from threatcode.ir.attributes import Resolution, UnitResolution
-from threatcode.ir.resolved import Certainty, ListValue, MapValue, Scalar, UnknownReason, Value
+from threatcode.ir.attributes import Resolution, StandIn, UnitResolution
+from threatcode.ir.resolved import (
+    Certainty,
+    Gap,
+    GapReason,
+    ListValue,
+    MapValue,
+    Scalar,
+    UnknownReason,
+    Value,
+)
 from threatcode.parsers import _hcl_adapter
 from threatcode.parsers._hcl_adapter import HclBlock, HclDocument
 from threatcode.parsers._hcl_eval import (
@@ -237,6 +247,8 @@ class _Scope(Context):
         self.children: dict[str, _Scope] = {}
         self.declared: set[tuple[str, str]] = set()
         self.data_blocks: dict[tuple[str, str], HclBlock] = {}
+        # The resources a JSON-syntax file states with a body that is not an object
+        self.unreadable: list[tuple[str, str]] = []
         self.module_instances_unknown = False
         # Whether the count or for_each of the module call that made this scope is not
         # known, so that the call may create no instance of the module
@@ -250,6 +262,7 @@ class _Scope(Context):
     # -- building -------------------------------------------------------------------------
 
     def add_document(self, label: str, document: HclDocument) -> None:
+        self.unreadable.extend(document.unreadable_resources)
         for block in document.blocks:
             if block.kind in ("resource", "data"):
                 self.blocks.append((label, block))
@@ -642,6 +655,8 @@ class TerraformHCLParser(BaseParser):
             output.resolution = _resolve_unit(
                 output.resources, scope, documents, _SourceTexts(texts), self._budget_limit
             )
+        else:
+            drop_planted_facts(output.resources)
         return output
 
     # -- internals ------------------------------------------------------------------------
@@ -1412,11 +1427,14 @@ class _SourceTexts:
 
 
 def _holds_agentcore(scope: _Scope) -> bool:
-    """Whether the module, or a module it follows, declares an AgentCore resource."""
+    """Whether the module, or a module it follows, declares an AgentCore resource, one
+    whose body is not an object included."""
     stack = [scope]
     while stack:
         current = stack.pop()
         if any(block.labels[0].startswith(TERRAFORM_PREFIX) for _, block in current.blocks):
+            return True
+        if any(rtype.startswith(TERRAFORM_PREFIX) for rtype, _ in current.unreadable):
             return True
         stack.extend(current.children.values())
     return False
@@ -1466,12 +1484,50 @@ def _resolve_unit(
                 existence=Certainty.CONDITIONAL,
             )
         resource.resolution = resolution
+    parsed_addresses = {resource.address for resource in resources}
+    stand_ins = [item for item in _stand_ins(scope) if item.address not in parsed_addresses]
+    gaps = normalize_unit(Dialect.TERRAFORM, resources)
+    if stand_ins:
+        first = stand_ins[0].address
+        gaps.append(
+            Gap(
+                GapReason.PROPERTIES_NOT_READABLE,
+                f"the bodies of {len(stand_ins)} resources are not an object (the first is "
+                f"{first}): they cannot be read, so these resources are reported as unknown, "
+                "not as resources that set nothing",
+                detail=first,
+                count=len(stand_ins),
+            )
+        )
     return UnitResolution(
         format_type="terraform_hcl",
+        gaps=gaps,
         truncated=budget.exhausted,
         steps=budget.spent,
         step_limit=budget.limit,
+        stand_ins=stand_ins,
     )
+
+
+_UNREADABLE_BODY: Final = "the body of the resource is not an object"
+
+
+def _stand_ins(scope: _Scope) -> list[StandIn]:
+    """A stand-in for each resource a JSON-syntax file of the unit states with a body that
+    is not an object, which 1.0.0 drops: unknown as a whole, with the reason
+    "malformed_input", so that what names it reads as a resource that cannot be read. The
+    caller leaves out an address that another body of the unit does state."""
+    found: list[StandIn] = []
+    stack = [scope]
+    while stack:
+        current = stack.pop(0)
+        for rtype, name in current.unreadable:
+            address = f"{current.path}.{rtype}.{name}" if current.path else f"{rtype}.{name}"
+            resolved = Unknowns(address).whole(UnknownReason.MALFORMED_INPUT, _UNREADABLE_BODY)
+            resolution = Resolution(address=address, resolved=resolved)
+            found.append(StandIn(address, rtype, rtype, resolution))
+        stack.extend(current.children.values())
+    return found
 
 
 def _resource_blocks(scope: _Scope) -> Iterator[tuple[_Scope, str, HclBlock]]:

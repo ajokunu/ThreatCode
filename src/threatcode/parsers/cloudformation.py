@@ -26,9 +26,12 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+from threatcode.agentcore.normalize import Dialect, drop_planted_facts, normalize_unit
 from threatcode.diagnostics import Diagnostic
 from threatcode.exceptions import ParseError
-from threatcode.ir.attributes import StandIn
+from threatcode.ir._build import Unknowns
+from threatcode.ir.attributes import Resolution, StandIn
+from threatcode.ir.resolved import UnknownReason
 from threatcode.parsers import _sam
 from threatcode.parsers._cfn_properties import (
     RAW_KEY,
@@ -43,6 +46,8 @@ from threatcode.parsers._text import decode_input
 from threatcode.parsers._yaml import load_yaml_documents
 from threatcode.parsers.base import BaseParser, ParsedEdge, ParsedOutput, ParsedResource
 from threatcode.parsers.cloudformation_refs import (
+    FOR_EACH_PREFIX,
+    TRANSFORM_KEY,
     generated_resolution,
     holds_agentcore,
     resolve_template,
@@ -251,6 +256,8 @@ class CloudFormationParser(BaseParser):
         output = run.output()
         if self._resolve if self._resolve is not None else holds_agentcore(data):
             _attach_resolution(output, data, self._budget_limit)
+        else:
+            drop_planted_facts(output.resources)
         return output
 
 
@@ -499,12 +506,13 @@ class _Run:
 def _attach_resolution(
     output: ParsedOutput, template: Mapping[str, Any], budget_limit: int | None
 ) -> None:
-    """Give every resource of ``output`` its resolution, and the output the unit's.
+    """Give every resource of ``output`` its resolution and its facts, and the output the unit's.
 
     The template is resolved as written, and each resource gets the resolution of the
     entry with its logical id. A resource that only 1.0.0's expansion of AWS SAM wrote is
-    unknown as a whole. An entry that 1.0.0 skipped although its type is text gets a
-    stand-in, so that what names it reads as a resource that cannot be read.
+    unknown as a whole. Every entry that 1.0.0 skipped gets a stand-in, so that what names
+    it reads as a resource that cannot be read. Then the normalizer derives the facts of
+    every resource from its resolution (``agentcore.normalize.normalize_unit``).
     """
     resolution = resolve_template(template, budget_limit)
     for resource in output.resources:
@@ -512,16 +520,54 @@ def _attach_resolution(
         resource.resolution = found or generated_resolution(resource.address)
     parsed = {resource.address for resource in output.resources}
     block = template.get("Resources")
-    for logical_id, definition in block.items() if isinstance(block, Mapping) else ():
+    entries = list(block.items()) if isinstance(block, Mapping) else []
+    for logical_id, definition in entries:
         address = str(logical_id)
-        found = resolution.resources.get(address)
-        if found is None or address in parsed or not isinstance(definition, Mapping):
-            continue
-        cfn_type = definition.get("Type")
-        if isinstance(cfn_type, str) and cfn_type.strip():
-            mapped = resolve_type(cfn_type, {}).resource_type
-            resolution.unit.stand_ins.append(StandIn(address, cfn_type, mapped, found))
+        stand_in = _stand_in(address, definition, parsed, resolution.resources.get(address))
+        if stand_in is not None:
+            resolution.unit.stand_ins.append(stand_in)
+    stated = {
+        str(logical_id): definition.get("Type")
+        for logical_id, definition in entries
+        if isinstance(definition, Mapping)
+    }
+    gaps = normalize_unit(Dialect.CLOUDFORMATION, output.resources, stated)
+    resolution.unit.gaps[:0] = gaps
     output.resolution = resolution.unit
+
+
+def _stand_in(
+    address: str, definition: Any, parsed: set[str], found: Resolution | None
+) -> StandIn | None:
+    """The stand-in of an entry 1.0.0 skipped, whatever its type holds; None for the rest.
+
+    An ``Fn::ForEach`` loop and an ``Fn::Transform`` over the section are no resources a
+    logical id names, and stay the gaps of the unit. The stand-in is unknown as a whole,
+    with the reason "malformed_input": the resolution of the entry where the template's
+    resolution already says so (``Properties`` that are not a mapping), else one with
+    1.0.0's reason for skipping the entry.
+    """
+    if address in parsed or address == TRANSFORM_KEY or address.startswith(FOR_EACH_PREFIX):
+        return None
+    problem = _validate(definition)
+    if problem is None:
+        return None
+    cfn_type = definition.get("Type") if isinstance(definition, Mapping) else None
+    stated = cfn_type if isinstance(cfn_type, str) and cfn_type.strip() else ""
+    unresolved = found.unresolved if found is not None else None
+    if (
+        found is None
+        or unresolved is None
+        or unresolved.reason is not UnknownReason.MALFORMED_INPUT
+    ):
+        resolved = Unknowns(address).whole(UnknownReason.MALFORMED_INPUT, problem)
+        found = Resolution(address=address, resolved=resolved)
+    return StandIn(
+        address=address,
+        input_type=stated,
+        resource_type=resolve_type(stated, {}).resource_type if stated else "",
+        resolution=found,
+    )
 
 
 @lru_cache(maxsize=1)

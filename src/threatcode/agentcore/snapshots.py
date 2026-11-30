@@ -471,7 +471,7 @@ def _example_fits(type_name: str, properties: Sequence[str], example: str) -> bo
     if len(parts) != len(properties):
         return False
     verdict: bool | None = True
-    for name, part in zip(properties, parts):
+    for name, part in zip(properties, parts, strict=True):
         info = property_info(type_name, name)
         if info is None or info.pattern is None:
             return None

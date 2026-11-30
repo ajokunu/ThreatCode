@@ -24,11 +24,13 @@ The reserved key
     key; ``ALL_FACTS`` is every fact that may appear under ``_tc``.
 
 Types and stored values
-    A tri-state fact is stored as ``true``, ``false`` or ``"unknown"``; in this
+    A tri-state fact is stored as ``true``, ``false`` or unknown; in this
     table its values are written ``"true"`` and ``"false"``, and ``stored``
     turns one into the other. An enum fact is stored as one of ``values`` or
-    ``"unknown"``. A reference fact is stored as the address of a resource of
-    the same input, or ``"unknown"``. A text fact is stored as one sentence.
+    unknown. A reference fact is stored as the address of a resource of the
+    same input, or unknown. A text fact is stored as one sentence. This table
+    and the typed model spell unknown ``"unknown"``; under ``_tc`` it is
+    ``threatcode.values.Unknown("_tc.<fact>")`` (``normalize.with_facts``).
 
 Reading a property
     A ``Reading`` names one property and what it decides on its own:
@@ -370,11 +372,11 @@ class CredentialShape(str, Enum):
 
     PRIVATE_KEY = "private-key"
     """A PEM block that begins a private key."""
-    JSON_WEB_TOKEN = "json-web-token"
+    JSON_WEB_TOKEN = "json-web-token"  # noqa: S105 - the name of a shape, no credential
     """Three base64url parts joined by dots, the first two of which begin ``eyJ``."""
-    GITHUB_TOKEN = "github-token"
+    GITHUB_TOKEN = "github-token"  # noqa: S105 - the name of a shape, no credential
     """``ghp_``, ``gho_``, ``ghu_``, ``ghs_``, ``ghr_`` or ``github_pat_`` and a long body."""
-    SLACK_TOKEN = "slack-token"
+    SLACK_TOKEN = "slack-token"  # noqa: S105 - the name of a shape, no credential
     """``xoxb-``, ``xoxp-``, ``xoxa-``, ``xoxr-`` or ``xoxs-`` and a long body."""
     STRIPE_LIVE_KEY = "stripe-live-key"
     """``sk_live_`` or ``rk_live_`` and a long body."""
@@ -382,9 +384,9 @@ class CredentialShape(str, Enum):
     """``sk-`` and a long opaque body, the form of OpenAI and Anthropic API keys."""
     GOOGLE_API_KEY = "google-api-key"
     """``AIza`` and 35 more characters."""
-    URL_WITH_PASSWORD = "url-with-password"
+    URL_WITH_PASSWORD = "url-with-password"  # noqa: S105 - the name of a shape, no credential
     """A URL whose authority part holds ``user:password@``."""
-    OPAQUE_UNDER_SECRET_NAME = "opaque-value-under-secret-name"
+    OPAQUE_UNDER_SECRET_NAME = "opaque-value-under-secret-name"  # noqa: S105 - the name of a shape, no credential
     """Opaque material in a variable whose name ends in a word for a secret."""
 
 
@@ -1804,83 +1806,7 @@ FACTS: tuple[DerivedFact, ...] = (
 """The facts of the typed model: every fact a class of ``threatcode.agentcore.model`` has a
 field for, and ``kind``. ``facts_of_kind`` and ``role_facts`` read this table."""
 
-_POLICY_DOCUMENT_READINGS = tuple(
-    reading
-    for reading in _IDENTITY_POLICY_READINGS
-    if reading.path.lower().endswith(("policydocument", "policy"))
-)
-
 OTHER_FACTS: tuple[DerivedFact, ...] = (
-    DerivedFact(
-        name="grants_all_actions",
-        type=FactType.TRI_STATE,
-        meaning=(
-            "An identity policy document the resource itself holds allows every action: "
-            "one of its Allow statements lists the action *."
-        ),
-        derivations=_role(
-            _POLICY_DOCUMENT_READINGS,
-            "Worked out for each document the resource itself holds in each way the "
-            "conditions of the template (Fn::If) inside it can fall, up to 64 "
-            "(RolePolicy.alternatives). true when, for one such document, every way has an "
-            "Allow statement that lists the action *, in string or list form, alone or "
-            "beside other actions; the fact is about the actions, and the Resource and "
-            "Condition of that statement play no part. false when every such document was "
-            "read in full and no way of any of them has such a statement; an Allow with "
-            "NotAction * allows nothing and leaves it false. Beyond 64 ways a document is "
-            "read as one policy over them, on which only a statement that no condition of "
-            "the template touches can make the fact true. Written on the resource where the "
-            "statement lives: a policy resource, and a role for its inline policies",
-        ),
-        unknown=(
-            "A document the resource holds is opaque or was not read in full, an action of "
-            "an Allow statement is not known and may be *, the wildcard is there in some "
-            "ways the conditions of the template can fall and not in others, an Allow "
-            "statement names its actions by NotAction, which is every action but the listed "
-            "ones and is not judged, or the evaluator met one of its limits."
-        ),
-        facts=(),
-        carrier=Carrier.IAM_POLICY_HOLDER,
-        deriver=Deriver.GRAPH,
-        defined_in="threatcode.iam.roles.ALL_ACTIONS_FACT",
-    ),
-    DerivedFact(
-        name="trust_allows_anyone",
-        type=FactType.TRI_STATE,
-        meaning=(
-            "The trust policy of the role lets anyone assume it, by one of the three "
-            "actions that assume a role, whatever the request."
-        ),
-        derivations=_role(
-            _TRUST_READINGS,
-            "Asked once for each of sts:AssumeRole, sts:AssumeRoleWithWebIdentity and "
-            "sts:AssumeRoleWithSAML, of a caller that is nobody in particular. true when "
-            "for one of them an Allow statement without a Condition names everyone: the "
-            'principal * or {"AWS": "*"} for each of the three, and {"Federated": "*"} for '
-            'the two federated actions; {"Service": "*"} lets nobody in, since IAM takes no '
-            "such service principal. An Allow statement written with NotAction counts in the "
-            "same way for each of the three actions that its list does not name or cover "
-            "(NotAction sts:AssumeRoleWithSAML leaves sts:AssumeRole open); one whose list "
-            "covers all three, such as NotAction sts:*, lets nobody in. false when the trust "
-            "policy was read and no statement lets anyone in by any of the three. Worked out "
-            "for the trust policy in each way the conditions of the template (Fn::If) inside "
-            "it can fall, up to 64 "
-            "(RolePolicy.alternatives): true or false only when every way gives that "
-            "answer; beyond 64 ways it is read as one policy over them, on which a statement "
-            "that a condition of the template touches cannot make it true. Written on every "
-            "IAM role",
-        ),
-        unknown=(
-            "The trust policy cannot be read, it names a wildcard principal only under a "
-            "condition, a principal of it is not known and may be the wildcard, the ways the "
-            "conditions of the template can fall do not agree, or the evaluator met one of "
-            "its limits."
-        ),
-        facts=(),
-        carrier=Carrier.IAM_ROLE,
-        deriver=Deriver.GRAPH,
-        defined_in="threatcode.iam.roles.OPEN_TRUST_FACT",
-    ),
     DerivedFact(
         name="normalization_problem",
         type=FactType.TEXT,
@@ -1932,7 +1858,8 @@ def facts_of_kind(kind: Kind) -> tuple[DerivedFact, ...]:
 def role_facts() -> tuple[DerivedFact, ...]:
     """The facts of the typed model an IAM role carries (``model.IamRoleFacts``).
 
-    ``OTHER_FACTS`` names two more a role may carry, which the role pass writes.
+    The general IAM rules read 1.0.0's ``derived`` facts of a role, not facts under
+    ``_tc``, so ``OTHER_FACTS`` names none a role carries.
     """
     return tuple(item for item in FACTS if item.carrier is Carrier.IAM_ROLE)
 
@@ -1984,22 +1911,43 @@ def _expected_type(declared: object) -> tuple[FactType, tuple[str, ...]]:
     return FactType.REFERENCE, ()
 
 
-def _reading_problems(item: DerivedFact, derivation: Derivation) -> list[str]:
-    problems: list[str] = []
-    where = f"{item.key} ({derivation.kind.value if derivation.kind else 'iam role'})"
+def _allowed_types(derivation: Derivation) -> dict[Dialect, tuple[str, ...]]:
+    """The resource types a reading of a derivation may name, by dialect."""
     if derivation.kind is None:
-        allowed = {
+        return {
             Dialect.CLOUDFORMATION: _IAM_CLOUDFORMATION_TYPES,
             Dialect.TERRAFORM: _IAM_TERRAFORM_TYPES,
         }
-    elif derivation.kind is Kind.OTHER:
-        allowed = {Dialect.CLOUDFORMATION: (), Dialect.TERRAFORM: ()}
-    else:
-        names = resource_type(derivation.kind)
-        allowed = {
-            Dialect.CLOUDFORMATION: (names.cloudformation,),
-            Dialect.TERRAFORM: (names.terraform,),
-        }
+    if derivation.kind is Kind.OTHER:
+        return {Dialect.CLOUDFORMATION: (), Dialect.TERRAFORM: ()}
+    names = resource_type(derivation.kind)
+    return {
+        Dialect.CLOUDFORMATION: (names.cloudformation,),
+        Dialect.TERRAFORM: (names.terraform,),
+    }
+
+
+def _terraform_page_problems(derivation: Derivation, where: str) -> list[str]:
+    """Problems with the provider documentation pages a derivation cites."""
+    problems: list[str] = []
+    terraform = derivation.of(Dialect.TERRAFORM)
+    if terraform and derivation.terraform_gap:
+        problems.append(f"{where}: has Terraform readings and a Terraform gap")
+    if terraform and not derivation.terraform_pages:
+        problems.append(f"{where}: Terraform readings cite no provider documentation page")
+    tag = f"/v{TERRAFORM_PROVIDER_VERSION}/"
+    for page in derivation.terraform_pages:
+        if not page.startswith("https://github.com/hashicorp/terraform-provider-aws/") or (
+            tag not in page
+        ):
+            problems.append(f"{where}: {page} is not a provider page at {tag.strip('/')}")
+    return problems
+
+
+def _reading_problems(item: DerivedFact, derivation: Derivation) -> list[str]:
+    problems: list[str] = []
+    where = f"{item.key} ({derivation.kind.value if derivation.kind else 'iam role'})"
+    allowed = _allowed_types(derivation)
     for reading in derivation.readings:
         label = f"{where}: {reading.type_name} {reading.path}"
         if reading.type_name not in allowed[reading.dialect]:
@@ -2015,21 +1963,11 @@ def _reading_problems(item: DerivedFact, derivation: Derivation) -> list[str]:
             problems.append(f"{label}: gives {', '.join(stray)}, which the fact cannot hold")
     if not derivation.rule.strip():
         problems.append(f"{where}: the derivation has no rule")
-    terraform = derivation.of(Dialect.TERRAFORM)
-    if terraform and derivation.terraform_gap:
-        problems.append(f"{where}: has Terraform readings and a Terraform gap")
-    if terraform and not derivation.terraform_pages:
-        problems.append(f"{where}: Terraform readings cite no provider documentation page")
-    tag = f"/v{TERRAFORM_PROVIDER_VERSION}/"
-    for page in derivation.terraform_pages:
-        if not page.startswith("https://github.com/hashicorp/terraform-provider-aws/") or (
-            tag not in page
-        ):
-            problems.append(f"{where}: {page} is not a provider page at {tag.strip('/')}")
+    problems.extend(_terraform_page_problems(derivation, where))
     if item.deriver is Deriver.PARSER and item.name != KIND_FACT and item.in_model:
         if not derivation.of(Dialect.CLOUDFORMATION):
             problems.append(f"{where}: a parser fact reads no CloudFormation property")
-        if not terraform and not derivation.terraform_gap:
+        if not derivation.of(Dialect.TERRAFORM) and not derivation.terraform_gap:
             problems.append(f"{where}: reads no Terraform argument and states no gap")
     return problems
 
@@ -2093,32 +2031,39 @@ def check_fact_table() -> list[str]:
         if not re.fullmatch(r"threatcode(\.[a-z_]+)+\.[A-Z_]+", item.defined_in):
             problems.append(f"{item.key}: names no constant of another module that defines it")
     for item in ALL_FACTS:
-        if not _NAME_RE.fullmatch(item.name):
-            problems.append(f"{item.name!r} is not a fact name (lower case, digits, underscores)")
-        if not item.meaning.strip() or not item.unknown.strip():
-            problems.append(f"{item.key}: needs a meaning and what unknown means")
-        if not item.facts and item.in_model:
-            problems.append(f"{item.key}: cites no fact of the registry")
-        if (item.type is FactType.ENUM) != bool(item.values):
-            problems.append(f"{item.key}: an enum fact, and only an enum fact, lists values")
-        if UNKNOWN in item.values:
-            problems.append(f"{item.key}: unknown is not listed among the values")
-        if len(set(item.values)) != len(item.values):
-            problems.append(f"{item.key}: a value is listed twice")
-        kinds = [d.kind for d in item.derivations]
-        if len(set(kinds)) != len(kinds) or not kinds:
-            problems.append(f"{item.key}: needs one derivation per kind")
-        if (item.carrier is not Carrier.AGENTCORE) != (kinds == [None]):
-            problems.append(
-                f"{item.key}: a fact of an IAM resource has exactly one derivation, with no kind"
-            )
-        for page in item.pages:
-            if not page.url.startswith("https://docs.aws.amazon.com/") or not page.says.strip():
-                problems.append(f"{item.key}: {page.url} is not an AWS documentation page")
-        for derivation in item.derivations:
-            problems.extend(_reading_problems(item, derivation))
+        problems.extend(_entry_problems(item))
     for kind in EXECUTION_ROLE_KINDS:
         if kind not in fact("execution_role").kinds:
             problems.append(f"execution_role is not derived for {kind.value}")
     problems.extend(_model_problems())
+    return problems
+
+
+def _entry_problems(item: DerivedFact) -> list[str]:
+    """Problems with one entry of the table: its name, texts, values and derivations."""
+    problems: list[str] = []
+    if not _NAME_RE.fullmatch(item.name):
+        problems.append(f"{item.name!r} is not a fact name (lower case, digits, underscores)")
+    if not item.meaning.strip() or not item.unknown.strip():
+        problems.append(f"{item.key}: needs a meaning and what unknown means")
+    if not item.facts and item.in_model:
+        problems.append(f"{item.key}: cites no fact of the registry")
+    if (item.type is FactType.ENUM) != bool(item.values):
+        problems.append(f"{item.key}: an enum fact, and only an enum fact, lists values")
+    if UNKNOWN in item.values:
+        problems.append(f"{item.key}: unknown is not listed among the values")
+    if len(set(item.values)) != len(item.values):
+        problems.append(f"{item.key}: a value is listed twice")
+    kinds = [d.kind for d in item.derivations]
+    if len(set(kinds)) != len(kinds) or not kinds:
+        problems.append(f"{item.key}: needs one derivation per kind")
+    if (item.carrier is not Carrier.AGENTCORE) != (kinds == [None]):
+        problems.append(
+            f"{item.key}: a fact of an IAM resource has exactly one derivation, with no kind"
+        )
+    for page in item.pages:
+        if not page.url.startswith("https://docs.aws.amazon.com/") or not page.says.strip():
+            problems.append(f"{item.key}: {page.url} is not an AWS documentation page")
+    for derivation in item.derivations:
+        problems.extend(_reading_problems(item, derivation))
     return problems

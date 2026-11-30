@@ -28,6 +28,7 @@ from typing import Any
 
 import pytest
 
+from tests.test_agentcore import test_normalize_support as support
 from tests.test_agentcore.test_normalize import facts_of, nest, plan_of, reads
 from threatcode.agentcore import model, tc_facts
 from threatcode.agentcore.model import Kind
@@ -254,7 +255,7 @@ def role_of(reads_at: dict[tuple[Any, ...], tuple[Any, ...]], known: str | None 
         references=reads_at,
         known_text=known_text,
     )
-    return found.properties[TC_KEY]["execution_role"]
+    return support.facts_in(found.properties)["execution_role"]
 
 
 def test_a_read_that_is_not_certain_with_unknown_reach_beside_it_is_the_resource() -> None:
@@ -306,7 +307,7 @@ def test_a_blank_role_arn_read_from_a_blank_attribute_names_no_role() -> None:
         known_text=known_text,
     )
 
-    assert found.properties[TC_KEY]["execution_role"] == UNKNOWN
+    assert support.facts_in(found.properties)["execution_role"] == UNKNOWN
 
 
 def test_a_template_and_a_raw_file_pass_no_text_and_keep_their_answer() -> None:
@@ -320,7 +321,7 @@ def test_a_template_and_a_raw_file_pass_no_text_and_keep_their_answer() -> None:
         references={("role_arn",): (NodeAttribute(ROLE, "arn"),)},
     )
 
-    assert found.properties[TC_KEY]["execution_role"] == UNKNOWN
+    assert support.facts_in(found.properties)["execution_role"] == UNKNOWN
 
 
 # -- The rule the reference facts make reachable ---------------------------------------------

@@ -29,20 +29,17 @@ from typing import Any
 
 import pytest
 
+from tests.test_agentcore import test_normalize_support as support
 from threatcode.agentcore import model
 from threatcode.agentcore.model import Kind
-from threatcode.agentcore.normalize import TC_KEY, UNKNOWN, Dialect, derivation_plan
+from threatcode.agentcore.normalize import UNKNOWN, Dialect, derivation_plan
 from threatcode.agentcore.tc_facts import DerivedFact, Reading
 from threatcode.engine.hybrid import HybridEngine
-from threatcode.engine.rules.loader import BUILTIN_RULES_DIR, load_rules_from_file
 from threatcode.ir.graph import InfraGraph
 from threatcode.parsers import detect_and_parse
 
 SUBJECT = "subject"
 # The single-resource rules of AgentCore: the ones that read the facts of one resource
-RULE_IDS = frozenset(
-    rule.id for rule in load_rules_from_file(BUILTIN_RULES_DIR / "aws" / "bedrock_agentcore.yml")
-)
 ENGINE = HybridEngine()
 ROLE_ARN = "arn:aws:iam::123456789012:role/agent"
 
@@ -194,12 +191,12 @@ def scan(text: str, directory: Path, name: str) -> Scanned:
     parsed = detect_and_parse(path)
     assert parsed.format_type == "terraform_hcl", text
     (subject,) = (r for r in parsed.resources if r.name == SUBJECT)
-    facts = dict(subject.properties[TC_KEY])
+    facts = support.facts_in(subject.properties)
     report = ENGINE.analyze(InfraGraph.from_parsed(parsed))
     rules = frozenset(
         threat.rule_id
         for threat in report.threats
-        if threat.resource_address == subject.address and threat.rule_id in RULE_IDS
+        if threat.resource_address == subject.address and threat.rule_id in support.rule_ids()
     )
     return Scanned(facts, rules)
 

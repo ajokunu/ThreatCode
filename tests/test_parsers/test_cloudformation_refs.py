@@ -804,8 +804,8 @@ class TestParserEdges:
             _resource(parsed, "B").resolution.attribute_state("KmsMasterKeyId") is ValueState.ABSENT
         )
 
-    def test_an_entry_whose_type_is_not_text_gets_no_stand_in(self) -> None:
-        # The stand-in is for an entry whose type is text (plans/port-1.0.0.md step 6)
+    def test_an_entry_whose_type_is_not_text_gets_a_stand_in(self) -> None:
+        # Every entry 1.0.0 skips gets one, whatever its type holds (plans/port-1.0.0.md A9)
         template = {
             "Resources": {
                 "A": {"Type": {"Fn::Rain::Module": "m.yml"}, "Properties": 7},
@@ -813,7 +813,9 @@ class TestParserEdges:
             }
         }
         parsed = CloudFormationParser(resolve=True).parse(template)
-        assert parsed.resolution is not None and parsed.resolution.stand_ins == []
+        assert parsed.resolution is not None
+        (stand_in,) = parsed.resolution.stand_ins
+        assert (stand_in.address, stand_in.input_type, stand_in.resource_type) == ("A", "", "")
         assert [resource.address for resource in parsed.resources] == ["B"]
 
     @pytest.mark.parametrize("properties", [7, "text", ["a"], [{"BucketName": "x"}], True])
@@ -850,10 +852,11 @@ class TestParserEdges:
             }
         }
         parsed = CloudFormationParser(resolve=True).parse(template)
-        # The entry is not a resource that can be read; 1.0.0 skips it, it has no type
-        # for a stand-in, and the gap names it
+        # The entry is not a resource that can be read; 1.0.0 skips it, the unit holds a
+        # stand-in for it without a type (plans/port-1.0.0.md A9), and the gap names it
         assert [resource.address for resource in parsed.resources] == ["Role"]
-        assert parsed.resolution is not None and parsed.resolution.stand_ins == []
+        assert parsed.resolution is not None
+        assert [item.address for item in parsed.resolution.stand_ins] == ["Odd"]
         assert parsed.resolution.sentences == [
             "Resources holds 1 entries that are not a mapping (the first is Odd): they are "
             "not resources that can be read and were not analyzed"

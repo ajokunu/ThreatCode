@@ -107,6 +107,10 @@ class HclDocument:
     """The blocks of one file, in the order python-hcl2 groups them."""
 
     blocks: list[HclBlock] = field(default_factory=list)
+    # The labels of the resource blocks of a JSON-syntax file that hold no body that is
+    # an object: they are not among ``blocks``, and a reader that must not lose a
+    # resource the file states (the AgentCore resolution) reads them here
+    unreadable_resources: list[tuple[str, str]] = field(default_factory=list)
 
 
 # --- reading python-hcl2 ---------------------------------------------------------------
@@ -915,6 +919,8 @@ def _json_syntax_document(data: dict[str, Any], text: str | None) -> HclDocument
                     if not isinstance(seconds, dict):
                         continue
                     for second, body in seconds.items():
+                        if kind == "resource" and not _bodies(body):
+                            document.unreadable_resources.append((first, second))
                         for parsed in _bodies(body):
                             document.blocks.append(
                                 HclBlock(

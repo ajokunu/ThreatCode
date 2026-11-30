@@ -16,13 +16,14 @@ from typing import Any
 
 from threatcode.agentcore import model
 from threatcode.agentcore.model import Kind
-from threatcode.agentcore.normalize import TC_KEY
+from threatcode.agentcore.normalize import TC_KEY, UNKNOWN
 from threatcode.engine.hybrid import HybridEngine
 from threatcode.engine.rules.loader import BUILTIN_RULES_DIR, Rule, load_rules_from_file
 from threatcode.ir.graph import InfraGraph
 from threatcode.models.report import ThreatReport
 from threatcode.parsers import detect_and_parse
 from threatcode.parsers.base import ParsedOutput
+from threatcode.values import is_unknown
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "agentcore"
 # The fixtures with an intent: one stack each, written as two templates and a plan
@@ -39,11 +40,27 @@ CLOUDFORMATION_FORMS = ("json", "yaml")
 RAW_TERRAFORM = "main.tf"
 
 RULE_FILE = BUILTIN_RULES_DIR / "aws" / "bedrock_agentcore.yml"
-RULES: tuple[Rule, ...] = tuple(load_rules_from_file(RULE_FILE))
-RULE_IDS = frozenset(rule.id for rule in RULES)
-# The rules on an IAM role. Their facts are written by the role pass, not by the normalizer
-ROLE_RULE_IDS = frozenset(rule.id for rule in RULES if rule.resource_type == "aws_iam_role")
-RESOURCE_RULE_IDS = RULE_IDS - ROLE_RULE_IDS
+
+
+@functools.cache
+def rules() -> tuple[Rule, ...]:
+    """The AgentCore rules, read when a test first asks for them."""
+    return tuple(load_rules_from_file(RULE_FILE))
+
+
+def rule_ids() -> frozenset[str]:
+    return frozenset(rule.id for rule in rules())
+
+
+def role_rule_ids() -> frozenset[str]:
+    """The rules on an IAM role. Their facts are written by the role pass, not by the
+    normalizer."""
+    return frozenset(rule.id for rule in rules() if rule.resource_type == "aws_iam_role")
+
+
+def resource_rule_ids() -> frozenset[str]:
+    return rule_ids() - role_rule_ids()
+
 
 # The condition names of the intent files (tests/fixtures/agentcore/README.md), each with
 # the rule that reports it. One condition, one rule.
@@ -102,15 +119,47 @@ def report(name: str, file: str) -> ThreatReport:
 
 def loaded(name: str, file: str) -> dict[str, Any]:
     """A file of a fixture as the loader hands it to its parser: a copy to change freely."""
-    from threatcode.parsers.loading import load_yaml, node_budget, to_plain_tree
+    from threatcode.parsers._yaml import load_yaml_documents
+    from threatcode.parsers.loading import node_budget, to_plain_tree
 
     content = (FIXTURES / name / file).read_text(encoding="utf-8")
+    budget = node_budget(len(content))
     if file.endswith(".json"):
-        tree = to_plain_tree(json.loads(content), max_nodes=node_budget(len(content)))
+        tree = to_plain_tree(json.loads(content), max_nodes=budget)
     else:
-        (tree,) = load_yaml(content, source_name=file)
+        (document,) = load_yaml_documents(content, source=file)
+        tree = to_plain_tree(document, max_nodes=budget)
     assert isinstance(tree, dict)
     return copy.deepcopy(tree)
+
+
+def stored_facts(properties: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The facts under ``_tc`` as the tests compare them, None when there are none.
+
+    A fact the input does not determine is stored as ``threatcode.values.Unknown`` named
+    after the fact, never as the bare text ``"unknown"``; this checks that, and reads such
+    a fact as ``UNKNOWN``, as the typed model does.
+    """
+    stored = properties.get(TC_KEY)
+    if stored is None:
+        return None
+    assert isinstance(stored, Mapping)
+    found: dict[str, Any] = {}
+    for fact, value in stored.items():
+        assert not (type(value) is str and value == UNKNOWN), f"{fact} is stored as bare text"
+        if is_unknown(value):
+            assert value.reference == f"{TC_KEY}.{fact}", (fact, value)
+            found[fact] = UNKNOWN
+        else:
+            found[fact] = value
+    return found
+
+
+def facts_in(properties: Mapping[str, Any]) -> dict[str, Any]:
+    """``stored_facts`` of properties that must hold facts."""
+    found = stored_facts(properties)
+    assert found is not None, "no facts are stored"
+    return found
 
 
 def names_by_address(name: str, form: str) -> dict[str, str]:
@@ -132,7 +181,7 @@ def facts(name: str, form: str) -> dict[str, dict[str, Any]]:
     by_address = names_by_address(name, form)
     found: dict[str, dict[str, Any]] = {}
     for resource in parsed(name, FORMS[form]).resources:
-        stored = resource.properties.get(TC_KEY)
+        stored = stored_facts(resource.properties)
         if stored is None:
             continue
         logical = by_address[resource.address]
@@ -143,13 +192,14 @@ def facts(name: str, form: str) -> dict[str, dict[str, Any]]:
     return found
 
 
-def fired(name: str, form: str, rule_ids: frozenset[str] = RULE_IDS) -> set[tuple[str, str]]:
+def fired(name: str, form: str, among: frozenset[str] | None = None) -> set[tuple[str, str]]:
     """The AgentCore rules that fire on a fixture, as (rule id, intent name of the resource)."""
+    wanted = rule_ids() if among is None else among
     by_address = names_by_address(name, form)
     return {
         (threat.rule_id, by_address.get(threat.resource_address, threat.resource_address))
         for threat in report(name, FORMS[form]).threats
-        if threat.rule_id in rule_ids
+        if threat.rule_id in wanted
     }
 
 
@@ -159,17 +209,18 @@ def dialect_of(form: str) -> str:
 
 
 def expected(
-    name: str, rule_ids: frozenset[str] = RULE_IDS, form: str | None = None
+    name: str, among: frozenset[str] | None = None, form: str | None = None
 ) -> set[tuple[str, str]]:
     """What the intent of a fixture says must fire, as (rule id, intent name of the resource).
 
     With ``form``, without the conditions the intent says that dialect cannot determine
     (``unknown_in``): the fact is unknown there, and a rule fires on a definite value only.
     """
+    wanted = rule_ids() if among is None else among
     return {
         (CONDITION_RULES[item["condition"]], item["resource"])
         for item in intent(name)["conditions"]
-        if CONDITION_RULES[item["condition"]] in rule_ids
+        if CONDITION_RULES[item["condition"]] in wanted
         and (form is None or dialect_of(form) not in item.get("unknown_in", {}))
     }
 

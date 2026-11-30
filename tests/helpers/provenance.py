@@ -178,6 +178,8 @@ def types_matching(patterns: Iterable[str], resource_type: str) -> bool:
 # The modules outside the enrichment package that write properties rules read.
 # Every module of threatcode.ir.enrichment is added by producer_modules().
 PARSER_MODULES = (
+    # The normalizer the CloudFormation and Terraform parsers call: the facts under _tc
+    "threatcode.agentcore.normalize",
     "threatcode.parsers.cloudformation",
     "threatcode.parsers.dockerfile",
     "threatcode.parsers.helm",

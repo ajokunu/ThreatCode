@@ -35,17 +35,16 @@ from tests.test_agentcore.test_normalize_support import (
     FIXTURES,
     FORMS,
     NAMES,
-    RESOURCE_RULE_IDS,
-    ROLE_RULE_IDS,
-    RULE_IDS,
-    RULES,
+    resource_rule_ids,
+    role_rule_ids,
+    rule_ids,
+    rules,
 )
-from tests.test_ir.test_golden import AGENTCORE_GOLDEN_INPUTS, GOLDEN_INPUTS
 from threatcode.agentcore import model, snapshots, tc_facts
 from threatcode.agentcore.model import Kind
 from threatcode.agentcore.normalize import TC_KEY, UNKNOWN, Dialect, derivation_plan
 from threatcode.agentcore.tc_facts import FactType
-from threatcode.engine.hybrid import HybridEngine, _boundary_severity
+from threatcode.engine.hybrid import HybridEngine
 from threatcode.ir.graph import InfraGraph
 from threatcode.ir.nodes import TrustZone
 from threatcode.models.threat import ThreatSource
@@ -100,7 +99,7 @@ CONDITIONS_WITHOUT_FIXTURE = frozenset(
 
 def _rule_kinds(rule_id: str) -> frozenset[Kind]:
     """The kinds of resource a rule names in its condition on ``_tc.kind``."""
-    (rule,) = (rule for rule in RULES if rule.id == rule_id)
+    (rule,) = (rule for rule in rules() if rule.id == rule_id)
     check = rule.condition[f"{TC_KEY}.{model.KIND_FACT}"]
     ((operator, value),) = check.items()
     return frozenset(Kind(item) for item in (value if operator == "matches_any" else [value]))
@@ -134,7 +133,9 @@ def test_a_fixture_has_a_plan_that_terraform_made(name: str) -> None:
 
 @pytest.mark.parametrize("name", NAMES)
 def test_the_plan_holds_every_resource_the_intent_maps(name: str) -> None:
-    addresses = {resource.address for resource in support.parsed(name, "plan.json").resources}
+    # 1.0.0 lists a data source among the resources, as context
+    parsed = support.parsed(name, "plan.json").resources
+    addresses = {resource.address for resource in parsed if resource.mode == "managed"}
     intent = support.intent(name)
     mapped = {entry["terraform"] for entry in intent["addresses"].values()}
     only_terraform = {entry["address"] for entry in intent.get("terraform_only", [])}
@@ -247,7 +248,7 @@ def test_a_role_per_instance_is_the_execution_role_of_its_own_agent() -> None:
     """The for_each fixture of the reference work: each agent runs as its own role."""
     resources = support.parsed("for_each_roles", "plan.json").resources
     runtimes = {
-        resource.address: resource.properties[TC_KEY]
+        resource.address: support.facts_in(resource.properties)
         for resource in resources
         if resource.resource_type == "aws_bedrockagentcore_agent_runtime"
     }
@@ -268,8 +269,10 @@ def test_a_runtime_inside_a_module_names_the_role_of_its_module() -> None:
 
     assert runtimes
     for runtime in runtimes:
-        role = runtime.properties[TC_KEY]["execution_role"]
-        assert role.startswith(f"{runtime.module}.") and ".aws_iam_role." in role, runtime.address
+        role = support.facts_in(runtime.properties)["execution_role"]
+        module = runtime.address.rsplit(".aws_bedrockagentcore_agent_runtime.", 1)[0]
+        assert module.startswith("module.agent[")
+        assert role.startswith(f"{module}.") and ".aws_iam_role." in role, runtime.address
 
 
 def test_a_raw_terraform_file_knows_what_its_literals_say_and_nothing_else() -> None:
@@ -278,7 +281,7 @@ def test_a_raw_terraform_file_knows_what_its_literals_say_and_nothing_else() -> 
         plan = support.facts(name, "terraform")
         by_address = support.names_by_address(name, "terraform")
         for resource in support.parsed(name, support.RAW_TERRAFORM).resources:
-            stored = resource.properties.get(TC_KEY)
+            stored = support.stored_facts(resource.properties)
             if stored is None:
                 continue
             planned = plan[by_address[resource.address]]
@@ -295,7 +298,7 @@ def test_a_raw_terraform_file_knows_what_its_literals_say_and_nothing_else() -> 
 
 def test_every_condition_of_the_intents_has_one_rule_and_every_rule_one_condition() -> None:
     assert set(CONDITION_RULES) == set(CONDITIONS)
-    assert sorted(CONDITION_RULES.values()) == sorted(RULE_IDS)
+    assert sorted(CONDITION_RULES.values()) == sorted(rule_ids())
     used = {item["condition"] for name in NAMES for item in support.intent(name)["conditions"]}
     assert used <= set(CONDITION_RULES)
 
@@ -313,15 +316,17 @@ def test_the_rules_no_fixture_makes_fire_are_the_ones_listed() -> None:
 @pytest.mark.parametrize("form", FORMS)
 @pytest.mark.parametrize("name", NAMES)
 def test_the_rules_on_agentcore_resources_fire_as_the_intent_says(name: str, form: str) -> None:
-    wanted = support.expected(name, RESOURCE_RULE_IDS, form)
+    wanted = support.expected(name, resource_rule_ids(), form)
 
-    assert support.fired(name, form, RESOURCE_RULE_IDS) == wanted
+    assert support.fired(name, form, resource_rule_ids()) == wanted
 
 
 @pytest.mark.parametrize("form", FORMS)
 @pytest.mark.parametrize("name", NAMES)
 def test_the_rules_on_roles_fire_as_the_intent_says(name: str, form: str) -> None:
-    assert support.fired(name, form, ROLE_RULE_IDS) == support.expected(name, ROLE_RULE_IDS, form)
+    assert support.fired(name, form, role_rule_ids()) == support.expected(
+        name, role_rule_ids(), form
+    )
 
 
 @pytest.mark.parametrize("form", FORMS)
@@ -344,7 +349,7 @@ def test_nothing_the_intent_rules_out_is_reported(name: str) -> None:
 @pytest.mark.parametrize("name", NAMES)
 def test_a_rule_fires_on_the_kind_it_names_and_on_no_sibling(name: str) -> None:
     for form in FORMS:
-        for rule_id, logical in support.fired(name, form, RESOURCE_RULE_IDS):
+        for rule_id, logical in support.fired(name, form, resource_rule_ids()):
             assert support.kind_of(name, logical) in _rule_kinds(rule_id), (form, rule_id, logical)
 
 
@@ -470,7 +475,7 @@ def _remaining(form: str) -> tuple[dict[str, dict[str, Any]], set[tuple[str, str
     facts = {
         by_address[resource.address]: {
             key: by_address.get(value, value) if isinstance(value, str) else value
-            for key, value in resource.properties[TC_KEY].items()
+            for key, value in support.facts_in(resource.properties).items()
         }
         for resource in parsed.resources
         if TC_KEY in resource.properties
@@ -479,7 +484,7 @@ def _remaining(form: str) -> tuple[dict[str, dict[str, Any]], set[tuple[str, str
     fired = {
         (threat.rule_id, by_address[threat.resource_address])
         for threat in found.threats
-        if threat.rule_id in RULE_IDS
+        if threat.rule_id in rule_ids()
     }
     return facts, fired
 
@@ -547,8 +552,8 @@ def test_every_rule_on_an_agentcore_resource_fires_on_some_stack_in_both_dialect
         _, fired = _remaining(form)
         seen = {rule_id for rule_id, _ in fired}
         for name in NAMES:
-            seen |= {rule_id for rule_id, _ in support.fired(name, form, RESOURCE_RULE_IDS)}
-        missing = RESOURCE_RULE_IDS - seen
+            seen |= {rule_id for rule_id, _ in support.fired(name, form, resource_rule_ids())}
+        missing = resource_rule_ids() - seen
         # A Terraform policy has no enforcement mode, so its rule cannot fire on a plan
         assert missing == ({"AGENTCORE_POLICY_LOG_ONLY"} if form == "terraform" else set()), form
 
@@ -619,6 +624,9 @@ def _boundary_changes(file: str) -> Counter[tuple[str, str, str, str]]:
     where a type without a zone is, and with the zones the nodes have now. A change is
     counted as (source type, target type, crossing before, crossing now).
     """
+
+    # The branch's boundary severities; 1.0.0's engine judges a crossing its own way
+    from threatcode.engine.hybrid import _boundary_severity  # type: ignore[attr-defined]
 
     def crossing(source: str, target: str) -> str:
         if source == target:
@@ -699,6 +707,11 @@ def test_no_recording_of_an_input_without_agents_holds_an_agentcore_resource() -
     The fixtures of this directory are recorded too. Their recordings are named
     ``agentcore__...``, and they are the only ones that hold an AgentCore resource.
     """
+    from tests.test_ir.test_golden import (  # type: ignore[attr-defined]
+        AGENTCORE_GOLDEN_INPUTS,
+        GOLDEN_INPUTS,
+    )
+
     recordings = [path for path in (FIXTURES.parent / "golden").rglob("*") if path.is_file()]
     of_fixtures = [path for path in recordings if path.name.startswith("agentcore__")]
     of_other_inputs = [path for path in recordings if not path.name.startswith("agentcore__")]

@@ -45,7 +45,7 @@ from datetime import date
 from enum import Enum
 from functools import lru_cache
 from types import MappingProxyType
-from typing import Any
+from typing import Any, TypeVar
 
 from threatcode.agentcore._data import AgentCoreDataError, parse_json_object, read_bytes
 
@@ -516,16 +516,26 @@ def _published_field(raw: Mapping[str, Any], where: str, checked: str | None) ->
     return published
 
 
+_Field = TypeVar("_Field")
+
+
+def _present(value: _Field | None, where: str, name: str) -> _Field:
+    """A field read with ``required=True``, which is never None; this says so to the type
+    checker, and refuses the entry should that ever change."""
+    if value is None:
+        raise FactRegistryError(f"{where}: {name} is required")
+    return value
+
+
 def _parse_reference(raw: Any, where: str) -> Reference:
     if not isinstance(raw, dict):
         raise FactRegistryError(f"{where}: a reference must be an object")
     unexpected = sorted(set(raw) - _REFERENCE_FIELDS)
     if unexpected:
         raise FactRegistryError(f"{where}: unexpected fields {', '.join(unexpected)}")
-    source = _source_field(raw, where, required=True)
-    evidence = _evidence_field(raw, where, required=True)
-    checked = _date_field(raw, "checked", where, required=True)
-    assert source is not None and evidence is not None and checked is not None
+    source = _present(_source_field(raw, where, required=True), where, "source")
+    evidence = _present(_evidence_field(raw, where, required=True), where, "evidence")
+    checked = _present(_date_field(raw, "checked", where, required=True), where, "checked")
     return Reference(
         source=source,
         evidence=evidence,
@@ -547,8 +557,7 @@ def _parse_alternative(raw: Any, where: str) -> Alternative:
     unexpected = sorted(set(raw) - _ALTERNATIVE_FIELDS)
     if unexpected:
         raise FactRegistryError(f"{where}: unexpected fields {', '.join(unexpected)}")
-    answer = _text_field(raw, "answer", where, required=True)
-    assert answer is not None
+    answer = _present(_text_field(raw, "answer", where, required=True), where, "answer")
     references = _parse_references(raw.get("references"), where)
     if not references:
         raise FactRegistryError(f"{where}: an alternative needs at least one reference")
@@ -581,6 +590,36 @@ def _refuse(raw: Mapping[str, Any], keys: tuple[str, ...], fact_id: str, why: st
         raise FactRegistryError(f"fact {fact_id}: {why}, so it has no {', '.join(present)}")
 
 
+def _refuse_by_status(raw: dict[str, Any], status: FactStatus, fact_id: str) -> None:
+    """Refuse the fields a fact of this status does not have."""
+    if status is FactStatus.UNRESOLVED:
+        _refuse(
+            raw,
+            ("source", "evidence", "checked", "published", "access"),
+            fact_id,
+            "an unresolved fact keeps its sources under alternatives",
+        )
+    else:
+        _refuse(raw, ("alternatives",), fact_id, "only an unresolved fact lists answers")
+    if status is FactStatus.VERIFIED:
+        _refuse(raw, ("reason",), fact_id, "a verified fact needs no reason (use note)")
+    if status is not FactStatus.SUPERSEDED:
+        _refuse(raw, ("superseded_on",), fact_id, f"the fact is {status.value}")
+
+
+def _parse_alternatives(raw: dict[str, Any], where: str) -> tuple[Alternative, ...]:
+    """The answers an unresolved fact lists: at least two, each a different one."""
+    listed = raw.get("alternatives")
+    if not isinstance(listed, list) or len(listed) < 2:
+        raise FactRegistryError(f"{where}: an unresolved fact lists at least two alternatives")
+    alternatives = tuple(
+        _parse_alternative(entry, f"{where}, alternative {n}") for n, entry in enumerate(listed)
+    )
+    if len({alternative.answer for alternative in alternatives}) != len(alternatives):
+        raise FactRegistryError(f"{where}: two alternatives give the same answer")
+    return alternatives
+
+
 def _parse_fact(raw: Any) -> Fact:
     if not isinstance(raw, dict):
         raise FactRegistryError("every fact must be an object")
@@ -608,19 +647,7 @@ def _parse_fact(raw: Any) -> Fact:
     ):
         raise FactRegistryError(f"{where}: used_by must list what depends on the fact")
 
-    if status is FactStatus.UNRESOLVED:
-        _refuse(
-            raw,
-            ("source", "evidence", "checked", "published", "access"),
-            fact_id,
-            "an unresolved fact keeps its sources under alternatives",
-        )
-    else:
-        _refuse(raw, ("alternatives",), fact_id, "only an unresolved fact lists answers")
-    if status is FactStatus.VERIFIED:
-        _refuse(raw, ("reason",), fact_id, "a verified fact needs no reason (use note)")
-    if status is not FactStatus.SUPERSEDED:
-        _refuse(raw, ("superseded_on",), fact_id, f"the fact is {status.value}")
+    _refuse_by_status(raw, status, fact_id)
 
     sourced = status in (FactStatus.VERIFIED, FactStatus.SUPERSEDED)
     source = _source_field(raw, where, required=sourced)
@@ -636,16 +663,7 @@ def _parse_fact(raw: Any) -> Fact:
         raise FactRegistryError(f"{where}: published and access describe a source; there is none")
 
     references = _parse_references(raw.get("references", []), where)
-    alternatives: tuple[Alternative, ...] = ()
-    if status is FactStatus.UNRESOLVED:
-        listed = raw.get("alternatives")
-        if not isinstance(listed, list) or len(listed) < 2:
-            raise FactRegistryError(f"{where}: an unresolved fact lists at least two alternatives")
-        alternatives = tuple(
-            _parse_alternative(entry, f"{where}, alternative {n}") for n, entry in enumerate(listed)
-        )
-        if len({alternative.answer for alternative in alternatives}) != len(alternatives):
-            raise FactRegistryError(f"{where}: two alternatives give the same answer")
+    alternatives = _parse_alternatives(raw, where) if status is FactStatus.UNRESOLVED else ()
     if status is FactStatus.SUPERSEDED and not references:
         raise FactRegistryError(
             f"{where}: a superseded fact names, under references, the source of the change"
@@ -656,8 +674,7 @@ def _parse_fact(raw: Any) -> Fact:
         raise FactRegistryError(f"{where}: checks must be a list")
     if checks and status not in (FactStatus.VERIFIED, FactStatus.UNRESOLVED):
         raise FactRegistryError(f"{where}: a {status.value} fact cannot carry checks")
-    claim = _text_field(raw, "claim", where, required=True)
-    assert claim is not None
+    claim = _present(_text_field(raw, "claim", where, required=True), where, "claim")
     return Fact(
         id=fact_id,
         claim=claim,

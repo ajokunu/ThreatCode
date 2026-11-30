@@ -21,9 +21,10 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
+from tests.test_agentcore import test_normalize_support as support
 from threatcode.agentcore import model, normalize, tc_facts
 from threatcode.agentcore.model import Kind
-from threatcode.agentcore.normalize import TC_KEY, UNKNOWN, Dialect, derivation_plan
+from threatcode.agentcore.normalize import UNKNOWN, Dialect, derivation_plan
 from threatcode.agentcore.tc_facts import DerivedFact, FactType, Reading
 from threatcode.cli import cli
 from threatcode.ir._build import text_scalar
@@ -47,7 +48,7 @@ def facts(kind: Kind, dialect: Dialect, resolved: MapValue) -> dict[str, Any]:
     """The facts the hook gives a resource of a kind for its resolved properties."""
     names = model.resource_type(kind)
     source = names.cloudformation if dialect is Dialect.CLOUDFORMATION else names.terraform
-    found = normalize.normalize(dialect, source, {}, resolved).properties[TC_KEY]
+    found = support.facts_in(normalize.normalize(dialect, source, {}, resolved).properties)
     assert isinstance(found, dict)
     return found
 

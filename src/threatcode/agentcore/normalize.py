@@ -15,15 +15,19 @@ How a fact is written
 - ``_tc`` is a flat mapping from fact name to value. A value is JSON ``true`` or
   ``false`` for a yes-or-no fact, a lower-case string for a fact with named values
   (and for ``kind``), or text.
-- Every fact is tri-state: when the input does not determine it, its value is the
-  string ``"unknown"`` (``UNKNOWN``). Unknown is never written as false or as an empty
-  string. A fact is definite exactly when the attributes it is derived from are known
-  or positively absent in the resolved properties
-  (``threatcode.ir.resolved.ValueState``); anything else makes it unknown.
-- Rules fire on definite values only. A rule condition compares a fact with ``equals``
-  or ``matches_any`` against the definite value it is about, so neither ``"unknown"``
-  nor a missing fact matches. A rule never uses ``is_true``, ``not_equals``,
-  ``not_exists`` or ``is_empty`` on a fact: each of them is true for ``"unknown"``.
+- Every fact is tri-state: when the input does not determine it, its value is
+  ``threatcode.values.Unknown("_tc.<fact>")``, 1.0.0's unknown value, which the rule
+  matcher reads as its third truth value. The code here and the typed model spell it
+  ``UNKNOWN`` (the string ``"unknown"``), and ``with_facts`` stores that spelling as the
+  ``Unknown``. Unknown is never written as false or as an empty string.
+- A fact is definite exactly when the attributes it is derived from are known or
+  positively absent in the resolved properties (``threatcode.ir.resolved.ValueState``);
+  anything else makes it unknown.
+- Rules fire on definite values only. 1.0.0's matcher makes every check that touches an
+  ``Unknown`` undecided, so no rule fires on an unknown fact. A rule condition compares
+  a fact with ``equals`` or ``matches_any`` against the definite value it is about, so a
+  missing fact does not match either; a rule never uses ``not_exists`` or ``is_empty``
+  on a fact, which are true for a missing one.
 - A reader treats a fact that is missing, or holds a value it does not know, like
   one that is unknown. Facts are read back through the typed model
   (``threatcode.agentcore.model.resource_from_facts``), which does exactly that.
@@ -53,38 +57,28 @@ recovered policies (``paths_without_facts``), so no consumer of a resource sees 
 Where the parsers call the hook
 ===============================
 
-One call of ``normalize`` per resource in each dialect, after the properties are
-resolved and before the ``ParsedResource`` is built, and one call of ``link_facts``
-per input, on the finished list of resources. Each call site is marked
-``stream NORMALIZE`` in the parser.
+Each parser of a unit that is resolved for the AgentCore analysis (one that holds an
+AgentCore resource; ``threatcode.ir.attributes``) calls ``normalize_unit`` once, after
+it attached the resolution of every resource: it runs ``normalize`` on each resource with
+a resolution, from that resolution only, and then ``link_facts`` on the whole input, and
+its gaps go to the unit's resolution. A parser of a unit that is not resolved calls
+``drop_planted_facts`` instead, so ``_tc`` is reserved in every input of the three. No
+other parser of 1.0.0 takes the properties of an AWS resource from its input as they are.
 
-- CloudFormation: ``CloudFormationParser.parse`` in
-  ``threatcode/parsers/cloudformation.py``, inside the loop over
-  ``resources_block.items()``, after ``resolved = _resolve_resource(...)``::
+- CloudFormation: ``_attach_resolution`` in ``threatcode/parsers/cloudformation.py``,
+  with ``Dialect.CLOUDFORMATION`` and the ``Type`` the template writes for each entry.
+  The type a resource gets is 1.0.0's from ``parsers._cfn_types``, whose AgentCore rows
+  are the typed model's table; an AgentCore type the table does not list keeps its
+  CloudFormation name, as 1.0.0 keeps every unmapped type.
+- Terraform plan: ``_attach_resolution`` in ``threatcode/parsers/terraform_plan.py``, with
+  ``Dialect.TERRAFORM``, what each attribute reads and the text the plan states for the
+  attributes of each instance (``with_reads`` and ``known_text``).
+- Raw Terraform: ``_resolve_unit`` in ``threatcode/parsers/terraform_hcl.py``, with
+  ``Dialect.TERRAFORM``. A raw file is resolved without any variable, so only what the
+  file itself states can make a fact definite there.
 
-      normalized = normalize(Dialect.CLOUDFORMATION, cfn_type, properties, resolved)
-
-  with ``resource_type=normalized.resource_type or _cfn_to_terraform_type(cfn_type)``
-  and ``properties=normalized.properties`` in the ``ParsedResource``. ``cfn_type`` is
-  passed as an empty string when the template's ``Type`` is not text.
-- Terraform plan: ``TerraformPlanParser.parse`` in
-  ``threatcode/parsers/terraform_plan.py``, inside the loop over the planned
-  instances, after ``resolution = resolver.resolve(instance)``::
-
-      normalized = normalize(Dialect.TERRAFORM, res.get("type", ""), properties, resolved)
-
-  where ``properties`` is what the parser stores (``values``, or an empty mapping
-  when that is not an object) and ``resolved`` is ``resolution.resolved``. A plan
-  names the type the same way in both dialects' table, so ``resource_type`` only
-  changes when the table says so.
-- Raw Terraform (``.tf``): ``TerraformHCLParser._extract_resources`` in
-  ``threatcode/parsers/terraform_hcl.py``, inside the loop over
-  ``instances.items()``, with ``Dialect.TERRAFORM``. Every expression of a raw file
-  is unknown, so only facts that rest on plain literals are definite there.
-
-No other parser produces AgentCore resource types. A parser that takes resource types
-and properties from its input as they are (a design input) passes the properties
-through ``without_facts``.
+The snapshot of the collector is read by the plan parser and gets its facts there. No
+other parser produces AgentCore resource types.
 
 How a fact is worked out
 ========================
@@ -125,18 +119,21 @@ such resources (``GapReason.FACTS_NOT_DERIVED``) for the parser's ``ParsedOutput
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
+from functools import partial
 from types import MappingProxyType
 from typing import Any, Final, Protocol, TypeVar, overload
 from weakref import WeakKeyDictionary
 
+from threatcode import values
 from threatcode.agentcore import model, tc_facts
 from threatcode.agentcore.model import KIND_FACT, UNKNOWN, FactValue, Kind
 from threatcode.agentcore.model import RESERVED_KEY as TC_KEY
 from threatcode.agentcore.tc_facts import DerivedFact, Deriver, Dialect, FactType, Reading
 from threatcode.ir._build import Unknowns, budget_for, literal_value, unreadable_properties
+from threatcode.ir.attributes import Resolution
 from threatcode.ir.policy_documents import RenderedDocument, policy_document
 from threatcode.ir.resolved import (
     AnyInstance,
@@ -159,6 +156,7 @@ from threatcode.ir.resolved import (
 
 __all__ = [
     "KIND_FACT",
+    "PRODUCED",
     "PROBLEM_FACT",
     "TC_KEY",
     "UNKNOWN",
@@ -168,8 +166,10 @@ __all__ = [
     "Normalized",
     "cedar_permits_everything",
     "derivation_plan",
+    "drop_planted_facts",
     "link_facts",
     "normalize",
+    "normalize_unit",
     "paths_without_facts",
     "resolved_without_facts",
     "with_facts",
@@ -276,7 +276,7 @@ def normalize(
         stored = with_facts(
             clean, _derive(dialect, kind, clean, resolved, references or {}, known_text)
         )
-    except Exception as error:  # the hook never raises: the failure becomes a fact
+    except Exception as error:  # noqa: BLE001 - the hook never raises: the failure becomes a fact
         stored = with_facts(clean, _failed(kind, error))
     listed = kind is not Kind.OTHER
     return Normalized(model.resource_type(kind).terraform if listed else None, stored)
@@ -336,6 +336,10 @@ def with_facts(properties: dict[str, Any], facts: Mapping[str, FactValue]) -> di
     how the role pass adds to the facts the normalizer wrote. A ``_tc`` that is already
     there is taken to be facts, so input properties go through ``without_facts`` first.
 
+    A value that is ``UNKNOWN``, or already a ``threatcode.values.Unknown``, is stored as
+    ``Unknown("_tc.<name>")``: this is the one place where a fact becomes unknown in the
+    properties, for every writer.
+
     Raises:
         ValueError: if a name is empty or holds a dot (a rule addresses a fact as
             ``_tc.<name>``), or if a fact is already stored with another value: two
@@ -357,12 +361,24 @@ def with_facts(properties: dict[str, Any], facts: Mapping[str, FactValue]) -> di
                 f"the fact {name} is {type(value).__name__}; a fact is true, false or text, "
                 f"and {UNKNOWN!r} when it is not determined"
             )
-        if name in merged and (merged[name] != value or type(merged[name]) is not type(value)):
+        if value == UNKNOWN or values.is_unknown(value):
+            # What the input does not determine is 1.0.0's unknown value, which its matcher
+            # reads as the third truth value, named after the fact
+            value = values.Unknown(f"{TC_KEY}.{name}")
+        if name in merged and not _same_fact(merged[name], value):
             raise ValueError(f"the fact {name} is already stored with another value")
         merged[name] = value
     copy = dict(properties)
     copy[TC_KEY] = merged
     return copy
+
+
+def _same_fact(stored: object, value: FactValue) -> bool:
+    """Whether a stored fact and a new value of it agree: both unknown, or equal and of
+    one type (``True`` is not ``"true"``)."""
+    if values.is_unknown(stored) or values.is_unknown(value):
+        return values.is_unknown(stored) and values.is_unknown(value)
+    return stored == value and type(stored) is type(value)
 
 
 # ---------------------------------------------------------------------------
@@ -957,8 +973,7 @@ def _literal_secret_env(view: _View, plan: _Plan) -> str:
     """``Derivation.rule`` of has_literal_secret_env: ``tc_facts.literal_secret_env``."""
     answers: set[str] = set()
     for source in plan.sources:
-        reading = source.reading
-        answers.add(_fold(view.found(source), lambda leaf: _secret_in(leaf, reading)))
+        answers.add(_fold(view.found(source), partial(_secret_in, reading=source.reading)))
     return answers.pop() if len(answers) == 1 else UNKNOWN
 
 
@@ -1488,7 +1503,7 @@ def _resource(part: tuple[str, ...]) -> _Resource:
 
 
 def _path(tokens: tuple[str, ...]) -> tuple[str, ...]:
-    return tuple(token for token in tokens if token != "::")
+    return tuple(part for part in tokens if part != "::")
 
 
 def _entity(tokens: tuple[str, ...]) -> tuple[tuple[str, ...], str]:
@@ -1808,7 +1823,7 @@ def link_facts(resources: Iterable[_Addressed]) -> list[Gap]:
             # is not linked: the facts it would get stay missing, which reads as unknown
             if kind is None or not isinstance(named, str):
                 continue
-        except Exception:  # never raises: a resource that cannot be read is not linked
+        except Exception:  # noqa: BLE001, S112 - never raises: an unreadable resource is not linked
             continue
         if named in stored:
             twice.add(named)
@@ -1825,12 +1840,12 @@ def link_facts(resources: Iterable[_Addressed]) -> list[Gap]:
         for fact, evaluate in _GRAPH_FACTS[kinds[linked]]:
             try:
                 added[fact.name] = _stored(fact, evaluate(typed[linked], typed))
-            except Exception:  # never raises: a fact that is not added reads as unknown
+            except Exception:  # noqa: BLE001, S112 - never raises: a fact not added reads as unknown
                 continue
         if added:
             try:
                 resource.properties = with_facts(resource.properties, added)
-            except Exception:  # already linked with another answer, or not writable
+            except Exception:  # noqa: BLE001, S112 - linked with another answer, or not writable
                 continue
     if not failed:
         return []
@@ -1845,3 +1860,90 @@ def link_facts(resources: Iterable[_Addressed]) -> list[Gap]:
             count=len(failed),
         )
     ]
+
+
+# ---------------------------------------------------------------------------
+# The hook of the parsers
+# ---------------------------------------------------------------------------
+
+
+class _Parsed(Protocol):
+    """What ``normalize_unit`` reads and writes of a parsed resource."""
+
+    address: str
+    resource_type: str
+    properties: dict[str, Any]
+    resolution: Resolution | None
+
+
+def normalize_unit(
+    dialect: Dialect,
+    resources: Sequence[_Parsed],
+    source_types: Mapping[str, object] | None = None,
+    *,
+    with_reads: bool = False,
+    known_text: KnownText | None = None,
+) -> list[Gap]:
+    """Derive the facts of every resource of one resolved input; say what failed.
+
+    The parsers call it once per input whose resources carry a resolution
+    (``threatcode.ir.attributes``), after the resolution is attached. For each resource:
+
+    - a ``_tc`` of the input is dropped from its properties, from what was resolved and
+      from what each attribute reads or holds as a recovered policy, so that no consumer
+      sees it;
+    - a resource with a resolution goes through ``normalize``, which reads that
+      resolution only, never the properties 1.0.0 translated for its rules (a parameter
+      default or a variable default is no proof); its properties get the facts and its
+      type the one of the explicit type table.
+
+    ``source_types`` gives the type as the input writes it, by address, where it is not
+    the resource's type (a template names ``AWS::BedrockAgentCore::Runtime``); a missing
+    address takes ``resource_type``. ``with_reads`` passes what each attribute reads and
+    ``known_text`` the text the input states, as the plan parser does (see
+    ``normalize``). Then ``link_facts`` runs on the whole input, and its gaps are
+    returned for the unit's resolution.
+    """
+    for resource in resources:
+        resource.properties = without_facts(resource.properties)
+        resolution = resource.resolution
+        if resolution is None:
+            continue
+        resolution.resolved = resolved_without_facts(resolution.resolved)
+        resolution.reads = paths_without_facts(resolution.reads)
+        resolution.recovered_policies = paths_without_facts(resolution.recovered_policies)
+        stated = (source_types or {}).get(resource.address, resource.resource_type)
+        normalized = normalize(
+            dialect,
+            stated if isinstance(stated, str) else "",
+            resource.properties,
+            resolution.resolved,
+            references=resolution.reads if with_reads else None,
+            known_text=known_text,
+        )
+        resource.properties = normalized.properties
+        resource.resource_type = normalized.resource_type or resource.resource_type
+    return link_facts(resources)
+
+
+PRODUCED: Final[Mapping[str, frozenset[str]]] = MappingProxyType(
+    {row.terraform: frozenset({TC_KEY}) for row in model.RESOURCE_TYPES}
+)
+"""What ``normalize_unit`` writes, by resource type, for the provenance gate
+(``tests/helpers/provenance.py``): the facts under ``_tc`` on every AgentCore type the
+typed model describes. The gate reads a rule's property by its first segment, so it is
+declared as ``_tc``; which fact names a rule may read is the table of ``tc_facts``, which
+the tests of the rules hold the rules to. The facts of an IAM role are the role pass's."""
+
+
+def drop_planted_facts(resources: Iterable[_Parsed]) -> None:
+    """Drop a ``_tc`` of the input from every resource of an input that is not resolved.
+
+    The CloudFormation, plan and raw Terraform parsers call it, so that ``_tc`` is
+    reserved in every input they read, AgentCore or not, and no input can state a fact, of
+    an IAM role for one, that a rule would read; ``normalize_unit`` does the same for a
+    resolved input. No other parser of 1.0.0 takes the properties of an AWS resource from
+    its input as they are.
+    """
+    for resource in resources:
+        resource.properties = without_facts(resource.properties)

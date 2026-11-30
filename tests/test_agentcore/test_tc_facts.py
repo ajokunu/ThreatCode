@@ -17,9 +17,6 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from tests.test_iam.test_roles_alternatives import fact as role_fact
-from tests.test_iam.test_roles_alternatives import trust_of
-from tests.test_iam.test_roles_support import cfn_role
 from threatcode.agentcore import model, normalize, snapshots, tc_facts, validators
 from threatcode.agentcore.model import Kind, TriState
 from threatcode.agentcore.tc_facts import (
@@ -38,7 +35,6 @@ from threatcode.agentcore.tc_facts import (
     PropertyState,
     Reading,
 )
-from threatcode.iam import roles
 
 AC = "AWS::BedrockAgentCore::"
 
@@ -100,7 +96,9 @@ EXPECTED_ROLE_FACTS = {
     "shared_by_agentcore_resources",
 }
 # Facts other modules define and write under the same key
-EXPECTED_OTHER_FACTS = {"grants_all_actions", "trust_allows_anyone", "normalization_problem"}
+# grants_all_actions and trust_allows_anyone went with the branch's migration of iam.yml:
+# 1.0.0's IAM rules read its own derived facts of a role
+EXPECTED_OTHER_FACTS = {"normalization_problem"}
 
 
 def _tampered(monkeypatch: pytest.MonkeyPatch, name: str, change: dict[str, object]) -> None:
@@ -853,12 +851,6 @@ class TestEveryValueIsPinned:
 class TestEveryKeyUnderTcIsListed:
     def test_the_facts_other_modules_write_are_in_the_table(self) -> None:
         assert {item.name for item in OTHER_FACTS} == EXPECTED_OTHER_FACTS
-        assert tc_facts.fact(roles.ALL_ACTIONS_FACT).defined_in == (
-            "threatcode.iam.roles.ALL_ACTIONS_FACT"
-        )
-        assert tc_facts.fact(roles.OPEN_TRUST_FACT).defined_in == (
-            "threatcode.iam.roles.OPEN_TRUST_FACT"
-        )
         assert tc_facts.fact(normalize.PROBLEM_FACT).defined_in == (
             "threatcode.agentcore.normalize.PROBLEM_FACT"
         )
@@ -884,22 +876,8 @@ class TestEveryKeyUnderTcIsListed:
         assert not {f.name for f in tc_facts.role_facts()} & EXPECTED_OTHER_FACTS
 
     def test_who_carries_them(self) -> None:
-        wildcard = tc_facts.fact("grants_all_actions")
-        assert wildcard.carrier is Carrier.IAM_POLICY_HOLDER
-        assert wildcard.type is FactType.TRI_STATE
-        (derivation,) = wildcard.derivations
-        assert {r.type_name for r in derivation.readings} == {
-            "AWS::IAM::Role",
-            "AWS::IAM::Policy",
-            "AWS::IAM::RolePolicy",
-            "AWS::IAM::ManagedPolicy",
-            "aws_iam_role",
-            "aws_iam_role_policy",
-            "aws_iam_policy",
-        }
-        assert all("olicy" in r.path for r in derivation.readings)
-        open_trust = tc_facts.fact("trust_allows_anyone")
-        assert open_trust.carrier is Carrier.IAM_ROLE
+        for name in ("grants_all_actions", "trust_allows_anyone"):
+            assert name not in tc_facts.FACT_NAMES
         problem = tc_facts.fact("normalization_problem")
         assert problem.type is FactType.TEXT and problem.carrier is Carrier.AGENTCORE
         assert set(problem.kinds) == set(Kind)
@@ -913,9 +891,9 @@ class TestEveryKeyUnderTcIsListed:
     def test_a_fact_another_module_defines_must_say_where(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        _tampered(monkeypatch, "trust_allows_anyone", {"defined_in": ""})
+        _tampered(monkeypatch, "normalization_problem", {"defined_in": ""})
         assert (
-            "_tc.trust_allows_anyone: names no constant of another module that defines it"
+            "_tc.normalization_problem: names no constant of another module that defines it"
             in tc_facts.check_fact_table()
         )
 
@@ -1370,38 +1348,3 @@ class TestCredentialsByShape:
         found = tc_facts.credential_shape(name, value)
         assert found is None or isinstance(found, CredentialShape)
         assert tc_facts.literal_secret_env([(name, value)]) in (TriState.TRUE, TriState.FALSE)
-
-
-class TestOpenTrustText:
-    """The registry text of ``trust_allows_anyone`` says what the code does with NotAction."""
-
-    @pytest.mark.parametrize(
-        ("not_action", "expected"),
-        [
-            ("sts:AssumeRoleWithSAML", True),
-            ("sts:AssumeRole", True),
-            ("s3:*", True),
-            ("sts:*", False),
-            ("*", False),
-            (
-                [
-                    "sts:AssumeRole",
-                    "sts:AssumeRoleWithWebIdentity",
-                    "sts:AssumeRoleWithSAML",
-                ],
-                False,
-            ),
-        ],
-    )
-    def test_an_allow_with_notaction_counts_when_it_leaves_an_assume_action_open(
-        self, not_action: object, expected: bool
-    ) -> None:
-        statement = {"Effect": "Allow", "Principal": "*", "NotAction": not_action}
-        resources = {"Role": cfn_role(AssumeRolePolicyDocument=trust_of(statement))}
-        assert role_fact(resources, "Role", "trust_allows_anyone") is expected
-
-    def test_the_registry_text_names_notaction_and_its_two_outcomes(self) -> None:
-        text = " ".join(tc_facts.fact("trust_allows_anyone").derivations[0].rule.split())
-        assert "An Allow statement written with NotAction counts" in text
-        assert "leaves sts:AssumeRole open" in text
-        assert "NotAction sts:*, lets nobody in" in text

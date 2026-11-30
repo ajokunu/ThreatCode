@@ -71,11 +71,15 @@ def _rule(**overrides: Any) -> Rule:
         "description": "Not about agents.",
         "stride_category": "spoofing",
         "severity": "high",
-        "resource_type": "aws_s3_bucket",
+        "resource_types": "aws_s3_bucket",
         "condition": {"acl": {"equals": "public-read"}},
         "metadata": {"mitre": {"techniques": ["T1530"]}},
     }
-    fields.update(overrides)
+    # 1.0.0's rules name their types in resource_types
+    given = dict(overrides)
+    if "resource_type" in given:
+        fields["resource_types"] = given.pop("resource_type")
+    fields.update(given)
     return Rule(**fields)
 
 
@@ -492,12 +496,14 @@ class TestAgentCoreRuleRecognition:
         # The directory does not: aws/ holds rules of every service
         assert not validators.is_agentcore_rule(plain, Path("agentcore/aws/s3.yml"))
 
-    def test_a_condition_that_contains_itself_is_walked_once(self) -> None:
+    def test_a_value_that_contains_itself_is_walked_once(self) -> None:
+        """1.0.0's Rule refuses a condition that contains itself, so the walk is tried on
+        the value alone: it must end, and still find what the cycle holds."""
         condition: dict[str, Any] = {"a": {"equals": 1}}
         condition["self"] = condition
-        assert not validators.is_agentcore_rule(_rule(condition=condition))
+        assert not validators._mentions_agentcore(condition)
         condition["b"] = ["bedrock-agentcore:InvokeGateway"]
-        assert validators.is_agentcore_rule(_rule(condition=condition))
+        assert validators._mentions_agentcore(condition)
 
 
 class TestBuiltinRules:

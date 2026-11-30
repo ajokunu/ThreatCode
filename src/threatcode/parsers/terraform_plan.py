@@ -42,7 +42,9 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+from threatcode.agentcore.model import RESERVED_KEY as TC_KEY
 from threatcode.agentcore.model import TERRAFORM_PREFIX
+from threatcode.agentcore.normalize import Dialect, KnownText, drop_planted_facts, normalize_unit
 from threatcode.diagnostics import Diagnostic, register_code
 from threatcode.exceptions import ParseError
 from threatcode.ir._build import budget_for
@@ -52,7 +54,7 @@ from threatcode.ir.resolved import Gap, GapReason
 from threatcode.parsers._json_lines import json_line_index
 from threatcode.parsers._text import decode_input
 from threatcode.parsers.base import BaseParser, Mode, ParsedOutput, ParsedResource
-from threatcode.parsers.terraform_addresses import planned_instance
+from threatcode.parsers.terraform_addresses import PlannedInstance, planned_instance
 from threatcode.parsers.terraform_refs import PlanResolver
 from threatcode.values import Unknown
 
@@ -673,6 +675,8 @@ class TerraformPlanParser(BaseParser):
         unit = None
         if self._resolve if self._resolve is not None else _holds_agentcore(data, planned):
             unit = _attach_resolution(data, planned, resources, skipped, self._budget_limit)
+        else:
+            drop_planted_facts(resources)
         return ParsedOutput(
             resources=resources,
             source_path=source_path,
@@ -906,6 +910,92 @@ def _configures_agentcore(configuration: object) -> bool:
     return False
 
 
+def _planned_text(instances: list[PlannedInstance]) -> KnownText:
+    """The text ``planned_values`` states for each attribute of each managed instance.
+
+    What a plan states is known when it is made; what is known only after apply is left
+    out of it. An address that two instances share names neither.
+    """
+    by_address: dict[str, PlannedInstance | None] = {}
+    for instance in instances:
+        if instance.mode == "managed" and instance.address:
+            by_address[instance.address] = None if instance.address in by_address else instance
+
+    def known_text(address: str, attribute: str) -> str | None:
+        instance = by_address.get(address)
+        value = instance.values.get(attribute) if instance is not None else None
+        return value if isinstance(value, str) else None
+
+    return known_text
+
+
+def _without_planted_arguments(data: dict[str, Any]) -> dict[str, Any]:
+    """The plan without what its configuration assigns to the reserved key ``_tc``.
+
+    ``_tc`` holds the facts this tool derives; no resource of a provider has such an
+    argument, and one in the input is dropped wherever it is read
+    (``threatcode.agentcore.normalize.without_facts``). The values and what was
+    resolved from them are cleaned after the resolver. What the configuration assigns
+    is cleaned here, before it: the resolver works the dependencies of a resource out
+    from everything its configuration reads, so an expression under ``_tc`` that is
+    left in adds a dependency, the graph an edge for it, and the engine a boundary
+    finding for the edge, all from an argument that does not exist.
+
+    The plan itself is not changed. It is returned as it is when no resource of its
+    configuration has the key, which is every plan Terraform writes; otherwise the
+    result shares everything with it but the mappings on the way to those resources.
+    """
+    configuration = data.get("configuration")
+    if not isinstance(configuration, dict):
+        return data
+    root = configuration.get("root_module")
+    cleaned = _module_without_planted_arguments(root, 0, {})
+    if cleaned is root:
+        return data
+    return {**data, "configuration": {**configuration, "root_module": cleaned}}
+
+
+def _module_without_planted_arguments(module: Any, depth: int, done: dict[int, Any]) -> Any:
+    """One module of a configuration, and the modules it calls; see the caller.
+
+    ``done`` holds each module that was looked at by its identity, so a module that a
+    plan built in memory shares between many calls is read once. Modules nested deeper
+    than the resolver follows them are left as they are.
+    """
+    if not isinstance(module, dict) or depth > MAX_MODULE_DEPTH:
+        return module
+    if id(module) in done:
+        return done[id(module)]
+    # A module that contains itself is not followed round the circle
+    done[id(module)] = module
+    changed: dict[str, Any] = {}
+    resources = module.get("resources")
+    if isinstance(resources, list):
+        kept = [_resource_without_planted_arguments(resource) for resource in resources]
+        if any(new is not old for new, old in zip(kept, resources, strict=True)):
+            changed["resources"] = kept
+    calls = module.get("module_calls")
+    if isinstance(calls, dict):
+        cleaned_calls: dict[Any, Any] = {}
+        for name, call in calls.items():
+            inner = call.get("module") if isinstance(call, dict) else None
+            cleaned = _module_without_planted_arguments(inner, depth + 1, done)
+            cleaned_calls[name] = call if cleaned is inner else {**call, "module": cleaned}
+        if any(cleaned_calls[name] is not calls[name] for name in calls):
+            changed["module_calls"] = cleaned_calls
+    result = {**module, **changed} if changed else module
+    done[id(module)] = result
+    return result
+
+
+def _resource_without_planted_arguments(resource: Any) -> Any:
+    expressions = resource.get("expressions") if isinstance(resource, dict) else None
+    if not isinstance(expressions, dict) or TC_KEY not in expressions:
+        return resource
+    kept = {name: value for name, value in expressions.items() if name != TC_KEY}
+    return {**resource, "expressions": kept}
+
+
 def _attach_resolution(
     data: dict[str, Any],
     planned: list[_Planned],
@@ -921,7 +1011,9 @@ def _attach_resolution(
     """
     instances = [planned_instance(p.resource) for p in planned]
     budget = budget_for(data, budget_limit)
-    resolver = PlanResolver(data, instances, budget)
+    # A _tc that the configuration assigns is no argument, so the resolver does not see
+    # it: what it reads is no reference and no dependency
+    resolver = PlanResolver(_without_planted_arguments(data), instances, budget)
     managed = 0
     for resource, instance in zip(resources, instances, strict=True):
         if resource.mode == "data" or instance.mode == "data":
@@ -937,7 +1029,10 @@ def _attach_resolution(
             dependency_certainty=found.dependency_certainty,
             truncated=found.truncated,
         )
-    gaps: list[Gap] = []
+    # The facts, from the resolution, what each attribute reads and the text the plan states
+    gaps: list[Gap] = normalize_unit(
+        Dialect.TERRAFORM, resources, with_reads=True, known_text=_planned_text(instances)
+    )
     if resolver.unmarked:
         gaps.append(
             Gap(
